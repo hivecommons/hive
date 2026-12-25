@@ -392,6 +392,9 @@ func (r *SandboxReadRelay) handleConn(conn net.Conn) {
 	if err != nil {
 		host, port = req.Host, sandboxReadHTTPSPort
 	}
+	// Everything past this point compares the host exactly (GraphQL detection,
+	// repository scope, cache key, budget), so canonicalize it once here.
+	host = canonicalHost(host)
 	if port != sandboxReadHTTPSPort {
 		writeRelayStatus(conn, http.StatusForbidden, "the sandbox read relay carries port 443 only", "")
 		return

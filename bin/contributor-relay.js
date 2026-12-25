@@ -57,8 +57,16 @@
 //                           reports the effort the CLI records (omp's
 //                           `:level`, codex's turn_context effort or config.toml
 //                           model_reasoning_effort), else "default" (#21723).
-//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (scanner,
-//                           quality, outreach, etc.; hub-enforced)
+//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (any role the
+//                           hub enables). Since #26319 a configured hub
+//                           admits a self-claimed role only through the
+//                           ClanKeR gate: the role must be listed in
+//                           hub.clanker_agent_roles and the login must hold
+//                           a hub.clanker_agent_grants grant for that same
+//                           role, else the hub refuses the connection with
+//                           a reason naming the missing setting (see
+//                           src/docs/contributor-relay.md, "Acting as a
+//                           spoke agent role")
 //   HIVE_AGENT_SESSION     — tmux session name for the agent (default: contributor)
 //   HIVE_CONTRIBUTOR_TEAM_METADATA — opt in to sending privacy-bounded OS/distro/
 //                           kernel/agent team metadata for sub-leaderboards.
@@ -126,6 +134,8 @@ const {
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+// Which quota windows count for the model this relay runs (hivecommons/hive#26660).
+const quotaWindowScope = require('./lib/quota-window-scope.js');
 const relayBudget = require('./lib/relay-budget.js');
 const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
@@ -308,6 +318,21 @@ function clearTaskFooter() {
 }
 // A previous relay may have died without cleanup.
 clearTaskFooter();
+// Where the agent-side gh wrapper (bin/gh-wrapper.sh,
+// _contributor_pr_create_claim_ask) leaves its pull-request open asks for
+// this relay to answer (hivecommons/hive#26375). A relay worker opens its
+// pull request itself, so immediately before the create the wrapper asks the
+// hive for permission for the task's issue; the relay is the authenticated
+// party (its WebSocket), so the wrapper drops one JSON request here and waits
+// for the matching `.result` file. Derived from the SAME stable inputs the
+// footer file uses (uid + tmux session) so a restarted relay re-derives the
+// same directory its pane's agents still write to, and exported into the
+// children's environment so they need not derive it at all. The wrapper's
+// fallback derivation mirrors this one exactly.
+const PR_ASK_DIR = process.env.HIVE_PR_ASK_DIR || path.join(
+  '/tmp', `hive-contributor-pr-ask-${process.getuid()}-${createHash('sha256').update(TMUX_SESSION).digest('hex')}`
+);
+process.env.HIVE_PR_ASK_DIR = PR_ASK_DIR;
 // The GitHub login this contributor pushes and opens PRs as — exported by
 // contributor-agent.sh, which defaults it to the literal string "unknown" when
 // registration did not supply one. Used to decide whether a PR seen in the pane
@@ -372,6 +397,28 @@ const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
 const relayStartedAt = new Date().toISOString();
+// The pull-request ask directory is created here, with a marker file naming
+// this relay, so the gh wrapper can tell a relay that answers asks from one
+// that predates them (hivecommons/hive#26375): no marker, no channel, and
+// the wrapper's create goes ahead without waiting on an answer that cannot
+// come. The directory must also be THIS relay's own (prAskDirUsable below):
+// the /tmp name is predictable, and a directory another local user
+// pre-created is not a channel to answer asks from (review on
+// hivecommons/hive#26388). Skipped in test mode so an in-process test relay
+// never answers a real wrapper's asks on this machine.
+if (process.env.HIVE_RELAY_TEST_MODE !== '1') {
+  if (prAskDirUsable(PR_ASK_DIR)) {
+    try {
+      fs.writeFileSync(path.join(PR_ASK_DIR, 'relay.json'),
+        JSON.stringify({ pid: process.pid, session: relaySession, at: relayStartedAt }) + '\n',
+        { mode: 0o600 });
+    } catch (e) {
+      console.error(`WARNING: cannot mark the pull request ask directory ${PR_ASK_DIR}: ${e.message} — the gh wrapper will open pull requests without the claim ask`);
+    }
+  } else {
+    console.error(`WARNING: the pull request ask directory ${PR_ASK_DIR} is not a directory owned by this user with no group or other permissions; refusing to answer asks in it — the gh wrapper will open pull requests without the claim ask`);
+  }
+}
 // `hivectl relay drain|resume` (hivecommons/hive#24535) write this file beside
 // the status file; see checkRelayControl.
 const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
@@ -1703,7 +1750,7 @@ function contributorQuotaReadingWithFreshness(reading, nowMs = Date.now()) {
 //
 // An unreadable reading is `unknown`, which the guard holds on: refusing to
 // start work because we cannot see the quota is the safe direction.
-function readContributorQuotaReading() {
+function readContributorQuotaReading({ quiet = false } = {}) {
   if (QUOTA_GUARD_MODE === 'off') return { state: 'available', limits: [] };
   const parse = (label, fn) => {
     try {
@@ -1713,7 +1760,7 @@ function readContributorQuotaReading() {
       }
       return contributorQuotaReadingWithFreshness(reading);
     } catch (e) {
-      console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
+      if (!quiet) console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
       return { state: 'unknown', limits: [] };
     }
   };
@@ -1904,7 +1951,7 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   const resetBacked = QUOTA_AUTO_USE_BANKED_RESET && state === 'available'
     && Number.isInteger(reading.reset_credits_available) && reading.reset_credits_available > 0;
   let usedBankedReset = false;
-  for (const window of (reading.limits || [])) {
+  for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
     if (!quotaWindowAppliesToModel(window)) continue;
     const kind = (window.kind || '').toString();
     // Every window is evaluated, including kinds this build has never heard of
@@ -2207,6 +2254,42 @@ function detectRelayVersion() {
   }
 }
 
+// ownsGitHubCredential() — does this relay hold a GitHub credential of its
+// own, one a `git push` outside any task would actually authenticate with?
+//
+// In a hive contributor container the launcher (bin/contributor-agent.sh)
+// bakes the launch-time GH_TOKEN into the git credential helper it configures
+// globally; GH_TOKEN empty at launch is a supported state and leaves that
+// helper answering an EMPTY password, which GitHub refuses ("Invalid username
+// or token"). Task-delivered tokens (the GH_TOKEN_CACHE a task_assign or
+// token_refresh writes) are lent per task and revoked with it, so they are
+// NOT the relay's own.
+//
+// Returns true when a credential is present, false when the hive credential
+// helper exists and provably holds no token, and null when the relay cannot
+// tell (no helper and no token env — a local-mode relay whose host git
+// configuration is not the relay's to inspect). Only the false answer is
+// actionable (hivecommons/hive#26397): it is declared as the
+// no_own_github_credential_v1 capability so the hub never hands this relay a
+// non-lent fix-pr it could never push.
+function ownsGitHubCredential(env = process.env) {
+  if (env.GH_TOKEN || env.GITHUB_TOKEN) return true;
+  const helper = env.HIVE_GIT_CREDENTIAL_HELPER ||
+    path.join(env.HOME || require('os').homedir() || '', '.git-credential-hive');
+  let raw;
+  try {
+    raw = fs.readFileSync(helper, 'utf8');
+  } catch (_) {
+    return null; // No hive helper: not ours to judge (local mode).
+  }
+  // The launcher's helper is a shell script that prints the credential with
+  // `echo "password=<token>"`, so match that line (and a bare `password=`
+  // line, the protocol's own form), not only a line starting with `password=`.
+  const m = /^[ \t]*(?:echo[ \t]+)?["']?password=([^"'\r\n]*)["']?[ \t]*$/m.exec(raw);
+  if (!m) return null; // No password line at all: cannot tell.
+  return !!m[1].trim();
+}
+
 // RELAY_CAPABILITIES is this relay's OUTBOUND capability set — the mirror of the
 // hub's server_capabilities (kubestellar/hive#6954). It is DECLARED to the hub in
 // auth_response so the hub gates on what the relay ADVERTISES, not on a
@@ -2222,9 +2305,14 @@ function detectRelayVersion() {
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
-// outside admission checks and when Git is at least 2.31.
+// outside admission checks and when Git is at least 2.31. A relay that
+// provably holds no GitHub credential of its own says so
+// (hivecommons/hive#26397): an old hub ignores the token, a new one lends the
+// rework a push key or leaves it queued instead of handing out work the relay
+// could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
+if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -3546,11 +3634,11 @@ function relayQuotaStatus() {
   const value = { source: 'unprovisioned', left_percent: null, reserve_percent: null };
   try {
     if (QUOTA_GUARD_MODE !== 'off') {
-      const reading = readContributorQuotaReading();
+      const reading = readContributorQuotaReading({ quiet: true });
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
-          for (const window of (reading.limits || [])) {
+          for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
             if (!quotaWindowAppliesToModel(window)) continue;
             const remaining = Number(window.pct_remaining ?? window.remaining_pct);
             if (!Number.isFinite(remaining)) continue;
@@ -4388,7 +4476,11 @@ function probeQuotaRecovery() {
   if (!quotaRecoveryRequired) return;
   const reading = readContributorQuotaReading();
   const captured = contributorReadingCapturedAtMs(reading);
-  const limits = reading && reading.limits;
+  // The same model-scoped filter as the guard and the status figure
+  // (hivecommons/hive#26660): another model's scoped window must not keep this
+  // hold armed, and a reading with no window for this model is not proof of
+  // recovery.
+  const limits = quotaWindowScope.windowsForModel(reading && reading.limits, BACKEND, MODEL);
   if (reading.state === 'available' && captured > quotaExhaustedAt && captured <= Date.now() &&
       Array.isArray(limits) && limits.length > 0 && limits.every(window => {
         if (!window || typeof window !== 'object') return false;
@@ -4462,6 +4554,13 @@ let loginHoldReason = '';
 let loginHoldSince = 0;
 let loginHoldTimer = null;
 let loginWallTicks = 0;
+// hivecommons/hive#26604: true while the relay has restarted the CLI on a
+// re-staged login and is waiting for the verdict on that restart (set in
+// relaunchOnRestagedLogin, cleared by releaseLoginHold). While it is set, the
+// hold ends when the readiness wait confirms the relaunched CLI at its
+// prompt, not when the pane shows a login-success line — nobody attaches to
+// a self-healing relay to print one.
+let restagedLoginRelaunchInFlight = false;
 
 function aiLoginHoldActive() {
   return loginHoldReason !== '';
@@ -4623,7 +4722,7 @@ function enterLoginHold(line) {
   console.warn('');
 
   if (loginHoldTimer) clearInterval(loginHoldTimer);
-  loginHoldTimer = setInterval(probeLoginHold, LOGIN_HOLD_PROBE_MS);
+  loginHoldTimer = setInterval(probeLoginHoldOrRestagedLogin, LOGIN_HOLD_PROBE_MS);
   if (typeof loginHoldTimer.unref === 'function') loginHoldTimer.unref();
   writeRelayStatus();
 }
@@ -4654,6 +4753,10 @@ function releaseLoginHold(why) {
   loginHoldReason = '';
   loginHoldSince = 0;
   loginWallTicks = 0;
+  // A relaunch on a re-staged login (#26604) ends with the hold it was
+  // racing, whichever side won: the readiness confirmation, the pane rules,
+  // or a human signing in at the pane.
+  restagedLoginRelaunchInFlight = false;
   if (loginHoldTimer) { clearInterval(loginHoldTimer); loginHoldTimer = null; }
   console.log(`CLI login hold released: ${why}. Asking for work again (was: ${was})`);
   cliReady = true;
@@ -5165,7 +5268,7 @@ function broadcastKnowledgeStateIfChanged() {
 let knowledgeStateTimer = setInterval(broadcastKnowledgeStateIfChanged, KNOWLEDGE_STATE_POLL_MS);
 if (typeof knowledgeStateTimer.unref === 'function') knowledgeStateTimer.unref();
 let relayControlTimer = setInterval(() => {
-  try { checkRelayControl(); } catch (err) { console.error('Error reading relay control:', err); }
+  try { checkRelayControl(); refreshRelayQuotaStatus(); } catch (err) { console.error('Error reading relay control:', err); }
 }, RELAY_CONTROL_POLL_MS);
 if (typeof relayControlTimer.unref === 'function') relayControlTimer.unref();
 let commonsStatusTimer = null;
@@ -5184,6 +5287,186 @@ refreshCommonsStatusTimer();
 
 function currentTaskHub() {
   return (currentTask && currentTask._hub) || hubs[activeHubIndex];
+}
+
+// ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
+//
+// The gh wrapper writes one request file into PR_ASK_DIR right before a
+// contributor's `gh pr create` into its task's repository. The relay answers
+// it from the HIVE, not from GitHub: it asks the hub that assigned the
+// current task (pr_open_ask over this relay's authenticated WebSocket) and
+// the hub answers from the claim it holds — yes only while this worker's
+// claim is live, and once per issue. A refused wrapper stops its agent and
+// reports no_work_needed.
+//
+// An unreachable hive is not permission for a worker whose claim has lapsed:
+// the hub's lease on a task is a progress lease, reclaimed after
+// HUB_LEASE_TTL_MS without a task_progress frame (wsTaskTimeout on the hub
+// side), so once the hub has been unreachable that long the claim is
+// certainly gone and the relay refuses on its own. Within that window the
+// lease is still re-adoptable, so a brief outage does not block the create.
+const PR_OPEN_ASK_CAP = 'pr_open_ask_v1';
+const PR_ASK_POLL_MS = 500;
+const PR_ASK_HUB_TIMEOUT_MS = 10000;
+// Requests older than this are leftovers no wrapper is waiting for anymore.
+const PR_ASK_SWEEP_MS = 60000;
+const HUB_LEASE_TTL_MS = 15 * 60 * 1000;
+// prAskPending maps the seq of an in-flight pr_open_ask to its resolver.
+const prAskPending = new Map();
+// prAskInFlight holds the ask files a scan is already answering, so the
+// PR_ASK_POLL_MS poll does not read the same request twice while its answer
+// is still awaited (the hub round-trip takes up to PR_ASK_HUB_TIMEOUT_MS): a
+// second read would send a second pr_open_ask for one create and leave an
+// orphan `.result` file the wrapper already consumed its answer from.
+const prAskInFlight = new Set();
+
+// prAskDirUsable reports whether dir is a directory this relay may trust with
+// ask files and answers: present (created when absent), a real directory —
+// not a symlink — owned by this uid, with no group or other bits. The /tmp
+// name is predictable (uid + tmux session hash) and mkdirSync's mode does not
+// apply to a directory that already exists, so another local user can
+// pre-create it world-writable; a relay that read asks from such a directory
+// would answer attacker-planted files and, writing `<ask>.result.<pid>.tmp`
+// with writeFileSync, follow a planted symlink into this user's files
+// (review on hivecommons/hive#26388). An unusable directory is not a channel:
+// no marker is written and no ask is answered, so the wrapper fails open.
+function prAskDirUsable(dir) {
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = fs.lstatSync(dir);
+    return st.isDirectory() && !st.isSymbolicLink() &&
+      st.uid === process.getuid() && (st.mode & 0o077) === 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+// askHubPROpen sends one pr_open_ask and resolves the hub's answer, or null
+// when the hub cannot be asked (socket down, hub without the capability) or
+// did not answer in time.
+function askHubPROpen(hub, task, repo, number) {
+  return new Promise((resolve) => {
+    if (!hub || !hub.ws || !WebSocket || hub.ws.readyState !== WebSocket.OPEN || !hubAdvertises(hub, PR_OPEN_ASK_CAP)) {
+      resolve(null);
+      return;
+    }
+    const seq = nextSeq();
+    const timer = setTimeout(() => {
+      prAskPending.delete(seq);
+      resolve(null);
+    }, PR_ASK_HUB_TIMEOUT_MS);
+    prAskPending.set(seq, { resolve, timer });
+    sendTo(hub, {
+      type: 'pr_open_ask',
+      seq,
+      task_id: task.task_id,
+      task_gen: task.task_gen,
+      repo,
+      number,
+    });
+  });
+}
+
+// answerPrAsk decides one wrapper ask for repo#number.
+async function answerPrAsk(repo, number) {
+  const task = currentTask;
+  if (!task || String(task.repo || '').trim().toLowerCase() !== repo.toLowerCase() ||
+      Number(task.number) !== number) {
+    return { allowed: false, reason: `this relay holds no live task for ${repo}#${number}: the claim has lapsed or was revoked` };
+  }
+  const hub = task._hub || hubs[activeHubIndex];
+  const answer = await askHubPROpen(hub, task, repo, number);
+  if (answer) return answer;
+  // The hive could not be asked. Not permission once the claim must have
+  // lapsed hub-side; within the lease window the create goes ahead.
+  const sinceContact = hub ? Date.now() - (hub.lastPong || 0) : Infinity;
+  if (sinceContact > HUB_LEASE_TTL_MS) {
+    return { allowed: false, reason: `the hive has been unreachable for ${Math.round(sinceContact / 60000)} minutes: the claim has lapsed and an unreachable hive is not permission to open a pull request` };
+  }
+  return { allowed: true, reason: '' };
+}
+
+// scanPrAskDir answers every pending request file in PR_ASK_DIR. Each request
+// is `ask-<unique>.json`; the answer lands beside it as
+// `ask-<unique>.json.result` and the request file is removed. A request whose
+// file has gone (already answered) or that is too old to have a waiter is
+// dropped, and so is an orphan `.result` the wrapper never consumed. An
+// unusable ask directory (prAskDirUsable) is not scanned at all.
+async function scanPrAskDir() {
+  if (!prAskDirUsable(PR_ASK_DIR)) return;
+  let names;
+  try {
+    names = fs.readdirSync(PR_ASK_DIR);
+  } catch (_) {
+    return; // not readable: no wrapper has asked
+  }
+  for (const name of names) {
+    // An answer whose request file is gone was consumed by its wrapper; one
+    // left behind by a relay that died between write and unlink is swept by
+    // age so the directory cannot fill with orphans, and so is a leftover
+    // write temp from a relay that died mid-answer.
+    if (name.startsWith('ask-') && (name.endsWith('.json.result') || /\.json\.result\.\d+\.tmp$/.test(name))) {
+      const stale = path.join(PR_ASK_DIR, name);
+      try {
+        if (Date.now() - fs.statSync(stale).mtimeMs > PR_ASK_SWEEP_MS) fs.unlinkSync(stale);
+      } catch (_) {}
+      continue;
+    }
+    if (!name.startsWith('ask-') || !name.endsWith('.json') || name.endsWith('.result.json')) continue;
+    const file = path.join(PR_ASK_DIR, name);
+    if (prAskInFlight.has(file)) continue;
+    let req = null;
+    try {
+      req = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (_) {
+      req = null;
+    }
+    try {
+      const stat = fs.statSync(file);
+      if (!req || Date.now() - stat.mtimeMs > PR_ASK_SWEEP_MS) {
+        fs.unlinkSync(file);
+        continue;
+      }
+    } catch (_) {
+      continue;
+    }
+    const repo = String((req && req.repo) || '').trim();
+    const number = Number(req && req.number) || 0;
+    prAskInFlight.add(file);
+    try {
+      let answer;
+      if (!req || repo.indexOf('/') < 0 || number <= 0) {
+        answer = { allowed: false, reason: 'the ask names no issue' };
+      } else {
+        answer = await answerPrAsk(repo, number);
+      }
+      const result = `${file}.result`;
+      const tmp = `${result}.${process.pid}.tmp`;
+      try {
+        // 'wx' (O_EXCL): the write refuses a name that already exists, so a
+        // planted symlink at the tmp name cannot be followed into this
+        // user's files (review on hivecommons/hive#26388); this scan is the
+        // only writer in the validated directory.
+        fs.writeFileSync(tmp, JSON.stringify(answer) + '\n', { mode: 0o600, flag: 'wx' });
+        fs.renameSync(tmp, result);
+      } catch (e) {
+        console.error(`Cannot answer the pull request open ask ${name}: ${e.message}`);
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        continue; // leave the request: the wrapper's timeout fails open
+      }
+      try { fs.unlinkSync(file); } catch (_) {}
+    } finally {
+      prAskInFlight.delete(file);
+    }
+  }
+}
+
+let prAskTimer = null;
+if (process.env.HIVE_RELAY_TEST_MODE !== '1') {
+  prAskTimer = setInterval(() => {
+    scanPrAskDir().catch(err => console.error('Error answering a pull request open ask:', err));
+  }, PR_ASK_POLL_MS);
+  if (typeof prAskTimer.unref === 'function') prAskTimer.unref();
 }
 
 function commonsRankWeight(index) {
@@ -10004,7 +10287,7 @@ function taskDisplay(task) {
 
 // headlessProgressTick is the headless analogue of progressTick(), armed on the
 // same progressInterval handle and on the same PROGRESS_REPORT_INTERVAL_MS
-// cadence so the hub's 30-minute progress lease is renewed for a headless task
+// cadence so the hub's 15-minute progress lease is renewed for a headless task
 // the way it is for an interactive one (hivecommons/hive#7778). Every task-exit
 // path already clears progressInterval, so a tick can only run while the relay
 // believes the task is live; the guards below make it a no-op if the child has
@@ -10267,21 +10550,69 @@ function receiveFixPushCredential(hub, msg) {
   }
   const old = fixPushOwners.get(msg.task_id);
   if (old && old.hub !== hub) return;
-  try {
-    if (fixPush.writeRecord(FIX_PUSH_DIR, {
-      task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
-      repo: pr.repo, number: pr.number,
-      head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
-      token: msg.github_token, expires_at: msg.token_expires_at,
-    })) {
-      fixPushOwners.set(msg.task_id, assignment);
-      noteAuditTokenEvent(auditFactsForTask(assignment.task), old ? 'token_renewed' : 'token_received');
-    } else {
-      console.warn('Ignoring invalid lent push credential');
-    }
-  } catch (_) {
-    console.warn('Could not store lent push credential');
+  const record = {
+    task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
+    repo: pr.repo, number: pr.number,
+    head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
+    token: msg.github_token, expires_at: msg.token_expires_at,
+  };
+  // What went wrong, by name only: a rejected value may be the key itself.
+  let problem = fixPush.rejectedField(record);
+  if (!problem) {
+    try { if (!fixPush.writeRecord(FIX_PUSH_DIR, record)) problem = 'task_gen'; }
+    catch (_) { problem = 'storage'; }
   }
+  if (!problem) {
+    fixPushOwners.set(msg.task_id, assignment);
+    noteAuditTokenEvent(auditFactsForTask(assignment.task), old ? 'token_renewed' : 'token_received');
+    return;
+  }
+  console.warn(`Rejected the lent push credential for ${sanitizeHubText(msg.task_id)}: unusable ${problem}`);
+  // A failed renewal leaves the key already stored in place; the hub renews
+  // it again. Without any key the run could only end at a refused push.
+  if (!old) returnUnpushableFix(assignment, problem);
+}
+
+// returnUnpushableFix hands a lent fix-pr task back when its push key cannot
+// be used, instead of running work that could never be pushed. The hub reads
+// lent_push_result 'unusable' and counts no attempt on the PR.
+function returnUnpushableFix(assignment, problem) {
+  const { task, hub } = assignment;
+  const reason = `the relay could not use the lent push key (${problem})`;
+  const result = { lent_push_result: 'unusable', lent_push_detail: problem };
+  if (task === currentTask) {
+    failCurrentTask(reason, { kind: 'environment', outputTail: [], wireFields: result });
+    return;
+  }
+  sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason, failure_kind: 'environment', ...result });
+  stopLentFixBesidePrimary(assignment, 'The lent rework task has no usable push key and was handed back. Stop working on it; do not push.');
+}
+
+// stopLentFixBesidePrimary stops a lent fix that is not the primary task: the
+// fix preempting the pane, a parallel session, or one still waiting. It
+// reports whether the fix was one of those.
+function stopLentFixBesidePrimary(assignment, notice) {
+  const { task, hub } = assignment;
+  if (task === preemptingFix) {
+    tmuxSendKeys(notice);
+    settlePreemptingFix(false, 'revoked', true);
+    return true;
+  }
+  const parallel = parallelFixes.get(task.task_id);
+  if (parallel) {
+    thawParallelFix(parallel);
+    parallel.released = true;
+    parallel.timer?.clear();
+    parallelFixes.delete(task.task_id);
+    parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+    if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
+    return true;
+  }
+  const queue = deferredFixes.includes(assignment) ? deferredFixes : heldFixes;
+  const i = queue.indexOf(assignment);
+  if (i === -1) return false;
+  queue.splice(i, 1);
+  return true;
 }
 
 function dropFixPush(taskID) {
@@ -11494,8 +11825,9 @@ function runHeadlessTask(task) {
   }
   // #7778: keep the hub's progress lease alive for as long as the child is.
   // Without this the hub heard exactly one task_progress per headless task and
-  // reclaimed it at wsTaskTimeout (30 min), two hours or more before the
-  // ceiling above — killing a live run and cooling down its issue. Reuses the
+  // reclaimed it at wsTaskTimeout (then 30 min, now 15 min), two hours or
+  // more before the ceiling above — killing a live run and cooling down its
+  // issue. Reuses the
   // interactive path's handle so every task-exit path (completion, failure,
   // revoke, shutdown) already stops it.
   if (progressInterval) clearInterval(progressInterval);
@@ -13155,7 +13487,7 @@ function confirmPromptSubmitted(beforeDeliveryFingerprint = null) {
     sleepMs(PROMPT_SUBMIT_RETRY_DELAY_MS);
   }
   // Deliberately NOT a silent give-up, and deliberately not left for the
-  // 30-minute lease to notice either. The prompt is still in the widget, so the
+  // 15-minute lease to notice either. The prompt is still in the widget, so the
   // agent has been told nothing — say so at the moment it is known, and let the
   // chrome-idle veto turn the resulting empty pane into a FAILURE the hub
   // re-offers rather than the false completion #6717 reports.
@@ -16061,6 +16393,7 @@ function failCurrentTask(reason, opts) {
     permanent,
     failure_kind: kind,
     failure_reason: failureReason,
+    ...(opts && opts.wireFields),
     tmux_output: tmuxLines,
     ...effectiveSelectionFields(),
     // #23795: the router's resolved_model rides the terminal report too.
@@ -16264,14 +16597,44 @@ function ownerActionMarker(reason) {
   return '<!-- hive:blocked-on kind=owner-action' + (r ? ` reason="${r}"` : '') + ' -->';
 }
 
+// OUTSIDE_EVENT_MARKER_RE (hivecommons/hive#26504): the task prompt asks the
+// agent to leave `<!-- hive:blocked-on kind=outside-event ... -->` on the
+// first line of its comment when the wait is an outside event nobody in the
+// project can bring about. The sweep follows the NEWEST marker-bearing
+// comment, so a relay marker posted after it would override it.
+const OUTSIDE_EVENT_MARKER_RE = /<!--\s*hive:blocked-on\s+kind=outside-event\b/;
+
+// commentsCarryOutsideEventMarker says whether any comment on the task issue
+// already carries the outside-event marker. Best-effort: a read that fails
+// reports false, so the relay falls back to posting its own marker.
+function commentsCarryOutsideEventMarker(task, env) {
+  if (!task || !task.repo || !(task.number > 0)) return false;
+  try {
+    const out = execSync(
+      `gh api ${shellQuote(`repos/${task.repo}/issues/${task.number}/comments`)} --jq '.[].body' 2>&1`,
+      { encoding: 'utf8', timeout: 20000, env });
+    return OUTSIDE_EVENT_MARKER_RE.test(out);
+  } catch (_) {
+    return false;
+  }
+}
+
 // postOwnerActionMarker leaves the owner-action marker on a `blocked` verdict
 // that names no PR or issue. The label is applied through the same hive
 // identity the sweep treats as "the hive's own", so the label's actor cannot
 // tell a relay's deliberate block from a defect; this comment can. With it the
 // sweep keeps the label until a person lifts it and the row reads Needs human
-// with the reason. Throws on a gh failure (markIssueLabel logs it).
+// with the reason. A comment that already carries the outside-event marker
+// (the agent left it per the task prompt, hivecommons/hive#26504) wins: the
+// sweep follows the newest marker, so nothing is posted and the row reads
+// "Waiting on an outside event" instead. Throws on a gh failure (markIssueLabel
+// logs it).
 function postOwnerActionMarker(issueURL, reason, env, task) {
   if (BLOCKED_REASON_NAMES_TARGET.test(String(reason || ''))) return;
+  if (commentsCarryOutsideEventMarker(task, env)) {
+    console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict on ${task.repo}#${task.number} waits on an outside event the agent already marked (hive:blocked-on kind=outside-event) — keeping that marker instead of posting an owner-action one (hivecommons/hive#26504)`);
+    return;
+  }
   const text = String(reason || '').replace(/\s+/g, ' ').trim();
   const followUp = fileSiblingFollowUp(task, text, env);
   if (followUp) {
@@ -18409,6 +18772,18 @@ function handleMessage(data, hub) {
       receiveFixPushCredential(hub, msg);
       break;
 
+    case 'pr_open_ask_result': {
+      // hivecommons/hive#26375: the hub's answer to this relay's pr_open_ask.
+      // Correlated by seq; a result nothing waits for is dropped.
+      const pending = prAskPending.get(msg.seq);
+      if (pending) {
+        prAskPending.delete(msg.seq);
+        clearTimeout(pending.timer);
+        pending.resolve({ allowed: msg.allowed === true, reason: String(msg.reason || '') });
+      }
+      break;
+    }
+
     case 'token_refresh':
       if (!currentTask || currentTaskHub() !== hub) {
         console.log(`Ignoring token_refresh from ${hub.url} — it does not own the active task`);
@@ -18461,27 +18836,7 @@ function handleMessage(data, hub) {
       if (lentFixPR(assignment?.task)) {
         if (assignment.hub !== hub || (msg.task_gen && msg.task_gen !== assignment.task.task_gen)) break;
         dropFixPush(msg.task_id);
-        if (assignment.task === preemptingFix) {
-          tmuxSendKeys('The hive revoked the lent rework task. Stop working on it; do not push.');
-          settlePreemptingFix(false, 'revoked', true);
-          break;
-        }
-        const parallel = parallelFixes.get(msg.task_id);
-        if (parallel) {
-          thawParallelFix(parallel);
-          parallel.released = true;
-          parallel.timer?.clear();
-          parallelFixes.delete(msg.task_id);
-          parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
-          if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
-          break;
-        }
-        const queue = deferredFixes.includes(assignment) ? deferredFixes : heldFixes;
-        const i = queue.indexOf(assignment);
-        if (i !== -1) {
-          queue.splice(i, 1);
-          break;
-        }
+        if (stopLentFixBesidePrimary(assignment, 'The hive revoked the lent rework task. Stop working on it; do not push.')) break;
       }
       if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
         dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
@@ -18979,6 +19334,98 @@ if (!CHECK_ADMISSION) {
   });
 }
 
+// ── A re-staged Claude login ends the login hold (hivecommons/hive#26604) ───
+// Under access-only staging (#22403) the launcher's watcher rewrites this
+// container's ~/.claude/.credentials.json whenever the host refreshes its
+// login (#22412). That refresh revokes the access token the CLI is using, so
+// a CLI that was mid-turn prints "OAuth token revoked · Please run /login"
+// although a valid token is on disk within a minute. The wall stays on the
+// pane, so probeLoginHold's pane rules never release the hold, and the relay
+// sat out until a person restarted it.
+//
+// When the staged file holds a usable access token the CLI has not been
+// restarted on, restart the CLI so it loads that token. The hold is NOT
+// released for the restart: the usability check is expiry-only and cannot
+// see a revocation, so the relaunched CLI may draw the same wall. The hold
+// ends only once the relaunched CLI is confirmed signed in (see
+// probeLoginHoldOrRestagedLogin below); if the wall comes back instead, the
+// hold simply stays. Each version of the file is tried once (the version is
+// remembered on the function, across holds): if the CLI meets the wall again
+// on the same file, the hold stays until the launcher re-stages a newer one.
+function stagedClaudeCredentialsPath() {
+  return path.join(process.env.HOME || require('os').homedir() || '', '.claude', '.credentials.json');
+}
+
+function relaunchOnRestagedLogin() {
+  if (!aiLoginHoldActive() || !stagedClaudeAccessTokenOnly()) return false;
+  const version = require('./lib/staged-claude-login.js').restagedLoginToTry(
+    stagedClaudeCredentialsPath(), Date.now(), relaunchOnRestagedLogin.tried || '');
+  if (version === '') return false;
+  relaunchOnRestagedLogin.tried = version;
+  restagedLoginRelaunchInFlight = true;
+  console.log(`A usable ${BACKEND} login is staged on disk and has not been tried; restarting ${BACKEND} on it to end the login hold (hold reason was: ${loginHoldReason})`);
+  // The CLI is being restarted, so it is not ready. The relaunch below arms
+  // the readiness wait; the hold timer's later ticks end the hold once that
+  // wait confirms the relaunched CLI at its prompt, and ask for work again.
+  // Until then the hold keeps ready withheld, so a relay whose re-staged
+  // token turns out dead takes no task it cannot run.
+  cliReady = false;
+  cliReadyFailed = false;
+  writeRelayStatus();
+  quitLiveCLI();
+  let relaunchReached = false;
+  try {
+    // Wipe the login wall first: the readiness check reads "Please run
+    // /login" anywhere on the pane as a login prompt.
+    execSync(`tmux send-keys -t ${TMUX_SESSION} C-l`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    execSync(`tmux clear-history -t ${TMUX_SESSION}`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    relaunchReached = true;
+    console.log(`Relaunching ${BACKEND} on the re-staged login: ${relaunchCLI()}`);
+  } catch (e) {
+    cliReadyFailed = true;
+    console.error(`Failed to relaunch ${BACKEND} on the re-staged login: ${e.message}`);
+    // relaunchCLI() arms the readiness poll even when it throws (#24847), but
+    // the pane wipe above can throw before relaunchCLI() is reached. Arm the
+    // poll in that case: it holds the #7863 session recovery, which relaunches
+    // the CLI once tmux answers again — without it the relay would sit idle
+    // with no hold, no timer and no poll.
+    if (!relaunchReached) armCLIReadyWait();
+  }
+  return true;
+}
+
+// probeLoginHoldOrRestagedLogin is what the login hold's timer runs. First
+// the verdict on a relaunch that is in flight: the readiness wait confirmed
+// the relaunched CLI at its prompt (cliReady), which the staged file's
+// expiry-only check could not promise on its own — the readiness classifier
+// reads "Please run /login" as needs-login, so cliReady is positive
+// confirmation the relaunched CLI is signed in. It comes ahead of the
+// re-staged login check so a CLI that is already running on a good re-staged
+// login is not restarted just because a newer version was staged while it
+// came up. Then that check, then the pane rules of probeLoginHold.
+function probeLoginHoldOrRestagedLogin() {
+  if (restagedLoginRelaunchInFlight && cliReady) {
+    releaseLoginHold(`the relaunched ${BACKEND} reached its prompt on the re-staged login`);
+    return true;
+  }
+  if (relaunchOnRestagedLogin()) return true;
+  return probeLoginHold();
+}
+
+// refreshRelayQuotaStatus rewrites the status file when the quota in it is no
+// longer what the reading says (hivecommons/hive#26667). The file is
+// otherwise written only when something happens, and nothing happens on a relay
+// that is drained, held or idle, so it kept the percentage from before a reset.
+// The control timer calls this; relayQuotaStatus's cache limits it to one read
+// of the reading in five seconds, and an unchanged quota writes nothing. The
+// cached value is what the file has: writeRelayStatus and this function are the
+// only callers.
+function refreshRelayQuotaStatus() {
+  if (!relayQuotaStatusCache) return;
+  const written = JSON.stringify(relayQuotaStatusCache.value);
+  if (JSON.stringify(relayQuotaStatus()) !== written) writeRelayStatus();
+}
+
 // Test hook: when HIVE_RELAY_TEST_MODE=1 the relay exposes its internals and
 // does NOT open a hub connection, so contributor-relay.test.js can drive the
 // restart/queueing/give-up logic directly. Production runs never set this.
@@ -19438,6 +19885,13 @@ if (CHECK_ADMISSION) {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // Pull-request open permission asks (hivecommons/hive#26375).
+    PR_ASK_DIR,
+    PR_OPEN_ASK_CAP,
+    HUB_LEASE_TTL_MS,
+    answerPrAsk,
+    scanPrAskDir,
+    prAskDirUsable,
     // Operator contract (#25060 follow-up): a pushed head ends the task.
     captureTaskForgeBaseline,
     endOfTurnHeadOutcome,
@@ -19498,6 +19952,11 @@ if (CHECK_ADMISSION) {
     // test can assert the relay advertises quota_preflight_v1 rather than the hub
     // inferring it from the protocol version.
     RELAY_CAPABILITIES,
+    // Whether this relay holds a GitHub credential of its own
+    // (hivecommons/hive#26397): true, false, or null when it cannot tell.
+    // Exported so the no_own_github_credential_v1 declaration is tested
+    // behaviourally here, not just asserted from the Go side.
+    ownsGitHubCredential,
     parseProtocolVersion,
     classifyPeerProtocol,
     warnOnProtocolDrift,

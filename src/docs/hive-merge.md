@@ -1651,7 +1651,8 @@ one of its pull requests is reported `behind`; setting
 restores the opt-out. Only one pull request can merge per tip of such a
 base: each merge leaves every other open pull request behind again, so an
 update for anything but the next pull request to merge buys a CI run that is
-thrown away. Before, the lanes updated every behind pull request they listed,
+thrown away. Why this limit stands until a base runs the native queue is
+decided in [ADR-0103](adr/0103-merge-throughput-native-queue.md). Before, the lanes updated every behind pull request they listed,
 newest first and reviewed or not, and approved pull requests at the back of
 the list waited behind a spent budget. Now a behind pull request there is
 updated only once it is approved and green, one per base at a time, and the
@@ -1739,10 +1740,12 @@ waiting. A new head clears that. It does not lose its age: the order among
 ready members is one comparator (`preparationTicketLess` in
 `automerge_merge_train_front.go`), the priority class first, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
-one call site, `mergeTrainPriorityClass`, which answers the same for every
-pull request until the shared priority classifier
-([#26237](https://github.com/hivecommons/hive/issues/26237)) is on this
-branch.
+one call site, `mergeTrainPriorityClass`: a pull request that is a priority
+item under `hub.priority_items` (starred by a user whose role counts,
+carrying a high-priority label, or closing an open issue that is itself a
+priority item, an end-user issue included) leads an ordinary one, and with
+that setting off every pull request is the same class. The train has no
+`ordinary_after` guard.
 
 **Not every pull request is in a merge train.** A merge train is a set of
 pull requests whose changed files overlap. A pull request that overlaps no
@@ -1759,7 +1762,11 @@ other is a train of one and is never queued behind another train's front:
   requires up-to-date branches, `base-refresh:github-requires-current-branch`
   ("GitHub requires an up-to-date branch on this base, so one pull request
   refreshes per base tip"). `base-refresh:queued-behind#N` is kept for a
-  pull request that shares a file with #N, or whose files cannot be read.
+  pull request that shares a file with #N, or whose files cannot be read;
+- on a base that `auto_merge.train_pull_request` serves, ready pull requests
+  form one train whatever files they change (see "The train pull request"
+  below), and one that skipped its refresh for a train pull request that was
+  then not built carries `base-refresh:train-pr-not-built` for a pass.
 
 A front that is already green and reviewed on its refresh holds only the
 members of its own train (the pull requests that share a build-affecting
@@ -1875,7 +1882,10 @@ state are also evaluated from the other lanes' full passes, in priority class
 order and then oldest first, at most
 `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their own
 lane's full pass comes round far less often
-([#26371](https://github.com/hivecommons/hive/issues/26371)).
+([#26371](https://github.com/hivecommons/hive/issues/26371)). One that waits for
+the slot itself (`base-refresh:refresh-slots-in-use` or
+`base-refresh:github-requires-current-branch`) gets the same turn once no pull
+request holds the slot.
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
@@ -1893,6 +1903,10 @@ former owner retains its ticket, original priority and attempt deduplication.
 Pending ownership remains bounded by the existing review-pending dwell (its
 default when stall detection is disabled), so a genuinely hung owner yields to
 successors.
+Every full pass of the trusted-author and contributor lanes also settles the line:
+a waiting ticket leaves when it expires or its pull request is no longer open on
+that base (merged by Tide or a person included), and a front past its window gives
+the slot up when others wait. This does not depend on any orchestration mode.
 Ordinary waiting tickets are removed when their head changes or stops qualifying;
 yielded owners retain their tickets through pending CI/review observations.
 Admission provenance prevents a different lane's non-admission from revoking
@@ -2083,7 +2097,10 @@ activation are not prerequisites for detection and are not made by this change.
 
 Every lane groups its candidates on one base whose changed files overlap
 into a **merge train** (`auto_merge.merge_train.*`, [#15117](https://github.com/hivecommons/hive/issues/15117))
-and merges one front at a time; the siblings park at stage/080 with lane
+— the exception is a base that `auto_merge.train_pull_request` serves, where
+the ready pull requests of a lane ride one train whatever files they touch
+("The train pull request" below) — and merges one front at a time; the
+siblings park at stage/080 with lane
 reason `merge-train:queued-behind#<front>:<pos>/<size>:…` and, the moment
 the front merges, the incoming front is update-branched (`behind`) and a
 conflicting sibling is handed to the rebase resolver (`dirty`), so the next
@@ -2115,7 +2132,11 @@ green, approved, soaking or waiting on a sweep — leads; a head the lane has
 not evaluated since it was pushed comes next (so it is evaluated and
 sorted); a head still at CI / Review trails; a blocked head (red required
 check, terminal hold) trails everything and never fronts. Within a tier the
-old tiebreak holds (clean-mergeable first, then oldest, then number). The
+old tiebreak holds (clean-mergeable first, then oldest, then number), except
+on a base that `auto_merge.train_pull_request` serves, where the members its
+batch carries lead whatever files they touch: they come before the tiebreak,
+so the pull requests the train pull request lands front the train and a
+ready same-file sibling outside the batch waits behind them. The
 order is recomputed every pass, so a member that turns green moves up and
 one that turns red moves back. The front of a train is therefore always a
 ready member when the train has one; a train whose every member is still
@@ -2149,8 +2170,8 @@ members the order is the readiness tiers above, then age. The one
 exception is a member the train itself made dirty by merging the front
 ahead of it: it keeps its seat (trailing every clean member) while the
 resolver rebases it, so the rebase keeps its place in line. Its row still
-shows in the CI / Review column while the rebase runs ("Rebasing · attempt
-1/2"): the rebased head has no CI or verdicts yet. The tracker's train
+shows in the CI / Review column while the rebase runs ("Rebase queued ·
+attempt 1/2" until a worker is handed it, then "Rebasing · attempt 1/2"): the rebased head has no CI or verdicts yet. The tracker's train
 header counts seated members only — a candidate or an ejected row never
 adds to "merge train · N PRs" — and a seated row always reads its seat
 ("Merge train · 2nd of 2 · behind #15771"); "checking now" is said only
@@ -2359,6 +2380,25 @@ proof, merge, discard and ejection is one `merge train stack` log line with the
 base's running totals: `rounds` (CI cycles), `merged`, `refs_built`,
 `refs_wasted`, `ejected` and `heads_pushed`, which counts branch updates the
 hive made to a stacked pull request and must stay 0.
+
+The same numbers are on the dashboard, so following a stack needs no log
+([#26342](https://github.com/hivecommons/hive/issues/26342)). The Activity
+Monitor's **Merge queue** popover carries one block per base with a stack:
+each ref being tested with its member and what its checks say, the
+repository's required checks, and the base's totals — members merged per CI
+cycle, refs built, refs wasted, members ejected, and heads pushed to stacked
+pull requests. The totals name the two numbers to compare with the
+one-at-a-time refresh: merges per CI cycle (1 there) and heads per merged
+pull request (at least one refresh head there; 0 here, and it must stay 0).
+A base whose repository turned the setting off keeps its block with its
+totals until the ledger is empty, marked `stacking off`.
+
+The eight settings are on **Settings → Auto-merge → Merge train**: the
+per-repository opt-in with its required checks and depth, the hive-wide
+depth, the stacks per repository, the one re-run of a failed ref, the proof
+timeout and the read interval. A repository left on with no check named is
+refused on save, exactly as hive.yaml is refused at load.
+
 ### Merge trains seen early: every open head compared
 
 The merge train above starts at the merge queue: a pull request has a place
@@ -2366,8 +2406,10 @@ in it only once it is green and approved. `auto_merge.pr_overlap.*`
 ([#26250](https://github.com/hivecommons/hive/issues/26250)) compares the
 heads of **all** open pull requests of a repository as soon as each head is
 listed, so the same trains are visible while their members are still at CI or
-review. It reads and reports. It changes no merge gate, no review gate and
-no hand-out; the lanes merge exactly as before.
+review. The comparison itself reads and reports: it changes no merge gate
+and no review gate, and the lanes merge exactly as before. The hand-out
+order that is built on it is described under
+[Outside merge trains first](#outside-merge-trains-first).
 
 **Cost: one read per head, none per pair.** Each automerge lane pass reports
 every pull request it lists to the comparison (`observePROverlap` in
@@ -2381,22 +2423,73 @@ are then related in memory through an index from path to the heads that
 change it (`pkg/proverlap`). A repository with 100 open pull requests costs
 100 reads once, spread over ten passes, and one read per push afterwards.
 
-**Three levels.** Two heads on the same base relate at the strongest of:
+**Four levels.** Two heads on the same base relate at the strongest of:
 
 | Level | Meaning | Predicts a rebase |
 | --- | --- | --- |
+| `conflict` | A trial merge says the two heads do not merge (below). | Yes, and git said so: whichever merges second must rebase. |
 | `same-lines` | They change the same lines of a file, or lines within `adjacent_lines` (default 3) of each other. | Yes: git cannot merge both, so the one that merges second must rebase. Line numbers are counted against each pull request's own merge base, so the answer is off when the base gained lines in that file between the two. |
 | `same-file-unknown-lines` | Same file, and the hunks of one side are not known: a binary file, a patch too large for the API to return, the old path of a rename. | Possibly. |
-| `same-file` | Same file, hunks apart. | No. Git merges both; on a base that requires up-to-date branches the second needs a branch update, not a rebase. |
+| `same-file` | Same file, hunks apart — or a trial merge that says the two merge. | No. Git merges both; on a base that requires up-to-date branches the second needs a branch update, not a rebase. |
 
-A trial merge (`git merge-tree`) is the only exact answer and is not made
-here: the hive keeps no local mirror of the repositories it watches.
+`conflict` is the only measured level; the other three are predictions from
+the file lists. Every related pair in `head_overlap.with[]` carries
+`measured`, which says whether its level is a trial merge's answer or an
+estimate, so a row never presents a prediction as git's verdict or the other
+way round.
+
+**Trial merges on a local mirror**
+([#26264](https://github.com/hivecommons/hive/issues/26264)). The hive keeps
+a read-only mirror of each repository it compares — one bare git repository
+under `auto_merge.pr_overlap.trial_merge.mirror_dir` (default
+`/data/pr-overlap-mirror`), fetched over the git protocol, never pushed
+from — and a pass every 15 minutes (`pr_overlap_trials`, a sweep) makes the
+exact measurements the predictions above cannot:
+
+1. one `git fetch` of the compared heads' `refs/pull/<n>/head` and the base
+   branches (no REST call);
+2. one `git merge-tree --write-tree` of each compared head onto the base tip;
+   a head that conflicts with the base itself is left a prediction until it
+   is rebased;
+3. one `merge-tree` per pair the file index already relates, **between the
+   two heads' merged results, never between the raw heads**: two raw heads
+   cut from different points of the base merge against their oldest common
+   ancestor, so every commit the base gained in between is replayed as if
+   the newer pull request had authored it, and a pull request that merely
+   needs a rebase "conflicts" with every pull request opened after it (on
+   the v6 queue that turned 6 real conflicts into 108,
+   [#9319](https://github.com/hivecommons/hive/issues/9319));
+4. for each train, a fold of all members' merged results in member order,
+   for the train's `consolidation.trial_merge` (`clean` or `conflict`).
+
+Every measurement is keyed by the base tip it was made against, so a push to
+the base re-measures instead of answering for a tip it never saw, and a
+measurement ages out with the rest of the store (14 days). The pass spends
+at most `max_per_pass` (default 250) `merge-tree` runs per repository — a
+repository with 100 open pull requests and 150 related pairs is measured
+whole in one pass — and stops before fetching a mirror larger than
+`max_mirror_size_mb` (default 2048): nothing is deleted, and an operator
+raises the bound or clears the directory. A pair git merged cleanly is
+reported at `same-file` with `measured` set — the exact answer says only a
+branch update is needed — and such a pair no longer forms a train under
+`group_by: lines`. `auto_merge.pr_overlap.trial_merge.enabled: false` turns
+the measurements off and leaves the predictions standing.
+
+The measurements replaced the `Open PR Overlap` workflow
+(`.github/workflows/pr-overlap.yml`), which did the same trial merges on the
+Actions token — per pull request event against every open pull request, and
+on a base push for each of up to 60 pull requests, with a comment and a
+label write each — and the `conflicts-with-open-pr` label and its sweep went
+with it: the exact answer is on the stage tracker, and the self-satisfaction
+pass no longer holds a pull request for the label.
 
 **Merge trains.** A merge train is a set of pull requests on one base
 connected by these relations: the connected components of the relation
 `group_by` selects (`lines`, the default: the two levels that can force a
 rebase; `files`: all three). Pull requests with disjoint file sets are in
-separate trains, and a repository has as many trains as it has such sets. A
+separate trains, and a repository has as many trains as it has such sets; the
+exception is a base that `auto_merge.train_pull_request` serves, where the
+ready pull requests of a lane ride one train. A
 new pull request that relates to members of two trains joins them into one,
 which keeps the lower id; when a merge or a push removes the only relation
 between two parts of a train they are two trains again on the next
@@ -2417,18 +2510,32 @@ fronts, are ordered by one rule:
 (`github.PriorityItemClassifier`,
 [#26224](https://github.com/hivecommons/hive/issues/26224): starred by a user
 whose stars count, opened by a listed end user, or carrying a high-priority
-label). The three reasons are one class: a starred item and an end-user item
-rank the same and the older goes first. The order is recomputed on every
+label) read from the row's `priority_reasons`, the same reasons the
+role-work lanes order by
+([#26260](https://github.com/hivecommons/hive/issues/26260)). All priority
+items are one class: a starred member and an end-user member rank the same,
+and the older one goes first. Step 2 has the starvation guard the hand-out
+lanes use, `hub.priority_items.ordinary_after` (default 3): among the
+not-ready members of a train one ordinary member follows every that many
+priority ones (`github.ArrangePriorityItems`), so an ordinary member still
+reaches the front instead of waiting behind every priority item; the ready
+members keep their lead regardless. The order is recomputed on every
 stage-tracker build, so a new star, a label change, a merge or a close is
 reflected on the next one.
 
 **What a row says.** `head_overlap` on the PR row of `GET /api/stage-tracker`
-names the pull requests it overlaps with and at which level, its position in
-its train, the members ahead whose merge will (`rebase_after`) or may
-(`may_rebase_after`) force it to rebase, and the members behind that its own
-merge will force to rebase (`forces_rebase_of`). `note` says the same in one
+names the pull requests it overlaps with and at which level — each with
+`measured`, saying whether the level is a trial merge's answer or an
+estimate — its position in its train, the members ahead whose merge will
+(`rebase_after`) or may (`may_rebase_after`) force it to rebase, and the
+members behind that its own merge will force to rebase (`forces_rebase_of`). `note` says the same in one
 line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
-will require this PR to rebase".
+will require this PR to rebase". The Activity Monitor draws it: a muted chip
+on the PR row (**head train · 2nd of 3**) whose hover is the note, and the
+per-train **Early merge trains** rail with the members in order, their
+heads, the rebases sibling merges caused, the time since the first head, the
+consolidation signal and the merged comparison
+([#26260](https://github.com/hivecommons/hive/issues/26260)).
 
 **Measuring a train.** The comparison counts, per pull request, the heads the
 hive has listed for it (`heads`), how many of those followed the merge of a
@@ -2446,22 +2553,270 @@ are wall-clock time, not runner minutes.
 members, the files they change between them and how many of those two or
 more members change (`shared_file_share_pct`), how many member pairs change
 the same lines, the issues every member closes, the author kind every
-member has, and `trial_merge` (`not-run`: no trial merge of the members
-together is made). `candidate` is true when every member closes the same
+member has, and `trial_merge` — `clean` or `conflict` when the members were
+merged together on the local mirror, `not-run` until a trial of that train
+was made. `candidate` is true when every member closes the same
 issue, or every member has the same kind of author and at least
 `consolidation_min_file_share_pct` (default 50) of the train's files are
 shared. It is a signal for a person. The hive does not consolidate, close
 or retarget pull requests because of it.
 
-**Limits.** Repositories with auto-merge off are not compared, because no
-lane lists them. A file list longer than 300 files is cut there and the row
-says `truncated`. Nothing yet acts on the order: which member is reworked,
-rebased or updated first is unchanged
-([#26258](https://github.com/hivecommons/hive/issues/26258),
-[#26263](https://github.com/hivecommons/hive/issues/26263)). The board's
+**Limits.** A repository with auto-merge off has no merge lane, so its
+heads are reported by the observe-only pass that already stages its pull
+requests (`observeAutoMergeOffRepo`): the same budgeted file-list reads, no
+write ([#26260](https://github.com/hivecommons/hive/issues/26260)). A file list longer than 300 files is cut there and the row
+says `truncated`. The hand-out of rework and review follows the trains
+([Outside merge trains first](#outside-merge-trains-first)); which member
+gets the branch update is unchanged
+([#26258](https://github.com/hivecommons/hive/issues/26258)); the merge
+slot now follows the priority mark
+([#26438](https://github.com/hivecommons/hive/issues/26438)). The board's
 drawing of these fields is
-[#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
-[#26264](https://github.com/hivecommons/hive/issues/26264).
+[#26260](https://github.com/hivecommons/hive/issues/26260); the exact overlap
+from trial merges is described below
+([#26264](https://github.com/hivecommons/hive/issues/26264)).
+
+### The train pull request: one pull request lands a train
+
+`auto_merge.train_pull_request`
+([#26268](https://github.com/hivecommons/hive/issues/26268)) is the other
+landing path of the hybrid merge queue, for a base that has no usable native
+merge queue: where the native queue tests stacked entries in merge groups,
+the train pull request tests them as what they are — one pull request. Off
+by default and opt-in per repository and base.
+
+**What it does.** When the front of a train on a served base reaches the
+merge point (every lane gate passed), the hive builds one throwaway branch,
+`hive-train-pr/<base>/<front>`, by merging the members' **exact heads**
+onto the current base tip in train order — through GitHub's own
+"Merge a branch" endpoint, so the hive needs no local mirror of the
+repository — and opens **one** pull request from that branch. The batch is
+the train's first `batch_size` ready members (default 5, capped at 8); a
+train of one gains nothing and merges the ordinary way. The pull request
+passes through the base's own required checks and review rules like any
+other, and the hive merges it with a merge commit, pinned to its head.
+Every member's head commit is then an ancestor of the base, so GitHub
+marks every member's pull request merged. No member branch gets a new
+head: the current-base refresh a behind member would otherwise pay is the
+merge the train branch already made, and it is tested on exactly the tree
+the base will have. One CI cycle lands `k` members instead of one.
+
+**Which pull requests are ready.** On a served base a pull request is ready
+once every gate of its merge lane passed on its current head, including one
+that only waits for a base-refresh slot
+(`base-refresh:refresh-slots-in-use`, `base-refresh:queued-behind#<n>`). Two
+or more ready pull requests in the same lane form one train there, whether
+or not they change the same files. A pull request still in its soak is not
+ready. A behind head whose train pull request could not be built is not
+merged as it is: it waits at `base-refresh:train-pr-not-built` and takes the
+ordinary refresh on a later pass
+([#26719](https://github.com/hivecommons/hive/issues/26719)).
+
+**No repository CI change is needed.** The train branch is an ordinary
+branch and the train pull request an ordinary pull request: the base's own
+`pull_request`-triggered workflows report their checks on it. A repository
+whose workflows also need to run on the branch itself can add
+`hive-train-pr/**` to their `push` triggers, but nothing requires it.
+
+**What the hive checks itself.** GitHub evaluates only the train pull
+request, so the hive verifies every member's per-head policy before the
+build and again before the merge: open, not a draft, no hold label, no
+open change request, its head unchanged, its own required checks green,
+the CI-awareness merge gate, and in the self-authored lane the approval
+desk — the last two because those lanes ask them only after the point a
+waiting member is evaluated to, so the batch asks them for every member
+([#26719](https://github.com/hivecommons/hive/issues/26719)). A member
+that fails any of these leaves the batch and the train pull request is
+rebuilt without it.
+
+**While it is open.** One train pull request per base, whatever train
+built it: any other merge on the base would void the proof, so every pull
+request that reaches the merge point on the base parks instead, with the
+lane reason `train-pr:open#<n>` (stage 100, the same merge-queue wait a
+native-queue entry gets) naming the pull request that lands it. A behind
+member of the batch skips its current-base refresh: the train branch
+merges it onto the tip itself. The session survives a restart — the
+marker comment in the pull request's body is the ledger, and a restarted
+hive adopts the open pull request back from GitHub on its first lane pass.
+Every lane pass checks on the open train pull request, at most once per
+`check_every`: it lands a green one and closes one whose members or base
+moved.
+
+**What the hive leaves alone meanwhile**
+([#26761](https://github.com/hivecommons/hive/issues/26761)). The hive does
+not merge a member on its own (the lanes, the merge relay and the forge
+adapter all refuse; a relay request stays queued without spending an
+attempt), does not update a member's branch, and does not offer a member or
+the train pull request itself as rework or fix work. A push or a merge by a
+person or another bot is outside its control and voids the train, and so
+does a person's own merge from the dashboard. The merge relay is held back
+for members only: when it merges another pull request on the same base, the
+base moves and the train is rebuilt.
+
+**Title and body.** The title starts with the weightiest type among the
+members' own titles (breaking, feature, fix, docs, other) and gives their
+number, for example `✨ hive train onto v6: 2 pull requests`, so the `PR Type`
+and `PR Issue` checks accept it. The body names every member, its head and
+the issues in the member's own description. It uses no closing keyword: the
+members close their issues.
+
+**Failures.**
+
+- A required check red on the combined tree: the batch is **bisected** —
+  halved, rebuilt and retested, about log2(k) builds per broken batch —
+  until one member fails alone. That member leaves the train with
+  `required-check-failing:<check>` and is not tested again at the same
+  head; the rest re-form. After `max_builds` (default 8) builds the train
+  gives the base back to the one-front-at-a-time drain for an hour.
+- An outside merge that moves the base voids the proof; the train pull
+  request is closed and rebuilt from the new tip. The branch's own tip is
+  read for this. A move that changed only release notes does not count, as in
+  the current-base gate.
+- A member that conflicts with the combined tree (two members changing
+  the same lines, both clean against the base alone) leaves the batch;
+  the members ahead of it land and the train re-plans it.
+- Checks that never finish within `proof_ttl` (default 90m) close the
+  train pull request and give the base to the ordinary drain for six
+  hours.
+- A merge GitHub refuses for a missing approving review parks the members
+  at `merge-refused:review-required` (085): a person approves the train
+  pull request itself, and the landing proceeds.
+
+**Where it does not run.** The native merge queue wins wherever
+`auto_merge.native_merge_queue` serves the base; a base GitHub refuses
+direct merges on as merge-queue-only is not served; a repository whose
+merges go through the hive's serialized lane is not served; a repository that
+does not allow merge commits cannot land one (GitHub would not mark the
+members merged) and is not served. Per-member DCO and changelog policy is
+the hive's to check (above), but the base's own checks must also be able
+to pass a combined pull request: a repository whose required checks are
+bound to a pull request's own number or author (a number-bound changelog
+guard, a DCO gate that does not exclude the App's merge commits) cannot
+use the train pull request. Setting `auto_merge.train_pull_request` off
+restores the one-front-at-a-time drain; an open train pull request is
+left for a person or closes when its checks fail.
+
+**Why was none built?** Each lane pass logs one INFO line per base the
+setting covers, `train pull request: pass`, with `served` and
+`not_served_why`, the `front`, the `ready` members and the `decision`, for
+example `not built: fewer than two pull requests passed every gate of this
+lane`.
+
+**Cost.** One CI run per batch when green (`ceil(N/k)` for a train of N),
+plus about log2(k) per broken batch; one pull request and one merge
+commit per batch on the base; no new head on any member branch. While a
+train pull request is open the base's other pull requests wait (any
+landing would void the proof), exactly as they wait behind a front today.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `auto_merge.train_pull_request.enabled` | `false` | Turns the train pull request on. |
+| `auto_merge.train_pull_request.repos` | unset (every watched repo once enabled) | `owner/repo` allow-list, matched case-insensitively. |
+| `auto_merge.train_pull_request.bases` | unset (all served bases of allowed repos) | Exact `owner/repo#base` allow-list; branch names are case-sensitive. |
+| `auto_merge.train_pull_request.batch_size` | `5` | Members one train pull request carries (2–8). |
+| `auto_merge.train_pull_request.max_builds` | `8` | Builds (bisection included) one train may spend before the base drains one front at a time. |
+| `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
+| `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
+
+**Turning it on.** The seven settings can be changed without editing
+`hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
+the dashboard under **Settings → Features → Auto-merge → Merge train → Train
+pull request**, or through the owner-only settings API. A save applies on the
+merge lanes' next pass, with no restart, and is kept across restarts. For one
+repository and one base with two pull requests per train pull request:
+
+```
+PUT /api/config/auto-merge
+{"train_pull_request": {"enabled": true, "repos": ["owner/repo"], "bases": ["owner/repo#main"], "batch_size": 2}}
+```
+
+A key left out keeps its value; `repos` and `bases` are each replaced whole,
+and `[]` clears one. An empty `repos` list means every watched repository,
+and an empty `bases` list every base of those repositories without a native
+merge queue. The save is refused with nothing changed when a value is out of
+range, a repository is not in `project.repos`, a base belongs to a repository
+that a non-empty `repos` leaves out, or a listed base is one
+`auto_merge.native_merge_queue` serves, because the train pull request would
+never run there. `GET /api/config/governor` returns the values in effect
+under `auto_merge.train_pull_request`.
+
+Know two things first. While a train pull request is open, the base's other
+pull requests wait behind it. And a merge on the base by anything else, for
+example a merge bot that acts on labels, voids it: the hive closes it and
+builds and tests it again from the new tip. On a base where such a bot merges
+often, a train pull request may never finish.
+
+### Outside merge trains first
+
+Every merge into a base can make the members of a merge train stale again,
+so work spent on a waiting member is the work most likely to be redone. A
+pull request in no train has no such risk. With
+`auto_merge.pr_overlap.outside_trains_first` (default on,
+[#26263](https://github.com/hivecommons/hive/issues/26263)) the hive hands
+out in this order:
+
+1. priority items, in a train or not, in the order the priority rule gives
+   them ([#26224](https://github.com/hivecommons/hive/issues/26224));
+2. pull requests outside every merge train, in the lane's own order (oldest
+   first);
+3. members of merge trains, in the lane's own order.
+
+On the issue lanes an item the operator pinned in the queue is still listed
+ahead of all three. The pin is order only: a member withheld by the rule
+below stays withheld.
+
+Step 3 comes after step 2 only while more than `outside_trains_threshold`
+(default 0) pull requests outside trains are ready to merge or up for rework
+in the same repository. With the default the trains are worked as soon as
+nothing else is waiting.
+
+**Only the front is rebased.** A train member that is not the front and
+whose only problem is its base (it is behind or conflicting, has no failing
+check of its own and no changes requested) is not offered at all. It is on
+the lane's `withheld` list with reason `merge_train_waits_for_front` and
+reads "merge train · 3rd of 5 · rebased when it reaches the front". A
+waiting member with a defect of its own is still offered and carries
+`merge_train_no_rebase`: fix the defect, do not rebase or update the branch.
+That mark is information for the worker; the hive does not refuse a push
+that rebases. A priority item is exempt from the withhold: a waiting member
+that is one is offered even when its base is its only problem, and then
+without the mark, because the rebase is the work.
+
+**No member waits for ever.** A member that has been in its current stage
+for `train_member_max_wait_minutes` (default 240) is handed out like a pull
+request outside trains, and its row says "waited past the limit, handed out
+now". A member with no stage record is counted from when the hive first saw
+it in a train; that time is kept in memory, so a restart starts it again.
+
+**Where it applies.** The role-work lanes of
+`GET /api/contribute/role-work` (rework for the issue lanes, review order
+for the reviewer lane, where nothing is withheld) and the fix selection of
+connected relays. The rework an idle relay is handed from its lane
+([#26249](https://github.com/hivecommons/hive/issues/26249)) and the
+hive-authored rework offered to scanner workers
+([#26253](https://github.com/hivecommons/hive/issues/26253)) are read from
+that same lane, so they follow it too. The rule is one function, `github.DecideMergeTrainHandout` with
+`github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
+in memory; a hand-out point that has no facts younger than ten minutes (or than
+two tracker cache lifetimes, `dashboard.stage_tracker.cache_ttl_s`, when that
+is longer) hands out as before. It does not yet order the fix queue's stored
+order, or the branch-update and merge slot
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The hive's own
+fixer and the contributor nudge (the fix queue's entry point) follow the rule
+too ([#26289](https://github.com/hivecommons/hive/pull/26289)): they read the
+member's seat from the stage record instead of the tracker's facts, so a
+waiting member whose only problem is its base gets no fixer rebase and no fix
+task, a rebase the train itself requested still dispatches, and the same
+`train_member_max_wait_minutes` bound releases a seat that waited too long.
+The priority exemption is the lane's: the engine's paths cannot see stars or
+end-user issues, so a priority member's rebase waits for its front, a worker
+the lane hands it to, or the max-wait release.
+
+**Seeing it.** A train member's row carries `head_overlap.handout` with the
+reason and the line "merge train · worked after 3 pull requests outside
+trains". `GET /api/status` carries `merge_trains`: per repository the pull
+requests in trains, outside trains, not yet compared, waiting outside
+trains, withheld and put after.
 
 ### Trusted-author auto-merge
 
@@ -2542,8 +2897,7 @@ A PR is labelled only when all of these hold:
 - it carries neither `lgtm` nor `approved` yet, and this head has not already
   been labelled by the pass;
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
-  `stage/045-needs-decision`, `stage/085-needs-decision`,
-  `conflicts-with-open-pr` or WIP label;
+  `stage/045-needs-decision`, `stage/085-needs-decision` or WIP label;
 - it wears no `size/xl` or `size/xxl` label: an oversize change stays a
   person's call even from a trusted lane
   ([#24266](https://github.com/hivecommons/hive/issues/24266));
@@ -2739,6 +3093,9 @@ A PR merges through this tier only when all of the following hold:
     with `contributor-lane:no-linked-issue`. The marker's `tier=` must be in
     `require_tiers` (`contributor-lane:claim-tier-untrusted`) and it must say
     `verified=true` (`contributor-lane:claim-unverified`).
+    A released claim only supplies context for a refusal. If the author's
+    registry tier is below `require_tiers`, the skip reason is
+    `contributor-lane:claim-tier-untrusted`.
   - **Auto-promotion**: when the marker path fails on tier, the conservative
     clean-history ratchet (`auto_merge.contributor_tier.auto_promote_after_merged`,
     default 5; negative disables) admits the author if their last N merged
@@ -2970,7 +3327,14 @@ A PR merges through this tier only when all of the following hold:
   ever asked, so a head with no verdict skips with
   `contributor-lane:review-off` instead and parks at
   `085-needs-decision`: a person merges it, or the owner turns the swarm on
-  or `require_reviewer_verdict` off. A `requires_human` verdict a
+  or `require_reviewer_verdict` off. The pair is a configuration
+  contradiction, so the hive reports it on its own dashboard as a config
+  error (alert `config-review-verdict-without-dispatch`) at boot, after
+  every `hive.yaml` reload and after every config save, naming both
+  settings and the fix; the held rows read "waiting for a review that is
+  switched off" with the same fix, and the review-stall fleet report keeps
+  firing until the pair is resolved. Neither setting is changed for the
+  owner (hivecommons/hive#25484). A `requires_human` verdict a
   trusted merger answered on the head clears this gate; on a PR no diff
   fence trips, the lane itself records a trusted merger's typed
   `/hive decision approve` posted after the head as that answer (the same
@@ -3134,7 +3498,10 @@ last 50 completed runs in the repository; a workflow that ran on the head but
 not in that window, such as a nightly suite dispatched on the PR branch, is
 read by workflow ID). The relevant workflows are those that ran on the head
 (any event) and those that normally run for pull requests, so a nightly-only
-workflow that never runs for PRs does not stretch every soak. The effective
+workflow that never runs for PRs does not stretch every soak. Once one pull
+request run of a workflow has been measured, its `push` and `schedule` runs are
+left out of its typical time: a workflow can do far more work after a merge
+than on a pull request. The effective
 soak is `max(contributor_lane.soak_minutes, slowest typical + margin_minutes)`,
 capped at `max_soak_minutes` (6h); it never shortens the configured soak. The
 soak clock still starts when the required checks go green, so a run in flight
@@ -3164,25 +3531,55 @@ the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
 through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
 attempt, so a restart does not reset it). The same switch lets it re-run the red
-runs on a head a worker released as `no_work_needed`.
+runs on a head a worker released as `no_work_needed`. Turn it on under
+**Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
+`ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
+next pass, without a restart.
 
-This re-run never touches a `cancelled` run. The Actions API says who started a
-run, not who or what cancelled it: a person, a concurrency group and a job's own
-`timeout-minutes` all end `cancelled`. So that a person's cancel stands, every
-cancelled run is left alone, and once only cancelled runs hold the head back the
-pull request is parked at 085 as `ci-rerun-cancelled:<workflow>`. The separate
-one-time re-run of a cancelled *required* check on an approved head
-(`check-cancelled:rerun`) is not governed by this switch.
+A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
+that timed out or never got a runner (not on the `no_work_needed` path, which
+leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
+but only when GitHub's annotation on every cancelled job says the job exceeded
+its maximum execution time *and* the job ran at least the `timeout-minutes` its
+workflow gives it. A person's cancel or a concurrency group leaves no such
+annotation, and a job's own code can print one with the same words, but it
+cannot stretch the span GitHub records for the job without limit: the runner
+enforces `timeout-minutes`, and a person's cancel stops a job before its limit
+fires — except that the job's `always()` and `cancelled()` steps keep running
+through GitHub's cancellation grace period (about five minutes), which the
+recorded span includes. A forged annotation therefore passes only when a
+person's cancel lands inside that window of the limit, and the re-run budget
+caps what even that can cost. So that a person's cancel stands, every other
+cancelled run is left alone, and once only those hold the head back the pull
+request is parked at 085 as
+`ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
+*required* check on an approved head (`check-cancelled:rerun`) is not governed
+by this switch.
 
 While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
-"nothing to change" is never re-run this way, and the hive never pushes a commit
+"nothing to change" is re-run this way only in the case below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old
 one. To let an optional workflow's result not matter, list it in
 `ignore_workflows`.
+
+**An optional run that never got a runner is re-run too.** When GitHub cannot
+find a runner for a job, it cancels the job, writes the annotation "The job was
+not acquired by Runner of type hosted even after multiple attempts" on it, and
+ends the run `failure`. Nobody cancelled that run and none of its code ran. With
+`auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of
+such a run, within the same `max_per_head` bound, when every job of the run that
+neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
+and no steps, and carries that annotation. A run on the same head that timed
+out or ended `stale` is re-run with it, within the same bound. Any other
+`failure` run on the head stops it, because that one needs a fix. Where GitHub
+refuses this re-run, or the write-back gate is closed, the row stays a failed
+optional run (`ci-failed-run:`) for a person and is not parked as
+`unauthorized:rerun-ci`: a refusal can be answered before the hive has read the jobs, so
+it cannot tell a never-got-a-runner run from a real failure.
 
 **A required check no job produces is named.** An approved head that has waited
 `auto_merge.ci_rerun.required_check_report_grace` for a required check, with
@@ -3240,6 +3637,13 @@ GitHub acts on a closing keyword anywhere in a commit message, even inside
 backticks. When the hive builds the squash message it rewrites a reference
 quoted in code, so `Fixes #12` given as an example lands as `Fixes issue 12`
 and closes nothing. A closing trailer outside code is kept.
+
+A closing trailer in a commit message is not kept when the PR body says that
+issue stays open (`#N stays open`, or a `Refs #N` / `Part of #N` line that says
+the work is partial): the merge would close an issue the PR left open. The
+hive refuses the merge with `closing-contradiction-commit:#N` until the commit
+message is reworded or the body no longer says the issue stays open
+([#26452](https://github.com/hivecommons/hive/issues/26452)).
 
 ### Issues close only after the merge
 
@@ -3552,7 +3956,18 @@ nothing to fix, and adopting it would land the issue twice. Its one notice
 is the duplicate-fix sweep's gated `<!-- hive:duplicate-fix -->` comment;
 the tracker pill reads *Duplicate of #winner · needs a pick*, and *Let hive
 decide* on either row closes it as superseded
-([#15469](https://github.com/hivecommons/hive/issues/15469)). Upstream of
+([#15469](https://github.com/hivecommons/hive/issues/15469)). The guard
+also reads the sweep's superseded notice directly — once per head — when
+the lane reason still names an older state: a loser parked for its red CI
+before the sweep resolved its pair keeps reason `check-failing:…` until the
+next lane pass records the duplicate-of hold, and without the notice read
+the 07x pass would nudge its relay into a fix session that keeps pushing
+heads to a superseded PR (hivecommons/pluk#714,
+[#26367](https://github.com/hivecommons/hive/issues/26367)). A remembered
+notice only stands while the keeper it named is still open — the keeper's
+live state is re-read each pass, so a settlement voided by its keeper
+closing lifts the suppression on an unchanged head exactly as the gate's
+fresh read un-settles the pair. Upstream of
 the train, an open PR's webhook that covers an issue also releases any
 contributor task already dispatched on it (see
 [operator-reference.md § Open-PR dispatch guard](operator-reference.md#open-pr-dispatch-guard-and-duplicate-fix-sweep-scanner)),
@@ -3578,7 +3993,24 @@ and #B claim issue #N. Keep #B, close #A — or keep #A, close #B"). A
 recorded trusted decision on a PR's head (the tracker's Approve, or any
 `/hive decision` on it — the downstream gates still judge the merge) is
 what lifts the gate for that PR; closing the other ends it
-([#15810](https://github.com/hivecommons/hive/issues/15810)).
+([#15810](https://github.com/hivecommons/hive/issues/15810)). One decision
+the gate no longer waits for: a pair the **duplicate-fix sweep already
+settled**. The sweep's superseded notice on the losing PR names the keeper,
+and the gate reads it through the same authorship-verified marker read the
+sweep's own announced-close retry uses — a marker anyone else typed is not
+the hive's word, a notice the hive cannot attribute settles nothing, and
+the named keeper is re-read and must still be open before its name parks
+anything. The settled keeper is admitted (the survivor no longer
+sits behind its own loser, as #26145 sat behind #26161), and the settled
+loser is held out as the sweep's duplicate behind the keeper the notice
+names — parked with its author exactly like a loser the winner rule
+picked — instead of waiting on a person at 085. This binds the claim gate
+above, the pair the lanes split; a settled pair within one lane still
+yields to the winner rule's own pick, which sees both PRs where the gate
+sees one. An escalation notice (a
+red or stale keeper against a green loser) settles nothing: the owner is
+already picking
+([#26367](https://github.com/hivecommons/hive/issues/26367)).
 
 Both rules judge **heads at the merge gate only**: a head the lane last saw
 green with every required verdict recorded, the readiness a train seat needs
@@ -3588,7 +4020,12 @@ the lane evaluates it on its normal path, so its row reads CI running /
 review pending, never *needs a pick* or *needs decision*. Should that head
 reach the merge point it is held there instead of merging — on an undecided
 claim conflict, or behind the PR that already holds its issue — and from the
-next pass it is held at the gate like any other. Within one lane the first
+next pass it is held at the gate like any other. The duplicate-fix sweep's
+settled loser is the one exception: it is held whatever its head's
+readiness, because the settlement does not depend on it — a red-CI loser
+kept riding its normal path to a "fix your CI" nudge and another pushed
+head otherwise (hivecommons/pluk#714,
+[#26367](https://github.com/hivecommons/hive/issues/26367)). Within one lane the first
 PR at the merge point takes the issue; when several are already at the gate
 the pick is the usual green-first, then earlier-opened. The pick then
 **stands** until the kept PR closes or is blocked for good (a person merges

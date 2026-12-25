@@ -236,7 +236,12 @@ func (c *Engine) planDuplicateHolds(ctx context.Context, plan *mergeTrainPlan, l
 	if len(holds) == 0 {
 		return prs
 	}
-	plan.duplicates = map[int]mergeTrainDuplicateHold{}
+	// planClaimConflicts has already seeded the duplicate-fix sweep's
+	// settled losers here (hivecommons/hive#26367); keep them, so the
+	// one-PR-per-issue holds land beside rather than over them.
+	if plan.duplicates == nil {
+		plan.duplicates = map[int]mergeTrainDuplicateHold{}
+	}
 	for _, h := range holds {
 		plan.duplicates[h.Number] = h
 		c.info("merge train: held as duplicate", "repo", displayRepo, "pr", h.Number, "winner", h.Winner, "issue", h.Issue, "lane", plan.lane)
@@ -366,6 +371,41 @@ func (c *Engine) claimConflictOtherOpen(ctx context.Context, owner, repo, displa
 	return strings.EqualFold(live.GetState(), "open")
 }
 
+// duplicateFixSettlement reads, through the optional transport hook, the
+// keeper the duplicate-fix sweep's superseded notice on owner/repo#number
+// named: 0 when the sweep has not settled this PR — no notice, an
+// escalation notice that parks the pair for the owner, or a transport
+// without the hook (a bare Engine in tests). A read that fails answers 0
+// and the caller keeps its hold, so the gate fails safe, as the fresh
+// single-PR read does (claimConflictOtherOpen). The claim-conflict gate
+// reads this fresh every pass (planClaimConflicts's settlementFor memo);
+// only the 07x interrupt guard may use the per-head cache
+// (duplicateFixSupersededOnHead), because a settlement posted on an
+// unchanged head must bind the next sweep while the guard only trades
+// freshness for one comment walk per head — and the guard's cached keeper
+// still yields to the same void this read applies: it is re-checked
+// against the keeper's live state, so a keeper that closed without
+// merging un-settles the guard exactly as a fresh read here un-settles
+// the gate.
+func (c *Engine) duplicateFixSettlement(ctx context.Context, owner, repo, displayRepo string, number int) int {
+	if c == nil {
+		return 0
+	}
+	hook, ok := c.transport.(duplicateFixSettlementTransport)
+	if !ok {
+		return 0
+	}
+	keeper, superseded, err := hook.DuplicateFixSupersededBy(ctx, owner, repo, number)
+	if err != nil {
+		c.debug("merge train: could not read the duplicate-fix settlement; the claim-conflict hold stands", "repo", displayRepo, "pr", number, "error", err)
+		return 0
+	}
+	if !superseded {
+		return 0
+	}
+	return keeper
+}
+
 // planClaimConflicts holds every lane candidate whose closing issue another
 // open PR of the repository also claims, unless a human decision is
 // recorded for the candidate's head. Candidates of this lane that claim
@@ -376,7 +416,17 @@ func (c *Engine) claimConflictOtherOpen(ctx context.Context, owner, repo, displa
 // saw only its own (hivecommons/hive#15810). The other PR's open state is
 // confirmed with a fresh single-PR read before the hold, so a claimants
 // list that lags a close does not park the candidate past its cause
-// (hivecommons/hive#26261). Only a head at the merge gate
+// (hivecommons/hive#26261). A pair the duplicate-fix sweep already settled
+// is not parked for a person to decide again (hivecommons/hive#26367): a
+// candidate whose rival carries the sweep's superseded notice is the
+// settled keeper and is admitted — the survivor used to sit behind its own
+// loser as claim-conflict#N until a person re-decided what the sweep had
+// already decided (#26145 behind #26161) — and a candidate that itself
+// carries the notice is the settled loser, held out as the sweep's
+// duplicate behind the keeper the notice names whatever its gate
+// readiness, so it leaves review and branch refresh at once rather than
+// riding its normal path to a "fix your CI" nudge and another head
+// (pluk 714). Only a head at the merge gate
 // is held for the decision; one whose CI is still running or whose review
 // is outstanding is evaluated on its normal path and meets the same hold
 // at the merge point (hivecommons/hive#17439). Either way it leaves the
@@ -392,6 +442,19 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 		}
 	}
 	held := map[int]mergeTrainClaimConflict{}
+	superseded := map[int]mergeTrainDuplicateHold{}
+	// The notice read walks comments on GitHub, so within one pass each PR
+	// is read once no matter how many pairs name it. The memo keeps the
+	// keeper each read named (0 = not settled).
+	keepers := map[int]int{}
+	settlementFor := func(number int) int {
+		if k, ok := keepers[number]; ok {
+			return k
+		}
+		k := c.duplicateFixSettlement(ctx, owner, repo, displayRepo, number)
+		keepers[number] = k
+		return k
+	}
 	for _, pr := range prs {
 		n := pr.GetNumber()
 		if !candidate[n] {
@@ -411,6 +474,24 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 					c.info("merge train: same-issue claim conflict ended; the other PR is no longer open", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
 					continue
 				}
+				if keeper := settlementFor(n); keeper > 0 {
+					// This candidate is the sweep's settled loser: hold it
+					// out as the sweep's duplicate behind the keeper the
+					// notice names — parked with its author, out of review
+					// and branch refresh — not as an undecided conflict at
+					// 085. It is checked before the rival's own notice so
+					// a pair of losers never admits either.
+					superseded[n] = mergeTrainDuplicateHold{Number: n, Winner: keeper, Issue: issue}
+					c.info("merge train: same-issue claim conflict settled by the duplicate-fix sweep; holding this PR as its superseded duplicate", "repo", displayRepo, "pr", n, "other", o, "keeper", keeper, "issue", issue, "lane", plan.lane)
+					break
+				}
+				if settlementFor(o) > 0 {
+					// The rival is the sweep's settled loser: whoever the
+					// notice kept, this candidate does not wait behind a
+					// PR the sweep has already handed back to its author.
+					c.info("merge train: same-issue claim conflict settled by the duplicate-fix sweep; the other PR is its superseded duplicate", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
+					continue
+				}
 				held[n] = mergeTrainClaimConflict{Number: n, Other: o, Issue: issue}
 				c.info("same-issue claim conflict undecided: #"+strconv.Itoa(n)+" vs #"+strconv.Itoa(o), "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
 				break
@@ -418,15 +499,31 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 			if _, done := held[n]; done {
 				break
 			}
+			if _, done := superseded[n]; done {
+				break
+			}
 		}
 	}
-	if len(held) == 0 {
+	if len(held) == 0 && len(superseded) == 0 {
 		return prs
+	}
+	if len(superseded) > 0 {
+		if plan.duplicates == nil {
+			plan.duplicates = map[int]mergeTrainDuplicateHold{}
+		}
+		for _, h := range superseded {
+			plan.duplicates[h.Number] = h
+		}
 	}
 	kept := make([]*gh.PullRequest, 0, len(prs))
 	for _, pr := range prs {
 		h, conflicted := held[pr.GetNumber()]
+		_, lost := superseded[pr.GetNumber()]
 		switch {
+		case lost:
+			// The settled loser leaves the list here; the lane records its
+			// duplicate-of reason through mergeTrainDuplicateSkip, exactly
+			// as for a loser the one-PR-per-issue rule picked.
 		case !conflicted:
 			kept = append(kept, pr)
 		case c.mergeTrainAtGate(lane, owner, repo, pr):
@@ -515,9 +612,14 @@ func (p *mergeTrainPlan) issueTurnOf(number int) (mergeTrainIssueTurn, bool) {
 type mergeTrainIssueTurnKey struct{}
 
 // mergeTrainEvalContext is the context a lane evaluates number under: its
-// same-issue turn, if any, and its train candidate hold. The merge point
-// asks mergeTrainCandidateHold, which settles the turn first.
+// same-issue turn, if any, its train candidate hold, and the train plan
+// itself (the merge point's train-pull-request routing reads it,
+// hivecommons/hive#26268). The merge point asks
+// mergeTrainCandidateHold, which settles the turn first.
 func (c *Engine) mergeTrainEvalContext(ctx context.Context, plan *mergeTrainPlan, number int) context.Context {
+	if plan != nil {
+		ctx = context.WithValue(ctx, mergeTrainPlanKey{}, mergeTrainPlanContext{plan: plan, number: number})
+	}
 	if t, ok := plan.issueTurnOf(number); ok {
 		ctx = context.WithValue(ctx, mergeTrainIssueTurnKey{}, func() string {
 			return c.mergeTrainIssueTurnHold(plan, number, t)

@@ -78,6 +78,16 @@ type Bundle struct {
 	// ComplexityDelta is the advisory complexity and static-warning change
 	// over the PR's touched Go files at this head; nil when not measured.
 	ComplexityDelta *ComplexityDelta `json:"complexity_delta,omitempty"`
+	// DiffSize is the PR's diff size as the forge reported it in the snapshot
+	// that started this bundle: changed files, additions and deletions
+	// (hivecommons/hive#26944). It feeds the benchmark task.size export; nil
+	// on bundles written before it was captured, and on snapshots that did
+	// not carry the numbers (listing endpoints omit them).
+	DiffSize *DiffSize `json:"diff_size,omitempty"`
+	// RulingAudit is the report-only checked-ruling audit of the verdicts
+	// this bundle records (hivecommons/hive#26175); nil when the audit did
+	// not run. Reported only: nothing gates on it.
+	RulingAudit *RulingAudit `json:"ruling_audit,omitempty"`
 	// ControlWindow is the prospectively assigned dispatch arm at PR open
 	// time: on = Hive dispatch enabled, off = scheduled control window.
 	// Empty means unassigned/unknown, never an inferred on-arm observation.
@@ -90,6 +100,16 @@ type Bundle struct {
 	Signed        bool      `json:"signed"`
 	Hash          string    `json:"hash,omitempty"`
 	Signature     string    `json:"signature,omitempty"`
+}
+
+// DiffSize is the PR's diff size as the forge reported it when the bundle
+// started (hivecommons/hive#26944): changed files, additions and deletions.
+// The benchmark export folds it into task.size with a bucket over additions
+// plus deletions. It is a size signal only: nothing gates on it.
+type DiffSize struct {
+	ChangedFiles int `json:"changed_files"`
+	Additions    int `json:"additions"`
+	Deletions    int `json:"deletions"`
 }
 
 // ComplexityDelta is the base-to-head change in cyclomatic complexity and
@@ -115,6 +135,51 @@ type ComplexityFunction struct {
 	File  string `json:"file"`
 	Name  string `json:"name"`
 	Cyclo int    `json:"cyclomatic"`
+}
+
+// RulingAudit is the report-only checked-ruling audit of a bundle's verdicts
+// (hivecommons/hive#26175): each finding a reviewer verdict cites is checked
+// against the PR diff the ruling was recorded for — the same anchors an
+// inline review comment must sit on — and the counts and failures are
+// recorded here. The fork's evidence audit (tuna-os/hive-lite#212) found
+// rulings resting on facts that were not there, so the citation check is
+// recorded beside the ruling; it is evidence for an operator, never a gate:
+// a failing citation changes no verdict, no routing and no merge.
+//
+// The audit is folded in as verdicts are recorded, so the counts are
+// cumulative over audited verdicts and Failures is deduplicated. Counts are
+// honest about what could not be checked: a finding whose path is not among
+// the PR's changed files counts as outside_change (it may cite an unchanged
+// file, which only the repo tree could verify), one whose diff was not read
+// in full counts as unchecked, and one on a changed file with no readable
+// patch counts as no_patch. Verdicts whose head the PR had already left when
+// the audit read the diff count as skipped, because the diff would not be
+// the one they were recorded against.
+type RulingAudit struct {
+	AuditedAt time.Time `json:"audited_at"`
+	// FilesComplete is false when the changed-file list behind the audit was
+	// partial (the PR is larger than the anchor fetch reads, or the forge
+	// could not be read), so a path missing from it counts as unchecked
+	// rather than outside_change.
+	FilesComplete         bool                 `json:"files_complete"`
+	VerdictsAudited       int                  `json:"verdicts_audited"`
+	VerdictsSkipped       int                  `json:"verdicts_skipped,omitempty"`
+	FindingsChecked       int                  `json:"findings_checked"`
+	FindingsUncited       int                  `json:"findings_uncited"`
+	FindingsOutsideChange int                  `json:"findings_outside_change,omitempty"`
+	FindingsNoPatch       int                  `json:"findings_no_patch,omitempty"`
+	FindingsUnchecked     int                  `json:"findings_unchecked,omitempty"`
+	Failures              []RulingAuditFailure `json:"failures,omitempty"`
+}
+
+// RulingAuditFailure is one finding citation that failed its check: the file
+// is in the change but the cited line is not one an inline comment could sit
+// on. Reason is line_not_in_change.
+type RulingAuditFailure struct {
+	Perspective string `json:"perspective"`
+	Path        string `json:"path"`
+	Line        int    `json:"line,omitempty"`
+	Reason      string `json:"reason"`
 }
 
 // Author identifies the PR author. Kind is one of human, agent or bot. For
@@ -476,6 +541,16 @@ func (b *Bundle) Validate() error {
 				bad("shadow.intent: exactly would_have_blocked is required")
 			}
 			validateShadowGate("shadow.intent", g, bad)
+		}
+	}
+	if ra := b.RulingAudit; ra != nil {
+		if ra.AuditedAt.IsZero() {
+			bad("ruling_audit: audited_at is required")
+		}
+		for i, f := range ra.Failures {
+			if f.Perspective == "" || f.Path == "" || f.Reason == "" {
+				bad("ruling_audit.failures[%d]: perspective, path and reason are required", i)
+			}
 		}
 	}
 	if bf := b.Backfill; bf != nil {

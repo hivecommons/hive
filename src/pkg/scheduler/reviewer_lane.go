@@ -235,6 +235,10 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 			"Nothing to adjudicate — stand down this kick. Do NOT go hunting for other work.\n", idleReason
 	}
 
+	// The rows this kick hands the in-pod adjudicator are its own for the
+	// hold window: a farm adjudicator is not offered them meanwhile.
+	noteReviewerLaneInPodOffer(time.Now())
+
 	// The shipped template renders the same contract from
 	// pkg/policies/defaults/reviewer-lane.md. It is proven byte-identical to the
 	// fallback below by TestReviewerLaneTemplate_ByteIdenticalToBuilder, so this
@@ -322,7 +326,9 @@ func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, w
 	b.WriteString("        gh pr checkout <number> → fix → commit -s → git push\n")
 	b.WriteString("        Do NOT open a replacement PR.\n")
 	b.WriteString(fmt.Sprintf("     d. After completing the mandatory audit below, return it to the automated lane and mark your pass:\n"+
-		"        gh pr edit <number> --remove-label needs-human --add-label %s\n", ReviewerPassedLabel))
+		"        gh pr edit <number> --add-label %s\n", ReviewerPassedLabel))
+	b.WriteString("        Leave needs-human on: Hive refuses an agent's request to remove it, and the whole\n")
+	b.WriteString("        command with it. Hive takes its own needs-human off once CI is green on that head.\n")
 	b.WriteString("  2. DE-ESCALATE — the failure was environmental (base-branch regression since\n")
 	b.WriteString("     fixed, infra flake). If the branch is behind its base, rebase it on the\n")
 	b.WriteString("     base and push. If it is current, push NOTHING: no empty, no-op or\n")
@@ -332,7 +338,8 @@ func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, w
 	b.WriteString("     hive-baseline-check.sh <owner/repo> '<check>' <number> --json prints for\n")
 	b.WriteString("     each failing check, so Hive re-runs them. Then complete the mandatory\n")
 	b.WriteString("     audit below, then\n")
-	b.WriteString(fmt.Sprintf("        gh pr edit <number> --remove-label needs-human --add-label %s\n", ReviewerPassedLabel))
+	b.WriteString(fmt.Sprintf("        gh pr edit <number> --add-label %s\n", ReviewerPassedLabel))
+	b.WriteString("     and leave needs-human on, as in 1d.\n")
 	b.WriteString("  3. RECOMMEND-CLOSE — duplicate, superseded, or irreparably lossy: complete the\n")
 	b.WriteString("     mandatory audit below using its recommend-close review body, then mark the\n")
 	b.WriteString(fmt.Sprintf("     verdict delivered so it is never repeated:\n"+
@@ -428,18 +435,49 @@ type ciFailingRow struct {
 	// HiveBotAuthored is the writer's verdict that one of this hive's own
 	// identities authored the PR (writeMergeEligible, hivecommons/hive#23127).
 	HiveBotAuthored bool `json:"hive_bot_authored"`
+	// HeadSHA is the head the writer's enumeration saw (hivecommons/hive#26540).
+	HeadSHA string `json:"head_sha"`
 }
 
 // reviewerWorkRows returns the adjudicable escalated rows of raw
 // ci-failing.json bytes, unsorted; formatReviewerWorkList renders them and
 // ReviewerLaneQueuedWork counts them, so the two cannot disagree.
 func reviewerWorkRows(data []byte) []ciFailingRow {
+	all := reviewerLaneAllRows(data)
+	claimed := reviewerLaneFarmClaimed.Load()
+	if claimed == nil {
+		return all
+	}
+	// A farm adjudicator holds a live lane claim on the row
+	// (hivecommons/hive#26216): it is that worker's, so it is left out of
+	// the in-pod work list and count until the claim is released or expires.
+	rows := make([]ciFailingRow, 0, len(all))
+	for _, row := range all {
+		if (*claimed)(row.Repo, row.Number) {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// reviewerLaneAllRows is every row awaiting adjudication, whoever is working
+// it: escalated, hive-authored, and carrying none of the three verdict labels.
+// Data that does not parse holds no rows.
+func reviewerLaneAllRows(data []byte) []ciFailingRow {
+	rows, _ := parseReviewerLaneRows(data)
+	return rows
+}
+
+// parseReviewerLaneRows is reviewerLaneAllRows with the parse error, for a
+// caller that must tell an empty lane from an unreadable one.
+func parseReviewerLaneRows(data []byte) ([]ciFailingRow, error) {
 	var payload struct {
 		Items     []ciFailingRow `json:"ci_failing"`
 		Escalated []ciFailingRow `json:"escalated"`
 	}
-	if json.Unmarshal(data, &payload) != nil {
-		return nil
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, err
 	}
 	var rows []ciFailingRow
 	seen := make(map[string]bool, len(payload.Items)+len(payload.Escalated))
@@ -475,7 +513,7 @@ func reviewerWorkRows(data []byte) []ciFailingRow {
 		}
 		rows = append(rows, pr)
 	}
-	return rows
+	return rows, nil
 }
 
 // formatReviewerWorkList renders the reviewer work list from raw
@@ -509,19 +547,7 @@ func formatReviewerWorkList(data []byte) string {
 	// ci-failing.json written by an older hub, or a forge that omitted the
 	// field) sort LAST and keep the old proxy among themselves: an unproven
 	// age must not jump ahead of a measured one.
-	sort.Slice(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		if a.CreatedAt.IsZero() != b.CreatedAt.IsZero() {
-			return !a.CreatedAt.IsZero()
-		}
-		if !a.CreatedAt.IsZero() && !a.CreatedAt.Equal(b.CreatedAt) {
-			return a.CreatedAt.Before(b.CreatedAt)
-		}
-		if a.Repo != b.Repo {
-			return a.Repo < b.Repo
-		}
-		return a.Number < b.Number
-	})
+	sortReviewerLaneRows(rows)
 
 	var b strings.Builder
 	for i, pr := range rows {
@@ -564,4 +590,22 @@ func orUnknown(v string) string {
 		return "unknown"
 	}
 	return v
+}
+
+// sortReviewerLaneRows orders rows oldest first by true creation time, rows
+// of unknown age last (see formatReviewerWorkList for why).
+func sortReviewerLaneRows(rows []ciFailingRow) {
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.CreatedAt.IsZero() != b.CreatedAt.IsZero() {
+			return !a.CreatedAt.IsZero()
+		}
+		if !a.CreatedAt.IsZero() && !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		if a.Repo != b.Repo {
+			return a.Repo < b.Repo
+		}
+		return a.Number < b.Number
+	})
 }

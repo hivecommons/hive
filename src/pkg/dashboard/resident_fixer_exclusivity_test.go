@@ -27,9 +27,7 @@ import (
 // kick.
 func residentFixerTestState(t *testing.T, fixes ...review.PendingFix) {
 	t.Helper()
-	orig := review.ReviewDispatchStatePath
-	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "review-dispatch-state.json")
-	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(t.TempDir(), "review-dispatch-state.json")))
 	if err := review.WriteDispatchState("", review.DispatchState{GeneratedAt: time.Now(), Fixes: fixes}); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +174,7 @@ func TestResidentFixerListingNamesHolder(t *testing.T) {
 
 	// The whole listing agrees: the row is on the page named, not offered
 	// bare, and the claim on it is refused as held.
-	items, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
 	found := false
 	for _, it := range items {
 		if it.Number != oneFixerPR {

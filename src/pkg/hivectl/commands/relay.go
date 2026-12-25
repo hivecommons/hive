@@ -55,6 +55,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 		Example: `  hivectl relay start acme-opus --quota-reserve 25 -o json
   hivectl relay status acme-opus
   hivectl relay status acme-opus -o json --watch
+  hivectl relay logs acme-opus
   hivectl relay drain acme-opus
   hivectl relay pause acme-opus
   hivectl relay hand-back acme-opus
@@ -63,6 +64,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
+	cmd.AddCommand(newRelayLogsCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStartCommand(env)))
 	cmd.AddCommand(newRelaySuperviseCommand(env))
 	cmd.AddCommand(newRelayLaunchCommand(env))
@@ -180,6 +182,8 @@ func newRelayStatusCommand(env *commandEnv) *cobra.Command {
 func newRelayStartCommand(env *commandEnv) *cobra.Command {
 	var quotaReserve string
 	var wait time.Duration
+	var count int
+	var ignoreMemory bool
 	cmd := &cobra.Command{
 		Use:   "start <name>",
 		Short: "Start a relay under a detached supervisor and wait for its first status",
@@ -194,14 +198,24 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 			"Justfile named by $" + hivectl.RelayLauncherEnv + ", or the nearest one above the working directory, " +
 			"with just on PATH — and otherwise with hivectl's own built-in launcher, which runs the contributor " +
 			"container from " + hivectl.ContributorImageRef() + " with the same staging and cleanup rules, needing " +
-			"no checkout, no just and no node. krun and native (local) relays still need a checkout's launcher.",
+			"no checkout, no just and no node. krun and native (local) relays still need a checkout's launcher.\n\n" +
+			"--count N keeps exactly N copies of the relay running: <name>, <name>.2, <name>.3 and so on, each in its " +
+			"own container. Run it again with another number to scale. Scaling down stops idle copies first and lets a " +
+			"busy copy finish its task; run the command again later to stop that one. It starts only as many copies as " +
+			"fit in the free memory (HIVE_CONTAINER_MEMORY each, 4g by default) unless --ignore-memory is given. The memory " +
+			"check works on Linux only, and HIVE_CONTAINER_MEMORY=none turns it off.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("count") {
+				return env.runRelayStartCount(cmd, args[0], quotaReserve, count, wait, ignoreMemory)
+			}
 			return env.runRelayStart(cmd, args[0], quotaReserve, wait)
 		},
 	}
 	cmd.Flags().StringVar(&quotaReserve, "quota-reserve", "", "this run's quota reserve, a whole percentage from 0 to 100")
 	cmd.Flags().DurationVar(&wait, "wait", 10*time.Minute, "how long to wait for the relay's first status")
+	cmd.Flags().IntVar(&count, "count", 1, "keep exactly this many copies of the relay running, from 1 to 32")
+	cmd.Flags().BoolVar(&ignoreMemory, "ignore-memory", false, "with --count, start copies even when free memory looks too small")
 	return cmd
 }
 
@@ -246,7 +260,8 @@ func newRelayStopCommand(env *commandEnv) *cobra.Command {
 		Long: "End the relay and return once it and its container have exited. A container relay is stopped " +
 			"with its recorded docker or podman runtime (a krun container is removed); a native relay gets " +
 			"SIGTERM, then SIGKILL after 10 seconds. The relay's shutdown drops its hub connection, which " +
-			"releases any task it held. Stopping a relay that is not running succeeds.",
+			"releases any task it held. Stopping a relay that is not running succeeds. " +
+			"Copies started with 'relay start --count' are stopped too; name one copy, such as <name>.2, to stop only that one.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runRelayStop(cmd, args[0])
@@ -328,10 +343,11 @@ func (e *commandEnv) relayTarget(cmd *cobra.Command, name string) (string, strin
 	if err != nil {
 		return "", "", nil, err
 	}
-	if profile, relay := set.FindRelay(name); relay != nil {
+	profile, relay := set.FindInstance(name)
+	if relay != nil {
 		return relay.Name, profile.Hub, deps.store.InstanceStore(relay.Name), nil
 	}
-	if profile, _ := set.Find(name); profile != nil {
+	if profile != nil {
 		return profile.Name, profile.Hub, deps.store.InstanceStore(profile.Name), nil
 	}
 	return "", "", nil, &usageError{message: fmt.Sprintf("no saved hive or relay named %q; see 'hivectl hives list'", name)}
@@ -372,45 +388,56 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 	if err != nil {
 		return err
 	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	status, started, err := e.startRelayTarget(ctx, cmd, display, hive, instance, quotaReserve, wait)
+	if err != nil {
+		return err
+	}
+	e.noteChanged(started)
+	return e.reportRelayStatus(cmd, status)
+}
+
+// startRelayTarget starts one instance and waits for its first status. It is
+// the whole of `relay start <name>` and one step of `relay start --count`.
+func (e *commandEnv) startRelayTarget(ctx context.Context, cmd *cobra.Command, display, hive string, instance *hivectl.ProfileStore, quotaReserve string, wait time.Duration) (hivectl.RelayStatusV1, bool, error) {
+	var none hivectl.RelayStatusV1
 	if quotaReserve != "" {
 		if err := (hivectl.QuotaReserve{MinRemainingPct: quotaReserve}).Validate(); err != nil {
-			return &usageError{message: fmt.Sprintf("invalid --quota-reserve %q: must be a whole percentage from 0 to 100", quotaReserve)}
+			return none, false, &usageError{message: fmt.Sprintf("invalid --quota-reserve %q: must be a whole percentage from 0 to 100", quotaReserve)}
 		}
 	}
 	exe, err := relayExecutable()
 	if err != nil {
-		return fmt.Errorf("start relay %s: locate hivectl: %w", display, err)
+		return none, false, fmt.Errorf("start relay %s: locate hivectl: %w", display, err)
 	}
 	cwd, _ := os.Getwd()
 	launcher, err := hivectl.ResolveRelayLauncher(cwd)
 	if err != nil {
-		return fmt.Errorf("start relay %s: %w", display, err)
+		return none, false, fmt.Errorf("start relay %s: %w", display, err)
 	}
 	if launcher != "" {
 		if _, err := relayLookPath("just"); err != nil {
-			return fmt.Errorf("start relay %s: the relay launcher needs just on PATH: %w", display, err)
+			return none, false, fmt.Errorf("start relay %s: the relay launcher needs just on PATH: %w", display, err)
 		}
 		// Named before spawning, so a start that fails still says which
 		// Justfile it ran; stdout stays the status alone.
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher:", launcher)
 	} else {
-		// No Justfile resolved: hivectl's own launcher runs the container
+		// No Justfile resolved: the built-in launcher runs the container
 		// (#24866); no checkout, no just, no node needed.
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher: builtin (contributor image "+hivectl.ContributorImageRef()+")")
-	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	status, started, err := relayInstanceStart(ctx, hivectl.RelayStartOptions{
 		Name: display, Hive: hive, Instance: instance, Executable: exe,
 		Launcher: launcher, QuotaReserve: quotaReserve, Wait: wait,
 	})
 	if err != nil {
-		return fmt.Errorf("start relay %s: %w", display, err)
+		return status, started, fmt.Errorf("start relay %s: %w", display, err)
 	}
-	e.noteChanged(started)
-	return e.reportRelayStatus(cmd, status)
+	return status, started, nil
 }
 
 // runRelaySupervise runs the launcher `relay start` resolved — `just
@@ -513,11 +540,18 @@ func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	copiesStopped, err := e.stopRelayCopies(ctx, cmd, display)
+	if err != nil {
+		return err
+	}
 	stopped, err := relayInstanceStop(ctx, instance)
 	if err != nil {
 		return fmt.Errorf("stop relay %s: %w", display, err)
 	}
-	e.noteChanged(stopped > 0)
+	if err := e.forgetStoppedRelayCopy(cmd, display); err != nil {
+		return err
+	}
+	e.noteChanged(stopped > 0 || copiesStopped)
 	return e.reportRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))
 }
 

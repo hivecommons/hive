@@ -112,6 +112,11 @@ const (
 	// laneReworkMaxHandouts bounds how many rows one `ready` may put in the
 	// fix queue when the dispatch that follows hands out nothing.
 	laneReworkMaxHandouts = 2
+	// laneReworkDropWait is how long a row waits after the fix queue dropped
+	// its hand-out. The lane can list such a row until its stage record is
+	// refreshed; without a wait it would take every relay's hand-outs from
+	// the rows behind it.
+	laneReworkDropWait = 2 * time.Minute
 )
 
 // relayLaneReworkEnabled resolves contribute.relay_lane_rework (default on).
@@ -244,7 +249,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 	}
 	scope := acknowledgedRepoScope(c)
 	held := queueHoldSet(cfg.Hub.ContributeQueueHold)
-	takeover := cfg.Contribute.ReworkTakeoverEnabled()
+	takeover := s.laneConfig().Contribute.ReworkTakeoverEnabled()
 	store := h.stageStoreOrShared()
 	accessReads, handouts := 0, 0
 
@@ -306,8 +311,15 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			continue
 		}
 		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.NudgeHead)
+		if h.simpleWorkflow() {
+			rec.ReworkRequeue = h.simpleCountSinceDecision(stagelabels.Key(repo, row.Number), rec.ReworkRequeue)
+		}
 		if why := h.laneReworkHandoutRefusal(rec.ReworkRequeue, head, now); why != "" {
 			filtered[why]++
+			continue
+		}
+		if laneReworkRecentlyDropped(rec.ReworkRequeue, head, now) {
+			filtered[filterReworkCooldown]++
 			continue
 		}
 		checks, asks := automerge.ReasonDiagnosis(rec.Reason)
@@ -317,6 +329,18 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			Cause:    fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
 			Summary:  strings.Join(append(checks, asks...), "; "),
 			Author:   author,
+		}
+		// A parked row's recorded reason is the person's question, never the
+		// worker's job.
+		switch {
+		case row.RebaseOnly:
+			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
+		case row.CIOnly:
+			item.Cause.Check, item.Summary = "", ciOnlyAsk
+		case row.reworkAsk != "" && laneReworkReasonIsWait(rec.Reason):
+			// The record still says what the PR waited for; the row knows
+			// the defect it is offered for.
+			item.Cause.Check, item.Summary = "", row.reworkAsk
 		}
 		if _, cached := h.fixCachedPushAccess(login, repo, row.Number); !cached && h.fixPushAccessHook == nil {
 			if accessReads >= laneReworkMaxAccessReads {
@@ -353,7 +377,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			"username", login, "role", role, "pr", item.Key(), "author", author, "head", shortSHA(head), "reason", rec.Reason)
 		// The ordinary boundary dispatch decides from here: push access,
 		// the one-fixer rule against the lane's claims, the PR's live state.
-		if msg, _ := h.dispatchFixesHeld([]*ContributorConnection{c}, true); msg != nil {
+		msg, _ := h.dispatchFixesHeld([]*ContributorConnection{c}, true)
+		if !h.fixQueueHolds(item.Key()) {
+			// The dispatch dropped the row (its conflict cleared, its head
+			// moved, it closed): no worker got it.
+			h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
+		}
+		if msg != nil {
 			return msg, nil
 		}
 	}
@@ -377,7 +407,7 @@ func laneReworkRepoInScope(cfg *config.Config, scope *contributorRepoScope, repo
 // contribute.rework_author_first_window ago. An author with no relay online
 // has no first refusal to exercise, so nobody waits for one.
 func (h *ContributeWSHub) laneReworkAuthorFirst(author string, rec stagelabels.Record, now time.Time) bool {
-	if author == "" || rec.EnteredAt.IsZero() {
+	if author == "" || rec.EnteredAt.IsZero() || h.simpleWorkflow() {
 		return false
 	}
 	window := h.server.deps.Config.Contribute.EffectiveReworkAuthorFirstWindow()
@@ -402,6 +432,13 @@ func (h *ContributeWSHub) relayReworkMaxHandouts() int {
 // hand-outs per head. A count booked for another head, or before the
 // push-access check, starts over, as it does there.
 func (h *ContributeWSHub) laneReworkHandoutRefusal(st stagelabels.ReworkRequeue, head string, now time.Time) string {
+	if h.simpleWorkflow() {
+		// No wait between hand-outs, one cap on turns that moved nothing.
+		if simpleTurnsSpent(stagelabels.Record{ReworkRequeue: st}, head) {
+			return filterReworkHandoutsSpent
+		}
+		return ""
+	}
 	if !st.At.IsZero() && now.Sub(st.At) < h.reworkRequeueInterval() {
 		return filterReworkCooldown
 	}
@@ -423,6 +460,9 @@ func (h *ContributeWSHub) takeLaneReworkHandout(key, head string, now time.Time)
 		return filterReworkNoRecord
 	}
 	st := rec.ReworkRequeue
+	if h.simpleWorkflow() {
+		st = h.simpleCountSinceDecision(key, st)
+	}
 	if why := h.laneReworkHandoutRefusal(st, head, now); why != "" {
 		return why
 	}
@@ -435,4 +475,47 @@ func (h *ContributeWSHub) takeLaneReworkHandout(key, head string, now time.Time)
 		return filterReworkNoRecord
 	}
 	return ""
+}
+
+// laneReworkRecentlyDropped reports whether the fix queue dropped head less
+// than laneReworkDropWait ago, before any worker was assigned to it.
+func laneReworkRecentlyDropped(st stagelabels.ReworkRequeue, head string, now time.Time) bool {
+	return !st.DroppedAt.IsZero() && st.Head == head && now.Sub(st.DroppedAt) < laneReworkDropWait
+}
+
+// returnLaneReworkHandout takes back the hand-out takeLaneReworkHandout booked
+// for key at head, because the fix queue dropped the row before any worker was
+// assigned to it: no worker had a turn, so none is counted. At stays, so
+// contribute.rework_requeue_interval still applies in detailed mode.
+func (h *ContributeWSHub) returnLaneReworkHandout(key, head string, now time.Time) {
+	h.fixQueueMu.Lock()
+	defer h.fixQueueMu.Unlock()
+	store := h.stageStoreOrShared()
+	rec, ok := store.Get(key)
+	if !ok || rec.ReworkRequeue.Head != head || rec.ReworkRequeue.Count <= 0 {
+		return
+	}
+	st := rec.ReworkRequeue
+	st.Count--
+	st.DroppedAt = now
+	store.SetReworkRequeue(key, st)
+}
+
+// fixQueueHolds reports whether the fix queue has key (fixqueue.Item.Key)
+// queued or in flight.
+func (h *ContributeWSHub) fixQueueHolds(key string) bool {
+	sched := h.fixQueue()
+	for _, it := range sched.Queued("") {
+		if it.Key() == key {
+			return true
+		}
+	}
+	for _, d := range sched.InFlight("") {
+		for _, it := range d.Items {
+			if it.Key() == key {
+				return true
+			}
+		}
+	}
+	return false
 }

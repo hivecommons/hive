@@ -67,9 +67,7 @@ func claimLoadServer(t *testing.T) *Server {
 	if err := review.WriteArtifact(review.ReviewVerdictsPath, review.Artifact{Items: items}); err != nil {
 		t.Fatalf("WriteArtifact: %v", err)
 	}
-	orig := review.ReviewDispatchStatePath
-	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "review-dispatch-state.json")
-	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(t.TempDir(), "review-dispatch-state.json")))
 	return s
 }
 
@@ -422,5 +420,55 @@ func TestHeartbeatRenewsTheHoldersOwnClaim(t *testing.T) {
 	after, held := claims.liveClaim("reviewer", "myorg/repo1", admissionPRGreen050)
 	if !held || after.Holder != taken.Holder || !after.ExpiresAt.After(taken.ExpiresAt) {
 		t.Fatalf("after the holder's heartbeat the claim = %+v (held %v), want it renewed past %s", after, held, taken.ExpiresAt)
+	}
+}
+
+// A farm worker's presence instance (worker-<id>) differs from the instance it
+// claims under (<host>-worker-<id>); its heartbeat carries the claim instance
+// as claim_instance, and that is the holder the renewal must match.
+func TestHeartbeatRenewsTheClaimNamedByClaimInstance(t *testing.T) {
+	s := reviewerLaneAdmissionTestServer(t)
+	claims := s.clankerLaneClaims()
+	clock := time.Now()
+	claims.now = func() time.Time { return clock }
+	beat := func(claimInstance string) float64 {
+		body := map[string]any{
+			"role": "reviewer", "instance": "worker-1",
+			"items": []map[string]any{{"repo": "myorg/repo1", "number": admissionPRGreen050, "kind": "review"}},
+		}
+		if claimInstance != "" {
+			body["claim_instance"] = claimInstance
+		}
+		rec := roleWorkPost(t, s, "/api/contribute/worker-presence", admissionReviewer, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("heartbeat = %d: %s", rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("heartbeat body: %s", rec.Body.String())
+		}
+		n, _ := out["claims_renewed"].(float64)
+		return n
+	}
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", admissionReviewer,
+		map[string]any{"role": "reviewer", "repo": "myorg/repo1", "number": admissionPRGreen050, "instance": "host-a-worker-1"}); rec.Code != http.StatusOK {
+		t.Fatalf("claim = %d: %s", rec.Code, rec.Body.String())
+	}
+	taken, _ := claims.liveClaim("reviewer", "myorg/repo1", admissionPRGreen050)
+	clock = clock.Add(claims.claimTTL() - time.Second)
+
+	if n := beat(""); n != 0 {
+		t.Fatalf("a heartbeat with no claim_instance renewed %v claims held under another instance, want 0", n)
+	}
+	if n := beat("host-b-worker-1"); n != 0 {
+		t.Fatalf("a heartbeat naming another claim instance renewed %v claims, want 0", n)
+	}
+	if n := beat("host-a-worker-1"); n != 1 {
+		t.Fatalf("the farm worker's heartbeat renewed %v claims, want 1", n)
+	}
+	clock = clock.Add(2 * time.Second)
+	after, held := claims.liveClaim("reviewer", "myorg/repo1", admissionPRGreen050)
+	if !held || after.Holder != taken.Holder || !after.ExpiresAt.After(taken.ExpiresAt) {
+		t.Fatalf("after the heartbeat the claim = %+v (held %v), want it renewed past %s", after, held, taken.ExpiresAt)
 	}
 }

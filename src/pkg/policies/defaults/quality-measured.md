@@ -40,9 +40,9 @@ test problem. Check these before diagnosing any single PR:
    say so on the PR once and prefer the order that rebases the smaller diff.
    Post that overlap note once per PR and do not repeat it on later runs: a
    comment cannot be edited, so first check whether the PR already has one (a
-   note you posted earlier, or a comment carrying `<!-- hive-pr-overlap -->`,
-   which the repository's pr-overlap workflow maintains where it has one) and
-   rely on it instead of posting again.
+   note you posted earlier, or the stage tracker's `head_overlap` for this PR,
+   which names the conflicts the hive measured) and rely on it instead of
+   posting again.
 4. **Behind the base: defer to the preparation owner.** Do not update a PR
    branch merely because the base moved, even when it touches the same files
    as the merged change. On repositories that use the current-base gate

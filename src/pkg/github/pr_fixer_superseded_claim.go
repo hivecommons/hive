@@ -130,8 +130,24 @@ func (c *Client) ResolveFixerSupersededClaim(ctx context.Context, repo string, n
 			return out, nil
 		}
 		reason = res.Reason
+	} else if reason == hiveSupersededReasonNotHive {
+		// Never closed on a report, but the owner is told whether the whole
+		// change was measured on the base.
+		out.Verified = c.branchChangeOnBase(ctx, owner, name, pr)
 	}
 	return c.parkFixerSupersededClaim(ctx, repo, pr, by, reason, out)
+}
+
+// branchChangeOnBase reports that every file the branch changes is identical on
+// the base tip, so no commit of it is missing there. An unreadable or too large
+// diff is not a confirmation.
+func (c *Client) branchChangeOnBase(ctx context.Context, owner, name string, pr *gh.PullRequest) bool {
+	files, _, known, _ := c.prDiffAgainstBase(ctx, owner, name, pr)
+	if !known {
+		return false
+	}
+	match, matchKnown := c.prFilesIdenticalOnBase(ctx, owner, name, strings.TrimSpace(pr.GetBase().GetRef()), files)
+	return match && matchKnown
 }
 
 // fixerSupersededClaimRefusal checks the half of the report that is about the
@@ -196,7 +212,7 @@ func (c *Client) parkFixerSupersededClaim(ctx context.Context, repo string, pr *
 		out.Action = FixerSupersededActionAlreadyParked
 		return out, nil
 	}
-	body := renderFixerSupersededQuestion(pr, by, reason)
+	body := renderFixerSupersededQuestion(pr, by, reason, out.Verified)
 	if d := c.WritebackAllowed(repo, c.sentinelWritebackItem(pr), writeback.KindSupersessionNotice, body); !d.Allowed {
 		out.Action = FixerSupersededActionSuppressed
 		return out, nil
@@ -244,7 +260,7 @@ func fixerSupersededWhy(reason string, by int, base string) string {
 // renderFixerSupersededQuestion is the owner question: what the fixer
 // reported, why the hive did not close, and the one comment that closes it.
 // It addresses the maintainers without naming an account.
-func renderFixerSupersededQuestion(pr *gh.PullRequest, by int, reason string) string {
+func renderFixerSupersededQuestion(pr *gh.PullRequest, by int, reason string, verified bool) string {
 	base := strings.TrimSpace(pr.GetBase().GetRef())
 	named := "another pull request"
 	if by > 0 {
@@ -253,6 +269,9 @@ func renderFixerSupersededQuestion(pr *gh.PullRequest, by int, reason string) st
 	var b strings.Builder
 	fmt.Fprintln(&b, fixerSupersededMarker)
 	fmt.Fprintf(&b, "**Decision needed (maintainers):** a fixer agent reported this pull request as superseded by %s and found nothing left to push. The hive checked the report and did not close the pull request: %s.\n", named, fixerSupersededWhy(reason, by, base))
+	if reason == hiveSupersededReasonNotHive && !verified {
+		fmt.Fprintf(&b, "\nThe hive could not confirm that every change on this branch is on `%s`. Check that before you close it.\n", base)
+	}
 	fmt.Fprintln(&b)
 	fmt.Fprintf(&b, "- Head checked: %s against `%s`\n", shortHeadSHA(pr), base)
 	fmt.Fprintln(&b)

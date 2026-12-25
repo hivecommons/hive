@@ -1050,7 +1050,7 @@ An agent whose backend is a model gateway (OpenRouter, LiteLLM, vLLM, llm-d, wat
 Static lists drift as vendors ship models, so two checks keep them honest:
 
 - `TestStaticModelListsShape` (in `src/pkg/dashboard`) fails a PR if any static list is empty or has duplicates, or if a first-paint copy in `static/index.html` disagrees with its Go list.
-- The weekly [Static model list freshness](../../.github/workflows/static-model-freshness.yml) workflow compares the lists with public, keyless sources. It reports on every release line that ships the lists, one section per line: v5 (which still ships the lists and publishes only `v5-latest`, [#25245](https://github.com/hivecommons/hive/issues/25245)) and the repository's default branch, v6 (which owns `candidate`, `edge` and the `stable`/`latest` promotion), so drift on the branch new work lands on is never hidden by a hardcoded checkout. The OpenRouter catalog is used directly for the curated OpenRouter suggestions, and for Claude, Gemini and OpenAI ids mapped onto `anthropic/`, `google/` and `openai/`. A curated OpenRouter id missing from that catalog is verified drift and keeps the tracking issue actionable; a miss or a newer same-family id in a CLI fallback list is only a hint, because confirming it needs the CLI's own catalog, so it appears under "Needs a human check (not actionable)" and does not count as drift. npm release versions of the CLIs are included as context. The workflow keeps one tracking issue (label `static-model-freshness`) up to date. Catalogs that need auth (Claude OAuth `/v1/models`, the Copilot SDK, the Codex app server, Kiro, agy, omp, goose, bob) are not compared; the CLIs are probed live at runtime instead.
+- The weekly [Static model list freshness](../../.github/workflows/static-model-freshness.yml) workflow compares the lists with public, keyless sources. It reports on every release line that ships the lists, one section per line: v5 (which still ships the lists and publishes only `v5-latest`, [#25245](https://github.com/hivecommons/hive/issues/25245)) and the repository's default branch, v6 (which owns `candidate` and the `stable`/`latest` promotion; `edge` is built from `v7`), so drift on the branch new work lands on is never hidden by a hardcoded checkout. The OpenRouter catalog is used directly for the curated OpenRouter suggestions, and for Claude, Gemini and OpenAI ids mapped onto `anthropic/`, `google/` and `openai/`. A curated OpenRouter id missing from that catalog is verified drift and keeps the tracking issue actionable; a miss or a newer same-family id in a CLI fallback list is only a hint, because confirming it needs the CLI's own catalog, so it appears under "Needs a human check (not actionable)" and does not count as drift. npm release versions of the CLIs are included as context. The workflow keeps one tracking issue (label `static-model-freshness`) up to date. Catalogs that need auth (Claude OAuth `/v1/models`, the Copilot SDK, the Codex app server, Kiro, agy, omp, goose, bob) are not compared; the CLIs are probed live at runtime instead.
 
 ### Model pinning and auto-switching
 
@@ -1222,6 +1222,8 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 | `gates` — reviews or checks work | reviewer, final-review, supervisor |
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
+
+The class also decides what a contributor relay holding the role is handed. A relay whose role is `produces` and has no work lane (for example `redteam` or `strategist`; see the lane column in [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md)) is never given issue or pull request fix work, pulled or pushed: its turns come from its own cadence, so a request for work is answered at once with `task_unavailable`, reason `agent_role_no_work_lane` and a message beginning "nothing due". To let such a role take fix work, set `agents.<name>.queue_effect: resolves`; it is then no longer a producer and is offered fixes like any other relay ([#26207](https://github.com/hivecommons/hive/issues/26207)). Such a relay is idle in the coverage sense: after the two-minute window described under `contributor_first` below it stops covering its role, so its presence alone never withholds the resident agent's kicks. A role that is not a producer but still gets `agent_role_no_work_lane` — the selector refuses a lane to any role whose work is not issues, for example `ci-maintainer` — is answered by that refusal instead and counts as idle the same way.
 
 A mode can then set cadences for a whole category in one line with `policies`:
 
@@ -1699,7 +1701,7 @@ Entries persist in `/data/repo-agents.json` (`HIVE_REPO_AGENTS_STATE` overrides 
 
 ## Kick templates: what an agent is told to do
 
-`kick_template` names a Markdown file resolved from the hive's policies checkout (`/data/policies/examples/kubestellar/agents/`, or the directory your `policies:` config points at), falling back to the defaults embedded in the binary (`src/pkg/policies/defaults/`). It is the agent's **periodic work prompt**: on every kick, the template is loaded, variables like `${ISSUE_LIST}`, `${PR_LIST}`, `${REVIEW_PERSPECTIVES}`, `${AGENT_NAME}`, `${PROJECT_ORG}`, and `${KNOWLEDGE}` are substituted, and the result is dispatched to the agent's session. `${NEW_RELEASES}` renders the upstream releases the [release-feed watcher](release-feeds.md) found for the agent and has not yet delivered (empty otherwise). The shared kick preamble always tells agents that the governor-supplied issue/PR lists are authoritative and that proxy-blocked `gh pr list`, `gh issue list`, and `gh search` discovery should not be used.
+`kick_template` names a Markdown file resolved from the hive's policies checkout (`/data/policies/examples/kubestellar/agents/`, or the directory your `policies:` config points at), falling back to the defaults embedded in the binary (`src/pkg/policies/defaults/`). It is the agent's **periodic work prompt**: on every kick, the template is loaded, variables like `${ISSUE_LIST}`, `${PR_LIST}`, `${REVIEW_PERSPECTIVES}`, `${AGENT_NAME}`, `${PROJECT_ORG}`, and `${KNOWLEDGE}` are substituted, and the result is dispatched to the agent's session. `${NEW_RELEASES}` renders the upstream releases the [release-feed watcher](release-feeds.md) found for the agent and has not yet delivered (empty otherwise). The shared kick preamble always tells agents that the governor-supplied issue/PR lists are authoritative and that `gh pr list`, `gh issue list`, and `gh search` must not be used to discover work. That sentence is advice to the model; [which policy rules the runtime enforces](policy-enforcement.md) says what stops an agent that ignores it.
 
 Resolution order: the agent's explicit `kick_template` wins; otherwise the ACMM pack's template for that agent at the current level; otherwise convention — `/data/agents/<name>/CLAUDE.md`, then `<name>.md` in the policies checkout, then the embedded default. Pack templates carry the level's policy in their names — `scanner-holdgated.md` is scanner-at-L5; the same scanner at L6 gets `scanner-automerge.md`.
 
@@ -2023,7 +2025,7 @@ for the full list. `normal` restores the one-comment-per-event behaviour.
 
 ### Tracking and archive issues
 
-Some issues are never meant to be worked or closed: a standing report archive that a workflow appends to every week, a long-lived checklist, a "Keep this issue open" status thread. Mark them with **any one** of the label `hive/tracking`, the body marker `<!-- hive:tracking -->`, or the literal sentence "Keep this issue open" in the body, and the hive treats the issue as a tracking issue.
+Some issues are never meant to be worked or closed: a standing report archive that a workflow appends to every week, a long-lived checklist, a "Keep this issue open" status thread. Mark them with **any one** of the label `hive/tracking`, the body marker `<!-- hive:tracking -->`, or the literal sentence "Keep this issue open" in the body, and the hive treats the issue as a tracking issue. Occurrences directly preceded by a negation such as "do not" or "never" are ignored.
 
 Issues managed by [GitHub Agentic Workflows](https://github.com/github/gh-aw) (`[aw] Detection Runs`, the weekly research archives, …) are detected **automatically**, with no hive label needed: any `<!-- gh-aw-… -->` body marker (`gh-aw-detection-runs`, `gh-aw-expires: …`), gh-aw's boilerplate sentences ("automatically managed by GitHub Agentic Workflows", "Do not close this issue manually", "Do not assign to an agent", case-insensitive), or the `agentic-workflows` label on an `[aw]`-prefixed title all count (`skip:tracking:gh-aw-<marker|managed|label>`). Either way the hive treats the issue as a tracking issue:
 
@@ -2118,8 +2120,11 @@ That is deliberate, and it is the point of the whole feature. A lane that ran on
 A contributor relay can act as one of your agent roles ("Acting as" on the
 contributor card, or `HIVE_AGENT_ROLE` on the relay; see
 [Delegated ClankeR agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles)).
-It then does that role's work on the contributor's own machine, with the
-contributor's own model. By default it does so **in parallel** with your
+A relay that asks for the role itself needs a ClanKeR grant for it
+([Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md); since
+[#26319](https://github.com/hivecommons/hive/issues/26319) that grant gate is
+the same for every role). It then does that role's work on the contributor's
+own machine, with the contributor's own model. By default it does so **in parallel** with your
 resident agent: the governor keeps kicking the resident agent on its cadence,
 so your own inference budget is still spent on a lane a contributor is already
 covering. Standby (above) is the opposite order on purpose — it offers paused
@@ -2133,7 +2138,7 @@ kicks). The contributor is the lane's primary worker and spends their own
 inference; the resident agent is the fallback. Once no relay has covered the
 role for `contributor_first_grace`, the resident agent resumes on its normal
 cadence. The grace exists because a relay reconnect is routine (the hub keeps
-a dropped relay's lease for thirty minutes for the same reason); without it
+a dropped relay's lease for fifteen minutes for the same reason); without it
 the resident agent would flap on and off with every socket drop.
 
 A relay counts as covering the role only when all of these hold:
@@ -2175,13 +2180,26 @@ A relay counts as covering the role only when all of these hold:
 - it is not idle on an empty queue: a relay holding no task whose every
   request for work has been answered `no_matching_work` (or `repo_unmintable`,
   the same answer when the hub had to skip a repository it cannot get a token
-  for) for two minutes is connected but working nothing, so it stops covering.
-  An idle relay asks again about every 30 seconds, so one empty answer between
-  two tasks never drops it. A task or a fix-pr task handed to the relay ends
-  the idle stretch at once. An `app_not_installed` answer (the GitHub App is
-  missing on the hub) does not count as idle: it is a hub configuration state
-  an operator has to fix, not an empty queue, so the relay keeps covering
-  until the App is installed.
+  for, or `agent_role_no_work_lane`, the answer for any role the selector will
+  never hand work over `ready`: a producer role with no work lane, answered
+  "nothing due" before the selection lock, and every other role the selector
+  refuses a lane, for example `ci-maintainer`, whose work is pull requests
+  served by `GET /api/contribute/role-work` rather than issues) for two
+  minutes is
+  connected but working nothing, so it stops covering. An idle relay asks
+  again about every 30 seconds, so one empty answer between two tasks never
+  drops it. A task or a fix-pr task handed to the relay ends the idle stretch
+  at once. An `app_not_installed` answer (the GitHub App is missing on the
+  hub) does not count as idle: it is a hub configuration state an operator
+  has to fix, not an empty queue, so the relay keeps covering until the App
+  is installed. An `agent_role_no_work_lane` relay never gets that ending —
+  the selector will not answer its `ready` with work for as long as it stays
+  connected — which is exactly why it stops covering after the window instead
+  of keeping a `contributor_first` lane's resident agent withheld forever
+  ([#26207](https://github.com/hivecommons/hive/issues/26207)). Before
+  [#26207](https://github.com/hivecommons/hive/issues/26207) only
+  `no_matching_work`-shaped answers ended coverage, so such a relay counted
+  as covering its role indefinitely.
 
 A relay that is busy on a task still counts, including one holding its
 tier's `max_concurrent` tasks.
@@ -2195,7 +2213,7 @@ agents:
 
 | Field | Meaning |
 |---|---|
-| `contributor_first` | Make a connected contributor relay acting as this role the lane's primary worker, and withhold the resident agent's kicks while one is connected. Default off; an absent key changes nothing. **The role must be one contributors may act as** — in `hub.contribute_delegatable_roles`, or one of the default `scanner`, `quality`, `outreach` — or the load fails: a contributor-first lane nobody may claim would sit inert while you believe contributors are taking the load. `supervisor` is never delegatable and is rejected. |
+| `contributor_first` | Make a connected contributor relay acting as this role the lane's primary worker, and withhold the resident agent's kicks while one is connected. Default off; an absent key changes nothing. **The role must be one contributors may act as** — in `hub.contribute_delegatable_roles`, or one of the default `scanner`, `quality`, `outreach` — or the load fails: a contributor-first lane nobody may claim would sit inert while you believe contributors are taking the load. That check covers only the owner's "Acting as" assignments: since [#26319](https://github.com/hivecommons/hive/issues/26319) a relay that asks for the role itself with `HIVE_AGENT_ROLE` is refused at connect unless the role is also in `hub.clanker_agent_roles` and its login holds a `hub.clanker_agent_grants` entry for it ([Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md)), so grant the role to each login that should cover the lane, or assign it from the contributor card. `supervisor` is never delegatable and is rejected. |
 | `contributor_first_grace` | How long kicks stay withheld after the last covering relay disappears. Default **10m**; negative fails the load. |
 
 Both keys are also on the agent's **General** tab in Settings (**Contributor-first** and **Contributor-first grace**), so a hive owner can switch a lane without editing `hive.yaml`; the save refuses exactly what the load refuses, with the same message, and takes effect on the next governor evaluation without a restart.
@@ -2214,9 +2232,10 @@ What does **not** change:
   standby dispatch keeps its meaning. If the budget *is* exhausted, the lane
   reads as paused for budget exactly as before, and the contributor relay
   keeps working because the contributor path has never been budget-gated.
-- **Who may act as the role.** Trust tier, grants and the delegatable list are
-  decided by the contributor path as before; `contributor_first` only reads
-  the result. A relay that is busy on a task still counts as covering — it is
+- **Who may act as the role.** Owner "Acting as" assignments are decided by the
+  contributor path as before; a relay asking for the role itself needs a
+  `hub.clanker_agent_grants` entry (`hub.contribute_delegatable_roles` is not
+  consulted). `contributor_first` only reads the result. A relay that is busy on a task still counts as covering — it is
   draining the lane, which is the point.
 - **What a relay may take.** Contributors run on their own GitHub identity and
   scoped token, so work the role does *outside* contributor task assignment

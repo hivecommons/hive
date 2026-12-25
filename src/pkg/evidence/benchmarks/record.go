@@ -88,11 +88,25 @@ type Model struct {
 
 // Task describes the unit of work.
 type Task struct {
-	Kind           string `json:"kind"`
-	Repo           string `json:"repo,omitempty"`
-	RepoConsent    bool   `json:"repo_consent"`
-	RepoVisibility string `json:"repo_visibility,omitempty"`
-	ACMMLevel      *int   `json:"acmm_level,omitempty"`
+	Kind           string    `json:"kind"`
+	Repo           string    `json:"repo,omitempty"`
+	RepoConsent    bool      `json:"repo_consent"`
+	RepoVisibility string    `json:"repo_visibility,omitempty"`
+	ACMMLevel      *int      `json:"acmm_level,omitempty"`
+	Size           *TaskSize `json:"size,omitempty"`
+}
+
+// TaskSize is task.size: the PR's diff size (bundle diff_size) with its
+// bucket. Bucket folds additions plus deletions into the Prow size
+// convention with XXL folded into xl (hivecommons/hive#26944): xs 0-9,
+// s 10-29, m 30-99, l 100-499, xl 500 and above. The leaderboard requires
+// it on issue-fix records so they can be stratified by size; it is absent
+// when the bundle's PR snapshot carried no diff numbers.
+type TaskSize struct {
+	FilesChanged int    `json:"files_changed,omitempty"`
+	Additions    int    `json:"additions,omitempty"`
+	Deletions    int    `json:"deletions,omitempty"`
+	Bucket       string `json:"bucket"`
 }
 
 // Outcome is what happened to the PR.

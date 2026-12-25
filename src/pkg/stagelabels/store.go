@@ -88,6 +88,10 @@ type Record struct {
 	// stage-label pass stages the issue; the dashboard ages the row from
 	// StageSinceAt so "since" restarts at the lift, not at issue creation.
 	UnblockedAt time.Time `json:"unblocked_at,omitempty"`
+	// BlockerClosedAt is when the newest closed blocker of this issue closed
+	// (NoteBlockerClosed, hivecommons/hive#26805). It outlives the stage
+	// like UnblockedAt.
+	BlockerClosedAt time.Time `json:"blocker_closed_at,omitempty"`
 	// Author is the item's author login, lower-cased, as the lane saw it
 	// (hivecommons/hive#12502). It lets the dashboard answer "which of this
 	// contributor's PRs are returned to them" from the store alone, with no
@@ -230,6 +234,9 @@ type Record struct {
 	DCOUnsignedOther     int    `json:"dco_unsigned_other,omitempty"`
 	DCOSquashUnsafeHive  int    `json:"dco_squash_unsafe_hive,omitempty"`
 	DCOSquashUnsafeKnown bool   `json:"dco_squash_unsafe_known,omitempty"`
+	// FirstCommitAt is when the PR's earliest commit was authored, from the
+	// same commits GET; it outlives the head, which it does not depend on.
+	FirstCommitAt time.Time `json:"first_commit_at,omitzero"`
 	// DCOSplitHiveIdentity marks a split computed with the hive's own
 	// identities (project.ai_author) counted as the hive's; records cached
 	// before that (hivecommons/hive#16701) lack it and are read again once.
@@ -601,6 +608,9 @@ type Record struct {
 	// them too.
 	LastPushAt  time.Time `json:"last_push_at,omitempty"`
 	LastPushSha string    `json:"last_push_sha,omitempty"`
+	// HeadChangedAt is when NoteActivity last saw the head change, at any
+	// stage; unlike LastPushAt nothing clears it. LastHeadChange reads both.
+	HeadChangedAt time.Time `json:"head_changed_at,omitzero"`
 	// ReworkAskedAt / ReworkPushedHead / ReworkPushedAt remember the
 	// author's answer to a 071 / 072 ask across the re-ask on the head
 	// they pushed (hivecommons/hive#16021): when the hive first asked them
@@ -1317,6 +1327,10 @@ func (s *Store) NoteActivity(key string, a Activity) (changed bool) {
 		r.LastActivityAt = at
 	}
 	if a.Head != "" && r.ActivityHead != "" && a.Head != r.ActivityHead {
+		r.HeadChangedAt = at
+		if a.Head == r.LastPushSha && !r.LastPushAt.IsZero() {
+			r.HeadChangedAt = r.LastPushAt // the webhook already timed it
+		}
 		// The enumerate fallback for a push no webhook announced
 		// (hivecommons/hive#15784). A head the sweep evaluated and still
 		// routed back to the author starts a fresh waiting-on-push state
@@ -1355,6 +1369,18 @@ func (s *Store) NoteActivity(key string, a Activity) (changed bool) {
 	}
 	s.items[key] = r
 	return changed
+}
+
+// LastHeadChange is when the PR's head last changed as far as the record
+// knows, zero when no change was ever seen.
+func (r Record) LastHeadChange() time.Time {
+	out := r.HeadChangedAt
+	for _, at := range []time.Time{r.LastPushAt, r.ReworkPushedAt, r.AdoptedHeadAt} {
+		if at.After(out) {
+			out = at
+		}
+	}
+	return out
 }
 
 // notePushStageChange keeps the push-progress fields in step with a stage
@@ -1417,7 +1443,9 @@ func (r Record) ReworkPushed() (head string, at time.Time, ok bool) {
 // store already knows (the enumerate's ActivityHead, or the last push) is
 // not one, and nothing is booked for a record whose head was never seen
 // — a first read cannot tell a push from the initial head. A zero or
-// future instant reads as now.
+// future instant reads as now. Booking is monotonic: a read whose instant is
+// not after the last booked push is an older read landing late, and is
+// refused so it cannot move the record's head backward.
 func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	sha = strings.TrimSpace(sha)
 	if sha == "" {
@@ -1439,6 +1467,9 @@ func (s *Store) NotePush(key, sha string, at time.Time) bool {
 	now := s.now()
 	if at.IsZero() || at.After(now) {
 		at = now
+	}
+	if r.LastPushSha != "" && !r.LastPushAt.IsZero() && !at.After(r.LastPushAt) {
+		return false
 	}
 	r.LastPushAt, r.LastPushSha = at, sha
 	s.items[key] = r
@@ -2796,6 +2827,20 @@ const AdoptBlockedOperatorAdmission = "operator-admission"
 // offline, so the hive asks the author instead (hivecommons/hive#15202).
 const AdoptBlockedAuthorPerson = "author-is-person"
 
+// AdoptBlockedReleasedToWorkers is the AdoptBlockedBy reason for a due
+// adoption of a hive owner's pull request that the owner's own worker opened
+// (author kind clanker). Nobody pushed it by hand, so it is not a person's; the
+// hive still opens no copy of it, because the shared worker lane carries the
+// rework on the pull request itself (hivecommons/hive#26488).
+const AdoptBlockedReleasedToWorkers = "released-to-workers"
+
+// AdoptBlockedOwnersPR reports a refusal recorded for a hive owner's or a
+// person's pull request: terminal for the request that asked, whichever of the
+// two reasons it carries.
+func AdoptBlockedOwnersPR(reason string) bool {
+	return reason == AdoptBlockedAuthorPerson || reason == AdoptBlockedReleasedToWorkers
+}
+
 // AdmittedByOperatorApprovalPrefix prefixes AdmittedBy when the admission
 // came from a person's Approve: "operator-approval:octocat".
 const AdmittedByOperatorApprovalPrefix = "operator-approval:"
@@ -3564,11 +3609,11 @@ func (s *Store) forgetStageLocked(key string, r Record) {
 	// The answered-direction mark outlives the stage like the lift does:
 	// an issue that derives no stage for a while (likely-done, blocked)
 	// must not come back offering a direction that was already worked.
-	if r.UnblockedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+	if r.UnblockedAt.IsZero() && r.BlockerClosedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
+		s.items[key] = Record{UnblockedAt: r.UnblockedAt, BlockerClosedAt: r.BlockerClosedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)
@@ -4028,6 +4073,23 @@ func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched i
 		return
 	}
 	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteFirstCommit caches when the PR's earliest commit was authored on an
+// existing record; a zero time (nothing was read this pass) changes nothing.
+func (s *Store) NoteFirstCommit(key string, at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.FirstCommitAt.Equal(at) {
+		return
+	}
+	r.FirstCommitAt = at
 	s.items[key] = r
 	s.dirty = true
 }

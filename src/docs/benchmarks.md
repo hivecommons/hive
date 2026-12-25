@@ -24,7 +24,8 @@ One record per PR per role, conforming to
 | `agent.name`, `agent.role` (`author` / `reviewer`), `agent.harness` | Bundle `author.agent`, `author.backend`; reviewer records come from the dominant `(backend, model)` among the swarm verdicts. |
 | `model.provider`, `model.name`, `model.canonical`, `model.effort` | Bundle `author.model`. `name` is the id exactly as the harness reported it; `canonical` folds CLI spellings to one id (`claude-sonnet-5-5`, `anthropic/claude-sonnet-5.5` → `claude-sonnet-5.5`; `openai-codex/gpt-6.1-sol` → `gpt-6.1-sol`; `auto` for a runtime auto-select) and `effort` holds a stripped reasoning-effort suffix (`gemini-3.8-flash-low` → `low`). `provider` is the vendor of the canonical family, never a CLI or gateway name. Rules: `pkg/modelfamily.Resolve`. |
 | `sandbox_runtime` | Stamped on new bundles from the agent's effective crux sandbox (`podman`, `kubernetes-job`, …) or `none` when agents run in-process. Old bundles fall back to the current config. |
-| `task.kind` | Stamped from the agent's lane (`docs`, `security-fix`, `ci-repair`, `release`, `dependency-update`, `triage`, `refactor`), else `unknown`. Reviewer records are `pr-review`. |
+| `task.kind` | Stamped from the agent's lane (`docs`, `security-fix`, `ci-repair`, `release`, `dependency-update`, `triage`, `refactor`); `issue-fix` when the lane gave no more specific kind and the PR's title or body claims an issue with a closing keyword (recorded at bundle start, never from `issue_closures`, which only exist for merged PRs); else `unknown`. Reviewer records are `pr-review`. |
+| `task.size` | Author records only: bundle `diff_size` — changed files, additions and deletions captured when the bundle started — exported with `bucket`, which folds additions plus deletions into the Prow size convention with XXL folded into `xl` (`xs` 0–9, `s` 10–29, `m` 30–99, `l` 100–499, `xl` 500+); reviewer records carry no size. The leaderboard requires `size.bucket` on `issue-fix` records; absent when the bundle's PR snapshot carried no diff numbers. |
 | `task.acmm_level` | `policy.acmm_level` at review time. |
 | `outcome.*` | `pr_opened`, `pr_merged`, `merged_at`, `time_to_merge_s`, `ci_status_at_merge`, `ci_green_first_try`, `review_verdict`, `reverted`, `closed_unmerged`, `human_interventions` (human approvals / label changes). |
 | `quality.*` | Swarm verdict counts and confidence. |
@@ -88,7 +89,16 @@ spoke (/data/evidence)  --hourly POST /api/benchmarks/ingest-->  hub (/data/benc
    from the authenticated hive id and rejects any record claiming a different
    `source.hive_id`, so one spoke cannot write into another's rows. Push was
    chosen over hub-pull because the hub holds no credential for spokes and
-   most spoke dashboards are cluster-private.
+   most spoke dashboards are cluster-private. When nothing is newer than the
+   watermark the spoke still POSTs an empty batch as a check-in, and the hub
+   records the UTC date per hash in `last_contact`. That is how an idle hive is
+   told apart from a broken export: a hive with old records and a recent
+   `last_contact` has produced no new evidence since its last batch. No
+   check-in is sent when publishing is off or no evidence bundle is readable.
+   A recent `last_contact` proves only that the spoke is alive and its
+   evidence root is readable — a hive whose evidence writer has stopped (for
+   example `evidence.enabled: false` with old readable bundles left behind)
+   still checks in, so it looks idle rather than broken.
 2. **Hub → GitHub (hourly).** The hub merges records by id into month files
    under `/data/benchmarks/`, marks changed files pending, and once an hour
    (ten minutes after start, at most 60 files per run) writes them to
@@ -113,7 +123,7 @@ An owner who does not want the hourly push, or wants to review the records first
 | `GET /api/benchmarks/export?since=<RFC3339\|YYYY-MM-DD>` | spoke | owner | Schema-valid records for bundles updated since `since` (default 90 days). Empty when `benchmarks.publish: false`. |
 | `GET /api/status` → `benchmarks{}` | spoke | owner | `hive_hash`, `publish`, `repo_consent`, `last_push_at`, `last_push_count`, `total_pushed`, `last_error`, `watermark_at`, `site_url`. |
 | `POST /api/benchmarks/ingest` | hub | per-hive heartbeat bearer | Spoke push target. |
-| `GET /api/hub/benchmarks` | hub | public status | Last ingest/publish time, pending files, per-hive-hash record counts. |
+| `GET /api/hub/benchmarks` | hub | public status | Last ingest/publish time, pending files, per-hive-hash record counts, and `last_contact` (date of each hash's last accepted batch or check-in). |
 
 ## Hub environment
 
@@ -128,4 +138,4 @@ An owner who does not want the hourly push, or wants to review the records first
 - `pkg/dashboard/api_benchmarks.go` — export endpoint, status block, hourly pusher, Settings panel data.
 - `pkg/dashboard/benchmarks_cost.go` — `CostLookup` over the launch-cost collector (daily rollup USD + snapshot tokens).
 - `pkg/hub/benchmarks.go` — ingest, month-file store, hourly GitHub publisher, status endpoint.
-- `pkg/evidence` `Author.runtime` / `Author.task_kind` — stamped at bundle write via `github.EvidenceAgentContext`.
+- `pkg/evidence` `Author.runtime` / `Author.task_kind` — stamped at bundle write via `github.EvidenceAgentContext`; `issue-fix` and `diff_size` are stamped from the PR snapshot when the bundle starts.

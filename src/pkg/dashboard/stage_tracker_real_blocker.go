@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -30,7 +31,7 @@ func humanizeRealBlockerReason(reason string) string {
 		return "the hive re-ran " + runs + " as often as it may and it is still not green; a maintainer must look at the run"
 	}
 	if runs, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonCIRerunCancelledPrefix); ok {
-		return runs + " was cancelled on this head and the hive does not re-run a cancelled run; a maintainer must re-run it or look at why it was cancelled"
+		return runs + " was cancelled on this head and the hive did not re-run it; a maintainer must re-run it or look at why it was cancelled"
 	}
 	switch reason {
 	case stageengineprstage.StageReasonCIRerunRunning:
@@ -96,6 +97,9 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 		it.Caption = "Nothing to change at this head, a worker reported; withheld from fixers, " + wait
 		if rec.Reason != "" {
 			it.Caption += ". Its note: " + rec.Reason
+		}
+		if at, owed := s.noWorkReleaseAt(s.canonicalLaneRepo(repo), it.Number, rec); owed {
+			it.Caption += " · offered to a worker again in " + stageTrackerShortDuration(max(at.Sub(s.clankerLaneClaims().now()), time.Minute))
 		}
 		it.noChangeWait = wait
 		mover := StageActorHive

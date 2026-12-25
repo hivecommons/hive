@@ -620,8 +620,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             claimable = [r for r in queue if not r["reviewed"] and not r.get("pending_since")]
             pending = [r for r in queue if not r["reviewed"] and r.get("pending_since")]
+            # A listing that names its worker instance is counted as waiting
+            # for its login's turn, as the hive's round-robin rotation does
+            # (hivecommons/hive#26271): 90 s turn bound, 15 s retry hint.
+            rotation = None
+            if parse_qs(url.query).get("instance", [""])[0]:
+                rotation = {"enabled": True, "waiting": True,
+                            "turn_pass_after_s": 90, "retry_after_s": 15}
             self._json(200, {
-                "role": "reviewer", "limit": limit,
+                "role": "reviewer", "limit": limit, "rotation": rotation,
                 "offerable_total": len(claimable), "lane_total": len(queue),
                 "items": [{"source": "review-queue", "role": "reviewer", "repo": r["repo"],
                            "number": r["number"], "head_sha": r["head_sha"],
@@ -673,7 +680,7 @@ else
   else
     bad "the worker reviewed $(tr '\n' ' ' <"$INVOCATIONS"), want only acme/widget#501"
   fi
-  if grep -q '^/api/contribute/role-work?role=reviewer&limit=200$' "$lane_paths" \
+  if grep -Eq '^/api/contribute/role-work\?role=reviewer&limit=200&instance=[A-Za-z0-9._-]+-worker-71$' "$lane_paths" \
     && ! grep -q '/api/contribute/review-queue' "$lane_paths"; then
     ok "the reviewer reads its role-work lane at the hive's page cap, not the review queue"
   else
@@ -682,7 +689,7 @@ else
   # A configured limit is sent as given; one above the hive's page cap (or
   # not a number) is clamped to the cap instead of earning a 400 every cycle.
   lane_http 72 "HIVE_REVIEWER_FARM_QUEUE_LIMIT=7"
-  if grep -q '^/api/contribute/role-work?role=reviewer&limit=7$' "$lane_paths" \
+  if grep -Eq '^/api/contribute/role-work\?role=reviewer&limit=7&instance=[A-Za-z0-9._-]+-worker-72$' "$lane_paths" \
     && grep -qx 'acme/widget#501' "$INVOCATIONS"; then
     ok "a configured lane limit is honoured"
   else
@@ -690,17 +697,46 @@ else
   fi
   for lane_limit in 5000 0 many; do
     lane_http 73 "HIVE_REVIEWER_FARM_QUEUE_LIMIT=$lane_limit"
-    if grep -q '^/api/contribute/role-work?role=reviewer&limit=200$' "$lane_paths" \
+    if grep -Eq '^/api/contribute/role-work\?role=reviewer&limit=200&instance=[A-Za-z0-9._-]+-worker-73$' "$lane_paths" \
       && grep -qx 'acme/widget#501' "$INVOCATIONS"; then
       ok "an unusable lane limit ($lane_limit) is clamped to the hive's page cap"
     else
       bad "lane limit $lane_limit was not clamped: $(tr '\n' ' ' <"$lane_paths")"
     fi
   done
+  # The idle listing names this worker's hub claim instance, so the hive can
+  # count it as waiting for its login's review turn (hivecommons/hive#26271),
+  # and sends no `sources`: the reviewer lane does not read it. Every listing
+  # of a pass is the idle poll: a worker lists before it claims.
+  lane_http 75 "HIVE_REVIEWER_FARM_INSTANCE_HOST=farmhost"
+  if [[ "$(grep -c '^/api/contribute/role-work?' "$lane_paths")" -ge 1 ]] \
+    && ! grep '^/api/contribute/role-work?' "$lane_paths" | grep -vqx '/api/contribute/role-work?role=reviewer&limit=200&instance=farmhost-worker-75' \
+    && ! grep -q 'sources=' "$lane_paths"; then
+    ok "the reviewer's idle listing sends its worker instance and no sources"
+  else
+    bad "the reviewer listing did not name its instance: $(tr '\n' ' ' <"$lane_paths")"
+  fi
+  # Polling: POLL_SEC (60 s by default) is shorter than the hive's 90 s turn
+  # bound, so it is kept; a POLL_SEC that is not shorter than the bound would
+  # outlive the worker's wait, so the hive's 15 s retry hint is used instead.
+  lane_http 76 ""
+  if ! grep -q 'next idle poll in' "$tmp/w76.log"; then
+    ok "a POLL_SEC shorter than the hive's turn bound is kept"
+  else
+    bad "POLL_SEC 60 was replaced by the retry hint: $(cat "$tmp/w76.log")"
+  fi
+  lane_http 77 "HIVE_REVIEWER_FARM_POLL_SEC=90"
+  if grep -q 'worker-77 next idle poll in 15s' "$tmp/w77.log"; then
+    ok "a POLL_SEC not shorter than the hive's turn bound polls at the retry hint"
+  else
+    bad "POLL_SEC 90 did not take the retry hint: $(cat "$tmp/w77.log")"
+  fi
   # A role with no reviewer lane keeps reading the review queue as before.
+  # Its one role-work read is the lane-kind probe (limit=1) that tells an
+  # adjudicator role apart; it never lists the lane to pick work from.
   lane_http 74 "HIVE_REVIEWER_FARM_ROLE=auditor"
   if grep -q '^/api/contribute/review-queue?limit=' "$lane_paths" \
-    && ! grep -q '^/api/contribute/role-work' "$lane_paths"; then
+    && ! grep '^/api/contribute/role-work' "$lane_paths" | grep -qv '^/api/contribute/role-work?role=auditor&limit=1$'; then
     ok "a non-reviewer role still reads the review queue"
   else
     bad "a non-reviewer role read: $(tr '\n' ' ' <"$lane_paths")"
@@ -723,6 +759,22 @@ rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
 HIVE_REVIEWER_FARM_REPOS="acme/widget" \
   HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 9 --once >"$tmp/w9.log" 2>&1
 if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside the allowlist is reviewed"; else bad "a repo inside the allowlist was not reviewed"; fi
+
+# The brokered generator hands this list the same owner/* wildcards the
+# broker's own allowlist uses, so an entry must scope a whole owner, not
+# just the exact spelling (an exact-only match would leave a wildcard grant
+# filtering out every repo and the worker would idle forever).
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="otherOrg/*" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 10 --once >"$tmp/w10.log" 2>&1
+if [[ ! -s "$INVOCATIONS" ]]; then ok "a repo outside an owner wildcard is skipped"; else bad "a repo outside an owner wildcard was reviewed"; fi
+
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="acme/*" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 11 --once >"$tmp/w11.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside an owner wildcard is reviewed"; else bad "a repo inside an owner wildcard was not reviewed"; fi
 
 # ── 5c. the lane source knobs: allowlist, denylist, preference ─────────────
 # The scanner lane lists issue work beside pull requests that need finishing.
@@ -1401,6 +1453,18 @@ if grep -q '"outcome": "no_work_needed"' "$scanner_claims_log" \
 else
   bad "a no-change scanner turn did not report no_work_needed: $(cat "$tmp/ws-out-55.log")"
 fi
+
+# hivecommons/hive#26624: a farm worker that may not push says so once.
+export SCANNER_OUTCOME_LINE="not_writable it still needs a rebase"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":56,"title":"not ours to push","url":"https://example/pull/56","source":"rework_author_owned","head_sha":"cde777fa0123"}
+]}' 56
+if grep -q '"outcome": "not_writable"' "$scanner_claims_log" \
+  && grep -q '"reason": "it still needs a rebase"' "$scanner_claims_log"; then
+  ok "a not_writable scanner turn releases carrying its reason"
+else
+  bad "a scanner turn that may not push did not report not_writable: $(cat "$tmp/ws-out-56.log")"
+fi
 unset SCANNER_OUTCOME_LINE
 
 # The presence item's kind follows the role (a scanner holding a fix-lane PR
@@ -1538,7 +1602,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/contribute/role-work"):
             body = {"items": [
                 {"position": 1, "repo": "acme/widget", "number": 9,
-                 "head_sha": "abc", "reviewed": False},
+                 "head_sha": "abc1234def", "reviewed": False},
             ]}
         else:
             self.send_response(404)
@@ -1636,6 +1700,32 @@ else
     bad "the last presence beat still reported an item"
   fi
   if grep -q '"auth": "Bearer file-token"' "$presence_log"; then ok "presence beats carry the file token"; else bad "presence beat was not authenticated"; fi
+  # The hive pairs a presence row with the lane claim ledger
+  # (hivecommons/hive#26140), so a beat says what the ledger cannot: the
+  # phase, the head under review, and the instance this worker claims as,
+  # which is NOT its presence instance. The beat that names the PR says
+  # "reviewing" with the head; an idle beat names no item, no head and "idle".
+  claimed_beat="$(jq -c '.body | select((.items | length) > 0)' "$presence_log" 2>/dev/null | head -n 1)"
+  want_claim_instance="$(HIVE_LANE_CLAIM_INSTANCE_HOST="${HOSTNAME:-$(hostname 2>/dev/null || printf 'host')}" bash -c 'source "$1"; lane_claims_instance 6' _ "$(dirname "$FARM")/lib/lane-claims.sh")"
+  if printf '%s' "$claimed_beat" | jq -e --arg ci "$want_claim_instance" \
+    '.phase == "reviewing" and .claim_instance == $ci and .claim_instance != .instance
+     and .items[0].repo == "acme/widget" and .items[0].number == 9 and .items[0].kind == "review"
+     and (.items[0].head_sha | test("^[0-9a-f]{7,64}$"))' >/dev/null 2>&1; then
+    ok "the claimed beat names its phase, the head under review and the instance it claims as"
+  else
+    bad "the claimed beat lacks the phase, head or claim instance (want claim_instance $want_claim_instance): $claimed_beat"
+  fi
+  # The sign-off is not a heartbeat (it removes the row), so it names no phase.
+  if jq -e '.body | select(.leaving != true) | select((.items | length) == 0) | select(.phase != "idle" and .phase != "claiming")' "$presence_log" >/dev/null 2>&1; then
+    bad "a beat with no item named a phase other than idle or claiming: $(jq -c '.body | select(.leaving != true) | select((.items | length) == 0) | .phase' "$presence_log" | sort -u | tr '\n' ' ')"
+  else
+    ok "a beat with no item says idle or claiming, never a working phase"
+  fi
+  if [[ "$(jq -r '.body | select(.leaving != true) | .phase' "$presence_log" 2>/dev/null | tail -n 1)" == "idle" ]]; then
+    ok "the last heartbeat before the sign-off says idle"
+  else
+    bad "the last heartbeat before the sign-off did not say idle: $(jq -c '.body | select(.leaving != true)' "$presence_log" | tail -n 1)"
+  fi
 fi
 
 # ── 7b. a refused presence heartbeat is logged, never swallowed ────────────
@@ -2326,8 +2416,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw)
         except ValueError:
             body = {"raw": raw}
+        # What the farm's phase file (log_file + ".phase", when a case points
+        # the verdict client at it) said while this POST was in flight.
+        try:
+            with open(log_file + ".phase", encoding="utf-8") as fh:
+                phase_seen = fh.read().strip()
+        except OSError:
+            phase_seen = None
         with open(log_file, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"auth": self.headers.get("Authorization", ""), "body": body}) + "\n")
+            fh.write(json.dumps({"auth": self.headers.get("Authorization", ""), "body": body, "phase_seen": phase_seen}) + "\n")
         nth = posts_so_far()  # this POST included
         if mode == "html200":
             # A proxy's 200 page (login wall, maintenance page): a 2xx that is
@@ -2503,6 +2600,30 @@ if verdict_stub ok; then
   else
     bad "the delivery log line is incomplete: $(cat "$vjournal")"
   fi
+  # Under the farm the verdict client is told where the worker's presence
+  # phase lives (hivecommons/hive#26140): it reads "delivering" while the
+  # verdict is being posted and is back to "reviewing" when the command ends,
+  # so the worker's row can say it is delivering. Without the variable (the
+  # run above) nothing is written anywhere.
+  if [[ ! -e "$tmp/vlog.jsonl.phase" ]] && jq -e '.phase_seen == null' "$tmp/vlog.jsonl" >/dev/null 2>&1; then
+    ok "a verdict delivered outside the farm writes no presence phase"
+  else
+    bad "a verdict with no phase file configured wrote one: $(cat "$tmp/vlog.jsonl.phase" 2>/dev/null)"
+  fi
+  rm -f "$tmp/vlog.jsonl"
+  printf 'reviewing\n' >"$tmp/vlog.jsonl.phase"
+  run_verdict "$vfd" HIVE_WORKER_PRESENCE_PHASE_FILE="$tmp/vlog.jsonl.phase"
+  if [[ "$vrc" == "0" ]] && jq -e '.phase_seen == "delivering"' "$tmp/vlog.jsonl" >/dev/null 2>&1; then
+    ok "the presence phase reads delivering while the verdict is posted"
+  else
+    bad "the phase during the POST was not delivering: rc=$vrc $(cat "$tmp/vlog.jsonl" 2>/dev/null)"
+  fi
+  if [[ "$(cat "$tmp/vlog.jsonl.phase" 2>/dev/null)" == "reviewing" ]]; then
+    ok "the presence phase is back to reviewing when the verdict command ends"
+  else
+    bad "the phase after the verdict command is '$(cat "$tmp/vlog.jsonl.phase" 2>/dev/null)', want reviewing"
+  fi
+  rm -f "$tmp/vlog.jsonl.phase"
   verdict_stub_stop
 fi
 
@@ -4001,6 +4122,80 @@ for renew_want in \
     bad "renew: $renew_name (got '$renew_got', want '$renew_expect')"
   fi
 done
+
+# ── an adjudicator role is handed to the lane worker ───────────────────────
+# The adjudicator's lane is the adjudication queue, not the review queue: a
+# farm worker started with that role must not run review turns. It asks the
+# hive for the role's lane kind and becomes scanner-worker.sh for that role.
+adj_dir="$tmp/adjudicator-handover"
+mkdir -p "$adj_dir"
+cat >"$adj_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "adjudicator", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "adjudicator", "lane": "adjudication_queue", "total": 0, "items": []})
+        else:
+            self._send({})
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        with open(paths_file, "a") as f: f.write("POST " + self.path + "\n")
+        self._send({"ok": True})
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$adj_dir/paths"
+python3 -I "$adj_dir/stub.py" "$adj_dir/port" "$adj_dir/paths" &
+adj_stub_pid=$!
+for _ in $(seq 1 50); do [[ -s "$adj_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$adj_dir/port" ]]; then
+  bad "the adjudicator hand-over stub did not start"
+else
+  HIVE_URL="http://127.0.0.1:$(cat "$adj_dir/port")" \
+    HIVE_REVIEWER_FARM_ROLE=adjudicator HIVE_REVIEWER_TOKEN=test-token \
+    HIVE_REVIEWER_FARM_STATE="$adj_dir/state" HIVE_REVIEWER_FARM_START_JITTER_SEC=0 \
+    HIVE_SCANNER_PRESENCE=0 HIVE_REVIEWER_FARM_PRESENCE=0 \
+    "$FARM" worker adj1 --once >"$adj_dir/out.log" 2>&1 || true
+  if grep -q 'role adjudicator works the adjudication lane, not the review queue; handing over to scanner-worker.sh' "$adj_dir/out.log"; then
+    ok "a farm worker whose role has the adjudication lane hands over to the lane worker"
+  else
+    bad "the adjudicator farm worker did not hand over: $(tail -3 "$adj_dir/out.log" | tr '\n' ' ')"
+  fi
+  if grep -q 'starting (role=adjudicator' "$adj_dir/state/lane-worker-adj1/logs/worker.log" 2>/dev/null; then
+    ok "the lane worker runs under the farm's role"
+  else
+    bad "the lane worker did not start under role adjudicator"
+  fi
+  # The lane read is the lane worker's own idle poll, so it carries the
+  # instance and sources query parameters every idle poll names for the
+  # round-robin hand-out (#26265): pin the role and the limit, not the bare
+  # URL.
+  if grep -q '^GET /api/contribute/role-work?role=adjudicator&limit=50&instance=' "$adj_dir/paths" \
+     && ! grep -q 'review-queue\|review-verdict' "$adj_dir/paths"; then
+    ok "the adjudicator reads its own lane and never the review queue"
+  else
+    bad "the adjudicator did not read its own lane, or touched the review queue: $(tr '\n' ' ' <"$adj_dir/paths")"
+  fi
+fi
+kill "$adj_stub_pid" 2>/dev/null || true
+wait "$adj_stub_pid" 2>/dev/null || true
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

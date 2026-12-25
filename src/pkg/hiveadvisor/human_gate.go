@@ -64,21 +64,24 @@ var gateReasons = map[string]gateReason{
 	"adopted_push_refused":          {"adopted by the hive on branches it cannot push", "push the fixes or close the adopted PRs the hive cannot push in %s"},
 	"stale_safety_net":              {"untouched long enough that the safety net handed them to a person", "look at the long-untouched items in %s"},
 	"blocked_unexplained":           {"labelled blocked with no blocker named", "name the blocker or lift the label"},
-	"decided_not_admitted":          {"decided by a maintainer but kept off the agent queues by the issue filter", "add the admission label to the decided issues in %s"},
-	"agent_finding_not_admitted":    {"agent findings the issue filter keeps off the agent queues", "admit or close the agent findings in %s"},
-	"person_issue_not_admitted":     {"filed by people and kept off the agent queues by the issue filter", "admit or close the people's issues in %s"},
-	"cited_lines_gone":              {"agent findings whose cited lines are gone from main", "close the agent findings main no longer matches in %s"},
-	"open_for_discussion":           {"design proposals from reporters the hive does not trust yet, open for discussion", "decide or close the open design proposals in %s"},
-	"pr_gate_label":                 {"held by a gate label", "act on the gate labels or remove them"},
-	"hand_merge_required":           {"that only a person can merge", "merge the reviewed PRs by hand in %s"},
-	"ci_reporting_stalled":          {"with a required check GitHub still shows unfinished though its job finished", "look at the stuck check runs and re-run their jobs in %s"},
-	"merge_gate_failed_run":         {"held by the merge gate on a failed workflow run no required check reports, which the hive will not re-run", "re-run the failed workflow runs, or fix or close the PRs the merge gate holds in %s"},
-	"hive_pr_fix_stalled":           {"hive PRs stalled at 070 that nothing in the hive will fix", "request changes on, fix or close the stalled hive PRs in %s"},
-	"review_decision_required":      {"waiting for an approving review that branch protection requires", "approve PRs in %s"},
-	"run_checkpoint":                {"runs waiting at a checkpoint", "answer the run checkpoints"},
-	"run_stale_plan":                {"runs with a stale plan", "re-plan, approve or abandon the stale runs"},
-	"run_stage_exhausted":           {"runs whose stage used up its retries", "reset or abandon the stuck runs"},
-	"approval_pending":              {"waiting in Approvals", "approve or reject what waits in Approvals"},
+	// A blocked issue whose marker names a person's step
+	// (hivecommons/hive#26500).
+	"blocked_owner_action":       {"blocked on an owner action only a person can take", "take the owner steps the blocked issues name, or close them"},
+	"decided_not_admitted":       {"decided by a maintainer but kept off the agent queues by the issue filter", "add the admission label to the decided issues in %s"},
+	"agent_finding_not_admitted": {"agent findings the issue filter keeps off the agent queues", "admit or close the agent findings in %s"},
+	"person_issue_not_admitted":  {"filed by people and kept off the agent queues by the issue filter", "admit or close the people's issues in %s"},
+	"cited_lines_gone":           {"agent findings whose cited lines are gone from main", "close the agent findings main no longer matches in %s"},
+	"open_for_discussion":        {"design proposals from reporters the hive does not trust yet, open for discussion", "decide or close the open design proposals in %s"},
+	"pr_gate_label":              {"held by a gate label", "act on the gate labels or remove them"},
+	"hand_merge_required":        {"that only a person can merge", "merge the reviewed PRs by hand in %s"},
+	"ci_reporting_stalled":       {"with a required check GitHub still shows unfinished though its job finished", "look at the stuck check runs and re-run their jobs in %s"},
+	"merge_gate_failed_run":      {"held by the merge gate on a failed workflow run no required check reports, which the hive will not re-run", "re-run the failed workflow runs, or fix or close the PRs the merge gate holds in %s"},
+	"hive_pr_fix_stalled":        {"hive PRs stalled at 070 that nothing in the hive will fix", "request changes on, fix or close the stalled hive PRs in %s"},
+	"review_decision_required":   {"waiting for an approving review that branch protection requires", "approve PRs in %s"},
+	"run_checkpoint":             {"runs waiting at a checkpoint", "answer the run checkpoints"},
+	"run_stale_plan":             {"runs with a stale plan", "re-plan, approve or abandon the stale runs"},
+	"run_stage_exhausted":        {"runs whose stage used up its retries", "reset or abandon the stuck runs"},
+	"approval_pending":           {"waiting in Approvals", "approve or reject what waits in Approvals"},
 
 	// A hand merge GitHub blocks until a maintainer approves the head's
 	// workflow runs (hivecommons/hive#21668).
@@ -89,6 +92,10 @@ var gateReasons = map[string]gateReason{
 	// not reported (hivecommons/hive#23468).
 	"review_answered_required_check_missing": {"whose review a person answered but a required check has not reported", "reconcile the missing required checks in %s"},
 	"hive_capability_gap":                    {"delegated decision blocked by a hive capability gap", "address the hive capability gaps in %s"},
+	// An issue the admission ladder withholds because several PRs already
+	// merged or closed on it (#7995): what is left is a maintainer's call,
+	// so the row offers close or hand it back (hivecommons/hive#26501).
+	"issue_churn": {"with several PRs already merged or closed on them", "close the finished churned issues in %s, or give them back to agents"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on

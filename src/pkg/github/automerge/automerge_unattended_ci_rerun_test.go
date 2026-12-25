@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -29,6 +30,9 @@ type ciRerunFixture struct {
 	reruns     int
 	noChange   bool
 	labels     []string
+	jobs       []map[string]any
+	annotation string
+	workflow   string
 }
 
 func newCIRerunFixture(t *testing.T, number int, conclusion string, attempt int) *ciRerunFixture {
@@ -43,7 +47,26 @@ func newCIRerunFixture(t *testing.T, number int, conclusion string, attempt int)
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "workflow_runs": []map[string]any{{
 				"id": 77, "name": "Link check", "workflow_id": 5, "run_number": 1, "run_attempt": f.attempt,
 				"head_sha": f.head, "status": f.status, "conclusion": f.conclusion,
+				"path": ".github/workflows/link-check.yml",
 			}}})
+			return true
+		case strings.HasSuffix(r.URL.Path, "/contents/.github/workflows/link-check.yml"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(f.workflow))})
+			return true
+		case strings.Contains(r.URL.Path, "/actions/runs/77/attempts/"):
+			jobs := f.jobs
+			if jobs == nil {
+				jobs = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(jobs), "jobs": jobs})
+			return true
+		case strings.HasSuffix(r.URL.Path, "/check-runs/901/annotations"):
+			anns := []map[string]any{}
+			if f.annotation != "" {
+				anns = append(anns, map[string]any{"annotation_level": "failure", "message": f.annotation})
+			}
+			_ = json.NewEncoder(w).Encode(anns)
 			return true
 		case strings.Contains(r.URL.Path, "/actions/runs/77/rerun"):
 			f.reruns++
@@ -230,5 +253,53 @@ func TestRequiredCheckThatNeverReportsIsNamed(t *testing.T) {
 		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != requiredCheckNeverReportedPrefix+"build-and-test (20)" {
 			t.Fatalf("pass %d: %v %q, want 085 naming the check", i, rec.Stage, rec.Reason)
 		}
+	}
+}
+
+// hivecommons/hive#26444: Danathar/exult#608. Every required check green,
+// review approved, and an optional run ended `failure` only because GitHub
+// never gave its job a runner. The hive re-runs it, within the same bound; a
+// real failure, and a job GitHub did not annotate, stay for a person.
+func TestOptionalRunThatNeverGotARunnerIsRerun(t *testing.T) {
+	const reason = "ci-failed-run:Link check=failure"
+	const said = "The job was not acquired by Runner of type hosted even after multiple attempts"
+	noRunner := []map[string]any{
+		{"id": 901, "run_id": 77, "name": "build", "status": "completed", "conclusion": "cancelled", "runner_id": 0, "steps": []any{}},
+		{"id": 902, "run_id": 77, "name": "notify", "status": "completed", "conclusion": "skipped", "runner_id": 0, "steps": []any{}},
+	}
+	f := newCIRerunFixture(t, 9120, "failure", 1)
+	f.jobs, f.annotation = noRunner, said
+	if rec := f.pass(t, reason, &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
+		t.Fatalf("never got a runner: reason %q, %d re-runs, want %q after one re-run", rec.Reason, f.reruns, prstage.StageReasonCIRerunRunning)
+	}
+	spent := newCIRerunFixture(t, 9121, "failure", 3)
+	spent.jobs, spent.annotation = noRunner, said
+	if rec := spent.pass(t, reason, &ciRerunApproved); rec.Stage != stagelabels.NeedsDecision || rec.Reason != prstage.StageReasonCIRerunExhaustedPrefix+"Link check" || spent.reruns != 0 {
+		t.Fatalf("budget spent: %v %q, %d re-runs, want 085 naming the run and no re-run", rec.Stage, rec.Reason, spent.reruns)
+	}
+	failed := newCIRerunFixture(t, 9122, "failure", 1)
+	failed.jobs, failed.annotation = []map[string]any{
+		{"id": 901, "run_id": 77, "name": "build", "status": "completed", "conclusion": "failure", "runner_id": 5, "steps": []map[string]any{{"name": "make", "status": "completed", "conclusion": "failure", "number": 1}}},
+	}, said
+	if rec := failed.pass(t, reason, &ciRerunApproved); rec.Reason != reason || failed.reruns != 0 {
+		t.Fatalf("a real failure: reason %q, %d re-runs, want it left alone", rec.Reason, failed.reruns)
+	}
+	silent := newCIRerunFixture(t, 9123, "failure", 1)
+	silent.jobs = noRunner
+	if rec := silent.pass(t, reason, &ciRerunApproved); rec.Reason != reason || silent.reruns != 0 {
+		t.Fatalf("no annotation from GitHub: reason %q, %d re-runs, want it left alone", rec.Reason, silent.reruns)
+	}
+	// GitHub refuses the re-run: the row stays the failed optional run, not
+	// an unauthorized park, because a refusal can come before the jobs are read.
+	refused := newCIRerunFixture(t, 9124, "failure", 1)
+	refused.jobs, refused.annotation, refused.refuse = noRunner, said, true
+	for i := 0; i < 2; i++ {
+		rec := refused.pass(t, reason, &ciRerunApproved)
+		if rec.Reason != reason || rec.Stage == stagelabels.NeedsDecision || hasLabelFold(refused.labels, unauthorizedLabel) {
+			t.Fatalf("refused pass %d: %v %q, labels %v, want the row left %q with no unauthorized mark", i, rec.Stage, rec.Reason, refused.labels, reason)
+		}
+	}
+	if refused.reruns != 1 {
+		t.Fatalf("refused: GitHub asked %d times, want once", refused.reruns)
 	}
 }

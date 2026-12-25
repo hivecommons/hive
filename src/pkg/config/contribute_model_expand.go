@@ -17,21 +17,24 @@ const (
 
 // contributeListedModels returns the allowlist as contributors can read it
 // (hivecommons/hive#24561): simple entries as written, and each /regex/ as the
-// names it spells out. A regex itself is never returned.
+// names it spells out, without the ones that do not exist yet. A regex itself
+// is never returned.
 //
 // complete is false when an accepted model may be missing from models, and
 // hidden is true when at least one entry contributed nothing at all.
 func (h HubConfig) contributeListedModels() (models []string, complete, hidden bool) {
 	complete = true
+	seen := make(map[string]bool)
 	for _, pattern := range h.ContributeAllowModels {
 		if !isContributeModelRegex(pattern) {
 			models = append(models, pattern)
 			continue
 		}
 		names, all := expandContributeModelRegex(pattern)
-		models = append(models, names...)
-		complete = complete && all
-		hidden = hidden || len(names) == 0
+		listed, dropped := existingContributeModels(names, seen)
+		models = append(models, listed...)
+		complete = complete && all && !dropped
+		hidden = hidden || len(names) == 0 || (dropped && len(listed) == 0)
 	}
 	return NormalizeContributeAcceptedModelNames(models), complete, hidden
 }

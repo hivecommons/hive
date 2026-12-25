@@ -465,7 +465,7 @@ contribute-check-backend backend="claude":
         fi
         ;;
       cline)
-        echo "Cline requires cline@3.0.74 and a current crux exposing cline-turn."
+        echo "Cline requires cline@3.0.77 and a current crux exposing cline-turn."
         echo "Run cline auth with a dedicated API-key provider, then export AGENT_MODEL=provider/model."
         "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --check
         ;;
@@ -3056,6 +3056,15 @@ contribute-hive backend="" mode="docker": check-version
       # in the cleanup trap below, after the logs have been read.
       OMP_SYNC_PID=""
       CLAUDE_RESTAGE_PID=""
+      # #26601: both are set here, not only in the opt-in auto-update block
+      # below, because the recipe runs under `set -u` and each has a reader
+      # on a path a launch with auto-update off still takes: the cleanup
+      # trap reads IMAGE_UPDATE_PID on every exit, and the post-stop restart
+      # check below reads IMAGE_UPDATE_MARKER. An unassigned
+      # IMAGE_UPDATE_PID made every launch (auto-update off) fail in the
+      # cleanup trap.
+      IMAGE_UPDATE_MARKER=""
+      IMAGE_UPDATE_PID=""
       cleanup_container() {
         "$RUNTIME" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
         # #25178: the Linux loopback gateway forwarder lives exactly as long
@@ -3069,6 +3078,11 @@ contribute-hive backend="" mode="docker": check-version
         if [ -n "${CLAUDE_RESTAGE_PID}" ]; then
           kill "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
           wait "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
+        fi
+        # #26601: stop the image auto-update watcher with the container.
+        if [ -n "${IMAGE_UPDATE_PID}" ]; then
+          kill "${IMAGE_UPDATE_PID}" 2>/dev/null || true
+          wait "${IMAGE_UPDATE_PID}" 2>/dev/null || true
         fi
         # #7922: omp's OAuth refresh tokens are single-use. When the container
         # refreshed the staged copy, the host's row became a revoked token and
@@ -3519,6 +3533,42 @@ contribute-hive backend="" mode="docker": check-version
         fi
       fi
 
+      # #26601: opt-in auto-update for a container relay. HIVE_RELAY_AUTO_UPDATE
+      # is the switch the relay's own auto-update (of a git checkout) already
+      # reads. In a container the relay runs from the image, so the launcher
+      # watches the image instead: see bin/relay-image-update.sh. The cadence
+      # is HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS (default 15 minutes, at least 60
+      # seconds), the variable the relay reads too.
+      case "$(printf '%s' "${HIVE_RELAY_AUTO_UPDATE:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes|on)
+          IMAGE_UPDATE_SECONDS="${HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS:-900000}"
+          [[ "${IMAGE_UPDATE_SECONDS}" =~ ^[0-9]+$ ]] || IMAGE_UPDATE_SECONDS=900000
+          # 10#: a zero-padded value like 090000 is decimal, not octal, so the
+          # arithmetic cannot abort a launch that has already started its
+          # container (#26601).
+          IMAGE_UPDATE_SECONDS=$(( 10#${IMAGE_UPDATE_SECONDS} / 1000 ))
+          (( IMAGE_UPDATE_SECONDS >= 60 )) || IMAGE_UPDATE_SECONDS=60
+          if [[ "$KRUN_MODE" == "true" ]]; then
+            echo "Auto-update: off in krun mode; restart the relay to move to a newer image (#26601)"
+          elif [[ -n "${DOCKER_ROOTLESS}" ]]; then
+            echo "Auto-update: off under rootless Docker; restart the relay to move to a newer image (#26601)"
+          elif [[ "${HIVE_SKIP_PULL:-}" == "true" ]]; then
+            echo "Auto-update: off while HIVE_SKIP_PULL=true keeps the local image (#26601)"
+          elif ! command -v jq >/dev/null 2>&1; then
+            echo "Auto-update: off, jq is not installed on this host (#26601)"
+          elif source "{{justfile_directory()}}/bin/relay-image-update.sh" 2>/dev/null; then
+            IMAGE_UPDATE_MARKER="${CLI_STAGE}/.relay-image-update-restart"
+            relay_image_update_watch "$RUNTIME" "{{hive_image}}" "${CONTAINER_NAME}" \
+              "${CONFIG_MOUNT_SRC}/relay-status.json" "${CONFIG_MOUNT_SRC}/relay-control.json" \
+              "${IMAGE_UPDATE_MARKER}" "${IMAGE_UPDATE_SECONDS}" &
+            IMAGE_UPDATE_PID=$!
+            echo "Auto-update: {{hive_image}} is checked every ${IMAGE_UPDATE_SECONDS}s; on a newer image the relay finishes its task, then restarts on it (#26601)"
+          else
+            echo "Auto-update: off, bin/relay-image-update.sh could not be loaded (#26601)"
+          fi
+          ;;
+      esac
+
       echo ""
       if [[ "$KRUN_MODE" == "true" && "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then
         # The console is a TTY drawn by tmux, so `logs -f` would replay the
@@ -3531,6 +3581,26 @@ contribute-hive backend="" mode="docker": check-version
         # status from it kill the recipe under `set -e` — we want to report the
         # container's own exit code, which is the useful signal.
         "$RUNTIME" logs -f "${CONTAINER_NAME}" 2>&1 || true
+      fi
+      # Auto-update restart (#26601): the image watcher stopped the container
+      # to move it to a newer image. Clean up as for any stop, bring this
+      # checkout up to date when that is a plain fast-forward, and start the
+      # launcher again; it pulls the image and runs the new one. The version
+      # check is skipped for that start so an unattended restart is never
+      # refused: the checkout was just fast-forwarded, or is left as it is and
+      # the line above says why.
+      if [[ -n "${IMAGE_UPDATE_MARKER}" && -e "${IMAGE_UPDATE_MARKER}" ]]; then
+        echo "Auto-update: restarting this relay on the new contributor image."
+        cleanup_container
+        trap - EXIT
+        trap - INT TERM
+        if [[ -n "$(git -C "{{justfile_directory()}}" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+          echo "Auto-update: the hive checkout has local changes; it is not updated."
+        elif ! git -C "{{justfile_directory()}}" pull --ff-only --quiet 2>/dev/null; then
+          echo "Auto-update: the hive checkout could not be fast-forwarded; restarting from it as it is."
+        fi
+        HIVE_SKIP_VERSION_CHECK=true \
+          exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
       fi
       FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
       if [[ "$FINAL_EXIT" != "0" && "$FINAL_EXIT" != "unknown" ]]; then
@@ -3609,6 +3679,22 @@ contribute-hive-instance profile backend="" mode="docker":
     HIVE_CONTRIBUTOR_CONFIG_DIR="${INSTANCE_DIR}" \
       HIVE_CONTRIBUTOR_INSTANCE="${PROFILE}" \
       just contribute-hive "{{backend}}" "{{mode}}"
+
+# Run COUNT copies of one saved relay in the background, each in its own
+# container. Run it again with another number to scale; 0 stops them all.
+contribute-relays profile count="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export HIVE_JUSTFILE="{{justfile()}}"
+    if [[ "{{count}}" == "0" ]]; then
+      exec ./bin/hivectl-bootstrap.sh relay stop "{{profile}}"
+    fi
+    exec ./bin/hivectl-bootstrap.sh relay start "{{profile}}" --count "{{count}}"
+
+# Follow the relay logs of a saved relay and all its copies as one stream.
+# Ctrl-C stops the view, not the relays.
+contribute-logs profile tail="20":
+    @./bin/hivectl-bootstrap.sh relay logs "{{profile}}" --tail "{{tail}}"
 
 # Check hub status and your contributor profile
 contribute-status instance="":
@@ -3851,11 +3937,30 @@ contribute-standby backend="" mode="docker":
     just contribute-hive "{{backend}}" "{{mode}}"
 
 
+# Print manifests for a reviewer ClankeR whose credentials stay outside the pod
+# that runs model-written code (opt-in; src/docs/clanker-isolation.md): a
+# broker pod holding the Secret, a task pod holding none, and a NetworkPolicy
+# that makes the broker the task's only destination. Reads HIVE_URL,
+# HIVE_BROKER_MODEL_URL and HIVE_BROKER_REPOS; see bin/clanker-brokered-k8s.sh.
+# Usage: just contribute-k8s-brokered                 (default namespace: hive-clanker)
+#        just contribute-k8s-brokered my-namespace >manifests.yaml
+contribute-k8s-brokered namespace="hive-clanker":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec bash "{{justfile_directory()}}/bin/clanker-brokered-k8s.sh" "{{namespace}}"
+
 # Generate a runnable K8s contributor workload (Namespace + ConfigMap + Secret + Deployment)
 # Usage: just contribute-k8s                          (default namespace: hive-contributor)
 #        just contribute-k8s my-namespace              (custom namespace)
 #        just contribute-k8s my-namespace out.yaml     (write to file instead of stdout)
 #        just contribute-k8s my-namespace "" v4        (pin a specific image tag, #2549)
+#        HIVE_K8S_ISOLATION=hardened just contribute-k8s   (opt-in locked-down pod and
+#                                                       default-deny NetworkPolicy;
+#                                                       src/docs/clanker-isolation.md)
+#        HIVE_K8S_ISOLATION=hardened HIVE_K8S_EGRESS_FQDN_POLICY=cilium \
+#            just contribute-k8s                            (also name the egress hosts
+#                                                       exactly in a CiliumNetworkPolicy,
+#                                                       for Cilium clusters; #26332)
 #
 # Unlike the earlier config-only generator, this now ALSO emits a Deployment that
 # actually RUNS the contributor relay in HEADLESS mode (kubestellar/hive#2660,
@@ -3938,6 +4043,131 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
         echo "  Use a DNS-1123 subdomain: lowercase letters, digits, '-' and '.', starting and" >&2
         echo "  ending with a letter or digit, at most 253 characters (e.g. kata-qemu, gvisor)." >&2
         exit 1
+      fi
+    fi
+
+    # ── Isolation option (opt-in; src/docs/clanker-isolation.md) ──
+    # HIVE_K8S_ISOLATION=hardened adds, to the SAME workload: a non-root pod
+    # with no service-account token, all capabilities dropped, no privilege
+    # escalation, the runtime's default seccomp profile, a read-only root
+    # filesystem with scratch volumes, and a default-deny NetworkPolicy. Unset
+    # (the default) the manifest is byte for byte what it was. It does NOT move
+    # the credentials out of the pod: that is the brokered worker
+    # (`just contribute-k8s-brokered`).
+    ISOLATION="${HIVE_K8S_ISOLATION:-}"
+    case "$ISOLATION" in
+      ""|hardened) ;;
+      *)
+        echo "ERROR: HIVE_K8S_ISOLATION='${ISOLATION}' is not supported. Leave it unset, or set it to: hardened" >&2
+        exit 1
+        ;;
+    esac
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      # shellcheck source=bin/lib/k8s-isolation.sh
+      source "{{justfile_directory()}}/bin/lib/k8s-isolation.sh"
+      ISO_DNS_NS="${HIVE_K8S_DNS_NAMESPACE:-$K8S_ISO_DEFAULT_DNS_NAMESPACE}"
+      if ! k8s_iso_valid_name "$ISO_DNS_NS"; then
+        echo "ERROR: HIVE_K8S_DNS_NAMESPACE='${ISO_DNS_NS}' is not a valid namespace name." >&2
+        exit 1
+      fi
+      if ! k8s_iso_valid_cidrs "${HIVE_K8S_EGRESS_CIDRS:-}"; then
+        echo "ERROR: HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks (e.g. 140.82.112.0/20,203.0.113.7/32)." >&2
+        exit 1
+      fi
+      # Opt-in host-name egress policy (#26332): a CiliumNetworkPolicy naming
+      # the destinations exactly, for Cilium clusters. Off unless asked for;
+      # mutually exclusive with the address-block list.
+      ISO_FQDN_POLICY="${HIVE_K8S_EGRESS_FQDN_POLICY:-}"
+      case "$ISO_FQDN_POLICY" in
+        "") ;;
+        "$K8S_ISO_FQDN_POLICY") ;;
+        *)
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY='${ISO_FQDN_POLICY}' is not supported. Leave it unset, or set it to: ${K8S_ISO_FQDN_POLICY}" >&2
+          exit 1
+          ;;
+      esac
+      if [[ -n "$ISO_FQDN_POLICY" && -n "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
+        echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY and HIVE_K8S_EGRESS_CIDRS are mutually exclusive:" >&2
+        echo "  name the hosts, or list their address blocks." >&2
+        exit 1
+      fi
+      ISO_FQDN_HOSTS=""
+      if [[ -n "$ISO_FQDN_POLICY" ]]; then
+        # The relay's destinations by NAME: the hive, GitHub, and the model
+        # endpoint. The model endpoint is ANTHROPIC_BASE_URL / a litellm
+        # HIVE_LITELLM_ENDPOINT when set, api.anthropic.com for a plain
+        # claude backend; goose and cline choose their provider's host from
+        # their own configuration, so their host must be named through
+        # HIVE_K8S_EGRESS_FQDN_HOSTS. An address literal or an in-cluster
+        # name cannot be named by an FQDN rule; those belong in
+        # HIVE_K8S_EGRESS_CIDRS.
+        ISO_FQDN_MODEL_HOSTS="$({ k8s_iso_url_host "${HIVE_LITELLM_ENDPOINT:-}"; k8s_iso_url_host "${ANTHROPIC_BASE_URL:-}"; } | sort -u | tr '\n' ',')"
+        ISO_FQDN_MODEL_HOSTS="${ISO_FQDN_MODEL_HOSTS%,}"
+        if [[ -z "$ISO_FQDN_MODEL_HOSTS" && "$BACKEND" == "claude" ]]; then
+          ISO_FQDN_MODEL_HOSTS="api.anthropic.com"
+        fi
+        if [[ -n "${HIVE_K8S_EGRESS_FQDN_HOSTS:-}" ]]; then
+          ISO_FQDN_MODEL_HOSTS="${ISO_FQDN_MODEL_HOSTS:+${ISO_FQDN_MODEL_HOSTS},}${HIVE_K8S_EGRESS_FQDN_HOSTS}"
+        fi
+        if [[ -z "$ISO_FQDN_MODEL_HOSTS" ]]; then
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name the model endpoint of backend '${BACKEND}'." >&2
+          echo "  Set ANTHROPIC_BASE_URL / HIVE_LITELLM_ENDPOINT, or name the provider host in" >&2
+          echo "  HIVE_K8S_EGRESS_FQDN_HOSTS (comma-separated), or use HIVE_K8S_EGRESS_CIDRS." >&2
+          exit 1
+        fi
+        # The hive hosts: HIVE_HUB may name more than one hub
+        # (comma-separated, one registration token per hub in the same
+        # order — see bin/contributor-relay.js), and every hub's host is
+        # named. Unset, the relay dials the default public hive
+        # ({{hive_hub}}), so that host is named instead. A HIVE_HUB entry
+        # this cannot read a host from is refused — the helper names the
+        # entry on stderr: with the knob on the standard policy carries no
+        # address rule, so a hive the FQDN policy does not name is a hive
+        # the pod cannot reach, silently.
+        ISO_FQDN_HUB_HOSTS="$(k8s_iso_url_hosts "${HIVE_HUB:-{{hive_hub}}}")" || {
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name every hub HIVE_HUB lists:" >&2
+          echo "  every entry must be an http(s)/ws(s) URL. Set HIVE_HUB to the hubs the relay" >&2
+          echo "  will dial, or use HIVE_K8S_EGRESS_CIDRS." >&2
+          exit 1
+        }
+        if [[ -z "${ISO_FQDN_HUB_HOSTS//$'\n'/}" ]]; then
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name the hive host:" >&2
+          echo "  HIVE_HUB='${HIVE_HUB:-}' is not an http(s)/ws(s) URL. Set HIVE_HUB to the hub the relay" >&2
+          echo "  will dial, or use HIVE_K8S_EGRESS_CIDRS." >&2
+          exit 1
+        fi
+        ISO_FQDN_HOSTS="$( { printf '%s\n' "$ISO_FQDN_HUB_HOSTS"; printf '%s\n' github.com api.github.com; k8s_iso_print_list "$ISO_FQDN_MODEL_HOSTS"; } | sort -u | tr '\n' ',')"
+        ISO_FQDN_HOSTS="${ISO_FQDN_HOSTS%,}"
+        while IFS= read -r ISO_FQDN_HOST; do
+          [[ -n "$ISO_FQDN_HOST" ]] || continue
+          if ! k8s_iso_valid_host "$ISO_FQDN_HOST"; then
+            echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name '${ISO_FQDN_HOST}':" >&2
+            echo "  an FQDN rule needs a dotted DNS name of a destination outside the cluster." >&2
+            echo "  Use HIVE_K8S_EGRESS_CIDRS for an address or in-cluster destination instead." >&2
+            exit 1
+          fi
+        done < <(k8s_iso_print_list "$ISO_FQDN_HOSTS")
+      fi
+      case "${HIVE_K8S_READONLY_ROOT:-1}" in
+        1|0) ISO_READONLY_ROOT="${HIVE_K8S_READONLY_ROOT:-1}" ;;
+        *) echo "ERROR: HIVE_K8S_READONLY_ROOT must be 1 (default) or 0." >&2; exit 1 ;;
+      esac
+      if [[ -z "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
+        echo "NOTE: HIVE_K8S_ISOLATION=hardened without HIVE_K8S_RUNTIME_CLASS: the pod is locked down but" >&2
+        echo "      still shares the node's kernel. Set HIVE_K8S_RUNTIME_CLASS (e.g. gvisor, kata-qemu) for a" >&2
+        echo "      sandboxed runtime." >&2
+      fi
+      if [[ -n "$ISO_FQDN_POLICY" ]]; then
+        echo "NOTE: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY}: the pod's external destinations are named" >&2
+        echo "      exactly (${ISO_FQDN_HOSTS//,/ }) in a CiliumNetworkPolicy, and the standard NetworkPolicy" >&2
+        echo "      carries no address rule. This is enforced only where Cilium is the network plugin;" >&2
+        echo "      anywhere else the pod's egress fails closed. Its DNS selector assumes k8s-app=kube-dns." >&2
+      elif [[ -z "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
+        echo "NOTE: HIVE_K8S_EGRESS_CIDRS is unset. A NetworkPolicy cannot name hosts, so the generated policy" >&2
+        echo "      allows public addresses on the worker's ports and blocks every private, node and metadata" >&2
+        echo "      address. Set HIVE_K8S_EGRESS_CIDRS to the blocks of your hive, GitHub and model endpoint" >&2
+        echo "      for an exact list (required when any of them has a private address), or set" >&2
+        echo "      HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} on a Cilium cluster to name the hosts." >&2
       fi
     fi
 
@@ -4193,6 +4423,13 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     if [[ -n "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
       YAML+="      runtimeClassName: ${HIVE_K8S_RUNTIME_CLASS}"$'\n'
     fi
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      YAML+="$(k8s_iso_pod_security "      ")"$'\n'
+      if [[ "$ISO_READONLY_ROOT" == "1" ]]; then
+        YAML+="      volumes:"$'\n'
+        YAML+="$(k8s_iso_volume_items "        ")"$'\n'
+      fi
+    fi
     YAML+="      containers:"$'\n'
     YAML+="        - name: contributor"$'\n'
     YAML+="          image: ${IMAGE}"$'\n'
@@ -4213,6 +4450,12 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     YAML+="            limits:"$'\n'
     YAML+="              memory: \"${MEM_LIMIT}\""$'\n'
     YAML+="              cpu: \"${CPU_LIMIT}\""$'\n'
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      YAML+="$(k8s_iso_container_security "          " "$ISO_READONLY_ROOT")"$'\n'
+      if [[ "$ISO_READONLY_ROOT" == "1" ]]; then
+        YAML+="$(k8s_iso_volume_mounts "          ")"$'\n'
+      fi
+    fi
     # Readiness: gates the pod Ready only once the relay has authenticated and
     # written a non-failed state. A wedged/failed relay drops out of Ready.
     # emit_probe <indent> — appends an exec: command block sequence with the two
@@ -4242,6 +4485,49 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
     YAML+="            initialDelaySeconds: 60"$'\n'
     YAML+="            periodSeconds: 30"$'\n'
     YAML+="            failureThreshold: 3"
+
+    # ── NetworkPolicy (isolation option only) ──
+    # Default deny in both directions for the contributor pod. Egress is
+    # cluster DNS plus the ports of the hive, GitHub and the model endpoint —
+    # as an address rule, or, when HIVE_K8S_EGRESS_FQDN_POLICY names them, as
+    # a Cilium host-name policy and no address rule at all.
+    if [[ "$ISOLATION" == "hardened" ]]; then
+      ISO_PORTS=()
+      while IFS= read -r p; do ISO_PORTS+=("$p"); done < <(k8s_iso_ports "${HIVE_HUB:-}" "${HIVE_LITELLM_ENDPOINT:-}" "${ANTHROPIC_BASE_URL:-}")
+      YAML+=$'\n'"---"$'\n'
+      YAML+="# Default-deny NetworkPolicy for the contributor pod (HIVE_K8S_ISOLATION=hardened)."$'\n'
+      YAML+="# No inbound connections. Outbound: cluster DNS, and the hive, GitHub and the"$'\n'
+      YAML+="# model endpoint on their ports. It takes effect only where the cluster's"$'\n'
+      YAML+="# network plugin enforces NetworkPolicy."$'\n'
+      YAML+="apiVersion: networking.k8s.io/v1"$'\n'
+      YAML+="kind: NetworkPolicy"$'\n'
+      YAML+="metadata:"$'\n'
+      YAML+="  name: ${DEPLOYMENT_NAME}-isolation"$'\n'
+      YAML+="  namespace: ${NS}"$'\n'
+      YAML+="  labels:"$'\n'
+      YAML+="    app.kubernetes.io/name: hive-contributor"$'\n'
+      YAML+="    app.kubernetes.io/component: isolation"$'\n'
+      YAML+="spec:"$'\n'
+      YAML+="  podSelector:"$'\n'
+      YAML+="    matchLabels:"$'\n'
+      YAML+="      app.kubernetes.io/name: hive-contributor"$'\n'
+      YAML+="      app.kubernetes.io/component: relay"$'\n'
+      YAML+="  policyTypes:"$'\n'
+      YAML+="    - Ingress"$'\n'
+      YAML+="    - Egress"$'\n'
+      YAML+="  ingress: []"$'\n'
+      YAML+="  egress:"$'\n'
+      YAML+="$(k8s_iso_dns_rule "    " "$ISO_DNS_NS")"$'\n'
+      if [[ -n "$ISO_FQDN_POLICY" ]]; then
+        # The host-name policy below carries the destinations; the standard
+        # policy keeps DNS and carries no address rule, so nothing broader
+        # than the named hosts is allowed anywhere.
+        ISO_FQDN_PORTS="$(printf '%s,' "${ISO_PORTS[@]}")"
+        YAML+="$(k8s_iso_cilium_policy "" "$NS" "${DEPLOYMENT_NAME}-isolation-fqdn" "hive-contributor" "relay" "$ISO_DNS_NS" "$ISO_FQDN_HOSTS" "${ISO_FQDN_PORTS%,}")"
+      else
+        YAML+="$(k8s_iso_external_rule "    " "${HIVE_K8S_EGRESS_CIDRS:-}" "${ISO_PORTS[@]}")"
+      fi
+    fi
 
     # ── Output ──
     OUTFILE="{{outfile}}"

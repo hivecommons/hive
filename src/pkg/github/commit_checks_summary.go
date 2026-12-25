@@ -62,11 +62,39 @@ func SummarizeCommitChecksRequired(ctx context.Context, client *gh.Client, owner
 	if err != nil {
 		return CommitChecksSummary{}, err
 	}
-	out := summarizeChecks(statuses, runs)
+	counted := statuses
+	if len(required) > 0 {
+		counted = withoutPersonGatedPending(statuses, required)
+	}
+	out := summarizeChecks(counted, runs)
 	if len(required) > 0 {
 		out.MissingRequired = summarizeRequiredChecks(statuses, runs, required).Missing
 	}
 	return out, nil
+}
+
+// okToTestCommand is the comment a maintainer writes to let a build system
+// (Prow, Pipelines as Code) run on a pull request from someone it does not
+// know. The pending status it leaves until then names the command.
+const okToTestCommand = "/ok-to-test"
+
+// withoutPersonGatedPending drops the pending statuses that end with a
+// person's comment and not with time: prow/lgtm, which Prow keeps pending
+// until someone comments /lgtm on this head, and any status whose description
+// says it waits for /ok-to-test. Nothing is running behind them. A context in
+// required is always kept, and so is every other state and every other
+// pending status. The caller uses it only when the required set is known.
+func withoutPersonGatedPending(statuses []*gh.RepoStatus, required map[string]bool) []*gh.RepoStatus {
+	out := make([]*gh.RepoStatus, 0, len(statuses))
+	for _, s := range statuses {
+		name := strings.TrimSpace(s.GetContext())
+		personGated := name == prowLgtmStatusContext || strings.Contains(strings.ToLower(s.GetDescription()), okToTestCommand)
+		if s.GetState() == "pending" && personGated && !required[name] {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // PRRedChecks names the red gating checks on a PR's current head. A merge

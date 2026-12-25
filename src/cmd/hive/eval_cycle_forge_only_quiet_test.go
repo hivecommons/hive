@@ -60,6 +60,28 @@ func TestRunEvalCycle_ForgeOnlyQuietHiveLogsNoWarnings(t *testing.T) {
 	origOutcomes := review.ReviewOutcomesPath
 	review.ReviewOutcomesPath = filepath.Join(t.TempDir(), review.ReviewOutcomesFile)
 	t.Cleanup(func() { review.ReviewOutcomesPath = origOutcomes })
+	// It also writes the merge-eligible and ci-failing work files; keep them
+	// off /var/run, which a non-root CI runner cannot create either.
+	origMerge, origFail := mergeEligiblePath, ciFailingPath
+	metricsDir := t.TempDir()
+	mergeEligiblePath = filepath.Join(metricsDir, "merge-eligible.json")
+	ciFailingPath = filepath.Join(metricsDir, "ci-failing.json")
+	t.Cleanup(func() { mergeEligiblePath, ciFailingPath = origMerge, origFail })
+
+	// The cycle also rewrites merge-eligible.json and ci-failing.json under
+	// /var/run/hive-metrics. On a hosted CI runner that directory cannot be
+	// created, and since #26531 a failed ci-failing write logs an ERROR —
+	// which this test would read as an unhealthy hive. On a live hive host
+	// the opposite happens: the test would clobber the running hive's own
+	// work files. Point both at a temp dir either way.
+	origMerge, origFail, origIntent := mergeEligiblePath, ciFailingPath, intentVerdictsPath
+	dir := t.TempDir()
+	mergeEligiblePath = filepath.Join(dir, "merge-eligible.json")
+	ciFailingPath = filepath.Join(dir, "ci-failing.json")
+	intentVerdictsPath = filepath.Join(dir, "intent-verdicts.json")
+	t.Cleanup(func() {
+		mergeEligiblePath, ciFailingPath, intentVerdictsPath = origMerge, origFail, origIntent
+	})
 
 	srv := newQuietForgejoAPI(t)
 	cfg := &config.Config{}

@@ -369,6 +369,42 @@ function relTime(iso) {
   var h = Math.floor(m / 60); if (h < 24) return h + "h ago";
   return Math.floor(h / 24) + "d ago";
 }
+// Mirrors fleetHeadroomFreshBound in pkg/hub/fleet_headroom.go: a reading
+// older than this is stale however the spoke marked it, because a spoke that
+// stopped reporting keeps its last readings on the row until the hub evicts
+// the entry. A reading with no captured_at (a failed probe) cannot be aged
+// and keeps its own classification.
+var HEADROOM_FRESH_MS = 30 * 60 * 1000;
+function headroomAged(f) {
+  if (!f || !f.captured_at) return false;
+  var t = Date.parse(f.captured_at);
+  return !isNaN(t) && Date.now() - t > HEADROOM_FRESH_MS;
+}
+// Mirrors fleetAppBudgetFreshBound / fleetAppBudgetPressurePct in
+// pkg/hub/fleet_app_budget.go (#26148, RFC #5691 slice 3): the same 30-minute
+// freshness bound as headroom, and the one-fifth-of-the-limit pressure line.
+var APP_BUDGET_FRESH_MS = 30 * 60 * 1000;
+var APP_BUDGET_PRESSURE_PCT = 20;
+function appBudgetAged(b) {
+  if (!b || !b.captured_at) return false;
+  var t = Date.parse(b.captured_at);
+  return !isNaN(t) && Date.now() - t > APP_BUDGET_FRESH_MS;
+}
+function appBudgetPressure(b) {
+  return b && b.limit > 0 && b.installation_rate_limit_remaining * 100 < b.limit * APP_BUDGET_PRESSURE_PCT;
+}
+// Future-aware counterpart to relTime for reset timestamps: a reset is ahead
+// of now, which relTime would flatten to "0s ago".
+function untilTime(iso) {
+  if (!iso) return "";
+  var t = Date.parse(iso);
+  if (isNaN(t)) return "";
+  var s = Math.floor((t - Date.now()) / 1000);
+  if (s <= 0) return relTime(iso);
+  var m = Math.floor(s / 60); if (m < 60) return "in " + m + "m";
+  var h = Math.floor(m / 60); if (h < 24) return "in " + h + "h";
+  return "in " + Math.floor(h / 24) + "d";
+}
 function acmmBadge(lvl) { return '<span class="badge">L' + esc(lvl == null ? "?" : lvl) + '</span>'; }
 function modeBadge(m) { return '<span class="badge">' + esc(m || "—") + '</span>'; }
 
@@ -658,6 +694,50 @@ function diagnosisHTML(h) {
       if (p.next_action) bit += " — " + esc(p.next_action);
       return bit;
     }).join(" · "), provBad);
+  }
+  // Fleet provider headroom (#26148, RFC #5691 slice 2): the spoke's
+  // per-provider capacity readings as limit windows. Only pressure is
+  // shown — an exhausted provider, a failed or stale probe, a reading
+  // too old to trust — so green rows stay empty. Each window is its own
+  // allowance (63% left over 2.6h and 33% over 6.1h are different
+  // constraints), so they are listed, and model-scoped caps are labelled
+  // as model-only rather than reading as provider exhaustion.
+  var headroom = (h.providerHeadroom || []).filter(function (f) {
+    return f && (!f.available || f.error_cause || f.stale || headroomAged(f));
+  });
+  if (headroom.length) {
+    var fhBad = headroom.some(function (f) { return !f.available && !f.error_cause; });
+    add("headroom", headroom.map(function (f) {
+      var bits = [esc(f.provider)];
+      if (f.error_cause) bits.push(esc(f.error_cause.replace(/_/g, " ")));
+      if (f.stale || headroomAged(f)) bits.push("stale reading");
+      (f.limits || []).forEach(function (w) {
+        var scope = w.scope && Object.keys(w.scope).length
+          ? " (" + Object.keys(w.scope).map(function (k) { return esc(w.scope[k]); }).join(", ") + " only)"
+          : "";
+        bits.push((w.percent_used != null ? w.percent_used : "?") + "% used" + scope +
+          (w.resets_at ? " · resets " + esc(relTime(w.resets_at)) : ""));
+      });
+      return bits.join(": ");
+    }).join(" · "), fhBad);
+  }
+  // GitHub App installation budget (#26148, RFC #5691 slice 3): the spoke's
+  // reading of the installation's hourly core budget. Only pressure is
+  // shown — an exhausted or low budget, or a reading too old to trust — so
+  // green rows stay empty. The installation is named because the pressure
+  // comes from every spoke sharing it, not just this one.
+  var appBudget = h.githubAppBudget;
+  if (appBudget && (appBudget.installation_rate_limit_remaining <= 0 || appBudgetPressure(appBudget) || appBudgetAged(appBudget))) {
+    var abBad = appBudget.installation_rate_limit_remaining <= 0;
+    var abBits = ["gh app " + esc(appBudget.app_slug || "#" + appBudget.app_id) + " installation #" + esc(String(appBudget.installation_id))];
+    if (appBudget.installation_rate_limit_remaining <= 0) {
+      abBits.push("budget exhausted");
+    } else if (appBudgetPressure(appBudget)) {
+      abBits.push("budget low: " + appBudget.installation_rate_limit_remaining + " of " + (appBudget.limit || "?") + " calls left");
+    }
+    if (appBudgetAged(appBudget)) abBits.push("stale reading");
+    if (appBudget.reset_at) abBits.push("resets " + untilTime(appBudget.reset_at));
+    add("gh app budget", abBits.join(" · "), abBad || appBudgetPressure(appBudget));
   }
   var blocked = (h.agentVerdicts || []).filter(function (a) { return a.problem && a.blockedReason; });
   if (blocked.length) {

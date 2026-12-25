@@ -712,6 +712,12 @@ type HeartbeatPayload struct {
 	PrimaryRepo string   `json:"primary_repo"`
 	ProjectName string   `json:"project_name"`
 	Description *string  `json:"description,omitempty"`
+	// Charter is the spoke's project.charter scope statement
+	// (hivecommons/hive#26148). Pointer like Description: nil (older spokes,
+	// or a cached beat whose config could not be re-read) preserves the
+	// hub's stored value; an explicit string — empty included — is the
+	// spoke's current truth.
+	Charter *string `json:"charter,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as. Reported
 	// so the hub can echo it back in HeartbeatProjectConfig rather than
 	// blanking it, and so the registry knows each hive's author without any
@@ -880,6 +886,13 @@ type HeartbeatPayload struct {
 	// spoke disables provider status or has no enabled agent naming a
 	// backend; an old hub ignores it.
 	Providers []crux.ProviderStatus `json:"providers,omitempty"`
+	// ProviderHeadroom is the per-provider normalized capacity reading
+	// (RFC #5698 limit windows) for fleet-level aggregation on the hub
+	// (hivecommons/hive#26148, RFC #5691 slice 2). A locked snapshot of the
+	// last probe results, so it is cheap enough for every beat including the
+	// minimal upgrading beat. Omitted when the spoke runs no rotation
+	// manager and no headroom publisher (no signal); an old hub ignores it.
+	ProviderHeadroom []FleetProviderHeadroom `json:"provider_headroom,omitempty"`
 	// Output-freshness telemetry is optional and backward compatible: older
 	// spokes omit it, and the hub keeps the pre-existing no-write verdict.
 	LastWriteCapableKickAt string `json:"last_write_capable_kick_at,omitempty"`
@@ -959,6 +972,14 @@ type HeartbeatPayload struct {
 	GitHubAppTokenError      string `json:"github_app_token_error,omitempty"`
 	GitHubAppErrorClass      string `json:"github_app_error_class,omitempty"`
 	GitHubAppHTTPStatus      int    `json:"github_app_http_status,omitempty"`
+	// GitHubAppBudget is the spoke's reading of the GitHub App installation
+	// budget it spends (hivecommons/hive#26148, RFC #5691 slice 3):
+	// installation rate-limit remaining and reset, taken from the passive
+	// core-bucket snapshot the REST transport already maintains — the spoke
+	// spends no API call for it. Nil (older spokes, PAT-authed hives, no
+	// reading yet) preserves the hub's stored value; the hub aggregates
+	// these keyed by App/installation ID into fleet budget pressure.
+	GitHubAppBudget *GitHubAppBudgetReport `json:"github_app_budget,omitempty"`
 	// RepoTargetMisconfigured carries an operator-facing config-shape issue
 	// detected by the spoke. It is visibility only: the spoke keeps running and
 	// the hub does not rewrite the project fields.
@@ -1952,7 +1973,9 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 	}
 	// A cached beat may predate a Settings edit. Omit its description so the
 	// hub preserves the last value it received unless we can read fresh config.
+	// The charter is config-read the same way, so it gets the same rule.
 	payload.Description = nil
+	payload.Charter = nil
 	if len(freshCollectors) == 0 || freshCollectors[0] == nil {
 		return
 	}
@@ -1970,6 +1993,7 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 	}
 	payload.ACMMLevel = fresh.ACMMLevel
 	payload.Description = fresh.Description
+	payload.Charter = fresh.Charter
 	if fresh.DashboardURL != "" {
 		payload.DashboardURL = fresh.DashboardURL
 	}
@@ -1979,6 +2003,7 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 	payload.ProviderLimitHiveWide = fresh.ProviderLimitHiveWide
 	payload.ProviderLimitAgents = fresh.ProviderLimitAgents
 	payload.Providers = fresh.Providers
+	payload.ProviderHeadroom = fresh.ProviderHeadroom
 	payload.LastWriteCapableKickAt = fresh.LastWriteCapableKickAt
 	payload.LastKickDisposition = fresh.LastKickDisposition
 	payload.LastKickSkipReason = fresh.LastKickSkipReason
@@ -3099,10 +3124,10 @@ type HeartbeatResponse struct {
 	UpgradeInterrupt bool `json:"upgrade_interrupt,omitempty"`
 	// UpgradeChannelTag rides with UpgradeTo when the spoke follows a release
 	// channel whose tag already carries the target (or a newer build), naming
-	// that channel (#17978). The spoke then rolls once on the channel tag
-	// instead of pinning to the target's SHA tag, which the hub would switch
-	// straight back. Empty (an older hub, or a channel that lags the target)
-	// keeps the #10719 behaviour: pin to the immutable SHA tag.
+	// that channel (#17978). The spoke no longer rolls on the channel tag: it
+	// pins the roll to the target's immutable per-SHA image whether or not the
+	// hint is present, so kubelet retries cannot re-resolve a moving tag
+	// (#26212). The hub keeps classifying the follower by its tracked channel.
 	UpgradeChannelTag string `json:"upgrade_channel_tag,omitempty"`
 	HubGitHash        string `json:"hub_git_hash,omitempty"`
 	LatestSHA         string `json:"latest_sha,omitempty"`

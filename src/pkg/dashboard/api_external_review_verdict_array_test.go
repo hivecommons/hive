@@ -38,13 +38,9 @@ func newExternalVerdictRouteServer(t *testing.T, reviewsPosted *int) *Server {
 	t.Helper()
 
 	oldReportDir := review.DefaultReportDir
-	oldDispatchPath := review.ReviewDispatchStatePath
 	review.DefaultReportDir = t.TempDir()
-	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "dispatch.json")
-	t.Cleanup(func() {
-		review.DefaultReportDir = oldReportDir
-		review.ReviewDispatchStatePath = oldDispatchPath
-	})
+	t.Cleanup(func() { review.DefaultReportDir = oldReportDir })
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(t.TempDir(), "dispatch.json")))
 
 	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/reviews") {

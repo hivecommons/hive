@@ -211,6 +211,10 @@ func commit(deps *hivesDeps, set *hivectl.ProfileSet) error {
 
 // ── list ────────────────────────────────────────────────────────────────────
 
+// hivesListRow is one hive profile in `hives list`. Backend, Model and Effort
+// are the profile's own saved values, the ones ProjectProfile writes into the
+// instance's contributor.env for the profile's relay launch. A value the
+// profile does not save is left out of the output.
 type hivesListRow struct {
 	Scope         string `json:"scope" yaml:"scope"`
 	ScopeStatus   string `json:"scope_status,omitempty" yaml:"scope_status,omitempty"`
@@ -219,6 +223,9 @@ type hivesListRow struct {
 	Hub           string `json:"hub" yaml:"hub"`
 	ContributorID string `json:"contributor_id,omitempty" yaml:"contributor_id,omitempty"`
 	Session       string `json:"session,omitempty" yaml:"session,omitempty"`
+	Backend       string `json:"backend,omitempty" yaml:"backend,omitempty"`
+	Model         string `json:"model,omitempty" yaml:"model,omitempty"`
+	Effort        string `json:"effort,omitempty" yaml:"effort,omitempty"`
 	Active        bool   `json:"active" yaml:"active"`
 	AddedAt       string `json:"added_at,omitempty" yaml:"added_at,omitempty"`
 	LastSeen      string `json:"last_seen,omitempty" yaml:"last_seen,omitempty"`
@@ -284,6 +291,9 @@ func (e *commandEnv) runHivesList(cmd *cobra.Command, check bool) error {
 			Hub:           p.Hub,
 			ContributorID: p.ContributorID,
 			Session:       p.Session,
+			Backend:       p.Backend,
+			Model:         p.Model,
+			Effort:        p.Effort,
 			Active:        active != nil && strings.EqualFold(active.Name, p.Name),
 			Relays:        make([]hivesListRelay, 0, len(p.Relays)),
 		}
@@ -1414,13 +1424,25 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 // runHivesRemoveRelay forgets a stopped relay and the credential copies in
 // its instance directory. Its hive and registration are untouched.
 func (e *commandEnv) runHivesRemoveRelay(cmd *cobra.Command, deps *hivesDeps, set *hivectl.ProfileSet, name string, yes bool) error {
+	// Copies are found through the saved relay, so once it is removed hivectl
+	// could not stop them by name any more.
+	copies, err := deps.store.RelayCopyNumbers(set, name)
+	if err != nil {
+		return err
+	}
+	instances := []string{name}
+	for _, n := range copies {
+		instances = append(instances, hivectl.RelayCopyName(name, n))
+	}
 	if deps.relayRunning != nil {
-		running, err := deps.relayRunning(cmd.Context(), deps.store.InstanceStore(name))
-		if err != nil {
-			return err
-		}
-		if running {
-			return fmt.Errorf("relay %q is running; stop it first with 'just contribute-stop %s'", name, name)
+		for _, instance := range instances {
+			running, err := deps.relayRunning(cmd.Context(), deps.store.InstanceStore(instance))
+			if err != nil {
+				return err
+			}
+			if running {
+				return fmt.Errorf("relay %q is running; stop it first with 'just contribute-stop %s'", instance, instance)
+			}
 		}
 	}
 	if !yes {
@@ -1442,8 +1464,10 @@ func (e *commandEnv) runHivesRemoveRelay(cmd *cobra.Command, deps *hivesDeps, se
 	if err := commit(deps, set); err != nil {
 		return err
 	}
-	if err := deps.store.ForgetInstanceCredentials(removed.Name); err != nil {
-		return err
+	for _, instance := range instances {
+		if err := deps.store.ForgetInstanceCredentials(instance); err != nil {
+			return err
+		}
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Removed relay %q from hive %q; logs stay in %s\n", removed.Name, hive, deps.store.InstanceDir(removed.Name))
 	return nil

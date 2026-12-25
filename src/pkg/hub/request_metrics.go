@@ -1,0 +1,212 @@
+package hub
+
+// RED request instrumentation for the hub control plane (#26022).
+//
+// The hub's request paths had no observability at all: no request metrics,
+// no tracing, and slog only. This middleware wraps the hub's mux with the
+// same bounded-enum RED pattern the crux serve API uses
+// (crux/serve/metrics.go, hivecommons/crux#126): one server span, one
+// duration histogram and one request counter per request, keyed by the
+// HTTP method (standard set, else _OTHER), the mux ROUTE PATTERN ("GET
+// /api/heartbeat", never the concrete path — a route like
+// /api/saas/hives/{id} must not mint a label per hive) and the status
+// class. Never a concrete path, token, hive id or body.
+//
+// The instruments sit on the global OTel providers, which are OTel's
+// delegating no-ops until the host process registers an SDK provider
+// (pkg/tracing Init, opt-in via OTEL_EXPORTER_OTLP_ENDPOINT), so recording
+// costs nothing by default — and the hub binary already links every piece,
+// so no new platform or dependency is involved.
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const (
+	hubInstrumentationScope = "github.com/hivecommons/hive/pkg/hub"
+
+	// MetricHubRequests counts hub requests by method, route pattern and
+	// status class.
+	MetricHubRequests = "hub.requests"
+	// MetricHubRequestDuration records hub request latency in seconds.
+	MetricHubRequestDuration = "hub.request.duration"
+
+	hubRouteUnmatched = "unmatched"
+	hubMethodOther    = "_OTHER"
+
+	hubStatus1xx = "1xx"
+	hubStatus2xx = "2xx"
+	hubStatus3xx = "3xx"
+	hubStatus4xx = "4xx"
+	hubStatus5xx = "5xx"
+)
+
+var (
+	attrHubMethod      = attribute.Key("method")
+	attrHubRoute       = attribute.Key("route")
+	attrHubStatusClass = attribute.Key("status_class")
+)
+
+// hubRequestMetrics holds the hub's request instruments.
+type hubRequestMetrics struct {
+	duration metric.Float64Histogram
+	requests metric.Int64Counter
+}
+
+func newHubRequestMetrics(m metric.Meter) hubRequestMetrics {
+	// Instrument constructors only fail on an invalid name or unit; both
+	// are constants here, and the returned instrument is a usable no-op
+	// either way.
+	duration, _ := m.Float64Histogram(MetricHubRequestDuration,
+		metric.WithUnit("s"),
+		metric.WithDescription("Time the hub control plane took to answer a request."))
+	requests, _ := m.Int64Counter(MetricHubRequests,
+		metric.WithDescription("Hub control plane requests, by method, route pattern and status class."))
+	return hubRequestMetrics{duration: duration, requests: requests}
+}
+
+var defaultHubRequestMetrics = sync.OnceValue(func() hubRequestMetrics {
+	return newHubRequestMetrics(otel.Meter(hubInstrumentationScope))
+})
+
+// testHubRequestMetrics, when set, replaces the default instruments. It is
+// atomic because tests swap it while httptest server goroutines left over
+// from earlier tests may still be recording.
+var testHubRequestMetrics atomic.Pointer[hubRequestMetrics]
+
+func globalHubRequestMetrics() hubRequestMetrics {
+	if m := testHubRequestMetrics.Load(); m != nil {
+		return *m
+	}
+	return defaultHubRequestMetrics()
+}
+
+// hubStatusRecorder captures the status a handler answered.
+type hubStatusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *hubStatusRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *hubStatusRecorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController find interfaces (Flusher, Hijacker)
+// on the writers this wraps — the contribute WebSocket proxy and the mail
+// relay's streaming rely on it, and the robots guard outside us does the
+// same.
+func (w *hubStatusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// hubFlushRecorder is a hubStatusRecorder over a writer that can stream.
+// Handlers type-assert http.Flusher, so the wrapper must offer Flush only
+// when the wrapped writer does.
+type hubFlushRecorder struct {
+	*hubStatusRecorder
+	http.Flusher
+}
+
+// hubStatusClass maps a status onto its 1xx-5xx class.
+func hubStatusClass(status int) string {
+	switch {
+	case status >= 500:
+		return hubStatus5xx
+	case status >= 400:
+		return hubStatus4xx
+	case status >= 300:
+		return hubStatus3xx
+	case status >= 200:
+		return hubStatus2xx
+	default:
+		return hubStatus1xx
+	}
+}
+
+// hubBoundedMethod maps a client-supplied method onto the standard set and
+// everything else onto _OTHER, as OTel HTTP semconv does for
+// http.request.method.
+func hubBoundedMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return method
+	default:
+		return hubMethodOther
+	}
+}
+
+// instrumentRequests records one request's span, duration and count around
+// next. It wraps the mux itself (inside the robots, tunnel-host and
+// activity guards) so the matched route pattern — which Go's ServeMux
+// records on the request it dispatches — is known once next returns.
+func instrumentRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ctx, span := otel.Tracer(hubInstrumentationScope).Start(r.Context(), "hub", trace.WithSpanKind(trace.SpanKindServer))
+		rec := &hubStatusRecorder{ResponseWriter: w}
+		var out http.ResponseWriter = rec
+		if f, ok := w.(http.Flusher); ok {
+			out = hubFlushRecorder{rec, f}
+		}
+		// The mux records the matched pattern on the request it dispatches.
+		req := r.WithContext(ctx)
+		// A handler panic unwinds through here (net/http recovers it
+		// further up), so record in a defer and count it as a 5xx; the
+		// panic then continues untouched.
+		returned := false
+		defer func() {
+			status := rec.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			if !returned {
+				status = http.StatusInternalServerError
+				span.SetStatus(codes.Error, "handler panic")
+			} else if status >= http.StatusInternalServerError {
+				// OTel HTTP semconv: a server span is an error on 5xx
+				// only; 4xx is the client's fault and stays unset.
+				span.SetStatus(codes.Error, "")
+			}
+			route := req.Pattern
+			if route == "" {
+				route = hubRouteUnmatched
+			}
+			attrs := []attribute.KeyValue{
+				attrHubMethod.String(hubBoundedMethod(r.Method)),
+				attrHubRoute.String(route),
+				attrHubStatusClass.String(hubStatusClass(status)),
+			}
+			span.SetName(route)
+			span.SetAttributes(attrs...)
+			span.End()
+			globalHubRequestMetrics().record(ctx, time.Since(start), attrs)
+		}()
+		next.ServeHTTP(out, req)
+		returned = true
+	})
+}
+
+func (m hubRequestMetrics) record(ctx context.Context, d time.Duration, attrs []attribute.KeyValue) {
+	opt := metric.WithAttributes(attrs...)
+	m.duration.Record(ctx, d.Seconds(), opt)
+	m.requests.Add(ctx, 1, opt)
+}

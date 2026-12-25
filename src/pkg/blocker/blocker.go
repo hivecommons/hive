@@ -201,7 +201,11 @@ var inferRules = []struct {
 		"|\\b(repository|organization|org|actions)\\s+secrets?[^.\\n]{0,60}(" + cannotRE + "|needs a (human|person|maintainer))")},
 	{CapabilityRepoWrite, regexp.MustCompile("(?is)" +
 		cannotRE + "\\s+(push|write|commit)[^.\\n]{0,60}\\b(repository|repo)\\b" +
-		"|(no|lacks?|missing|without)\\s+(the\\s+)?`?(contents|write|push)`?(:\\s*write)?\\s+(permission|access)")},
+		// The App, its token or the hive must be the one without the access:
+		// "start read-only, no write permission" is a scope note. A "/" before
+		// the subject means it is part of a path or command ("/hive decision",
+		// "hivecommons/hive"), not the App being named.
+		"|(^|[^\\w/-])(app|token|hive|bot|installation|integration)\\b[^.\\n]{0,60}\\b(no|lacks?|missing|without)\\s+(the\\s+)?`?(contents|write|push)`?(:\\s*write)?\\s+(permission|access)")},
 	{HumanOnlyCLA, regexp.MustCompile("(?is)\\b(sign|signing|signed)\\b[^.\\n]{0,30}\\b(cla|contributor license agreement)\\b|\\bcla\\b[^.\\n]{0,40}(must|needs?|required)")},
 }
 

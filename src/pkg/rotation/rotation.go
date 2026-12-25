@@ -392,7 +392,8 @@ func failOpen(provider string, err error) Headroom {
 //	anthropic-beta: oauth-2025-04-20        (required, else 401)
 //
 // The `limits` array carries per-kind percent + resets_at (session /
-// weekly_all / weekly_scoped); the binding limit is the max percent. The
+// weekly_all / weekly_scoped); the binding limit is the max percent among the
+// windows that do not name one model (claudeBindingWindow). The
 // endpoint rate-limits aggressively, so a 429/401/parse failure is fail-open
 // (never evidence of exhaustion).
 type ClaudeProber struct {
@@ -965,8 +966,19 @@ func claudeHeadroom(provider string, thresholdPct int, body []byte) (Headroom, e
 
 // claudeBindingWindow returns the percent used of the most-used window and
 // its reset time: reporting a roomier window would let an exhausted one pass
-// unnoticed.
+// unnoticed. A window that names one model (Fable) is left out, because the
+// other models still answer when it is used up; it counts only when the
+// reading has no other window (hivecommons/hive#26668).
 func claudeBindingWindow(limits []LimitWindow) (int, time.Time) {
+	var account []LimitWindow
+	for _, w := range limits {
+		if accountWide(w) {
+			account = append(account, w)
+		}
+	}
+	if len(account) > 0 {
+		limits = account
+	}
 	used := 0
 	var resetAt time.Time
 	for _, w := range limits {
@@ -2481,7 +2493,7 @@ func (m *Manager) ShouldRotate(agentName, currentBackend string, cadenceS int) b
 	if h.Available {
 		return false
 	}
-	return m.nextBackend(agentName, currentBackend, cadenceS) != ""
+	return m.nextBackend(agentName, currentBackend, "", cadenceS) != ""
 }
 
 // Exhausted reports whether the provider fronting `backend` was positively
@@ -2502,7 +2514,7 @@ func (m *Manager) Exhausted(backend string) bool {
 // NextBackend returns the best backend to rotate agentName to, or "" if no
 // suitable backend exists (strand the agent).
 func (m *Manager) NextBackend(agentName, currentBackend string) string {
-	return m.nextBackend(agentName, currentBackend, 0)
+	return m.nextBackend(agentName, currentBackend, "", 0)
 }
 
 // NextBackendForCadence is NextBackend with the agent's cadence applied.
@@ -2510,10 +2522,10 @@ func (m *Manager) NextBackend(agentName, currentBackend string) string {
 // may use one as an availability failover when their current metered provider
 // is positively measured exhausted.
 func (m *Manager) NextBackendForCadence(agentName, currentBackend string, cadenceS int) string {
-	return m.nextBackend(agentName, currentBackend, cadenceS)
+	return m.nextBackend(agentName, currentBackend, "", cadenceS)
 }
 
-func (m *Manager) nextBackend(agentName, currentBackend string, cadenceS int) string {
+func (m *Manager) nextBackend(agentName, currentBackend, model string, cadenceS int) string {
 	currentProvider := m.providerForBackend(currentBackend)
 	highVolume := cadenceS > 0 && cadenceS <= m.cfg.EffectiveHighVolumeCadenceS()
 
@@ -2557,7 +2569,7 @@ func (m *Manager) nextBackend(agentName, currentBackend string, cadenceS int) st
 		h := m.effectiveHeadroom(name)
 		// Only rotate ONTO a provider whose headroom was positively
 		// measured: never place new load on a fail-open (probe error) target.
-		if h.ProbeErr != nil || !h.Available {
+		if h.ProbeErr != nil || !h.Available || m.modelLimitReached(h, model) {
 			continue
 		}
 		candidates = append(candidates, candidate{provider: name, backend: pc.Backends[0], pct: h.PctRemaining})
@@ -2680,6 +2692,14 @@ func accountWide(w LimitWindow) bool {
 	}
 	return true
 }
+
+// AccountWide reports whether w limits the whole account rather than one
+// model or feature: a scoped window (a model-class cap) constrains only the
+// matching scope, so a consumer asking "can this provider serve at all" must
+// ignore it — a scoped 100% limit once read as total exhaustion and parked an
+// 11-agent fleet while the unscoped models answered normally
+// (hivecommons/hive#26148, RFC #5691 slice 2, reusing RFC #5698's rule).
+func (w LimitWindow) AccountWide() bool { return accountWide(w) }
 
 // lowestPctRemaining scans the readings match admits and returns the lowest
 // one, false when none counts. One reading counts only when it measured

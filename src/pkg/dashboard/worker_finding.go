@@ -1,0 +1,555 @@
+package dashboard
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/worksource"
+)
+
+// A worker's conclusion changes the item's state (hivecommons/hive#26624).
+//
+// A worker that looks at an item and can do nothing says so on release. In the
+// simple workflow that report used to be ignored: the item stayed on offer, the
+// next worker reached the same conclusion, and the row read as if somebody were
+// working on it. Now one report takes the item off the lanes and asks the owner,
+// with the worker's own sentence. A pull request's report is kept per head
+// (clankerLaneNoWork), an issue's in the verdict ledger (noWorkVerdictRecord).
+// Either ends when the state changes: a new head, new review or CI information,
+// or a person's decision, which is also what taking needs-human off means.
+
+const (
+	// clankerLaneOutcomeNotWritable is the release outcome "this worker may not
+	// push to the pull request's branch".
+	clankerLaneOutcomeNotWritable = "not_writable"
+	// clankerLaneOutcomeUnmoved is written by the hive, never reported: the
+	// head had its full number of worker turns and none moved it.
+	clankerLaneOutcomeUnmoved = "unmoved"
+
+	// workerFindingMaxLen bounds a worker's sentence on a row and in a comment.
+	workerFindingMaxLen = 240
+
+	// workerFindingLabelLag is how long after the hive asked the owner a missing
+	// needs-human label may still be the listing lagging behind. Past it, the
+	// label is off because somebody took it off.
+	workerFindingLabelLag = 30 * time.Minute
+
+	// unmovedFindingRetention is how long the detailed workflow, which has no
+	// rule against it, would keep a spent issue's finding.
+	unmovedFindingRetention = 7 * 24 * time.Hour
+)
+
+// workerFindingLinkRE is a markdown link or image: a worker's sentence keeps
+// the words and loses the address, so it puts no link in the hive's comment.
+var workerFindingLinkRE = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+
+// workerFindingURLRE is a bare address, which GitHub would link by itself.
+var workerFindingURLRE = regexp.MustCompile(`(?i)<?\b(?:https?://|www\.)[^\s>]+>?`)
+
+// workerFindingText makes a worker's sentence safe to show: one line, bounded,
+// no mention that would notify anybody, no closing punctuation.
+func workerFindingText(raw string) string {
+	text := strings.Join(strings.Fields(raw), " ")
+	text = workerFindingURLRE.ReplaceAllString(workerFindingLinkRE.ReplaceAllString(text, "$1"), "(link removed)")
+	text = strings.NewReplacer("@", "", "\u2014", "-", "<!--", "", "-->", "").Replace(text)
+	if r := []rune(text); len(r) > workerFindingMaxLen {
+		text = strings.TrimSpace(string(r[:workerFindingMaxLen])) + "..."
+		return text
+	}
+	return strings.TrimRight(strings.TrimSpace(text), ".;:, ")
+}
+
+// finding is the plain sentence the owner reads for a pull request head no
+// worker can move. conflict and base word what the head still needs.
+func (rec clankerLaneNoWork) finding(conflict bool, base string) string {
+	note := workerFindingText(rec.Reason)
+	switch rec.Outcome {
+	case clankerLaneOutcomeUnmoved:
+		return simpleUnmovedFinding("new commit")
+	case clankerLaneOutcomeNotWritable:
+		did, ask := "update", "push the fix"
+		if conflict {
+			did, ask = "rebase", "rebase"
+		}
+		text := "A worker could not " + did + " this: it cannot push to the author's branch. Ask the author to " + ask + ", or adopt it."
+		if note != "" {
+			text += " The worker said: " + note + "."
+		}
+		return text
+	case clankerLaneOutcomeSuperseded:
+		by := workerFindingText(rec.SupersededBy)
+		if _, n := parseSupersededBy(rec.SupersededBy); n > 0 {
+			by = fmt.Sprintf("#%d", n)
+		}
+		if by == "" {
+			by = "another pull request"
+		}
+		if base = strings.TrimSpace(base); base == "" {
+			base = "the base branch"
+		}
+		if rec.Verified {
+			return "A worker says " + by + " already carries this change, and the hive found all of it on " + base + ". Close it?"
+		}
+		return "A worker says " + by + " already carries this change. The hive could not confirm that all of it is on " + base + ". Check it, then close it or send it back."
+	}
+	if note == "" {
+		return "A worker found nothing it could change here. Send it back, adopt it, or close it?"
+	}
+	return "A worker found nothing it could change here: " + note + ". Send it back, adopt it, or close it?"
+}
+
+// itemDecidedAt is when a person last decided this item: the direction on an
+// issue's stage record, a recorded decision or review on a pull request, or a
+// Let hive decide that moved an early-stage issue (it writes no direction).
+// What workers reported before it no longer counts.
+func (s *Server) itemDecidedAt(repo string, number int) time.Time {
+	repo = s.canonicalLaneRepo(repo)
+	rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	at := rec.DirectionAt
+	if req, ok := review.DefaultHumanChangeRequests().Newest(repo, number); ok && req.RecordedAt.After(at) {
+		at = req.RecordedAt
+	}
+	for _, a := range s.operatorActions().List(repo, number) {
+		if _, moved := nextStepMoves[a.Rule]; moved && a.Outcome == operatorActionOutcomeApplied && a.At.After(at) {
+			at = a.At
+		}
+	}
+	return at
+}
+
+// simpleDecidedAtKey is when the state workers report on last changed, for a
+// stage-record or work-item key: a person's decision, or the merge of a pull
+// request that did part of the issue. What workers reported before it no longer
+// counts, so each partial merge puts the rest on offer once.
+func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
+	ref, ok := worksource.ParseKey(key)
+	if !ok || !ref.IsGitHubIssue() {
+		return time.Time{}
+	}
+	at := h.server.itemDecidedAt(ref.Repo, ref.Number)
+	if merged := h.partialMergedAt(ref); merged.After(at) {
+		at = merged
+	}
+	return at
+}
+
+// simpleCountSinceDecision is rq without the turns a person's decision ended.
+func (h *ContributeWSHub) simpleCountSinceDecision(key string, rq stagelabels.ReworkRequeue) stagelabels.ReworkRequeue {
+	if rq.Count > 0 && rq.At.Before(h.simpleDecidedAtKey(key)) {
+		return stagelabels.ReworkRequeue{}
+	}
+	return rq
+}
+
+// simpleDropDecidedTurns forgets an issue's streak and verdict when a person
+// decided after them, so only later turns count (hivecommons/quorum#205 was
+// sent back and parked again on a verdict the owner had just answered).
+func (h *ContributeWSHub) simpleDropDecidedTurns(itemKey string) {
+	if !h.simpleWorkflow() {
+		return
+	}
+	decided := h.simpleDecidedAtKey(itemKey)
+	if decided.IsZero() {
+		return
+	}
+	h.completedMu.Lock()
+	streak, hasStreak := h.noPRStreaks[itemKey]
+	if hasStreak = hasStreak && streak.LastAt.Before(decided); hasStreak {
+		delete(h.noPRStreaks, itemKey)
+	}
+	verdict, hasVerdict := h.noWorkVerdicts[itemKey]
+	if hasVerdict = hasVerdict && verdict.RecordedAt.Before(decided); hasVerdict {
+		delete(h.noWorkVerdicts, itemKey)
+	}
+	h.completedMu.Unlock()
+	if hasStreak {
+		h.saveNoPRStreaks()
+	}
+	if hasVerdict {
+		h.saveNoWorkVerdicts()
+	}
+}
+
+// simpleBookVanishedTurn counts a turn whose worker went away with the claim and
+// left nothing: a dropped connection or a lease nobody renewed. Only the turn
+// that still held the claim counts, so one vanished worker is one turn. Without
+// it hivecommons/forager#335 was taken and dropped for hours and nothing said so.
+func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) {
+	if h.simpleWorkflow() {
+		h.simpleBookIssueTurn(itemKey, now)
+	}
+}
+
+// simpleIssueFinding is the last worker's conclusion on an issue, while it
+// still stands: nothing left to do, blocked, or a person has to decide.
+func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noWorkVerdictRecord, bool) {
+	if !h.simpleWorkflow() {
+		return noWorkVerdictRecord{}, false
+	}
+	rec, ok := h.noWorkVerdictRecordKey(itemKey)
+	if !ok || rec.WrongBase || rec.AwaitsNextRun || h.simpleBlockerClosed(itemKey, rec) {
+		return noWorkVerdictRecord{}, false
+	}
+	return rec, !rec.RecordedAt.Before(h.simpleDecidedAtKey(itemKey))
+}
+
+// simpleBlockerClosed reports a "blocked" report that is answered: what the
+// issue waited on closed after the worker wrote it. Without it
+// hivecommons/forager#391 was unblocked by the hive and then parked for its
+// owner with the report about the very blocker that had closed.
+func (h *ContributeWSHub) simpleBlockerClosed(itemKey string, rec noWorkVerdictRecord) bool {
+	ref, ok := worksource.ParseKey(itemKey)
+	if !rec.Blocked || !ok || !ref.IsGitHubIssue() {
+		return false
+	}
+	stage, _ := h.stageStoreOrShared().Get(stagelabels.Key(ref.Repo, ref.Number))
+	return stage.BlockerClosedAt.After(rec.RecordedAt)
+}
+
+// simpleDropAnsweredBlock forgets such a report, so it cannot come back when
+// the issue's stage record is dropped.
+func (h *ContributeWSHub) simpleDropAnsweredBlock(itemKey string) {
+	rec, ok := h.noWorkVerdictRecordKey(itemKey)
+	if !ok || !h.simpleBlockerClosed(itemKey, rec) {
+		return
+	}
+	h.completedMu.Lock()
+	if h.noWorkVerdicts[itemKey].RecordedAt.Equal(rec.RecordedAt) {
+		delete(h.noWorkVerdicts, itemKey)
+	}
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
+}
+
+// verdictLapsed reports that a verdict's own window is over. In simple mode a
+// conclusion the owner is asked about has no window: it stands until a decision,
+// so an issue nobody decided on does not go back to workers after a week.
+func (h *ContributeWSHub) verdictLapsed(rec noWorkVerdictRecord, now time.Time) bool {
+	if h.simpleWorkflow() && !rec.WrongBase && !rec.AwaitsNextRun {
+		return false
+	}
+	return now.Sub(rec.RecordedAt) >= rec.suppressWindow()
+}
+
+// issueFinding is the plain sentence the owner reads for rec.
+func (rec noWorkVerdictRecord) issueFinding() string {
+	if rec.Unmoved {
+		return rec.Reason
+	}
+	note := workerFindingText(rec.Reason)
+	switch {
+	case rec.Blocked:
+		if note == "" {
+			return "A worker says this issue is blocked. Say what to do next, or close it?"
+		}
+		return "A worker says this issue is blocked: " + note + ". Say what to do next, or close it?"
+	case rec.NeedsDecision:
+		if note == "" {
+			return "A worker says a person has to decide the next step."
+		}
+		return "A worker says a person has to decide: " + note + "."
+	case note == "":
+		return "A worker found nothing left to do here. Close it, or say what is left?"
+	}
+	return "A worker found nothing left to do here: " + note + ". Close it, or say what is left?"
+}
+
+// editNoWorkVerdict changes an issue's standing verdict and saves it.
+func (h *ContributeWSHub) editNoWorkVerdict(itemKey string, edit func(*noWorkVerdictRecord)) {
+	h.completedMu.Lock()
+	rec, ok := h.noWorkVerdicts[itemKey]
+	if ok {
+		edit(&rec)
+		h.noWorkVerdicts[itemKey] = rec
+	}
+	h.completedMu.Unlock()
+	if ok {
+		h.saveNoWorkVerdicts()
+	}
+}
+
+// ownerAnswered reports that the question the hive asked with needs-human is
+// answered: the label was seen on the item and is gone, or it never showed up
+// long after it was written.
+func ownerAnswered(asked bool, parkedAt time.Time, labelled bool, now time.Time) bool {
+	return !labelled && (asked || (!parkedAt.IsZero() && now.Sub(parkedAt) > workerFindingLabelLag))
+}
+
+// recordLaneIssueOutcome books a lane worker's "nothing left" or "blocked" on
+// an ISSUE exactly as a relay's completion verdict is booked, so both reach the
+// same ledger, the same already-done check and the same close. nil when the
+// release is not one of the two or the item is no actionable issue.
+func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest, holder string) map[string]any {
+	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
+	if (outcome != completionVerdictNoWorkNeeded && outcome != completionVerdictBlocked) || s.contributeHub == nil || !s.laneItemIsActionableIssue(repo, req.Number) {
+		return nil
+	}
+	login, _, _ := strings.Cut(holder, "#")
+	reason := strings.TrimSpace(req.Reason)
+	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
+	if outcome == completionVerdictNoWorkNeeded {
+		// Off the request: it reads the forge several times.
+		go s.contributeHub.settleIssueFromVerdict(repo, req.Number, reason, time.Now(), login)
+	}
+	if outcome == completionVerdictBlocked && s.parkLaneIssueOnBlocker(repo, req.Number, reason) {
+		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker = true })
+	}
+	s.laneSnapshots().invalidate()
+	return map[string]any{"outcome": outcome, "withheld": true}
+}
+
+// simplePRFinding is why no worker may be handed this head again, "" when one
+// may: a worker's own report, or the full number of turns that moved nothing.
+func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimStore) string {
+	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
+		return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
+	}
+	key := stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)
+	rec, _ := s.stageStoreOrShared().Get(key)
+	if rq := rec.ReworkRequeue; rq.At.Before(s.itemDecidedAt(it.Repo, it.Number)) || !simpleTurnsSpent(rec, it.Head) {
+		return ""
+	}
+	return simpleUnmovedFinding("new commit")
+}
+
+// simpleSettlePRFinding keeps a head's finding in step with needs-human: it
+// notes that the label was seen, and lifts the finding once a person took the
+// label off again.
+func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now time.Time) (rec clankerLaneNoWork, standing bool) {
+	claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
+	rec, standing = s.standingNoWork(claims, repo, it.Number, it.Head)
+	switch {
+	case !standing:
+	case labelled && !rec.Asked:
+		claims.changeNoWork(repo, it.Number, rec, func(key string, cur clankerLaneNoWork) {
+			cur.Asked = true
+			claims.noWork[key] = cur
+		})
+		rec.Asked = true
+	case ownerAnswered(rec.Asked, rec.ParkedAt, labelled, now):
+		claims.liftNoWork(repo, it.Number, rec)
+		return clankerLaneNoWork{}, false
+	}
+	return rec, standing
+}
+
+// simpleIssueUnmovedFinding says how many workers left an issue without a pull
+// request, with the last one's own words when the hive has them.
+func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
+	h.completedMu.Lock()
+	last := workerFindingText(h.idleCompletions[itemKey].Reason)
+	h.completedMu.Unlock()
+	text := fmt.Sprintf("%d workers in a row left this without a pull request.", config.SimpleWorkflowMaxIssueTurns)
+	if last != "" {
+		text += " The last one said: " + last + "."
+	}
+	return text + " Say what to do next, or close it?"
+}
+
+// simpleKeepUnmoved keeps that sentence for the row while the owner is asked.
+func (h *ContributeWSHub) simpleKeepUnmoved(itemKey, finding string, now time.Time) {
+	h.completedMu.Lock()
+	if h.noWorkVerdicts != nil {
+		h.noWorkVerdicts[itemKey] = noWorkVerdictRecord{RecordedAt: now, SuppressHours: unmovedFindingRetention.Hours(), Reason: finding, NeedsDecision: true, Unmoved: true, ParkedAt: now}
+	}
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
+	h.simpleForgetCounts(itemKey)
+}
+
+// issueVerifiedDone reports an issue whose row already asks to close it on
+// evidence the hive checked itself.
+func issueVerifiedDone(it StageTrackerItem) bool {
+	return stageTrackerHasLabel(it.Labels, ownershipLabelAlreadyDone) || stageTrackerHasLabel(it.Labels, ghpkg.LikelyDoneLabel) || stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel)
+}
+
+// stageTrackerApplyWorkerFindings puts the worker's finding on every row no
+// worker will be offered again, so the row asks the owner instead of reading as
+// work in progress. It runs after the live-holder pass: a row somebody works on
+// asks nothing.
+func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now time.Time) {
+	if !s.simpleWorkflow() {
+		return
+	}
+	claims := s.clankerLaneClaims()
+	deferQuestion := s.simpleParkedFixEnabled()
+	for i := range items {
+		it := &items[i]
+		if stageTrackerOnHold(*it) || it.Mirrored {
+			continue
+		}
+		var v authorOwnedLaneVerdict
+		if it.Kind == "pr" {
+			v = s.simpleReworkLaneVerdict(*it, claims)
+			// On offer for its mechanical job, or a worker has it: the row is
+			// work in progress and its question waits behind the job.
+			// A person-only park is offered its conflict as before and keeps
+			// asking.
+			if deferQuestion && v.parkedFix != "" && v.withheldReason != completionVerdictNeedsDecision && !parkedPersonOnly(*it) {
+				it.ParkedFix = v.parkedFix
+			}
+		}
+		if it.LiveHolder != nil {
+			continue
+		}
+		finding, done := "", false
+		switch it.Kind {
+		case "pr":
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) {
+				finding = v.detail
+			}
+		case "issue":
+			waits := it.Stage == stagelabels.Actionable.Number() || it.Stage == stagelabels.Excluded.Number() || it.Stage == stagelabels.None.Number()
+			// Asking the owner moves the issue to 045; on a partly done one the
+			// question stays "is anything left?".
+			asked := it.Stage == stagelabels.IssueNeedsDecision.Number() && issuePartlyDone(it.Labels)
+			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
+				continue
+			}
+			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) {
+				finding, done = rec.remainderFinding(it.Labels), rec.saysDone()
+				it.remainderDone = done && issuePartlyDone(it.Labels)
+			}
+		}
+		if finding == "" {
+			continue
+		}
+		it.workerFinding = finding
+		it.Caption, it.Actor = finding, "maintainer"
+		it.DecisionNeeded = decisionForWorkerFinding(*it, finding, done)
+	}
+}
+
+// decisionForWorkerFinding asks the owner about an item a worker could not
+// move, with the row actions that move it.
+func decisionForWorkerFinding(it StageTrackerItem, finding string, done bool) *StageTrackerDecision {
+	d := &StageTrackerDecision{Question: finding, Since: it.StageSince, AskedBy: "a worker", BlockerReason: "worker-finding",
+		Blocker: "No worker is offered this again until something changes or you decide."}
+	delegate := decisionDelegateOption(false, "The hive decides under its policy, or says why it leaves it to you")
+	direction := decisionOption(decisionActionDirection, "Send back", true, "")
+	direction.Consequence = "Records your direction; workers are offered it again"
+	if it.remainderDone {
+		direction.Label = "Say what is left"
+	}
+	if it.Kind == "issue" {
+		closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
+		closeOpt.Consequence = "Closes this issue as completed, attributed to you"
+		closeOpt.Lead = done
+		d.Options = []StageTrackerDecisionOption{delegate, direction, closeOpt, decisionHoldOption(false)}
+		if done {
+			d.Options = []StageTrackerDecisionOption{closeOpt, delegate, direction, decisionHoldOption(false)}
+		}
+		return d
+	}
+	d.Options = append([]StageTrackerDecisionOption{delegate}, takeoverDecisionOptions(it.Takeover, false)...)
+	offered := func(action string) bool {
+		for _, o := range d.Options {
+			if o.Action == action {
+				return true
+			}
+		}
+		return false
+	}
+	if it.Adoptable && !offered(decisionActionAdoptNow) {
+		adopt := decisionOption(decisionActionAdoptNow, decisionLabelAdoptNow, true, "")
+		adopt.Consequence = "The hive opens its own PR with the author's commits and closes this one"
+		d.Options = append(d.Options, adopt)
+	}
+	d.Options = append(d.Options, direction,
+		decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),
+		decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
+		decisionHoldOption(false))
+	return d
+}
+
+// simpleEndsPartialHold reports a claim kept only because its issue is marked
+// partially addressed: every covering pull request merged and the holder is not
+// working on it (asked last: it reads every connection). In the simple workflow only a live claim keeps an item, so the
+// claim ends (hivecommons/crux#256 stayed claimed for a day this way).
+func (h *ContributeWSHub) simpleEndsPartialHold(held claimReleaseHeldReason, working func() bool) bool {
+	return h.simpleWorkflow() && held == claimHoldPartiallyAddressed && !working()
+}
+
+// simpleParkIssue is simpleParkUnmoved's reading of one issue: whether to ask
+// the owner now, and with which sentence.
+func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled bool, now time.Time) (finding string, park bool) {
+	h := s.contributeHub
+	if h == nil {
+		return "", false
+	}
+	h.simpleDropDecidedTurns(itemKey)
+	h.simpleDropAnsweredBlock(itemKey)
+	rec, found := h.simpleIssueFinding(itemKey, now)
+	parked := labelled || it.Stage == stagelabels.IssueNeedsDecision.Number()
+	switch {
+	case parked && found:
+		// The sentence stays for the row; the turns are answered for.
+		if !rec.Asked {
+			h.editNoWorkVerdict(itemKey, func(r *noWorkVerdictRecord) { r.Asked = true })
+		}
+		h.simpleForgetCounts(itemKey)
+		return "", false
+	case parked, found && ownerAnswered(rec.Asked, rec.ParkedAt, parked, now):
+		h.simpleForgetIssueTurns(itemKey)
+		return "", false
+	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it, now), issueVerifiedDone(it):
+		return "", false
+	case !found:
+		if s.simpleIssueHasOpenPR(it) {
+			return "", false
+		}
+		return h.simpleIssueUnmovedFinding(itemKey), true
+	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout,
+		rec.waitsOnItsBlocker(it.Labels, now):
+		// Already asked, the hive is still checking the evidence and may close
+		// the issue itself, or the issue waits for the blocker the worker named.
+		return "", false
+	}
+	return rec.remainderFinding(it.Labels), true
+}
+
+// simpleIssueHasOpenPR reports that an open pull request already works on the
+// issue. It asks what admission asks before it offers an issue: the claim
+// ledger, then the live listing, which sees a pull request marked ready before
+// the ledger does. A draft does not count in either.
+func (s *Server) simpleIssueHasOpenPR(it StageTrackerItem) bool {
+	h, repo := s.contributeHub, s.canonicalLaneRepo(it.Repo)
+	if claim, ok := h.issueClaimedByOpenPR(repo, it.Repo, it.Number); ok && !claim.MergedPR {
+		return true
+	}
+	_, linked := h.openPRLinkingIssue(contributorAdmissionCandidate{repoFull: repo, repoName: it.Repo, number: it.Number, labels: it.Labels})
+	return linked
+}
+
+// noteSuperseded copies the forge check's result onto the record.
+func (rec *clankerLaneNoWork) noteSuperseded(res ghpkg.FixerSupersededClaim, now time.Time) {
+	rec.Resolution, rec.Reason, rec.Verified = res.Action, res.Reason, res.Verified
+	if res.Action == ghpkg.FixerSupersededActionParked || res.Action == ghpkg.FixerSupersededActionAlreadyParked {
+		// That check already asked the owner on the pull request.
+		rec.ParkedAt = now
+	}
+	if res.HeadSHA != "" {
+		// The forge's reading of the head is the one the check ran on.
+		rec.HeadSHA = res.HeadSHA
+	}
+}
+
+// parkUnmoved asks the owner on the forge: needs-human and one comment.
+func (s *Server) parkUnmoved(ctx context.Context, it StageTrackerItem, finding string) bool {
+	if detail, paused := s.repoWritesPaused(it.Repo); paused {
+		s.logger.Info("simple workflow: unmoved item not parked: repository writes paused", "repo", it.Repo, "number", it.Number, "reason", detail)
+		return false
+	}
+	if err := s.applyStallFallback(ctx, it, simpleUnmovedAction, simpleUnmovedStall(it, finding)); err != nil {
+		s.logger.Warn("simple workflow: sending an unmoved item to Needs decision failed; the next sweep tries again", "repo", it.Repo, "number", it.Number, "error", err)
+		return false
+	}
+	return true
+}

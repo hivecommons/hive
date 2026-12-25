@@ -45,8 +45,8 @@ You **must not**:
 - **comment on the candidate items themselves.** The reviewer and the duplicate
   sweep already speak on PRs; a third voice on every item is the noise this lane
   exists to reduce. You write to exactly one place: the checklist issue.
-- **create PRs, push code, or run `gh pr list` / `gh issue list`** — listing is
-  blocked for agents (see below), and this lane ships nothing but the checklist.
+- **create PRs, push code, or run `gh pr list` / `gh issue list`** — the `gh`
+  wrapper refuses both lists (see below), and this lane ships nothing but the checklist.
 - open a second checklist for a repository that already has an open one.
 
 ## Building the inventory

@@ -12,11 +12,11 @@ Registry (**GHCR**).
 | `candidate` | A v6 build awaiting the observation/waiting period (“soak”) before stable promotion. |
 | `edge` | The newest build of the `v7` line (v6 plus crux), with no soak period, so it can be ahead of `stable` and ahead of `candidate`. |
 
-> **Promotion policy:** the channels diverge by release line and maturity. **`v6`** (the default branch) owns the channels: every green merge to `v6` retags **`candidate`**, and **`stable`** advances later by digest from the `v6` candidate through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes (#23193, #23216). `edge` is published from `v7` (v6 plus crux), so it is not a synonym for `stable` or for the newest `v6` build. **`v5`** publishes no channel, only `v5-latest` and short-SHA tags: it stopped retagging `candidate` with #23194 and stopped writing `:latest` with #25615 (#25245); its freeze/EOL lifecycle is undecided (#26018). `promote-stable.yml` moves `:latest` (hive, hive-contributor, hive-hub) together with `stable` and also reconciles it when `stable` already carries the soaked digest. `hive-mx:latest` is no longer written by any line or by promotion, so it stays frozen at the last v5 build that wrote it; pin `hive-mx` by `<line>-latest` or digest instead. **`v7`** is a release line that owns `edge`: every green merge to `v7` retags `edge` alongside `v7-latest` and the short-SHA tag. **`v4`** is retired from CI (#23260); it was a maintenance line that published only `v4-latest` and short-SHA tags (#7721 Phase 1).
+> **Promotion policy:** the channels diverge by release line and maturity. **`v6`** (the default branch) owns the channels: every green merge to `v6` retags **`candidate`**, and **`stable`** advances later by digest from the `v6` candidate through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes (#23193, #23216). `edge` is published from `v7` (v6 plus crux), so it is not a synonym for `stable` or for the newest `v6` build. **`v5`** publishes no channel, only `v5-latest` and short-SHA tags: it stopped retagging `candidate` with #23194 and stopped writing `:latest` with #25615 (#25245); it is feature-frozen since 2026-12-23 and reaches end-of-life on 2027-02-05 (#26018, #26400); move to `stable` with the [v5 → v6 migration guide](migration-v5-v6.md). `promote-stable.yml` moves `:latest` (hive, hive-contributor, hive-hub) together with `stable` and also reconciles it when `stable` already carries the soaked digest. `hive-mx:latest` is no longer written by any line or by promotion, so it stays frozen at the last v5 build that wrote it; pin `hive-mx` by `<line>-latest` or digest instead. **`v7`** is a release line that owns `edge`: every green merge to `v7` retags `edge` alongside `v7-latest` and the short-SHA tag. **`v4`** is retired from CI (#23260); it was a maintenance line that published only `v4-latest` and short-SHA tags (#7721 Phase 1).
 
 **Choose `stable` for the conservative starting route.** Then
 [switch as the owner](#switching-a-hive-to-a-channel), check the
-[version pill](#the-version-pill-stable-v5), and follow the
+[version pill](#the-version-pill-stable-v6), and follow the
 [update timeline](#what-happens-to-your-hive-after-stable-moves).
 Changing channels is **not** a digest-verified rollback; use the
 [rollback runbook](release-rollback.md) when you need one specific prior build.
@@ -83,15 +83,15 @@ POST /api/saas/hives/{id}/switch-branch
 
 The hive's image is set to `ghcr.io/hivecommons/hive:stable` (via kubectl for reachable hosted spokes, or delivered on the next heartbeat otherwise). The switch is considered complete when the spoke's heartbeat reports an image ref whose tag matches the channel ([#3761](https://github.com/hivecommons/hive/pull/3761)).
 
-Because a channel tag is a moving (mutable) tag, a channel-tracking hive gets the same floating-tag auto-upgrade treatment as a `-latest` branch tag: upgrades roll the pod but keep the `:stable` image string rather than pinning a SHA ([#3757](https://github.com/hivecommons/hive/pull/3757)).
+Because a channel tag is a moving (mutable) tag, a channel-tracking hive is auto-upgraded differently from a `-latest` branch tag (which stays on its moving tag and is not covered by this pin, so it remains exposed to tag-churn livelock): spoke-delivered upgrades pin the roll to the target's immutable per-SHA image rather than rolling on the moving `:stable` tag, so tag churn cannot livelock a rollout ([#26212](https://github.com/hivecommons/hive/issues/26212)); the hub still tracks the hive's channel.
 
 </details>
 
-## The version pill: `stable (v5)`
+## The version pill: `stable (v6)`
 
 A channel is a moving pointer, so the dashboard shows what it currently points at. The pill on a channel-tracking hive reads, for example:
 
-- `stable (v5)` — the channel currently resolves to a build of branch `v5`;
+- `stable (v6)` — the channel currently resolves to a build of branch `v6`;
 - `stable (49e53e6)` — the channel resolves to a digest the hub could not attribute to a tracked branch (short digest shown);
 - `stable (?)` — the channel tag could not be resolved on GHCR at all.
 
@@ -142,13 +142,13 @@ Both reads, like every other hub-originated `api.github.com` call (branch tips, 
 The hive's tracked channel is stored hub-side in the per-hive metadata record (`tracked_channel` in `/data/saas/hives/<hive-id>/meta.json`, on the hub PVC). It is set when you switch to a channel and cleared when you switch to a plain branch. Two failure modes are specifically handled:
 
 - **Heartbeats do not erase it.** A channel image still reports its built-from branch (currently `v6` for stable and candidate, `v7` for edge); the pill overlays the persisted channel at read time instead of treating that branch as the tracking choice ([#3750](https://github.com/hivecommons/hive/pull/3750)).
-- **Hub restarts do not drop an in-flight switch.** The in-memory switch instruction is re-armed from the persisted record on the next heartbeat, as long as the spoke is not mid-upgrade and its reported image tag differs from the tracked channel ([#3771](https://github.com/hivecommons/hive/pull/3771)). This also self-heals a hive whose delivered upgrade drifted it off the channel tag.
+- **Hub restarts do not drop an in-flight switch.** The in-memory switch instruction is re-armed from the persisted record on the next heartbeat, as long as the spoke is not mid-upgrade and its reported image tag differs from the tracked channel ([#3771](https://github.com/hivecommons/hive/pull/3771)). The re-arm is skipped for a follower sitting on the per-SHA tag it was just sent, but that record is in memory only: after a hub restart each settled channel follower, now on a per-SHA tag after its last upgrade, takes one roll back onto the moving channel tag. That is the one moving-tag roll per hub restart left after [#26212](https://github.com/hivecommons/hive/issues/26212).
 
 </details>
 
 ## Spoke navbar badge
 
-A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v6) · floating`. The linked short SHA identifies the running build, `stable (v6)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag. `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v6-latest` renders as `a1b2c3d · v6 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v6 · pinned`.
+A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v6) · floating`. The linked short SHA identifies the running build, `stable (v6)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag (typically only between a channel switch and the first upgrade: after an upgrade a channel follower sits on a per-SHA tag and renders as `a1b2c3d · v6 · pinned`). `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v6-latest` renders as `a1b2c3d · v6 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v6 · pinned`.
 
 The tooltip includes the running SHA, channel when present, built-from branch, authoritative Deployment image ref, and tracking mode. The spoke derives both channel and tracking mode server-side from its cached in-cluster Deployment image lookup; browser code does not infer mutability from tag strings. If the Deployment cannot be read (for example, during a plain `docker run`) or its image ref is malformed, the badge says `tracking unknown` and the API does not expose the untrusted ref. This preserves the distinction between unknown provenance and an intentional pin. The channel portion was introduced by [#3762](https://github.com/hivecommons/hive/pull/3762); the tracking detail is specified by [#6321](https://github.com/hivecommons/hive/issues/6321).
 
@@ -191,9 +191,13 @@ normal path is:
      `schedule_hour`, `schedule_timezone`, and, for weekly,
      `schedule_weekday`).
    - **Spoke-managed Kubernetes spokes** learn the `upgrade_to` target in their
-     heartbeat response and patch their own Deployment. A Deployment that tracks
-     `:stable` rolls by changing a pod-template annotation; with
-     `imagePullPolicy: Always`, the replacement pod re-pulls the moving tag.
+     heartbeat response and patch their own Deployment onto that build's
+     immutable per-SHA image tag (for example `:4f58cd8`). Pinning the roll
+     keeps every kubelet retry on the same manifest, so a channel tag that
+     moves again mid-rollout (`:candidate` can be republished every few
+     minutes) cannot invalidate an in-flight pull; the hub still treats the
+     spoke as a follower of its tracked channel and the next upgrade is
+     another one-roll pin.
    - **Self-hosted Podman Quadlet spokes** follow the registry only when you opt
      in to Podman's auto-update drop-in. That enables `podman-auto-update.timer`;
      Podman's timer is daily by default.
@@ -326,11 +330,11 @@ the heartbeat's matching **tag**, not a matching digest.
 
 Automatic upgrade targeting resolves **through the tag the spoke's Deployment tracks**, not around it ([#5994](https://github.com/hivecommons/hive/issues/5994), landed in [#6005](https://github.com/hivecommons/hive/pull/6005), `pkg/hub/channel_targeting.go`).
 
-The stable soak policy made this necessary: per-merge publishes move only `candidate`, while `stable` advances later by digest. A spoke's Deployment tracks one image tag, and rolling the pod re-pulls that tag — nothing the hub instructs can make a restart land on a digest the tag does not carry. A hub that targets branch HEAD is therefore asking a `:stable` spoke to reach a digest its own tag is deliberately withholding; before the fix this looped 41 spokes into permanent `UPGRADE FAILED` (hub instructs a SHA, spoke rolls, re-pulls `:stable`, reports the SHA it started on, hub re-sends the identical instruction).
+The stable soak policy made this necessary: per-merge publishes move only `candidate`, while `stable` advances later by digest. A spoke's Deployment tracks one image tag, and rolling the pod re-pulls that tag — a plain restart can never land on a digest the tag does not carry (since [#26212](https://github.com/hivecommons/hive/issues/26212) an instructed channel upgrade instead patches the Deployment to the target's per-SHA image, described below). A hub that targets branch HEAD is therefore asking a `:stable` spoke to reach a digest its own tag is deliberately withholding; before the fix this looped 41 spokes into permanent `UPGRADE FAILED` (hub instructs a SHA, spoke rolls, re-pulls `:stable`, reports the SHA it started on, hub re-sends the identical instruction).
 
 How targets are now resolved (`reachableUpgradeTarget`, used by the manual upgrade handler, the auto-upgrade sweep, and the heartbeat spoke-managed path):
 
-- **Which channel a spoke is on:** the spoke's *reported image ref* leads, because it is what the kubelet will pull; the hub-side `tracked_channel` record is intent, and the two disagree exactly while a channel switch is still on the wire. `tracked_channel` remains the fallback only for spokes too old to report an image ref. Branch tags and SHA pins resolve to branch targeting, exactly as before.
+- **Which channel a spoke is on:** the spoke's *reported image ref* leads, because it is what the kubelet will pull; the hub-side `tracked_channel` record is intent, and the two disagree while a channel switch is still on the wire, and permanently after an instructed upgrade, because a channel follower then sits on a per-SHA tag. `tracked_channel` is the fallback for spokes too old to report an image ref, and for channel followers pinned to a per-SHA image: such a follower keeps resolving to channel targeting. Branch tags and SHA pins of hives with no tracked channel resolve to branch targeting, exactly as before.
 - **Channel → commit:** the hub walks GHCR from the channel tag to the image index, picks the `linux/amd64` platform manifest (buildx attaches `unknown/unknown` provenance descriptors to the same index, so position is not enough), and reads the `org.opencontainers.image.revision` OCI label from the config blob — the only commit identity that survives a retag. Answers are cached for 5 minutes (`channelDigestTTL`); when a refresh fails, the last good answer is served for up to 4× that (`channelRevisionStaleGrace`, 20 minutes) since a channel moves at most hourly, then resolution is treated as failed.
 - **Target = newest published image, not merely newest commit.** After resolving the channel's commit/branch, the hub checks the immutable short-SHA spoke image tags and advertises only the newest commit whose image is already present in GHCR. If the channel or branch pointer advances before `docker.yml` publishes that SHA, the hub walks back to the newest published ancestor; if none is verified, it withholds the upgrade and retries on the next poll. This makes a still-building image read as queued/waiting instead of a hard failed upgrade.
 - **Unresolved channel = hold, loudly.** If the channel does not resolve to a commit, the hub instructs *nothing* for that spoke and logs a WARN — falling back to branch HEAD would be exactly the bug. Grep the hub log for `auto-upgrade held — the spoke's release channel did not resolve to a commit` (sweep) or `heartbeat: upgrade instruction withheld — the spoke's release channel did not resolve to a commit` (heartbeat path). The next cycle retries.

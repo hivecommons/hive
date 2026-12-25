@@ -67,6 +67,15 @@ func TestRuntimeTrackerDurationThresholdAndTTL(t *testing.T) {
 	}
 }
 
+// The agent runtime observes caveman_plugin_missing itself when it logs this
+// warning, so the slog feed must not also file it as unclassified (#26800).
+func TestCavemanUnregisteredWarningIsNotUnclassified(t *testing.T) {
+	const msg = "caveman plugin is not registered after install"
+	if !MatchesExplicitClass(msg) {
+		t.Fatalf("%q is left to the unclassified repeated-error feed", msg)
+	}
+}
+
 func TestCavemanPluginMissingIsReportedAndCleared(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
@@ -639,6 +648,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassIssueRequestStuck, message: "issue-request stuck: issue request failed 3 attempts over 7m"},
 		{class: ClassTmuxSessionCheckFailed, message: "tmux has-session failed"},
 		{class: ClassAgentPaneTimeout, message: "pane content at timeout"},
+		{class: ClassClaudePermissionDialog, message: "Claude Code permission dialog on screen; the agent is meant to run with --dangerously-skip-permissions — answering option 1"},
 		{class: ClassAgentLifecycleRepeated, message: "agent tmux session missing"},
 		{class: ClassStartupKickInterrupted, message: "startup kick dropped: agent restarted or stopped while waiting"},
 		{class: ClassProxyTLSHandshakeFailed, message: "proxy client TLS handshake failed"},
@@ -1124,6 +1134,12 @@ func TestIsGitHubRateLimited(t *testing.T) {
 		// stand-down; per-caller WARNs carrying it self-reported as
 		// unclassified_error_repeated (hivecommons/hive#26189).
 		`Get "https://api.github.com/repos/o/r/issues/269": github pacing: request refused below the GitHub API critical reserve (caller hive, 246 core calls left, critical 250, reset in 3m14s)`,
+		`Get "https://api.github.com/repos/o/r/pulls/303": github pacing: request refused below the GitHub API critical reserve (caller hive:pullrequest_verify, 246 core calls left, critical 250, reset in 2m46s)`,
+		// hivecommons/hive#26600: the transport's own shed notice for the
+		// same stand-down (one WARN per caller per minute until the reset)
+		// crossed the threshold unclassified on a hive that already had the
+		// #26218 fix for the refusal string callers log.
+		"github api budget below the critical reserve: only enumeration may spend until the reset",
 	} {
 		if !IsGitHubRateLimited(m) {
 			t.Errorf("%q not recognised as rate limited", m)
@@ -1430,6 +1446,23 @@ func TestIsBenignMessageReviewDispatchPromoted(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#26369: the advisory-hold release notice is the
+// max_advisory_hold_minutes bound working as designed; the gate's read
+// failures must stay reportable.
+func TestIsBenignMessageAdvisoryHoldReleased(t *testing.T) {
+	if !IsBenignMessage("ci awareness: released an advisory hold at the bound; the lane proceeds on the required checks") {
+		t.Error("advisory-hold release notice not benign")
+	}
+	for _, m := range []string{
+		"ci awareness: could not read the repository's CI run times; the configured soak stands",
+		"ci awareness: could not read a workflow's run times",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly benign", m)
+		}
+	}
+}
+
 func TestIsBenignMessageStageHiveHeld(t *testing.T) {
 	if !IsBenignMessage("stage labels: PR waits on the hive past the stage dwell — reviewer lane needs attention") {
 		t.Error("hive-held stage dwell warning not benign")
@@ -1619,76 +1652,78 @@ func TestUnclassifiedRepeatedHonoursWindowAndIdleClear(t *testing.T) {
 func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 	fed := map[string]string{
 		"startup kick dropped: agent restarted or stopped while waiting": ClassStartupKickInterrupted,
-		"tmux has-session failed":                                                                        ClassTmuxSessionCheckFailed,
-		"pane content at timeout":                                                                        ClassAgentPaneTimeout,
-		"prompt timeout — dumping pane":                                                                  ClassAgentPaneTimeout,
-		"startup kick dropped: CLI never reached input prompt":                                           ClassAgentPaneTimeout,
-		"startup kick dropped: CLI never became ready":                                                   ClassAgentPaneTimeout,
-		"channel commit date: fetch failed — the row will render without a timestamp":                    ClassGitHubFetchTransient,
-		"review-request watcher: could not fetch PR to bind verdict head and body digest":                ClassGitHubFetchTransient,
-		"review-thread monitor: thread fetch failed, PR skipped this pass":                               ClassGitHubFetchTransient,
-		"could not check watched repo has_issues":                                                        ClassGitHubFetchTransient,
-		"issue stage labels: provisioning failed":                                                        ClassLabelProvisioningFailed,
-		"agent CLI crashed or stuck on consent screen, restarting before kick":                           ClassAgentCLIRestartLoop,
-		"copilot hung with no CLI prompt, running diagnostic":                                            ClassCopilotCLIHung,
-		"diagnostic: timed out waiting for copilot error output, relaunching agent":                      ClassCopilotCLIHung,
-		"shared-ci rerun forbidden: the App installation lacks Actions write permission":                 ClassSharedCIRerunForbidden,
-		"issue-claims: GitHub side effect failed":                                                        ClassIssueClaimEffectFailed,
-		"SHA poll: commit message fetch non-200":                                                         ClassSHAPollCommitMsgUnavail,
-		"kick withheld: every ref failed the freshness check":                                            ClassKickFreshnessWithheld,
-		"open-PR guard: could not label issue":                                                           ClassOpenPRGuardLabelFailed,
-		"open-PR guard: could not ensure label":                                                          ClassOpenPRGuardLabelFailed,
-		"open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone":           ClassOpenPRGuardListingFailed,
-		"no models found from any endpoint":                                                              ClassModelsEndpointEmpty,
-		"login required detected":                                                                        ClassAgentLoginRequired,
-		"pr-request watcher: head branch is not on the remote":                                           ClassPRRequestHeadUnpushed,
-		"pr-request watcher: head is not a pushable branch, request rejected":                            ClassPRRequestHeadInvalid,
-		"push-branch-request watcher: lease rejected: remote branch moved":                               ClassPushBranchLeaseRejected,
-		"ioscan classifier failed closed; text withheld":                                                 ClassIOScanClassifierUnavail,
-		"watchdog: agent credential failure":                                                             ClassAgentLoginRequired,
-		"ioscan classifier failed open; text passes on unclassified":                                     ClassIOScanClassifierUnavail,
-		"[spektacular] stream child exited; restarting":                                                  ClassSpekStreamUnavailable,
-		"[spektacular] stream child keeps exiting; giving up":                                            ClassSpekStreamUnavailable,
-		"ioscan fail-closed blocked kick":                                                                ClassIOScanClassifierUnavail,
-		"ioscan fail-closed blocked held-PR coordination kick":                                           ClassIOScanClassifierUnavail,
-		"proxy client TLS handshake failed":                                                              ClassProxyTLSHandshakeFailed,
-		"transparent proxy TLS handshake failed":                                                         ClassProxyTLSHandshakeFailed,
-		"failed to restore per-agent dir mode":                                                           ClassAgentDirSetupFailed,
-		"failed to restore interactive home mode":                                                        ClassAgentDirSetupFailed,
-		"failed to tighten per-agent dir mode":                                                           ClassAgentDirSetupFailed,
-		"failed to tighten interactive home mode":                                                        ClassAgentDirSetupFailed,
-		"failed to create per-agent XDG dir":                                                             ClassAgentDirSetupFailed,
-		"review evidence: could not write bundle":                                                        ClassReviewEvidenceWriteFail,
-		"feedback: issue refresh failed":                                                                 ClassFeedbackIssueRefreshFailed,
-		"failed to restore inference home mode":                                                          ClassAgentDirSetupFailed,
-		"failed to tighten inference home mode":                                                          ClassAgentDirSetupFailed,
-		"failed to ingest bead fact":                                                                     ClassBeadFactIngestFailed,
-		"fleet report: cleared comment failed":                                                           ClassSelfReportClearedFailed,
-		"fleet report: upstream write failed":                                                            ClassSelfReportWriteFailed,
-		"copilot sniff: client TLS handshake failed":                                                     ClassProxyTLSHandshakeFailed,
-		"github app recheck: installation does not cover every configured repo":                          ClassGitHubAppRepoNotCovered,
-		"proxy: plain HTTP forward refused — destination is not globally routable":                       ClassProxyPlainForwardRefused,
-		"terminal proxy: ttyd unreachable":                                                               ClassTerminalProxyUnreachable,
-		"proxy: CONNECT refused — destination is not globally routable":                                  ClassProxyTunnelRefused,
-		"proxy: transparent tunnel refused — destination is not globally routable":                       ClassProxyTunnelRefused,
-		"proxy: CONNECT dial failed":                                                                     ClassProxyConnectDialFailed,
-		"copilot sniff: upstream dial failed":                                                            ClassProxyConnectDialFailed,
-		"proxy upstream dial failed":                                                                     ClassProxyUpstreamDegraded,
-		"transparent proxy upstream dial failed":                                                         ClassProxyUpstreamDegraded,
-		"proxy: agent could not be identified — defaulting to ADVISORY and blocking a write":             ClassProxyWriterUnidentified,
-		"inference no route":                                                                             ClassInferenceNoRoute,
-		"inference upstream error":                                                                       ClassInferenceUpstreamError,
-		"copilot transcript activity scan outlived its interval; agent liveness reads may lag":           ClassTranscriptScanSlow,
-		"inference upstream failed":                                                                      ClassInferenceUpstreamError,
-		"inference translate request failed":                                                             ClassInferenceUpstreamError,
-		"kick undeliverable; busy-no-activity restart":                                                   ClassAgentPaneTimeout,
-		"agent GitHub API hourly cap reached":                                                            ClassAgentGitHubCapReached,
-		"failed to send kick":                                                                            ClassAgentLifecycleRepeated,
-		"agent CLI crashed (bare shell detected)":                                                        ClassAgentLifecycleRepeated,
-		"tmux kill-session before restart failed":                                                        ClassAgentLifecycleRepeated,
-		"agent tmux session missing":                                                                     ClassAgentLifecycleRepeated,
-		"scoped token mint with vulnerability_alerts:read failed; retrying without it":                   ClassGitHubAppAlertsPermission,
-		"could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission": ClassGitHubAppStatusesPermission,
+		"tmux has-session failed":                              ClassTmuxSessionCheckFailed,
+		"pane content at timeout":                              ClassAgentPaneTimeout,
+		"prompt timeout — dumping pane":                        ClassAgentPaneTimeout,
+		"startup kick dropped: CLI never reached input prompt": ClassAgentPaneTimeout,
+		"startup kick dropped: CLI never became ready":         ClassAgentPaneTimeout,
+		"claude code permission dialog on screen; the agent is meant to run with --dangerously-skip-permissions — answering option 1":      ClassClaudePermissionDialog,
+		"claude code permission dialog on screen; launch_cmd does not declare --dangerously-skip-permissions, leaving it for the operator": ClassClaudePermissionDialog,
+		"channel commit date: fetch failed — the row will render without a timestamp":                                                      ClassGitHubFetchTransient,
+		"review-request watcher: could not fetch PR to bind verdict head and body digest":                                                  ClassGitHubFetchTransient,
+		"review-thread monitor: thread fetch failed, PR skipped this pass":                                                                 ClassGitHubFetchTransient,
+		"could not check watched repo has_issues":                                                                                          ClassGitHubFetchTransient,
+		"issue stage labels: provisioning failed":                                                                                          ClassLabelProvisioningFailed,
+		"agent CLI crashed or stuck on consent screen, restarting before kick":                                                             ClassAgentCLIRestartLoop,
+		"copilot hung with no CLI prompt, running diagnostic":                                                                              ClassCopilotCLIHung,
+		"diagnostic: timed out waiting for copilot error output, relaunching agent":                                                        ClassCopilotCLIHung,
+		"shared-ci rerun forbidden: the App installation lacks Actions write permission":                                                   ClassSharedCIRerunForbidden,
+		"issue-claims: GitHub side effect failed":                                                                                          ClassIssueClaimEffectFailed,
+		"SHA poll: commit message fetch non-200":                                                                                           ClassSHAPollCommitMsgUnavail,
+		"kick withheld: every ref failed the freshness check":                                                                              ClassKickFreshnessWithheld,
+		"open-PR guard: could not label issue":                                                                                             ClassOpenPRGuardLabelFailed,
+		"open-PR guard: could not ensure label":                                                                                            ClassOpenPRGuardLabelFailed,
+		"open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone":                                             ClassOpenPRGuardListingFailed,
+		"no models found from any endpoint":                                                                                                ClassModelsEndpointEmpty,
+		"login required detected":                                                                                                          ClassAgentLoginRequired,
+		"pr-request watcher: head branch is not on the remote":                                                                             ClassPRRequestHeadUnpushed,
+		"pr-request watcher: head is not a pushable branch, request rejected":                                                              ClassPRRequestHeadInvalid,
+		"push-branch-request watcher: lease rejected: remote branch moved":                                                                 ClassPushBranchLeaseRejected,
+		"ioscan classifier failed closed; text withheld":                                                                                   ClassIOScanClassifierUnavail,
+		"watchdog: agent credential failure":                                                                                               ClassAgentLoginRequired,
+		"ioscan classifier failed open; text passes on unclassified":                                                                       ClassIOScanClassifierUnavail,
+		"[spektacular] stream child exited; restarting":                                                                                    ClassSpekStreamUnavailable,
+		"[spektacular] stream child keeps exiting; giving up":                                                                              ClassSpekStreamUnavailable,
+		"ioscan fail-closed blocked kick":                                                                                                  ClassIOScanClassifierUnavail,
+		"ioscan fail-closed blocked held-PR coordination kick":                                                                             ClassIOScanClassifierUnavail,
+		"proxy client TLS handshake failed":                                                                                                ClassProxyTLSHandshakeFailed,
+		"transparent proxy TLS handshake failed":                                                                                           ClassProxyTLSHandshakeFailed,
+		"failed to restore per-agent dir mode":                                                                                             ClassAgentDirSetupFailed,
+		"failed to restore interactive home mode":                                                                                          ClassAgentDirSetupFailed,
+		"failed to tighten per-agent dir mode":                                                                                             ClassAgentDirSetupFailed,
+		"failed to tighten interactive home mode":                                                                                          ClassAgentDirSetupFailed,
+		"failed to create per-agent XDG dir":                                                                                               ClassAgentDirSetupFailed,
+		"review evidence: could not write bundle":                                                                                          ClassReviewEvidenceWriteFail,
+		"feedback: issue refresh failed":                                                                                                   ClassFeedbackIssueRefreshFailed,
+		"failed to restore inference home mode":                                                                                            ClassAgentDirSetupFailed,
+		"failed to tighten inference home mode":                                                                                            ClassAgentDirSetupFailed,
+		"failed to ingest bead fact":                                                                                                       ClassBeadFactIngestFailed,
+		"fleet report: cleared comment failed":                                                                                             ClassSelfReportClearedFailed,
+		"fleet report: upstream write failed":                                                                                              ClassSelfReportWriteFailed,
+		"copilot sniff: client TLS handshake failed":                                                                                       ClassProxyTLSHandshakeFailed,
+		"github app recheck: installation does not cover every configured repo":                                                            ClassGitHubAppRepoNotCovered,
+		"proxy: plain HTTP forward refused — destination is not globally routable":                                                         ClassProxyPlainForwardRefused,
+		"terminal proxy: ttyd unreachable":                                                                                                 ClassTerminalProxyUnreachable,
+		"proxy: CONNECT refused — destination is not globally routable":                                                                    ClassProxyTunnelRefused,
+		"proxy: transparent tunnel refused — destination is not globally routable":                                                         ClassProxyTunnelRefused,
+		"proxy: CONNECT dial failed":                                                                                                       ClassProxyConnectDialFailed,
+		"copilot sniff: upstream dial failed":                                                                                              ClassProxyConnectDialFailed,
+		"proxy upstream dial failed":                                                                                                       ClassProxyUpstreamDegraded,
+		"transparent proxy upstream dial failed":                                                                                           ClassProxyUpstreamDegraded,
+		"proxy: agent could not be identified — defaulting to ADVISORY and blocking a write":                                               ClassProxyWriterUnidentified,
+		"inference no route":                                                                                                               ClassInferenceNoRoute,
+		"inference upstream error":                                                                                                         ClassInferenceUpstreamError,
+		"copilot transcript activity scan outlived its interval; agent liveness reads may lag":                                             ClassTranscriptScanSlow,
+		"inference upstream failed":                                                                                                        ClassInferenceUpstreamError,
+		"inference translate request failed":                                                                                               ClassInferenceUpstreamError,
+		"kick undeliverable; busy-no-activity restart":                                                                                     ClassAgentPaneTimeout,
+		"agent GitHub API hourly cap reached":                                                                                              ClassAgentGitHubCapReached,
+		"failed to send kick":                                                                                                              ClassAgentLifecycleRepeated,
+		"agent CLI crashed (bare shell detected)":                                                                                          ClassAgentLifecycleRepeated,
+		"tmux kill-session before restart failed":                                                                                          ClassAgentLifecycleRepeated,
+		"agent tmux session missing":                                                                                                       ClassAgentLifecycleRepeated,
+		"scoped token mint with vulnerability_alerts:read failed; retrying without it":                                                     ClassGitHubAppAlertsPermission,
+		"could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission":                                   ClassGitHubAppStatusesPermission,
 		"gfi: labelling forbidden: the App installation lacks access to ibm/ado, so GFI invitations cannot be posted there; install the hive App on the repository or drop it from the project's repos":                              ClassGFILabellingForbidden,
 		"gfi: welcome comment skipped: the App installation cannot post the invitation comment on ibm/ado; the good first issue label stands without it; install the hive App on the repository or drop it from the project's repos": ClassGFILabellingForbidden,
 	}
@@ -1940,4 +1975,21 @@ func TestDataDiskPressureLogFedKeyIdleClears(t *testing.T) {
 	if len(cleared) != 1 || cleared[0].Key != logFed {
 		t.Fatalf("TakeCleared = %+v, want the log-fed key", cleared)
 	}
+}
+
+// The sandbox clone-token mint deadline is reported by crux/agent under
+// ClassForgeUnreachable with a message containing "github host unreachable"
+// (crux/agent TestClassifySandboxFailureMintMessageStable). crux may not import
+// this package, so the allow-list half of that contract is pinned here.
+func TestForgeUnreachableKeywordMatchesSandboxMintMessage(t *testing.T) {
+	spec, ok := Classes[ClassForgeUnreachable]
+	if !ok {
+		t.Fatalf("class %q missing from the allow-list", ClassForgeUnreachable)
+	}
+	for _, kw := range spec.Keywords {
+		if kw == "github host unreachable" {
+			return
+		}
+	}
+	t.Fatalf("keywords %v lack %q", spec.Keywords, "github host unreachable")
 }

@@ -24,7 +24,8 @@ import (
 
 // selfClearingWaitMarker finds the PR a self-clearing wait names: the
 // newest text carrying a blocked-on marker (comments newest first, then the
-// body) must name exactly one PR and no issue, owner action or artifact.
+// body) must name exactly one PR and no issue, owner action, outside event
+// or artifact.
 func selfClearingWaitMarker(body string, comments []*gh.IssueComment) (repo string, pr int, ok bool) {
 	texts := make([]string, 0, len(comments)+1)
 	for i := len(comments) - 1; i >= 0; i-- {
@@ -38,6 +39,9 @@ func selfClearingWaitMarker(body string, comments []*gh.IssueComment) (repo stri
 			continue
 		}
 		if _, owner := ParseBlockedOwnerMarker(text); owner {
+			return "", 0, false
+		}
+		if _, _, outside := ParseBlockedOutsideEventMarker(text); outside {
 			return "", 0, false
 		}
 		if _, artifact := ParseBlockedArtifactMarker(text); artifact {

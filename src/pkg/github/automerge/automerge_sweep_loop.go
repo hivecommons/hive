@@ -417,6 +417,7 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 				c.mergeTrainAfterFrontMerge(ctx, train, number)
 			}
 		}
+		c.logTrainPRPass(train, prs)
 		if repoSeen > 0 || repoCandidates > 0 || len(result.Merged) > repoMergedBefore {
 			args := []any{
 				"repo", repo,
@@ -523,6 +524,10 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 		if skipReason != "" {
 			c.info("trusted-author automerge sweep skipped repo", "repo", displayRepo, "reason", skipReason)
 			continue
+		}
+		if opts.Targets == nil {
+			// prs is the whole open list only on a full pass.
+			c.settlePreparationTickets(ctx, owner, repoName, prs)
 		}
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
 		prs = c.orderBranchUpdateLine(owner, repoName, prs)
@@ -641,6 +646,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			}
 		}
 		c.givePreparationOwnersTheirTurn(ctx, stageLaneTrusted, opts, result, maxMerges, owner, repoName, prs)
+		c.logTrainPRPass(train, prs)
 	}
 	return result, nil
 }

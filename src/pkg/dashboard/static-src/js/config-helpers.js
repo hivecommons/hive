@@ -18,6 +18,15 @@
         markDirtyNativeQueue(key, isOn);
         return;
       }
+      if (section === 'train-pull-request') {
+        markDirtyTrainPullRequest(key, isOn);
+        return;
+      }
+      if (section === 'merge-train-stack') {
+        el.setAttribute('aria-checked', String(isOn));
+        markDirtyMergeTrainStack(key, isOn);
+        return;
+      }
       // dashboard.sessions.* is one nested block under the dashboard section.
       if (section === 'dashboard-sessions') {
         el.setAttribute('aria-checked', String(isOn));
@@ -48,6 +57,50 @@
       if (key === 'repos' || key === 'bases') value = String(value).split(',').map(s => s.trim()).filter(Boolean);
       const staged = ((_configState.dirty || {})['auto-merge'] || {}).native_merge_queue || {};
       markDirty('auto-merge', 'native_merge_queue', Object.assign({}, staged, { [key]: value }));
+    }
+
+    // Settings → Features → Auto-merge → Merge train → "Train pull request"
+    // (hivecommons/hive#26688). Only the edited keys are staged, so a save
+    // leaves the others as they are.
+    function markDirtyTrainPullRequest(key, value) {
+      if (key === 'repos' || key === 'bases') value = String(value).split(',').map(s => s.trim()).filter(Boolean);
+      else if (key === 'batch_size' || key === 'max_builds') value = Math.max(0, Math.floor(Number(value) || 0));
+      const staged = ((_configState.dirty || {})['auto-merge'] || {}).train_pull_request || {};
+      markDirty('auto-merge', 'train_pull_request', Object.assign({}, staged, { [key]: value }));
+    }
+
+    // Settings → Features → Auto-merge → Merge train → "tested as a stack"
+    // (hivecommons/hive#26342). The stack block stages under
+    // dirty['auto-merge'].merge_train.stack, so it rides the same PUT as the
+    // merge-train toggle. Repos is the FULL desired opt-in list: a row edit
+    // starts it from the saved list when nothing is staged yet.
+    function _markDirtyMergeTrainStack(mutate) {
+      const staged = ((_configState.dirty || {})['auto-merge'] || {}).merge_train || {};
+      const saved = ((((_configState.data || {}).auto_merge || {}).merge_train || {}).stack || {});
+      const stack = Object.assign({}, staged.stack || {});
+      if (!Array.isArray(stack.repos)) stack.repos = Array.isArray(saved.repos) ? saved.repos.map(r => ({ repo: r.repo, required_checks: (r.required_checks || []).slice(), depth: Number(r.depth) || 0 })) : [];
+      mutate(stack);
+      markDirty('auto-merge', 'merge_train', Object.assign({}, staged, { stack: stack }));
+    }
+    function markDirtyMergeTrainStack(key, value) {
+      if (key === 'depth' || key === 'max_per_repo') value = Math.max(0, Math.floor(Number(value) || 0));
+      _markDirtyMergeTrainStack(stack => { stack[key] = value; });
+    }
+    function markDirtyMergeTrainStackRepo(repo, field, value) {
+      _markDirtyMergeTrainStack(stack => {
+        const i = stack.repos.findIndex(r => String(r.repo).toLowerCase() === String(repo).toLowerCase());
+        if (field === 'enabled') {
+          // Toggling a repository off removes it from the desired list; the
+          // server validates that one left on names at least one check.
+          if (!value && i >= 0) stack.repos.splice(i, 1);
+          else if (value && i < 0) stack.repos.push({ repo: repo, required_checks: [], depth: 0 });
+          return;
+        }
+        const row = i >= 0 ? Object.assign({}, stack.repos[i]) : { repo: repo, required_checks: [], depth: 0 };
+        if (field === 'required_checks') row.required_checks = String(value).split(',').map(s => s.trim()).filter(Boolean);
+        else if (field === 'depth') row.depth = Math.max(0, Math.floor(Number(value) || 0));
+        if (i >= 0) stack.repos[i] = row; else stack.repos.push(row);
+      });
     }
 
     // Review label gate (Settings → Features → Review Gate → "Only review

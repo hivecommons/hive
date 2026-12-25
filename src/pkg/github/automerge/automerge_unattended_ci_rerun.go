@@ -1,7 +1,8 @@
 package automerge
 
 // Bounded CI re-runs for heads nobody will push to, and required checks that
-// never report (hivecommons/hive#26368, hivecommons/hive#26370).
+// never report (hivecommons/hive#26368, hivecommons/hive#26370,
+// hivecommons/hive#26444).
 //
 // The stage pass already re-runs a cancelled required check on an approved
 // head (automerge_cancelled_check_rerun.go). Three waits were left to a
@@ -12,16 +13,21 @@ package automerge
 //     re-run it recommended was nobody's job.
 //   - An optional check timed out. The merge gate holds on it
 //     (auto_merge.ci_awareness.block_on_failed_runs) and nothing re-ran it.
+//   - An optional run ended `failure` only because GitHub never gave its jobs
+//     a runner. The merge gate holds on it like on a real failure.
 //   - A required check name no job produces, for example after a matrix rename.
 //     The head read "required check missing" forever, as if CI were slow.
 //
-// The first two are re-run at most auto_merge.ci_rerun.max_per_head times, and
+// The first three are re-run at most auto_merge.ci_rerun.max_per_head times, and
 // only where auto_merge.ci_rerun.enabled is set: it is off by default. A
-// cancelled run is never re-run, since GitHub does not say whether a person
-// cancelled it; a head only cancelled runs hold back is parked with them named.
+// cancelled run is re-run only for an optional run GitHub says hit a job's time
+// limit, never for a no-change report; a head other cancelled runs hold back is
+// parked with them named.
 // While a re-run is going the pull request reads as CI pending. Once the
 // budget is spent, or where GitHub refuses the re-run, it is parked at 085
-// with the reason. An unfinished optional run keeps blocking the merge
+// with the reason; a refused never-got-a-runner re-run instead leaves the row
+// the failed optional run it was, since a refusal can be answered before the
+// read and a real failure must not be parked as a missing permission. An unfinished optional run keeps blocking the merge
 // throughout: it is not known to have passed. Nothing here pushes a commit or
 // updates a branch, because a new head voids the approvals on the old one.
 
@@ -58,6 +64,13 @@ type ciRerunTransport interface {
 	RerunUnfinishedOptionalHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
 }
 
+// ciUnassignedRunnerTransport is the optional transport hook for re-running an
+// optional run whose jobs never got a runner (hgithub.Client,
+// ci_head_rerun.go, hivecommons/hive#26444).
+type ciUnassignedRunnerTransport interface {
+	RerunUnassignedRunnerHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
+}
+
 const workflowRunActionRequired = "action_required"
 
 func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
@@ -87,7 +100,13 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	noChange := !isUnfinished && policy.NoChangeReported != nil &&
 		(red || strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")) &&
 		policy.NoChangeReported(fullRepo, obs.Number, obs.HeadSHA)
-	if !isUnfinished && !noChange {
+	// An optional run that ended `failure` may have failed only because
+	// GitHub never gave its jobs a runner. Only the transport can tell, so it
+	// is asked for every failed-run hold (hivecommons/hive#26444).
+	unassigned, canAskUnassigned := c.transport.(ciUnassignedRunnerTransport)
+	maybeUnassigned := canAskUnassigned && !isUnfinished && !noChange &&
+		strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")
+	if !isUnfinished && !noChange && !maybeUnassigned {
 		// Also on a red head: once a no-change record lifts, the red is a
 		// fixer's again and the missing permission is not what blocks it.
 		c.clearRerunUnauthorized(ctx, obs)
@@ -103,9 +122,18 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	if isUnfinished {
 		rerun, cause = hook.RerunUnfinishedOptionalHead, "unfinished optional run"
 	}
+	if maybeUnassigned {
+		rerun, cause = unassigned.RerunUnassignedRunnerHead, "optional run never got a runner"
+	}
 	out, err := rerun(ctx, fullRepo, obs.Number, obs.HeadSHA, obs.Author, policy.MaxPerHead)
 	if err != nil {
 		c.warn("stage labels: CI re-run could not be attempted", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "error", err)
+		return false, ""
+	}
+	if maybeUnassigned && !out.Rerun && !out.Waiting && out.Skipped != hgithub.CIRerunSkippedExhausted && out.Skipped != hgithub.CIRerunSkippedCancelled {
+		// A real failure, a refused re-run or a closed write-back gate: the
+		// row stays the failed optional run it was, for a person.
+		c.clearRerunUnauthorized(ctx, obs)
 		return false, ""
 	}
 	switch {

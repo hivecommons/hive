@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -75,6 +76,11 @@ type BenchmarksPublishState struct {
 	RecordCount      int            `json:"record_count"`
 	Hives            map[string]int `json:"hives,omitempty"`
 	Enabled          bool           `json:"enabled"`
+	// LastContact is the UTC date (YYYY-MM-DD) each hive hash last had a batch
+	// accepted, including the empty check-in an idle spoke sends. A day, not a
+	// time: the endpoint is public and an exact time could be matched to a
+	// heartbeat to name an anonymous hive.
+	LastContact map[string]string `json:"last_contact,omitempty"`
 }
 
 type benchmarksHub struct {
@@ -86,28 +92,44 @@ type benchmarksHub struct {
 
 var hubBenchmarks = &benchmarksHub{pending: map[string]bool{}}
 
-func (b *benchmarksHub) load() {
+// benchmarksLogger is the server's logger, else the process default.
+func (s *HubServer) benchmarksLogger() *slog.Logger {
+	if s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
+}
+
+// load reads the persisted state once. A missing state file — first run or
+// lost alike — stays quiet and drops the pending queue; an unreadable or
+// corrupt file is logged, since it drops the queue just the same.
+func (b *benchmarksHub) load(logger *slog.Logger) {
 	if b.loaded {
 		return
 	}
 	b.loaded = true
 	data, err := os.ReadFile(benchmarksStatePath)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			logger.Warn("benchmarks: state not loaded, unpublished files may stay unpublished", "path", benchmarksStatePath, "error", err)
+		}
 		return
 	}
 	var st struct {
 		BenchmarksPublishState
 		Pending []string `json:"pending"`
 	}
-	if json.Unmarshal(data, &st) == nil {
-		b.state = st.BenchmarksPublishState
-		for _, p := range st.Pending {
-			b.pending[p] = true
-		}
+	if err := json.Unmarshal(data, &st); err != nil {
+		logger.Warn("benchmarks: state not loaded, unpublished files may stay unpublished", "path", benchmarksStatePath, "error", err)
+		return
+	}
+	b.state = st.BenchmarksPublishState
+	for _, p := range st.Pending {
+		b.pending[p] = true
 	}
 }
 
-func (b *benchmarksHub) save() {
+func (b *benchmarksHub) save(logger *slog.Logger) {
 	var pending []string
 	for p := range b.pending {
 		pending = append(pending, p)
@@ -117,11 +139,15 @@ func (b *benchmarksHub) save() {
 		BenchmarksPublishState
 		Pending []string `json:"pending"`
 	}{b.state, pending})
-	if err != nil {
-		return
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(benchmarksStatePath), 0o755)
 	}
-	_ = os.MkdirAll(filepath.Dir(benchmarksStatePath), 0o755)
-	_ = os.WriteFile(benchmarksStatePath, data, 0o644)
+	if err == nil {
+		err = os.WriteFile(benchmarksStatePath, data, 0o644)
+	}
+	if err != nil {
+		logger.Warn("benchmarks: state not saved, a restart would lose the pending queue", "path", benchmarksStatePath, "pending_files", len(pending), "error", err)
+	}
 }
 
 type benchmarksIngestBody struct {
@@ -172,7 +198,7 @@ func (s *HubServer) handleBenchmarksIngest(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	hash := benchmarks.HiveHash(hiveID)
-	stored, rejected, err := storeBenchmarkRecords(hash, p.Records)
+	stored, rejected, err := storeBenchmarkRecords(s.benchmarksLogger(), hash, p.Records)
 	if err != nil {
 		if s.logger != nil {
 			s.logger.Error("benchmarks: store failed", "hive_hash", hash, "error", err)
@@ -181,12 +207,22 @@ func (s *HubServer) handleBenchmarksIngest(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	hubBenchmarks.mu.Lock()
-	hubBenchmarks.load()
-	hubBenchmarks.state.LastIngestAt = time.Now().UTC().Format(time.RFC3339)
+	hubBenchmarks.load(s.benchmarksLogger())
+	now := time.Now().UTC()
+	if len(p.Records) > 0 {
+		hubBenchmarks.state.LastIngestAt = now.Format(time.RFC3339)
+	}
+	// A batch whose every record was refused is a broken export, not contact.
+	if len(p.Records) == 0 || rejected < len(p.Records) {
+		if hubBenchmarks.state.LastContact == nil {
+			hubBenchmarks.state.LastContact = map[string]string{}
+		}
+		hubBenchmarks.state.LastContact[hash] = now.Format(time.DateOnly)
+	}
 	for _, f := range stored {
 		hubBenchmarks.pending[f] = true
 	}
-	hubBenchmarks.save()
+	hubBenchmarks.save(s.benchmarksLogger())
 	hubBenchmarks.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -198,7 +234,7 @@ func (s *HubServer) handleBenchmarksIngest(w http.ResponseWriter, r *http.Reques
 // is not the authenticated hash is rejected: a spoke publishes only as itself.
 // A record that moved month (opened in one, merged in the next) is dropped
 // from the hash's other month files so its id is filed exactly once.
-func storeBenchmarkRecords(hash string, recs []benchmarks.Record) (changed []string, rejected int, err error) {
+func storeBenchmarkRecords(logger *slog.Logger, hash string, recs []benchmarks.Record) (changed []string, rejected int, err error) {
 	byMonth := map[string][]benchmarks.Record{}
 	target := map[string]string{} // record id -> month it is filed under now
 	for _, r := range recs {
@@ -218,13 +254,17 @@ func storeBenchmarkRecords(hash string, recs []benchmarks.Record) (changed []str
 		rel := filepath.Join(hash, month+".json")
 		path := filepath.Join(benchmarksStoreDir, rel)
 		existing := map[string]benchmarks.Record{}
-		if data, rerr := os.ReadFile(path); rerr == nil {
-			var cur []benchmarks.Record
-			if json.Unmarshal(data, &cur) == nil {
-				for _, r := range cur {
-					existing[r.ID] = r
-				}
+		data, rerr := os.ReadFile(path)
+		var cur []benchmarks.Record
+		if rerr == nil {
+			rerr = json.Unmarshal(data, &cur)
+		}
+		if rerr == nil {
+			for _, r := range cur {
+				existing[r.ID] = r
 			}
+		} else if !errors.Is(rerr, os.ErrNotExist) {
+			logger.Warn("benchmarks: month file unreadable, replacing it with this batch only", "file", filepath.ToSlash(rel), "error", rerr)
 		}
 		for _, r := range add {
 			existing[r.ID] = r
@@ -234,14 +274,14 @@ func storeBenchmarkRecords(hash string, recs []benchmarks.Record) (changed []str
 			merged = append(merged, r)
 		}
 		sort.Slice(merged, func(i, j int) bool { return merged[i].ID < merged[j].ID })
-		data, merr := json.Marshal(merged)
+		out, merr := json.Marshal(merged)
 		if merr != nil {
 			return changed, rejected, merr
 		}
 		if werr := os.MkdirAll(filepath.Dir(path), 0o755); werr != nil {
 			return changed, rejected, werr
 		}
-		if werr := os.WriteFile(path, append(data, '\n'), 0o644); werr != nil {
+		if werr := os.WriteFile(path, append(out, '\n'), 0o644); werr != nil {
 			return changed, rejected, werr
 		}
 		changed = append(changed, filepath.ToSlash(rel))
@@ -351,15 +391,12 @@ func (s *HubServer) StartBenchmarksPublisher(ctx context.Context) {
 // publishBenchmarks pushes every pending file; a file that fails stays
 // pending for the next run.
 func (s *HubServer) publishBenchmarks(ctx context.Context) {
-	logger := s.logger
-	if logger == nil {
-		logger = slog.Default()
-	}
+	logger := s.benchmarksLogger()
 	if !benchmarksPublishEnabled() {
 		return
 	}
 	hubBenchmarks.mu.Lock()
-	hubBenchmarks.load()
+	hubBenchmarks.load(s.benchmarksLogger())
 	var files []string
 	for f := range hubBenchmarks.pending {
 		files = append(files, f)
@@ -402,16 +439,16 @@ func (s *HubServer) publishBenchmarks(ctx context.Context) {
 	if lastErr != nil {
 		hubBenchmarks.state.LastError = lastErr.Error()
 	}
-	hubBenchmarks.save()
+	hubBenchmarks.save(s.benchmarksLogger())
 	hubBenchmarks.mu.Unlock()
 	logger.Info("benchmarks: published to data repo", "repo", repo, "files", done, "failed", len(files)-done)
 }
 
 func (s *HubServer) benchmarksSetError(msg string) {
 	hubBenchmarks.mu.Lock()
-	hubBenchmarks.load()
+	hubBenchmarks.load(s.benchmarksLogger())
 	hubBenchmarks.state.LastError = msg
-	hubBenchmarks.save()
+	hubBenchmarks.save(s.benchmarksLogger())
 	hubBenchmarks.mu.Unlock()
 }
 
@@ -483,8 +520,9 @@ func validBenchmarkRel(rel string) bool {
 // publish times plus per-hive record counts from the on-disk mirror.
 func (s *HubServer) handleBenchmarksStatus(w http.ResponseWriter, _ *http.Request) {
 	hubBenchmarks.mu.Lock()
-	hubBenchmarks.load()
+	hubBenchmarks.load(s.benchmarksLogger())
 	st := hubBenchmarks.state
+	st.LastContact = maps.Clone(st.LastContact) // encoded after the lock is released
 	st.PendingFiles = len(hubBenchmarks.pending)
 	hubBenchmarks.mu.Unlock()
 	st.Repo = benchmarksTargetRepo()

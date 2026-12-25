@@ -75,23 +75,66 @@ and skips the round.
 
 ### 1. Demand
 
-| Role | Demand figure |
-|---|---|
-| `reviewer` | lane `offerable_total` / `REVIEWER_PRS_PER_REPLICA` |
-| `scanner` | lane `offerable_total` / `SCANNER_ITEMS_PER_REPLICA` |
-| `adjudicator` | board rows needing adjudication / `ADJUDICATOR_ITEMS_PER_REPLICA` |
-| any other role | lane `offerable_total` / `<ROLE>_ITEMS_PER_REPLICA` |
+The wanted size of every role's pool is
 
-The result is clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]`. For
-reviewer and scanner the lane is the demand figure: it counts what a worker
-can claim right now, with in-flight claims already withheld. The same is true
+```text
+want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
+```
+
+clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]` (for reviewer the
+divisor is `REVIEWER_PRS_PER_REPLICA`).
+
+**`busy` is the role's workers holding at least one item** on the
+`/api/status` `clankerAgents` roster — the same figure the utilisation rule
+below counts. An item in flight is withheld from the lane, so a lane-only want
+shrinks the pool under the work it is doing: the scanner lane once held 28
+items of which 3 were on offer, 20+ workers held claims, and the pool was
+asked for 1 to 3 scanners, holding its size only after a minimum of 26 was
+set by hand
+([#26731](https://github.com/hivecommons/hive/issues/26731)). With the busy
+term a scale-down removes idle workers first and never goes below the workers
+mid-item; a hand-set minimum is no longer needed to keep a pool at the size
+of its work. A role with no roster rows has unknown utilisation and counts 0
+busy, sizing on its lane alone. The roster is role-wide, so the busy term
+counts workers of the role wherever they run, bounded by the role's max.
+
+For reviewer and scanner the lane is the demand figure for the offered share:
+it counts what a worker can claim right now, with in-flight claims already
+withheld. The same is true
 of every other role's lane: the depth sized on is the lane's `offerable_total`
 — what the dispatcher would hand out — never the raw `total`, which also
-counts withheld rows no worker can claim. With
-`LANE_STAGE_TAKE_MAX=1` (the script default) a board that shows more waiting
+counts withheld rows no worker can claim. For
+reviewer and scanner, with `LANE_STAGE_TAKE_MAX=1` (the script default), a board that shows more waiting
 work than the lane offers widens the figure to the larger of the two; the
 shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
-never replaces a lane that could not be read.
+never replaces a lane that could not be read. A refused lane sizes the pool
+at its busy workers (0 busy means the floor): no new work is measurable, but
+workers holding live claims are not removed mid-item.
+
+The adjudicator is sized on its adjudication lane alone
+(`GET /api/contribute/role-work?role=adjudicator`). This needs a hive that
+serves a lane of kind `adjudication_queue`, which
+[#26217](https://github.com/hivecommons/hive/pull/26217) adds. Until such a
+hive is deployed, the pool stays at its floor (`ADJUDICATOR_MIN`) and never
+scales. That lane lists the
+hive-authored pull requests the hive escalated that carry no adjudicator
+verdict yet and that the hive's own in-pod adjudicator is not holding; a pull
+request a fixing lane, a relay, the hive's own fixer or a reviewer holds is
+withheld from the offer and the count, so the pool does not size on work
+another worker already has. The
+board's count of rows that mention adjudication is printed on the adjudicator's
+line, marked `seen but not used`, and never sizes the pool, not even with
+`LANE_STAGE_TAKE_MAX=1`: it is a substring match on board text, so it also
+counts pull requests already handed to a person or already ruled on, which no
+worker can claim. A lane that is dormant (the hive runs below the level the
+adjudication lane requires) answers with nothing on offer and a reason; the
+pool sits at its floor and the line repeats the hive's reason after
+`hive says:`. A hive that predates the adjudication lane answers the same
+request with its review queue (the listing's `lane` is not
+`adjudication_queue`); that depth is the reviewer pool's work, so the
+autoscaler says so, treats it as no measurable demand and leaves the pool at
+its floor. `ADJUDICATOR_MIN` and `ADJUDICATOR_MAX` bound the pool exactly as
+the scanner and reviewer bands do.
 
 ### 2. Hold on a bad read
 
@@ -107,8 +150,8 @@ when the autoscaler cannot trust what it read:
 | the lane's `offerable_total` is implausible for the board | that role |
 
 The stage-tracker counts are still logged on a held round, marked
-`seen but not used` — on the role's own line for scanner and reviewer, on the
-round summary for every other role. They are never used to size a role. A
+`seen but not used` — on the role's own line for scanner, reviewer and
+adjudicator, on the round summary for every other role. They are never used to size a role. A
 backlog that the hive cannot serve is not a reason to add workers: the old
 behaviour (fall back to raw board counts and scale) added workers against a
 stalled hive.
@@ -150,7 +193,9 @@ holding at least one item.
   lower. The down-streak and down-cooldown below still apply, so it takes
   `DOWN_STREAK_ROUNDS` consecutive rounds before anything is removed.
 - **Busy workers are not idle capacity.** A demand-driven scale-down never
-  goes below `ceil(current x busy / total)`.
+  goes below `ceil(current x busy / total)`. Demand itself already counts the
+  busy workers (above), so this rule matters when the roster is wider than
+  the Deployment's own pods.
 - A role with no roster rows has unknown utilisation. The line says so and the
   role is not gated. The gate never holds a role below its floor.
 
@@ -190,11 +235,13 @@ to the role's ceiling, and later rounds scale it like any other Deployment.
 ### Reading the log
 
 One summary line per round carries the board figures, the roster and every
-role's want. Then each role gets exactly one line that names the input it used:
+role's want. Then each role gets exactly one line that names the input it used,
+including the busy workers, the wanted size and the band it is held in:
 
 ```text
-DECISION scanner: scale UP 20 -> 25 (lane offerable_total=285 /1 per replica; stage-tracker (actionable=247 + needs_remediation=43)=290; took 285; utilisation: 20 of 20 scanner workers busy (external 10/10, relay 10/10); step-limited from 100: at most +5 per decision (larger of +4 replicas and +25%))
-scanner: 35 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=200 /1 per replica; ...; scale-up to 100 BLOCKED by utilisation: 17 of 35 scanner workers busy (...), 49% < 85% needed to add workers; idle capacity: ..., 49% < 50%, sized for 75% busy -> 23)
+DECISION scanner: scale UP 20 -> 25 (lane offerable_total=285 /1 per replica; stage-tracker (actionable=247 + needs_remediation=43)=290; took 285; busy=20; want=100; min=1; max=100; utilisation: 20 of 20 scanner workers busy (external 10/10, relay 10/10); step-limited from 100: at most +5 per decision (larger of +4 replicas and +25%))
+scanner: 35 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=200 /1 per replica; ...; busy=17; want=100; min=1; max=100; scale-up to 100 BLOCKED by utilisation: 17 of 35 scanner workers busy (...), 49% < 85% needed to add workers; idle capacity: ..., 49% < 50%, sized for 75% busy -> 23)
+scanner: 26 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=3 /1 per replica; ...; took 3; busy=20; want=23; min=1; max=100; utilisation: 20 of 26 scanner workers busy (...))
 scanner: 20 -> 20 HELD: no scale-up and no scale-down (lane scanner unavailable (listing timeout (timed out)); stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used)
 ```
 
@@ -225,11 +272,12 @@ start: restart the Deployment after changing one.
 | `REVIEWER_MAX` | `24` | Reviewer ceiling. |
 | `<ROLE>_MAX` | `12` | Ceiling for any other role (`ADJUDICATOR_MAX`, `ARCHITECT_MAX`, `CI_MAINTAINER_MAX`, ...). Hyphens in the role name become underscores. |
 | `<ROLE>_MIN` | `1` | Floor for the role (`SCANNER_MIN`, `REVIEWER_MIN`, `ADJUDICATOR_MIN`, `ARCHITECT_MIN`, `CI_MAINTAINER_MIN`). |
-| `<ROLE>_ITEMS_PER_REPLICA` | `3` | Items one replica is sized for (`SCANNER_ITEMS_PER_REPLICA`, `ADJUDICATOR_ITEMS_PER_REPLICA`, `ARCHITECT_ITEMS_PER_REPLICA`, `CI_MAINTAINER_ITEMS_PER_REPLICA`). The shipped ConfigMap sets `SCANNER_ITEMS_PER_REPLICA=1`. |
+| `<ROLE>_ITEMS_PER_REPLICA` | `3` | Items one replica is sized for (`SCANNER_ITEMS_PER_REPLICA`, `ARCHITECT_ITEMS_PER_REPLICA`, `CI_MAINTAINER_ITEMS_PER_REPLICA`). The shipped ConfigMap sets `SCANNER_ITEMS_PER_REPLICA=1`. |
+| `ADJUDICATOR_ITEMS_PER_REPLICA` | `1` | The same, for adjudicator. A farm adjudicator holds one claim and delivers one verdict per turn, so one replica is sized for one offerable pull request. (3 was the in-pod adjudicator's per-kick cap, which does not apply to a farm worker.) |
 | `REVIEWER_PRS_PER_REPLICA` | `2` | The same, for reviewer. The shipped ConfigMap sets `1`. |
 | `REVIEWER_FLOOR` | `1` | Reviewers kept while work waits and the merge rate is behind `MERGE_TARGET_PER_HR`. |
 | `ADJUDICATOR_TEMPLATE_DEPLOYMENT` | `clanker-reviewer` | Deployment whose pod template `clanker-adjudicator` is created from when it does not exist. |
-| `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Lane the created adjudicator pods pull from. The shipped ConfigMap sets `reviewer` — they pull from the reviewer farm's lane rather than the adjudicator lane (the script default). |
+| `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Role the created adjudicator pods run (their `HIVE_REVIEWER_FARM_ROLE`). Keep it `adjudicator`: with `reviewer`, a Deployment labelled adjudicator runs plain review turns, so nothing is adjudicated and the pool competes with the reviewer pool. It is read only when the Deployment is created; an existing Deployment keeps the value it was created with until an operator changes it. |
 
 **Why 24 and 24.** Both ceilings used to be set to 100. The most work the hive
 was observed handing out at once was 17 busy scanners (of 35 connected, with
@@ -256,7 +304,7 @@ and at least 85 percent busy for a sustained period. The shipped
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `UTILISATION_ROLES` | `scanner,reviewer` | Roles the utilisation rule applies to. Empty disables it. |
+| `UTILISATION_ROLES` | `scanner,reviewer` | Roles the utilisation rule applies to. Empty disables it. `adjudicator` is not in the default: its pool is small and its workers poll between turns, so one idle worker would block every scale-up; add it once the roster shows adjudicator workers holding items. |
 | `UTIL_SCALE_UP_MIN_BUSY_FRACTION` | `0.85` | Scale up only when at least this fraction of the role's workers is busy. |
 | `UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION` | `0.5` | Below this busy fraction, idle capacity is scaled down. |
 | `UTIL_TARGET_BUSY_FRACTION` | `0.75` | Busy fraction the pool is sized for when idle capacity is removed. |
@@ -322,7 +370,9 @@ bash src/deploy/test_clanker_autoscaler.sh
 
 No cluster and no network: the hive and the Kubernetes API are fakes. One test
 class per rule (single owner, lane sanity bound, hold on a bad read, bounded
-steps, utilisation, shipped defaults, decision lines, fresh service-account
-token), with the log lines and figures from #26122 as fixtures. The same run
+steps, utilisation, busy workers as demand, shipped defaults, decision lines,
+fresh service-account
+token), with the log lines and figures from #26122 and #26731 as fixtures. The
+same run
 asserts that every knob the script reads and every key in `config.yaml` is
 documented on this page.

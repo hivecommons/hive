@@ -306,11 +306,7 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	profile, _ := set.Find(name)
-	var relay *Relay
-	if profile == nil {
-		profile, relay = set.FindRelay(name)
-	}
+	profile, relay := set.FindInstance(name)
 	if profile == nil {
 		return "", fmt.Errorf("%w: %q", ErrProfileNotFound, name)
 	}

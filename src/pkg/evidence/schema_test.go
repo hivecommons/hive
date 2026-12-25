@@ -180,7 +180,21 @@ func TestBundleMatchesSchema(t *testing.T) {
 	if err := Seal(measured, nil); err != nil {
 		t.Fatal(err)
 	}
-	for name, b := range map[string]*Bundle{"signed": signed, "unsigned": unsigned, "minimal": minimal, "linked": linked, "shadowed": shadowed, "complexity delta": measured} {
+	audited := sample()
+	audited.RulingAudit = &RulingAudit{
+		AuditedAt: t0, FilesComplete: true, VerdictsAudited: 1,
+		FindingsChecked: 1, FindingsUncited: 1, FindingsOutsideChange: 1, FindingsNoPatch: 1,
+		Failures: []RulingAuditFailure{{Perspective: "security", Path: "a.go", Line: 99, Reason: "line_not_in_change"}},
+	}
+	if err := Seal(audited, nil); err != nil {
+		t.Fatal(err)
+	}
+	sized := sample()
+	sized.DiffSize = &DiffSize{ChangedFiles: 3, Additions: 120, Deletions: 7}
+	if err := Seal(sized, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string]*Bundle{"signed": signed, "unsigned": unsigned, "minimal": minimal, "linked": linked, "shadowed": shadowed, "complexity delta": measured, "ruling audit": audited, "diff size": sized} {
 		t.Run(name, func(t *testing.T) {
 			if errs := validateSchema(root, root, toGeneric(t, b), "$"); len(errs) > 0 {
 				t.Fatalf("bundle does not validate against schema/v1.json:\n%s", strings.Join(errs, "\n"))
@@ -220,6 +234,16 @@ func TestSchemaRejectsInvalidBundles(t *testing.T) {
 		}},
 		{"reverted_by empty id", func(m map[string]any) { m["reverted_by"] = []any{""} }},
 		{"merge opened_at not a timestamp", func(m map[string]any) { m["merge"].(map[string]any)["opened_at"] = "last week" }},
+		{"ruling audit failure missing reason", func(m map[string]any) {
+			m["ruling_audit"] = map[string]any{
+				"audited_at": "2026-10-08T12:00:00Z", "files_complete": true,
+				"verdicts_audited": 1, "findings_checked": 0, "findings_uncited": 0,
+				"failures": []any{map[string]any{"perspective": "security", "path": "a.go", "line": 9}},
+			}
+		}},
+		{"ruling audit missing files_complete", func(m map[string]any) {
+			m["ruling_audit"] = map[string]any{"audited_at": "2026-10-08T12:00:00Z", "verdicts_audited": 1, "findings_checked": 0, "findings_uncited": 0}
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

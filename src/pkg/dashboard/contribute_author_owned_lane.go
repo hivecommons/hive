@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +124,12 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 		// problem is its base is marked so the shared order puts it after
 		// rework with a defect of its own.
 		item.HiveAuthored = s.hiveAuthoredLaneRow(it)
+		if verdict.parkedFix != "" {
+			item.RebaseOnly, item.CIOnly = verdict.parkedFix == parkedFixRebase, verdict.parkedFix == parkedFixCI
+			item.Title = parkedFixTitle(verdict.parkedFix, it.Title)
+			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
+		}
+		item.reworkAsk = laneReworkAsk(it)
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
@@ -173,6 +180,35 @@ func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo st
 	return "", false, true
 }
 
+// authorOwnedReworkWithheldReason is the claim answer's withheld_reason for an
+// author-owned rework row the lane lists as withheld (owner_working, in_flight,
+// no_progress): the same verdict, so the refusal names the code the listing's
+// withheld row carries. Empty when the item is not such a row — and empty for a
+// hive-authored row on purpose: the claim handler's own refusal for those names
+// who holds the head (the resident fixer with its agent, the rebase loop),
+// words a bare withheld code would drop (hivecommons/hive#26253).
+func (s *Server) authorOwnedReworkWithheldReason(ctx context.Context, role, repo string, number int) string {
+	trackerItems, ok := s.contributeTrackerItems(ctx)
+	if !ok {
+		return ""
+	}
+	want := normalizeClankerLaneRepo(repo)
+	presence := s.stageTrackerPresence()
+	claims := s.clankerLaneClaims()
+	for _, it := range trackerItems {
+		if it.Number != number || it.Kind != "pr" || !laneRepoMatches(it.Repo, want) {
+			continue
+		}
+		if s.hiveAuthoredLaneRow(it) {
+			continue
+		}
+		if reason := s.authorOwnedReworkLaneVerdict(it, role, presence, claims).withheldReason; reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
 // authorOwnedLaneVerdict is the ONE admission decision the listing and the
 // claim-time re-check share, so the two cannot drift: stage 072 only, this
 // hive's owners only, a pushable head, outside the settlement window, not held
@@ -185,9 +221,41 @@ type authorOwnedLaneVerdict struct {
 	withheldReason string
 	detail         string
 	skip           bool
+	// parkedFix: a parked row, offered for this one mechanical job alone
+	// (parkedFixRebase or parkedFixCI). A live holder's verdict carries it too.
+	parkedFix string
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	v := s.reworkLaneVerdictOf(it, role, presence, claims)
+	if v.admitted {
+		if train, held := s.openTrainHold(it.Repo, it.Number); held {
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: openTrainHoldDetail(train)}
+		}
+	}
+	return v
+}
+
+// openTrainHold reports the open train pull request repo#number is, or is a
+// member of. A worker's push would void it, so neither is offered as rework
+// (hivecommons/hive#26761).
+func (s *Server) openTrainHold(repo string, number int) (int, bool) {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil {
+		return 0, false
+	}
+	return s.deps.GHClient.TrainHold(s.canonicalLaneRepo(repo), number)
+}
+
+func openTrainHoldDetail(train int) string {
+	return "it lands through the open train pull request #" + strconv.Itoa(train) + ": a push now would throw that train's checks away"
+}
+
+// reworkLaneVerdictOf is authorOwnedReworkLaneVerdict before the open train
+// pull request's hold.
+func (s *Server) reworkLaneVerdictOf(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	if s.simpleWorkflow() {
+		return s.simpleReworkLaneVerdict(it, claims)
+	}
 	if s.hiveAuthoredLaneRow(it) {
 		// The hive's own PR in rework (070 or 072) has its own admission
 		// rule: no owner presence to wait for, and the resident fixer to
@@ -232,6 +300,14 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 	if !stageTrackerAuthorOwnedLaneOfferable(it, presence) {
 		return authorOwnedLaneVerdict{skip: true}
 	}
+	if rec, exhausted, _ := claims.noProgressAt(role, it.Repo, it.Number, it.Head); exhausted {
+		// The lane already spent its turns on this head and none of them
+		// pushed (or a worker said it cannot push here at all). Offering it
+		// again only buys the same turn, and the same comment on the pull
+		// request, once more (hivecommons/hive#25999): it stays lane work,
+		// withheld under its own reason until the head moves.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(rec)}
+	}
 	return authorOwnedLaneVerdict{admitted: true}
 }
 
@@ -257,13 +333,22 @@ func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
 // role, with the role-agnostic settlement test) so the caption cannot promise
 // a pickup a claim would refuse (hivecommons/hive#25844 review).
 func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
+	if s.simpleWorkflow() {
+		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
+	}
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(it) {
 		return false
 	}
 	if it.FromFork && !it.MaintainerCanModify || stageTrackerAuthorOwnedLaneHold(it) != "" {
 		return false
 	}
-	if claims := s.clankerLaneClaims(); claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {
+	claims := s.clankerLaneClaims()
+	if claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {
+		return false
+	}
+	if _, exhausted := claims.noProgressExhaustedAnyRole(it.Repo, it.Number, it.Head); exhausted {
+		// The lane gave up on this head: the caption must not promise a
+		// pickup that no claim would be granted (hivecommons/hive#25999).
 		return false
 	}
 	if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), it.Repo, it.Number, it.Head, "", ""); held {
@@ -277,10 +362,14 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 // stageTrackerAdoptOfferHeld is the canonical gate, but it reads unexported
 // fields (ciChecking, ciUnsettled, hiveAuthored, linkedIssueNotPlanned) that do
 // not survive the payload's JSON round-trip, so this carries the same legs that
-// do: a pushed head whose CI or re-review still runs, a rework its lane already
-// holds, and an operator's hold. Empty means the row may be offered.
+// do: a pushed head the hive has not answered yet, a head whose checks still
+// run, a rework its lane already holds, and an operator's hold. Empty means the
+// row may be offered.
 func stageTrackerAuthorOwnedLaneHold(it StageTrackerItem) string {
-	if stageTrackerPushPending(it) || stageTrackerAuthorOwnedCIUnsettled(it) {
+	if hold := stageTrackerLanePushHold(it); hold != "" {
+		return hold
+	}
+	if stageTrackerAuthorOwnedCIUnsettled(it) {
 		return stageTrackerAdoptHeldCI
 	}
 	if stageTrackerReworkHeld(it) {
@@ -290,6 +379,65 @@ func stageTrackerAuthorOwnedLaneHold(it StageTrackerItem) string {
 		return "a maintainer put a hold on this row; it moves when the hold is released"
 	}
 	return ""
+}
+
+// stageTrackerLaneHeldPushReview is the hold of a pushed head whose checks have
+// all finished with none red: the next move on it is the hive's review.
+const stageTrackerLaneHeldPushReview = "CI has finished on the pushed head: it waits for the hive to review that head"
+
+// stageTrackerLanePushHold is the push leg of the lane's gate. The row's push
+// says only that the current head arrived after the last wait began, and at 070
+// it says so until the head changes (stageTrackerPushSettling), so a push alone
+// is no evidence that CI runs: read as if it were, it kept red and re-reviewed
+// heads from every worker for hours (hivecommons/hive#26558). The CI reading of
+// the pushed head decides. With none for this head, or with checks still
+// running on it, the push holds as in CI. Once they have finished, a head that
+// is already owed another push is offered, and one that is not waits for its
+// review and says so.
+func stageTrackerLanePushHold(it StageTrackerItem) string {
+	if !stageTrackerPushPending(it) {
+		return ""
+	}
+	ci := it.CIActivity
+	if it.Push.State != pushStatePushed || !stageTrackerReadOnHead(ci, it.Head) || stageTrackerActivityInMotion(ci) {
+		return stageTrackerAdoptHeldCI
+	}
+	if stageTrackerPushAnswered(it) {
+		return ""
+	}
+	if ci.ChecksTotal == 0 {
+		// Nothing has reported yet: the run is still to come.
+		return stageTrackerAdoptHeldCI
+	}
+	return stageTrackerLaneHeldPushReview
+}
+
+// stageTrackerReadOnHead reports activity read on exactly this head. A
+// missing head on either side is no evidence about the pushed one.
+func stageTrackerReadOnHead(a *StageTrackerActivity, head string) bool {
+	return a != nil && head != "" && strings.EqualFold(a.Head, head)
+}
+
+// stageTrackerActivityInMotion reports a CI reading with checks still to
+// finish, red neighbours or not. Merge-gate contexts such as Prow's tide never
+// reach the reading (stageTrackerCITestActivity).
+func stageTrackerActivityInMotion(a *StageTrackerActivity) bool {
+	return a.Active || a.State == "running" || a.State == "queued" || len(a.ChecksPending) > 0
+}
+
+// stageTrackerPushAnswered reports that the pushed head is itself owed another
+// push: a check on it is red, a reviewer asked for changes on it, or the stage
+// engine returned the row to rework after the push landed with a defect a push
+// repairs.
+func stageTrackerPushAnswered(it StageTrackerItem) bool {
+	if ci := it.CIActivity; ci.State == "failing" || ci.ChecksFailed > 0 || len(ci.ChecksFailing) > 0 {
+		return true
+	}
+	if stageTrackerReadOnHead(it.ReviewActivity, it.Head) && it.ReviewActivity.State == "changes_requested" {
+		return true
+	}
+	returned := it.StageSince != nil && it.Push.Since != nil && it.StageSince.After(*it.Push.Since)
+	return returned && stageTrackerReworkDefects(it).any()
 }
 
 // stageTrackerAuthorOwnedCIUnsettled reports that checks are still running on

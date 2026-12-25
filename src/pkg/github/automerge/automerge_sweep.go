@@ -54,6 +54,17 @@ type supersededCloserTransport interface {
 	CloseSupersededHivePRIfEligible(ctx context.Context, repo string, pr *gh.PullRequest) (hgithub.HiveSupersededClose, error)
 }
 
+// duplicateFixSettlementTransport is the optional transport hook that reads
+// the duplicate-fix sweep's settlement of one pull request
+// (hgithub.Client.DuplicateFixSupersededBy): the keeper PR its superseded
+// notice named, and whether the sweep settled this PR at all. The
+// claim-conflict gate and the 07x interrupt guard consult it so a pair the
+// sweep already decided is not parked for a person to decide again
+// (hivecommons/hive#26367).
+type duplicateFixSettlementTransport interface {
+	DuplicateFixSupersededBy(ctx context.Context, owner, repo string, number int) (keeper int, superseded bool, err error)
+}
+
 // emptyDiffCloserTransport is the optional transport hook that closes a
 // hive-authored PR whose compare against its base lists no files
 // (hgithub.Client.CloseEmptyDiffHivePRIfEligible; hivecommons/hive#15499).
@@ -353,6 +364,11 @@ type Options struct {
 	// BranchUpdates returns the live auto_merge.branch_updates.* policy
 	// (hivecommons/hive#26219); nil means DefaultBranchUpdatePolicy.
 	BranchUpdates func() BranchUpdatePolicy
+	// PriorityItems returns the hive's one priority-items classifier
+	// (hub.priority_items, hivecommons/hive#26224), built for the call. The
+	// merge train's order reads it (mergeTrainPriorityClass). nil, or a nil
+	// or inactive classifier, means no pull request is a priority item.
+	PriorityItems func() *hgithub.PriorityItemClassifier
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for
 	// callers wired before the policy existed (#15149); ignored when
 	// MergeTrain is set.
@@ -361,6 +377,10 @@ type Options struct {
 	// policy (hivecommons/hive#15198); nil means off, so no lane probes,
 	// enqueues or withdraws a native merge queue entry.
 	NativeMergeQueue func() NativeMergeQueuePolicy
+	// TrainPullRequest returns the live auto_merge.train_pull_request.*
+	// policy (hivecommons/hive#26268); nil means off, so no lane builds,
+	// adopts, reconciles or merges a train pull request.
+	TrainPullRequest func() TrainPullRequestPolicy
 	// RebaseResolver receives the train's rebase-resolve requests for a
 	// conflicting PR; nil leaves a dirty front on its conflicting path.
 	RebaseResolver RebaseResolver
@@ -431,6 +451,7 @@ type Engine struct {
 	claimants   map[string][]*gh.PullRequest
 
 	nativeMergeQueuePolicy func() NativeMergeQueuePolicy
+	trainPullRequestPolicy func() TrainPullRequestPolicy
 	integrationAdmission   func(context.Context, string, *gh.PullRequest) (string, error)
 	integrationExecution   IntegrationExecutionHook
 	integrationOptions     Options
@@ -459,7 +480,17 @@ type Engine struct {
 	// the label events are read once per head, not every pass.
 	humanReturnCheckedMu sync.Mutex
 	humanReturnChecked   map[string]string
-	mergerAuthz          MergerAuthorizer
+	// duplicateFixChecked remembers, per PR key, the head whose
+	// duplicate-fix settlement was last read (see
+	// duplicateFixSupersededOnHead): the notice is head-independent state,
+	// but a head that changes re-reads it, so the 07x interrupt guard sees
+	// a settlement that landed between pushes without walking comments on
+	// every pass. A cached keeper is not the whole answer — it only stands
+	// while the keeper is still open, re-checked fresh each pass, so a
+	// settlement voided by its keeper closing yields without a head move.
+	duplicateFixCheckedMu sync.Mutex
+	duplicateFixChecked   map[string]duplicateFixCheck
+	mergerAuthz           MergerAuthorizer
 
 	// maintainerPerm caches a PR author's permission on the PR's
 	// repository (authorRepoAccess): adoption never takes over a
@@ -668,6 +699,7 @@ type Engine struct {
 
 	mergeTrainPolicy         func() MergeTrainPolicy
 	branchUpdatePolicy       func() BranchUpdatePolicy
+	priorityItems            func() *hgithub.PriorityItemClassifier
 	rebaseResolver           RebaseResolver
 	rebaseEpisode            func(repo string, number int) (RebaseEpisode, bool)
 	fixDispatch              func(repo string, number int, head string) (review.FixDispatchStatus, bool)
@@ -773,7 +805,9 @@ func New(transport Transport, opts Options) *Engine {
 		openPRs:                           opts.OpenPRs,
 		sweepTrigger:                      opts.SweepTrigger,
 		mergeTrainPolicy:                  mergeTrainPolicyOption(opts),
+		priorityItems:                     opts.PriorityItems,
 		nativeMergeQueuePolicy:            opts.NativeMergeQueue,
+		trainPullRequestPolicy:            opts.TrainPullRequest,
 		integrationAdmission:              opts.IntegrationAdmission,
 		integrationExecution:              opts.IntegrationExecution,
 		integrationOptions:                opts,

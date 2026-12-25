@@ -99,8 +99,6 @@
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
     .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
-    .ham-on-hold-chip { color: var(--text-muted); font-weight: 600; }
-    .ham-on-hold-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text); }
     .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
     .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; }
     .ham-label-dialog .ham-labels { margin-bottom: var(--sp-2); }
@@ -235,11 +233,11 @@
     .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
     .ham-producer-human .ham-producer-ico { color: var(--cyan); }
     .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
-    .ham-producer-unknown { opacity: 0.55; }
     .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
-    .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    .ham-since, .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
+    .ham-simple-more { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; padding: 0 var(--sp-2); border: 0; background: none; color: inherit; cursor: pointer; }
     .ham-kind-ico { flex: 0 0 auto; width: 12px; height: 12px; color: var(--text-faint); }
     .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-ref { flex: 0 0 auto; color: var(--muted); text-decoration: none; white-space: nowrap; }
@@ -448,10 +446,12 @@
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
-    /* "held back · covered by #152": an issue the admission ladder withholds
-       while its stage still reads as workable. Info tone — a fact
-       about the queue, not a call to act on the row. */
+    /* What holds an issue the admission ladder withholds while its stage
+       still reads as workable. Info tone: a fact about the queue, not a call
+       to act on the row. */
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
+    /* Why a fully reviewed PR is not in the merge queue, and what clears it. */
+    .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
     .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
     /* Waiting-on pill without an adoption clock (071, 072 before the nudge, a human's PR): muted, hive PR 15051. */
@@ -470,6 +470,7 @@
        ordinary work. Non-interactive, so the phone tap-target rules leave it
        alone; the words carry the meaning, the tint only reinforces it. */
     .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
     .ham-badge-push:hover { color: var(--text-muted); }
     /* Presence indicator on a waiting-on pill (hive PR 15051): who the row
@@ -683,7 +684,7 @@
     .ham-chevron-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); max-height: calc(var(--ham-chevron-text-lines) * var(--ham-chevron-line-height) * 1em); flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; text-align: center; }
     .ham-chevron-copy :is(.ham-seg-t, .ham-detour, .ham-holder, .ham-gate-detail) { display: inline; white-space: normal; overflow-wrap: anywhere; }
     .ham-chevron-copy > .ham-decision-trigger { min-height: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); max-width: 100%; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
-    .config-tooltip.ham-chevron-tip { overflow-wrap: anywhere; max-width: calc(100vw - var(--sp-8)); max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; }
+    .config-tooltip.ham-chevron-tip { white-space: pre-line; overflow-wrap: anywhere; max-width: calc(100vw - var(--sp-8)); max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; }
     @keyframes ham-pulse { 0%, 100% { opacity: 0; } 50% { opacity: 0.3; } }
     /* ---- tracker-cues: the Activity Monitor's shared cue vocabulary ------
        Owner request: a viewer must always read where an item stands,
@@ -714,6 +715,7 @@
     .cue-working .ham-seg.active:not(.cap) .ham-active-ico, .cue-spin { animation: none; }
     .cue-acting-spin { color: var(--cue-work); animation: none; border-color: currentColor; }
     .cue-acting > .ham-strip-row .ham-seg.active { background-image: repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--surface-0) 28%, transparent) 6px 12px); background-size: 34px 100%; animation: cue-acting-stripes 1.1s linear infinite; }
+    @media (prefers-reduced-motion: reduce) { .cue-acting > .ham-strip-row .ham-seg.active { animation: none; } }
     .ham-sub-superseded { opacity: .55; }
     .ham-sub-superseded .ham-row-head { min-height: 0; }
     .ham-superseded-note { color: var(--muted); font-size: var(--fs-xs); flex: 0 0 auto; white-space: nowrap; }
@@ -840,8 +842,8 @@
        page text: ≥ 15:1 in both themes, see the contrast test) above the
        stripes and the pulse overlay, on one line with an ellipsis. */
     .cue-acting > .ham-strip-row > .ham-strip > .ham-seg.active:not(.cap) > :not(.cue-acting-cap) { display: none; }
-    .ham-seg.active > .cue-acting-cap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); position: relative; z-index: 1; margin-left: 0; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); font-weight: var(--fw-medium); line-height: var(--ham-chevron-line-height); overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
-    .ham-seg.active > .cue-acting-cap > .cue-acting-spin { vertical-align: -1px; margin-right: var(--sp-2); }
+    .ham-seg.active > .cue-acting-cap { display: inline-flex; flex-wrap: wrap; align-content: flex-start; gap: 0; height: calc(var(--ham-chevron-line-height) * 1em); position: relative; z-index: 1; margin-left: 0; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); font-weight: var(--fw-medium); line-height: var(--ham-chevron-line-height); overflow: hidden; white-space: nowrap; }
+    .ham-seg.active > .cue-acting-cap > .cue-acting-spin { order: -1; align-self: center; margin-right: var(--sp-2); }
     .cue-event { display: flex; align-items: baseline; gap: var(--sp-2); margin: 0; padding-left: var(--sp-5); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; animation: cue-event-in 0.4s ease-out; }
     .cue-event-who { font-weight: var(--fw-medium); color: var(--text); }
     .cue-event-age { color: var(--text-faint); white-space: nowrap; }
@@ -1276,7 +1278,7 @@
       .ham-head-cols .ham-human-gate .ham-gate-more-wrap { flex: 0 0 auto; }
       .ham-row .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-row .ham-seg.cap { flex-basis: 2em; }
-      .ham-since { width: 3em; }
+      .ham-since, .ham-simple-age { width: 3em; }
       .ham-cols .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-cols .ham-seg.cap { flex-basis: 2em; }
     }
@@ -1293,6 +1295,9 @@
       .ham-row > .ham-strip-row > .ham-since, .ham-sub > .ham-strip-row > .ham-since,
       .ham-row > .ham-strip-row > .ham-anim-layer, .ham-sub > .ham-strip-row > .ham-anim-layer { display: none; }
       .ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0; }
+      .ham-simple.ham-row > .ham-strip-row > .ham-strip { display: flex; }
+      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap) { flex: 0 1 1.5em; min-width: 0; padding: 0; }
+      .ham-simple-more { min-width: var(--tap-target); min-height: var(--tap-target); justify-content: center; }
       .ham-pill { display: inline-flex; position: relative; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--control-compact-min-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; text-align: left; cursor: pointer; background: var(--amber); color: var(--surface-0); -webkit-tap-highlight-color: transparent; }
       /* The box stays at the compact control height so a nested-PR row fits a 667px phone; the hit
          area is padded out to the tap target. */
@@ -1562,6 +1567,12 @@
       #activity-monitor-panel { padding-left: 0; }
       #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
+      /* Pull request group: the issue's tools are in its line, not over it. */
+      #activity-monitor-section .ham-pr-group-issue > .ham-row-head.ham-row-head { padding-right: 0; min-height: 0; }
+      #activity-monitor-section .ham-pr-group .ham-train-chip > .ham-pr-ref { display: inline-flex; flex: 0 0 auto; }
+      #activity-monitor-section .ham-pr-group > .ham-train-head > .ham-train-chip { flex-wrap: wrap; white-space: normal; }
+      #activity-monitor-section .ham-pr-group > .ham-strip-row { overflow: visible; }
+      #activity-monitor-section .ham-pr-group-marks { flex: 0 1 auto; justify-content: flex-start; }
       /* The decision popover's "More ⋯" (and its sibling verbs) is a sheet
          on a phone, hosted outside the section: tap-sized and 8px apart. */
       .ham-decision-acts { gap: var(--sp-4); }
@@ -1637,6 +1648,7 @@
       /* The end-user mark rides the state line, at the phone pill scale and
          never wider than the line; non-interactive, so it adds no target. */
       .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
+      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
@@ -1795,3 +1807,68 @@
     .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
     .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
     .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
+    /* Simple view (tracker-row-simple.js): the Detailed row's own parts, one
+       lit chevron, at most one marker. */
+    .ham-simple .ham-seg.active { animation: none; }
+    .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
+    .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    /* Is somebody on it? (tracker-work-mark.js) A filled dot or two pause
+       bars on the lit PR in progress or Review chevron, on their own plate. The
+       shapes are CSS (no hand-written chart markup; svg_ratchet_test.go):
+       ::before is the dot or the left bar, ::after the right bar. */
+    .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
+    .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
+    /* A chevron's words, or their short form when they do not fit
+       (stageTrackerChevronFitHtml). One line of a wrapping flex row: the short
+       form (::before) has no width of its own and the words take all the
+       growth, so side by side the short form is invisible. Words too wide for
+       the line wrap to the next one, which is cut off, and the short form has
+       the line. No script measures, so it holds at any width. */
+    .ham-chevron-fit { display: inline-flex; flex-wrap: wrap; align-content: flex-start; vertical-align: bottom; min-width: 0; max-width: 100%; height: calc(var(--ham-chevron-line-height, 1.2) * 1em); overflow: hidden; }
+    .ham-chevron-fit::before, .ham-seg.active > .cue-acting-cap::before { content: attr(data-short); flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+    .ham-chevron-fit > .ham-chevron-full { flex: 9999 0 auto; text-align: center; }
+    .ham-chevron-fit > .ham-chevron-full, .ham-chevron-fit > .ham-chevron-full * { white-space: nowrap; }
+    /* Beside a CI or Review ring the words have the rest of the line. */
+    :is(.ham-track-state, .ham-track-state > a):has(> .ham-chevron-fit), .ham-track-state:has(> a > .ham-chevron-fit) { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+    .ham-track-state .ham-ico { flex: 0 0 auto; }
+    /* Who holds a Claimed row: the face stands after the words, a robot on the
+       corner of a clanker's (stageTrackerClaimFaceHtml). */
+    .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-1); }
+    .ham-claim-who > .ham-face { width: 14px; height: 14px; }
+    .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
+    .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
+    .ham-work-idle { gap: 2px; }
+    .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }
+    .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
+    .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
+    .ham-simple-act::after { content: none; }
+    .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
+    .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-toast-more { font-size: var(--fs-xs); }
+    .ham-simple-toast-more > summary { cursor: pointer; }
+    /* Pull request group (tracker-pr-group.js): the merge train's own header
+       pill and rail, inside one row. The rail runs in the row's left inset,
+       from the pill past the chevrons to the last issue. In a merge train the
+       group is one member, so its content moves in once more and the train's
+       dot stands beside its header line. */
+    .ham-row.ham-pr-group { --ham-pr-group-inset: var(--sp-5); --ham-pr-group-rail: calc(var(--sp-2) + 2px - var(--sp-5)); padding-left: calc(var(--ham-tab-w) + var(--ham-pr-group-inset)); }
+    .ham-row.ham-pr-group.ham-train { --ham-pr-group-inset: calc(2 * var(--sp-5)); }
+    .ham-row.ham-pr-group.ham-train::after { top: calc(var(--sp-4) + var(--sp-2)); }
+    .ham-row.ham-pr-group.ham-train-last::before { bottom: auto; height: calc(var(--sp-4) + var(--sp-3)); }
+    .ham-pr-group > .ham-train-head { align-items: center; margin-top: 0; padding: 0; font-size: var(--fs-sm); }
+    .ham-pr-group > .ham-train-head .ham-pr-ref { font-size: inherit; color: inherit; vertical-align: bottom; }
+    .ham-pr-group > .ham-strip-row { position: relative; }
+    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group > .ham-train-head::before { top: 50%; }
+    .ham-pr-group-issue::before { top: 0; bottom: 0; }
+    .ham-pr-group-issue:last-child::before { bottom: 50%; }
+    .ham-pr-group-issue::after { content: ''; position: absolute; left: calc(var(--ham-pr-group-rail) - 3px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+    .ham-pr-group-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-1) 0; }
+    .ham-pr-group-issue > .ham-row-tools { display: contents; }
+    .ham-pr-group-issue > .ham-row-head { flex: 1 1 0; align-items: center; gap: var(--sp-2); }
+    .ham-pr-group-issue > .ham-row-tools > :is(.ham-sel, .ham-kebab) { order: 1; }
+    .ham-pr-group-issue > .ham-notes { order: 2; flex: 1 1 100%; }
+    .ham-pr-group-marks { flex: 0 0 auto; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
+    .ham-star.ham-star-sign { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--amber); cursor: default; }

@@ -99,6 +99,11 @@ const (
 	// supersede carries the change instead of a person. It waits on the hive,
 	// never on a decision.
 	OwnershipReasonForkRehomeTakeover = "fork_rehome_takeover"
+	// OwnershipReasonIssueChurn: the ONE admission ladder withholds this
+	// actionable issue from every agent because several pull requests
+	// already merged or closed on it (#7995) — what is left is a
+	// maintainer's call, not scanner work (hivecommons/hive#26501).
+	OwnershipReasonIssueChurn = "issue_churn"
 )
 
 // ownershipReasonVerbs is the fixed reason-code set with the one verb each
@@ -134,6 +139,7 @@ var ownershipReasonVerbs = map[string]string{
 	OwnershipReasonCitedLinesGone:              OwnershipVerbClose,
 	OwnershipReasonOpenForDiscussion:           OwnershipVerbDecide,
 	OwnershipReasonHiveCapabilityGap:           OwnershipVerbReview,
+	OwnershipReasonIssueChurn:                  OwnershipVerbDecide,
 }
 
 // OwnershipActionReleaseHold is the dashboard's existing release-hold action.
@@ -382,6 +388,11 @@ type ownershipEnv struct {
 	// adoption disabled, etc.). If true, the item is a health item, not
 	// human work. The string is the plain-language reason.
 	stuckDelegatedDecision func(repo string, number int) (string, bool)
+	// issueWithheld is the ONE admission ladder's refusal reason for an
+	// issue (contribute_offerability.go), "" when the ladder offers it.
+	// Nil reads none, so an issue the queue withholds keeps its recorded
+	// decision (hivecommons/hive#26501).
+	issueWithheld func(repo string, number int) string
 }
 
 func (e ownershipEnv) laneCanOpenPRFor(lane, repo string) bool {
@@ -390,6 +401,15 @@ func (e ownershipEnv) laneCanOpenPRFor(lane, repo string) bool {
 
 func (e ownershipEnv) leasedFor(repo string, number int) bool {
 	return number > 0 && e.leased != nil && e.leased(repo, number)
+}
+
+// withheldReasonFor is the admission ladder's refusal reason for repo#number,
+// "" when the ladder offers it or no ladder was installed.
+func (e ownershipEnv) withheldReasonFor(repo string, number int) string {
+	if e.issueWithheld == nil || number <= 0 {
+		return ""
+	}
+	return e.issueWithheld(repo, number)
 }
 
 func (e ownershipEnv) levelFor(repo string) int {
@@ -663,6 +683,11 @@ type issueOwnershipInput struct {
 
 	// lane is the lane the classifier routed the issue to.
 	lane string
+	// withheldReason is the ONE admission ladder's refusal reason for the
+	// issue ("" when the ladder offers it): the stage labels can still read
+	// 010-actionable while the queue refuses every agent, and the reason
+	// says whose move it really is (hivecommons/hive#26501).
+	withheldReason string
 	// liveClaim is true while the issue carries an unexpired ClaimedBy claim.
 	liveClaim bool
 	// reporterGate is true when the human-filed-bug reporter-confirmation
@@ -760,6 +785,11 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 		return parkedOwnership(parking)
 	}
+	// (5b) an owner-action block is the owner's turn (#26500): the blocked-on
+	// marker's kind=owner-action names a step only a person can take.
+	if o, ok := blockedOwnerActionOwnership(in); ok {
+		return o
+	}
 	// (6) untrusted reporter awaiting an admission label. Display only:
 	// the bucket keeps the issue off every agent queue whatever this says.
 	// (6a) a design proposal (stage/018) waits on a maintainer's call
@@ -840,6 +870,16 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		if in.authorIsHuman {
 			return yourTurn(OwnershipReasonPersonIssueNotAdmitted, "A person filed this; the issue filter keeps it off the agent queue — "+env.admitPhrase()+" so the hive works it, or close it")
 		}
+	}
+	// (9c) withheld for issue churn (#7995): the admission ladder refuses
+	// every agent on this actionable issue because several pull requests
+	// already merged or closed on it, so what is left is a maintainer's
+	// call — close it, or hand it back to agents. Counting it as the
+	// hive's read the row as scanner work no scanner will ever take
+	// (hivecommons/hive#26501: crux#216 sat "Actionable, not your turn"
+	// while only Close was offered, and closing was wrong — work was left).
+	if in.withheldReason == contributorAdmissionReasonIssueChurn {
+		return yourTurn(OwnershipReasonIssueChurn, "Several PRs merged or closed on it — close it if it is done, or give it back to agents")
 	}
 	// (11) otherwise not your turn; the safety net may still apply.
 	if issueSafetyNetCovers(in, labels, env) && env.stale(in.createdAt, in.updatedAt) {
@@ -1249,18 +1289,19 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 					// entry has no linked PR or claim context beside it: without
 					// it Actionable-now counted work no scanner could take
 					// (hivecommons/pluk#601, #611).
-					acknowledged: issue.HumanAcknowledged,
-					openLinkedPR: issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
-					openBlockers: issue.OpenBlockers(),
-					createdAt:    issue.CreatedAt,
-					updatedAt:    issue.UpdatedAt,
-					lane:         lane,
-					liveClaim:    liveClaim,
-					reporterGate: issue.ReporterConfirmationGate,
-					actionable:   !held,
-					held:         held,
-					holdSources:  sources,
-					band:         IssueBand(issue, held, cfg, env.now, env.selfAuthorizationHoldFor).Band,
+					acknowledged:   issue.HumanAcknowledged,
+					openLinkedPR:   issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
+					openBlockers:   issue.OpenBlockers(),
+					withheldReason: env.withheldReasonFor(nonEmpty(issue.Repo, repoName), issue.Number),
+					createdAt:      issue.CreatedAt,
+					updatedAt:      issue.UpdatedAt,
+					lane:           lane,
+					liveClaim:      liveClaim,
+					reporterGate:   issue.ReporterConfirmationGate,
+					actionable:     !held,
+					held:           held,
+					holdSources:    sources,
+					band:           IssueBand(issue, held, cfg, env.now, env.selfAuthorizationHoldFor).Band,
 				}
 				decision := withReleaseAction(decideIssueOwnershipGated(in, env), issue.OwnerStep, env.releaseOnApproveFor(issue.Repo))
 				record(ownershipKindIssue, issue.Number, issue.URL, decision, issue.CreatedAt, issue.UpdatedAt)
@@ -1628,6 +1669,24 @@ func applyOwnershipDecisions(cfg *config.Config, repos []FrontendRepo, agentStat
 	env := newOwnershipEnv(cfg, agentStatuses, currentMode, now, hub)
 	for _, fn := range adjust {
 		fn(&env)
+	}
+	// The ONE admission ladder's refusals, so the your-turn decision reads
+	// the same classification the ready-work queue, the role-work lanes and
+	// the tracker's withheld pass do: an issue the queue withholds for an
+	// ask only a maintainer can answer is that maintainer's turn, not
+	// scanner work (hivecommons/hive#26501). Skipped on a snapshot with no
+	// actionable issue — the ladder has nothing to classify.
+	if hub != nil && reposHaveActionableIssues(repos) {
+		// The ownership decision asks for the refusals only; the paused map
+		// (an operator hold, a settlement after a push) is the tracker's
+		// caption business, so the lane claim store is not read here.
+		refusals, _ := admissionWithheldRefusals(hub, repos, now, nil)
+		env.issueWithheld = func(repo string, number int) string {
+			if w, ok := withheldRefusalAt(refusals, repo, number); ok {
+				return w.Reason
+			}
+			return ""
+		}
 	}
 	env.routeLane = classify.KeywordLane
 	env.loadReviewSwarm()

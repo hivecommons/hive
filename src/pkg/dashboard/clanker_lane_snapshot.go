@@ -68,6 +68,9 @@ type clankerLaneSnapshot struct {
 	builtAt  time.Time
 	items    []clankerRoleWorkItem
 	withheld []clankerRoleWorkWithheld
+	// actionableTotal is the board's own count of actionable rows the lane
+	// accounts for (items + withheld, clankerIssueLaneItems).
+	actionableTotal int
 }
 
 // clankerLaneSnapshotSlot is one role's snapshot and the build replacing it.
@@ -245,8 +248,8 @@ func (s *Server) laneBuildContext() context.Context {
 // issueLaneSnapshot returns the shared snapshot of role's issue lane.
 func (s *Server) issueLaneSnapshot(ctx context.Context, role string) (*clankerLaneSnapshot, bool) {
 	return s.laneSnapshots().get(ctx, role, func() *clankerLaneSnapshot {
-		items, withheld := s.clankerUnclaimedLane(s.laneBuildContext(), role)
-		return &clankerLaneSnapshot{items: items, withheld: withheld}
+		items, withheld, actionable := s.clankerUnclaimedLane(s.laneBuildContext(), role)
+		return &clankerLaneSnapshot{items: items, withheld: withheld, actionableTotal: actionable}
 	})
 }
 
@@ -256,6 +259,15 @@ func (s *Server) issueLaneSnapshot(ctx context.Context, role string) (*clankerLa
 // then read from the claim store in one pass (they are as current as the
 // store, whatever the snapshot's age), and a rework row a relay is fixing
 // from the fix queue names that relay, read live.
+//
+// A stage-070 fixing row is one pull request on every fixing role's lane and
+// its claim is exclusive per PR (ClaimFixingExclusive), so its holder is
+// whoever holds the PR in ANY role, read live here as the lane builder reads
+// it (clankerFixingLaneItems), from one liveFixClaims read per page. Stamping the caller's own role alone listed a
+// PR the scanner was fixing as free on the quality lane, where the claim then
+// answered `held`: the listing and the claim must not disagree. With no live
+// holder the row reports the role's own lapsed record, as every other row
+// does.
 func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) {
 	page := snap.items
 	if limit > 0 && len(page) > limit {
@@ -264,11 +276,23 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 	items = make([]clankerRoleWorkItem, len(page))
 	copy(items, page)
 	records := s.clankerLaneClaims().claimRecords(role)
+	// Read once, and only for a page that carries a fixing row.
+	var fixClaims []clankerLaneClaim
+	fixClaimsRead := false
 	for i := range items {
 		items[i].ClaimedBy, items[i].ClaimExpiresAt, items[i].residentFixer = "", time.Time{}, false
 		if claim, ok := records[items[i].ClaimKey]; ok {
 			items[i].ClaimedBy = claim.Holder
 			items[i].ClaimExpiresAt = claim.ExpiresAt
+		}
+		if items[i].fixingRow {
+			if !fixClaimsRead {
+				fixClaims, fixClaimsRead = s.clankerLaneClaims().liveFixClaims(), true
+			}
+			if claim, held := laneFixClaimOn(fixClaims, items[i].Repo, items[i].Number); held {
+				items[i].ClaimedBy = claim.Holder
+				items[i].ClaimExpiresAt = claim.ExpiresAt
+			}
 		}
 		if items[i].Source == clankerLaneSourceRework {
 			s.markFixQueueHolders(items[i : i+1])

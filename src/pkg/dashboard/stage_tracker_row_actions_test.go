@@ -155,6 +155,7 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		// runRowAction: result toasts + acting rows (owner request).
 		jsConstLine(t, html, "STAGE_TRACKER_ACTION_NOOP"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTION_NO_EFFECT"),
+		jsConstLine(t, html, "STAGE_TRACKER_ACTION_DECIDING"),
 		jsConstLine(t, html, "STAGE_TRACKER_RESULT_TOAST_MAX"),
 		jsConstLine(t, html, "STAGE_TRACKER_TOAST_DEFAULT_S"),
 		jsConstLine(t, html, "STAGE_TRACKER_TOAST_MIN_S"),
@@ -273,7 +274,7 @@ func TestStageTrackerRowActionsWiring(t *testing.T) {
 		`<div class="ham-selbar" id="activity-monitor-selbar" role="toolbar"`,
 		`${stageTrackerRowToolsHtml(item)}`,
 		`data-ham-sub-key="${esc(stageTrackerItemKey(pr))}"`,
-		`stageTrackerSelectionSync(el, rows.map(r => r.key));`,
+		`stageTrackerSelectionSync(el, rows.flatMap(r => [r.key].concat(r.subs || [])));`,
 		`data-action="hamSelectClick" data-arg-types="e,t"`,
 		`data-action="hamRowMenu" data-arg-types="e,t"`,
 		`function hamSelectClick(`, `function hamRowMenu(`, `function hamSelClear(`, `function hamSelAction(`,

@@ -150,6 +150,7 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 	full := a
 	out.Tide = stageTrackerTideOnHead(full)
 	a = stageTrackerCITestActivity(a)
+	a = stageTrackerDropHeldPolicy(a, pr.Labels)
 	out.Source, out.ObservedAt = a.Source, a.ObservedAt
 	if a.RequiredSource != "" {
 		out.Source += "+required-" + a.RequiredSource
@@ -444,6 +445,17 @@ func stageTrackerCITestActivity(a *github.PRCIActivity) *github.PRCIActivity {
 	return &scoped
 }
 
+// stageTrackerDropHeldPolicy leaves native-queue-policy out of the tally while
+// needs-human keeps it red: no push can turn it green, so the row must not read
+// red and no worker may be asked to fix it (hivecommons/hive#25807).
+func stageTrackerDropHeldPolicy(a *github.PRCIActivity, labels []string) *github.PRCIActivity {
+	scoped := *a
+	scoped.Required = slices.DeleteFunc(slices.Clone(a.Required), func(name string) bool { return github.IsHeldPolicyCheck(labels, name) })
+	scoped.RequiredChecks = slices.DeleteFunc(slices.Clone(a.RequiredChecks), func(b github.PRRequiredCheck) bool { return github.IsHeldPolicyCheck(labels, b.Name) })
+	scoped.Checks = slices.DeleteFunc(slices.Clone(a.Checks), func(c github.PRActivityCheck) bool { return github.IsHeldPolicyCheck(labels, c.Name) })
+	return &scoped
+}
+
 // stageTrackerTideContext is the commit status Prow's Tide reports. It is
 // merge-bot state, not CI: the CI track borrows its words and link only.
 const stageTrackerTideContext = "tide"
@@ -568,7 +580,11 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 	}
 	out.Since = stageTrackerLatestCheckTime(a)
 	observed := plural(out.ChecksTotal, "check") + " observed on the head"
-	unknownSet := "hive has not seen which checks branch protection requires"
+	unknownSet, setWord := "hive has not seen which checks branch protection requires", "required set unknown"
+	if a.RequiredKnown && a.RequiredSource != "" && len(a.Required) == 0 {
+		// The policy was read and names no test check (hivecommons/hive#26488).
+		unknownSet, setWord = "branch protection on the base requires no CI check by name", "no required checks"
+	}
 	switch {
 	case len(out.ChecksPending) > 0:
 		// Motion leads: a ring that is not full is running, however red
@@ -585,7 +601,7 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 		// Fail closed to unknown, never to a verdict, without the required
 		// set — but the caption carries the red name.
 		out.Blocker = out.ChecksFailing[0]
-		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · required set unknown"
+		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · " + setWord
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
 	default:
 		if stageTrackerUnknownSetAdmissible(a) {
@@ -606,10 +622,10 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 			// refused, as does one whose observed set is known to be
 			// partial (stageTrackerUnknownSetAdmissible).
 			out.State = "passing"
-			out.Caption = fmt.Sprintf("CI green · all %s passed · required set unknown", observed)
+			out.Caption = fmt.Sprintf("CI green · all %s passed · %s", observed, setWord)
 			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
 		} else {
-			out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
+			out.Caption = fmt.Sprintf("CI unknown · all %s passed · %s", observed, setWord)
 			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
 		}
 	}
@@ -1230,7 +1246,7 @@ func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.Dispatc
 		// Bind an observed successful, worktree-verified edit to the exact
 		// actor/repo/head assignment; unsupported instrumentation is unknown.
 		if codeWork := trackerAssignedCodeWorker(status, it.Repo, it.Number, it.Head, fix.Agent, fix.Dispatched, now); codeWork != nil {
-			out.State, out.Caption, out.Active = "fixing", stageTrackerRemediatingWord+" · "+fix.Agent, true
+			out.State, out.Caption, out.Active = codeStateHiveFixing, stageTrackerRemediatingWord+" · "+fix.Agent, true
 			out.Source, out.ObservedAt = "fix-dispatch+"+codeWork.Source, timePtr(codeWork.At)
 			it.DisplayColumn = trackerNumberPRInProgress
 		}

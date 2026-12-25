@@ -1244,13 +1244,6 @@ const duplicateFixSweepInterval = 15 * time.Minute
 // while keeping the per-repo checklist search cheap.
 const dedupeActionSweepInterval = 30 * time.Minute
 
-// overlapLabelSweepInterval is the minimum spacing between sweeps that clear
-// a stale conflicts-with-open-pr label (hivecommons/hive#21222). It reads only
-// PRs already carrying the label, so it is cheap enough to run on the
-// supersession cadence and close the gap the workflow's events leave when a
-// sibling turns DIRTY.
-const overlapLabelSweepInterval = 15 * time.Minute
-
 // sharedCIRerunInterval is the minimum spacing between shared-CI rerun
 // sweeps. Each pass lists recently closed issues per repo and only walks open
 // PRs when a [shared-ci] incident closed inside the lookback window, so it
@@ -1279,16 +1272,17 @@ const rotationTrigger = "provider-rotation"
 
 // runRotationCheck applies RFC #3958 provider rotation after an eval cycle:
 // for each agent not mid-task whose provider was positively measured as
-// exhausted, move it to a backend with headroom at the same tier; when
-// nothing has headroom, pause it loudly (strand). Stranded agents are
+// exhausted for it — its plan used up, or the weekly limit for the agent's
+// own model (#26668) — move it to a backend with headroom at the same tier;
+// when nothing has headroom, pause it loudly (strand). Stranded agents are
 // auto-resumed when their provider recovers headroom. Never runs mid-task:
 // only idle agents are candidates.
 //
 // Providers whose probe fails open, or that have none, use the availability
 // observed from their agents' own failures (#21342). When no probed provider
-// has headroom, governor.rotation.fallback_ladder targets are tried in order
-// before stranding, and each agent's own backend and model are restored after
-// the fallback hold window.
+// has headroom for the agent, governor.rotation.fallback_ladder targets are
+// tried in order before stranding, and each agent's own backend and model
+// are restored after the fallback hold window.
 func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.Manager, gov *governor.Governor, agentMgr crux.Runtime, logger *slog.Logger) {
 	if rotMgr == nil || !cfg.Governor.Rotation.Enabled {
 		return
@@ -1304,8 +1298,8 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 
 		// Auto-resume: a stranded agent whose provider recovered.
 		if proc.Paused && proc.PausedTrigger == rotationTrigger {
-			if rotMgr.StrandRecovered(backend) {
-				if err := agentMgr.Resume(ctx, name, rotationTrigger, "provider headroom recovered"); err != nil {
+			if rotMgr.StrandRecoveredForModel(backend, rotationModel(proc)) {
+				if err := agentMgr.Resume(ctx, name, rotationTrigger, "provider or model headroom recovered"); err != nil {
 					logger.Warn("rotation: auto-resume failed", "agent", name, "error", err)
 				} else {
 					logger.Info("rotation: auto-resumed stranded agent", "agent", name, "backend", backend)
@@ -1326,18 +1320,18 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 			cadenceS = int(interval / time.Second)
 		}
 
-		if a, due := rotMgr.FallbackRestoreDue(name); due {
+		if a, due := rotMgr.FallbackRestoreDue(name); due && !rotMgr.ExhaustedForModel(a.OrigBackend, rotationRestoreModel(proc, a)) {
 			restoreRotationFallback(agentMgr, rotMgr, name, a, logger)
 			continue
 		}
 
-		if !rotMgr.Exhausted(backend) {
+		if !rotMgr.ExhaustedForModel(backend, rotationModel(proc)) {
 			continue
 		}
 		_, onLadder := rotMgr.FallbackFor(name)
 		next := ""
 		if !onLadder {
-			next = rotMgr.NextBackendForCadence(name, backend, cadenceS)
+			next = rotMgr.NextBackendForModel(name, backend, rotationModel(proc), cadenceS)
 		}
 		if next == "" {
 			if target, idx, ok := rotMgr.NextFallback(name, backend); ok {
@@ -1360,15 +1354,16 @@ func runRotationCheck(ctx context.Context, cfg *config.Config, rotMgr *rotation.
 			}
 			if a, ok := rotMgr.FallbackFor(name); ok {
 				// Ladder spent: put the agent back on its own backend so the
-				// strand below auto-resumes when that provider recovers.
+				// strand below auto-resumes when that provider, or the agent's
+				// model limit, recovers.
 				restoreRotationFallback(agentMgr, rotMgr, name, a, logger)
 			}
-			// Strand loudly: pause so the agent burns nothing until a
-			// provider recovers; the loop above auto-resumes it.
-			if err := agentMgr.Pause(name, rotationTrigger, "no provider has headroom (RFC #3958)"); err != nil {
+			// Strand loudly: pause so the agent burns nothing until its
+			// provider or model limit recovers; the loop above auto-resumes it.
+			if err := agentMgr.Pause(name, rotationTrigger, "no headroom on any provider or for the agent's model (RFC #3958)"); err != nil {
 				logger.Warn("rotation: strand-pause failed", "agent", name, "error", err)
 			} else {
-				logger.Info("rotation: stranding agent, no headroom anywhere", "agent", name, "backend", backend)
+				logger.Info("rotation: stranding agent, no headroom for its provider or model", "agent", name, "backend", backend, "model", rotationModel(proc))
 			}
 			continue
 		}
@@ -1534,6 +1529,9 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	applyStageDriverOptions(&opts, cfg, live, logger)
 	opts.ScanCommitClosingKeywords = true
+	// hub.priority_items: the same classifier the engine loop's merge train
+	// reads (TestStageDriversWirePriorityItems). Safe on a nil server.
+	opts.PriorityItems = dashSrv.PriorityItemClassifier
 	// hivecommons/hive#12436: the contribute hub is the stage-072 nudge sink
 	// (relay fix-pr tasks). Guarded so a nil hub never becomes a typed-nil
 	// interface.
@@ -1552,6 +1550,10 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {
 			q := cfg.AutoMerge.NativeMergeQueue
 			return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(), SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
+		}
+		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+			t := cfg.AutoMerge.TrainPullRequest
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
 		}
 	}
 	return opts
@@ -1730,10 +1732,13 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 }
 
 // runDuplicateFixSweepIfDue resolves same-issue duplicate open PRs
-// (hivecommons/hive#14799) at most once per duplicateFixSweepInterval: the
-// earlier green-or-pending PR stays, the later hive PR is closed as
-// duplicate-of:<keeper>, a person's later PR gets the comment only, and the
-// earlier-red-later-green case is parked for the owner. It follows the
+// (hivecommons/hive#14799, hivecommons/hive#26367) at most once per
+// duplicateFixSweepInterval: on each base line the most ready PR stays
+// (merge labels, head approval, green checks, a green mergeable fresh head,
+// the more complete diff, then the older), every other hive PR is closed as
+// duplicate-of:<keeper>, a person's PR gets the comment only, a close the
+// sweep announced but could not finish is retried, and the rare
+// keeper-red-loser-green case is parked for the owner. It follows the
 // pre-dispatch guard's switch: scanner.skip_issues_with_open_pr off turns
 // this off too, since both exist to keep one issue on one PR.
 func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
@@ -1798,41 +1803,6 @@ func runDedupeActionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 	if result.Rows > 0 {
 		logger.Info("dedupe-action sweep complete", "checklists", result.Checklists, "rows", result.Rows, "closed", result.Closed, "commented", result.Commented, "escalated", result.Escalated, "suppressed", result.Suppressed, "skipped", result.Skipped)
-	}
-}
-
-// runOverlapLabelSweepIfDue clears a stale conflicts-with-open-pr label when
-// every sibling the overlap comment names is closed, merged or unmergeable
-// (hivecommons/hive#21222): a green PR must not stay parked behind a sibling
-// that cannot land. The label itself is informational; removing it lets the
-// normal approval path proceed.
-func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, dashSrv *dashboard.Server, lastRun *time.Time, logger *slog.Logger) {
-	if ghClient == nil {
-		return
-	}
-	now := time.Now()
-	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < overlapLabelSweepInterval {
-		return
-	}
-	if lastRun != nil {
-		*lastRun = now
-	}
-	result, err := ghClient.SweepOverlapLabels(ctx, github.OverlapLabelSweepOptions{
-		MaxActions: github.DefaultOverlapLabelSweepMaxActions,
-		Audit: func(event github.OverlapLabelEvent) {
-			if dashSrv == nil {
-				return
-			}
-			detail := fmt.Sprintf("repo=%s, pr=%d, action=%s, reason=%s", event.Repo, event.Number, event.Action, event.Reason)
-			dashSrv.AuditLogRecord("system", github.OverlapLabelSweepAuditPrefix+event.Action, detail, "", event.Repo, event.Number)
-		},
-	})
-	if err != nil {
-		logger.Warn("overlap-label sweep failed", "error", err)
-		return
-	}
-	if result.Scanned > 0 {
-		logger.Info("overlap-label sweep complete", "scanned", result.Scanned, "cleared", len(result.Cleared), "kept", result.Kept)
 	}
 }
 
@@ -3517,13 +3487,22 @@ func anyAnsweredReviewHead(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-// planReviewDispatchWith plans the cycle's review and fix kicks. fixerHeld,
-// when set, is the one-fixer rule's live read of who else is fixing a PR (a
-// lane worker's claim or a relay's fix dispatch, dashboard
+// planReviewDispatchWith is planReviewDispatchForCycle without the governor's
+// mode-pause read: no fix candidate counts as paused by the current mode.
+func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+	return planReviewDispatchForCycle(ctx, cfg, actionable, agentMgr, beadStores, ghr, fixerHeld, nil, logger)
+}
+
+// planReviewDispatchForCycle plans the cycle's review and fix kicks.
+// fixerHeld, when set, is the one-fixer rule's live read of who else is
+// fixing a PR (a lane worker's claim or a relay's fix dispatch, dashboard
 // Server.ReviewFixerHeld): the resident fixer yields to whoever it names
 // rather than pushing to one branch twice (hivecommons/hive#26253). Nil
-// keeps the old behaviour.
-func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
+// keeps the old behaviour. fixerModePaused, when set, is the governor's read
+// of the agents its current mode pauses (governor.Governor.AgentPausedByMode):
+// a fix is planned for the next candidate, not for a paused one
+// (hivecommons/hive#26536). Nil pauses nobody.
+func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), fixerModePaused func(agent string) bool, logger *slog.Logger) review.DispatchPlan {
 	if cfg == nil || actionable == nil {
 		return review.DispatchPlan{}
 	}
@@ -3773,7 +3752,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	// switch's since time carries the request to re-check the hive's open
 	// blocking notes (own_threads_fixed_blocking.go).
 	verifyOwnBlockingNotes := fixedBlockingNotes.on(cfg)
-	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs(laneProvider(cfg, cfg.ReviewerAutoscaleAgent()))
+	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs(laneProvider(cfg, cfg.ReviewerAutoscaleAgent()), laneModel(cfg, cfg.ReviewerAutoscaleAgent()))
 	// review.spare_ci_pending (#21829) reads the same lowest provider
 	// headroom as the floor: the operator's lever over spare slots on
 	// CI-pending heads above it.
@@ -3804,6 +3783,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		// workers (hivecommons/hive#26253): the fix kick yields to a PR a
 		// lane worker or a relay is fixing right now, read live.
 		FixerHeld: fixerHeld,
+		// A candidate the governor pauses in its current mode is skipped and
+		// the next one is tried: the governor gate in runEvalCycle never
+		// kicks a paused agent (hivecommons/hive#26536).
+		FixerModePaused: fixerModePaused,
 		// A fix for a PR that edits .github/workflows/** goes to a candidate
 		// whose token can push it and that serves the PR's repo, the repo's
 		// workflows lanes last; the PR's files are read only for a fix being

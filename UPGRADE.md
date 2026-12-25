@@ -6,16 +6,96 @@ entrypoint in `src/deploy/` remain the source of truth.
 
 ---
 
+## v5 → v6
+
+> **Status**: v6 is the current release line — cut 2026-11-07, with `v6.0.0`
+> released 2026-11-08 — and GitHub's default branch. The release channels were
+> re-based onto v6 with the [#23260](https://github.com/hivecommons/hive/pull/23260)
+> re-cut (merged 2026-12-12): every green merge to `v6` retags `candidate`, the
+> soak-gated promotion workflow moves `stable` and `latest` from the v6
+> candidate, and `v5` publishes only `v5-latest` (it stopped writing
+> `candidate` with [#23194](https://github.com/hivecommons/hive/pull/23194)
+> and `:latest` with [#25615](https://github.com/hivecommons/hive/pull/25615);
+> see `src/docs/release-channels.md`). v5 is feature-frozen since 2026-12-23
+> and reaches end-of-life on 2027-02-05
+> ([#26018](https://github.com/hivecommons/hive/issues/26018); see
+> [ROADMAP.md](ROADMAP.md#v5-lifecycle-decided-2026-12-23)). For the operator
+> runbook — who needs to migrate, config compatibility, rollout, verification
+> and rollback — see the
+> [v5 → v6 migration guide](src/docs/migration-v5-v6.md).
+
+### Channel re-base: who had to act
+
+- **Tracking `stable`, `candidate` or `latest`** — **no operator action was
+  required.** Those channels have followed v6 builds since the 2026-12-12
+  re-cut (plus the soak period for `stable`), so a channel-following deployment
+  crossed the boundary by rolling images, not by editing anything. The
+  dashboard version pill confirms the line: `stable (v6) · floating`. One
+  exception: `hive-mx:latest` is written by no line any more and stays frozen
+  at its last v5 build — pin `hive-mx` by `v6-latest` or digest
+  (`src/docs/release-channels.md`).
+- **Pinning v5** (`v5-latest`, a v5 short-SHA tag, or a digest from a v5
+  build) — follow the
+  [v5 → v6 migration guide](src/docs/migration-v5-v6.md) before v5's
+  end-of-life on 2027-02-05; until then v5 receives security and critical
+  fixes only.
+
+### Configuration added in v6
+
+Comparing the documented `hive.yaml.example` on `v5` and `v6` found **no
+removed or renamed documented key**; the new operator-facing keys are opt-in or
+defaulted (see the
+[migration guide's config deltas](src/docs/migration-v5-v6.md#configuration-deltas)):
+
+- `runs.engine` — planning-engine selector with fail-closed validation
+  ([#10387](https://github.com/hivecommons/hive/issues/10387)).
+- `work_source.type` — external HTTP/JSON work source
+  ([#10363](https://github.com/hivecommons/hive/issues/10363)).
+- `project.repo_policies[].merge_strategy` (`direct` | `hive-serialized`;
+  unset means `direct`) — **downgrade caveat**: after a downgrade to a Hive
+  without this feature the key is silently ignored and repos go back to
+  `direct` ([#10886](https://github.com/hivecommons/hive/issues/10886)).
+- `data.nous_dir` / `HIVE_NOUS_DATA_DIR` — Nous (Strategy Lab) state lives
+  under `/data/nous` on the PVC; legacy `/var/run/nous/governor` files are
+  migrated forward at boot
+  ([#11694](https://github.com/hivecommons/hive/issues/11694)).
+
+One default changed meaning: the Sandbox Job GitHub read relay
+(`agent_sandbox.job.github_read_proxy`) is on wherever it is configured on v6;
+a v5 config that set `listen_addr` and `endpoint` but left `enabled` off now
+turns the relay on — add `enabled: false` to keep it off
+([#24715](https://github.com/hivecommons/hive/issues/24715)).
+
+### `/data` compatibility
+
+The v6.0.0 release notes record **no `/data` schema migration**: the same
+volume is reused. Keep the `/data` volume/PVC mounted unchanged across the
+upgrade and any rollback, and keep backing it up before rolling the image.
+
+### Rollback
+
+Roll back by digest — never by moving tag — to the recorded v5 build, keeping
+the same `/data` volume (`src/docs/release-rollback.md`). This is possible
+until v5's end-of-life on 2027-02-05; after that date a v5 digest receives no
+fixes, so treat a rollback to it as a stopgap only.
+
+---
+
 ## v4 → v5
 
-> **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line is
-> current (see `CHANGELOG.md` for the latest v5.x.y entry). The release
+> **Status**: v5 is released — v5.0.0 shipped 2026-09-21; the line is
+> feature-frozen since 2026-12-23 and reaches end-of-life on 2027-02-05, with
+> security and critical fixes only until then
+> ([#26018](https://github.com/hivecommons/hive/issues/26018); see
+> [ROADMAP.md](ROADMAP.md#v5-lifecycle-decided-2026-12-23) and the
+> [v5 → v6 migration guide](src/docs/migration-v5-v6.md)). The release
 > channels were re-based the same day (`latest` and `candidate` followed v5,
-> `edge` followed v6); they have since moved again — `candidate` and `edge`
-> follow v6 and `latest` follows the v6 `stable` digest; v5 now publishes only
-> `v5-latest` (#23194, #25615; see `src/docs/release-channels.md`). v4 reached
-> its EOL on 2026-12-21 and is closed — retired from CI on 2026-12-11, no
-> further releases, retags, or fixes. For the operator runbook, see the
+> `edge` followed v6); they have since moved again with the #23260 re-cut —
+> `candidate` follows v6, `edge` follows v7, and `latest` follows the v6
+> `stable` digest; v5 now publishes only `v5-latest` (#23194, #25615; see
+> `src/docs/release-channels.md`). v4 reached its EOL on 2026-12-21 and is
+> closed — retired from CI on 2026-12-11, no further releases, retags, or
+> fixes. For the operator runbook, see the
 > [v4 → v5 migration guide](src/docs/migration-v4-v5.md). The v5.0.0 changelog
 > entry records **no `/data` schema migration** — the notes below on `/data`
 > ownership and per-agent UIDs describe how the shipped v5 entrypoint behaves.
@@ -146,4 +226,4 @@ the `agents[].acmm` field replaced the former `agents[].tier` field.
 ---
 
 *This document is maintained by the strategist agent and project maintainers.
-Last updated: 2026-10-23. Tracking issue: [#5554](https://github.com/hivecommons/hive/issues/5554).*
+Last updated: 2026-12-23. Tracking issue: [#5554](https://github.com/hivecommons/hive/issues/5554).*

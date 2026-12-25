@@ -34,11 +34,12 @@
 
 # The release lines CI is expected to cover. v6 was cut as a release line on
 # 2026-11-07: it mints `v6.x.y` tags, GitHub Releases and SBOMs through
-# tagged-release.yml like v5 does. Channel ownership moved afterwards: v6 now
-# publishes `candidate` and `edge` and owns the `stable`/`:latest` promotion
-# (promote-stable.yml runs from the default branch); v5 still writes `:latest`
-# (and may retag `candidate` until #23194 merges) until a v5-side change lands
-# (#25245). See src/docs/release-line-guard.md, "Cutting a new release line",
+# tagged-release.yml like v5 does. Channel ownership moved afterwards, and
+# again in the 2026-12-11 re-cut (#23260): v6 now publishes `candidate` and
+# owns the `stable`/`:latest` promotion (promote-stable.yml runs from the
+# default branch, v6); v7 publishes `edge`; v5 publishes only `v5-latest`
+# (it stopped retagging `candidate` with #23194 and stopped writing `:latest`
+# with #25615, #25245). See src/docs/release-line-guard.md, "Cutting a new release line",
 # and src/docs/releases.md.
 release_lines: [v5, v6, v7]
 
@@ -134,6 +135,13 @@ pinned:
   podman-rootful-lane.yml: []
   podman-rootless-lane.yml: []
   quadlet-gate.yml: []
+  # shellcheck + systemd-analyze verify over the host-install path (#26016):
+  # install.sh/uninstall.sh and the systemd unit trees they install. The
+  # installers and units exist on every release line, but the gate lane
+  # itself lives on the v6/v7 lines only (v7 carries it through v7-sync):
+  # v5 sits upstream of the v6 top-up, so the workflow file never reaches
+  # it, and the exclusion records that gap rather than claiming v5 cover.
+  host-install-gate.yml: [ -v5]
   # scorecard.yml also runs on `main`, which is not a release line and does not
   # fit a `v*` pattern — this is why the guard asserts a set rather than
   # replacing the pins with a wildcard. It has also never run on `v2`; that is
@@ -157,11 +165,11 @@ pinned:
   # lines and nothing else: it is a pull_request-only path-gated check, and a
   # testutil regression can only reach a release line through a PR targeting
   # one.
-  # Open-PR overlap/conflict report and post-merge branch refresh (#8762).
-  # They react to PRs into, and pushes to, the lines that take feature PRs:
-  # v5 (stable + candidate) and v6 (edge). v4 is feature-frozen and takes no
-  # new PRs, so there is nothing there to order or refresh.
-  pr-overlap.yml: []
+  # Post-merge branch refresh (#8762) reacts to PRs into, and pushes to,
+  # the lines that take feature PRs: v5 (stable + candidate) and v6 (edge).
+  # v4 is feature-frozen and takes no new PRs, so there is nothing to
+  # refresh. (The open-PR overlap workflow that shared this entry is
+  # retired, #26264.)
   pr-auto-update.yml: []
   pr-auto-update-test.yml: []
   # Native queue admission is available on the active feature lines only.
@@ -197,6 +205,12 @@ pinned:
   # Post-freeze intake gate for v4 (#7693, runbook §2). It watches PRs into
   # the ONE line the accepted freeze policy (#6346) applies to; v2 is sunset
   # and takes no PRs, and v5/v6 are exactly where non-critical work is sent.
+  # (The workflow itself lives only on the v4/v5 branches; this comment is the
+  # record of why its branch filter named one line.)
+  # Post-freeze intake gate for v5 (#26399; policy #26018, Option A). It
+  # watches PRs into the ONE line the accepted freeze policy applies to;
+  # v6 and v7 are exactly where non-critical work is sent.
+  v5-freeze-gate.yml: [-v6, -v7]
   # Automated v5 -> v6 forward-merge cadence (#7563, Track 7). Its only branch
   # filter is the `push` trigger naming the line whose MOVEMENT it reacts to —
   # v5, the source of every v6 top-up. v4 is excluded for the same reason as
@@ -206,11 +220,12 @@ pinned:
   # Tests the resolver v6-topup.yml runs; it lives on the same one line.
   v6-topup-autoresolve-tests.yml: [ -v6]
   # Automated v6 -> v7 sync that keeps the v7 maintainer line a current copy of
-  # v6. Its only branch filter is the `push` trigger naming the line whose
-  # MOVEMENT it reacts to: v6, the source. v4 and v5 are excluded because they
-  # are not the branch this workflow watches (both reach v7 through v6), and
-  # v7 is the merge TARGET, not a trigger. v7 is not a release line, so it is
-  # not listed in `release_lines`; that is deliberate.
+  # v6. Its `push` trigger names v6, the source whose MOVEMENT it reacts to,
+  # and v7 itself: v7 has been a release line since the #23260 re-cut, so this
+  # pinned workflow must cover it like any other (a push to v7 re-checks that
+  # the line is level). v5 is excluded because it is not a branch this
+  # workflow watches (it reaches v7 through v6); v4 is retired and no longer a
+  # release line.
   v7-sync.yml: [ -v5]
   # Tests the Crux conflict resolver v7-sync.yml runs; it carries on both the
   # source line (v6) and the sync target (v7), never v5.

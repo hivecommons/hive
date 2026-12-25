@@ -304,7 +304,7 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 			}
 			found, repoFull = true, r.Full
 			cand = withheldCandidateFrom(r.Full, ref, issue)
-			outcome = ladder.classifyCandidate(r, issue, ref, nil)
+			outcome = ladder.issueOffer(r, issue, ref, nil)
 		})
 	}
 	if !found {

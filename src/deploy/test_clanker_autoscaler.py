@@ -13,7 +13,8 @@ live fleet on 2026-12-22 (#26122):
   16 of 20 reviewers busy with 41 on offer       it still wanted more
 
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
-bounded steps, utilisation, shipped defaults, "every line names its input",
+bounded steps, utilisation, busy workers are demand (#26731), the adjudicator's
+lane, shipped defaults, "every line names its input",
 a fresh service-account token per request, and least-privilege manifests.
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
@@ -122,7 +123,10 @@ class FakeHive:
             answer = self.status
         else:
             role = re.search(r"role=([a-z-]+)", path).group(1)
-            answer = self.lanes.get(role, {"offerable_total": 0, "total": 0, "generated_at": FRESH})
+            default = {"offerable_total": 0, "total": 0, "generated_at": FRESH}
+            if role == "adjudicator":
+                default["lane"] = "adjudication_queue"
+            answer = self.lanes.get(role, default)
         if isinstance(answer, BaseException):
             raise answer
         return answer
@@ -577,14 +581,13 @@ class BoundedSteps(Harness):
         self.assertEqual(kube.replicas["clanker-scanner"], 32, "25 + ceil(25 x 25%)")
 
     def test_creating_the_adjudicator_deployment_is_bounded_by_one_step_too(self):
-        # Creation is a scale-up from zero: 40 rows wanting adjudication ask
-        # for 14 replicas, the ceiling clamps that to 12, and the step limit
-        # must still bound the created Deployment to one step (4) rather than
+        # Creation is a scale-up from zero: 40 offerable pull requests ask for
+        # 40 replicas, the ceiling clamps that to 12, and the step limit must
+        # still bound the created Deployment to one step (4) rather than
         # jumping straight to the ceiling.
         mod = load({"ROLES": "adjudicator"})
-        rows = [{"stage_label": "stage/050-review-pending",
-                 "review_activity": {"state": "adjudication-pending"}} for _ in range(40)]
-        mod.hive_get = FakeHive(stages={"items": rows, "merged": {"velocity_per_hour": 27.0}})
+        mod.hive_get = FakeHive(lanes={"adjudicator": {
+            "lane": "adjudication_queue", "offerable_total": 40, "generated_at": FRESH}})
         mod.adjudicator_manifest = lambda kube, replicas: {"spec": {"replicas": replicas}}
         kube = FakeKube({})
         out = io.StringIO()
@@ -645,7 +648,7 @@ class Utilisation(Harness):
         self.assertIn("lane offerable_total=200", scanner)
         reviewer = self.role_line(log, "reviewer")
         self.assertIn("20 -> 20 (no change", reviewer)
-        self.assertIn("scale-up to 41 BLOCKED by utilisation: 16 of 20 reviewer workers busy", reviewer)
+        self.assertIn("scale-up to 57 BLOCKED by utilisation: 16 of 20 reviewer workers busy", reviewer)
         self.assertIn("80% < 85%", reviewer)
 
     def test_scale_up_once_the_pool_is_busy(self):
@@ -678,14 +681,23 @@ class Utilisation(Harness):
         self.assertIn("HELD by down-cooldown", self.role_line(log, "scanner"))
 
     def test_busy_workers_are_never_scaled_away(self):
+        # 20 busy scanners with nothing on offer keep all 20; 18 busy
+        # reviewers of 20 lose only the 2 idle ones. The lane alone would
+        # want 0 here (#26731) and shrink both pools under their in-flight
+        # work.
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
         state = self.mod.new_state()
-        hive = self.hive(scanner=(20, 20), reviewer=(18, 20), scanner_lane=20, reviewer_lane=3)
-        self.round(kube, hive, state, NOW)
+        hive = self.hive(scanner=(20, 20), reviewer=(18, 20), scanner_lane=0, reviewer_lane=0)
+        first = self.round(kube, hive, state, NOW)
+        self.assertIn("20 -> 20 (no change", self.role_line(first, "scanner"))
+        self.assertIn("busy=20; want=20", self.role_line(first, "scanner"))
+        self.assertIn("20 -> 18 HELD by down-streak (1/2 rounds", self.role_line(first, "reviewer"))
         log = self.round(kube, hive, state, NOW + 90)
         self.assertEqual(kube.patched, [("clanker-reviewer", 18)])
-        self.assertIn("scale-down to 3 limited to 18: 18 of 20 reviewer workers busy",
-                      self.role_line(log, "reviewer"))
+        reviewer = self.role_line(log, "reviewer")
+        self.assertIn("DECISION reviewer: scale DOWN 20 -> 18", reviewer)
+        self.assertIn("busy=18; want=18", reviewer)
+        self.assertEqual(kube.replicas["clanker-scanner"], 20)
 
     def test_unknown_utilisation_is_said_and_not_gated(self):
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
@@ -727,6 +739,85 @@ class Utilisation(Harness):
         self.assertEqual(note, "utilisation: 16 of 20 reviewer workers busy (external 16/20)")
 
 
+class BusyWorkersAreDemand(Harness):
+    """#26731: the scanner lane held 28 items of which 3 were on offer, the
+    rest in flight with 20+ workers holding claims; the autoscaler wanted 1
+    to 3 scanners and the pool shrank under the work it was doing, holding
+    size only after a minimum of 26 was set by hand. Busy workers are demand
+    now: want = busy + the share of the items on offer, and a hand-set
+    minimum is no longer needed."""
+
+    roles = "scanner"
+
+    def hive(self, busy, total, offerable):
+        return FakeHive(
+            status={"timestamp": FRESH, "clankerAgents": roster(scanner=(busy, total))},
+            lanes={"scanner": {"offerable_total": offerable, "generated_at": FRESH}})
+
+    def test_twenty_busy_and_none_on_offer_want_twenty_not_zero(self):
+        sig, _ = self.sense(self.hive(20, 20, 0))
+        want, reason, mode = self.mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (20, self.mod.MODE_LANE))
+        self.assertIn("busy=20; want=20; min=1; max=100", reason)
+
+    def test_busy_plus_the_share_of_the_items_on_offer(self):
+        # 5 busy and 12 on offer, one item per replica: 5 + 12 = 17.
+        sig, _ = self.sense(self.hive(5, 7, 12))
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 17)
+        self.assertIn("busy=5; want=17", reason)
+
+    def test_the_pool_does_not_shrink_under_in_flight_work(self):
+        # The evidence round: 20 busy, 3 on offer, pool of 26. The lane alone
+        # wanted 3; busy + offerable wants 23, so only the idle share is a
+        # scale-down - after the streak, never below the busy workers.
+        kube = FakeKube({"clanker-scanner": 26})
+        state = self.mod.new_state()
+        hive = self.hive(20, 26, 3)
+        first = self.round(kube, hive, state, NOW)
+        scanner = self.role_line(first, "scanner")
+        self.assertIn("26 -> 23 HELD by down-streak (1/2 rounds", scanner)
+        self.assertIn("busy=20; want=23", scanner)
+        second = self.round(kube, hive, state, NOW + 90)
+        self.assertIn("DECISION scanner: scale DOWN 26 -> 23", self.role_line(second, "scanner"))
+        self.assertEqual(kube.replicas["clanker-scanner"], 23)
+
+    def test_the_ceiling_still_bounds_the_busy_term(self):
+        sig, _ = self.sense(self.hive(150, 150, 0))
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 100, "clamped to SCANNER_MAX")
+        self.assertIn("busy=150; want=100; min=1; max=100", reason)
+        mod = load({"ROLES": "scanner", "SCANNER_MAX": "24"})
+        mod.hive_get = self.hive(30, 30, 0)
+        self.assertEqual(mod.want_for("scanner", mod.sense(now=NOW))[0], 24,
+                         "a configured ceiling still bounds the pool")
+
+    def test_no_busy_and_nothing_on_offer_leaves_the_floor(self):
+        sig, _ = self.sense(self.hive(0, 5, 0))
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 1, "MIN_REPLICAS is a hard floor")
+        self.assertIn("busy=0; want=1", reason)
+
+    def test_a_refused_lane_keeps_the_busy_workers(self):
+        # No NEW work is measurable on a refused lane, but the workers
+        # holding live claims are not removed mid-item.
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": roster(scanner=(20, 20))},
+                        lanes={"scanner": http_error(409)})
+        sig, _ = self.sense(hive)
+        want, reason, mode = self.mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (20, self.mod.MODE_LANE))
+        self.assertIn("lane refused: no measurable demand; busy=20", reason)
+
+    def test_a_role_with_no_roster_rows_counts_no_busy_workers(self):
+        # Unknown utilisation is not unknown demand: with no roster rows the
+        # busy term is 0 and the lane alone sizes the pool, as before.
+        hive = FakeHive(lanes={"scanner": {"offerable_total": 9, "generated_at": FRESH}})
+        sig, _ = self.sense(hive)
+        want, reason, _ = self.mod.want_for("scanner", sig)
+        self.assertEqual(want, 9)
+        self.assertIn("busy=0; want=9", reason)
+
+
 class FreshServiceAccountToken(unittest.TestCase):
     """Projected service-account tokens are time-bound (about an hour); the
     kubelet refreshes the mounted file. A token read once at start would send
@@ -759,6 +850,174 @@ class FreshServiceAccountToken(unittest.TestCase):
             urllib.request.urlopen = original
         self.assertEqual(seen, ["Bearer first", "Bearer second"],
                          "each request must carry the token as currently mounted")
+
+
+class AdjudicatorLane(Harness):
+    """Fixture: the adjudicator pool was sized on a substring match over board
+    text (needs_adjudication), which also matches pull requests already handed
+    to a person, and its pods were created with the reviewer role, so nothing
+    adjudicated (#26216). The pool is sized on its own lane instead."""
+
+    roles = "adjudicator"
+    env = {"ADJUDICATOR_MIN": "1", "ADJUDICATOR_MAX": "6", "ADJUDICATOR_ITEMS_PER_REPLICA": "1"}
+
+    def adjudicating_board(self, rows=3):
+        stages = board()
+        stages["items"] += [{"stage_label": "stage/050-review-pending",
+                             "review_activity": {"state": "adjudicating"}} for _ in range(rows)]
+        return stages
+
+    def lane(self, depth, **extra):
+        answer = {"lane": "adjudication_queue", "offerable_total": depth, "generated_at": FRESH}
+        answer.update(extra)
+        return {"adjudicator": answer}
+
+    def test_lane_depth_sizes_the_pool(self):
+        hive = FakeHive(stages=self.adjudicating_board(), lanes=self.lane(3))
+        sig, _ = self.sense(hive)
+        want, reason, mode = self.mod.want_for("adjudicator", sig)
+        self.assertEqual((want, mode), (3, self.mod.MODE_LANE))
+        self.assertEqual(
+            reason,
+            "lane offerable_total=3 /1 per replica; stage-tracker needs_adjudication=3 seen but not used; "
+            "busy=0; want=3; min=1; max=6")
+        kube = FakeKube({"clanker-adjudicator": 1})
+        line = self.role_line(self.round(kube, hive), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale UP 1 -> 3", line)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 3)
+
+    def test_review_queue_depth_never_sizes_the_pool(self):
+        # A hive without the adjudication lane answers the adjudicator's
+        # role-work with the review queue. Forty reviews are the reviewer
+        # pool's work: the adjudicator pool stays at its floor.
+        for kind in ("review_queue", None):
+            answer = {"offerable_total": 40, "generated_at": FRESH}
+            if kind:
+                answer["lane"] = kind
+            hive = FakeHive(stages=self.adjudicating_board(), lanes={"adjudicator": answer})
+            sig, _ = self.sense(hive)
+            want, reason, mode = self.mod.want_for("adjudicator", sig)
+            self.assertEqual((want, mode), (1, self.mod.MODE_LANE), "lane kind %r" % kind)
+            self.assertIn("lane refused: no measurable demand", reason)
+            kube = FakeKube({"clanker-adjudicator": 1})
+            self.round(kube, hive)
+            self.assertEqual(kube.replicas["clanker-adjudicator"], 1)
+
+    def test_items_per_replica_divides_the_lane(self):
+        mod = load({"ROLES": "adjudicator", "ADJUDICATOR_ITEMS_PER_REPLICA": "3", "ADJUDICATOR_MAX": "6"})
+        mod.hive_get = FakeHive(lanes=self.lane(7))
+        want, reason, _ = mod.want_for("adjudicator", mod.sense(now=NOW))
+        self.assertEqual(want, 3)
+        self.assertIn("lane offerable_total=7 /3 per replica", reason)
+
+    def test_board_count_alone_never_scales_up(self):
+        # Three rows read "adjudicating" on the board, the lane offers none
+        # (ruled on, handed to a person, or with the in-pod adjudicator).
+        for take_max in ("0", "1"):
+            mod = load({"ROLES": "adjudicator", "LANE_STAGE_TAKE_MAX": take_max, **self.env})
+            mod.hive_get = FakeHive(stages=self.adjudicating_board(), lanes=self.lane(0))
+            sig = mod.sense(now=NOW)
+            self.assertEqual(sig["needs_adjudication"], 3)
+            want, reason, mode = mod.want_for("adjudicator", sig)
+            self.assertEqual((want, mode), (1, mod.MODE_LANE), "LANE_STAGE_TAKE_MAX=%s" % take_max)
+            self.assertIn("lane offerable_total=0", reason)
+            self.assertIn("stage-tracker needs_adjudication=3 seen but not used", reason)
+
+    def test_lane_timeout_or_5xx_holds_in_both_directions(self):
+        for failure in (TimeoutError("timed out"), http_error(500), http_error(503)):
+            for current in (1, 5):
+                hive = FakeHive(stages=self.adjudicating_board(), lanes={"adjudicator": failure})
+                kube = FakeKube({"clanker-adjudicator": current})
+                line = self.role_line(self.round(kube, hive), "adjudicator")
+                self.assertIn("HELD: no scale-up and no scale-down", line)
+                self.assertIn("lane adjudicator unavailable", line)
+                self.assertIn("stage-tracker needs_adjudication=3 seen but not used", line)
+                self.assertEqual(kube.patched, [])
+
+    def test_stale_or_implausible_lane_holds(self):
+        for lane in (self.lane(2, generated_at=STALE), self.lane(50000)):
+            sig, _ = self.sense(FakeHive(lanes=lane))
+            self.assertIn("adjudicator", sig["hold"])
+            self.assertEqual(self.mod.want_for("adjudicator", sig)[2], self.mod.MODE_HOLD)
+
+    def test_refused_lane_goes_to_the_floor(self):
+        # The role is not permitted for ClankeRs yet, or the hive has no lane
+        # for it: no measurable demand, never a hold, never the board count.
+        for code in (400, 403, 404, 409):
+            hive = FakeHive(stages=self.adjudicating_board(), lanes={"adjudicator": http_error(code)})
+            sig, log = self.sense(hive)
+            self.assertNotIn("adjudicator", sig["hold"])
+            self.assertIn("lane adjudicator refused (HTTP %d)" % code, log)
+            want, reason, mode = self.mod.want_for("adjudicator", sig)
+            self.assertEqual((want, mode), (1, self.mod.MODE_LANE))
+            self.assertEqual(
+                reason,
+                "lane refused: no measurable demand; busy=0; "
+                "stage-tracker needs_adjudication=3 seen but not used")
+        kube = FakeKube({"clanker-adjudicator": 4})
+        state = self.mod.new_state()
+        self.round(kube, hive, state, NOW)
+        self.round(kube, hive, state, NOW + 90)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 1)
+
+    def test_dormant_lane_is_zero_demand_and_its_reason_is_repeated(self):
+        said = "the adjudication lane is dormant: this hive runs at ACMM level 3 and the lane requires level 5 or above"
+        sig, _ = self.sense(FakeHive(lanes=self.lane(0, reason=said)))
+        want, reason, mode = self.mod.want_for("adjudicator", sig)
+        self.assertEqual((want, mode), (1, self.mod.MODE_LANE))
+        self.assertTrue(reason.endswith("; hive says: " + said), reason)
+
+    def test_min_and_max_are_settings(self):
+        sig, _ = self.sense(FakeHive(lanes=self.lane(40)))
+        self.assertEqual(self.mod.want_for("adjudicator", sig)[0], 6, "clamped to ADJUDICATOR_MAX")
+        for env, depth, expect in (({"ADJUDICATOR_MAX": "9"}, 40, 9),
+                                   ({"ADJUDICATOR_MIN": "2"}, 0, 2),
+                                   ({"ADJUDICATOR_MIN": "0"}, 0, 1)):
+            mod = load({"ROLES": "adjudicator", **self.env, **env})
+            mod.hive_get = FakeHive(lanes=self.lane(depth))
+            self.assertEqual(mod.want_for("adjudicator", mod.sense(now=NOW))[0], expect, env)
+
+    def test_scale_up_is_step_limited_like_every_role(self):
+        kube = FakeKube({"clanker-adjudicator": 1})
+        self.round(kube, FakeHive(lanes=self.lane(40)))
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 5, "1 + SCALE_UP_MAX_STEP_REPLICAS, not 6")
+
+    def test_created_deployment_runs_the_adjudicator_role(self):
+        class TemplateKube(FakeKube):
+            def deployment(self, name):
+                assert name == "clanker-reviewer", name
+                return {"spec": {"strategy": {"type": "RollingUpdate"}, "template": {
+                    "metadata": {"labels": {"clanker-role": "reviewer", "clanker-assigned": "x"}},
+                    "spec": {"containers": [{"name": "reviewer", "env": [
+                        {"name": "HIVE_REVIEWER_FARM_ROLE", "value": "reviewer"},
+                        {"name": "KEPT", "value": "1"}]}]}}}}
+
+        kube = TemplateKube({})
+        log = self.round(kube, FakeHive(lanes=self.lane(2)))
+        self.assertIn("DECISION adjudicator: CREATED deployment with 2 replica(s)", log)
+        self.assertEqual(len(kube.created), 1)
+        manifest = kube.created[0]
+        self.assertEqual(manifest["metadata"]["name"], "clanker-adjudicator")
+        self.assertEqual(manifest["spec"]["replicas"], 2)
+        pod = manifest["spec"]["template"]
+        self.assertEqual(pod["metadata"]["labels"], {"app": "hive", "clanker-role": "adjudicator"})
+        env = pod["spec"]["containers"][0]["env"]
+        self.assertEqual([e["value"] for e in env if e["name"] == "HIVE_REVIEWER_FARM_ROLE"], ["adjudicator"])
+        self.assertIn({"name": "KEPT", "value": "1"}, env)
+
+    def test_shipped_config_runs_and_sizes_the_adjudicator_as_itself(self):
+        for doc in yaml.safe_load_all((FLEET_DIR / "config.yaml").read_text()):
+            if isinstance(doc, dict) and doc.get("kind") == "ConfigMap":
+                data = doc["data"]
+        self.assertEqual(data["ADJUDICATOR_FARM_ROLE"], "adjudicator")
+        self.assertEqual(data["ADJUDICATOR_ITEMS_PER_REPLICA"], "1")
+        self.assertEqual((data["ADJUDICATOR_MIN"], data["ADJUDICATOR_MAX"]), ("1", "6"))
+        self.assertIn("adjudicator", data["ROLES"].split(","))
+        mod = load({"ROLES": "adjudicator"})
+        self.assertEqual(mod.ADJUDICATOR_FARM_ROLE, "adjudicator")
+        mod.env_int = lambda name, default: default
+        self.assertEqual(mod.role_cfg("adjudicator")["per"], int(data["ADJUDICATOR_ITEMS_PER_REPLICA"]))
+        self.assertEqual(mod.role_cfg("architect")["per"], 3)
 
 
 class ShippedDefaults(unittest.TestCase):
@@ -866,11 +1125,15 @@ class EveryLineNamesItsInput(Harness):
         self.assertIn("utilisation: 20 of 20 scanner workers busy", self.role_line(log, "scanner"))
         self.assertIn("lane offerable_total=42 /1 per replica; stage-tracker needs_review=45; took 42; velocity=27.0/h",
                       self.role_line(log, "reviewer"))
+        self.assertIn("busy=20; want=62; min=1; max=100", self.role_line(log, "reviewer"))
         # total=120 (withheld rows included) must not size the pool: the
         # offerable depth 35 does, ceil(35/4)=9.
-        self.assertIn("9 -> 9 (no change; lane offerable_total=35 /4 per replica)",
+        self.assertIn("9 -> 9 (no change; lane offerable_total=35 /4 per replica; busy=0; want=9; min=1; max=12)",
                       self.role_line(log, "architect"))
-        self.assertIn("needs_adjudication=0 /3 per replica", self.role_line(log, "adjudicator"))
+        self.assertIn(
+            "1 -> 1 (no change; lane offerable_total=0 /1 per replica; stage-tracker needs_adjudication=0 seen but not used; "
+            "busy=0; want=1; min=1; max=12)",
+            self.role_line(log, "adjudicator"))
         summary = [line for line in log.splitlines() if "round 1 board:" in line]
         self.assertEqual(len(summary), 1)
         self.assertIn("roster={'reviewer': '20/20 busy', 'scanner': '20/20 busy'}", summary[0])

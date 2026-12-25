@@ -31,6 +31,14 @@ package github
 // On the hive's own project such a checklist instead gets one soak-evidence
 // comment and the checklist lines it proves ticked (hivecommons/hive#13311,
 // issue_recheck_soak.go).
+//
+// A block may also wait on an event nobody in the project can bring about,
+// named by the outside-event form, `<!-- hive:blocked-on
+// kind=outside-event reason="<one line>" recheck="<RFC3339>" -->`
+// (hivecommons/hive#26504, issue_blocked_outside_event.go): the row reads
+// "Waiting on an outside event", is nobody's turn and is never offered to
+// agents; the optional recheck date lifts the label like a recheck-after
+// deadline so the issue is re-triaged, and without one a human lifts it.
 
 import (
 	"context"
@@ -366,6 +374,9 @@ func blockedFilterReason(body string) string {
 	if reason, ok := ParseBlockedOwnerMarker(body); ok {
 		return blockedOwnerFilterReason(reason)
 	}
+	if reason, _, ok := ParseBlockedOutsideEventMarker(body); ok {
+		return blockedOutsideFilterReason(reason)
+	}
 	if name, ok := ParseBlockedArtifactMarker(body); ok {
 		return blockedArtifactReasonPrefix + name
 	}
@@ -376,9 +387,17 @@ func blockedFilterReason(body string) string {
 }
 
 // blockedRecheck reads a blocked issue's recheck-after deadline (zero when
-// absent) and whether the body carries the ops-tracking marker.
+// absent) and whether the body carries the ops-tracking marker. An
+// outside-event marker's recheck attribute counts too, so a block that
+// waits on an outside event is re-triaged on its own date
+// (hivecommons/hive#26504); an explicit recheck-after marker wins.
 func blockedRecheck(body string) (time.Time, bool) {
 	at, _ := gfi.ParseRecheckAfter(body)
+	if at.IsZero() {
+		if _, rat, ok := ParseBlockedOutsideEventMarker(body); ok {
+			at = rat
+		}
+	}
 	return at, gfi.HasOpsTrackingMarker(body)
 }
 
@@ -725,6 +744,13 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// owner: the block waits on a person's action (kind=owner-action),
 		// from the body's reason or the newest comment marker.
 		ownerReason, owner := ParseBlockedOwnerReason(t.reason)
+		// outside: the block waits on an event nobody in the project can
+		// bring about (kind=outside-event, hivecommons/hive#26504), from
+		// the body's reason or the newest comment marker. recheckAfter is
+		// the deadline that re-triages it: the comment marker's date
+		// overrides the body's.
+		outsideReason, outside := ParseBlockedOutsideEventReason(t.reason)
+		recheckAfter := t.recheckAfter
 		// artifact: the block waits on input, a file named artifactName
 		// (hivecommons/hive#22011); landed once a later comment links it.
 		artifactName, artifact := ParseBlockedArtifactReason(t.reason)
@@ -741,20 +767,43 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				noteBlockedOnSeenRef(t.repo, t.number, blockedOnRef{repo: scan.prRepo, number: scan.pr, issue: scan.issue})
 				blockers, fromComment = scan.refs, true
 				owner = false
+				outside = false
 			}
 			if scan.owner {
 				ownerReason, owner = scan.ownerReason, true
+				ok, outside = false, false
+			}
+			if scan.outside {
+				outsideReason, outside = scan.outsideReason, true
+				if !scan.outsideRecheck.IsZero() {
+					recheckAfter = scan.outsideRecheck
+					// liftBlockedDeadline and the soak triage read the
+					// date from the target; keep them on the marker's.
+					t.recheckAfter = scan.outsideRecheck
+				}
+				ok, owner = false, false
 			}
 			switch {
 			case scan.artifact != "":
 				artifactName, artifact, artifactLanded = scan.artifact, true, scan.artifactLanded
 				ok, owner = false, false
-			case scan.ok || scan.owner:
+				outside = false
+			case scan.ok || scan.owner || scan.outside:
 				artifact = false
 			case artifact && scanned:
 				artifactLanded = artifactLinkedIn(scan.bodies, artifactName)
 			}
-			if !ok && !owner && !artifact && !t.recheckAfter.IsZero() && !now.Before(t.recheckAfter) {
+			if scan.owner || scan.outside || scan.artifact != "" {
+				// The newest marker names no PR or issue, so a blocker an
+				// earlier pass read from an older one no longer holds the
+				// block; kept, it would stay the row's reason
+				// (hivecommons/hive#26816).
+				forgetBlockedOnSeen(t.repo, t.number)
+			}
+			// An outside-event block is re-triaged on its date like a
+			// recheck-after deadline (the event may have come to pass); an
+			// owner action never is, so its wait stays a person's.
+			if !ok && !owner && !artifact && !recheckAfter.IsZero() && !now.Before(recheckAfter) {
 				if t.opsTracking && isRecheckSoakRepo(t.repo) {
 					// hivecommons/hive#13311: a maintainer's soak checklist
 					// on the hive's own project gets evidence, not a lift.
@@ -767,6 +816,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		}
 		if !ok && artifact {
 			c.forgetBlockedOwner(t.repo, t.number)
+			c.forgetBlockedOutside(t.repo, t.number)
 			reconcileBlockedArtifact(ctx, c, t, artifactName, artifactLanded, &res, logger)
 			continue
 		}
@@ -778,7 +828,17 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
+		if !ok && outside {
+			// An outside event holds this block: nobody in the project can
+			// bring it about, so no PR or issue closing and no owner action
+			// lifts it. A recheck date re-triaged it above; without one a
+			// human lifts it.
+			c.rememberBlockedOutside(t.repo, t.number, outsideReason)
+			stripBlockedHelpWanted(ctx, c, t, &res, logger)
+			continue
+		}
 		c.forgetBlockedOwner(t.repo, t.number)
+		c.forgetBlockedOutside(t.repo, t.number)
 		if !ok {
 			// No tracked PR, no deadline, no ops-tracking: a review-backlog
 			// item the hive blocked with no marker is a bug (a blocked
@@ -788,6 +848,9 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// the issue still must not advertise itself.
 			if scanned && t.recheckAfter.IsZero() && !t.opsTracking {
 				if liftBlockedMarkerless(ctx, c, t, &res, logger) {
+					continue
+				}
+				if liftBlockedNativeClosed(ctx, c, t, &res, logger) {
 					continue
 				}
 				if askHumanBlockedMarkerless(ctx, c, t, &res, logger) {
@@ -841,6 +904,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 					continue
 				}
 				if ySettled {
+					c.noteBlockersClosed(ctx, t.repo, t.number, blockedOnRef{repo: prRepo, number: supersededBy})
 					if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 						res.Errors++
 						logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -891,6 +955,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				continue
 			}
 
+			c.noteBlockersClosed(ctx, t.repo, t.number, blockedOnRef{repo: prRepo, number: prNumber})
 			if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 				res.Errors++
 				logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -903,9 +968,10 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(prNumber))
 			continue
 		}
-		// An owner step or an awaited artifact beside the PR still asks a
-		// person for something (selfClearingWaitMarker agrees).
-		if scanned && !owner && !artifact {
+		// An owner step, an awaited artifact or an outside event beside the
+		// PR still asks a person for something, or nobody at all
+		// (selfClearingWaitMarker agrees).
+		if scanned && !owner && !artifact && !outside {
 			verdicts[i] = waitYes
 		}
 		stripBlockedHelpWanted(ctx, c, t, &res, logger)
@@ -1120,15 +1186,18 @@ func blockedFilterReasonFor(repo string, number int, body string) string {
 	return blockedFilterReason(body)
 }
 
-// blockedOwnerKey keys the owner-action reason cache.
+// blockedOwnerKey keys the owner-action and outside-event reason caches.
 func blockedOwnerKey(repo string, number int) string {
 	return strings.ToLower(repo) + "#" + strconv.Itoa(number)
 }
 
 // rememberBlockedOwner records, for the next enumeration, the owner-action
 // reason the sweep read from a comment marker: the enumeration reads only
-// issue bodies, and the relay's marker is a comment.
+// issue bodies, and the relay's marker is a comment. It drops any remembered
+// outside-event reason, so a newer owner-action marker is not hidden behind
+// an older one of the other kind.
 func (c *Client) rememberBlockedOwner(repo string, number int, reason string) {
+	c.blockedOutsideReasons.Delete(blockedOwnerKey(repo, number))
 	c.blockedOwnerReasons.Store(blockedOwnerKey(repo, number), cleanBlockedOwnerReason(reason))
 }
 
@@ -1139,7 +1208,8 @@ func (c *Client) forgetBlockedOwner(repo string, number int) {
 }
 
 // blockedReasonFor is blockedFilterReasonFor plus the sweep's remembered
-// owner-action reason for a block whose marker is in a comment.
+// owner-action and outside-event reasons for a block whose marker is in a
+// comment.
 func (c *Client) blockedReasonFor(repo string, number int, body string) string {
 	reason := blockedFilterReasonFor(repo, number, body)
 	if reason != blockedFilterReasonPrefix {
@@ -1148,6 +1218,11 @@ func (c *Client) blockedReasonFor(repo string, number int, body string) string {
 	if v, ok := c.blockedOwnerReasons.Load(blockedOwnerKey(repo, number)); ok {
 		if r, isStr := v.(string); isStr {
 			return blockedOwnerFilterReason(r)
+		}
+	}
+	if v, ok := c.blockedOutsideReasons.Load(blockedOwnerKey(repo, number)); ok {
+		if r, isStr := v.(string); isStr {
+			return blockedOutsideFilterReason(r)
 		}
 	}
 	return reason
@@ -1243,17 +1318,24 @@ func unblockAlreadyNoted(comments []*gh.IssueComment, note string) bool {
 // to the issue, per its timeline; found is false when no labeled event
 // names the label.
 func (c *Client) blockedLabelActor(ctx context.Context, repo string, number int) (actor string, found bool, err error) {
+	ev, found, err := c.blockedLabelApplied(ctx, repo, number)
+	return ev.Actor, found, err
+}
+
+// blockedLabelApplied returns the newest event that applied `blocked` to the
+// issue, per its timeline; found is false when there is none.
+func (c *Client) blockedLabelApplied(ctx context.Context, repo string, number int) (applied IssueEvent, found bool, err error) {
 	events, err := c.IssueTimelineSince(ctx, repo, number, time.Time{})
 	if err != nil {
-		return "", false, err
+		return IssueEvent{}, false, err
 	}
 	for i := len(events) - 1; i >= 0; i-- {
 		ev := events[i]
 		if ev.Event == "labeled" && strings.EqualFold(ev.Label, BlockedLabel) {
-			return ev.Actor, true, nil
+			return ev, true, nil
 		}
 	}
-	return "", false, nil
+	return IssueEvent{}, false, nil
 }
 
 // BlockedLabelAppliedByHive reports whether the most recent application of
@@ -1306,7 +1388,7 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarget, repo string, number int, scanned bool, res *BlockedIssueResult, logger *slog.Logger) {
 	ref := repo + "#" + strconv.Itoa(number)
 	owner, name := c.splitRepo(repo)
-	_, closed, err := c.IssueClosedAt(ctx, owner, name, number)
+	closedAt, closed, err := c.IssueClosedAt(ctx, owner, name, number)
 	if err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: tracked issue lookup failed", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
@@ -1319,6 +1401,7 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 	if blockedSuccessorRetargetIssue(ctx, c, t, repo, number, scanned, res, logger) {
 		return
 	}
+	c.noteBlockerClosedAt(t.repo, t.number, closedAt)
 	if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -1365,6 +1448,7 @@ func reconcileBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget,
 		}
 	}
 	if len(open) == 0 {
+		c.noteBlockersClosed(ctx, t.repo, t.number, settled...)
 		if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -1634,10 +1718,17 @@ type blockedSweepScan struct {
 	ok     bool
 	// owner is set when the newest marker is an owner-action one; ok stays
 	// false then, so no PR or issue path runs, and ownerReason carries why.
-	owner         bool
-	ownerReason   string
-	deadlineNoted bool
-	evidenceNoted bool
+	owner       bool
+	ownerReason string
+	// outside is set when the newest marker is an outside-event one
+	// (hivecommons/hive#26504); ok and owner stay false then, and
+	// outsideReason and outsideRecheck carry what it waits on and, when
+	// given, the date the hive re-triages it on.
+	outside        bool
+	outsideReason  string
+	outsideRecheck time.Time
+	deadlineNoted  bool
+	evidenceNoted  bool
 	// refs: every blocker that newest marker-bearing comment names, when
 	// there are several (blockedOnRefsIfSeveral); nil otherwise.
 	refs []blockedOnRef
@@ -1667,7 +1758,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
 		body := comments[i].GetBody()
-		if !scan.ok && !scan.owner {
+		if !scan.ok && !scan.owner && !scan.outside {
 			scan.prRepo, scan.pr, scan.ok = ParseBlockedOnMarker(body)
 			if !scan.ok {
 				scan.prRepo, scan.pr, scan.ok = parseBlockedOnIssueMarker(body)
@@ -1678,6 +1769,9 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 			}
 			if !scan.ok {
 				scan.ownerReason, scan.owner = ParseBlockedOwnerMarker(body)
+			}
+			if !scan.ok && !scan.owner {
+				scan.outsideReason, scan.outsideRecheck, scan.outside = ParseBlockedOutsideEventMarker(body)
 			}
 		}
 		if passed != "" && strings.Contains(body, blockedUnblockedMarker) && strings.Contains(body, passed) {
@@ -1692,10 +1786,11 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 		scan.bodies = append(scan.bodies, cm.GetBody())
 	}
 	if name, landed, ok := blockedArtifactWait("", scan.bodies); ok {
-		// The newest marker waits on an artifact: an older PR, issue or
-		// owner-action marker no longer holds the block.
+		// The newest marker waits on an artifact: an older PR, issue,
+		// owner-action or outside-event marker no longer holds the block.
 		scan.prRepo, scan.pr, scan.issue, scan.ok = "", 0, false, false
 		scan.owner, scan.ownerReason = false, ""
+		scan.outside, scan.outsideReason, scan.outsideRecheck = false, "", time.Time{}
 		scan.artifact, scan.artifactLanded = name, landed
 	}
 	return scan, nil

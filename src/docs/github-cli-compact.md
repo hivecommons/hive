@@ -104,6 +104,7 @@ The prose may be reworded; the codes are stable identifiers:
 | `enumeration_disabled` | wrapper | `gh issue list` / `gh pr list` for staff agents. `gh pr list --state merged` (no `--search`) is allowed: merged PRs are history, not a work queue. The denial names the reads that still work |
 | `relay_missing` | wrapper | `hive-open-pr` shim absent |
 | `issue_covered_by_open_pr` | wrapper | a contributor's `gh pr create` into its task's repository while an open pull request already closes the task's issue; the agent is told to stop and report `no_work_needed` (`HIVE_PR_COVER_CHECK=off` disables it, #26157) |
+| `pr_open_claim_refused` | wrapper | a contributor's `gh pr create` into its task's repository that the hive refused permission for: the worker's claim on the issue is not live, or the issue's one pull-request open permission was already given to another session. The ask travels through the relay (`pr_open_ask` over its WebSocket); an unreachable hive is not permission once the claim must have lapsed. The agent is told to stop and report `no_work_needed` (`HIVE_PR_CLAIM_ASK=off` disables it, #26375) |
 | `mode_no_github`, `mode_advisory`, `mode_issues_only`, `mode_issues_and_prs`, `mode_unrecognized` | wrapper | agent-mode gates |
 | `supervisor_no_issues`, `acmm_level` | wrapper | level-based fallback gates |
 | `merge_no_identifier`, `merge_not_eligible`, `merge_gate_unavailable` | wrapper | merge-eligibility gate |
@@ -113,6 +114,7 @@ The prose may be reworded; the codes are stable identifiers:
 | `agent_repo_scope` | proxy | agent not scoped to the repo (#6204) |
 | `repo_auto_merge_disabled` | proxy | `repo_policies[].auto_merge=false` |
 | `review_thread`, `review_thread_retry` | proxy | review-thread reply, PR review comment or comment delete refused outside the [review-thread gate](github-write-surface.md#review-thread-replies-on-the-hives-own-prs) (#19096); `review_thread_retry` is a `503` with `Retry-After` when the gate's own GitHub lookup hit a rate limit or an outage: retry then |
+| `issue_listing` | proxy | open-issue enumeration from a lane under [`read_surface.block_issue_listing`](policy-enforcement.md#blocking-issue-listing-for-a-lane) (#26696) |
 | `linear_policy` | proxy | Linear GraphQL policy |
 | `graphql_mutation`, `graphql_denied` | proxy | GraphQL refused by mode/capability; `graphql_denied` also when the body has a case-variant or duplicate `query`/`variables`/`operationName` key, non-object `variables`, or the URL carries a query string (#19545) |
 | `hard_deny` | proxy | hard-deny rule (direct PR create/merge → use the relay named in the line) |

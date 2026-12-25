@@ -241,6 +241,11 @@ jobs:
             echo "The guard failed for a reason other than a missing fragment — not autofixing."
             exit 0
           fi
+          # The job checked out refs/pull/N/merge, GitHub's merge of the PR
+          # into its base. Commit on the PR head itself: committing on the
+          # merge ref and pushing HEAD would carry that merge commit, and
+          # every base commit since the PR's base, into the PR branch.
+          git checkout --detach "$HEAD_SHA"
           # Sanitise the title: single line, printable ASCII/UTF-8 letters,
           # digits and common punctuation; strip the leading emoji/symbols and
           # any HTML-comment opener so the entry cannot smuggle a release marker.

@@ -121,6 +121,9 @@ type Claim struct {
 	PRNumber int    `json:"pr_number,omitempty"`
 	// ClaimedAt is when the current holder took the claim.
 	ClaimedAt time.Time `json:"claimed_at"`
+	// RenewedAt is when that holder last renewed it; zero before the first
+	// renewal.
+	RenewedAt time.Time `json:"renewed_at,omitzero"`
 	// ExpiresAt is when the claim lapses unless renewed.
 	ExpiresAt time.Time `json:"expires_at"`
 	// Forced records that the current holder took a same-rank claim with
@@ -155,6 +158,10 @@ type Attempt struct {
 	// Ended is how it ended: "expired", a release reason, or "taken over by
 	// <holder>".
 	Ended string `json:"ended,omitempty"`
+	// BlockedByPR is the open pull request that made the hive refuse this
+	// claim's own pull request, because both edit the same files. The claim's
+	// work was finished, so Stall does not count it. Zero for other claims.
+	BlockedByPR int `json:"blocked_by_pr,omitempty"`
 }
 
 // AttemptRetention is how long an agent's claim attempts are remembered. A
@@ -187,7 +194,7 @@ func (s Stall) Since() time.Time {
 // A kick lists up to governor.kick_limits.max_issues issues, and the agent
 // starts on at most a few of them, so a listing is not a claim: it posts no
 // GitHub comment and is not an Attempt. It holds the issue back from other
-// agents and relay contributors until the kick ends or DefaultListedTTL
+// agents' kicks, not from workers, until the kick ends or DefaultListedTTL
 // elapses. The agent's first start signal on the issue (a comment, a label
 // or claim request, a pull-request request) can become a real claim within
 // the agent claim TTL after the kick.
@@ -197,7 +204,7 @@ type Listing struct {
 	Holder string `json:"holder"`
 	// ListedAt is when the kick was delivered.
 	ListedAt time.Time `json:"listed_at"`
-	// ExpiresAt is when the hold on other workers lapses.
+	// ExpiresAt is when other agents' kicks may name the issue again.
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
@@ -316,7 +323,7 @@ const (
 	DefaultAgentTTL = 2 * time.Hour
 	// DefaultContributorTTL matches the relay task lease (wsTaskTimeout) so a
 	// contributor's claim and lease expire together.
-	DefaultContributorTTL = 30 * time.Minute
+	DefaultContributorTTL = 15 * time.Minute
 	// DefaultExternalTTL is the hold an outside bot gets.
 	DefaultExternalTTL = 4 * time.Hour
 	// DefaultMaxTTL clamps any requested TTL.
@@ -386,6 +393,9 @@ func (p Policy) ttlFor(k Kind, requested time.Duration) time.Duration {
 type Ledger struct {
 	mu     sync.Mutex
 	claims map[string]Claim
+	// handedBack holds the last person's claim an owner ended by hand per issue
+	// key (handed_back.go).
+	handedBack map[string]HandedBack
 	// attempts holds every agent claim per issue key, oldest first, pruned
 	// after AttemptRetention.
 	attempts map[string][]Attempt
@@ -425,6 +435,7 @@ func New(path string, policy Policy, hooks Hooks) (*Ledger, error) {
 		listed:     map[string]Listing{},
 		endedKicks: map[string][]kickTurn{},
 		trail:      map[string][]TrailEntry{},
+		handedBack: map[string]HandedBack{},
 		path:       path,
 		policy:     policy,
 		hooks:      hooks,
@@ -582,7 +593,7 @@ func (l *Ledger) claim(req Request, onStart bool) (Result, error) {
 		l.recordAttemptLocked(next)
 		l.recordTrailLocked(key, TrailEntry{Stage: TrailStageClaimed, Role: TrailRoleClaim, Actor: next.Holder, At: claimedAt})
 	case sameHolder(prev, req):
-		prev.ExpiresAt = now.Add(ttl)
+		prev.ExpiresAt, prev.RenewedAt = now.Add(ttl), now
 		prev.PRStarted = prev.PRStarted || req.PRStarted
 		l.claims[key] = prev
 		res = Result{Outcome: OutcomeRenewed, Claim: prev}
@@ -950,6 +961,14 @@ func HumanClaimReason(via, login string) string {
 	return ReasonHumanClaim + ": " + strings.TrimSpace(via) + humanClaimBy + strings.TrimSpace(login)
 }
 
+// HumanClaimLabelRemovedReason renders the release reason for a person's claim
+// that ended because its `hive/claimed-by-human` label was taken off by hand
+// (hivecommons/hive#25982). It is not a HumanClaimReason: nobody claimed
+// anything, so it must never trigger the contributor yank.
+func HumanClaimLabelRemovedReason(by string) string {
+	return ClaimedByHumanLabel + " label removed by " + strings.TrimSpace(by)
+}
+
 // HumanClaimAssignedReason renders the reason for an assignment claim: the
 // assignee holds the issue, the assigner (an owner or maintainer) made the
 // claim. A self-assignment reads "human claim: assigned by andy"; an
@@ -1036,16 +1055,27 @@ func (l *Ledger) LookupKey(key string) (Claim, bool) {
 	return c, true
 }
 
-// Hold identifies a live claim or kick listing. A listing has an expiry and
-// an agent name in Holder, with an empty claim Kind.
+// Hold identifies a live claim.
 type Hold struct {
-	Kind             Kind
-	Holder           string
-	ListingExpiresAt time.Time
+	Kind   Kind
+	Holder string
 }
 
-// Holds returns a snapshot of the claims and listings that exclude other
-// workers. An empty exceptHolderID excludes no holder.
+// LastRenewed is when c was taken or last renewed. A hive agent's claim is
+// renewed only by a sign of work on the issue, so for one this is when that work
+// was last seen.
+func (c Claim) LastRenewed() time.Time {
+	if c.RenewedAt.After(c.ClaimedAt) {
+		return c.RenewedAt
+	}
+	return c.ClaimedAt
+}
+
+// Holds returns a snapshot of the claims that exclude other workers. An empty
+// exceptHolderID excludes no holder. A kick listing is not one: the agent it
+// names starts on few of the issues, and keeping the rest from every other
+// worker left them idle for half an hour per kick (hivecommons/hive#26654). The
+// agent's first start signal takes the claim that does hold.
 func (l *Ledger) Holds(exceptHolderID string) map[string]Hold {
 	if l == nil {
 		return nil
@@ -1060,16 +1090,10 @@ func (l *Ledger) Holds(exceptHolderID string) map[string]Hold {
 		}
 		out[k] = Hold{Kind: c.Kind, Holder: c.Holder}
 	}
-	for k, li := range l.listed {
-		if li.Expired(now) || (exceptHolderID != "" && li.Holder == exceptHolderID) {
-			continue
-		}
-		out[k] = Hold{Holder: li.Holder, ListingExpiresAt: li.ExpiresAt}
-	}
 	return out
 }
 
-// HeldKeys returns the keys of every live claim or listing held by someone
+// HeldKeys returns the keys of every live claim held by someone
 // other than exceptHolderID (empty matches nothing).
 func (l *Ledger) HeldKeys(exceptHolderID string) map[string]bool {
 	holds := l.Holds(exceptHolderID)
@@ -1180,6 +1204,26 @@ func (l *Ledger) endAttemptLocked(c Claim, reason string, at time.Time) {
 			return
 		}
 	}
+}
+
+// NotePRBlocked records on holder's live claim that the hive refused its pull
+// request because open pull request blockingPR edits the same files. It
+// reports whether a live claim by holder was found.
+func (l *Ledger) NotePRBlocked(repo string, issue int, holder string, blockingPR int) bool {
+	if l == nil || blockingPR <= 0 {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list := l.attempts[Key(strings.TrimSpace(repo), issue)]
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].Holder == holder && list[i].EndedAt.IsZero() {
+			list[i].BlockedByPR = blockingPR
+			_ = l.saveLocked()
+			return true
+		}
+	}
+	return false
 }
 
 // pruneLocked forgets attempts and escalations older than AttemptRetention.
@@ -1486,6 +1530,9 @@ func (l *Ledger) Stall(repo string, issue, threshold int) (Stall, bool) {
 func (l *Ledger) stallLocked(repo string, issue, threshold int) Stall {
 	byHolder := map[string][]Attempt{}
 	for _, a := range l.attempts[Key(repo, issue)] {
+		if a.BlockedByPR > 0 {
+			continue // finished work, waiting for another open pull request
+		}
 		byHolder[ReplicaBase(a.Holder)] = append(byHolder[ReplicaBase(a.Holder)], a)
 	}
 	var best Stall
@@ -1535,6 +1582,8 @@ type persisted struct {
 	Listed []Listing `json:"listed,omitempty"`
 	// Trail carries the per-issue actor trail (trail.go).
 	Trail map[string][]TrailEntry `json:"trail,omitempty"`
+	// HandedBack carries the person's claims an owner ended by hand.
+	HandedBack map[string]HandedBack `json:"handed_back,omitempty"`
 }
 
 const persistVersion = 1
@@ -1585,6 +1634,9 @@ func (l *Ledger) load() error {
 			}
 		}
 	}
+	for k, h := range p.HandedBack {
+		l.handedBack[k] = h
+	}
 	return nil
 }
 
@@ -1612,6 +1664,9 @@ func (l *Ledger) saveLocked() error {
 	sort.Slice(p.Listed, func(i, j int) bool { return p.Listed[i].Key() < p.Listed[j].Key() })
 	if len(l.trail) > 0 {
 		p.Trail = l.trail
+	}
+	if len(l.handedBack) > 0 {
+		p.HandedBack = l.handedBack
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {

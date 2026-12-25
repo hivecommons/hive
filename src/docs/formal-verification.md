@@ -113,3 +113,33 @@ and start a fresh model.
   once, and an abnormal disconnect that reconnects within the relay's first
   backoff window is not booked as `abandoned_disconnect`. Its expected-fail rows
   preserve the pre-fix #7773 and #7838 counterexamples.
+- `src/formal/lane-claims/` models the clanker lane claim store behind
+  `/api/contribute/role-work` and its durable ledger (hivecommons/hive#25906,
+  landed as #25914): claim, renewal, release, TTL expiry, the post-push
+  settlement window, and the per-instance and per-login fleet caps, for one
+  lane item across three workers (two sharing a login). It pins five
+  invariants — at most one live holder per item, a `held` refusal always
+  names a live holder, the settlement gate on re-offer, the fleet caps
+  that minting worker instance strings cannot reset, and a claim on a gone
+  item is never extended — and its expected-fail
+  rows preserve two documented gaps: the ledger lock-timeout double claim
+  (an accepted availability-over-consistency tradeoff) and the pre-fix
+  #25952 counterexample (a claim surviving its item's close). Filed from
+  [#26019](https://github.com/hivecommons/hive/issues/26019).
+- `src/formal/stage-engine/` models the central stage engine's write path
+  (ADR-0025): the state machine a Decision travels between derivation and
+  the `stage/*` label — the shadow-mode pause, the same-head reversal
+  guard (#16881), the per-head transition dampener (#16980), the
+  stage-label debounce (#22943), the terminal bypass, and the stage
+  store's cross-process merge across a hosted-spoke rolling update
+  (#26008). It pins six invariants — shadow moves nothing, a terminal
+  decision lands on the first pass that sees it, the dampener's per-head
+  oscillation bound, a written same-head reversal is window-separated, a
+  held move is written only after its debounce window, and a pod's save
+  never drops the peer pod's newer persisted record — and its
+  expected-fail rows preserve four pre-fix witnesses (the shadow-writing
+  legacy comparator, and the guards before #16881, #16980 and #22943)
+  plus the pre-#26008 lost update (#25959) and one accepted tradeoff: the
+  no-lock merge race on volumes where the flock cannot be taken. The
+  second half of [#26019](https://github.com/hivecommons/hive/issues/26019),
+  after the claim-store model soaked.

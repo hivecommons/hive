@@ -178,6 +178,9 @@ func PlainWords(d Decision, opts CommentOptions) string {
 
 // CommentBodyWith is CommentBody with the plain-words block tuned by opts.
 func CommentBodyWith(d Decision, hiveID, requester string, opts CommentOptions) string {
+	if IsEarlyStageRule(d.Rule) {
+		return earlyStageComment(d, hiveID, requester)
+	}
 	var b strings.Builder
 	switch {
 	case d.Verdict == VerdictRefused:

@@ -77,13 +77,20 @@ type StageTrackerHeadOverlap struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// Note is the one line a row shows.
 	Note string `json:"note"`
+	// Handout says, on a train member, how the hand-out treats it
+	// (merge_train_handout.go); absent on a row in no train.
+	Handout *StageTrackerHeadOverlapHandout `json:"handout,omitempty"`
 }
 
 // StageTrackerHeadOverlapPair is one related pull request.
 type StageTrackerHeadOverlapPair struct {
 	Number int `json:"number"`
-	// Level is same-lines, same-file-unknown-lines or same-file.
+	// Level is conflict, same-lines, same-file-unknown-lines or same-file.
 	Level string `json:"level"`
+	// Measured is true when Level is a trial merge's answer (git's own,
+	// against the base tip the mirror last fetched) rather than a
+	// prediction from the file lists.
+	Measured bool `json:"measured,omitempty"`
 	// Files are the first shared paths, the ones behind Level first;
 	// FilesTotal counts them all.
 	Files      []string `json:"files,omitempty"`
@@ -165,8 +172,9 @@ type StageTrackerHeadOverlapConsolidation struct {
 	SameLinePairs      int      `json:"same_line_pairs"`
 	SameIssues         []int    `json:"same_issues,omitempty"`
 	SameAuthorKind     string   `json:"same_author_kind,omitempty"`
-	// TrialMerge is "not-run" until a trial merge of the members together
-	// exists.
+	// TrialMerge is "clean" or "conflict" when the members were merged
+	// together on the local mirror (a trial measured against the base tip
+	// the mirror last fetched), "not-run" until one is.
 	TrialMerge string `json:"trial_merge"`
 }
 
@@ -175,6 +183,9 @@ type StageTrackerHeadOverlapConsolidation struct {
 type headOverlapState struct {
 	headOverlapMu     sync.RWMutex
 	headOverlapSource HeadOverlapSource
+	// mergeTrainHandoutState is what the build leaves for the hand-out
+	// points (merge_train_handout.go), under headOverlapMu.
+	mergeTrainHandoutState
 }
 
 // SetHeadOverlapSource installs the comparison; nil removes it.

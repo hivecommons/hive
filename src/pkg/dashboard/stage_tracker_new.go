@@ -74,9 +74,14 @@ type StageTrackerNew struct {
 // stageTrackerIsNew reports whether a finished row is a 000-new item: no
 // stage, no record, nothing holding or blocking it, not a draft, and in a
 // bucket that means "not placed yet" rather than "placed outside the
-// actionable set" (filtered, hive_advisory, claimed, …).
+// actionable set" (filtered, hive_advisory, claimed, …). An issue the hive
+// marked likely done is never new: no stage is derived for it on purpose
+// (stageTrackerLikelyDoneIssue, hivecommons/hive#26579).
 func stageTrackerIsNew(it StageTrackerItem, hasRec bool) bool {
 	if it.Stage != 0 || hasRec || it.Hold != nil || len(it.BlockedOn) > 0 || it.BlockedOnPR != nil || it.LinkedPR > 0 || len(it.LinkedPRs) > 0 {
+		return false
+	}
+	if stageTrackerLikelyDoneIssue(it) {
 		return false
 	}
 	for _, m := range it.Modifiers {
@@ -95,6 +100,80 @@ func stageTrackerIsNew(it StageTrackerItem, hasRec bool) bool {
 
 // stageengineReporterTriageBucket mirrors github's workBucketReporterTriage.
 const stageengineReporterTriageBucket = "reporter_triage"
+
+// stageTrackerLikelyDoneCaption is the caption of an issue row the hive
+// marked likely done and left without a stage on purpose: a merged pull
+// request is on record for it and what is left is a person's confirmation
+// (hivecommons/hive#26579). The ending is the wording of the same
+// issue's withheld pill (stageTrackerWithheldPill).
+const stageTrackerLikelyDoneCaption = "Likely done · a merged PR awaits confirmation — close it, or say what is left"
+
+// stageTrackerLikelyDoneIssue reports whether it is an issue row carrying
+// the effective hive/likely-done (ownershipLikelyDone: the label without
+// hive/verified-open). The stage engine derives no stage for such an issue
+// on purpose (stageengine issueStage, "merged PR awaiting confirmation"),
+// so no stage-label pass will ever place it. An issue the reporter-trust
+// gate still holds (the reporter_triage bucket, or the needs-triage
+// modifier) is left to the triage narration, as the ownership decision
+// asks for the triage first. A pull request is never likely done.
+func stageTrackerLikelyDoneIssue(it StageTrackerItem) bool {
+	if it.Kind != "issue" || it.Bucket == stageengineReporterTriageBucket || slices.Contains(it.Modifiers, modNeedsTriage) {
+		return false
+	}
+	return ownershipLikelyDone(labelSet(it.Labels))
+}
+
+// applyStageTrackerLikelyDone captions the one row stageTrackerIsNew stops
+// calling new because the hive marked its issue likely done: the row that
+// would read 000-new without the label. A held, blocked, covered, staged
+// or sidelined row keeps its own caption. The actor is the maintainer:
+// closing the issue, or saying what is left, is a person's move, so the
+// row also carries the marker (it.likelyDone) the decision dispatch reads
+// to give it that lead (decisionForLikelyDoneIssue).
+func applyStageTrackerLikelyDone(it *StageTrackerItem, hasRec bool) {
+	if it == nil || !stageTrackerLikelyDoneIssue(*it) {
+		return
+	}
+	unlabelled := *it
+	unlabelled.Labels = nil
+	if !stageTrackerIsNew(unlabelled, hasRec) {
+		return
+	}
+	it.Caption, it.Actor = stageTrackerLikelyDoneCaption, StageTrackerMoverMaintainer
+	it.likelyDone = true
+}
+
+// applyStageTrackerIssueNew stamps an issue row's pre-stage narration: the
+// 000-new state, or the likely-done caption for an issue the hive marked
+// likely done (hivecommons/hive#26579). The issue path calls only this,
+// so stage_tracker_build.go, which the Go file-size ratchet lists, does not
+// grow.
+func applyStageTrackerIssueNew(it *StageTrackerItem, hasRec bool, filter *config.IssueFilterConfig, governor FrontendGovernor, sweep automerge.SweepState, now time.Time) {
+	applyStageTrackerNew(it, stageTrackerNewState(*it, hasRec, filter, governor, sweep, now))
+	applyStageTrackerLikelyDone(it, hasRec)
+}
+
+// decisionForLikelyDoneIssue is the popover of the row
+// applyStageTrackerLikelyDone captioned (hivecommons/hive#26579): the hive
+// marked the issue likely done and left it without a stage on purpose, so
+// the maintainer's move — close it, or say what is left — leads, one click,
+// exactly as a churn-withheld issue's does (decisionForIssueChurn). It
+// lives here, beside the caption it answers, rather than in
+// stage_tracker_decision.go, which the Go file-size ratchet would otherwise
+// see cross its 800-line limit.
+func decisionForLikelyDoneIssue(it StageTrackerItem, held bool) *StageTrackerDecision {
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByHiveAgent, BlockerReason: "label:" + github.LikelyDoneLabel}
+	d.Question = "The hive marked this issue likely done: a merged pull request awaits confirmation. Is it finished? Close it, or say what is left."
+	d.Blocker = "The stage engine leaves the issue without a stage on purpose while a person confirms it, and no agent picks it up while it waits here."
+	if held {
+		d.Blocker += " " + decisionHeldBlocker(it.Hold)
+	}
+	closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
+	closeOpt.Lead = true
+	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
+	d.Options = []StageTrackerDecisionOption{closeOpt, decisionOption(decisionActionDirection, "Say what is left…", true, ""), decisionHoldOption(held)}
+	return d
+}
 
 // stageTrackerNewState builds the 000-new narration for it, or nil when
 // the row is not new. filter is the project's issue filter (nil-safe);

@@ -174,7 +174,18 @@ func newClankerReviewTaskID() string {
 // ClankeR may review and returns its clanker_review_assign frame, or a
 // task_unavailable saying why there is none. It never falls through to issue
 // selection or eval.
+//
+// The contributor round-robin (hivecommons/hive#26271) follows the offer as it
+// follows selectTask: the relay asks once the connection-level gates passed,
+// a head that is another reviewer's turn is passed over, the offer books the
+// hand-out, and the settle step undoes it when no assign frame came of it.
 func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now time.Time) *WSMessage {
+	turn := h.rotationRelayBegin(c)
+	return h.rotationRelaySettle(c, turn, h.offerClankerReviewTaskInTurn(c, now), now)
+}
+
+// offerClankerReviewTaskInTurn is the offer itself.
+func (h *ContributeWSHub) offerClankerReviewTaskInTurn(c *ContributorConnection, now time.Time) *WSMessage {
 	c.mu.Lock()
 	capable := c.capabilities != nil && c.capabilities.DeclaresCapability(capClankerReviewV1)
 	busy := c.currentTask != nil || c.quotaHeld || c.loginHeld
@@ -239,6 +250,21 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 	}
 	repoScope := acknowledgedRepoScope(c)
 	claims := h.server.clankerLaneClaims()
+	// The relay is an idle reviewer that passed every connection-level gate:
+	// it waits for heads in repositories its scope and its verdict grant
+	// cover, the same test the REST reviewer lane asks with.
+	h.rotationRelayAskReview(c, func(repo string) bool {
+		if !repoScope.allows(repoScopeID(repoScopeDefaultForge, repoScopeDefaultHost, repo)) {
+			return false
+		}
+		ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, repo, cfg.ManagedRepos())
+		return ok
+	}, now)
+	var prio *ghpkg.PriorityItemClassifier
+	if rot, _ := h.rotationOn(c); rot != nil {
+		prio = h.server.priorityClassifier()
+	}
+	withheld := 0
 	var chosen *ghpkg.ReviewQueueEntry
 	for i := range queue {
 		entry := queue[i]
@@ -265,15 +291,27 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 		if _, held := claims.liveClaim(clankerReviewRole, entry.Repo, entry.Number); held {
 			continue
 		}
-		if _, status, _ := claims.Claim(clankerReviewRole, entry.Repo, entry.Number, string(clankerLaneReviewQueue), login); status != "claimed" {
+		// A head kept for another reviewer whose worker is waiting is
+		// passed over; it is still on offer to that reviewer.
+		item := h.server.reviewRotationItem(prio, entry.Repo, entry.Number)
+		v := h.rotationRelayVerdict(c, item, now)
+		if v.Withheld {
+			withheld++
+			continue
+		}
+		if !h.server.claimRelayReview(entry.Repo, entry.Number, login) {
 			continue
 		}
 		chosen = &entry
+		h.rotationRelayGrant(c, item, v.Continuity, now)
 		break
 	}
 	if chosen == nil {
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
-		msg.Message = clankerReviewNoWorkMessage
+		if withheld == 0 {
+			// Otherwise the settle step says whose turn kept it.
+			msg.Message = clankerReviewNoWorkMessage
+		}
 		return msg
 	}
 	taskID := newClankerReviewTaskID()

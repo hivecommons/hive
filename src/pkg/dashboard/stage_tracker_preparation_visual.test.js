@@ -214,6 +214,26 @@ test('off-page owner remains truthful in compact header/help with real waiting o
   assert.equal(rootKeys(rows).length, 1);
 });
 
+// hivecommons/hive#26491: a train header with zero members on the page draws
+// nothing. The board floated "Merge train · 0 of 9 PRs here" above an issue
+// row with no pull request; a header earns its line only above members the
+// page draws, and the only permitted train term is "merge train".
+test('a train header with zero members on the page draws nothing', () => {
+  const { ctx } = load(), f = fixture();
+  const issue = { kind: 'issue', repo: REPO, number: 500, stage: 20, linked_prs: [] };
+  const rows = render(ctx, f, [issue], f.data.items);
+  assert.deepEqual(rootKeys(rows), [REPO + '/issue#500']);
+  assert.doesNotMatch(content(rows), /ham-preparation-head/);
+  assert.doesNotMatch(content(rows), /0 of 3 PRs here|0 confirmed PRs/);
+  assert.doesNotMatch(content(rows), /Preparation train/);
+  // The unavailable snapshot still explains itself: the missing-rows header
+  // is for a queue that cannot be read, not for one that is merely elsewhere.
+  f.q.state = 'unavailable';
+  f.q.message = 'durable snapshot read failed';
+  const unreadable = render(ctx, f, [issue], f.data.items);
+  assert.match(content(unreadable), /Merge train · unavailable/);
+});
+
 test('preparation commentary deduplicates the exact canonical clause, not a different owner-number prefix', () => {
   const { ctx } = load(), f = fixture();
   f.first.caption = 'Review swarm requested; waiting for a verdict on the current head — queued for base refresh behind PR #45';
@@ -279,6 +299,20 @@ test('a push during review reads in operator words: no "preparation", no "unveri
   assert.doesNotMatch(ctx.stageTrackerPreparationHelp(model(ctx, f)[0]), /\bunverified\b|ticket age|current preparation/);
 });
 
+// hivecommons/hive#26485: the footer read "queued for base refresh · owner
+// unknown"; a fragment that only states an unknown is left out.
+test('the row comment and the help leave unknowns out', () => {
+  const { ctx } = load(), f = fixture();
+  delete f.q.waiting[0].behind; delete f.q.waiting[0].since;
+  f.first.caption = 'A human decision is owed';
+  const html = content(render(ctx, f));
+  assert.match(html, /cue-event-body">A human decision is owed · queued for base refresh</);
+  assert.doesNotMatch(html, /owner unknown|ticket time unknown|blocker unknown|head unknown/);
+  for (const detail of ['Current head unknown', 'Ticket age unknown']) {
+    assert.equal(ctx.stageTrackerPreparationPlainDetail({ ticket: { detail } }), '', detail);
+  }
+});
+
 test('unknown predecessor and exact repo/base/head mismatches never fabricate confirmed positions', () => {
   for (const change of [
     f => { f.first.head = 'new-head'; }, f => { f.first.base_ref = 'other'; },
@@ -289,7 +323,7 @@ test('unknown predecessor and exact repo/base/head mismatches never fabricate co
     const group = model(ctx, f)[0];
     assert.ok(group.unverified.some(e => e.ticket.number === 9));
     assert.equal(group.waiting[0].position, 0);
-    assert.match(content(render(ctx, f)), /merge train · position not yet confirmed/);
+    assert.match(content(render(ctx, f)), /merge train · (?:\d\w\w, )?position not yet confirmed/);
   }
 });
 

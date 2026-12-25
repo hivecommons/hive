@@ -39,6 +39,9 @@ type unparkWireIssue struct {
 	Files []string `json:"-"`
 	// MergeableState, when set, feeds the pulls/{n} mergeable_state.
 	MergeableState string `json:"-"`
+	// MergedAt, when set, feeds the pulls/{n} merged_at: a merged PR is a
+	// direction that was followed, not a closed one.
+	MergedAt string `json:"-"`
 	// UpdatedAt is the item's updated_at in the list; empty omits it, which
 	// keeps the sweep's per-item read cache out of the test.
 	UpdatedAt string `json:"updated_at,omitempty"`
@@ -58,6 +61,8 @@ type unparkWireComment struct {
 	CreatedAt string   `json:"created_at"`
 	UpdatedAt string   `json:"updated_at"`
 	HTMLURL   string   `json:"html_url"`
+
+	AuthorAssociation string `json:"author_association,omitempty"`
 }
 
 // unparkServer serves one repo's open issues, their comments and the
@@ -243,6 +248,9 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			if issue.MergeableState != "" {
 				pull["mergeable_state"] = issue.MergeableState
 			}
+			if issue.MergedAt != "" {
+				pull["merged_at"] = issue.MergedAt
+			}
 			_ = json.NewEncoder(w).Encode(pull)
 
 		case strings.HasSuffix(path, "/comments") && r.Method == http.MethodGet:
@@ -397,14 +405,27 @@ func directionParkedIssue(number int, comments ...unparkWireComment) unparkWireI
 }
 
 func humanComment(id int64, login, body string) unparkWireComment {
+	// One clock reading for both stamps, the way GitHub writes them at
+	// creation. Two separate unparkNow() calls can straddle a second
+	// boundary (RFC3339 truncates to whole seconds), and the sweep's
+	// "an edit is not a new instruction" check then reads the fresh
+	// comment as edited and silently skips it — a once-in-many-runs flake
+	// (hivecommons/hive#26392's github 3/3 shard, 2026-12-24).
+	now := unparkNow()
 	return unparkWireComment{
 		ID:        id,
 		Body:      body,
 		User:      wireUser{Login: login},
-		CreatedAt: unparkNow(),
-		UpdatedAt: unparkNow(),
+		CreatedAt: now,
+		UpdatedAt: now,
 		HTMLURL:   fmt.Sprintf("https://example.test/c/%d", id),
 	}
+}
+
+func maintainerComment(id int64, login, body string) unparkWireComment {
+	c := humanComment(id, login, body)
+	c.AuthorAssociation = "MEMBER"
+	return c
 }
 
 func TestSweepIssueUnparkCommandsNeedsDirectionClearsParkingLabel(t *testing.T) {

@@ -543,7 +543,7 @@ func (h *ContributeWSHub) recordCompletionPRClaim(task *WSTaskAssign, prURL, use
 		return
 	}
 	claim := ghpkg.IssueClaim{Repo: task.Repo, Issue: task.Number, PRRepo: ref.FullName(), PRNumber: ref.Number,
-		PRURL: prURL, PRAuthor: username, PRState: ghpkg.PRStateOpen, ExternalAuthor: true}
+		PRURL: prURL, PRAuthor: username, PRState: ghpkg.PRStateOpen, ExternalAuthor: true, NeverMerges: pr.NeverMerges}
 	if err := h.server.deps.RecordIssueClaim(claim); err != nil {
 		h.logger.Warn("[claims] recording completion PR claim failed",
 			"repo", task.Repo, "issue", task.Number, "pr_url", prURL, "error", err.Error())
@@ -580,7 +580,7 @@ func (h *ContributeWSHub) sweepPRHeldClaims() int {
 			})
 			continue
 		}
-		if release, held := h.claimReleaseVerdictFor(c); !release {
+		if release, held := h.claimReleaseVerdictFor(c); !release && !h.simpleEndsPartialHold(held, func() bool { return h.claimHolderWorking(c, time.Now()) }) {
 			h.logger.Info("[claims] PR-held contributor claim kept", "issue", c.Key(), "holder", c.Holder, "reason", string(held))
 			continue
 		}
@@ -862,6 +862,7 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": false})
 	default:
 		s.AuditLog(holder, "claim_release", claimReleaseAuditDetail(c, reason), "")
+		l.NoteHandedBack(c)
 		s.fireClaimHook(r, hooks.TransitionIssueReleased, c, holder)
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": true, "claim": c, "owner_override": override, "reason": reason})
 	}

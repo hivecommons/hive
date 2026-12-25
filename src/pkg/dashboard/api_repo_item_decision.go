@@ -507,6 +507,33 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	// On an issue whose row asks "the hive verified this is done, close
+	// it?", Approve is the yes to that question. The labels are read from
+	// GitHub: the row's own can be as stale as its question, and an issue
+	// whose verified-done label is already gone keeps Approve on the
+	// ordinary path.
+	if itemType == "issue" && decision == repoItemDecisionApprove {
+		issue, resp, err := gh.GoGitHub().Issues.Get(ctx, owner, repoName, number)
+		if err != nil {
+			// The same not-found answer the close-issue branch below gives:
+			// an operator clicking Approve on a just-deleted issue reads
+			// "issue not found", not a bad gateway.
+			if resp != nil && resp.StatusCode == http.StatusNotFound {
+				jsonError(w, "issue not found", http.StatusNotFound)
+				return
+			}
+			jsonError(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		labels := make([]string, 0, len(issue.Labels))
+		for _, l := range issue.Labels {
+			labels = append(labels, l.GetName())
+		}
+		if s.delegatedVerifiedDoneAsk(repoFull, number, labels) {
+			decision = repoItemDecisionCloseIssue
+		}
+	}
+
 	switch decision {
 	case repoItemDecisionApprove, repoItemDecisionDirection:
 		if decision == repoItemDecisionDirection && comment == "" {
@@ -528,6 +555,15 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		if errors.Is(err, ghpkg.ErrIssueNotParked) && decision == repoItemDecisionDirection {
 			s.handleUnparkedIssueDirection(ctx, w, repoFull, number, user, comment)
 			return
+		}
+		// An approval of an issue the board says needs a person, although no
+		// parking label is on it, is recorded the same way: the row offers
+		// Approve, so Approve must act.
+		if errors.Is(err, ghpkg.ErrIssueNotParked) {
+			if it, ok := s.stageTrackerItemFor(repoFull, number); ok && it.Kind == "issue" && it.Simple != nil && it.Simple.NeedsDecision {
+				s.handleUnparkedIssueDirection(ctx, w, repoFull, number, user, unparkedIssueApproval)
+				return
+			}
 		}
 		switch {
 		case errors.Is(err, ghpkg.ErrIssueNotParked):
@@ -666,6 +702,8 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			Result: repoItemDecisionResult(repoFull, number, itemType, decision, event.Decision, "", ghpkg.HumanAckLabel, nil)})
 	case repoItemDecisionReleaseFiledForHelp:
 		s.handleRepoItemReleaseFiledForHelp(ctx, w, repoFull, number, itemType, user, comment, body.Issue)
+	case repoItemDecisionGiveBackToAgents:
+		s.handleRepoItemGiveBackToAgents(ctx, w, repoFull, number, itemType, user, comment)
 	case repoItemDecisionReroute:
 		if itemType != "pr" {
 			jsonError(w, "reroute applies to pull requests", http.StatusBadRequest)
@@ -736,7 +774,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment, strings.TrimSpace(body.Head))
 	default:
-		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, adopt, reroute, release-queue, re-author, merge-now or queue-merge", http.StatusBadRequest)
+		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, give-back-to-agents, adopt, reroute, release-queue, re-author, merge-now or queue-merge", http.StatusBadRequest)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -35,15 +36,41 @@ const (
 	rebaseMergeFollowedMax  = 6
 )
 
-// rebaseMergeStore is the follow-through store (swapped in tests).
-var rebaseMergeStore = func() *rebasemerge.Store { return rebasemerge.Shared() }
+// The three seams below (follow-through store, attempts ledger, clock) are
+// held in atomic pointers, mirroring runCodexModelProbe: the stall-fallback
+// sweep and the follow-through ticker read them from background goroutines
+// that outlive the test which started them, so a plain package var races a
+// later test's swap (the dashboard shuffle caught the pair — a leaked sweep
+// reading rebaseMergeStore while useRebaseMergeStore wrote it).
+
+// rebaseMergeStore is the follow-through store (swapped in tests via
+// setRebaseMergeStore).
+var rebaseMergeStoreSeam atomic.Pointer[func() *rebasemerge.Store]
+
+func init() { setRebaseMergeStore(rebasemerge.Shared) }
+
+func setRebaseMergeStore(fn func() *rebasemerge.Store) { rebaseMergeStoreSeam.Store(&fn) }
+
+func rebaseMergeStore() *rebasemerge.Store { return (*rebaseMergeStoreSeam.Load())() }
 
 // rebaseAttemptsStore is the fixer's rebase loop-guard ledger (the router
-// in cmd/hive writes it); tests swap it.
-var rebaseAttemptsStore = func() *rebasemerge.Attempts { return rebasemerge.SharedAttempts() }
+// in cmd/hive writes it); tests swap it via setRebaseAttemptsStore.
+var rebaseAttemptsStoreSeam atomic.Pointer[func() *rebasemerge.Attempts]
 
-// rebaseMergeNow is the clock (swapped in tests).
-var rebaseMergeNow = time.Now
+func init() { setRebaseAttemptsStore(rebasemerge.SharedAttempts) }
+
+func setRebaseAttemptsStore(fn func() *rebasemerge.Attempts) { rebaseAttemptsStoreSeam.Store(&fn) }
+
+func rebaseAttemptsStore() *rebasemerge.Attempts { return (*rebaseAttemptsStoreSeam.Load())() }
+
+// rebaseMergeNow is the clock (swapped in tests via setRebaseMergeNow).
+var rebaseMergeNowSeam atomic.Pointer[func() time.Time]
+
+func init() { setRebaseMergeNow(time.Now) }
+
+func setRebaseMergeNow(fn func() time.Time) { rebaseMergeNowSeam.Store(&fn) }
+
+func rebaseMergeNow() time.Time { return (*rebaseMergeNowSeam.Load())() }
 
 // rebaseMergeFollowThroughLabel / Consequence are the option text the
 // decision menu shows instead of "Merge PR…" when the
@@ -319,6 +346,12 @@ func (s *Server) driveRebaseMerge(ctx context.Context, store *rebasemerge.Store,
 			f.FailNow(now, "merge-refused: "+sentinelMergeRefusal(f.Number, on[0]), nil)
 			break
 		}
+		if train, held := gh.TrainHold(f.Repo, f.Number); held {
+			if s.logger != nil {
+				s.logger.Info("rebase-then-merge: waiting for the open train pull request", "repo", f.Repo, "number", f.Number, "train", train)
+			}
+			return
+		}
 		res, err := gh.MergePRVia(ctx, f.Repo, f.Number, "", head, ghpkg.PRAuditPathDashboard)
 		switch {
 		case err != nil:
@@ -424,6 +457,10 @@ type StageTrackerRebase struct {
 	Delivered bool `json:"delivered,omitempty"`
 }
 
+// stageTrackerRebaseQueuedWord leads the rebase text while no worker holds the
+// attempt.
+const stageTrackerRebaseQueuedWord = "Rebase queued"
+
 // applyRebaseAttempts stamps rebase onto PR rows with an open conflict
 // episode in the fixer's attempts ledger; a dispatched attempt names the
 // fixer and how long it has waited at now (hivecommons/hive#16023).
@@ -443,6 +480,11 @@ func applyRebaseAttempts(items []StageTrackerItem, now time.Time) {
 		}
 		it.Rebase = &StageTrackerRebase{Attempt: min(max(a.Count(), 1), rebasemerge.MaxRebaseAttempts), Max: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), Head: rebaseMergeShortSHA(a.Head()), Text: rebasemerge.AttemptTextAt(a, now),
 			Delivered: !a.Exhausted() && a.Delivered()}
+		if !a.Exhausted() && !it.Rebase.Delivered {
+			// Counted or routed, but no worker has it: "Rebasing" would name
+			// work nobody is doing (hivecommons/hive#26488).
+			it.Rebase.Text = stageTrackerRebaseQueuedWord + strings.TrimPrefix(it.Rebase.Text, "Rebasing")
+		}
 	}
 }
 

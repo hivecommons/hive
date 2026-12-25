@@ -162,6 +162,7 @@ var outboundSites = map[string]outboundSite{
 	"classify.(*jevDecider).call":                        machine(reasonModelPrompt),
 	"github.StartDeviceFlowWithScope":                    machine(reasonAuth),
 	"hivectl.(*Client).request":                          machine(reasonInternalAPI),
+	"hivectl.(*relayLaunchPlan).pullImageThroughAPI":     machine("container registry image pull: POST /images/create with no body; no text"),
 	"hivectl.Register":                                   machine(reasonInternalAPI),
 	"hivectl.Reissue":                                    machine(reasonInternalAPI),
 	"hivectl.SetContributorLeaderboardOptOut":            machine(reasonInternalAPI),

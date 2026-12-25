@@ -17,18 +17,18 @@ import (
 func useRebaseAttemptsStore(t *testing.T) *rebasemerge.Attempts {
 	t.Helper()
 	store := rebasemerge.NewAttempts("")
-	prev := rebaseAttemptsStore
-	rebaseAttemptsStore = func() *rebasemerge.Attempts { return store }
-	t.Cleanup(func() { rebaseAttemptsStore = prev })
+	prev := rebaseAttemptsStoreSeam.Load()
+	setRebaseAttemptsStore(func() *rebasemerge.Attempts { return store })
+	t.Cleanup(func() { rebaseAttemptsStoreSeam.Store(prev) })
 	return store
 }
 
 func useRebaseMergeStore(t *testing.T) *rebasemerge.Store {
 	t.Helper()
 	store := rebasemerge.NewStore(filepath.Join(t.TempDir(), "rm.json"))
-	prev := rebaseMergeStore
-	rebaseMergeStore = func() *rebasemerge.Store { return store }
-	t.Cleanup(func() { rebaseMergeStore = prev })
+	prev := rebaseMergeStoreSeam.Load()
+	setRebaseMergeStore(func() *rebasemerge.Store { return store })
+	t.Cleanup(func() { rebaseMergeStoreSeam.Store(prev) })
 	return store
 }
 
@@ -85,9 +85,9 @@ func TestDriveRebaseMergeGreenMergesAndConflictFails(t *testing.T) {
 	srv := newRepoItemDecisionServer(t, mock)
 	srv.operatorActionStore = newOperatorActionStore(filepath.Join(t.TempDir(), "ops.json"))
 	now := time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
-	prevNow := rebaseMergeNow
-	rebaseMergeNow = func() time.Time { return now }
-	t.Cleanup(func() { rebaseMergeNow = prevNow })
+	prevNow := rebaseMergeNowSeam.Load()
+	setRebaseMergeNow(func() time.Time { return now })
+	t.Cleanup(func() { rebaseMergeNowSeam.Store(prevNow) })
 
 	f := rebasemerge.Arm("testorg/testrepo", 8, "writer", "main", "feedfacefeedfacefeedfacefeedfacefeedface", false, now)
 	f.Kicked(now, "fixer")
@@ -215,8 +215,8 @@ func TestRebaseAttemptsPillAndFollowThroughExhaustion(t *testing.T) {
 	attempts := useRebaseAttemptsStore(t)
 	store := useRebaseMergeStore(t)
 	now := time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
-	rebaseMergeNow = func() time.Time { return now }
-	t.Cleanup(func() { rebaseMergeNow = time.Now })
+	setRebaseMergeNow(func() time.Time { return now })
+	t.Cleanup(func() { setRebaseMergeNow(time.Now) })
 
 	items := []StageTrackerItem{{Repo: "hivecommons/hive", Number: 15087, Kind: "pr", Stage: 90, Modifiers: []string{modNeedsRebase}}, {Repo: "hivecommons/hive", Number: 1, Kind: "pr", Stage: 90}}
 	applyRebaseAttempts(items, now)
@@ -225,13 +225,13 @@ func TestRebaseAttemptsPillAndFollowThroughExhaustion(t *testing.T) {
 	}
 	attempts.Observe("hivecommons/hive", 15087, "aaa1111aaa1111", now)
 	applyRebaseAttempts(items, now)
-	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Max != 2 || r.Exhausted || r.Head != "aaa1111" || r.Text != "Rebasing · attempt 1/2" {
+	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Max != 2 || r.Exhausted || r.Head != "aaa1111" || r.Text != "Rebase queued · attempt 1/2" {
 		t.Fatalf("attempt 1 pill = %+v", r)
 	}
 	// hivecommons/hive#16023: a dispatched attempt shows who it waits on.
 	attempts.Dispatch("hivecommons/hive", 15087, "scanner", now)
 	applyRebaseAttempts(items, now.Add(12*time.Minute))
-	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Text != "Rebasing · attempt 1/2 · waiting for scanner 12m" {
+	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Text != "Rebase queued · attempt 1/2 · waiting for scanner 12m" {
 		t.Fatalf("waiting pill = %+v", r)
 	}
 	attempts.Observe("hivecommons/hive", 15087, "bbb2222", now)
@@ -310,7 +310,7 @@ func TestRepoItemDecisionApproveOnDirtyPRQueuesRebase(t *testing.T) {
 	}
 	items := []StageTrackerItem{{Repo: "testorg/testrepo", Number: 8, Kind: "pr", Stage: 85}}
 	applyRebaseAttempts(items, time.Now())
-	if items[0].Rebase == nil || items[0].Rebase.Text != "Rebasing · attempt 1/2" {
+	if items[0].Rebase == nil || items[0].Rebase.Text != "Rebase queued · attempt 1/2" {
 		t.Fatalf("row = %+v", items[0].Rebase)
 	}
 
@@ -386,9 +386,9 @@ func TestDriveRebaseMergeForeignHeadFailsClosed(t *testing.T) {
 	srv := newRepoItemDecisionServer(t, mock)
 	srv.operatorActionStore = newOperatorActionStore(filepath.Join(t.TempDir(), "ops.json"))
 	now := time.Date(2026, 10, 29, 9, 0, 0, 0, time.UTC)
-	prevNow := rebaseMergeNow
-	rebaseMergeNow = func() time.Time { return now }
-	t.Cleanup(func() { rebaseMergeNow = prevNow })
+	prevNow := rebaseMergeNowSeam.Load()
+	setRebaseMergeNow(func() time.Time { return now })
+	t.Cleanup(func() { rebaseMergeNowSeam.Store(prevNow) })
 
 	f := rebasemerge.Arm("testorg/testrepo", 8, "writer", "main", "feedfacefeedfacefeedfacefeedfacefeedface", false, now)
 	f.Kicked(now, "fixer")

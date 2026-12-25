@@ -37,7 +37,9 @@ type contributeTrackerHold struct {
 // projection and its Withheld list) both call it, so the two cannot disagree
 // about what a tracker is. It reads only the candidate's own row: the
 // enumerator's is_tracker flag, unchanged, and the children the enumeration
-// put on it. No GitHub call.
+// put on it (the definition is github.RendersAsTracker's). No GitHub call. An
+// issue a merged pull request covered in part is no tracker; its rule is
+// partialRemainderRefusal.
 func contributeTrackerHoldFor(issue map[string]any) contributeTrackerHold {
 	if isTracker, _ := issue["is_tracker"].(bool); isTracker {
 		return contributeTrackerHold{held: true}

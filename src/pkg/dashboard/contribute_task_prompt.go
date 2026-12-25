@@ -103,7 +103,7 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			sourceLabel(ref.SourceType), ref.URL)
 	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.UnparkDecision) +
+		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.issueHint()) +
 			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
 			artifactCommitTrailers(issueRef)
 	}
@@ -456,21 +456,32 @@ type taskPromptRepoHints struct {
 	DraftFirst bool
 	// UnparkDecision is the standing accepted un-park decision on the issue
 	// (github.Issue.UnparkDecision, hivecommons/hive#23238): non-empty only
-	// when the accepted un-park reply is newer than any later maintainer
-	// comment.
+	// while the accepted un-park reply stands: a later maintainer decision
+	// command or explicit withdrawal empties it, other comments do not.
 	UnparkDecision string
+	// RemainderAsk is set on an issue merged pull requests already did part of
+	// (partialRemainderAsk).
+	RemainderAsk string
+}
+
+// issueHint is what the assigning hive knows about the issue beyond its text:
+// the maintainer's decision, then what is asked of a partly done one.
+func (h taskPromptRepoHints) issueHint() string {
+	out := ""
+	for _, line := range []string{ghpkg.UnparkDecisionInstruction(h.UnparkDecision), h.RemainderAsk} {
+		if line != "" {
+			out += " " + line
+		}
+	}
+	return out
 }
 
 // Forgejo credentials are delivered asynchronously to a separate private
 // cache; the relay substitutes its actual path when dispatching this prompt.
-func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, unparkDecision string) string {
+func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisionHint string) string {
 	branch := "the repository's required target branch (consult AGENTS.md and CONTRIBUTING; use its default branch only if neither specifies one)"
 	if strings.TrimSpace(base) != "" {
 		branch = fmt.Sprintf("%q", base)
-	}
-	decisionHint := ""
-	if line := ghpkg.UnparkDecisionInstruction(unparkDecision); line != "" {
-		decisionHint = " " + line
 	}
 	repoURL := strings.TrimRight(host, "/") + "/" + ref.Repo
 	return fmt.Sprintf(
@@ -684,10 +695,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 	if companions := config.CompanionCheckoutInstruction(repoFull, hints.Host, config.PlanCompanionCheckouts("$HIVE_WORKSPACE_DIR", repoFull, hints.Companions)); companions != "" {
 		checkoutHint += companions + " "
 	}
-	decisionHint := ""
-	if line := ghpkg.UnparkDecisionInstruction(hints.UnparkDecision); line != "" {
-		decisionHint = " " + line
-	}
+	decisionHint := hints.issueHint()
 
 	return fmt.Sprintf(
 		"You are a contributor to the %s hive. Work on issue %s: \"%s\".%s%s "+
@@ -828,6 +836,19 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"'<!-- hive:blocked-on issue=<owner>/<repo>#<number> -->' on the first "+
 			"line of that comment (for an open PR, 'pr=' instead of 'issue='), so "+
 			"hive keeps the label until that issue closes and then lifts it itself. "+
+			// hivecommons/hive#26504: the outside-event form. A wait that is
+			// neither a GitHub item nor a person's action — a first usage
+			// report, an upstream change, a date — had no marker, so agents
+			// picked owner-action and the row asked the owner for something
+			// nobody can do. The outside-event form says whose turn it is
+			// not; the sweep re-triages the issue on the recheck date.
+			"When what it waits on is not a GitHub issue or pull request but an "+
+			"outside event nobody in the project can bring about — a first usage "+
+			"report, an upstream change, a date — put '<!-- hive:blocked-on "+
+			"kind=outside-event reason=\"<one line>\" recheck=\"<RFC3339>\" -->' on "+
+			"the first line of that comment instead (omit recheck when no date "+
+			"applies): the row then reads 'Waiting on an outside event', is "+
+			"nobody's turn, and the hive re-triages it on the recheck date. "+
 			"Never edit someone else's PR "+
 			"body to add 'Fixes #N': if that PR's merge should close this issue, say so "+
 			"in a comment on the PR instead, noting that only a maintainer editing the "+

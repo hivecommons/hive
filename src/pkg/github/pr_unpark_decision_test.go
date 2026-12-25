@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,8 +130,10 @@ func TestSweepIssueUnparkCommandsDecisionOnHivePRRoutesFixKick(t *testing.T) {
 			t.Fatalf("reply missing %q:\n%s", want, reply)
 		}
 	}
-	if len(rec.added[liveDecisionPR]) != 0 || len(rec.removed[liveDecisionPR]) != 0 {
-		t.Fatalf("labels touched on a PR outside the stage engine: added %v removed %v", rec.added[liveDecisionPR], rec.removed[liveDecisionPR])
+	// The answered park label comes off with the decision, as it does for the
+	// dashboard's; every other stage write is the engine's.
+	if removed := rec.removed[liveDecisionPR]; len(rec.added[liveDecisionPR]) != 0 || len(removed) != 1 || removed[0] != PRNeedsDecisionStageLabel {
+		t.Fatalf("labels = added %v removed %v, want only the 085 label off", rec.added[liveDecisionPR], removed)
 	}
 	// The stage moves in the same breath as the reply, through the engine.
 	facts := prDecisionFacts(t, c)
@@ -409,6 +412,7 @@ func TestSweepIssueUnparkCommandsPRIgnoresUntrustedAndUnparked(t *testing.T) {
 		permissions map[string]string
 		trusted     func(string) bool
 		wantSeen    int
+		wantReplies int
 	}{
 		{
 			name:        "commenter without repo write is ignored",
@@ -438,11 +442,15 @@ func TestSweepIssueUnparkCommandsPRIgnoresUntrustedAndUnparked(t *testing.T) {
 			wantSeen:    1,
 		},
 		{
-			name:        "prose on a PR gets no reply",
+			// hivecommons/hive#26482: prose from someone who may answer the
+			// open question gets one reply naming the command form
+			// (replyPRPlainDecisionComment); it is still never acted on.
+			name:        "prose on a PR parked for a decision gets the command form",
 			issue:       hiveParkedPR(humanComment(1, "clubanderson", "yes, go ahead")),
 			permissions: map[string]string{"clubanderson": "admin"},
 			trusted:     trustedMergerSet("clubanderson"),
 			wantSeen:    1,
+			wantReplies: 1,
 		},
 		{
 			name:        "PR outside 070 and 085 is not read",
@@ -467,11 +475,11 @@ func TestSweepIssueUnparkCommandsPRIgnoresUntrustedAndUnparked(t *testing.T) {
 			if err != nil {
 				t.Fatalf("sweep: %v", err)
 			}
-			if result.Seen != tt.wantSeen || len(result.PRDecisions) != 0 || result.Replies != 0 || store.Len() != 0 {
+			if result.Seen != tt.wantSeen || len(result.PRDecisions) != 0 || result.Replies != tt.wantReplies || store.Len() != 0 {
 				t.Fatalf("result = %+v store=%d", result, store.Len())
 			}
-			if n := tt.issue.Number; len(rec.posted[n]) != 0 {
-				t.Fatalf("posted = %v, want silence", rec.posted[n])
+			if n := tt.issue.Number; len(rec.posted[n]) != tt.wantReplies {
+				t.Fatalf("posted = %v, want %d", rec.posted[n], tt.wantReplies)
 			}
 		})
 	}
@@ -996,11 +1004,10 @@ func TestSweepIssueUnparkCommandsHelpOnAdoptedPR(t *testing.T) {
 	}
 }
 
-// The comment path lifts no park labels (the stage engine reads the
-// decision), and with `needs-human` still on an adopted PR the engine keeps
-// the park instead of the adoption. Such a PR is not read as the hive's:
-// no record, no fixer promise, the review-side reply as before.
-func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRWithNeedsHumanKeepsReviewReply(t *testing.T) {
+// `needs-human` on a PR the hive adopted in place comes off with the
+// direction, so the hive's fixer gets it like on any PR the hive owns
+// (hivecommons/hive#26560).
+func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRWithNeedsHumanRoutesHiveFixer(t *testing.T) {
 	const number = 1309
 	adoptInPlace(t, number, liveDecisionHead)
 	pr := adoptedClankerPR(number, humanComment(4545, "maintainer", "/hive decision make CI green"))
@@ -1012,11 +1019,11 @@ func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRWithNeedsHumanKeepsReviewRep
 		t.Fatalf("sweep: %v", err)
 	}
 	reply := strings.Join(rec.posted[number], "\n")
-	if len(result.PRDecisions) != 0 || store.Len() != 0 || len(prDecisionFacts(t, c)) != 0 || !strings.Contains(reply, "did not open this PR") || strings.Contains(reply, "hive's own fixer") {
+	if len(result.PRDecisions) != 1 || store.Len() != 1 || len(prDecisionFacts(t, c)) != 1 || !strings.Contains(reply, "hive's own fixer") {
 		t.Fatalf("needs-human adopted PR: result = %+v reply = %q", result, reply)
 	}
-	if len(rec.removed[number]) != 0 {
-		t.Fatalf("the comment path lifted labels: %v", rec.removed[number])
+	if !slices.Contains(rec.removed[number], issueNeedsHumanLabel) {
+		t.Fatalf("needs-human stayed on: removed %v", rec.removed[number])
 	}
 }
 

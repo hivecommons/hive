@@ -132,14 +132,31 @@ const (
 	reworkReasonLaneChanges         = "contributor-lane:changes-requested"
 )
 
+// reworkReasonsConflicting are the lane reasons that say a row's problem is
+// its base: it conflicts with its base or wears needs-rebase. Both base-only
+// readers — stageTrackerReworkDefects below and the merge-train hand-out's
+// stageTrackerBaseOnly (merge_train_handout.go) — match this one list on the
+// reason after stagelabels.HumanApprovedReason, so the two base_only fields
+// cannot drift apart and a reason-vocabulary fix lands in one place.
+var reworkReasonsConflicting = []string{stagelabels.LaneReasonConflicting, reworkReasonNotMergeable, reworkReasonNeedsRebaseLabel}
+
 // stageTrackerReworkDefects reads a row's defects. Activity is evidence only
 // for the head it was read on, so a verdict on an older head is not an ask on
 // this one; the recorded reason speaks for a row whose activity has not been
-// read yet.
+// read yet. A changes-requested reason the stage pass recorded on a commit
+// the PR has since replaced (ReasonHead) is no ask on this head either: the
+// author pushed past it, and until the pass reads the new head it is the
+// reviewer's to look at again, not a worker's (hivecommons/hive#26470).
 func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 	var d reworkDefects
+	// headMatches is the one rule for "recorded on this head": a head nobody
+	// recorded (either side empty) counts as a match, so a row read before
+	// heads were stamped keeps the old, stricter on-head interpretation.
+	headMatches := func(recorded string) bool {
+		return it.Head == "" || recorded == "" || strings.EqualFold(recorded, it.Head)
+	}
 	onHead := func(a *StageTrackerActivity) bool {
-		return a != nil && (it.Head == "" || a.Head == "" || strings.EqualFold(a.Head, it.Head))
+		return a != nil && headMatches(a.Head)
 	}
 	if a := it.CIActivity; onHead(a) && (strings.EqualFold(a.State, "failing") || a.ChecksFailed > 0 || len(a.ChecksFailing) > 0) {
 		d.CheckFailing = true
@@ -158,26 +175,30 @@ func stageTrackerReworkDefects(it StageTrackerItem) reworkDefects {
 	reason, _ := stagelabels.HumanApprovedReason(it.Reason)
 	reason = strings.ToLower(strings.TrimSpace(reason))
 	switch {
-	case reason == stagelabels.LaneReasonConflicting, reason == reworkReasonNotMergeable, reason == reworkReasonNeedsRebaseLabel:
+	case slices.Contains(reworkReasonsConflicting, reason):
 		d.Conflicting = true
 	case strings.HasPrefix(reason, reworkReasonRequiredCheckPrefix), strings.HasPrefix(reason, reworkReasonCheckPrefix),
 		strings.HasPrefix(reason, reworkReasonOptionalCheckPrefix):
 		d.CheckFailing = true
 	case reason == reworkReasonChangesRequested, reason == stagelabels.LaneReasonChangesRequested,
 		reason == stagelabels.LaneReasonHumanChangesRequested, reason == reworkReasonLaneChanges:
-		d.ChangesRequested = true
+		if headMatches(it.ReasonHead) {
+			d.ChangesRequested = true
+		}
 	}
 	return d
 }
 
-// reworkTrainWithhold is the merge-train hook (hivecommons/hive#26263, not
-// built yet): only the front of a train should get a new head, and a waiting
-// member whose only problem is its base should be rebased by nobody, since the
-// merge ahead of it moves the base again. When that rule exists it answers
-// here with the words the withheld row carries, and both hand-out paths honor
-// it with no further change, because both read the lane's verdict. Until then
-// nothing is withheld for a train, and base-only rework is ordered after
-// rework with a defect of its own instead (contribute.rework_base_only_last).
+// reworkTrainWithhold is a per-row merge-train hook that withholds nothing by
+// default. The rule itself (hivecommons/hive#26263: only the front of a train
+// gets a new head, and a waiting member whose only problem is its base is
+// rebased by nobody) is built, and is applied to the assembled lane rather
+// than here: arrangeLaneTrains (merge_train_handout.go) moves such a member to
+// the withheld rows as merge_train_waits_for_front, and both hand-out paths of
+// this rework read that lane. Words returned here withhold a single row as
+// in_flight before the lane is arranged. Separately, base-only rework that is
+// offered is ordered after rework with a defect of its own
+// (contribute.rework_base_only_last).
 var reworkTrainWithhold = func(StageTrackerItem, reworkDefects) string { return "" }
 
 // hiveAuthoredReworkResidentWorking reports that the hive's own fixer is on
@@ -224,7 +245,7 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.Head, it.Title, it.URL); held {
 		return authorOwnedLaneVerdict{withheldReason: row.Reason, detail: row.Detail}
 	}
-	if hold := stageTrackerAuthorOwnedLaneHold(it); hold != "" {
+	if hold := hiveAuthoredReworkLaneHold(it); hold != "" {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hold}
 	}
 	if it.Deferral != nil {
@@ -257,7 +278,33 @@ func (s *Server) hiveAuthoredReworkLaneVerdict(it StageTrackerItem, role string,
 	if hold := reworkTrainWithhold(it, defects); hold != "" {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hold}
 	}
+	if rec, exhausted, _ := claims.noProgressAt(role, it.Repo, it.Number, it.Head); exhausted {
+		// The lane already spent its turns on this head and none of them
+		// pushed (hivecommons/hive#25999). The release answer reports the
+		// bound for every issue role's lane, this one included, so the
+		// verdict must withhold what the answer says the lane withholds:
+		// without this leg a hive-authored rework row kept being handed to
+		// worker after worker on the same head while the answer claimed
+		// the lane had stopped offering it.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(rec)}
+	}
 	return authorOwnedLaneVerdict{admitted: true}
+}
+
+// hiveAuthoredReworkLaneHold is stageTrackerAuthorOwnedLaneHold for the hive's
+// own PR, with one difference: a "pushed" head that conflicts with its base
+// does not hold the row. At 070 the push pill reads "pushed" until the head
+// changes (stageTrackerPushSettling), and no CI run or re-review ends a
+// conflict, so holding on it kept a conflicting PR from every worker for as
+// long as nobody pushed (hivecommons/hive#26533). Checks still running on
+// the head, same-head checks running again (push state "checking"), a rework
+// its lane holds and a maintainer's hold apply as before.
+func hiveAuthoredReworkLaneHold(it StageTrackerItem) string {
+	if it.Push != nil && it.Push.State == pushStatePushed && stageTrackerReworkDefects(it).Conflicting {
+		// it is a copy: the caller's row keeps its push.
+		it.Push = nil
+	}
+	return stageTrackerAuthorOwnedLaneHold(it)
 }
 
 // hiveAuthoredReworkPushRefusal says why login may not be handed a

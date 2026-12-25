@@ -269,44 +269,64 @@ type HeartbeatGPUSummary struct {
 }
 
 type HeartbeatPayload struct {
-	HiveID                       string                          `json:"hive_id"`
-	Org                          string                          `json:"org"`
-	Repos                        []string                        `json:"repos"`
-	PrimaryRepo                  string                          `json:"primary_repo"`
-	ProjectName                  *string                         `json:"project_name"`
-	Description                  *string                         `json:"description,omitempty"`
-	AIAuthor                     string                          `json:"ai_author,omitempty"`
-	AIAuthorEffective            string                          `json:"ai_author_effective,omitempty"`
-	GitHubAPIURL                 string                          `json:"github_api_url,omitempty"`
-	ACMMLevel                    int                             `json:"acmm_level"`
-	Agents                       []AgentSummary                  `json:"agents"`
-	Governor                     GovernorSummary                 `json:"governor"`
-	Tokens24h                    int64                           `json:"tokens_24h"`
-	Contributors                 ContributorSummary              `json:"contributors"`
-	Runs                         *RunsSummary                    `json:"runs,omitempty"`
-	Leaderboard                  []LeaderboardEntry              `json:"leaderboard"`
-	ActiveSessionUsers           []string                        `json:"active_session_users,omitempty"`
-	EngagedSessionUsers          []string                        `json:"engaged_session_users,omitempty"`
-	DashboardTokenHash           string                          `json:"dashboard_token_hash,omitempty"`
-	UserLastActions              map[string]string               `json:"user_last_actions,omitempty"`
-	AuditChainSeq                int64                           `json:"audit_chain_seq,omitempty"`
-	AuditChainHead               string                          `json:"audit_chain_head,omitempty"`
-	StartedAt                    string                          `json:"started_at,omitempty"`
-	OpenFDs                      int                             `json:"open_fds,omitempty"`
-	FDSoftLimit                  uint64                          `json:"fd_soft_limit,omitempty"`
-	DataVolume                   *spoke.DataVolumeReport         `json:"data_volume,omitempty"`
-	HubTunnel                    *spoke.HubTunnelReport          `json:"hub_tunnel,omitempty"`
-	Reporter                     string                          `json:"reporter,omitempty"`
-	AdvisoryLastPostedAt         string                          `json:"advisory_last_posted_at,omitempty"`
-	AdvisoryError                string                          `json:"advisory_error,omitempty"`
-	AdvisoryFindingCount         int                             `json:"advisory_finding_count,omitempty"`
-	AdvisoryOverflowCount        int                             `json:"advisory_overflow_count,omitempty"`
-	InferenceAuthError           string                          `json:"inference_auth_error,omitempty"`
-	ProviderLimitReason          string                          `json:"provider_limit_reason,omitempty"`
-	ProviderLimitRebuffs         int                             `json:"provider_limit_rebuffs,omitempty"`
-	ProviderLimitHiveWide        bool                            `json:"provider_limit_hive_wide,omitempty"`
-	ProviderLimitAgents          []string                        `json:"provider_limit_agents,omitempty"`
-	Providers                    []crux.ProviderStatus           `json:"providers,omitempty"`
+	HiveID      string   `json:"hive_id"`
+	Org         string   `json:"org"`
+	Repos       []string `json:"repos"`
+	PrimaryRepo string   `json:"primary_repo"`
+	ProjectName *string  `json:"project_name"`
+	Description *string  `json:"description,omitempty"`
+	// Charter is the spoke's project.charter scope statement
+	// (hivecommons/hive#26148, RFC #5691 slice 1). Pointer like Description:
+	// nil (older spokes, cached beats) preserves the stored value; an
+	// explicit string — empty included — is the spoke's current truth. Keep
+	// in step with spoke.HeartbeatPayload.Charter.
+	Charter               *string                 `json:"charter,omitempty"`
+	AIAuthor              string                  `json:"ai_author,omitempty"`
+	AIAuthorEffective     string                  `json:"ai_author_effective,omitempty"`
+	GitHubAPIURL          string                  `json:"github_api_url,omitempty"`
+	ACMMLevel             int                     `json:"acmm_level"`
+	Agents                []AgentSummary          `json:"agents"`
+	Governor              GovernorSummary         `json:"governor"`
+	Tokens24h             int64                   `json:"tokens_24h"`
+	Contributors          ContributorSummary      `json:"contributors"`
+	Runs                  *RunsSummary            `json:"runs,omitempty"`
+	Leaderboard           []LeaderboardEntry      `json:"leaderboard"`
+	ActiveSessionUsers    []string                `json:"active_session_users,omitempty"`
+	EngagedSessionUsers   []string                `json:"engaged_session_users,omitempty"`
+	DashboardTokenHash    string                  `json:"dashboard_token_hash,omitempty"`
+	UserLastActions       map[string]string       `json:"user_last_actions,omitempty"`
+	AuditChainSeq         int64                   `json:"audit_chain_seq,omitempty"`
+	AuditChainHead        string                  `json:"audit_chain_head,omitempty"`
+	StartedAt             string                  `json:"started_at,omitempty"`
+	OpenFDs               int                     `json:"open_fds,omitempty"`
+	FDSoftLimit           uint64                  `json:"fd_soft_limit,omitempty"`
+	DataVolume            *spoke.DataVolumeReport `json:"data_volume,omitempty"`
+	HubTunnel             *spoke.HubTunnelReport  `json:"hub_tunnel,omitempty"`
+	Reporter              string                  `json:"reporter,omitempty"`
+	AdvisoryLastPostedAt  string                  `json:"advisory_last_posted_at,omitempty"`
+	AdvisoryError         string                  `json:"advisory_error,omitempty"`
+	AdvisoryFindingCount  int                     `json:"advisory_finding_count,omitempty"`
+	AdvisoryOverflowCount int                     `json:"advisory_overflow_count,omitempty"`
+	InferenceAuthError    string                  `json:"inference_auth_error,omitempty"`
+	ProviderLimitReason   string                  `json:"provider_limit_reason,omitempty"`
+	ProviderLimitRebuffs  int                     `json:"provider_limit_rebuffs,omitempty"`
+	ProviderLimitHiveWide bool                    `json:"provider_limit_hive_wide,omitempty"`
+	ProviderLimitAgents   []string                `json:"provider_limit_agents,omitempty"`
+	Providers             []crux.ProviderStatus   `json:"providers,omitempty"`
+	// ProviderHeadroom is the spoke's per-provider normalized capacity
+	// reading (RFC #5698 limit windows) for fleet-level aggregation
+	// (hivecommons/hive#26148, RFC #5691 slice 2). Nil (older spokes, beats
+	// from a spoke with no rotation manager or headroom publisher) preserves
+	// the hub's stored value. Keep in step with
+	// spoke.HeartbeatPayload.ProviderHeadroom.
+	ProviderHeadroom []spoke.FleetProviderHeadroom `json:"provider_headroom,omitempty"`
+	// GitHubAppBudget is the spoke's reading of the GitHub App installation
+	// budget it spends (hivecommons/hive#26148, RFC #5691 slice 3):
+	// installation rate-limit remaining and reset from the passive
+	// core-bucket snapshot. Nil (older spokes, PAT-authed hives, no reading
+	// yet) preserves the hub's stored value. Keep in step with
+	// spoke.HeartbeatPayload.GitHubAppBudget.
+	GitHubAppBudget              *spoke.GitHubAppBudgetReport    `json:"github_app_budget,omitempty"`
 	Health                       map[string]any                  `json:"health"`
 	DashboardURL                 string                          `json:"dashboard_url"`
 	LastWriteCapableKickAt       string                          `json:"last_write_capable_kick_at,omitempty"`
@@ -429,6 +449,16 @@ func validatedHeartbeatDescription(description *string) string {
 		return ""
 	}
 	return strings.TrimSpace(*description)
+}
+
+// validatedHeartbeatCharter is the charter twin of
+// validatedHeartbeatDescription: an invalid spoke-reported charter is
+// dropped, never rejected, so the rest of the heartbeat still lands.
+func validatedHeartbeatCharter(charter *string) string {
+	if charter == nil || config.ValidateSpokeCharter(*charter) != nil {
+		return ""
+	}
+	return strings.TrimSpace(*charter)
 }
 
 // HeartbeatSkinApply is one skin apply result a spoke reports.
@@ -556,9 +586,10 @@ type HeartbeatResponse struct {
 	// skips its drain for this instruction only.
 	UpgradeInterrupt bool `json:"upgrade_interrupt,omitempty"`
 	// UpgradeChannelTag names the release channel whose tag already carries
-	// UpgradeTo (or a newer build), so a channel-following spoke rolls once on
-	// that tag instead of pinning to the SHA tag (#17978). Empty keeps the
-	// pin. Decoded by spoke.HeartbeatResponse.UpgradeChannelTag.
+	// UpgradeTo (or a newer build). Spokes pin the roll to the target's
+	// immutable per-SHA image either way (#26212); the hint stays on the wire
+	// for older spokes, which roll once on the channel tag (#17978), and for
+	// logging. Decoded by spoke.HeartbeatResponse.UpgradeChannelTag.
 	UpgradeChannelTag  string   `json:"upgrade_channel_tag,omitempty"`
 	HubGitHash         string   `json:"hub_git_hash,omitempty"`
 	LatestSHA          string   `json:"latest_sha,omitempty"`

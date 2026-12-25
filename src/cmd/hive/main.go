@@ -224,6 +224,55 @@ func heartbeatProviders(cfg *config.Config, agents []spoke.AgentSummary) []crux.
 	return spoke.ProviderStatusForHeartbeat(agents)
 }
 
+// fleetHeadroomForHeartbeat is the per-provider normalized capacity reading
+// (RFC #5698 limit windows) the spoke reports for fleet-level aggregation on
+// the hub (hivecommons/hive#26148, RFC #5691 slice 2). It reads the last
+// stored probe snapshot — never probes itself — so it is cheap enough for
+// every beat. Nil when this hive runs no headroom reporter (no rotation
+// manager and no publish-only publisher): the hub then preserves its stored
+// value instead of reading the omission as "no headroom".
+func (b *boot) fleetHeadroomForHeartbeat() []spoke.FleetProviderHeadroom {
+	reporter := b.headroomReporter()
+	if reporter == nil {
+		return nil
+	}
+	return spoke.FleetHeadroomFromResponse(reporter.HeadroomResponse(), b.cfg.Governor.Rotation.Providers)
+}
+
+// githubAppBudgetForHeartbeat is the GitHub App installation budget reading
+// (RFC #5691 slice 3, hivecommons/hive#26148) the spoke reports so the hub
+// can render fleet budget pressure keyed by App/installation ID. It reads
+// the passive core-bucket snapshot the REST transport already maintains —
+// never spends an API call — and reports only when the hive's live GitHub
+// client authenticates as an App installation and a reading exists. Nil
+// otherwise (older semantics: PAT-authed hive, or no GitHub call has
+// produced headers yet): the hub preserves its stored value instead of
+// reading the omission as "no budget".
+func (b *boot) githubAppBudgetForHeartbeat() *spoke.GitHubAppBudgetReport {
+	// The gate is the live auth mode, never the raw config fields: a
+	// placeholder app_id (config.PlaceholderAppID passes a bare
+	// `AppID > 0` test) or a real-App hive whose key never resolved runs its
+	// transport on a PAT, and that PAT's user-account core bucket must not
+	// be reported under the configured App/installation IDs as installation
+	// pressure (#26772 review). Client.AppAuth is nil exactly when the
+	// client authenticates with a static token, across every rebuild path
+	// (adoptGitHubClient republishes the pair). The IDs come from the same
+	// live AppAuth, so they name the installation whose budget the transport
+	// is actually spending — including after healGitHubAppInstallation or
+	// AdoptInstallationID corrected a stale config value in place.
+	auth := b.currentGitHubClient().AppAuth()
+	if auth == nil {
+		return nil
+	}
+	ev, ok := github.CoreRateLimitEvidence()
+	if !ok {
+		return nil
+	}
+	return spoke.GitHubAppBudgetFromCoreReading(
+		auth.AppID(), auth.InstallationID(), b.cfg.GitHub.AppSlug,
+		ev.Remaining, ev.Limit, ev.Reset, ev.ObservedAt)
+}
+
 func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.State, currentMode, name string, proc *crux.Process, onDemandFromPack map[string]bool) hub.AgentActivity {
 	act := hub.AgentActivity{
 		Paused:         proc.Paused,
@@ -878,6 +927,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.ReviewHeadsWarnings(b.cfg) {
 		b.logger.Warn("review heads config", "issue", warning)
 	}
+	if msg := reviewOffVerdictConfigError(b.cfg); msg != "" {
+		b.logger.Warn("review config contradiction — owner action required", "issue", msg)
+	}
 	startupRepoTargetIssue := config.ValidateRepoTargets(b.cfg)
 	if startupRepoTargetIssue != nil {
 		b.logger.Warn("repo target misconfigured — owner action required",
@@ -977,7 +1029,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 		// termination grace, and a cycle still evaluating PRs when the
 		// process is killed leaves no close record (hivecommons/hive#24638).
 		evalCancel()
-		b.preShutdownHooks.run()
+		b.preShutdownHooks.run(b.logger)
 		cancel()
 	}()
 	return true
@@ -1201,6 +1253,12 @@ func (b *boot) wireBootClosures() {
 			AgentMgr:                 b.agentMgr,
 			Sessions:                 b.userSessionRuntime(),
 			CruxRuntimeHealth:        cruxRuntimeHealthFunc(b.cruxSupervision),
+			MutationLedgerStats: func() any {
+				if b.mutationLedgerStats == nil {
+					return nil
+				}
+				return b.mutationLedgerStats()
+			},
 			// Provider gateways (#5565 slice 3): concrete openrouter/watsonx/
 			// linearagent adapters behind the dashboard's consumer-defined
 			// interfaces — this composition root is the only non-test place that
@@ -1247,6 +1305,7 @@ func (b *boot) wireBootClosures() {
 			WebhookWake:             b.webhookWakeFunc(),
 			SweepNudge:              b.sweepNudgeFunc(),
 			BasePreparation:         b.basePreparationReader(),
+			MergeTrainStacks:        b.mergeTrainStackReader(),
 			ApplyWebhookItems:       b.applyWebhookItemsFunc(),
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
@@ -1667,8 +1726,10 @@ func (b *boot) bootGovernor() {
 	// person's-PR base gate already trusts the same record.
 	// The churn guard (#7995) withholds an issue from contributors until a
 	// maintainer says what is left; the hive's own kicks follow it too (#25707).
+	// A standing owner direction is that answer here too.
 	b.sched.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
-		return getClaimLedger(b.logger).Churn(repo, number)
+		churn, ok := getClaimLedger(b.logger).Churn(repo, number)
+		return churnSinceDirection(stagelabels.Shared(), qualifyClaimRepo(b.cfg.Project.Org, repo), number, churn), ok
 	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
@@ -1909,6 +1970,7 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 	}
 	installMutationSelfReportHooks(boundary)
 	b.mutationBoundary = boundary
+	b.mutationLedgerStats = func() any { return ledger.Stats() }
 	b.applyGitHubClientMutationBoundary(b.ghClient)
 	b.logger.Info("mutation convergence boundary wired", "mode", mode, "state_dir", stateDir)
 
@@ -2065,21 +2127,21 @@ func experimentAgentEnv(cfg *config.Config, getenv func(string) string) map[stri
 }
 
 // taskMCPURLForAgents is the bare task MCP endpoint handed to hub-launched
-// agents. It deliberately carries no credential: until #8348 it embedded the
-// dashboard auth token, so every agent (and anything it forwarded the URL to)
-// held dashboard-wide authority. The per-launch credential is minted by
-// taskMCPLaunchTokenForAgents and attached by the agent manager at launch.
+// agents, on the local port: they run beside the dashboard, and the hub cannot
+// proxy to every spoke. It carries no credential: until #8348 it embedded the
+// dashboard auth token, giving agents dashboard-wide authority. The per-launch
+// one is minted by taskMCPLaunchTokenForAgents and attached at launch.
 func (b *boot) taskMCPURLForAgents() string {
 	if b == nil || b.cfg == nil || b.dashboardURLForFreshHeartbeat == nil {
 		return ""
 	}
-	return strings.TrimRight(b.dashboardURLForFreshHeartbeat(), "/") + taskmcp.EndpointPath
+	return fmt.Sprintf("http://localhost:%d", b.cfg.Dashboard.Port) + taskmcp.EndpointPath
 }
 
 // resolveSpokeDashboardURL is the single resolver for the URL of THIS spoke's
-// dashboard, shared by both heartbeat paths and the task MCP URL handed to
-// hub-launched agents so they cannot drift (#10282). servedHost reports the
-// host the spoke's own Route/Ingress serves ("" when unknown).
+// dashboard, shared by both heartbeat paths so they cannot drift (#10282).
+// Agents get the local port instead (taskMCPURLForAgents). servedHost reports
+// the host the spoke's own Route/Ingress serves ("" when unknown).
 //
 // The synthesised "<hiveID>.<hub host>" is only correct when this spoke is
 // fronted by the hub's wildcard domain, so it is used only when the hub is
@@ -2553,6 +2615,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		return automerge.NativeMergeQueuePolicy{Enabled: q.Enabled, Repos: q.RepoSet(), Bases: q.BaseSet(),
 			SkipCurrentBaseGate: q.SkipCurrentBaseGate, ProbeTTL: q.EffectiveProbeTTL()}
 	}
+	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
+		t := b.cfg.AutoMerge.TrainPullRequest
+		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
 	}
@@ -2666,6 +2733,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// of a contributor PR whose head would not replay onto the base
 	// (hivecommons/hive#15307), with RequestedBy naming it.
 	autoMergeOpts.MergeTrain = func() automerge.MergeTrainPolicy { return mergeTrainPolicyFrom(b.cfg) }
+	// hub.priority_items: the merge train orders by the classifier the
+	// hand-out lanes read. Resolved lazily, like ContributorNudge above:
+	// b.dashSrv is nil here, and PriorityItemClassifier is safe on nil.
+	autoMergeOpts.PriorityItems = func() *github.PriorityItemClassifier { return b.dashSrv.PriorityItemClassifier() }
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
@@ -2959,6 +3030,9 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// Report a contributor lane that requires a verdict review dispatch can
+	// never produce as a config error on load (hivecommons/hive#25484).
+	b.syncConfigContradictionAlerts()
 	// The dashboard server now exists, so the clanker-requested policy's
 	// mode-entry state and safety-limit seed can be reconciled for a client
 	// configured earlier in boot (#23935).
@@ -2970,7 +3044,15 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
-	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
+		if b.cfg == nil {
+			return config.HubConfig{}
+		}
+		return b.cfg.Hub
+	}})
+	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
+		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
+	})
 	b.dashSrv.SetMutationStats(func() interface{} {
 		if b.mutationStats == nil {
 			return nil
@@ -3344,6 +3426,19 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// before any proxied traffic leaves totals unchanged.
 	if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
 		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
+	}
+	// #26111 stage 3: report-only ccusage parallel run. Mode current (the
+	// default) leaves it off; totals and budget input never change.
+	if src := b.cfg.Tokens.Source; src != nil && b.cfg.Tokens.SourceMode() != config.TokenSourceModeCurrent {
+		if err := b.tokenCollector.SetSourceDiff(tokens.SourceDiffSettings{
+			Mode:         b.cfg.Tokens.SourceMode(),
+			Path:         src.CCUsage.Path,
+			Version:      src.CCUsage.Version,
+			Backends:     src.CCUsage.Backends,
+			ParallelDiff: src.CCUsage.ParallelDiff,
+		}); err != nil {
+			b.logger.Warn("ccusage parallel run disabled", "error", err)
+		}
 	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
@@ -4762,6 +4857,7 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Info("github token client rebuilt after config reload")
 		}
 
+		b.syncConfigContradictionAlerts()
 		b.refreshDashboard()
 		return prevACMMLevel, nextACMMLevel
 	}
@@ -4769,7 +4865,13 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	config.SetSaveObserver(b.configWatcher.SkipNext)
 	// A save's own write is skipped above, so no reload republishes the
 	// sweeps' config copy after it; every successful save does it instead.
-	config.SetAfterSaveObserver(b.requestSweepConfigPublish)
+	// Every save also re-checks the config contradictions, so a dashboard or
+	// API save that creates or resolves one updates the banner at once
+	// (hivecommons/hive#25484).
+	config.SetAfterSaveObserver(func() {
+		b.requestSweepConfigPublish()
+		b.syncConfigContradictionAlerts()
+	})
 	b.dashSrv.SetSkipReloadFunc(b.configWatcher.SkipNext)
 	// A save that refuses to overwrite a file edited on disk asks for a
 	// reload, so the edit reaches memory even if no watch event arrived
@@ -4994,6 +5096,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
 		})
+		// Per-lane read_surface.block_issue_listing (#26696, default off): a
+		// listed lane cannot enumerate open issues, whichever client it uses.
+		b.githubProxy.SetIssueListingBlockedFunc(b.cfg.IssueListingBlocked)
 		// Uninspected-egress audit (#21080), observation only: one metadata
 		// row per tunnelled CONNECT and per plain-HTTP forward, written through
 		// the same hash-chained audit log. It never refuses or delays a
@@ -5395,7 +5500,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 // bootLaunch starts the dashboard listener and Discord bot, writes the
 // hive_restart audit marker, marks the pod Ready, and launches the
 // persistent agents in the background.
-func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps()) }
+func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps(b.logger)) }
 
 func dashboardChatAllowedUsers(cfg *config.Config) []string {
 	if cfg == nil {
@@ -5880,6 +5985,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				Org:               b.cfg.Project.Org,
 				ProjectName:       b.cfg.Project.Name,
 				Description:       new(b.cfg.Project.Description),
+				Charter:           new(b.cfg.Project.Charter),
 				AIAuthor:          b.cfg.Project.AIAuthor,
 				AIAuthorEffective: b.cfg.EffectiveAIAuthor(),
 				StartedAt:         b.processStartedAt.UTC().Format(time.RFC3339),
@@ -5942,6 +6048,14 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				ProviderLimitHiveWide: providerLimitHiveWide,
 				ProviderLimitAgents:   providerLimitAgents,
 				Providers:             spoke.TimedSection("providers", func() []crux.ProviderStatus { return heartbeatProviders(b.cfg, agents) }),
+				// Fleet headroom (#26148, RFC #5691 slice 2): a locked
+				// snapshot of the last probe results, cheap enough for the
+				// full beat.
+				ProviderHeadroom: spoke.TimedSection("provider_headroom", b.fleetHeadroomForHeartbeat),
+				// GitHub App installation budget (#26148, RFC #5691
+				// slice 3): the passive core-bucket snapshot, so the full
+				// beat carries it too.
+				GitHubAppBudget: b.githubAppBudgetForHeartbeat(),
 				// Installed marketplace skins and pending apply reports (RFC
 				// #22969 S-35): the hub answers skin_updates on the same beat.
 				Skins:                   skinReport,
@@ -6390,6 +6504,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						PrimaryRepo: b.cfg.Project.PrimaryRepo,
 						ProjectName: b.cfg.Project.Name,
 						Description: new(b.cfg.Project.Description),
+						// Same cheap config read as Description beside it, so
+						// even this minimal beat carries the charter rather
+						// than nil-ing the hub's stored value (#26148).
+						Charter: new(b.cfg.Project.Charter),
 						// Same verbatim-rebuild rule as the identity fields
 						// above: the tunnel state is two cheap reads, so even
 						// this minimal beat carries it rather than blanking it
@@ -6409,10 +6527,20 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						ProviderLimitHiveWide:   providerLimitHiveWide,
 						ProviderLimitAgents:     providerLimitAgents,
 						Providers:               heartbeatProviders(b.cfg, agents),
-						LastWriteCapableKickAt:  lastWriteKickAt,
-						LastKickDisposition:     kickDisposition,
-						LastKickSkipReason:      kickSkipReason,
-						NotWritableQueued:       notWritableQueued,
+						// Fleet headroom (#26148, RFC #5691 slice 2): the same
+						// locked snapshot the full beat carries, so even this
+						// minimal beat keeps the hub's stored readings instead
+						// of blanking them.
+						ProviderHeadroom: b.fleetHeadroomForHeartbeat(),
+						// GitHub App installation budget (#26148, RFC #5691
+						// slice 3): the same passive snapshot the full beat
+						// carries, so the minimal beat keeps the hub's stored
+						// reading instead of blanking it.
+						GitHubAppBudget:        b.githubAppBudgetForHeartbeat(),
+						LastWriteCapableKickAt: lastWriteKickAt,
+						LastKickDisposition:    kickDisposition,
+						LastKickSkipReason:     kickSkipReason,
+						NotWritableQueued:      notWritableQueued,
 						// Remediation-hint detectors (#5577): all three are
 						// cheap in-memory reads, so even this minimal upgrading
 						// beat carries them — the pod is about to restart, and
@@ -7142,19 +7270,30 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					PrimaryRepo: b.cfg.Project.PrimaryRepo,
 					ProjectName: b.cfg.Project.Name,
 					Description: new(b.cfg.Project.Description),
+					Charter:     new(b.cfg.Project.Charter),
 					// The hub rebuilds the registry entry from each payload
 					// verbatim, so the fresh overlay carries the tunnel state
 					// too rather than blanking it (#24407).
-					HubTunnel:               b.hubTunnelHeartbeat(),
-					ACMMLevel:               acmmLvl,
-					Agents:                  agents,
-					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
-					Health:                  freshHeartbeatHealthSummary(agents),
-					ProviderLimitReason:     providerLimitReason,
-					ProviderLimitRebuffs:    providerLimitRebuffs,
-					ProviderLimitHiveWide:   providerLimitHiveWide,
-					ProviderLimitAgents:     providerLimitAgents,
-					Providers:               heartbeatProviders(b.cfg, agents),
+					HubTunnel:             b.hubTunnelHeartbeat(),
+					ACMMLevel:             acmmLvl,
+					Agents:                agents,
+					Governor:              spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
+					Health:                freshHeartbeatHealthSummary(agents),
+					ProviderLimitReason:   providerLimitReason,
+					ProviderLimitRebuffs:  providerLimitRebuffs,
+					ProviderLimitHiveWide: providerLimitHiveWide,
+					ProviderLimitAgents:   providerLimitAgents,
+					Providers:             heartbeatProviders(b.cfg, agents),
+					// Fleet headroom (#26148, RFC #5691 slice 2): the same
+					// locked snapshot the full beat carries, so even this
+					// minimal beat keeps the hub's stored readings instead
+					// of blanking them.
+					ProviderHeadroom: b.fleetHeadroomForHeartbeat(),
+					// GitHub App installation budget (#26148, RFC #5691
+					// slice 3): the same passive snapshot the full beat
+					// carries, so the fresh overlay keeps the hub's stored
+					// reading instead of blanking it.
+					GitHubAppBudget:         b.githubAppBudgetForHeartbeat(),
 					LastWriteCapableKickAt:  lastWriteKickAt,
 					LastKickDisposition:     kickDisposition,
 					LastKickSkipReason:      kickSkipReason,
@@ -7359,7 +7498,14 @@ func (b *boot) bootLanes() {
 // blocks on the governor ticker until the context is canceled. Its ticker
 // defers are real defers: it is the last call in main(), so they fire at
 // the same moment they always did.
-func (b *boot) runLoop() { b.runLoopWith(defaultRunLoopDeps()) }
+//
+// The guard attributes a panic in the loop the same way the background loops
+// are attributed (#26055): logged with the loop's name, then re-panicked, so
+// the process-death policy and runLoopWith's real defers are unchanged.
+func (b *boot) runLoop() {
+	defer recoverBackgroundLoop(b.logger, "governor-run-loop")
+	b.runLoopWith(defaultRunLoopDeps())
+}
 
 // runLoopWith is runLoop with its timers and per-tick IO injected; see
 // runLoopDeps.

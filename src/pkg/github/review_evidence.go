@@ -19,6 +19,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/evidence"
+	"github.com/hivecommons/hive/pkg/evidence/benchmarks"
 	"github.com/hivecommons/hive/pkg/modelfamily"
 	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
@@ -60,6 +61,12 @@ type ReviewEvidenceSettings struct {
 	// runs go vet and staticcheck on the base and head trees for it.
 	Complexity     bool
 	StaticAnalysis bool
+	// RulingAudit records the report-only checked-ruling audit of each
+	// verdict's cited findings against the PR diff
+	// (evidence.ruling_audit, hivecommons/hive#26175). Default on with the
+	// bundles: it reuses one changed-file listing per relay pass that
+	// records a verdict.
+	RulingAudit bool
 }
 
 // SetReviewEvidence wires the evidence.* settings. Read through a func so a
@@ -140,6 +147,10 @@ type reviewEvidenceUpdate struct {
 	// complexity is the advisory complexity delta for the head
 	// (hivecommons/hive#21516); recorded once, never overwritten.
 	complexity *evidence.ComplexityDelta
+	// audit is the checked-ruling audit of this pass's verdicts, parallel
+	// to verdicts (review_evidence_ruling_audit.go); folded into the
+	// bundle's RulingAudit only for verdicts that are newly appended.
+	audit []verdictCitationAudit
 }
 
 // recordReviewEvidence adds what the relay just recorded to the evidence
@@ -227,6 +238,13 @@ func (c *Client) recordReviewEvidence(ctx context.Context, req ReviewRequest, re
 	}
 	if len(heads) == 0 {
 		return
+	}
+
+	// The checked-ruling audit reads the PR's diff before any bundle lock is
+	// taken, like the PR fetch above it, so the merge-eligibility poll loop
+	// that shares reviewEvidenceMu never waits on the network for it.
+	if settings.RulingAudit {
+		c.auditRulingCitations(ctx, owner, name, req.Number, updates, heads, fetchPR)
 	}
 
 	key, err := evidence.LoadSigningKey(settings.SigningKeyFile)
@@ -342,12 +360,18 @@ func (c *Client) upsertReviewEvidence(repo string, number int, head string, u re
 	for _, v := range u.verdicts {
 		signals.Peers = append(signals.Peers, evidenceConfidenceReport(v, repo, number, head))
 	}
-	for _, v := range u.verdicts {
+	for i, v := range u.verdicts {
 		v = stampEvidenceVerdictFamily(v, b.Author)
 		if !containsEvidenceVerdict(b.Verdicts, v) {
 			derived := review.DerivedConfidence(evidenceConfidenceReport(v, repo, number, head), signals)
 			v.ConfidenceDerived = &derived
 			b.Verdicts = append(b.Verdicts, v)
+			// The citation check folds in beside the verdict it checked, so
+			// a re-relayed verdict (not appended) folds nothing and the
+			// audit block never churns the hash on a repeat pass.
+			if i < len(u.audit) {
+				foldRulingAudit(b, u.audit[i], now)
+			}
 			changed = true
 		}
 	}
@@ -420,13 +444,54 @@ func (c *Client) newReviewEvidenceBundle(repo string, number int, head string, p
 		ID:               evidence.BundleID(repo, number, head),
 		Repo:             repo,
 		Number:           number,
-		Author:           evidenceAuthor(repo, number, pr.GetUser()),
+		Author:           stampEvidenceIssueFix(evidenceAuthor(repo, number, pr.GetUser()), pr, repo),
 		BaseSHA:          pr.GetBase().GetSHA(),
 		HeadSHA:          head,
 		PreviousBundleID: previousReviewEvidenceID(filepath.Dir(path), head),
 		Policy:           c.reviewEvidencePolicy(policy),
+		DiffSize:         evidenceDiffSize(pr),
 		CreatedAt:        now,
 	}
+}
+
+// stampEvidenceIssueFix stamps the issue-fix benchmark kind on an
+// agent-authored PR whose lane declared no more specific kind (neither the
+// bundle's task_kind nor the agent's name hints at one) when the PR's title
+// or body claims to close an issue (ParseClaimedIssues). It runs at bundle
+// start, from what is known when the PR is reviewed: the kind is never
+// derived from IssueClosures, which are recorded only for merged PRs and
+// would read every issue-fix record as merged (hivecommons/hive#26944).
+func stampEvidenceIssueFix(a evidence.Author, pr *gh.PullRequest, repo string) evidence.Author {
+	if a.Kind != evidence.AuthorAgent || pr == nil {
+		return a
+	}
+	if k := strings.TrimSpace(a.TaskKind); k != "" && k != benchmarks.KindUnknown {
+		return a
+	}
+	if k := benchmarks.TaskKindFor(a.Agent); k != "" && k != benchmarks.KindUnknown {
+		return a
+	}
+	if len(ParseClaimedIssues(pr.GetTitle()+"\n"+pr.GetBody(), repo)) == 0 {
+		return a
+	}
+	a.TaskKind = benchmarks.KindIssueFix
+	return a
+}
+
+// evidenceDiffSize captures the PR's diff size as the forge reported it in
+// the snapshot that started the bundle: changed files, additions and
+// deletions (hivecommons/hive#26944). nil when the snapshot did not carry
+// the numbers — listing endpoints omit them — so the benchmark export leaves
+// task.size off those records.
+func evidenceDiffSize(pr *gh.PullRequest) *evidence.DiffSize {
+	if pr == nil {
+		return nil
+	}
+	files, additions, deletions := pr.GetChangedFiles(), pr.GetAdditions(), pr.GetDeletions()
+	if files <= 0 && additions <= 0 && deletions <= 0 {
+		return nil
+	}
+	return &evidence.DiffSize{ChangedFiles: files, Additions: additions, Deletions: deletions}
 }
 
 // StartReviewEvidence starts the evidence bundle for repo#number@head from pr

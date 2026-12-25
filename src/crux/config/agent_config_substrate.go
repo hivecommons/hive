@@ -106,12 +106,14 @@ type SandboxSubstrateConfig struct {
 	// pool.
 	WorkerSelector map[string]string `yaml:"worker_selector,omitempty" json:"worker_selector,omitempty"`
 	// SnapshotOnIdle suspends the actor (asynchronous snapshot) after the
-	// kick instead of deleting it, so Substrate keeps a snapshot. The
-	// snapshot is retained until the agent's next idle snapshot replaces it
-	// (at most one per agent per hive process); it is not yet resumed on the
-	// next kick, and actors left from before a hive restart are not
-	// reclaimed. Default false: a kick is one-shot and snapshots cost
-	// object storage.
+	// kick instead of deleting it, so Substrate keeps a snapshot, and the
+	// agent's next kick resumes that actor (same atespace and pinned image)
+	// instead of cold-booting a new one. At most one snapshot is retained
+	// per agent per hive process — the next suspend replaces it — and actors
+	// left from before a hive restart are reclaimed from the actor ledger on
+	// the first kick after it (the Control API has no ListActors, so hive
+	// records them in a ledger file), so that kick cold-boots. Default
+	// false: a kick is one-shot and snapshots cost object storage.
 	SnapshotOnIdle bool `yaml:"snapshot_on_idle,omitempty" json:"snapshot_on_idle,omitempty"`
 	// AllowHosts are additional egress hosts (host or host:port, leading
 	// *. wildcard allowed) the actor may reach, on top of the GitHub hosts

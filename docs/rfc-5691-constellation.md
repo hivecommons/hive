@@ -121,6 +121,8 @@ especially when a new spoke comes online with many repos. Full cooperative
 budget negotiation is deferred until there is steady-state evidence that display
 and stagger are insufficient.
 
+Operator guide: [constellation-github-app-budget.md](constellation-github-app-budget.md).
+
 ## Shared credential guidance
 
 A supported deployment may share one credential directory across several spokes
@@ -137,6 +139,8 @@ understand these constraints:
   not an accidental hostPath copy.
 - Pool identity for headroom should be set explicitly when the deployment cannot
   derive it safely from the credential source.
+
+Operator guide: [constellation-shared-credentials.md](constellation-shared-credentials.md).
 
 ## Route recommendation API
 
@@ -156,6 +160,8 @@ The response ranks candidate spokes with reasons: charter match, existing org
 coverage, repo overlap status, headroom, App budget pressure, and freshness. It
 may return `unassigned` when confidence is low. It does not mutate spoke config
 unless a future explicit per-spoke delegation mode is designed.
+
+Operator guide: [constellation-route-recommendations.md](constellation-route-recommendations.md).
 
 ## Rollout plan
 

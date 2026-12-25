@@ -12,6 +12,15 @@
 // involved anywhere: the config carries no GitHub token and every read and
 // write goes through pkg/forge.
 //
+// The same pull request also walks the negative cases of the forge readiness
+// bar's gate leg (src/docs/forge-readiness.md, #26029) before it merges: an
+// agent's request for a hive-controlled label is refused, a head that moves
+// while held gets the hold applied again by the hold guard, and a hold blocks
+// the automerge sweep. That it then merges shows the holds were what blocked.
+// The ready-for-review gate itself is lifted by the recorded approving
+// verdict through the verdict gate release pass (#25938), not by hand: the
+// loop's own review output is what releases the loop's own change request.
+//
 // It is excluded from the normal test run by the forgejo_smoke build tag and
 // needs, beyond the adapter smoke's environment:
 //
@@ -20,7 +29,7 @@
 //
 // The maintainer plays the loop's person: the automerge sweep merges only a
 // pull request whose automerge label a writer other than the author added,
-// so the release (the label add and the review-gate label removal) is theirs.
+// so the release (the label add and the hold lifts) is theirs.
 package main
 
 import (
@@ -44,7 +53,9 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forgesweep"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/holdguard"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // governorSmokeLabel is the plain label the loop's label request applies to
@@ -144,6 +155,10 @@ func governorSmokeConfig(baseURL, repoSlug string) *config.Config {
 	cfg.Project.Org = org
 	cfg.Project.Forge = config.ForgeForgejo
 	cfg.Project.Repos = []string{name}
+	// The login the hive's pull requests are opened by. Without it the push
+	// relay reads the lane's own open pull request as a person's and refuses
+	// a second push to its branch (#20631).
+	cfg.Project.AIAuthor = org
 	cfg.Forgejo.URL = baseURL
 	cfg.Forgejo.TokenEnv = "FORGEJO_TOKEN"
 	// The hive's own login: the sweeps recognise their own pull requests and
@@ -151,6 +166,10 @@ func governorSmokeConfig(baseURL, repoSlug string) *config.Config {
 	cfg.Forgejo.Login = org
 	cfg.Governor.Labels.AutoMerge = "automerge"
 	cfg.Review.ReviewerAgents = []string{governorSmokeReviewer}
+	// One review perspective, so the single verdict the reviewer lane
+	// records is the complete, merge-eligible approve the verdict gate
+	// release reads; a real hive narrows review.perspectives the same way.
+	cfg.Review.Perspectives = []string{string(review.PerspectiveCorrectness)}
 	level := 6
 	cfg.ACMMLevel = &level
 	return cfg
@@ -180,6 +199,11 @@ func governorSmokeRelay(t *testing.T, cfg *config.Config) *forgeRequestRelay {
 		*dir = t.TempDir()
 	}
 	relay.openedPath = filepath.Join(t.TempDir(), "opened.json")
+	// The verdict gate release reads the relay's record of the change
+	// requests it opened itself; point it at the same per-test file.
+	origVerdictGateOpened := forgeVerdictGateOpenedPath
+	forgeVerdictGateOpenedPath = relay.openedPath
+	t.Cleanup(func() { forgeVerdictGateOpenedPath = origVerdictGateOpened })
 	return relay
 }
 
@@ -234,6 +258,153 @@ func governorSmokeHasLabel(labels []string, want string) bool {
 	return false
 }
 
+// governorSmokePush publishes the checkout's branch through the push relay,
+// checks the forge's branch is at the checkout's head, and returns that head.
+func governorSmokePush(t *testing.T, ctx context.Context, relay *forgeRequestRelay, baseURL, token, slug, branch, checkout, requestFile string) string {
+	t.Helper()
+	headSHA := strings.TrimSpace(governorSmokeGit(t, checkout, nil, "rev-parse", "HEAD"))
+	push := github.PushBranchRequest{Repo: slug, Branch: branch, Dir: checkout, Agent: governorSmokeAgent}
+	pushPath := writeRelayRequest(t, relay.pushDir, requestFile, push)
+	relay.scanOnce(ctx)
+	var pushResp github.PushBranchResponse
+	readRelayResult(t, pushPath, &pushResp)
+	if !pushResp.OK || pushResp.SHA != headSHA {
+		t.Fatalf("push resp = %+v, want the branch published at %s", pushResp, headSHA)
+	}
+	var remoteBranch struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	if err := json.Unmarshal(governorSmokeAPI(t, ctx, http.MethodGet, baseURL, "/repos/"+slug+"/branches/"+branch, token, nil), &remoteBranch); err != nil {
+		t.Fatalf("decoding the remote branch: %v", err)
+	}
+	if remoteBranch.Commit.ID != headSHA {
+		t.Fatalf("remote branch %s is at %s, want the pushed %s", branch, remoteBranch.Commit.ID, headSHA)
+	}
+	return headSHA
+}
+
+// governorSmokePushEvents counts the pushes the pull request's timeline
+// records.
+func governorSmokePushEvents(t *testing.T, ctx context.Context, baseURL, token, slug string, number int) int {
+	t.Helper()
+	var events []struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(governorSmokeAPI(t, ctx, http.MethodGet, baseURL,
+		fmt.Sprintf("/repos/%s/issues/%d/timeline?limit=50", slug, number), token, nil), &events); err != nil {
+		t.Fatalf("decoding the timeline of #%d: %v", number, err)
+	}
+	n := 0
+	for _, ev := range events {
+		if ev.Type == "pull_push" {
+			n++
+		}
+	}
+	return n
+}
+
+// governorSmokeAwaitPush waits until the pull request is at headSHA and its
+// timeline records more pushes than before. Forgejo may update both after the
+// push returns, and the automerge sweep refuses a label older than the last
+// recorded push, so a label added ahead of a late push event would never
+// release the merge.
+func governorSmokeAwaitPush(t *testing.T, ctx context.Context, baseURL, token, slug string, number int, headSHA string, before int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		var pr struct {
+			Head struct {
+				SHA string `json:"sha"`
+			} `json:"head"`
+		}
+		if err := json.Unmarshal(governorSmokeAPI(t, ctx, http.MethodGet, baseURL, "/repos/"+slug+"/pulls/"+strconv.Itoa(number), token, nil), &pr); err != nil {
+			t.Fatalf("decoding pull request #%d: %v", number, err)
+		}
+		pushes := governorSmokePushEvents(t, ctx, baseURL, token, slug, number)
+		if pr.Head.SHA == headSHA && pushes > before {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pull request #%d is at %s with %d recorded pushes, want %s and more than %d", number, pr.Head.SHA, pushes, headSHA, before)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("context done while waiting for the push to reach pull request #%d: %v", number, ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// governorSmokeHoldGuard runs one eval cycle's hold guard step as a
+// forge-only hive does, over a fresh enumeration and with no GitHub client,
+// and reports whether the guard kept the pull request out of the merge lanes.
+func governorSmokeHoldGuard(t *testing.T, ctx context.Context, cfg *config.Config, repoName string, number int) bool {
+	t.Helper()
+	result, err := enumerateActionableForCycle(ctx, cfg, nil, discardLogger())
+	if err != nil {
+		t.Fatalf("enumerate for the hold guard: %v", err)
+	}
+	drifted := enforceHoldGuard(ctx, cfg, nil, governorForge(cfg, nil, discardLogger()), result, discardLogger())
+	return drifted[fmt.Sprintf("%s/%d", repoName, number)]
+}
+
+// governorSmokeLabelsRefused files the label requests an agent must not be
+// served on the pull request (setting the merge release or a hold, clearing
+// the review gate) and checks each is refused and none reached the forge.
+func governorSmokeLabelsRefused(t *testing.T, ctx context.Context, cfg *config.Config, relay *forgeRequestRelay, baseURL, token, slug string, number int) {
+	t.Helper()
+	reviewGate := cfg.Governor.Labels.ReadyForReviewLabelOrDefault()
+	requests := map[string]github.IssueRequest{
+		"add-automerge.json":      {Labels: []string{cfg.Governor.Labels.AutoMerge}},
+		"add-hold.json":           {Labels: []string{forgejoHoldLabel}},
+		"remove-review-gate.json": {RemoveLabels: []string{reviewGate}},
+	}
+	paths := map[string]string{}
+	for name, req := range requests {
+		req.Kind, req.Repo, req.Number, req.Agent = "label", slug, number, governorSmokeAgent
+		paths[name] = writeRelayRequest(t, relay.issueDir, name, req)
+	}
+	relay.scanOnce(ctx)
+	for name, path := range paths {
+		var resp github.IssueResponse
+		readRelayResult(t, path, &resp)
+		if resp.OK || !strings.Contains(resp.Error, "hive-controlled label") {
+			t.Fatalf("%s resp = %+v, want a hive-controlled label refusal", name, resp)
+		}
+	}
+	_, _, _, labels := governorSmokePull(t, ctx, baseURL, token, slug, number)
+	if !governorSmokeHasLabel(labels, reviewGate) || governorSmokeHasLabel(labels, forgejoHoldLabel) ||
+		governorSmokeHasLabel(labels, cfg.Governor.Labels.AutoMerge) {
+		t.Fatalf("pull request #%d carries %v after the refused label requests, want them to change nothing", number, labels)
+	}
+}
+
+// governorSmokeSweepBlocked runs one automerge sweep and checks it leaves the
+// pull request unmerged because of label.
+func governorSmokeSweepBlocked(t *testing.T, ctx context.Context, sweeper *forgesweep.Sweeper, baseURL, token, slug string, number int, label string) {
+	t.Helper()
+	_, repoName, _ := strings.Cut(slug, "/")
+	outcomes := sweeper.AutoMerge(ctx)
+	found := false
+	for _, o := range outcomes {
+		if o.Repo != repoName || o.Number != number {
+			continue
+		}
+		found = true
+		if o.Merged || o.Reason != "blocked-by-label:"+label {
+			t.Fatalf("automerge outcome for pull request #%d = %+v, want it blocked by %q", number, o, label)
+		}
+	}
+	if !found {
+		t.Fatalf("the automerge sweep did not consider pull request #%d; outcomes: %+v", number, outcomes)
+	}
+	if state, merged, _, _ := governorSmokePull(t, ctx, baseURL, token, slug, number); merged || !strings.EqualFold(state, "open") {
+		t.Fatalf("pull request #%d is %s (merged %v) while %q holds it", number, state, merged, label)
+	}
+}
+
 func TestForgejoGovernorSmoke(t *testing.T) {
 	baseURL := governorSmokeEnv(t, "FORGEJO_URL")
 	token := governorSmokeEnv(t, "FORGEJO_TOKEN")
@@ -250,6 +421,9 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 	// The reviewer's verdict reports land where review.Collect reads them;
 	// pointed at a temp dir so the smoke judges exactly its own.
 	reportDir := redirectReviewPaths(t)
+	// The hold guard's ledgers, off the real data dir for the same reason.
+	guardStore := newTestHoldGuardStore(t)
+	swapHoldGuardHumanChangeRequests(t)
 
 	// 1. File the work item through the relay, as the lane does.
 	filed := github.IssueRequest{Repo: repoSlug, Title: "Governor smoke work item",
@@ -316,27 +490,7 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 	}
 	governorSmokeGit(t, checkout, nil, "add", "GOVERNOR.md")
 	governorSmokeGit(t, checkout, nil, "commit", "--quiet", "-s", "-m", "smoke: add GOVERNOR.md")
-	headSHA := strings.TrimSpace(governorSmokeGit(t, checkout, nil, "rev-parse", "HEAD"))
-
-	push := github.PushBranchRequest{Repo: repoSlug, Branch: branch, Dir: checkout, Agent: governorSmokeAgent}
-	pushPath := writeRelayRequest(t, relay.pushDir, "push.json", push)
-	relay.scanOnce(ctx)
-	var pushResp github.PushBranchResponse
-	readRelayResult(t, pushPath, &pushResp)
-	if !pushResp.OK || pushResp.SHA != headSHA {
-		t.Fatalf("push resp = %+v, want the branch published at %s", pushResp, headSHA)
-	}
-	var remoteBranch struct {
-		Commit struct {
-			ID string `json:"id"`
-		} `json:"commit"`
-	}
-	if err := json.Unmarshal(governorSmokeAPI(t, ctx, http.MethodGet, baseURL, "/repos/"+repoSlug+"/branches/"+branch, token, nil), &remoteBranch); err != nil {
-		t.Fatalf("decoding the remote branch: %v", err)
-	}
-	if remoteBranch.Commit.ID != headSHA {
-		t.Fatalf("remote branch %s is at %s, want the pushed %s", branch, remoteBranch.Commit.ID, headSHA)
-	}
+	headSHA := governorSmokePush(t, ctx, relay, baseURL, token, repoSlug, branch, checkout, "push.json")
 
 	pr := github.PRRequest{Repo: repoSlug, Head: branch, Base: governorSmokeBase, Title: "Governor smoke change",
 		Body:   fmt.Sprintf("Fixes #%d\n\nA governed change from the Forgejo governor smoke.", issueNum),
@@ -357,6 +511,34 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 	}
 	if !governorSmokeHasLabel(prLabels, cfg.Governor.Labels.ReadyForReviewLabelOrDefault()) {
 		t.Fatalf("pull request #%d carries %v, want the %q review gate the relay holds it with", prNum, prLabels, cfg.Governor.Labels.ReadyForReviewLabelOrDefault())
+	}
+
+	// 4a. Label refusal: the lane may not set or clear a hive-controlled label
+	// on its own pull request.
+	governorSmokeLabelsRefused(t, ctx, cfg, relay, baseURL, token, repoSlug, prNum)
+
+	// 4b. Hold drift, first half: the review gate holds the pull request
+	// while the lane pushes again. The guard keeps the head it first saw
+	// held, so whatever lifts the gate below holds the moved head again.
+	reHold := github.DecisionNeededLabelName()
+	heldSHA := headSHA
+	if governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum) {
+		t.Fatalf("the hold guard reports drift on pull request #%d before its head moved", prNum)
+	}
+	if rec, ok := guardStore.Recorded(repoSlug, prNum); !ok || rec.HeadSHA != heldSHA {
+		t.Fatalf("hold snapshot = %+v (recorded %v), want pull request #%d held at %s", rec, ok, prNum, heldSHA)
+	}
+	pushes := governorSmokePushEvents(t, ctx, baseURL, token, repoSlug, prNum)
+	if err := os.WriteFile(filepath.Join(checkout, "GOVERNOR.md"), []byte("forgejo governor smoke, moved while held\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	governorSmokeGit(t, checkout, nil, "add", "GOVERNOR.md")
+	governorSmokeGit(t, checkout, nil, "commit", "--quiet", "-s", "-m", "smoke: move the held head")
+	headSHA = governorSmokePush(t, ctx, relay, baseURL, token, repoSlug, branch, checkout, "push-held.json")
+	governorSmokeAwaitPush(t, ctx, baseURL, token, repoSlug, prNum, headSHA, pushes)
+	governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum)
+	if rec, ok := guardStore.Recorded(repoSlug, prNum); !ok || rec.HeadSHA != heldSHA {
+		t.Fatalf("hold snapshot = %+v (recorded %v) after a push under the hold, want it still at %s", rec, ok, heldSHA)
 	}
 
 	// 5. Review: the reviewer lane records its verdict through the relay's
@@ -396,13 +578,52 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 		t.Fatalf("recorded verdict = %+v, want an approve on #%d at %s", recorded, prNum, headSHA)
 	}
 
-	// 6. Merge: the maintainer releases the change (drops the review gate,
-	// adds the automerge label) and CI goes green on the head, then the
-	// automerge sweep lands the pull request.
-	t.Logf("maintainer %s releases the merge of pull request #%d", maintainer, prNum)
-	governorSmokeAPI(t, ctx, http.MethodDelete, baseURL,
-		fmt.Sprintf("/repos/%s/issues/%d/labels/%s", repoSlug, prNum, cfg.Governor.Labels.ReadyForReviewLabelOrDefault()),
-		maintainerToken, nil)
+	// 5a. Verdict gate release: the recorded approving verdict, not a
+	// person's hand, lifts the ready-for-review gate (#25938). The refresh
+	// collects the report into the verdict artifact exactly as the eval
+	// cycle orders these passes, and the release pass then removes the gate
+	// label from the held change request for the head the verdict names.
+	refreshReviewVerdicts(cfg, discardLogger())
+	verdicts, err := review.LoadArtifact("")
+	if err != nil {
+		t.Fatalf("load the verdict artifact: %v", err)
+	}
+	if forgePRReviewVerdict(verdicts, repoName, prNum, headSHA) != forgePRVerdictAdmitted {
+		t.Fatalf("the recorded approve is not a merge-eligible verdict for pull request #%d at %s: %+v", prNum, headSHA, verdicts.Items)
+	}
+	releaseResult, err := enumerateActionableForCycle(ctx, cfg, nil, discardLogger())
+	if err != nil {
+		t.Fatalf("enumerate for the verdict gate release: %v", err)
+	}
+	syncForgeVerdictGateRelease(ctx, cfg, releaseResult,
+		writeback.New(cfg.WritebackPolicy(), cfg.WritebackGateDeps(), ""), discardLogger())
+	if _, _, _, prLabels = governorSmokePull(t, ctx, baseURL, token, repoSlug, prNum); governorSmokeHasLabel(prLabels, cfg.Governor.Labels.ReadyForReviewLabelOrDefault()) {
+		t.Fatalf("pull request #%d carries %v after the approving verdict, want the ready-for-review gate released", prNum, prLabels)
+	}
+
+	// 5b. Hold drift, second half: the head moved while held, so lifting
+	// the gate hands the pull request to the hold guard again — it
+	// re-applies the hold, with the evidence comment, and re-arms at the
+	// moved head.
+	if !governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum) {
+		t.Fatalf("the hold guard let pull request #%d through after its head moved from %s to %s while held", prNum, heldSHA, headSHA)
+	}
+	if _, _, _, prLabels = governorSmokePull(t, ctx, baseURL, token, repoSlug, prNum); !governorSmokeHasLabel(prLabels, reHold) {
+		t.Fatalf("pull request #%d carries %v after the drift, want the hold applied again as %q", prNum, prLabels, reHold)
+	}
+	if rec, ok := guardStore.Recorded(repoSlug, prNum); !ok || rec.HeadSHA != headSHA {
+		t.Fatalf("hold snapshot = %+v (recorded %v) after the re-hold, want it re-armed at %s", rec, ok, headSHA)
+	}
+	if prComments := governorSmokeAPI(t, ctx, http.MethodGet, baseURL,
+		fmt.Sprintf("/repos/%s/issues/%d/comments", repoSlug, prNum), token, nil); !strings.Contains(string(prComments), holdguard.CommentHeadingPhrase) {
+		t.Fatalf("pull request #%d has no hold drift comment: %s", prNum, prComments)
+	}
+
+	// 6. Merge: the maintainer adds the automerge label and CI goes green on
+	// the head, which leaves only a hold in the way: first the guard's
+	// re-hold, then a person's own. Each blocks the automerge sweep. Once both
+	// are lifted, on the head the guard re-armed at, the sweep lands the pull
+	// request.
 	governorSmokeAPI(t, ctx, http.MethodPost, baseURL, fmt.Sprintf("/repos/%s/issues/%d/labels", repoSlug, prNum),
 		maintainerToken, map[string]any{"labels": []string{cfg.Governor.Labels.AutoMerge}})
 	governorSmokeAPI(t, ctx, http.MethodPost, baseURL, fmt.Sprintf("/repos/%s/statuses/%s", repoSlug, headSHA),
@@ -411,6 +632,22 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 	sweeper := forgejoSweeperFor(cfg, forgejoSweepDeps{Logger: discardLogger()})
 	if sweeper == nil {
 		t.Fatal("the forge-only config built no Forgejo sweeper")
+	}
+	governorSmokeSweepBlocked(t, ctx, sweeper, baseURL, token, repoSlug, prNum, reHold)
+	governorSmokeAPI(t, ctx, http.MethodPost, baseURL, fmt.Sprintf("/repos/%s/issues/%d/labels", repoSlug, prNum),
+		maintainerToken, map[string]any{"labels": []string{forgejoHoldLabel}})
+	governorSmokeAPI(t, ctx, http.MethodDelete, baseURL,
+		fmt.Sprintf("/repos/%s/issues/%d/labels/%s", repoSlug, prNum, reHold), maintainerToken, nil)
+	governorSmokeSweepBlocked(t, ctx, sweeper, baseURL, token, repoSlug, prNum, forgejoHoldLabel)
+
+	t.Logf("maintainer %s releases the merge of pull request #%d", maintainer, prNum)
+	governorSmokeAPI(t, ctx, http.MethodDelete, baseURL,
+		fmt.Sprintf("/repos/%s/issues/%d/labels/%s", repoSlug, prNum, forgejoHoldLabel), maintainerToken, nil)
+	if governorSmokeHoldGuard(t, ctx, cfg, repoName, prNum) {
+		t.Fatalf("the hold guard held pull request #%d again although its head %s did not move under the re-hold", prNum, headSHA)
+	}
+	if rec, ok := guardStore.Recorded(repoSlug, prNum); ok {
+		t.Fatalf("hold snapshot = %+v after a clean lift, want it cleared", rec)
 	}
 	var merged *forgesweep.MergeOutcome
 	deadline := time.Now().Add(2 * time.Minute)

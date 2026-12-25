@@ -458,6 +458,12 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, current); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: baseBranch, number: number, head: evaluatedHeadSHA, state: current.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -477,8 +483,8 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
-			return AutoMergeSweepEvent{}, c.changeRequestGateReason(ctx, owner, repo, number, evaluatedHeadSHA, reason), nil
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, evaluatedHeadSHA, err); ok {
+			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {
 			if !branchUpdateAllowed {
@@ -1049,6 +1055,12 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, current); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: baseBranch, number: number, head: headSHA, state: current.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -1068,7 +1080,7 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, headSHA, err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {
@@ -1185,6 +1197,9 @@ func (c *Engine) leaveBaseSyncToDependencyBot(displayRepo, owner, repo string, p
 // nil reads as a same-repo, non-bot head. A dependency bot's branch other than
 // Dependabot's is never updated: it holds as "behind" until the bot rebases it.
 func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, repo string, number int, headSHA, baseSHA, reason string, pr *gh.PullRequest) (AutoMergeSweepEvent, string, error) {
+	if hold := c.trainPRHoldReason(owner, repo, number, ""); hold != "" {
+		return AutoMergeSweepEvent{}, hold, nil
+	}
 	if c.promotionBranch(owner, repo, pr) {
 		c.leaveBaseSyncToDependencyBot(displayRepo, owner, repo, pr, "update-branch")
 		return AutoMergeSweepEvent{}, autoMergeReasonPromotionBehindTarget, nil
@@ -1290,6 +1305,10 @@ func classifyUpdateBranchError(err error, fork bool) updateBranchFailure {
 }
 
 func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo string, number int, headSHA, reason string) error {
+	if hold := c.trainPRHoldReason(owner, repo, number, ""); hold != "" {
+		// A new head on a member voids the open train pull request.
+		return &preparationWait{hold}
+	}
 	if c.requireCurrentBaseFor(owner + "/" + repo) {
 		if err := c.claimBasePreparationUpdate(ctx, owner, repo, number, headSHA); err != nil {
 			return err

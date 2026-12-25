@@ -40,7 +40,12 @@ const (
 	// pollInterval is the pause between non-blocking attempts.
 	pollInterval = 10 * time.Millisecond
 	// takeoverMarkerSuffix names the file a replacement lock file is built
-	// under before it is renamed over the stale one.
+	// under before it is renamed over the stale one. The marker is created
+	// exclusively, so it also makes one process at a time replace a lock
+	// file. It exists only while a replacement is in progress: the rename
+	// consumes it, a failed replacement removes it, and one older than the
+	// stale threshold (its maker died mid-replacement) is removed by the
+	// next attempt.
 	takeoverMarkerSuffix = ".takeover"
 	lockFileMode         = 0o600
 )
@@ -61,7 +66,10 @@ var (
 	// acquireHook, when set by a test, runs at the start of every acquisition
 	// that reaches the kernel.
 	acquireHook func(path string)
-	// now is the clock; a variable so tests can move it.
+	// now is the clock for every time this package records or compares:
+	// busy periods, backoffs, owner records, holder ages and takeovers. It is
+	// a variable so tests can move it. The one exception is the deadline of
+	// the wait in LockExclusive, which uses time.Now directly; see there.
 	now = time.Now
 	// flock is the system call; a variable so a test can interrupt it.
 	flock = syscall.Flock
@@ -138,6 +146,9 @@ func LockExclusive(f *os.File, wait time.Duration) error {
 	if hook != nil {
 		hook(path)
 	}
+	// The deadline bounds a real poll loop, so it is measured on the real
+	// clock, not on now: a test that moves now must not stretch or cut short
+	// a wait that really sleeps.
 	deadline := time.Now().Add(wait)
 	for {
 		err := flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
@@ -171,7 +182,10 @@ func LockExclusive(f *os.File, wait time.Duration) error {
 
 // recordAcquired clears the busy state of a lock that was just taken. A lock
 // file with no history worth reporting is forgotten, so the many per-key lock
-// files some stores use do not accumulate here.
+// files some stores use do not accumulate here. Forgetting it also resets its
+// timeout count: a lock that timed out and was then taken normally leaves the
+// health surfaces with no trace. A lock file this process has replaced, or
+// failed to replace, is kept, and its timeout count keeps adding up.
 func recordAcquired(path string) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -435,8 +449,12 @@ type Status struct {
 	Busy        bool    `json:"busy"`
 	BusySeconds float64 `json:"busy_seconds,omitempty"`
 	BusySince   string  `json:"busy_since,omitempty"`
-	Timeouts    int     `json:"timeouts"`
-	Takeovers   int     `json:"takeovers"`
+	// Timeouts counts the waits that timed out since this process last took
+	// the lock. A successful acquisition resets it, except for a lock file
+	// this process has replaced or failed to replace, whose count is kept for
+	// as long as the entry is (see recordAcquired).
+	Timeouts  int `json:"timeouts"`
+	Takeovers int `json:"takeovers"`
 	// LastTakeover is when this process last replaced the lock file.
 	LastTakeover  string `json:"last_takeover,omitempty"`
 	TakeoverError string `json:"takeover_error,omitempty"`

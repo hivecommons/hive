@@ -85,13 +85,14 @@ lane_claims_claim_body() { # <repo> <number>
     '{role:$role,repo:$repo,number:$number,instance:$instance}'
 }
 
-lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason]
+lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason] [next-step]
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
     --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
-    --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" \
+    --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" --arg step "${6:-}" \
     '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}
      + (if $by != "" then {superseded_by:$by} else {} end)
-     + (if $reason != "" then {reason:$reason} else {} end)'
+     + (if $reason != "" then {reason:$reason} else {} end)
+     + (if $step != "" then {next_step:$step} else {} end)'
 }
 
 # lane_claims_claim <repo> <number> — acquire the item through the hub's
@@ -173,16 +174,19 @@ lane_claims_claim() {
 
 # lane_claims_release <repo> <number> <outcome> [superseded-by] [reason] — give
 # the lease back (contract property 4). Outcomes are advisory words the hub
-# records: completed, failed, abandoned. Two more are acted on for a pull
+# records: completed, failed, abandoned. Three more are acted on for a pull
 # request on a fix lane: `superseded` (with the merged pull request that
-# carries the change as superseded-by, which the hub verifies itself) and
-# `no_work_needed` (with a one-line reason); the hub then withholds that head
-# from the fix lanes until it moves. Best-effort: never fails a turn.
+# carries the change as superseded-by, which the hub verifies itself),
+# `no_work_needed` and `not_writable` (each with a one-line reason; a
+# `not_writable` reason says what the head still owes, because this worker
+# may not push to its branch); the hub then withholds that head from the fix
+# lanes until it moves, instead of handing it to the next worker
+# (hivecommons/hive#25999, #26624). Best-effort: never fails a turn.
 lane_claims_release() {
-  local repo="$1" number="$2" outcome="$3" url body
+  local repo="$1" number="$2" outcome="$3" by="${4:-}" reason="${5:-}" step="${6:-}" url body
   LANE_CLAIM_STATUS=""
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/release"
-  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "${4:-}" "${5:-}")"
+  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "$by" "$reason" "$step")"
   lane_claims_post "$url" "$body" || true
   LANE_CLAIM_STATUS="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.status // ""' 2>/dev/null || printf '')"
 }

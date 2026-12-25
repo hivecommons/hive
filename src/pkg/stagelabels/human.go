@@ -244,6 +244,11 @@ type Evidence struct {
 	// the author's to fix: only a maintainer can clear them, so they route
 	// to 085 instead of the fixing stage (hivecommons/hive#14273).
 	ForkGuard []string
+	// HeldChecks names the red checks that are red only because the PR wears
+	// needs-human: native-queue-policy refuses a held PR before it reads any
+	// evidence, so its red says nothing about the code and no push can turn
+	// it green. They are not the author's to fix (hivecommons/hive#26180).
+	HeldChecks []string
 	// HumanApprover is the trusted merger whose GitHub APPROVED review sits
 	// on exactly Head ("" when none). It is the human decision on a
 	// requires_human verdict and on a manual-merge lane rule: the person
@@ -289,7 +294,8 @@ type Evidence struct {
 	// nor a person's merge click can land it. Conflict is what routes the
 	// PR to its author; HeadDirty only keeps a dirty head from being
 	// called ready (060 / 090) when nothing else sent it back. A decision
-	// still owed is asked first (hivecommons/hive#14607).
+	// still owed is asked first only when no layer spelled the conflict
+	// (Conflict routes to fixing before the decide block, hivecommons/hive#26482).
 	HeadDirty bool
 	// TrustedAuthorMerges is true when the trusted-author lane admitted
 	// this head's author and its review gate does not enforce
@@ -788,11 +794,12 @@ func routeProgress(e Evidence) Route {
 	// already merged past it: the merge was refused for a person's step
 	// (MergeRefused), and the route must agree with the lane. A fork guard
 	// still gets its own 085 ask below: the maintainer approving the merge
-	// is the person who can run it.
+	// is the person who can run it. A held check (HeldChecks) is skipped the
+	// same way: it is red for the needs-human label, not for the code.
 	if e.Checks.Known && len(e.Checks.Red) > 0 && !e.MergeRefused {
 		var red []string
 		for _, name := range e.Checks.Red {
-			if !slices.Contains(e.ForkGuard, name) {
+			if !slices.Contains(e.ForkGuard, name) && !slices.Contains(e.HeldChecks, name) {
 				red = append(red, name)
 			}
 		}

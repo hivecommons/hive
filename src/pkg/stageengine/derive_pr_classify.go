@@ -394,7 +394,9 @@ var stageHeldGateReasons = map[string]bool{
 
 // stageMergeQueueReasons are reasons reached only after every gate passed,
 // soak included: the merge is imminent or waiting on GitHub. The soaking
-// reason itself is 095 pre-merge-soak (ClassifyStage).
+// reason itself is 095 pre-merge-soak (ClassifyStage). The one exception is
+// behind-update-budget-exhausted, which a lane can answer before its gates
+// ran: ClassifyStage consults the head's facts first (BehindBudgetNotReadyStage).
 var stageMergeQueueReasons = map[string]bool{
 	"head-changed-since-eval": true, "merge-failed": true, "merge-not-applied": true,
 	"required-checks-expected": true, "behind": true, "updated-branch": true, "update-branch": true,
@@ -409,7 +411,7 @@ var stageMergeQueueReasons = map[string]bool{
 // merge queue (100): the merge was attempted or is waiting on the queue, a
 // branch update, or a release hold — the head itself is ready.
 func MergeQueueReason(reason string) bool {
-	return stageMergeQueueReasons[reason] || strings.HasPrefix(reason, prstage.AutoMergeReasonNativeQueuePrefix) || strings.HasPrefix(reason, "release-hold")
+	return stageMergeQueueReasons[reason] || strings.HasPrefix(reason, prstage.AutoMergeReasonNativeQueuePrefix) || strings.HasPrefix(reason, prstage.AutoMergeReasonTrainPRPrefix) || strings.HasPrefix(reason, "release-hold")
 }
 
 // stageFixingReasons are reasons an agent (or the author) must fix the head.
@@ -427,6 +429,32 @@ var stageFixingReasons = map[string]bool{
 // 071; the apply pass re-derives once stageAuthorKind has run.
 func FixingStage(o stageObservation) stagelabels.Stage {
 	return stagelabels.FixingStageFor(o.Lane == stageLaneSelf, o.AuthorKind)
+}
+
+// conflictingHeadReasons are the lane reasons that say a head does not merge
+// cleanly with its base: the conflict vocabulary the stage reasons, the
+// rework lanes (reworkReasonsConflicting) and the human route
+// (automerge's humanConflictReasons) all share. Exact tokens only — a reason
+// that merely contains "conflict" is not evidence the head is dirty.
+var conflictingHeadReasons = map[string]bool{
+	stagelabels.LaneReasonConflicting: true,
+	"not-mergeable":                   true,
+	"label:needs-rebase":              true,
+}
+
+// ConflictingHead reports an observation whose head conflicts with its base
+// branch: the lane's own reason says so, the reason a route left behind says
+// so, or the PR wears prow's needs-rebase label. It is the one defect the
+// pending decision must not withhold: a conflicting head cannot merge
+// whatever the person decides, so the rebase is owed now and the decision
+// only gates the merge (hivecommons/hive#26482). Both the stage reason and
+// the lane reason are read: by the time the route ran, Reason may carry the
+// reviewer verdict's decision token while LaneReason still holds the lane's
+// conflict finding.
+func ConflictingHead(o stageObservation) bool {
+	return conflictingHeadReasons[strings.ToLower(strings.TrimSpace(o.Reason))] ||
+		conflictingHeadReasons[strings.ToLower(strings.TrimSpace(o.LaneReason))] ||
+		HasLabelFold(o.Labels, "needs-rebase")
 }
 
 // forkWorkflowUpdateToAuthor reports whether the 085 park ClassifyStage
@@ -815,8 +843,19 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	}
 	if o.Detail.VerdictKnown && o.Detail.Verdict.DecisionRequested {
 		// A posted decision question outranks mergeability: no fixer is kicked
-		// for a decision-requested head, and a conflict is moot if the answer
-		// is to close it (hivecommons/hive#14607).
+		// for a decision-requested head, and red CI is moot if the answer is
+		// to close it (hivecommons/hive#14607). A conflict is the exception
+		// (hivecommons/hive#26482): the head cannot merge whatever the person
+		// decides, so the rebase is owed now — the question still gates the
+		// merge through the lanes' review gate — and the PR returns to 085
+		// once a clean head asks again. Skipping the park is not enough: a
+		// conflict spelled only by the label (the lane's own reason still
+		// says check-pending) would fall through to the requires-human
+		// branch below and park at 085 anyway, so the fixing stage is
+		// returned here.
+		if ConflictingHead(o) {
+			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
+		}
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
 			return v
 		}
@@ -863,6 +902,14 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// 095, not 100 — the merge has not been attempted yet.
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.PreMergeSoak, Rank: stageRankOwned}, humanApprovalReason)
 	}
+	if reason == autoMergeReasonBehindBudgetExhausted {
+		// The lane answers the spent update budget as soon as GitHub reports
+		// the head behind, before it reads CI or the review gate: the
+		// reason alone does not say the head is ready (hivecommons/hive#26262).
+		if v, ok := BehindBudgetNotReadyStage(o, fixing); ok {
+			return v
+		}
+	}
 	if MergeQueueReason(reason) {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
 	}
@@ -902,6 +949,67 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.AwaitingMergeAdmission, Rank: stageRankRole}, humanApprovalReason)
 	}
 	return stageVerdict{}
+}
+
+// BehindBudgetNotReadyStage is the opinion for a head the lane answered
+// with behind-update-budget-exhausted while the record's own review or CI
+// facts say it is not ready. The lanes return that reason as soon as GitHub
+// reports the head behind and the update budget is spent, before CI and the
+// review gate are read, so it is not one of the "every gate passed" reasons
+// unless the head's facts agree (hivecommons/hive#26262). A GitHub change
+// request that binds the head (standingChangeRequestOnHead) is the
+// author's rework stage. A red non-required check on the head is the
+// author's rework stage under that check, except on the hive's own PR,
+// whose lane merges past it (authorRedCheck, hivecommons/hive#23223). A
+// complete changes-requested review bundle is the author's rework stage,
+// and a configured review that has not approved the head (nor a trusted
+// human for it) is 050 review-pending. A head with none of these facts
+// against it keeps the merge queue: approved, green and behind past the
+// budget is still 100. The red-check and bundle steps run in the order
+// ClassifyStage's main flow uses, so the same facts give the same lane
+// reason on either path.
+func BehindBudgetNotReadyStage(o stageObservation, fixing stagelabels.Stage) (stageVerdict, bool) {
+	d := NormalizeStageDetail(o.Detail)
+	if standingChangeRequestOnHead(d.StandingChangeRequests, o.HeadSHA) {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: autoMergeReasonHumanChangesRequested}, true
+	}
+	if name := authorRedCheck(o); name != "" {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}, true
+	}
+	if v, ok := VerifiedChangesRequestedStage(o); ok {
+		return v, true
+	}
+	if !d.VerdictKnown || !d.Verdict.Configured || d.Verdict.ReviewOff || headReviewApproved(o) || TrustedHumanApprovedHead(d, o.HeadSHA) {
+		return stageVerdict{}, false
+	}
+	if strings.EqualFold(strings.TrimSpace(d.Verdict.Verdict), "advisory") {
+		// The trusted-bot lane's advisory review is done; no verdict is owed.
+		return stageVerdict{}, false
+	}
+	v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+	if d.Verdict.ReviewPaused {
+		v.Reason = stagelabels.ReviewersPausedReason
+	}
+	return v, true
+}
+
+// standingChangeRequestOnHead reports whether any standing change request
+// binds head. StandingChangeRequests holds requests standing on any
+// commit. A request left on an older commit the author has pushed past
+// waits on its reviewer's re-review (re-review-requested), never on the
+// author, so it does not count here. A request with no commit, or a head
+// that is not known, binds, which keeps the author's turn. This is the
+// part of the automerge lanes' changeRequestBindsHead that needs no GitHub
+// read: the stage pass cannot walk base merges, so a request on a commit
+// that only base merges follow does not bind here.
+func standingChangeRequestOnHead(reqs []prstage.ChangeRequestRef, head string) bool {
+	head = strings.TrimSpace(head)
+	for _, r := range reqs {
+		if c := strings.TrimSpace(r.CommitID); c == "" || head == "" || c == head {
+			return true
+		}
+	}
+	return false
 }
 
 // ReviewGateStage is the opinion for a trusted-author head the enforcing
@@ -1015,7 +1123,9 @@ func PreserveStageOnStaleDecisionAnswer(prev stagelabels.Record, hadPrev bool, o
 // on 085 for this head with a recorded decision question, until a human
 // reply, a new push, or an explicit /hive command. Checks re-running on the
 // same head (e.g. triggered by the hive's own label write) are not new
-// information (#16974).
+// information (#16974). A head that conflicts with its base is not
+// preserved: the park is released, because the rebase is owed whatever the
+// person decides (hivecommons/hive#26482).
 func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs stageObservation, verdict stageVerdict) (stageVerdict, bool) {
 	if !hadPrev || prev.Stage != stagelabels.NeedsDecision || verdict.Terminal {
 		return stageVerdict{}, false
@@ -1025,6 +1135,15 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 		return stageVerdict{}, false
 	}
 	if prev.ActivityHead == "" || !strings.EqualFold(prev.ActivityHead, head) {
+		return stageVerdict{}, false
+	}
+	if ConflictingHead(obs) {
+		// The head conflicts with its base: the rebase is owed whatever the
+		// person decides, because a conflicting PR cannot merge either way,
+		// so the park does not withhold it (hivecommons/hive#26482). The
+		// question stays open — the lanes' review gate still waits for the
+		// answer — and a clean head re-parks at 085 when its own verdict asks
+		// again.
 		return stageVerdict{}, false
 	}
 	d := NormalizeStageDetail(obs.Detail)

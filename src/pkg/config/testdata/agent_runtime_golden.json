@@ -699,6 +699,8 @@
     "ContributeRejectUnknownEffort": false,
     "ContributeFixLentPush": "",
     "ContributeFixLentPushMinTier": "",
+    "WorkflowMode": "",
+    "SimpleParkedFix": null,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,
@@ -890,9 +892,12 @@
     "merge_train": {},
     "branch_updates": {},
     "native_merge_queue": {},
+    "train_pull_request": {},
     "hive_superseding": {},
     "pr_gate": {},
-    "pr_overlap": {}
+    "pr_overlap": {
+      "trial_merge": {}
+    }
   },
   "decisions": {
     "delegate": {},
@@ -969,6 +974,7 @@
     "targets": {}
   },
   "write_surface": {},
+  "read_surface": {},
   "publication": {},
   "release_sentinel": {},
   "nous": {

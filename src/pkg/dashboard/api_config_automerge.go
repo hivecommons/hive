@@ -146,10 +146,12 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		MergeTrain *struct {
-			Enabled           *bool `json:"enabled"`
-			MaxRebaseAttempts *int  `json:"max_rebase_attempts"`
+			Enabled           *bool                 `json:"enabled"`
+			MaxRebaseAttempts *int                  `json:"max_rebase_attempts"`
+			Stack             *mergeTrainStackPatch `json:"stack"`
 		} `json:"merge_train"`
 		NativeMergeQueue *nativeQueueSettingsPatch `json:"native_merge_queue"`
+		TrainPullRequest *trainPullRequestPatch    `json:"train_pull_request"`
 		SelfAuthored     *bool                     `json:"self_authored"`
 		MaxMerges        *int                      `json:"max_merges"`
 		MinHeadAge       *string                   `json:"min_head_age"`
@@ -196,6 +198,11 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// auto_merge.dependency_bot_red_issue.enabled; flat for the same
 		// reason.
 		DependencyBotRedIssueEnabled *bool `json:"dependency_bot_red_issue_enabled"`
+		// The three keys of the auto_merge.ci_rerun block; flat for the same
+		// reason. An empty grace string goes back to the default.
+		CIRerunEnabled                  *bool   `json:"ci_rerun_enabled"`
+		CIRerunMaxPerHead               *int    `json:"ci_rerun_max_per_head"`
+		CIRerunRequiredCheckReportGrace *string `json:"ci_rerun_required_check_report_grace"`
 		// RequireCurrentBaseDefault is auto_merge.require_current_base_default,
 		// the Features toggle "Merge only on current base" (#15335). Per-repo
 		// overrides travel on PUT /api/config/governor/repos.
@@ -246,6 +253,19 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	trainPullRequest, msg := s.updateTrainPullRequestSettings(body.TrainPullRequest, nativeQueue)
+	if msg != "" {
+		jsonError(w, msg, http.StatusBadRequest)
+		return
+	}
+	var mergeTrainStack config.MergeTrainStackConfig
+	if body.MergeTrain != nil {
+		mergeTrainStack, err = updateMergeTrainStackSettings(s.deps.Config.AutoMerge.MergeTrain.Stack, body.MergeTrain.Stack)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	var queueAwareBaseSync string
 	if body.QueueAwareBaseSync != nil {
 		queueAwareBaseSync = strings.ToLower(strings.TrimSpace(*body.QueueAwareBaseSync))
@@ -253,6 +273,11 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, "queue_aware_base_sync must be off, shadow or enforce", http.StatusBadRequest)
 			return
 		}
+	}
+	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	if body.MaxMerges != nil && *body.MaxMerges < 0 {
 		jsonError(w, "max_merges must be 0 (default) or greater", http.StatusBadRequest)
@@ -438,9 +463,15 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		if body.MergeTrain.MaxRebaseAttempts != nil {
 			cfg.AutoMerge.MergeTrain.MaxRebaseAttempts = *body.MergeTrain.MaxRebaseAttempts
 		}
+		if body.MergeTrain.Stack != nil {
+			cfg.AutoMerge.MergeTrain.Stack = mergeTrainStack
+		}
 	}
 	if body.NativeMergeQueue != nil {
 		cfg.AutoMerge.NativeMergeQueue = nativeQueue
+	}
+	if body.TrainPullRequest != nil {
+		cfg.AutoMerge.TrainPullRequest = trainPullRequest
 	}
 	if body.QueueAwareBaseSync != nil {
 		cfg.AutoMerge.QueueAwareBaseSync = queueAwareBaseSync
@@ -509,6 +540,8 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	if body.DependencyBotRedIssueEnabled != nil {
 		cfg.AutoMerge.DependencyBotRedIssue.Enabled = *body.DependencyBotRedIssueEnabled
 	}
+	cfg.AutoMerge.CIRerun = ciRerun
+	ciRerunKeys := changedCIRerunKeys(previousAutoMerge.CIRerun, ciRerun)
 	if body.RequireCurrentBaseDefault != nil {
 		v := *body.RequireCurrentBaseDefault
 		cfg.AutoMerge.RequireCurrentBaseDefault = &v
@@ -580,7 +613,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// A per-repository fence scope can let workflow edits past the fence,
 		// so it is rolled back the same way, and so is a promotion rule, which
 		// lets the promotion lane merge pull requests with no person.
-		if body.NativeMergeQueue != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
+		if len(ciRerunKeys) > 0 || body.NativeMergeQueue != nil || body.TrainPullRequest != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
 			cfg.AutoMerge = previousAutoMerge
 			if len(fenceScopeChanges) > 0 {
 				cfg.Project.RepoPolicies = previousRepoPolicies
@@ -595,6 +628,15 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	// Which merge-policy fields changed, per repo: the history agents see in
 	// the kick's MERGE POLICY section (merge_policy_history.go).
 	auditKV = append(auditKV, mergePolicyAuditKV(previousAutoMerge, cfg.AutoMerge)...)
+	if stackRepos := changedMergeTrainStackRepos(previousAutoMerge.MergeTrain.Stack, cfg.AutoMerge.MergeTrain.Stack); len(stackRepos) > 0 {
+		auditKV = append(auditKV, "merge_train_stack", strings.Join(stackRepos, "; "))
+	}
+	if keys := changedTrainPullRequestKeys(previousAutoMerge.TrainPullRequest, cfg.AutoMerge.TrainPullRequest); len(keys) > 0 {
+		auditKV = append(auditKV, "train_pull_request", strings.Join(keys, "; "))
+	}
+	if len(ciRerunKeys) > 0 {
+		auditKV = append(auditKV, "ci_rerun", strings.Join(ciRerunKeys, "; "))
+	}
 	if len(fenceScopeChanges) > 0 {
 		auditKV = append(auditKV, "workflow_fence_scope_repos", strings.Join(fenceScopeChanges, "; "))
 	}
@@ -610,6 +652,40 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	s.invalidateMergePolicyHistory()
 	s.refreshAndPersist()
 	jsonResponse(w, s.autoMergeSectionResponseWithBots(cfg))
+}
+
+// changedMergeTrainStackRepos lists, sorted, the repositories whose stack
+// opt-in or stack settings changed between two auto_merge.merge_train.stack
+// values, including repositories added or removed.
+func changedMergeTrainStackRepos(prev, next config.MergeTrainStackConfig) []string {
+	key := func(r config.MergeTrainStackRepo) string {
+		return strings.ToLower(strings.TrimSpace(r.Repo))
+	}
+	entry := func(s config.MergeTrainStackConfig) map[string]config.MergeTrainStackRepo {
+		out := make(map[string]config.MergeTrainStackRepo, len(s.Repos))
+		for _, r := range s.Repos {
+			out[key(r)] = r
+		}
+		return out
+	}
+	p, n := entry(prev), entry(next)
+	same := func(a, b config.MergeTrainStackRepo) bool {
+		return a.Depth == b.Depth && slices.Equal(a.RequiredChecks, b.RequiredChecks)
+	}
+	var changed []string
+	for k, r := range n {
+		if old, ok := p[k]; ok && same(old, r) {
+			continue
+		}
+		changed = append(changed, r.Repo)
+	}
+	for k, r := range p {
+		if _, ok := n[k]; !ok {
+			changed = append(changed, r.Repo)
+		}
+	}
+	sort.Strings(changed)
+	return changed
 }
 
 // autoMergeSectionResponse renders AutoMergeConfig for the dashboard. The
@@ -757,9 +833,15 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 		"dependency_bot_red_issue_enabled": am.DependencyBotRedIssue.IsEnabled(),
 		"require_current_base_default":     am.CurrentBaseDefaultEnabled(),
 		"skip_current_base":                emptyIfNilStrings(am.SkipCurrentBase),
+
+		// auto_merge.ci_rerun, with the defaults resolved.
+		"ci_rerun_enabled":                     am.CIRerun.IsEnabled(),
+		"ci_rerun_max_per_head":                am.CIRerun.EffectiveMaxPerHead(),
+		"ci_rerun_required_check_report_grace": am.CIRerun.EffectiveRequiredCheckReportGrace().String(),
 		"merge_train": map[string]interface{}{
 			"enabled":             am.MergeTrain.IsEnabled(),
 			"max_rebase_attempts": am.MergeTrain.EffectiveMaxRebaseAttempts(),
+			"stack":               autoMergeMergeTrainStackResponse(am.MergeTrain.Stack),
 		},
 		"native_merge_queue": map[string]interface{}{
 			"enabled":                am.NativeMergeQueue.Enabled,
@@ -768,6 +850,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 			"skip_current_base_gate": am.NativeMergeQueue.SkipCurrentBaseGate,
 			"probe_ttl":              am.NativeMergeQueue.EffectiveProbeTTL().String(),
 		},
+		"train_pull_request":          autoMergeTrainPullRequestResponse(am.TrainPullRequest),
 		"queue_aware_base_sync":       am.EffectiveQueueAwareBaseSync(),
 		"queue_aware_base_sync_modes": config.QueueAwareBaseSyncModes,
 		"trusted_authors": map[string]interface{}{
@@ -810,6 +893,90 @@ type nativeQueueSettingsPatch struct {
 	ProbeTTL            *string  `json:"probe_ttl"`
 }
 
+// mergeTrainStackPatch is the merge_train.stack part of an auto-merge PUT
+// (hivecommons/hive#26342): the eight keys of the merge train tested as a
+// stack. Repos is the FULL desired opt-in list, replaced whole like
+// HumanMergePaths; every other field is nilable, so an absent key leaves
+// that setting untouched.
+type mergeTrainStackPatch struct {
+	Repos []struct {
+		Repo           string   `json:"repo"`
+		RequiredChecks []string `json:"required_checks"`
+		Depth          *int     `json:"depth"`
+	} `json:"repos"`
+	Depth        *int    `json:"depth"`
+	MaxPerRepo   *int    `json:"max_per_repo"`
+	RerunFailed  *bool   `json:"rerun_failed"`
+	ProofTimeout *string `json:"proof_timeout"`
+	CheckEvery   *string `json:"check_every"`
+}
+
+// updateMergeTrainStackSettings applies patch to current and returns the
+// next value, without touching current on error. Validation is the config
+// package's own (MergeTrainStackConfig.Validate), so a value the dialog
+// writes is exactly as valid as the same value in hive.yaml.
+func updateMergeTrainStackSettings(current config.MergeTrainStackConfig, patch *mergeTrainStackPatch) (config.MergeTrainStackConfig, error) {
+	if patch == nil {
+		return current, nil
+	}
+	next := current
+	if patch.Repos != nil {
+		next.Repos = make([]config.MergeTrainStackRepo, 0, len(patch.Repos))
+		for _, r := range patch.Repos {
+			entry := config.MergeTrainStackRepo{Repo: strings.TrimSpace(r.Repo), RequiredChecks: normalizeAutoMergeRepoList(r.RequiredChecks)}
+			if r.Depth != nil {
+				entry.Depth = *r.Depth
+			}
+			next.Repos = append(next.Repos, entry)
+		}
+	}
+	if patch.Depth != nil {
+		next.Depth = *patch.Depth
+	}
+	if patch.MaxPerRepo != nil {
+		next.MaxPerRepo = *patch.MaxPerRepo
+	}
+	if patch.RerunFailed != nil {
+		next.RerunFailed = *patch.RerunFailed
+	}
+	if patch.ProofTimeout != nil {
+		next.ProofTimeout = strings.TrimSpace(*patch.ProofTimeout)
+	}
+	if patch.CheckEvery != nil {
+		next.CheckEvery = strings.TrimSpace(*patch.CheckEvery)
+	}
+	if err := next.Validate(); err != nil {
+		return current, err
+	}
+	return next, nil
+}
+
+// autoMergeMergeTrainStackResponse renders auto_merge.merge_train.stack for
+// the Auto-merge section: the repositories that opted in, each with its
+// required checks and depth, and the hive-wide values with their effective
+// defaults resolved (hivecommons/hive#26342).
+func autoMergeMergeTrainStackResponse(stack config.MergeTrainStackConfig) map[string]interface{} {
+	repos := make([]map[string]interface{}, 0, len(stack.Repos))
+	for _, r := range stack.Repos {
+		// depth is the stored per-repository value (0: the hive-wide depth),
+		// not the resolved one, so a control prefilled from it does not turn
+		// an inherited default into an explicit override.
+		repos = append(repos, map[string]interface{}{
+			"repo":            r.Repo,
+			"required_checks": emptyIfNilStrings(r.RequiredChecks),
+			"depth":           r.Depth,
+		})
+	}
+	return map[string]interface{}{
+		"repos":         repos,
+		"depth":         stack.EffectiveDepth(config.MergeTrainStackRepo{}),
+		"max_per_repo":  stack.EffectiveMaxPerRepo(),
+		"rerun_failed":  stack.RerunFailed,
+		"proof_timeout": stack.EffectiveProofTimeout().String(),
+		"check_every":   stack.EffectiveCheckEvery().String(),
+	}
+}
+
 var nativeQueueRepoPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$`)
 var nativeQueueBasePattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$`)
 
@@ -844,15 +1011,9 @@ func updateNativeQueueSettings(current config.NativeMergeQueueAutoMergeConfig, p
 		next.Bases = make([]string, 0, len(patch.Bases))
 		seen := map[string]bool{}
 		for _, scope := range patch.Bases {
-			repo, base, ok := strings.Cut(strings.TrimSpace(scope), "#")
-			if !ok || !nativeQueueRepoPattern.MatchString(repo) || !nativeQueueBasePattern.MatchString(base) ||
-				strings.Contains(base, "..") || strings.Contains(base, "//") || strings.HasSuffix(base, "/") || strings.HasSuffix(base, ".") {
-				return current, fmt.Errorf("native_merge_queue.bases must contain exact owner/repo#base pairs (no wildcards)")
-			}
-			for _, part := range strings.Split(base, "/") {
-				if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
-					return current, fmt.Errorf("native_merge_queue.bases contains an invalid branch name")
-				}
+			repo, base, err := splitMergeScope(scope)
+			if err != nil {
+				return current, fmt.Errorf("native_merge_queue.bases %w", err)
 			}
 			key := strings.ToLower(repo) + "#" + base
 			if !seen[key] {

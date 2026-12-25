@@ -459,6 +459,14 @@ func (s *HubServer) registerSaaSRoutes() {
 	// owner-or-admin check, exactly like visibility/auto-upgrade above — the
 	// gate is the security boundary, not just the hidden UI affordance.
 	s.mux.HandleFunc("PUT /api/saas/hives/{id}/name", s.requireAuth(s.handleRenameHive))
+	// Fleet charter override (hivecommons/hive#26148, RFC #5691 slice 1).
+	// Admin-only: the override is the hub operator's edit right; the spoke's
+	// own charter lives in its project config where only the hive owner can
+	// change it. Works for any registry row — hosted, BYO or self-service —
+	// because the override is stored on the registry entry, not the SaaS
+	// record.
+	s.mux.HandleFunc("PUT /api/saas/hives/{id}/charter", s.requireAdmin(s.handleSetHiveCharter))
+	s.mux.HandleFunc("DELETE /api/saas/hives/{id}/charter", s.requireAdmin(s.handleDeleteHiveCharter))
 	s.mux.HandleFunc("POST /api/saas/hives/{id}/agents/{agent}/restarts/reset", s.requireAuth(s.handleResetAgentRestarts))
 	// Move a hive between forges (github.com <-> a GitHub Enterprise host).
 	// requireAuth plus an inner owner-or-admin check, exactly like
@@ -571,6 +579,22 @@ func (s *HubServer) registerSaaSRoutes() {
 	// pill is reporting. Names hives fleet-wide with their App state, so the
 	// same requireAdmin gate as cluster-health and /api/reach above.
 	s.mux.HandleFunc("GET /api/saas/admin/advisory-diagnostics", s.requireAdmin(s.handleAdvisoryDiagnostics))
+	// Fleet provider headroom (hivecommons/hive#26148, RFC #5691 slice 2):
+	// the spokes' reported capacity readings aggregated by quota pool.
+	// Admin-gated: the readings expose subscription usage of the operators'
+	// accounts.
+	s.mux.HandleFunc("GET /api/saas/admin/fleet-headroom", s.requireAdmin(s.handleFleetHeadroom))
+	// GitHub App installation budget pressure (hivecommons/hive#26148, RFC
+	// #5691 slice 3): the spokes' reported installation rate-limit readings
+	// aggregated by App/installation ID. Admin-gated for the same reason as
+	// fleet-headroom: the readings expose the operators' installation usage.
+	s.mux.HandleFunc("GET /api/saas/admin/fleet-app-budget", s.requireAdmin(s.handleFleetAppBudget))
+	// Route recommendations (hivecommons/hive#26148, RFC #5691 slice 5):
+	// rank the fleet's spokes for a repo from charters, org coverage, repo
+	// claims, headroom, App budget and freshness. Recommendation-only — it
+	// never writes spoke config. Admin-gated because the response carries the
+	// headroom and App-budget states of the two admin endpoints above.
+	s.mux.HandleFunc("POST /api/route", s.requireAdmin(s.handleRoute))
 	// The effective LFX Insights project set and where each entry came from
 	// (affiliation_lfx_projects.go, #20968). Admin-only: it names the
 	// fleet's public repos that matched.

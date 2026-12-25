@@ -99,6 +99,12 @@ type MergeTrainPolicy struct {
 	// Stack resolves auto_merge.merge_train.stack for a repository
 	// (owner/repo); nil means off everywhere.
 	Stack MergeTrainStackSource
+	// Handout is the merge-train hand-out mode the engine's own hand-out
+	// paths follow (hivecommons/hive#26263, #26363): auto_merge.pr_overlap
+	// (outside_trains_first and its bounds), resolved by cmd/hive's
+	// mergeTrainPolicyFrom. The zero value is off; the default policy
+	// carries the setting's own default (on).
+	Handout hgithub.MergeTrainHandoutPolicy
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
@@ -111,6 +117,7 @@ var DefaultMergeTrainPolicy = MergeTrainPolicy{
 	MaxConcurrentRefreshes: DefaultMergeTrainMaxConcurrentRefreshes,
 	RefreshedSeatWindow:    DefaultMergeTrainRefreshedSeatWindow,
 	FrontMaxPasses:         DefaultMergeTrainFrontMaxPasses,
+	Handout:                hgithub.MergeTrainHandoutPolicy{Enabled: true},
 }
 
 // Why a front gave up the refresh slot, or a waiting member was passed over.
@@ -150,17 +157,45 @@ func (c *Engine) mergeTrainMaxConcurrentRefreshes(repo string) int {
 	return DefaultMergeTrainMaxConcurrentRefreshes
 }
 
+// The classes of the one train order; lower leads. Ordinary is zero, so a
+// ticket saved before the classes existed, and an engine with no classifier,
+// read as ordinary.
+const (
+	mergeTrainClassPriority = -1
+	mergeTrainClassOrdinary = 0
+)
+
 // mergeTrainPriorityClass is a pull request's class in the one train order:
-// lower leads. Every pull request is class 0 for now.
+// lower leads. A priority item under hub.priority_items (starred by a user
+// whose role counts, or carrying a high-priority label) is
+// mergeTrainClassPriority and every other pull request
+// mergeTrainClassOrdinary, from the hive's one classifier
+// (github.PriorityItemClassifier, Options.PriorityItems); a pull request that
+// closes an open priority issue takes that issue's reasons too
+// (hivecommons/hive#26447). With no
+// classifier, or hub.priority_items off, every pull request is ordinary and
+// the order is the one before the classes existed. The end-user reason is an
+// issue's and does not apply to a pull request directly, only through a
+// closed issue that has it.
 //
-// TODO(hivecommons/hive#26260): return 0 for a priority item (starred by a
-// counted user, opened by a listed end user, or carrying a high-priority
-// label) and 1 for an ordinary one, from github.PriorityItemClassifier
-// (hivecommons/hive#26237). preparationTicketLess reads the class from the
-// ticket; mergeTrainSeatLess, the order of the ready-train seats, does not
-// read it yet.
+// The tracker stores an inherited reason under its row's spelling of the
+// repository, qualified or bare, so the lookup asks with both.
+//
+// preparationTicketLess, stackTicketLess and the stranded-queue turn read
+// the class. mergeTrainSeatLess, the order of the ready-train seats, does
+// not.
 func (c *Engine) mergeTrainPriorityClass(owner, repo string, pr *gh.PullRequest) int {
-	return 0
+	if c == nil || c.priorityItems == nil || pr == nil {
+		return mergeTrainClassOrdinary
+	}
+	classifier := c.priorityItems()
+	if !classifier.Active() {
+		return mergeTrainClassOrdinary
+	}
+	if len(classifier.Reasons(pr.GetNumber(), labelNames(pr.Labels), false, owner+"/"+repo, repo)) > 0 {
+		return mergeTrainClassPriority
+	}
+	return mergeTrainClassOrdinary
 }
 
 // preparationTicketLess is the one order among members that are ready:

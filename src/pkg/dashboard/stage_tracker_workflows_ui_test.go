@@ -25,7 +25,7 @@ func TestStageTrackerWorkflowColumnsWiring(t *testing.T) {
 		`stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx)`,
 		// The sticky header and the ungrouped run headers follow the model
 		// the rows wear, never hive-default's names over model chevrons.
-		`const wfRuns = !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;`,
+		`const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;`,
 		`ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;`,
 		`stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages)`,
 		`stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages)`,

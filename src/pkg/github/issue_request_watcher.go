@@ -2463,12 +2463,15 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	var componentCount, componentClosed int
 	var openComponent map[string]int
 	var openComponentOldest map[string]*gh.Issue
-	scan, err := c.scanOpenIssues(ctx, owner, repoName, title, body, wantFiles, originLabel)
+	// A request that is itself a decision park may fold into the parked issue
+	// its own lane already filed over the same files (#26428).
+	parkedAsk := labelPresent(labels, c.needsDecisionLabel()) || labelPresent(labels, NeedsDecisionStageLabel)
+	scan, err := c.scanOpenIssues(ctx, owner, repoName, title, body, wantFiles, originLabel, parkedAsk, req.FoldMatch)
 	// A canonical-subject match is only as specific as the stem left after
 	// stripping: every "Review backlog (<perspective>): …" title canonicalises
 	// to the same stem, so FoldMatch gates it like a file-set or component
-	// twin (#13906). An exact-title match is the same finding and stays
-	// unguarded.
+	// twin (#13906). The scan already applies that rule; this is a backstop.
+	// An exact-title match is the same finding and stays unguarded.
 	if err == nil && scan.subject != nil && req.FoldMatch != nil &&
 		!issueshape.SameTitle(scan.subject.GetTitle(), title) &&
 		!req.FoldMatch(scan.subject.GetTitle(), scan.subject.GetBody()) {
@@ -2766,7 +2769,7 @@ func exactIssueTitleMatch(candidate, title string) bool {
 // earlier attempt applied, since a canonical-stem sibling is a different
 // node, not this create.
 func (c *Client) reconcileIssueCreate(ctx context.Context, boundary effects.Boundary, claim effects.Claim, owner, repoName, title, body string, exactTitle bool, create func(context.Context) (effects.Result, error), journalErr error) (effects.Result, error) {
-	found, lookupErr := c.scanOpenIssues(WithRESTCaller(ctx, "hive:reconcile_issue_create"), owner, repoName, title, body, nil, "")
+	found, lookupErr := c.scanOpenIssues(WithRESTCaller(ctx, "hive:reconcile_issue_create"), owner, repoName, title, body, nil, "", false, nil)
 	if lookupErr != nil {
 		expired, expErr := effects.ExpireUnresolved(ctx, boundary, claim, issueCreateUnknownTTL)
 		if expErr != nil {
@@ -3023,14 +3026,16 @@ func isUbiquitousFileRef(p string) bool {
 // exact (whitespace-trimmed) title match, falling back to a canonical subject
 // match so a finding re-filed with a different model-authored qualifier is
 // recognised as the same finding. Exact matches win; otherwise the OLDEST
-// canonical match is returned so repeats consolidate onto the original issue
-// rather than the newest copy. When wantFiles is non-empty the same pass also
-// records the oldest open issue (bot- or human-filed) whose
-// file-reference set equals wantFiles (#9376). Issues that cannot take a
+// canonical match that foldMatch accepts (any, when it is nil) is returned so
+// repeats consolidate onto the original issue, not the newest copy. When
+// wantFiles is non-empty the same pass also records the oldest open issue (bot-
+// or human-filed) whose file-reference set equals it (#9376). Issues that cannot take a
 // fold (see foldTargetEligible) are skipped for the file-set, pair and
-// component matches. Bounded: agent-filed issues are recent by construction,
+// component matches, except that a request that is itself a decision park
+// may still take the file-set fold into its own lane's parked twin
+// (#26428). Bounded: agent-filed issues are recent by construction,
 // and an unbounded scan of a busy repo would burn API budget on every create.
-func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body string, wantFiles map[string]bool, originLabel string) (openIssueMatches, error) {
+func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body string, wantFiles map[string]bool, originLabel string, parkedAsk bool, foldMatch func(title, body string) bool) (openIssueMatches, error) {
 	wantCanonical := canonicalIssueSubject(title)
 	botLogins := c.hiveBotLogins()
 	wantPrimary, wantTokens := "", map[string]bool(nil)
@@ -3076,12 +3081,18 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 		if exactIssueTitleMatch(candidate, title) {
 			return true
 		}
-		// Pages arrive newest-first, so overwriting leaves the oldest
-		// match in hand once the scan finishes.
-		if wantCanonical != "" && canonicalIssueSubject(candidate) == wantCanonical {
+		// Pages arrive newest-first, so overwriting leaves the oldest match.
+		// foldMatch, when set, must accept it: a shared stem is not enough.
+		if wantCanonical != "" && canonicalIssueSubject(candidate) == wantCanonical && (foldMatch == nil || foldMatch(is.GetTitle(), is.GetBody())) {
 			found.subject = is
 		}
-		if len(wantFiles) > 0 && c.foldTargetEligible(is, originLabel) {
+		eligible := c.foldTargetEligible(is, originLabel)
+		// One decision, one owner ask (#26428): a request that is itself
+		// a decision park may take the exact file-set fold into a parked
+		// issue its own lane filed. Such an issue never counts toward the
+		// pair or the component stream.
+		parkedTwin := !eligible && parkedAsk && c.parkedAskTwin(is, originLabel, botLogins)
+		if len(wantFiles) > 0 && (eligible || parkedTwin) {
 			have := issueFileRefSet(candidate + "\n" + is.GetBody())
 			// Human-filed issues are fold targets for an exact file-set
 			// match (#11576), but never count toward the high-confidence
@@ -3089,6 +3100,9 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 			// bot-filed variants.
 			if equalFileRefSets(wantFiles, have) {
 				found.fileSet = is
+			}
+			if parkedTwin {
+				return false
 			}
 			if !isHiveBotLogin(botLogins, is.GetUser().GetLogin()) {
 				return false
@@ -3169,6 +3183,38 @@ func (c *Client) foldTargetEligible(is *gh.Issue, originLabel string) bool {
 		}
 	}
 	return true
+}
+
+// parkedAskTwin reports whether an open issue that foldTargetEligible
+// refused may still take the exact file-set fold of a request that is itself
+// a decision park (#26428). The hive's own bot filed it, it carries the
+// request's own agent/<lane> label and no other lane's, it is parked on the
+// decision label, no pull request covers it and nobody has claimed it.
+func (c *Client) parkedAskTwin(is *gh.Issue, originLabel string, botLogins []string) bool {
+	if !strings.HasPrefix(strings.ToLower(originLabel), agentLaneLabelPrefix) {
+		return false
+	}
+	if !isHiveBotLogin(botLogins, is.GetUser().GetLogin()) {
+		return false
+	}
+	park := c.needsDecisionLabel()
+	parked, ownLane := false, false
+	for _, l := range is.Labels {
+		name := strings.TrimSpace(l.GetName())
+		lower := strings.ToLower(name)
+		switch {
+		case strings.EqualFold(name, CoveredByPRLabel), strings.HasPrefix(lower, claims.ClaimedByPrefix):
+			return false
+		case strings.EqualFold(name, park), strings.EqualFold(name, NeedsDecisionStageLabel):
+			parked = true
+		case strings.HasPrefix(lower, agentLaneLabelPrefix):
+			if !strings.EqualFold(name, originLabel) {
+				return false
+			}
+			ownLane = true
+		}
+	}
+	return parked && ownLane
 }
 
 // findingBreaksBuild reports whether a finding says the build or an update

@@ -251,6 +251,9 @@ type Diagnostics struct {
 	LastCodexScanError   string `json:"last_codex_scan_error,omitempty"`
 	LastSandboxScanError string `json:"last_sandbox_scan_error,omitempty"`
 	LiveCaptureEnabled   bool   `json:"live_capture_enabled,omitempty"`
+	// SourceDiff is the last report-only ccusage parallel run (#26111 stage 3);
+	// nil unless tokens.source runs it. It changes no total.
+	SourceDiff *SourceDiffReport `json:"source_diff,omitempty"`
 }
 
 const (
@@ -314,6 +317,9 @@ type Collector struct {
 	// reads the live /data/token-summary.json on a hive host and tests see
 	// production data instead of a clean initial state (#4585).
 	loadOnce sync.Once
+
+	// diff is the report-only ccusage parallel run (source_diff.go).
+	diff sourceDiffState
 }
 
 func NewCollector(sessionsDir string, logger *slog.Logger) *Collector {
@@ -438,7 +444,7 @@ func (c *Collector) scan() {
 	c.loadOnce.Do(c.loadSnapshot)
 	c.mu.Unlock()
 
-	agg, err := CollectFromDir(c.sessionsDir, c.detector)
+	agg, err := sessionsSource{dir: c.sessionsDir, detector: c.detector}.Scan()
 	if err != nil {
 		c.logger.Warn("token scan failed", "error", err)
 		c.mu.Lock()
@@ -464,12 +470,12 @@ func (c *Collector) scan() {
 		// hivecommons/hive#17031 each agent's transcripts live under its own
 		// HOME, so the shared path alone would miss every new session.
 		for _, tree := range ClaudeSessionTrees(c.claudeSessionsDir) {
-			claudeAgg, err := ScanClaudeSessionTree(tree.Dir, tree.Agent)
+			claudeAgg, err := claudeTreeSource{tree: tree}.Scan()
 			c.noteClaudeTreeErr(tree.Dir, err)
 			if err != nil {
 				diag.LastClaudeScanError = err.Error()
-			} else if claudeAgg != nil && claudeAgg.SessionCount > 0 {
-				MergeAggregates(agg, claudeAgg)
+			} else {
+				mergeSourceUsage(agg, claudeAgg)
 			}
 		}
 	}
@@ -488,16 +494,16 @@ func (c *Collector) scan() {
 		}
 		since := c.copilotLiveCaptureSince()
 		for _, tree := range CopilotSessionTrees(c.copilotSessionsDir) {
-			copilotAgg, err := ScanCopilotSessionTree(tree.Dir, CopilotScanOptions{
+			copilotAgg, err := copilotTreeSource{tree: tree, opts: CopilotScanOptions{
 				LiveCaptureSinceMs: since,
 				LiveCaptured:       captured,
 				DefaultAgent:       tree.Agent,
-			})
+			}}.Scan()
 			if err != nil {
 				c.logger.Warn("copilot session scan failed", "dir", tree.Dir, "error", err)
 				diag.LastCopilotScanError = err.Error()
-			} else if copilotAgg != nil && copilotAgg.SessionCount > 0 {
-				MergeAggregates(agg, copilotAgg)
+			} else {
+				mergeSourceUsage(agg, copilotAgg)
 			}
 		}
 	}
@@ -510,12 +516,12 @@ func (c *Collector) scan() {
 		streaks := make(map[string]int)
 		now := time.Now()
 		for _, tree := range BobSessionTrees(c.bobSessionsDir) {
-			bobAgg, err := ScanBobSessionTree(tree.Dir, tree.Agent, c.logger)
+			bobAgg, err := bobTreeSource{tree: tree, logger: c.logger}.Scan()
 			if err != nil {
 				c.logger.Warn("bob session scan failed", "dir", tree.Dir, "error", err)
 				diag.LastBobScanError = err.Error()
-			} else if bobAgg != nil && bobAgg.SessionCount > 0 {
-				MergeAggregates(agg, bobAgg)
+			} else {
+				mergeSourceUsage(agg, bobAgg)
 			}
 			for agent, n := range BobAgentErrorStreaksForTree(tree.Dir, tree.Agent, now) {
 				if n > streaks[agent] {
@@ -531,12 +537,12 @@ func (c *Collector) scan() {
 	if c.geminiSessionsDir != "" {
 		c.geminiCache.begin()
 		for _, tree := range GeminiSessionTrees(c.geminiSessionsDir) {
-			geminiAgg, err := scanGeminiSessionTree(tree.Dir, tree.Agent, c.logger, c.geminiCache)
+			geminiAgg, err := geminiTreeSource{tree: tree, logger: c.logger, cache: c.geminiCache}.Scan()
 			if err != nil {
 				c.logger.Warn("gemini session scan failed", "dir", tree.Dir, "error", err)
 				diag.LastGeminiScanError = err.Error()
-			} else if geminiAgg != nil && geminiAgg.SessionCount > 0 {
-				MergeAggregates(agg, geminiAgg)
+			} else {
+				mergeSourceUsage(agg, geminiAgg)
 			}
 		}
 		// Forget files no tree listed this scan (deleted, aged out, moved).
@@ -544,12 +550,12 @@ func (c *Collector) scan() {
 	}
 
 	if c.sandboxRunHistoryPath != "" {
-		sandboxAgg, err := ScanSandboxRuns(c.sandboxRunHistoryPath)
+		sandboxAgg, err := sandboxSource{path: c.sandboxRunHistoryPath}.Scan()
 		if err != nil {
 			c.logger.Warn("sandbox run history scan failed", "error", err)
 			diag.LastSandboxScanError = err.Error()
-		} else if sandboxAgg != nil && sandboxAgg.SessionCount > 0 {
-			MergeAggregates(agg, sandboxAgg)
+		} else {
+			mergeSourceUsage(agg, sandboxAgg)
 		}
 	}
 
@@ -563,7 +569,7 @@ func (c *Collector) scan() {
 		c.mu.Lock()
 		c.wireReport = report
 		c.mu.Unlock()
-		mergeWireLedger(agg, wireRows, c.logger)
+		wireLedgerSource{rows: wireRows, logger: c.logger}.MergeInto(agg)
 	} else {
 		c.mu.Lock()
 		c.wireReport = nil
@@ -610,6 +616,7 @@ func (c *Collector) scan() {
 	c.mu.Unlock()
 
 	c.saveSnapshot(agg)
+	c.maybeRunSourceDiff(agg)
 }
 
 // noteClaudeTreeErr logs a Claude session tree's scan error when it differs
@@ -635,8 +642,10 @@ func (c *Collector) noteClaudeTreeErr(dir string, err error) {
 
 func (c *Collector) Diagnostics() Diagnostics {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.diagnostics
+	d := c.diagnostics
+	c.mu.RUnlock()
+	d.SourceDiff = c.SourceDiff()
+	return d
 }
 
 func (c *Collector) Summary() *AggregateSummary {

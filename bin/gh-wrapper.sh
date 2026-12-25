@@ -1126,6 +1126,132 @@ PY
   return 0
 }
 
+# ── Ask the hive claim before the pull request opens (hivecommons/hive#26375) ──
+# The cover check above asks GitHub; GitHub cannot see a lapsed claim, a pull
+# request that opens at the same moment (two checks can both pass before
+# either create), or cover without a closing keyword it honours. This check
+# asks the HIVE: immediately before a contributor's `gh pr create` into its
+# task's repository, one request file is dropped in the relay's ask directory
+# (HIVE_PR_ASK_DIR, derived exactly as bin/contributor-relay.js derives it:
+# uid + tmux session) and the relay asks the hub over its authenticated
+# WebSocket. The hive answers from the claim it holds — yes only while this
+# worker's claim is live, and once per issue — and a refused create stops the
+# agent on this task with no_work_needed.
+#
+# What it leaves alone:
+#   - a pull request into another repository than the task's (same rule as
+#     the cover check);
+#   - a relay that predates the ask channel (no relay.json marker in the ask
+#     directory): the create goes ahead rather than waiting on an answer
+#     that cannot come;
+#   - an ask the relay never answers (it died mid-task, or the file channel
+#     broke): the create goes ahead with a notice — the relay, not the
+#     wrapper, is what knows a lapsed claim, and it refuses those itself;
+#   - HIVE_PR_CLAIM_ASK=off, for an operator who has to switch it off.
+_contributor_pr_create_claim_ask() {
+  _contributor_mode || return 0
+  [[ "$subcmd" = "pr" && "$action" = "create" ]] || return 0
+  [[ "${HIVE_PR_CLAIM_ASK:-on}" != "off" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  local task_file="${HIVE_TASK_FILE:-/tmp/contributor-task.json}"
+  [[ -r "$task_file" ]] || return 0
+
+  local repo="" next="" i arg
+  for ((i=0; i<${#args[@]}; i++)); do
+    arg="${args[$i]}"
+    if [[ -n "$next" ]]; then
+      case "$next" in
+        repo) repo="$arg" ;;
+      esac
+      next=""
+      continue
+    fi
+    case "$arg" in
+      --repo|-R) next="repo" ;;
+      --repo=*) repo="${arg#--repo=}" ;;
+    esac
+  done
+
+  # The task's issue, as "<owner/repo> <number>", exactly as the cover check
+  # reads it: nothing to ask for a task that is not an issue.
+  local task task_repo task_number
+  task="$(python3 - "$task_file" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        task = json.load(f)
+    number = int(task.get("number") or 0)
+except Exception:
+    raise SystemExit
+repo = str(task.get("repo", "")).strip()
+if task.get("kind") == "issue" and number > 0 and repo.count("/") == 1:
+    print(repo, number)
+PY
+)"
+  read -r task_repo task_number <<<"$task" || true
+  [[ -n "${task_repo:-}" && "${task_number:-}" =~ ^[0-9]+$ ]] || return 0
+  if [[ -n "$repo" && "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
+    return 0
+  fi
+
+  # The ask directory. A relay that answers asks leaves its marker there; a
+  # relay without it predates the channel and the create goes ahead. The /tmp
+  # name is predictable, so a directory another local user pre-created is not
+  # a channel to trust either (review on hivecommons/hive#26388): the relay
+  # only marks a directory it owns with mode 700, and the same is required
+  # here — a planted marker could otherwise forge a `.result` and deny the
+  # create. Anything else fails open, exactly as no marker does.
+  local ask_dir="${HIVE_PR_ASK_DIR:-/tmp/hive-contributor-pr-ask-$(id -u)-$(printf %s "${HIVE_AGENT_SESSION:-contributor}" | sha256sum | cut -d' ' -f1)}"
+  [[ -d "$ask_dir" && ! -L "$ask_dir" && -O "$ask_dir" && -f "$ask_dir/relay.json" ]] || return 0
+  [[ "$(stat -c '%a' "$ask_dir" 2>/dev/null)" = "700" ]] || return 0
+
+  # Write the ask beside a temp name and move it into place, so the relay
+  # never reads a half-written request (an empty read would read as a refusal).
+  local ask_file tmp_file
+  ask_file="${ask_dir}/ask-$$-$(date +%s%N).json"
+  tmp_file="${ask_file}.writing"
+  printf '{"repo":"%s","number":%s,"pid":%s,"at":%s}\n' \
+    "$(printf '%s' "$task_repo" | sed 's/"/\\"/g')" "$task_number" "$$" "$(date +%s)" >"$tmp_file" 2>/dev/null \
+    || { rm -f "$tmp_file" 2>/dev/null || true; return 0; }
+  mv "$tmp_file" "$ask_file" 2>/dev/null || { rm -f "$tmp_file" 2>/dev/null || true; return 0; }
+
+  local deadline result_file
+  result_file="${ask_file}.result"
+  deadline=$(( $(date +%s) + ${HIVE_PR_CLAIM_ASK_TIMEOUT:-15} ))
+  while [[ ! -s "$result_file" ]]; do
+    if (( $(date +%s) >= deadline )); then
+      rm -f "$ask_file" 2>/dev/null || true
+      echo "gh-wrapper: the relay did not answer the claim ask for ${task_repo}#${task_number}; opening the pull request without the claim ask" >&2
+      return 0
+    fi
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+
+  local allowed reason parsed
+  parsed="$(python3 - "$result_file" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        answer = json.load(f)
+except Exception:
+    raise SystemExit
+print("yes" if answer.get("allowed") else "no")
+print(" ".join(str(answer.get("reason") or "").split())[:400])
+PY
+)"
+  allowed="${parsed%%$'\n'*}"
+  reason=""
+  [[ "$parsed" == *$'\n'* ]] && reason="${parsed#*$'\n'}"
+  rm -f "$result_file" "$ask_file" 2>/dev/null || true
+  [[ "$allowed" = "no" ]] || return 0
+  _deny pr_open_claim_refused "the hive refused permission to open a pull request for ${task_repo}#${task_number}: ${reason}. Do NOT open the pull request, do not retry and do not work around this: stop work on this task and print 'HIVE_VERDICT: no_work_needed - the hive claim is not live for ${task_repo}#${task_number}' on its own line."
+}
+
 # ── Mode-based enforcement (hot-reloadable via mode file) ──
 # Read mode from file first (updated by Manager on mode change), fallback to env var.
 # -r as well as -f: this script runs under `set -e`, so a mode file that exists
@@ -1152,8 +1278,9 @@ ADVISORY_ISSUE="${HIVE_ADVISORY_ISSUE:-}"
 # WHAT an agent is allowed to do. Contributors are EXEMPT: they fork and PR under
 # their OWN identity by design, so their gh pr create must pass through unchanged.
 #
-# The cover check runs first: a create it refuses must not have spent stdin or
-# rewritten the body.
+# The claim ask and the cover check run first: a create that either check refuses must
+# not have spent stdin or rewritten the body.
+_contributor_pr_create_claim_ask
 _contributor_pr_create_cover_check
 _clanker_pr_create_autoclose
 
@@ -1544,11 +1671,15 @@ _blocker_kind() {
   if [[ "$body" =~ $cannot\ (set|add|create|read|rotate|update|configure)[^.]{0,60}(secrets?|credentials?) ]]; then
     echo "capability:secret"; return 0
   fi
-  if [[ "$body" =~ $cannot\ (push|write|commit)[^.]{0,60}(repository|repo|branch|fork) ]] \
-     || [[ "$body" =~ (no|lacks?|missing|without)\ (the\ )?\`?(contents|write|push)\`?(:\ ?write)?\ (permission|access) ]]; then
+  # A "/" before the subject makes it a path or command ("/hive decision",
+  # "hivecommons/hive"), not the App being named.
+  if [[ "$body" =~ $cannot\ (push|write|commit)[^.]{0,60}(repository|repo) ]] \
+     || [[ "$body" =~ (^|[^a-z0-9_/-])(app|token|hive|bot|installation|integration)([^.a-z0-9_]|[^.a-z0-9_][^.]{0,58}[^.a-z0-9_])(no|lacks?|missing|without)\ (the\ )?\`?(contents|write|push)\`?(:\ ?write)?\ (permission|access) ]]; then
     echo "capability:repo-write"; return 0
   fi
-  if [[ "$body" =~ (sign|signing|signed)[^.]{0,30}(cla|contributor\ license\ agreement) ]]; then
+  # Whole words only: "signal … clanker" and "Signed-off-by: Claude" are not a
+  # CLA (hivecommons/hive#26684). Bash patterns have no portable \b.
+  if [[ "$body" =~ (^|[^a-z0-9_])(sign|signing|signed)([^.a-z0-9_]|[^.a-z0-9_][^.]{0,28}[^.a-z0-9_])(cla|contributor\ license\ agreement)([^a-z0-9_]|$) ]]; then
     echo "human-only:cla"; return 0
   fi
   return 1

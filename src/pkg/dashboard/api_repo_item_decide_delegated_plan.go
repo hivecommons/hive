@@ -50,6 +50,14 @@ type delegatedDecisionPlan struct {
 	// Why is the one plain reason: "Author @Karibhou is untrusted and
 	// their clanker is offline."
 	Why string `json:"why,omitempty"`
+	// Cannot: the hive cannot take this step, so Summary is what the owner
+	// must do and OwnerAction is the button that does it. The dialog then
+	// offers no "Let hive do that", which would change nothing.
+	Cannot      bool                        `json:"cannot,omitempty"`
+	OwnerAction *StageTrackerDecisionOption `json:"owner_action,omitempty"`
+	// Primary labels the dialog's main button when "Let hive do that" would
+	// say more than the press does; empty keeps that label.
+	Primary string `json:"primary,omitempty"`
 	// Consequences lists what follows — at most two short items.
 	Consequences []string `json:"consequences"`
 	// Ladder is the contributor-PR rung the decision landed on, its reason
@@ -89,6 +97,10 @@ type delegatedDecisionPlan struct {
 	// Unchecked names what the plan did not read before it proposed an
 	// approval or a merge, so "as it is" is not read as a clean bill.
 	Unchecked string `json:"unchecked,omitempty"`
+	// Source is "board" when GitHub could not be read in time and the plan
+	// was built from the hive's own board instead; empty for a plan read
+	// live. Unchecked then says why and what was not read.
+	Source string `json:"source,omitempty"`
 	// Clankers is every contributor the hive can prove touched this item,
 	// newest first and one entry per contributor, so the dialog can show whose
 	// relays have already been on it (2026-12). It is computed per request and
@@ -179,21 +191,32 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 		case <-timer.C:
 			// The forge is slow or the pacer is holding the reads back: say
 			// so inside the budget instead of holding the dialog on a
-			// spinner. The gather goes on and fills the cache; the SPA asks
-			// again and joins it.
-			w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheSlow, time.Since(start)))
+			// spinner. The gather goes on and fills the cache; a click is
+			// answered from the board meanwhile, and a prefetch (or a click
+			// on an item the board cannot preview) asks again and joins it.
 			if s.logger != nil {
 				s.logger.Info("decide-delegated plan: still reading past the preview budget", "repo", repoFull, "number", number, "type", itemType, "budget_ms", budget.Milliseconds(), "joined", joined)
 			}
-			writeDelegatedPlanFailure(w, delegatedPlanSlowFailure(repoFull, number, budget, time.Since(start), s.publicHiveName()))
+			if s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, fmt.Sprintf("the live read had not finished within %s", budget), start) {
+				return
+			}
+			w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheSlow, time.Since(start)))
+			writeDelegatedPlanFailure(w, delegatedPlanSlowFailure(repoFull, number, budget, time.Since(start), s.publicHiveName(), flight.started))
 			return
 		case <-r.Context().Done():
 			return
 		}
 		if err := flight.err; err != nil {
 			failure := delegatedPlanFailureFor(err, repoFull, number, flight.attempts, time.Since(start), s.publicHiveName())
-			if s.logger != nil {
+			if s.logger != nil && failure.Reason == delegatedPlanReasonNotOpen {
+				// A row older than its merge is an expected answer, not a
+				// fault: Info keeps it out of the runtime self-report.
+				s.logger.Info("decide-delegated plan: item is not open", "repo", repoFull, "number", number, "type", itemType, "status", failure.status, "duration_ms", time.Since(start).Milliseconds())
+			} else if s.logger != nil {
 				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", flight.attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+			}
+			if delegatedPlanBoardStandsIn(err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(err, failure), start) {
+				return
 			}
 			writeDelegatedPlanFailure(w, failure)
 			return
@@ -228,6 +251,9 @@ const (
 	delegatedPlanCacheMiss = "miss"
 	delegatedPlanCacheJoin = "join"
 	delegatedPlanCacheSlow = "slow"
+	// delegatedPlanCacheBoard: the live read was refused or too slow and the
+	// board answered (serveDelegatedPlanFromBoard).
+	delegatedPlanCacheBoard = "board"
 	// delegatedPlanPrefetchHeader marks the SPA's prefetch (log only).
 	delegatedPlanPrefetchHeader = "X-Hive-Prefetch"
 	// delegatedPlanRetries is how many more times the plan re-reads the
@@ -410,18 +436,33 @@ func delegatedPlanServerTiming(cache string, d time.Duration) string {
 	return fmt.Sprintf("decide_plan;desc=%q;dur=%.1f", cache, float64(d.Microseconds())/1000)
 }
 
+// delegatedDecideFn decides on a gathered input; the notes say how.
+type delegatedDecideFn func(ctx context.Context, in delegatedecision.Input) (delegatedecision.Decision, []string)
+
 // planDelegatedDecision runs the same gather + decide as
 // decideDelegatedOne and stops there: nothing is executed, commented,
 // audited or recorded.
 func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, number int, itemType string, mergerRole bool, req delegatedDecisionRequest) (*delegatedDecisionPlan, error) {
-	in, report, err := s.gatherDelegatedInputWith(ctx, repoFull, number, itemType, req, delegatedGatherOpts{readTimeout: delegatedPlanReadTimeout, optionalTimeout: delegatedPlanOptionalReadTimeout})
+	in, report, err := s.gatherDelegatedInputWith(ctx, repoFull, number, itemType, req, delegatedGatherOpts{readTimeout: delegatedPlanReadTimeout, optionalTimeout: delegatedPlanOptionalReadTimeout, trackerMaxAge: delegatedPlanBoardTTL})
 	if err != nil {
 		return nil, err
 	}
-	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: report.Unread}
 	// The blocker ledger, the orphaned-adoption check and the prior
 	// decision each read the item's comments: one listing serves all three.
-	comments := s.delegatedCommentsOnce(ctx, repoFull, number)
+	return s.delegatedPlanFromInput(ctx, in, report.Unread, s.delegatedCommentsOnce(ctx, repoFull, number), s.decideDelegated, itemType, mergerRole, req), nil
+}
+
+// delegatedPlanFromInput is the preview of the decision decide makes on in.
+// comments lists the item's comments; a lister that fails reads as an item
+// with none. It writes nothing.
+func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision.Input, unread []string, comments delegatedCommentsFn, decide delegatedDecideFn, itemType string, mergerRole bool, req delegatedDecisionRequest) *delegatedDecisionPlan {
+	repoFull, number := in.Repo, in.Number
+	// The dialog's button is the confirmation: preview what it will do.
+	in.OwnerConfirmed = true
+	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
+	if s.nextStepPlan(ctx, plan, in, comments) {
+		return plan
+	}
 	if in.Kind == delegatedecision.KindIssue {
 		if b := s.delegatedBlocker(ctx, repoFull, number, delegatedCommentTextsFrom(comments())); b != nil && blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
 			held := len(holdLabels(in.Labels, s.delegateHiveID())) > 0
@@ -432,7 +473,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 					plan.Summary = "Hand the workflow change to `" + lane + "`."
 					plan.Why = "That lane can push workflow files in this repository."
 					plan.Consequences = []string{"Record the decision and unpark the issue.", "Route it to `" + lane + "` on the next scheduler pass."}
-					return plan, nil
+					return plan
 				}
 			}
 		}
@@ -448,7 +489,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		}
 	} else {
 		var notes []string
-		d, notes = s.decideDelegated(ctx, in)
+		d, notes = decide(ctx, in)
 		plan.Notes = notes
 		if o, ok := s.delegatedOrphanedAdoptionFrom(ctx, repoFull, number, in, time.Now(), comments); ok {
 			d = o.decision("#" + strconv.Itoa(number))
@@ -472,6 +513,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole)
 	}
 	delegatedPlanGateSentinel(plan, in, d)
+	s.delegatedPlanOwnerStep(plan, in, d)
 	plan.Unchecked = delegatedPlanUncheckedWith(delegatedPlanUnchecked(in, d, plan.MergeableAsIs), plan.unread)
 	kept := plan.Alternatives[:0]
 	for _, alt := range plan.Alternatives {
@@ -486,7 +528,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		kept = append(kept, alt)
 	}
 	plan.Alternatives = kept
-	return plan, nil
+	return plan
 }
 
 // delegatedPlanOptionName names the chosen option for the plan sentence.
@@ -564,6 +606,9 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 	case d.Verdict == delegatedecision.VerdictApprove:
 		return "Approve " + ref + " as it is and let the merge queue merge it.",
 			[]string{"Hive approves the current commit.", ref + " merges once CI is green and it has soaked."}
+	case d.Rule == delegatedecision.RuleVerifiedDone:
+		return "Close " + ref + " as completed; the hive verified it is done.",
+			[]string{ref + " is closed as completed with a note saying why. Reopen it if work remains."}
 	case d.Verdict == delegatedecision.VerdictClose:
 		return "Close the advisory — its items are tracked by the hive.",
 			[]string{ref + " is closed as completed with a note that its items are resolved."}
@@ -589,6 +634,13 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 		labels := make([]string, 0, len(in.Options))
 		for _, o := range in.Options {
 			labels = append(labels, o.Label)
+		}
+		if conflict := strings.TrimSpace(in.ConflictingRecommendation); conflict != "" {
+			// A person with write access recommended differently after the
+			// text the recommendation came from (hivecommons/hive#26502):
+			// the preview says so instead of following the older text.
+			return fmt.Sprintf("Leave the choice to you: %s.", delegatedPlanPlain(conflict)),
+				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read the later comment named above before choosing; the recommendation in the park text is the older one.", "Use Give direction to name the option the hive should build."}
 		}
 		return fmt.Sprintf("Leave the choice to you: %s asks a person to choose between %d options (%s) and recommends none.", ref, len(in.Options), strings.Join(labels, ", ")),
 			[]string{"Nothing changes; " + ref + " stays waiting for you.", "Use Give direction to name the option the hive should build."}

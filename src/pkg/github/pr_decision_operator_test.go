@@ -538,9 +538,10 @@ func TestRecordOperatorPullRequestDecisionCarriesDirectionToContributorHive(t *t
 
 // adoptedClankerPR is projectbluefin/utah-packages#1309's shape: a
 // contributor clanker's PR from a fork that allows maintainer edits, parked
-// at 085 after the hive adopted it in place.
+// at 085 after the hive adopted it in place. It carries merge-method/merge,
+// without which the person's-PR push guard refuses the hive's fixer.
 func adoptedClankerPR(number int, comments ...unparkWireComment) unparkWireIssue {
-	pr := parkedPR(number, "clankerdev", []string{PRNeedsDecisionStageLabel, "author/clanker", "contributor-lane:adopted-by-hive"}, comments...)
+	pr := parkedPR(number, "clankerdev", []string{PRNeedsDecisionStageLabel, "author/clanker", "contributor-lane:adopted-by-hive", stagelabels.MergeCommitLabel}, comments...)
 	pr.HeadRepo, pr.MaintainerCanModify = "clankerdev/repo", true
 	return pr
 }

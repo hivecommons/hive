@@ -958,6 +958,16 @@ var benignSubstrings = []string{
 	// runtime defect (hivecommons/hive#17366). Exhausted dispatch and forced
 	// fixes keep their own messages and stay reportable.
 	"review dispatch promoted: head starved of a reviewer",
+	// The ci-awareness gate (src/pkg/github/automerge/automerge_ci_awareness.go
+	// noteAdvisoryReleases) logs once per head and workflow that it let an
+	// advisory run's hold go at the configured max_advisory_hold_minutes and
+	// the merge lane proceeds on the required checks: the bound working as
+	// designed, an operational signal about slow advisory workflows. A busy
+	// hive merging several PRs whose advisory runs (e.g. an E2E suite) outlive
+	// the bound has each release logged once, and the burst across unrelated
+	// PRs reads as one repeated defect (hivecommons/hive#26369). The gate's
+	// read failures keep their own messages and stay reportable.
+	"ci awareness: released an advisory hold at the bound",
 }
 
 // rateLimitSubstrings are lower-case fragments that mark a GitHub rate-limit
@@ -983,6 +993,12 @@ var rateLimitSubstrings = []string{
 	// log it as their error attribute once per pass until the reset, and it
 	// crossed the repeat threshold unclassified (hivecommons/hive#26218).
 	"github pacing: request refused below the github api critical reserve",
+	// The transport's own WARN for the same stand-down (apibudget_reserve.go
+	// logShedOnce, once per caller per minute until the reset). #26218
+	// classified the refusal string callers log, but the shed notice itself
+	// still crossed the threshold unclassified on a hive that already had
+	// that fix (hivecommons/hive#26600).
+	"github api budget below the critical reserve: only enumeration may spend until the reset",
 	// No trailing space: the MTTR skip WARN ends at "reserve" and carries the
 	// floor as an attribute (hivecommons/hive#21714).
 	"github rest budget below reserve",

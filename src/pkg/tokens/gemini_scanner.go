@@ -81,10 +81,8 @@ func GeminiSessionTrees(sharedDir string) []SessionTree {
 // shared HOME, so "<home>/.claude/projects" maps to "<home>/.gemini". When the
 // Claude dir is not in that layout it falls back to the default shared HOME.
 func GeminiHomeBesideClaude(claudeSessionsDir string) string {
-	clean := filepath.Clean(claudeSessionsDir)
-	suffix := string(filepath.Separator) + filepath.FromSlash(claudeProjectsRel)
-	if claudeSessionsDir != "" && strings.HasSuffix(clean, suffix) {
-		return filepath.Join(strings.TrimSuffix(clean, suffix), geminiHomeRel)
+	if home := SharedHomeOfDir(claudeSessionsDir, claudeProjectsRel); home != "" {
+		return filepath.Join(home, geminiHomeRel)
 	}
 	return filepath.Join("/data/home", geminiHomeRel)
 }

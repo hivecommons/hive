@@ -31,10 +31,39 @@ import (
 // It decides order, never eligibility: the lanes call it on the items they
 // have ALREADY decided to offer.
 
-// priorityClassifier resolves hub.priority_items against the live config,
-// the label-to-priority mapping and the star store. It is cheap (no I/O
-// beyond the star store's one-time load) and is built per lane build.
+// priorityClassifier is the classifier every hand-out path asks: an item's
+// own reasons (ownPriorityClassifier) plus, for a pull request, the reasons of
+// the open issues it closes, as the last stage-tracker build worked them out
+// (stageTrackerApplyPriority, hivecommons/hive#26447).
 func (s *Server) priorityClassifier() *ghpkg.PriorityItemClassifier {
+	classifier := s.ownPriorityClassifier()
+	if !classifier.Active() {
+		return classifier
+	}
+	return classifier.WithInherited(s.stars().inheritedIndex())
+}
+
+// setInherited replaces the index of inherited reasons. The caller must not
+// change the map afterwards.
+func (st *starStore) setInherited(index map[string][]string) {
+	st.mu.Lock()
+	st.inherited = index
+	st.mu.Unlock()
+}
+
+// inheritedIndex returns the index the last stage-tracker build stored, or
+// nil. The caller must not change it.
+func (st *starStore) inheritedIndex() map[string][]string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.inherited
+}
+
+// ownPriorityClassifier resolves hub.priority_items against the live config,
+// the label-to-priority mapping and the star store. It is cheap (no I/O
+// beyond the star store's one-time load) and is built per lane build. It
+// answers for an item's own star, author and labels only.
+func (s *Server) ownPriorityClassifier() *ghpkg.PriorityItemClassifier {
 	if s == nil {
 		return nil
 	}
@@ -134,14 +163,50 @@ func (s *Server) trackerPRLabels(items []StageTrackerItem) map[string][]string {
 // stageTrackerApplyPriority names, on every tracker row, why the hive hands
 // the item out first (priority_reasons), so the board shows the same answer
 // the lanes order by. A row with no reason carries none.
+//
+// A pull request row also takes the reasons of the open issues it closes
+// (hivecommons/hive#26447). Only a closing link counts (Via is empty),
+// and only to an issue that has a row in items, which means it is open and in
+// the same repository. The result is written on the row and stored for
+// priorityClassifier under the row's spelling of the repository; the lanes
+// and the round-robin ask with their own spelling and the canonical one, so
+// they find it. It is worked out again on every build from the issues' own
+// reasons (ownPriorityClassifier), never from the stored index, so a pull
+// request loses the mark when its issue does.
 func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
-	classifier := s.priorityClassifier()
+	classifier := s.ownPriorityClassifier()
 	if !classifier.Active() {
+		if s != nil {
+			s.stars().setInherited(nil)
+		}
 		return
 	}
+	issueReasons := map[string][]string{}
 	for i := range items {
 		items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].Labels, items[i].EndUserIssue, items[i].Repo)
+		if items[i].Kind == "issue" && len(items[i].PriorityReasons) > 0 {
+			issueReasons[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = items[i].PriorityReasons
+		}
 	}
+	inherited := map[string][]string{}
+	for i := range items {
+		if items[i].Kind != "pr" {
+			continue
+		}
+		var taken []string
+		for _, li := range items[i].LinkedIssues {
+			if li.Via != "" {
+				continue
+			}
+			taken = ghpkg.MergePriorityReasons(taken, issueReasons[ghpkg.PriorityItemKey(items[i].Repo, li.Number)])
+		}
+		if len(taken) == 0 {
+			continue
+		}
+		items[i].PriorityReasons = ghpkg.MergePriorityReasons(items[i].PriorityReasons, taken)
+		inherited[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = taken
+	}
+	s.stars().setInherited(inherited)
 }
 
 // starRoleMaxAge bounds how long a role noted from a request stands in for a
@@ -263,4 +328,13 @@ func (st *starStore) KeysOf(now time.Time, counts func(login, seenRole string) b
 		}
 	}
 	return out
+}
+
+// PriorityItemClassifier is priorityClassifier for callers outside this
+// package: the hive installs it as the source of its own issue order
+// (github.SetPriorityItemSource), and the merge train reads it for its
+// order (automerge.Options.PriorityItems, hivecommons/hive#26438). Safe on
+// a nil Server, which answers nil.
+func (s *Server) PriorityItemClassifier() *ghpkg.PriorityItemClassifier {
+	return s.priorityClassifier()
 }

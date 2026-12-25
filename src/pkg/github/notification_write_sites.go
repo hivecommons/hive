@@ -47,11 +47,13 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*ContributeWSHub).releaseGateParkLabel":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseToolingBlockedLabel": {Class: NotificationClassStatus},
 	"dashboard.(*Server).armRebaseThenMerge":                  {Class: NotificationClassStatus},
+	"dashboard.(*Server).deliverAdjudicationVerdict":          {Class: NotificationClassStatus},
 	"dashboard.(*Server).executeDelegatedDecision":            {Class: NotificationClassStatus},
 	"dashboard.(*Server).handlePullRequestMergeDecision":      {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemAdoptNow":              {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemBlockerClosePartial":   {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemDecision":              {Class: NotificationClassStatus},
+	"dashboard.(*Server).handleRepoItemGiveBackToAgents":      {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemReleaseQueue":          {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemSentinelConfirm":       {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemSHAWaiver":             {Class: NotificationClassStatus},
@@ -156,6 +158,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.reviewFeedbackSweep.rerequestStaleApprovals":      {Class: NotificationClassRequiredReview},
 
 	// protocol_command: machine-consumed comments.
+	"dashboard.(*Server).parkLaneIssueOnBlocker":         {Class: NotificationClassProtocolCommand},
 	"dashboard.postClaimComment":                         {Class: NotificationClassProtocolCommand},
 	"github.(*Client).PostClaimNote":                     {Class: NotificationClassProtocolCommand},
 	"github.(*Client).reportOperatorPullRequestApproval": {Class: NotificationClassProtocolCommand},

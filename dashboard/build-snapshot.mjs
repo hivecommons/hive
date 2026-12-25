@@ -310,6 +310,9 @@ async function main() {
     // zero/false/"" values), and render()'s own truthy checks already treat
     // that omission as "no problem" — so no extra normalization is needed
     // here for the App-install / repo-target banners to read true state.
+    // The status is the signed-in payload, and this page needs no sign-in:
+    // whether a published snapshot should carry check details (such as the
+    // file_locks error text) is a separate decision for the owner (#26437).
     var _snapStatus = ${statusRaw};
     render(_snapStatus);
 

@@ -140,6 +140,7 @@
         }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
+        if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(null, nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
@@ -162,6 +163,9 @@
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
+      // Simple view: one-answer rows, oldest first (tracker-row-simple.js).
+      const simple = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn();
+      if (typeof stageTrackerSimpleSyncToolbar === 'function') stageTrackerSimpleSyncToolbar(simple);
       const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
@@ -170,6 +174,8 @@
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      ctx.starred = _hamStars;
+      _stageTrackerFilterCtx = ctx;
       // The Repo filter's own options, each carrying the row count it would
       // draw under every other filter in force (#HAM repo counts). Populated
       // here, not above, because the count needs the finished ctx.
@@ -180,21 +186,29 @@
       }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
-      ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
-      const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
-      // Starred rows lead the list without narrowing filters or grouping.
+      const sorted = f.sort === 'progress' ? stageTrackerProgressSort(visible, d, f.dir, stages) : simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      // Simple view: the issues one pull request fixes are one entry from here
+      // to the page's rows (tracker-pr-group.js). membersOf is what it holds.
+      const fold = simple && typeof stageTrackerPRGroupFold === 'function' ? stageTrackerPRGroupFold(sorted, stageTrackerPRGroups(d.items)) : null;
+      const membersOf = fold ? it => stageTrackerPRGroupMembers(it, fold.units) : undefined;
+      const weightOf = fold ? it => membersOf(it).length : undefined;
+      const lined = fold ? fold.rows : sorted;
+      const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, lined, stages) : lined;
+      // Starred rows lead in every order, filtered or grouped (then within
+      // each group). A TV display is a shared screen, nobody's own stars.
       // Shared-PR contiguity still keeps secondary rows with their primary.
-      const pinStars = !stageTrackerFilterActive(f) && _stageTrackerGroup !== 'repo' && _stageTrackerGroup !== 'contributor' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
-      const preparedPinned = pinStars ? stageTrackerPinStarred(prepared, _hamStars) : prepared;
+      const pinStars = typeof stageTrackerStarredFirst === 'function' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
+      const preparedPinned = pinStars ? (fold ? stageTrackerPRGroupStarredFirst(prepared, fold.units, d, f.kind, stages, _hamStars) : stageTrackerStarredFirst(prepared, d, f.kind, stages, _hamStars)) : prepared;
       // Shared-PR groups last, so a secondary issue always sits right after
       // its primary whatever the lead sort or train put between them; the
       // groups a viewer folded leave their secondaries out of the list.
       // Guarded: test harnesses lift renderStageTracker without tracker-words-core.
       const sharing = typeof stageTrackerSharedPRContiguous === 'function';
-      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;
-      const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, _stageTrackerSharedCollapsed) : preparedPinned;
+      // Only the Detailed view draws the fold's caret, so only it folds.
+      const collapsedShared = simple || !sharing ? {} : _stageTrackerSharedCollapsed;
+      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: collapsedShared }) : null;
+      const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, collapsedShared) : preparedPinned;
       const foldedShared = preparedPinned.length - ordered.length;
       // A TV display (display=1&density=tv) shows the rows that fit the
       // screen, ungrouped, with "+N more" in place of the pager.
@@ -204,10 +218,10 @@
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
       const page = tv
-        ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap())
+        ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
-          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages }), f)
-          : stageTrackerPage(ordered, f);
+          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }), f, weightOf)
+          : stageTrackerPage(ordered, f, weightOf);
       if (!tv && page.page !== f.page) f.page = page.page;
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
@@ -216,7 +230,7 @@
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
-      const wfRuns = !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
+      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
       ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;
@@ -227,29 +241,28 @@
       // only when that row is actually on screen. Kept beside the payload,
       // not on it — the payload object stays the server's.
       _stageTrackerRows = page.rows.map(e => grouping ? e.item : e).filter(Boolean);
+      if (membersOf) _stageTrackerRows = _stageTrackerRows.flatMap(membersOf);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
+      if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
-      // Attention is counted over the filtered set, nested PRs included.
-      const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
-      const attention = filteredAll.filter(stageTrackerNeedsAttention).length;
-      // With a Since window active, the rows, the section line and the
-      // header / sidebar count badges all read the SAME filtered set (the rows
-      // the current filter draws, before paging), so the badge can never
-      // disagree with the list under it. Without a Since window the
-      // established behavior stands: the badge is the default view's row count
-      // (stageTrackerRowCount) and the header says how many were filtered out,
-      // so a kind / repo / chip filter does not move the sidebar pill.
-      const allRows = stageTrackerFilterActive(f) && f.age === 'any' ? stageTrackerRowCount(d.items, ctx) : visible.length;
+      // Attention is counted in rows: the ones the Needs attention toggle
+      // would show on top of the filters in force.
+      const attention = stageTrackerVisible(d.items, Object.assign({}, f, { attention: true }), ctx).length;
+      // The badge is the default view's row count, whatever the filters say;
+      // the "filtered out" number is measured against the rows of the kind
+      // tab in force, so shown + filtered out is always that tab's total.
+      const allRows = stageTrackerRowCount(d.items, ctx);
+      const tabRows = stageTrackerRowSet(d.items, f.kind).length;
       // The sidebar pill, the header lead and the "of N" line come out of
       // one stageTrackerCountsText call per render, so they cannot
       // disagree: allRows is the count the pill shows (owner: rows, not
       // items — a covering PR shares its issue's row); needs-attention is the
       // warn-coloured header suffix and the pill's tooltip, counted over every
-      // item regardless of filter. The same count lands on the monitor
+      // row regardless of filter. The same count lands on the monitor
       // header's own pill, the one chrome-less views can see.
-      const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
-      const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
+      const attentionAll = stageTrackerVisible(d.items, { attention: true }, ctx).length;
+      const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items), tabRows);
       const countsStale = d.open_counts_stale_reason;
       setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
@@ -265,7 +278,7 @@
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
-      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars)));
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars, ctx)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
       if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
@@ -306,23 +319,26 @@
       // Every train on the page, so a queue word can name its train when
       // there is more than one and each train's rows share a rail accent.
       const trains = typeof stageTrackerTrainIndex === 'function' ? stageTrackerTrainIndex(pageItems) : { count: 0, index: {} };
-      const itemRow = (it, i) => {
-        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index });
-        return { key: stageTrackerItemKey(it), html: stageTrackerRowHtml(it, stages, near) };
+      const drawRow = simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml;
+      const itemRow = (it, i, rail) => {
+        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index, simpleTrain: rail });
+        const unit = fold && fold.units.get(stageTrackerItemKey(it));
+        if (unit) return stageTrackerPRGroupRow(unit, it, stages, near);
+        return { key: stageTrackerItemKey(it), html: drawRow(it, stages, near) };
       };
-      const rowOf = (e, i) => grouping && !e.item
+      const rowOf = (e, i, rail) => grouping && !e.item
         ? { key: e.group.key, html: byPerson ? stageTrackerPersonGroupHeaderHtml(e.group, d) : stageTrackerGroupHeaderHtml(e.group, stages, ctx) }
-        : itemRow(pageItems[i], i);
-      const trainRows = stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
-      const inlineRows = typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
+        : itemRow(pageItems[i], i, rail);
+      const trainRows = simple ? stageTrackerSimpleRows(grouping ? page.rows : pageItems, rowOf, stages) : stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
+      const inlineRows = !simple && typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
       const runRows = wfRuns && wfRuns.length > 1 ? stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages) : inlineRows;
-      const headHtml = typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
-      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => stageTrackerRowHtml(it, stages, ctx));
+      const headHtml = simple ? stageTrackerSimpleHeaderHtml() : typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
+      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => drawRow(it, stages, ctx));
       const rec = stageTrackerReconcile(el, rows, rowOpts);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.
-      stageTrackerSelectionSync(el, rows.map(r => r.key));
+      stageTrackerSelectionSync(el, rows.flatMap(r => [r.key].concat(r.subs || [])));
       if (typeof stageTrackerHeaderSortSync === 'function') stageTrackerHeaderSortSync(el, f);
       if (typeof stageTrackerPendingSync === 'function') stageTrackerPendingSync(el);
       stageTrackerCueAgeSync(el, nowMs);

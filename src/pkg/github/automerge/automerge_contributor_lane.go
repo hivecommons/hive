@@ -376,7 +376,7 @@ func (c *Engine) headGreenSince(ctx context.Context, owner, repo, sha string) ti
 
 // soakFirstGreen records that the head is green at now and returns when its
 // soak started. A head this process has not seen green yet is seeded from
-// headGreenSince, so a pod restart or upgrade does not restart an open soak:
+// soakSeed, so a pod restart or upgrade does not restart an open soak:
 // the lane's own soak (hivecommons/hive#12726), and the soak the human route
 // shows as 060 on a head the lane refuses before its soak step (no linked
 // issue, author association, auto-merge off). Unseeded, every restart sent
@@ -384,7 +384,7 @@ func (c *Engine) headGreenSince(ctx context.Context, owner, repo, sha string) ti
 func (c *Engine) soakFirstGreen(ctx context.Context, owner, repo string, number int, headSHA string, now time.Time) time.Time {
 	var greenSince time.Time
 	if _, seen := c.contributorSoak.FirstGreen(owner, repo, number, headSHA); !seen {
-		greenSince = c.headGreenSince(ctx, owner, repo, headSHA)
+		greenSince = c.soakSeed(ctx, owner, repo, number, headSHA)
 	}
 	return c.contributorSoak.observeGreenSince(contributorSoakKey(owner, repo, number, headSHA), now, greenSince)
 }
@@ -471,6 +471,10 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			c.info("contributor-lane automerge sweep skipped repo", "repo", displayRepo, "reason", skipReason)
 			continue
 		}
+		if opts.Targets == nil {
+			// prs is the whole open list only on a full pass.
+			c.settlePreparationTickets(ctx, owner, repoName, prs)
+		}
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
 		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneContributor, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
@@ -547,6 +551,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			}
 		}
 		c.givePreparationOwnersTheirTurn(ctx, stageLaneContributor, opts, result, maxMerges, owner, repoName, prs)
+		c.logTrainPRPass(train, prs)
 	}
 	return result, nil
 }
@@ -1320,7 +1325,9 @@ func (c *Engine) commentContributorAutoPromotion(ctx context.Context, owner, rep
 // policy.RequireTiers and verified=true. Reasons are ranked so the most
 // specific failure wins: an untrusted tier beats an unverified login, which
 // beats a marker for another hive, then a marker for another author, then no
-// marker at all.
+// marker at all. If there is no applicable claim marker, an App-authored
+// release for this contributor can explain a refusal based on the author's
+// current registry tier.
 func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string, pr *gh.PullRequest, policy ContributorLanePolicy) (contributorClaimMatch, error) {
 	appLogin := strings.TrimSpace(c.transport.AppBotLogin())
 	if appLogin == "" {
@@ -1333,6 +1340,7 @@ func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string,
 		return contributorClaimMatch{Reason: contributorLaneReasonNoLinkedIssue}, nil
 	}
 	sawOtherHive, sawOtherAuthor, sawUntrustedTier, sawUnverified := false, false, false, false
+	var sawReleased bool
 	observedTier := ""
 	for _, issue := range issues {
 		comments, err := c.listIssueComments(ctx, owner, repo, issue)
@@ -1343,7 +1351,12 @@ func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string,
 			if comment == nil || !strings.EqualFold(hgithub.SafeGetLogin(comment.GetUser()), appLogin) {
 				continue
 			}
-			claim, ok := issueclaim.ParseMarker(comment.GetBody())
+			body := comment.GetBody()
+			if release, ok := issueclaim.ParseReleaseMarker(body); ok && strings.EqualFold(release.Kind, contributorLaneClaimKind) &&
+				strings.EqualFold(strings.TrimPrefix(release.Identity, "@"), author) {
+				sawReleased = true
+			}
+			claim, ok := issueclaim.ParseMarker(body)
 			if !ok || !strings.EqualFold(claim.Kind, contributorLaneClaimKind) {
 				continue
 			}
@@ -1376,6 +1389,11 @@ func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string,
 		return contributorClaimMatch{Reason: contributorLaneReasonClaimOtherHive}, nil
 	case sawOtherAuthor:
 		return contributorClaimMatch{Reason: contributorLaneReasonClaimAuthor}, nil
+	}
+	if sawReleased {
+		if tier := c.observedRegistryTier(author); tier != "" && !policy.RequireTiers[tier] {
+			return contributorClaimMatch{Reason: contributorLaneReasonClaimTier, ObservedTier: tier}, nil
+		}
 	}
 	return contributorClaimMatch{Reason: contributorLaneReasonNoClaim}, nil
 }
@@ -1977,6 +1995,12 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return AutoMergeSweepEvent{}, reason, err
 	}
 
+	// A base with no usable native queue may land the train's ready
+	// members as one train pull request instead (hivecommons/hive#26268).
+	if reason, err := c.tryTrainPullRequest(ctx, eval.pr); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
+
 	attempt := mergeAttempt{owner: owner, repo: repo, base: eval.pr.GetBase().GetRef(), number: number, head: headSHA, state: eval.pr.GetMergeableState(), method: method}
 	if refused := c.knownMergeRefusal(attempt); refused != "" {
 		return AutoMergeSweepEvent{}, refused, nil
@@ -1996,7 +2020,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		return effects.Result{Provenance: mergeResult.GetSHA()}, nil
 	})
 	if err != nil {
-		if reason, ok := mergeGateSkipReason(err); ok {
+		if reason, ok := c.mergeGateRefusalReason(ctx, owner, repo, number, headSHA, err); ok {
 			return AutoMergeSweepEvent{}, reason, nil
 		}
 		if c.requiredChecksExpected(attempt, err) {

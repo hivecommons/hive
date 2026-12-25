@@ -150,6 +150,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// one human-need rule must read it as no reason (human_need.go),
 			// as the ownership pass's stageReasonFor already does.
 			it.reasonOnOtherHead = stageTrackerReasonOnOtherHead(rec, it.Head)
+			it.ReasonHead = strings.TrimSpace(rec.ActivityHead)
 			stageTrackerRegression(it, rec)
 			it.NudgeCount = rec.NudgeCount
 			if !rec.LastNudgeAt.IsZero() {
@@ -164,6 +165,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
 			}
+			it.FirstCommitAt = timePtr(rec.FirstCommitAt)
+			it.lastPushAt, it.lastProgressAt = rec.LastHeadChange(), rec.LastActivityAt
 		}
 		if hasRec && rec.LabelsSuppressed && rec.Stage != stagelabels.None {
 			it.LabelsSuppressed = nonEmpty(rec.LabelsSuppressedReason, "write-back gate")
@@ -257,11 +260,15 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// Do not infer a human takeover request from an author wait. A
 		// recorded author-person ownership policy gets neutral ownership
 		// wording; explicit adoption actions and provenance stay separate.
-		personRefused := hasRec && it.Kind == "pr" && rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson
+		personRefused := hasRec && it.Kind == "pr" && stagelabels.AdoptBlockedOwnersPR(rec.AdoptionBlocked(it.Head))
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
 			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now, s.stageTrackerPoolOffered(*it)); it.Adoption != nil {
+				s.stageTrackerApplyLaneNoProgress(it)
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
+		}
+		if it.Adoption == nil && stage == stagelabels.Fixing {
+			s.stageTrackerApplyLaneNoProgress(it)
 		}
 		it.Push = stageTrackerPushFor(*it, stage, rec, hasRec, pushStaleAfter, now)
 		pushed := it.Push != nil && (it.Push.State == pushStatePushed || it.Push.State == pushStateChecking)
@@ -313,7 +320,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			// the operator's offer instead of leaving it saying Adopt now
 			// cannot take the head over (hivecommons/hive#24311).
 			forkBlocked := it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused
-			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && (it.Adoption == nil || forkBlocked) {
+			if it.Adoptable && !pushed && !it.AdoptionQueued && !it.Adopted && !personRefused && (it.Adoption == nil || forkBlocked) {
 				if offer := stageTrackerAdoptRowOffer(*it, rec, hasRec, presence, adoptionClock, maintainerPolicy, now); offer != nil {
 					it.Adoption = offer
 					it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
@@ -403,8 +410,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if it.Children == nil {
 			it.Children = github.TrackerTaskProgress(issue.Body)
 		}
-		it.IsTracker = github.RendersAsTracker(issue.IsTracker, issue.Labels, it.Children)
+		it.IsTracker = github.RendersAsTracker(issue.IsTracker, it.Children)
 		it.Umbrella, it.OwnerOnly = stageTrackerOwnerFlags(cfg, repoName, issue)
+		if it.Children != nil && it.Children.AllClosed() {
+			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
+		}
 		it.ClaimReference = issue.ClaimContext != nil && !issue.ClaimContext.MergedPR && issue.ClaimContext.Reference && issue.ClaimContext.Decision != github.ClaimDecisionReleasedRedStalePR
 		if issue.AuthorIsHuman {
 			it.AuthorKind, it.AuthorKindSource = authorKindHuman, authorKindSrcInfer
@@ -442,6 +452,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stage, rec, ok = stagelabels.None, stagelabels.Record{}, false
 		}
 		finish(&it, issue.Labels, stage, rec, ok, false)
+		issue = s.dropEndedOwnClaim(repoName, issue, status.HiveID)
 		// The claim record outranks a missing stage label: a claim whose
 		// label write failed still reads as claimed (hivecommons/hive#24247).
 		stageTrackerPromoteLiveClaim(&it, s.stageTrackerLiveIssueClaim(repoName, issue.Number, issue, now))
@@ -457,10 +468,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		stageTrackerBlockedOnPR(&it, issue.Body, bucketReason, status.GitHubBaseURL, prState)
+		if stageTrackerHasLabel(issue.Labels, github.BlockedLabel) {
+			it.blockedWait = github.BlockedWaitOf(qualifyRepo(issue.Repo), issue.Body, bucketReason)
+		}
 		stageTrackerSinceUnblock(&it, rec, ok)
 		advisory := stageTrackerAdvisoryFor(issue.Labels, issue.Body, advisoryHint)
 		if advisory == nil {
-			applyStageTrackerNew(&it, stageTrackerNewState(it, ok, issueFilter, status.Governor, sweep, now))
+			applyStageTrackerIssueNew(&it, ok, issueFilter, status.Governor, sweep, now)
 		}
 		if it.Stage == trackerNumberClaimed {
 			it.ClaimantKind = s.stageTrackerClaimantKind(repoName, issue.Number)
@@ -488,6 +502,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if len(it.LinkedPRs) == 0 {
 			it.LastIdle = s.stageTrackerLastIdle(qualifyRepo(repoName), issue.Number)
 		}
+		decided := s.stageTrackerApplyRecordedDecision(&it, rec, ok, qualifyRepo(repoName))
 		if slices.Contains(it.Modifiers, modNeedsHuman) || it.Stage == stagelabels.IssueNeedsDecision.Number() {
 			it.Blocker = stageTrackerBlockerFor(repoName, issue.Number)
 		}
@@ -519,9 +534,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if advisory == nil {
 			stageTrackerApplyFiledForHelp(&it, issue, cfg, status, qualifyRepo)
-			stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
+			if !decided {
+				stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
+			}
 		}
-		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
+		if !decided || stageTrackerFiledForHelpStuckReason(it) != "" {
+			it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
+		}
 		it.StageActor = stageTrackerStageActor(it, workers, now)
 		applyStageTrackerAdvisory(&it, advisory)
 		add(it)
@@ -559,6 +578,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
 		it.baseConflict = prConflictsWithBase(pr)
+		it.ConflictsWithBase = it.baseConflict
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
 		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
@@ -577,9 +597,14 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
+		it.changesRequestedOnOlderCommit = prChangeRequestOnOlderCommit(pr)
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
-		finish(&it, pr.Labels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
+		liveLabels, rebaseStale := stageTrackerLiveLabels(pr)
+		if rebaseStale {
+			it.StaleLabels = append(it.StaleLabels, modNeedsRebase)
+		}
+		finish(&it, liveLabels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
 		it.WorkflowPath = stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
@@ -687,6 +712,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// approval-kind, decision-source filter the ownership pass does, so
 		// a changes_requested directive never clears the ask.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
+		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.FailingGatingChecks(), stageTrackerPersonReview(pr), !reviewerLane
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
@@ -757,6 +783,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.applyDecidedProjection(resp.Items, now)
 	applyRebaseAttempts(resp.Items, now)
 	s.applyRebaseMergeFollowThrough(resp.Items, now)
+	deferralSuccessors := stageTrackerDeferralSuccessors(resp.Items, qualifyRepo)
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		if it.Kind != "pr" {
@@ -770,6 +797,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.CIActivity = trackerUnknownActivity(it.Head, stageTrackerCINoDataCaption(it.Head))
 		}
 		if it.ReviewActivity == nil || !strings.EqualFold(it.ReviewActivity.Head, it.Head) {
+			it.reviewRefusedChecks, it.personReview = nil, stageTrackerHolder{}
 			currentPR := github.PullRequest{Repo: activityItem.Repo, Number: it.Number, HeadSHA: it.Head, Author: it.Author}
 			var bundle *evidence.Bundle
 			if evidenceVerifier != nil && it.Head != "" {
@@ -796,11 +824,14 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stageTrackerApplyReviewClaim(it.ReviewActivity, claim, now)
 		}
 		activityItem.CIActivity, activityItem.ReviewActivity = it.CIActivity, it.ReviewActivity
-		activityItem.Deferral = stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL)
+		deferralNote := ""
+		activityItem.Deferral, deferralNote = stageTrackerReviewDeferral(stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL), activityItem.Repo, deferralSuccessors, adoptionClock.GraceOnline, now)
 		stageTrackerApplyCodeActivity(&activityItem, dispatchState, status, now)
-		stageTrackerApplyRemediation(&activityItem, dispatchState, status, stageTrackerFixerAgent(cfg), now)
+		stageTrackerApplyRemediationWithLane(&activityItem, dispatchState, status, stageTrackerFixerAgent(cfg), s.stageTrackerLaneClaim(activityItem.Repo, it.Number), now)
+		stageTrackerNoteDeferral(&activityItem, deferralNote)
 		it.CodeActivity, it.Remediation, it.Deferral, it.ReviewActivity, it.DisplayColumn, it.Caption = activityItem.CodeActivity, activityItem.Remediation, activityItem.Deferral, activityItem.ReviewActivity, activityItem.DisplayColumn, activityItem.Caption
 		stageTrackerApplyReworkOwedBy(it)
+		s.stageTrackerApplyRelease(it, activityItem.Repo, now)
 		stageTrackerApplyTrainQueuedCaption(it)
 		stageTrackerApplyReviewGateCaption(it)
 		s.stageTrackerApplyRealBlocker(it, activityItem.Repo)
@@ -813,9 +844,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// produced. Before the human counts so a held row is not counted as
 	// waiting on a person.
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
+	s.stageTrackerApplyWorkerFindings(resp.Items, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
+	resp.MergeTrainStacks = s.stageTrackerMergeTrainStacks(now)
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
 	resp.BasePreparation = s.stageTrackerPreparation(resp.Items, now, func(repo string, number int) string {
 		for _, merged := range resp.Merged24h {
@@ -860,6 +893,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveActivityActors(resp.Items)
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
+	stageTrackerResolveMergeBlockers(resp.Items)
+	s.stageTrackerApplyWork(resp.Items, status, now)
+	s.stageTrackerApplyConsistency(&resp)
 	s.stageTrackerLogMergeQueueBlockers(resp.Items)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	// Identity facts (relay id, tier, live role/admission, current load) are
@@ -868,6 +904,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyPriority(resp.Items)
 	// After the priority reasons: they rank the members of a merge train.
 	s.stageTrackerApplyHeadOverlap(&resp, qualifyRepo)
+	s.stageTrackerApplyTrainHandout(&resp, qualifyRepo, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp
@@ -1197,6 +1234,10 @@ type stageTrackerCache struct {
 	body        []byte
 	etag        string
 	generatedAt time.Time
+	// items are the rows body encodes, for in-process readers that need the
+	// issue/PR pairing without paying for a build (delegatedTrackerItems).
+	// They are shared: a reader copies what it changes.
+	items []StageTrackerItem
 	// stale is set by invalidateStageTrackerCache: the body is still served
 	// while the next request rebuilds, so an invalidation never blocks and a
 	// reader never waits behind a build it did not start.
@@ -1351,6 +1392,17 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	for i := range hashResp.BasePreparation {
 		hashResp.BasePreparation[i].ObservedAt = time.Time{}
 	}
+	// Slots is a slice inside each row: cloning the outer slice alone would
+	// leave the hash pass zeroing BuiltAt through the shared backing array
+	// into the body this request serves, so every slots[].built_at would
+	// read as the zero time. Clone each row's Slots too.
+	hashResp.MergeTrainStacks = slices.Clone(resp.MergeTrainStacks)
+	for i := range hashResp.MergeTrainStacks {
+		hashResp.MergeTrainStacks[i].Slots = slices.Clone(resp.MergeTrainStacks[i].Slots)
+		for j := range hashResp.MergeTrainStacks[i].Slots {
+			hashResp.MergeTrainStacks[i].Slots[j].BuiltAt = time.Time{}
+		}
+	}
 	if err := json.NewEncoder(&hashBuf).Encode(hashResp); err != nil {
 		logOverviewEncodeFailure(err)
 		return stageTrackerCache{}, false
@@ -1360,7 +1412,7 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 		logOverviewEncodeFailure(err)
 		return stageTrackerCache{}, false
 	}
-	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now}, true
+	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: resp.Items}, true
 }
 
 // invalidateStageTrackerCache marks the memoised payload stale.
@@ -1485,10 +1537,11 @@ func (s *Server) stageTrackerRelistStaleCI(pr github.PullRequest, now time.Time)
 // stageTrackerApplyIssueChurn rewrites an actionable issue row the
 // contributor queue withholds for issue_churn (#7995). Several pull requests
 // already merged or closed on it, so a maintainer moves it next, not the
-// scanner: they close it or add the churn-triaged label
-// (hivecommons/hive#25797). stash is the published card stash; nil, before
-// the first publish, changes nothing. It lives in this file because only the
-// card's serving files may read the card stash (TestOverviewCardSourceGuard).
+// scanner: they close it, or give it back to agents from the row's own
+// decision (hivecommons/hive#25797, #26501). stash is the published card
+// stash; nil, before the first publish, changes nothing. It lives in this
+// file because only the card's serving files may read the card stash
+// (TestOverviewCardSourceGuard).
 func stageTrackerApplyIssueChurn(it *StageTrackerItem, stash *cardStash, repoFull string) {
 	if it == nil || stash == nil || it.Kind != "issue" || it.Stage != stagelabels.Actionable.Number() {
 		return
@@ -1505,6 +1558,6 @@ func stageTrackerApplyIssueChurn(it *StageTrackerItem, stash *cardStash, repoFul
 		detail = "Several PRs already merged or closed on it"
 	}
 	it.issueChurnReason = detail
-	it.Caption = detail + " — close it if it is done, or add `" + churnTriagedMarker + "` to give it back to agents"
+	it.Caption = detail + " — close it if it is done, or give it back to agents"
 	it.Actor = "maintainer"
 }

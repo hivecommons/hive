@@ -112,6 +112,42 @@
         }}
       }
     },
+    "diff_size": {
+      "type": "object",
+      "required": ["changed_files", "additions", "deletions"],
+      "additionalProperties": false,
+      "properties": {
+        "changed_files": {"type": "integer", "minimum": 0},
+        "additions": {"type": "integer", "minimum": 0},
+        "deletions": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ruling_audit": {
+      "type": "object",
+      "required": ["audited_at", "files_complete", "verdicts_audited", "findings_checked", "findings_uncited"],
+      "additionalProperties": false,
+      "properties": {
+        "audited_at": {"type": "string", "format": "date-time"},
+        "files_complete": {"type": "boolean"},
+        "verdicts_audited": {"type": "integer", "minimum": 0},
+        "verdicts_skipped": {"type": "integer", "minimum": 0},
+        "findings_checked": {"type": "integer", "minimum": 0},
+        "findings_uncited": {"type": "integer", "minimum": 0},
+        "findings_outside_change": {"type": "integer", "minimum": 0},
+        "findings_no_patch": {"type": "integer", "minimum": 0},
+        "findings_unchecked": {"type": "integer", "minimum": 0},
+        "failures": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["perspective", "path", "reason"],
+          "properties": {
+            "perspective": {"type": "string", "minLength": 1},
+            "path": {"type": "string", "minLength": 1},
+            "line": {"type": "integer", "minimum": 0},
+            "reason": {"type": "string", "minLength": 1}
+          }
+        }}
+      }
+    },
     "control_window": {"enum": ["on", "off"]},
     "backfilled": {"type": "boolean"},
     "backfill": {

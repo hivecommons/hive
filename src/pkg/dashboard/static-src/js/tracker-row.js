@@ -278,6 +278,21 @@
           String(stageTrackerClaimantIconKind(c)) === String(actorKind)) return String(c.login);
       return '';
     }
+    // The hover / accessible name of the next mover's icon. On a row a live
+    // holder works (the payload's live_holder, set on a held 070/072 PR) the
+    // face is the holder's, so it says who is remediating in the words the
+    // left menu groups by: "Remediating: @alice's scanner clanker"
+    // (hivecommons/hive#25986). The name is used only when the face drawn is
+    // that holder's own login; every other row keeps "Next move: <kind>".
+    const STAGE_TRACKER_LIVE_HOLDER_LEAD = 'Remediating: ';
+    function stageTrackerActorFaceLabel(item, actorKind, actorLogin) {
+      const fallback = 'Next move: ' + actorKind;
+      const h = item && item.live_holder;
+      const login = h && typeof h === 'object' ? String(h.login || '').trim().replace(/^@/, '') : '';
+      if (!login || login.toLowerCase() !== String(actorLogin || '').trim().replace(/^@/, '').toLowerCase()) return fallback;
+      const role = String(h.role || '').trim();
+      return STAGE_TRACKER_LIVE_HOLDER_LEAD + '@' + login + "'s " + (role ? role + ' ' : '') + 'clanker';
+    }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
       const fresh = typeof stageTrackerNewState === 'function' ? stageTrackerNewState(item) : null;
@@ -352,7 +367,9 @@
     // since, source} (hivecommons/hive#15422). The chevron gets one short
     // token after the stage word; the hover gets one "Held by:" line.
     const STAGE_TRACKER_HIVE_PREFIXES = ['hosted-ibm-', 'hosted-'];
-    const STAGE_TRACKER_CLAIMANT_SOURCE = { 'claim-ledger': 'claim ledger', 'claim-comment': 'claim comment', assignee: 'assignee', 'kick-history': 'kick history', author: 'PR author' };
+    // The last three are a live holder's evidence (live_holder.source), which
+    // the server writes as the claimant's source on a held 070/072 PR.
+    const STAGE_TRACKER_CLAIMANT_SOURCE = { 'claim-ledger': 'claim ledger', 'claim-comment': 'claim comment', assignee: 'assignee', 'kick-history': 'kick history', author: 'PR author', 'role-work-claim': 'role-work claim', 'worker-presence': 'worker presence', 'live-roster': 'live roster' };
     function stageTrackerShortHive(hive) {
       const h = String(hive || '');
       const p = STAGE_TRACKER_HIVE_PREFIXES.find(x => h.startsWith(x));
@@ -434,7 +451,7 @@
       const external = sa.kind === STAGE_TRACKER_ACTOR_NONE && typeof stageTrackerExternalPRWork === 'function' ? stageTrackerExternalPRWork(item) : null;
       // The red verdict is the CI / Review chevron's word; this lane says
       // who owes the fix (hivecommons/hive#16643).
-      if (external) return (mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed') + (external.owner ? ' · owner recorded' : (external.author ? ' · author-owned' : ' · owner unknown'));
+      if (external) return (mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed') + (external.owner ? ' · owner recorded' : (external.author ? ' · author-owned' : ''));
       const state = mods.indexOf('needs-rebase') >= 0 ? 'Conflicting' : 'Fix owed';
       return state + (sa.kind === 'bot' ? ' · bot PR' : ' · nobody on it');
     }

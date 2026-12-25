@@ -78,6 +78,16 @@ type StageTrackerAdoption struct {
 	// Text, so the caption cannot promise a pickup a claim would refuse.
 	AuthorClanker bool `json:"author_clanker,omitempty"`
 	PoolOffered   bool `json:"pool_offered,omitempty"`
+	// LaneNoProgress says why the shared lane stopped offering the row's
+	// current head: its clanker turns on that head ended without a push, or a
+	// worker reported it cannot push to the branch (hivecommons/hive#25999).
+	// Empty while the lane still offers the head. Text carries it too.
+	LaneNoProgress string `json:"lane_no_progress,omitempty"`
+	// Pill is the short wording of a released row, which says who holds the
+	// pull request and until when; ReleaseAt is that time when it is known
+	// (stage_tracker_release.go).
+	Pill      string     `json:"pill,omitempty"`
+	ReleaseAt *time.Time `json:"release_at,omitempty"`
 	// Text is the plain-words pill/tooltip: "waiting on @hanthor
 	// (maintainer, offline 26h) — adopt?".
 	Text string `json:"text"`
@@ -131,10 +141,15 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 	if it.Kind != "pr" || !hasRec {
 		return nil
 	}
-	if rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson {
+	if by := rec.AdoptionBlocked(it.Head); stagelabels.AdoptBlockedOwnersPR(by) {
+		if by == stagelabels.AdoptBlockedReleasedToWorkers && !stageTrackerAuthorOwnedLaneStage(it.Stage) {
+			// Released means the rework lane carries it, and only a returned
+			// pull request has rework: nothing to say on a head in review.
+			return nil
+		}
 		// A person's PR was asked to be adopted and refused: say so on the
 		// row even though no nudge clock ever ran (hivecommons/hive#15202).
-		out := &StageTrackerAdoption{Author: it.Author, Policy: policy, Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson, Nudges: rec.NudgeCount}
+		out := &StageTrackerAdoption{Author: it.Author, Policy: policy, Due: true, BlockedBy: by, Nudges: rec.NudgeCount}
 		if !rec.AdoptBlockedAt.IsZero() {
 			since := rec.AdoptBlockedAt
 			out.Since = &since
@@ -542,27 +557,27 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 	if author != "" {
 		who = "@" + author
 	}
+	if a.BlockedBy == stagelabels.AdoptBlockedReleasedToWorkers {
+		_, text := stageTrackerReleaseWords(StageTrackerItem{Author: author}, a, "", now)
+		return text
+	}
 	if a.BlockedBy == stagelabels.AdoptBlockedAuthorPerson {
 		// An offered item must not read as waiting on a person: the shared
 		// clanker lane carries it, so the caption says so.
-		switch {
-		case a.PoolOffered:
-			return poolOfferedAdoptionText(who, a)
-		case a.AuthorOnline:
-			return "author-owned — " + who + " is live on its lane; nobody else may take it"
-		default:
-			return "author-owned — " + who + " remains the owner; human availability is unknown"
+		if a.PoolOffered {
+			return poolOfferedAdoptionText(who)
 		}
+		return "waiting on " + who + " to push — a person's pull request; no worker takes it over unless a maintainer presses Adopt now"
 	}
 	if a.QueuedBy == stagelabels.AdoptForcedByPersonTimer {
 		if a.PoolOffered {
-			return "author-owned — " + who + " has no live lane here; the shared clanker lane will take the rework"
+			return "released — the shared clanker lane will take the rework"
 		}
 		return "Adopting… (queued by this repository's takeover timer; the hive opens its copy on the next stage pass)"
 	}
 	if a.QueuedBy != "" {
 		if a.PoolOffered {
-			return "author-owned — " + who + " has no live lane here; the shared clanker lane will take the rework (adoption queued by @" + a.QueuedBy + ")"
+			return "released — the shared clanker lane will take the rework (adoption queued by @" + a.QueuedBy + ")"
 		}
 		return "Adopting… (queued by @" + a.QueuedBy + "; the hive opens its copy on the next stage pass)"
 	}
@@ -570,7 +585,7 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		// The row is the shared lane's work, so it must not read as waiting on
 		// its owner: an offered row names the pickup, with the nudge count
 		// kept so the history stays visible (hivecommons/hive#25844 review).
-		text := poolOfferedAdoptionText(who, a)
+		text := poolOfferedAdoptionText(who)
 		if a.Nudges > 0 {
 			text += " (" + plural(a.Nudges, "nudge") + ")"
 		}
@@ -607,14 +622,9 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 	return text
 }
 
-// poolOfferedAdoptionText names the shared clanker lane's pickup for a row it
-// offers: a live clanker owner is not "no live lane", it simply may share the
-// work with any free clanker.
-func poolOfferedAdoptionText(who string, a StageTrackerAdoption) string {
-	if a.AuthorClanker && a.AuthorOnline {
-		return "author-owned — " + who + "'s clanker is live; any free clanker may also take it"
-	}
-	return "author-owned — " + who + " has no live lane here; offered to any free clanker"
+// poolOfferedAdoptionText is the wording of a row the shared worker lane offers.
+func poolOfferedAdoptionText(who string) string {
+	return "released — any worker may take it, " + who + "'s own included"
 }
 
 // stageTrackerAdoptionBlockedText is the one plain-words wording for an
@@ -626,6 +636,8 @@ func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
 	switch blockedBy {
 	case stagelabels.AdoptBlockedAuthorPerson:
 		return "author is a person"
+	case stagelabels.AdoptBlockedReleasedToWorkers:
+		return "the shared worker lane carries the rework, so the hive opens no copy"
 	case stagelabels.AdoptBlockedAuthorMaintainer:
 		if policy == config.AdoptionMaintainerPolicyNever {
 			return "author maintains this repository (maintainer_policy=never)"

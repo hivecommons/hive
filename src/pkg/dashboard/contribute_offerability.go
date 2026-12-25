@@ -138,6 +138,23 @@ func (lc *admissionLadder) classifyCandidate(repo FrontendRepo, issue map[string
 	return lc.classifyIssue(repo, issue, ref)
 }
 
+// issueOffer is the one answer to "is this issue on offer to a worker?" for the
+// issue lane, its claim and the board's row, so a row never reads Actionable
+// while the lane withholds it for a reason the row does not know. The standing
+// labels run before the ladder: the lane names them by the label a person sees.
+func (lc *admissionLadder) issueOffer(repo FrontendRepo, issue map[string]any, ref worksource.Ref, refusal *repoOfferRefusal) admissionOutcome {
+	if refusal == nil {
+		refusal = lc.repoRefusal(repo)
+	}
+	if refusal == nil {
+		if reason, ok := standingLabelReason(issue, lc.hub.standingDirectionAt(repo.Full, ref.Number)); ok {
+			w := newWithheldItem(withheldCandidateFrom(repo.Full, ref, issue), reason)
+			return admissionOutcome{withheld: &w}
+		}
+	}
+	return lc.classifyCandidate(repo, issue, ref, refusal)
+}
+
 // withholdRefusal projects one repository-level refusal onto a candidate row.
 // It is the single definition of that projection, so the three surfaces (and
 // any future one) cannot disagree about how a refused repository is worded.
@@ -151,6 +168,12 @@ func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]a
 // assignment path. It is a pure classification over the snapshot state —
 // nothing is leased, claimed, minted or written.
 //
+// staleClaimAdmission (stalled_claim_lane.go) re-runs this ladder's
+// per-issue gates for a board row that no longer sits in the actionable
+// band, so it has no enumeration envelope to run the whole ladder on: a
+// per-issue gate added here must be mirrored there by hand, or the
+// scanner's stale-claim takeover will offer a row the ladder refuses.
+//
 // Gate order (deliberately unchanged from the queue sweep):
 //
 // A standing owner direction on the issue (standingDirectionAt, #25980)
@@ -159,7 +182,8 @@ func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]a
 // the churn hold; see contribute_owner_direction.go.
 //
 //  0. operator hold (#queue-hold) — parked, surfaced, never offered;
-//  1. umbrella / owner-only exclusion (#19078), then the tracker hold;
+//  1. umbrella / owner-only exclusion (#19078), then the tracker hold, then
+//     the rest of a partly done issue (partialRemainderRefusal);
 //  2. remembered live-gate refusal (#23488);
 //  3. completion cooldown, live no_work_needed verdict, failure cooldown;
 //  4. live issue hold (#23609) — a contributor is on it right now;
@@ -208,6 +232,12 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		w := withheldTrackerItem(cand, hold)
 		return admissionOutcome{withheld: &w}
 	}
+	labels := stringSliceFromAny(issue["labels"])
+	if detail, refused := h.partialRemainderRefusal(repo.Full, ref.Number, labels); refused {
+		w := newWithheldItem(cand, withheldReasonPartiallyAddressed)
+		w.Detail = detail
+		return admissionOutcome{withheld: &w}
+	}
 	// The live assign gate refused this item on a recent read and the
 	// remembered refusal is still in force: selection skips it without
 	// another forge read (#23488).
@@ -238,11 +268,9 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		return admissionOutcome{withheld: &w}
 	}
 	if hold, isActive := lc.active[itemKey]; isActive {
-		w := newWithheldItem(cand, withheldReasonInFlight)
-		w.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
+		w := withheldHoldItem(cand, hold)
 		return admissionOutcome{withheld: &w}
 	}
-	labels := stringSliceFromAny(issue["labels"])
 	issueClaim, claimed := h.claimFromIssueMap(issue, lc.now)
 	reporter, reporterHuman, reporterAssociation := reporterFieldsFromIssueMap(issue)
 	closesOnNextRun, authorCommentedAt, waitForRunDecidedAt := closesOnNextRunFromIssueMap(issue)
@@ -302,6 +330,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		Labels:         labels,
 		Lane:           lane,
 		UnparkDecision: stringFromAny(issue["unpark_decision"]),
+		RemainderAsk:   h.partialRemainderAsk(repo.Full, ref.Number, labels),
 	}
 	return admissionOutcome{offered: &offered}
 }
@@ -329,10 +358,13 @@ var filteredMapKeys = map[string]bool{
 // the string the relay already prints. Ladder codes that ARE filtered keys
 // (the repository gates, the live gate) pass through unchanged.
 func withheldFilteredKey(reason string) string {
+	if spec, ok := laneWithheldReasons[reason]; ok {
+		return spec.filtered
+	}
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight, withheldReasonOwnerWorking:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim, withheldReasonInPodAdjudicator:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -346,13 +378,29 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
-	case withheldReasonReviewSettled:
+	case withheldReasonReviewSettled, withheldReasonAdjudicated:
 		// Not offered at all: the aggregate verdict already answered this
 		// head. "excluded" is the relay's existing key for that class.
+		return filterExcluded
+	case withheldReasonNoProgress:
+		// Not offered at all on this head: the lane's turns on it are spent.
 		return filterExcluded
 	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
+		return filterExcluded
+	case fixingWithheldTaken:
+		// A stage-070 pull request somebody is fixing right now.
+		return filterInFlight
+	case fixingWithheldSharedCI, fixingWithheldBaseRed, fixingWithheldInfraGate, fixingWithheldCINotReady,
+		fixingWithheldForkUnpushable, fixingWithheldAuthorEngaged, fixingWithheldHumanAuthor, fixingWithheldBotAuthor,
+		fixingWithheldHeld, fixingWithheldNoFixableSignal:
+		// A stage-070 pull request no fixer may take: not the hive's to
+		// repair, or nothing on it to repair yet.
+		return filterExcluded
+	case withheldReasonMergeTrainWaits:
+		// A train member waiting for its front is not offered to any worker
+		// until its turn: the same class as the other exclusions.
 		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
@@ -370,6 +418,9 @@ func withheldFilteredKey(reason string) string {
 // "claimed by @Karibhou". It names the evidence, not just the code, so an
 // operator can act without opening the Withheld panel.
 func withheldShortPhrase(w AdmissionWithheldItem) string {
+	if spec, ok := laneWithheldReasons[w.Reason]; ok {
+		return spec.short
+	}
 	switch w.Reason {
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		if n := withheldClaimPRNumber(w.ClaimURL); n > 0 {
@@ -397,8 +448,15 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@")
 		}
 		return "already in flight"
+	case withheldReasonHumanClaim:
+		if w.ClaimedBy != "" {
+			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@") + " (a person)"
+		}
+		return "claimed by a person"
 	case withheldReasonOwnerWorking:
 		return "owner is working it"
+	case withheldReasonNoProgress:
+		return "no progress on this head"
 	case filterOperatorHold:
 		return "operator hold"
 	case withheldReasonCooldown:
@@ -432,6 +490,12 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "reported superseded"
 	case withheldReasonPRNoWorkNeeded:
 		return "nothing to push at this head"
+	case withheldReasonMergeTrainWaits:
+		return "waiting member of a merge train"
+	case withheldReasonAdjudicated:
+		return "already adjudicated"
+	case withheldReasonInPodAdjudicator:
+		return "in-pod adjudicator"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

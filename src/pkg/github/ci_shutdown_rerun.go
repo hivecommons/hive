@@ -96,15 +96,21 @@ type ciHeadRerunCause struct {
 	// as it always did (the scope finding on #25815's second review).
 	staleRed bool
 	// timedOutRed lets a run that concluded timed_out be re-run like a
-	// cancelled one: an optional check cut off by its time limit.
+	// cancelled one: an optional check cut off by its time limit. With
+	// keepCancelled it also re-runs a cancelled run GitHub says hit that limit.
 	timedOutRed bool
 	// attemptBound bounds the re-runs by GitHub's run_attempt instead of the
 	// in-memory ledger (ci_head_rerun.go).
 	attemptBound bool
-	// keepCancelled leaves every cancelled run alone and re-runs only the
-	// others: nothing tells a person's cancel from any other
+	// keepCancelled leaves cancelled runs alone and re-runs only the others, so
+	// that a person's cancel stands; timedOutRed excepts a time-limit cancel
 	// (ci_head_rerun.go).
 	keepCancelled bool
+	// unassignedRunnerRed makes the cause read no job log: a red run is
+	// re-runnable when its conclusion is eligible, or when it ended `failure`
+	// only because GitHub never gave its jobs a runner
+	// (runRedOnUnassignedRunner, hivecommons/hive#26444).
+	unassignedRunnerRed bool
 }
 
 var (
@@ -268,6 +274,13 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	// still settling with Waiting, and the caller recorded a re-run it never
 	// took (the medium finding on #25815's second review).
 	for _, run := range runs {
+		if cause.unassignedRunnerRed {
+			if !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnUnassignedRunner(ctx, owner, name, run) {
+				// A real failure is among the red runs: it needs a fix.
+				return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
+			}
+			continue
+		}
 		if !cause.anyRed && !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
 			// A real failure is among the red runs: the contributor's to
 			// fix, not a re-run's.
@@ -288,6 +301,12 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	}
 	if cause.keepCancelled {
 		rest, cancelled := splitCancelledRuns(runs)
+		if cause.timedOutRed && len(cancelled) > 0 {
+			// GitHub ends a run its own time limit cut off as `cancelled` too,
+			// and says so on the job: that one is a timeout, not a person's.
+			timedOut, others := c.splitTimeLimitRuns(ctx, owner, name, cancelled)
+			rest, cancelled = append(rest, timedOut...), others
+		}
 		if len(rest) == 0 {
 			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedCancelled, Detail: ciHeadRerunDetail(cancelled)}, nil
 		}

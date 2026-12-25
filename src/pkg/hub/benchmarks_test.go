@@ -1,9 +1,11 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -110,6 +112,50 @@ func TestBenchmarksIngestStoresByMonthAndRejectsForeignHash(t *testing.T) {
 	}
 }
 
+func TestBenchmarksIngestRecordsLastContact(t *testing.T) {
+	useTempBenchmarksStore(t)
+	s := npsTestHub("h1", "h2")
+	readStatus := func() BenchmarksPublishState {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleBenchmarksStatus(rec, httptest.NewRequest(http.MethodGet, benchmarksStatusPath, nil))
+		var st BenchmarksPublishState
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	// An empty check-in is contact, but not an ingest, and publishes nothing.
+	if rec := benchIngest(s, `{"hive_id":"h1","records":[]}`, s.heartbeatKeyFor("h1")); rec.Code != http.StatusAccepted {
+		t.Fatalf("check-in: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	st := readStatus()
+	if _, err := time.Parse(time.DateOnly, st.LastContact[benchmarks.HiveHash("h1")]); err != nil {
+		t.Errorf("last_contact must be a bare date: %v", st.LastContact)
+	}
+	if st.LastIngestAt != "" || st.PendingFiles != 0 || st.HiveCount != 0 {
+		t.Errorf("check-in must not look like an ingest: %+v", st)
+	}
+
+	// A batch whose every record is refused is not contact.
+	body, _ := json.Marshal(benchmarksIngestBody{HiveID: "h2", Records: []benchmarks.Record{
+		benchRecord(benchmarks.HiveHash("h1"), "aaa", "2026-11-05T00:00:00Z"),
+	}})
+	benchIngest(s, string(body), s.heartbeatKeyFor("h2"))
+	if got, ok := readStatus().LastContact[benchmarks.HiveHash("h2")]; ok {
+		t.Errorf("fully rejected batch recorded as contact: %q", got)
+	}
+
+	// Contact survives a hub restart.
+	hubBenchmarks.mu.Lock()
+	hubBenchmarks.state, hubBenchmarks.loaded = BenchmarksPublishState{}, false
+	hubBenchmarks.mu.Unlock()
+	if readStatus().LastContact[benchmarks.HiveHash("h1")] == "" {
+		t.Error("last_contact lost on reload")
+	}
+}
+
 func TestBenchmarksIngestAuth(t *testing.T) {
 	useTempBenchmarksStore(t)
 	s := npsTestHub("h1", "h2")
@@ -127,7 +173,7 @@ func TestBenchmarksIngestAuth(t *testing.T) {
 func TestPublishBenchmarksCommitsPendingFiles(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
-	changed, _, err := storeBenchmarkRecords(hash, []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")})
+	changed, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")})
 	if err != nil || len(changed) != 1 {
 		t.Fatalf("store: %v %v", changed, err)
 	}
@@ -212,18 +258,18 @@ func TestBenchmarksIngestRejectsMalformedBodies(t *testing.T) {
 func TestBenchmarksStatePersistsAcrossLoad(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
-	changed, _, err := storeBenchmarkRecords(hash, []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")})
+	changed, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hubBenchmarks.mu.Lock()
 	hubBenchmarks.pending[changed[0]] = true
 	hubBenchmarks.state.LastIngestAt = "2026-11-11T00:00:00Z"
-	hubBenchmarks.save()
+	hubBenchmarks.save(slog.Default())
 	hubBenchmarks.pending = map[string]bool{}
 	hubBenchmarks.state = BenchmarksPublishState{}
 	hubBenchmarks.loaded = false
-	hubBenchmarks.load()
+	hubBenchmarks.load(slog.Default())
 	defer hubBenchmarks.mu.Unlock()
 	if !hubBenchmarks.pending[changed[0]] || hubBenchmarks.state.LastIngestAt != "2026-11-11T00:00:00Z" {
 		t.Fatalf("state did not round-trip: pending=%v state=%+v", hubBenchmarks.pending, hubBenchmarks.state)
@@ -234,14 +280,14 @@ func TestStoreBenchmarkRecordsDropsOldMonthCopyWhenRecordMoves(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
 	// Opened (published) in November, not yet merged: filed under 2026-11.
-	if _, _, err := storeBenchmarkRecords(hash, []benchmarks.Record{
+	if _, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{
 		benchRecord(hash, "19e5b53d05b0cab12707ffd7", ""),
 		benchRecord(hash, "keep", ""),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// The same id merges in December: it must leave the November file.
-	changed, _, err := storeBenchmarkRecords(hash, []benchmarks.Record{benchRecord(hash, "19e5b53d05b0cab12707ffd7", "2026-12-01T01:41:11Z")})
+	changed, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "19e5b53d05b0cab12707ffd7", "2026-12-01T01:41:11Z")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +313,7 @@ func TestStoreBenchmarkRecordsDropsOldMonthCopyWhenRecordMoves(t *testing.T) {
 		t.Fatalf("December file should hold the merged record, got %+v", dec)
 	}
 	// Re-storing the merged record touches only December.
-	changed, _, err = storeBenchmarkRecords(hash, []benchmarks.Record{benchRecord(hash, "19e5b53d05b0cab12707ffd7", "2026-12-01T01:41:11Z")})
+	changed, _, err = storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "19e5b53d05b0cab12707ffd7", "2026-12-01T01:41:11Z")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +325,7 @@ func TestStoreBenchmarkRecordsDropsOldMonthCopyWhenRecordMoves(t *testing.T) {
 func TestPublishBenchmarksRecordsMissingIdentity(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
-	changed, _, _ := storeBenchmarkRecords(hash, []benchmarks.Record{benchRecord(hash, "aaa", "")})
+	changed, _, _ := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaa", "")})
 	hubBenchmarks.mu.Lock()
 	hubBenchmarks.pending[changed[0]] = true
 	hubBenchmarks.mu.Unlock()
@@ -295,5 +341,58 @@ func TestPublishBenchmarksRecordsMissingIdentity(t *testing.T) {
 	}
 	if benchmarkMonth(benchmarks.Record{}) != time.Now().UTC().Format("2006-01") {
 		t.Error("record without timestamps must land in the current month")
+	}
+}
+
+func TestBenchmarksStateFailuresAreLogged(t *testing.T) {
+	dir := useTempBenchmarksStore(t)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	b := &benchmarksHub{pending: map[string]bool{}}
+
+	b.load(logger) // no state file yet: a first run is not a failure
+	if logs.Len() != 0 {
+		t.Fatalf("first run logged: %s", logs.String())
+	}
+
+	if err := os.WriteFile(benchmarksStatePath, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.loaded = false
+	b.load(logger)
+	if !strings.Contains(logs.String(), "benchmarks: state not loaded") {
+		t.Fatalf("corrupt state not logged: %s", logs.String())
+	}
+
+	logs.Reset()
+	benchmarksStatePath = dir // a directory cannot be written as a file
+	b.save(logger)
+	if !strings.Contains(logs.String(), "benchmarks: state not saved") {
+		t.Fatalf("failed save not logged: %s", logs.String())
+	}
+}
+
+func TestStoreBenchmarkRecordsLogsUnreadableMonthFile(t *testing.T) {
+	useTempBenchmarksStore(t)
+	const hash = "0123456789abcdef"
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	recs := []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")}
+
+	if _, _, err := storeBenchmarkRecords(logger, hash, recs); err != nil {
+		t.Fatal(err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("new month file logged: %s", logs.String())
+	}
+	path := filepath.Join(benchmarksStoreDir, hash, "2026-11.json")
+	if err := os.WriteFile(path, []byte("["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := storeBenchmarkRecords(logger, hash, recs); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "benchmarks: month file unreadable") {
+		t.Fatalf("corrupt month file not logged: %s", logs.String())
 	}
 }

@@ -181,6 +181,27 @@ type RegistryEntry struct {
 	// label. Omission by older spokes preserves the last reported name.
 	ProjectName string `json:"projectName,omitempty"`
 	Description string `json:"description,omitempty"`
+	// CharterSpoke is the spoke-reported project.charter scope statement
+	// (hivecommons/hive#26148, RFC #5691 slice 1): one line naming the kind
+	// of work this spoke owns, so a repo-claim overlap between two spokes
+	// reads as "these two one-line scopes disagree" instead of a bare
+	// collision. Carried forward across a beat that omits the field; an
+	// explicit empty string from a current spoke clears it.
+	CharterSpoke string `json:"charterSpoke,omitempty"`
+	// CharterOverride is the hub operator's fleet-side override of the
+	// charter: re-scope or retire a spoke without a spoke redeploy. Nil (the
+	// default) means no override and the spoke-reported value stands.
+	CharterOverride *RegistryCharterOverride `json:"charterOverride,omitempty"`
+	// Charter is the EFFECTIVE charter the registry API and fleet UI show:
+	// the override's value when one exists (empty value = deliberately
+	// retired), else CharterSpoke. Recomputed by refreshEffectiveCharter on
+	// every write of CharterSpoke or CharterOverride, so it can never lag
+	// the two inputs it summarizes.
+	Charter string `json:"charter,omitempty"`
+	// CharterSource says where the effective Charter came from:
+	// CharterSourceSpoke, CharterSourceHub, or "" when there is no charter
+	// at all.
+	CharterSource string `json:"charterSource,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as, as
 	// reported by the spoke. The hub needs it to echo project config back
 	// without blanking it, and it is the author the fleet-stats counts are
@@ -242,6 +263,26 @@ type RegistryEntry struct {
 	// "not authenticated" never reads as "provider unavailable" or vice
 	// versa. Nil = old spoke or provider status disabled (no signal).
 	Providers []crux.ProviderStatus `json:"providers,omitempty"`
+	// ProviderHeadroom is the spoke-reported per-provider capacity reading
+	// (RFC #5698 limit windows) for fleet-level aggregation
+	// (hivecommons/hive#26148, RFC #5691 slice 2): a list of limit windows
+	// with freshness and error category, never a scalar. The hub aggregates
+	// by the reported pool key and never calls provider usage endpoints
+	// itself. Nil = old spoke or a spoke with no headroom reporter (no
+	// signal); carried forward across a beat that omits it. Withheld from
+	// the public registry copy: it exposes subscription usage of the
+	// operator's accounts.
+	ProviderHeadroom []spoke.FleetProviderHeadroom `json:"providerHeadroom,omitempty"`
+	// GitHubAppBudget is the spoke's reading of the GitHub App installation
+	// budget it spends (hivecommons/hive#26148, RFC #5691 slice 3): the
+	// installation's core-bucket remaining and reset, from the passive
+	// snapshot the spoke's REST transport keeps. The hub aggregates these
+	// keyed by App/installation ID into fleet budget pressure and never
+	// calls GitHub itself. Nil = old spoke or a PAT-authed hive (no
+	// signal); carried forward across a beat that omits it. Withheld from
+	// the public registry copy: it exposes how hard the operators'
+	// installation budget is being spent.
+	GitHubAppBudget *spoke.GitHubAppBudgetReport `json:"githubAppBudget,omitempty"`
 	// ProviderLimitReason is the spoke-reported provider spending/quota refusal
 	// banner. It is separate from BudgetExhausted, which is hive-local governor
 	// budget; this means the upstream provider is refusing token purchases.
@@ -1122,6 +1163,15 @@ type HubServer struct {
 	saveLoopDone     chan struct{}
 	saveLoopStopOnce sync.Once
 
+	// probeMu guards the readiness state below (probes.go, #26022): the
+	// shutdown flag Shutdown sets, and the registry-save health the save
+	// loop records. A leaf lock — never taken while holding s.mu.
+	probeMu          sync.RWMutex
+	hubShuttingDown  bool
+	saveLoopTickedAt time.Time
+	lastSaveOKAt     time.Time
+	lastSaveErrClass string
+
 	// authProviders is the enabled human-login provider set (GitHub OAuth plus any
 	// configured OIDC providers — Google/IBMid/Red Hat/Microsoft/custom). Built
 	// once in registerOAuth from the environment; nil until then. The login picker
@@ -1428,12 +1478,13 @@ type HubServer struct {
 	// different tag, or a cleared switch, resets the clock.
 	heartbeatSwitchSent map[string]switchSend
 	// heartbeatChannelPinSent records, per hive, the target last sent as
-	// UpgradeTo to a release-channel follower. A follower whose channel lagged
-	// that target pins its Deployment to the target's SHA tag; the tracked-
-	// channel re-arm leaves that pin alone instead of rolling the pod a second
-	// time just to restore the channel tag, and the next upgrade returns it to
-	// the channel (#17978). In memory only: after a hub restart the re-arm
-	// behaves as before.
+	// UpgradeTo to a release-channel follower. A current spoke pins its
+	// Deployment to the target's per-SHA tag on every instructed upgrade,
+	// whether or not the channel lags (#26212); the tracked-channel re-arm
+	// leaves that pin alone instead of rolling the pod a second time just to
+	// restore the channel tag, and the next upgrade patches SHA to SHA rather
+	// than returning to the channel. In memory only: after a hub restart the
+	// re-arm moves a settled follower back onto its channel tag once.
 	heartbeatChannelPinSent map[string]string
 
 	// pendingWebhooks stores GitHub App installation webhooks that arrived
@@ -1883,6 +1934,16 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("PUT /api/shared-agent-pool/leases", handleSharedPoolLeases)
 	s.mux.HandleFunc("DELETE /api/shared-agent-pool/leases", handleSharedPoolLeases)
 	s.mux.HandleFunc("POST /api/heartbeat", s.handleHeartbeat)
+	// Health and readiness probes (#26022), registered unauthenticated on
+	// purpose — like the spoke's public probe paths: a kubelet or load
+	// balancer must not depend on OAuth, a hub secret or a tenant Host
+	// header. /healthz answers whenever the HTTP server answers (liveness);
+	// /readyz gates on the hub's hard dependencies (probes.go). The
+	// Deployment's probes point at these routes, and
+	// src/deploy/check-hub-manifest.py refuses a manifest whose probes do
+	// not.
+	s.mux.HandleFunc("GET "+healthzPath, s.handleHealthz)
+	s.mux.HandleFunc("GET "+readyzPath, s.handleReadyz)
 	// Desired-permissions manifest for hives (#22483): per-hive heartbeat
 	// bearer plus X-Hive-ID, like the ask relay.
 	s.mux.HandleFunc("GET /api/hub/permissions-manifest", s.handlePermissionsManifest)
@@ -2057,6 +2118,11 @@ func (s *HubServer) Start(port int) error {
 }
 
 func (s *HubServer) Shutdown(timeout time.Duration) error {
+	// Close the readiness gate first, so /readyz answers 503 while the
+	// graceful drain below is still running and the pod's endpoint is
+	// withdrawn as early as possible (#26022, the same split as the spoke
+	// dashboard's MarkShuttingDown, #24088).
+	s.markHubShuttingDown()
 	// Join the registry save loop first, flushing any pending debounced write
 	// (#4774) — after this, no background registry I/O remains.
 	s.StopSaveLoop()
@@ -2235,6 +2301,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return sanitizeProseField(strings.TrimSpace(*payload.ProjectName))
 		}(),
 		Description:       validatedHeartbeatDescription(payload.Description),
+		CharterSpoke:      validatedHeartbeatCharter(payload.Charter),
 		PrimaryRepo:       safePrimary,
 		AIAuthor:          sanitizeField(payload.AIAuthor),
 		AIAuthorEffective: sanitizeField(payload.AIAuthorEffective),
@@ -2264,6 +2331,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		ProviderLimitHiveWide: payload.ProviderLimitHiveWide,
 		ProviderLimitAgents:   sanitizeAgentNameList(payload.ProviderLimitAgents),
 		Providers:             sanitizeProviderStatuses(payload.Providers),
+		ProviderHeadroom:      sanitizeFleetHeadroom(payload.ProviderHeadroom),
+		GitHubAppBudget:       sanitizeGitHubAppBudget(payload.GitHubAppBudget),
 		DashboardURL:          payload.DashboardURL,
 		PublicURLSelfCheck:    sanitizePublicURLSelfCheck(payload.PublicURLSelfCheck),
 		RouteExists:           sanitizeRouteExistenceCheck(payload.RouteExists),
@@ -2705,6 +2774,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 				entry.ProviderLimitHiveWide = h.ProviderLimitHiveWide
 				entry.ProviderLimitAgents = h.ProviderLimitAgents
 				entry.Providers = h.Providers
+				entry.ProviderHeadroom = h.ProviderHeadroom
+				entry.GitHubAppBudget = h.GitHubAppBudget
 				entry.AgentErrorStreaks = h.AgentErrorStreaks
 				entry.ConsentWedged = h.ConsentWedged
 				entry.NoCadenceAgents = h.NoCadenceAgents
@@ -2820,6 +2891,22 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			if entry.Improve == nil && h.Improve != nil {
 				entry.Improve = h.Improve
+			}
+			// Fleet provider headroom (#26148, RFC #5691 slice 2): a beat
+			// from an older spoke, or one that runs no headroom reporter,
+			// omits the field — that is "no signal", never "no headroom",
+			// so the last reported readings survive; the wire cannot
+			// state "none" — fleetHeadroomFreshBound ages those out.
+			if entry.ProviderHeadroom == nil && h.ProviderHeadroom != nil {
+				entry.ProviderHeadroom = h.ProviderHeadroom
+			}
+			// GitHub App budget (#26148, RFC #5691 slice 3): same
+			// nil-preserving rule — a beat from an older spoke or a
+			// PAT-authed hive omits the field, which is "no signal",
+			// never "no budget reading"; fleetAppBudgetFreshBound ages
+			// the stored one out instead.
+			if entry.GitHubAppBudget == nil && h.GitHubAppBudget != nil {
+				entry.GitHubAppBudget = h.GitHubAppBudget
 			}
 			// Carry the last real repo-activity summary forward when this beat
 			// omits it (minimal upgrade-beat, or a spoke whose collector hasn't
@@ -3007,6 +3094,16 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			if payload.Description == nil {
 				entry.Description = h.Description
 			}
+			// Same nil-preserving rule for the charter (#26148): an older
+			// spoke or a cached beat omits it, a current spoke states it.
+			if payload.Charter == nil {
+				entry.CharterSpoke = h.CharterSpoke
+			}
+			// The hub operator's charter override survives the verbatim
+			// rebuild — a spoke's heartbeat must never revert a fleet-side
+			// re-scope or retirement (#26148).
+			entry.CharterOverride = h.CharterOverride
+			entry.refreshEffectiveCharter()
 			s.registry.Hives[i] = entry
 			found = true
 			// Clear stale "error" status on SaaS hives that are actively heartbeating.
@@ -3035,6 +3132,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		entry.RegisteredAt = time.Now().UTC().Format(time.RFC3339)
+		// A brand-new entry has no override yet, but the effective fields
+		// are computed the same way so every reader sees one rule (#26148).
+		entry.refreshEffectiveCharter()
 		now := time.Now().Unix()
 		entry.IssueHistory = []SparkPoint{{T: now, V: entry.ActionableIssues}}
 		entry.PRHistory = []SparkPoint{{T: now, V: entry.ActionablePRs}}
@@ -3321,10 +3421,15 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			"pinned_digest", saasHive.DigestPin.Digest, "pinned_by", saasHive.DigestPin.By,
 			"reported_image", payload.ImageRef)
 	}
-	// A follower on the SHA tag it was just sent as UpgradeTo pinned there
-	// because its channel lagged the target (#10719). Switching it back now
-	// rolls the pod a second time onto a channel that may still be behind;
-	// the next upgrade returns it to the channel tag in the same roll (#17978).
+	// A follower on the SHA tag it was just sent as UpgradeTo is pinned there
+	// on purpose: a current spoke pins every instructed upgrade to the target's
+	// per-SHA image, whether or not the channel carries it, so a roll never
+	// rides the moving channel tag (#10719, #26212). Switching it back now would
+	// roll the pod a second time onto that moving tag; the next upgrade patches
+	// SHA → SHA in a single roll and never returns to the channel tag. The
+	// sent-pin record is in memory only, so after a hub restart this guard is
+	// gone and the re-arm below moves a settled follower back onto the channel
+	// tag once.
 	pinnedToSentTarget := saasHive != nil && isReleaseChannel(saasHive.TrackedChannel) &&
 		s.channelPinSentMatches(payload.HiveID, saasHive.TrackedChannel, imageTagOf(sanitizeImageRef(payload.ImageRef)))
 	if pinnedToSentTarget && switchTag == "" && !payload.Upgrading {
@@ -4118,6 +4223,30 @@ func (s *HubServer) publicRegistryHivesLocked(livePrivate map[string]bool) []Reg
 		// The Betty improvement summary carries theme keys derived from
 		// attendee questions: same admin-only rule as Compliance.
 		h.Improve = nil
+		// Fleet provider headroom (#26148, RFC #5691 slice 2) exposes the
+		// subscription usage of the operator's provider accounts — the
+		// per-hive dashboard gates the same readings behind write access —
+		// so it is owner/admin-only on My Hives and never rides the
+		// unauthenticated public registry. h is a copy, so the stored entry
+		// and what saveRegistryNow persists are untouched.
+		h.ProviderHeadroom = nil
+		// The GitHub App installation budget reading (#26148, RFC #5691
+		// slice 3) exposes how hard the operators' installation budget is
+		// being spent — same admin-only rule as ProviderHeadroom, and the
+		// fleet rollup is admin-gated — so it never rides the
+		// unauthenticated public registry. h is a copy, so the stored entry
+		// and what saveRegistryNow persists are untouched.
+		h.GitHubAppBudget = nil
+		// The charter override's updated_by names the admin who set it: same
+		// admin-only rule as Compliance. The value itself is public (the
+		// fleet view renders it); only the provenance is withheld. h is a
+		// copy, so the stored entry keeps the full override for the admin
+		// views and saveRegistryNow.
+		if h.CharterOverride != nil {
+			o := *h.CharterOverride
+			o.UpdatedBy = ""
+			h.CharterOverride = &o
+		}
 		out = append(out, h)
 	}
 	return out
@@ -5270,6 +5399,17 @@ func (s *HubServer) requestSave() {
 
 func (s *HubServer) saveLoop() {
 	defer close(s.saveLoopDone)
+	// Liveness ticker for /readyz (#26022): saves are event-driven, so save
+	// timestamps alone cannot tell "nothing to save" from "the loop is
+	// wedged". The tick stamps readiness state and re-attempts a failed save
+	// (retryFailedRegistrySave, so readiness recovers without inbound
+	// traffic); it never flushes a clean state, so an idle hub does no
+	// registry writes. A tick that lands while the debounce delay below is
+	// running waits in the ticker's one-slot channel and is drained by the
+	// next select.
+	tick := time.NewTicker(probeSaveLoopTickInterval)
+	defer tick.Stop()
+	s.stampSaveLoopTick()
 	for {
 		select {
 		case <-s.saveLoopStop:
@@ -5283,7 +5423,12 @@ func (s *HubServer) saveLoop() {
 			}
 			return
 		case <-s.saveCh:
+		case <-tick.C:
+			s.stampSaveLoopTick()
+			s.retryFailedRegistrySave()
+			continue
 		}
+		s.stampSaveLoopTick()
 		// Debounce, but stay cancelable: a stop during the delay flushes the
 		// pending request synchronously instead of abandoning it, so shutdown
 		// keeps the durability the delayed write was promising.
@@ -5299,9 +5444,12 @@ func (s *HubServer) saveLoop() {
 
 // saveLoopFlush is one debounced write, with saveLoop's historical
 // warn-and-continue error handling (a failed periodic save is retried by the
-// next requestSave; it must not kill the loop).
+// next requestSave; it must not kill the loop). The outcome is recorded for
+// /readyz: a failure stays visible there until a later attempt succeeds.
 func (s *HubServer) saveLoopFlush() {
-	if err := s.saveRegistryNow(); err != nil {
+	err := s.saveRegistryNow()
+	s.recordRegistrySaveResult(err)
+	if err != nil {
 		s.logger.Warn("hub registry save failed", "path", s.regPath(), "error", err)
 	}
 }

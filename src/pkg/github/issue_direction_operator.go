@@ -104,7 +104,7 @@ func (c *Client) RecordOperatorIssueDirection(ctx context.Context, repo string, 
 			WriteTarget{Repo: owner + "/" + name, Number: number}, "label", HumanAckLabel)
 	}
 	body := renderOperatorDirectionReply(actor, direction, c.unparkIssueFilterNote(labels, nil))
-	if err := c.postUnparkReply(ctx, owner, name, number, operatorDecisionMarkerID, body); err != nil {
+	if err := c.postIssueDecisionReply(ctx, owner, name, number, operatorDecisionMarkerID, body); err != nil {
 		// Without the reply the direction is not on record: the label alone
 		// would read as a decision nobody can find, so it comes back off.
 		if ackAdded {

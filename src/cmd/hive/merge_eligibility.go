@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -1701,6 +1702,66 @@ func conflictMergeState(pr github.PullRequest) bool {
 	return state == "dirty" || state == "conflicting"
 }
 
+// mergeTrainHandoutPolicy is the live auto_merge.pr_overlap hand-out mode
+// (hivecommons/hive#26263): the same resolved policy the dashboard's lanes
+// and relay read (#26363). A nil config, like the dashboard's nil lane
+// config, keeps it off.
+func mergeTrainHandoutPolicy(cfg *config.Config) github.MergeTrainHandoutPolicy {
+	if cfg == nil {
+		return github.MergeTrainHandoutPolicy{}
+	}
+	p := cfg.AutoMerge.PROverlap
+	return github.MergeTrainHandoutPolicy{
+		Enabled:          p.OutsideTrainsFirstEnabled(),
+		OutsideThreshold: p.EffectiveOutsideTrainsThreshold(),
+		MaxWait:          p.EffectiveTrainMemberMaxWait(),
+	}
+}
+
+// waitingTrainMemberRebase reports whether repo#number is a merge-train
+// member whose rebase the hand-out rule withholds from the fixer
+// (hivecommons/hive#26263): seated behind a front (queued-behind, or
+// admitted to join at the back) and not the front itself. The rule is
+// github.DecideMergeTrainHandout (#26363), the one the lanes and the relay
+// follow, read here from the stage record's seat rather than the tracker's
+// facts: a waiting member's base rework is the train's, which rebases the
+// member when it reaches the front, so an independent dispatch would only
+// go stale on the next sibling merge. A seat that waited past
+// auto_merge.pr_overlap.train_member_max_wait_minutes is released, and a
+// pull request no train seats (an ejection, a dissolved train) is the
+// fixer's exactly as today.
+func waitingTrainMemberRebase(cfg *config.Config, store *stagelabels.Store, repo string, number int, now time.Time) bool {
+	if store == nil {
+		return false
+	}
+	rec, ok := store.Get(stagelabels.Key(repo, number))
+	if !ok {
+		return false
+	}
+	mt, seated := prstage.ParseMergeTrain(rec.Reason)
+	if !seated {
+		return false
+	}
+	switch mt.State {
+	case prstage.MergeTrainStateQueuedBehind, prstage.MergeTrainStateAdmitted:
+	default:
+		return false
+	}
+	// BaseOnly is true because this is the conflict bucket: a pull request
+	// with a failing check of its own classifies into the failing bucket
+	// before the conflict one (classifyMergeEligibility), so a member that
+	// reaches this gate has no failing check of its own.
+	d := github.DecideMergeTrainHandout(github.MergeTrainHandoutFacts{
+		InTrain:      true,
+		Front:        mt.Position == 1,
+		Position:     mt.Position,
+		Size:         mt.Size,
+		BaseOnly:     true,
+		WaitingSince: rec.EnteredAt,
+	}, mergeTrainHandoutPolicy(cfg), now)
+	return d.Withhold || d.NoRebase
+}
+
 func prFixAgent(pr github.PullRequest, audited string) string {
 	if agent := strings.TrimSpace(audited); agent != "" {
 		return agent
@@ -2228,6 +2289,40 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 			if !hiveAuthoredPR(pr) && !adopted && !trustedRebase && !requested {
 				continue
 			}
+			// A merge-train member waiting its turn is not the fixer's to
+			// rebase (hivecommons/hive#26263): its base rework is the
+			// train's, which rebases the member when it reaches the front,
+			// so an independent dispatch would only go stale on the next
+			// sibling merge. The rule is github.DecideMergeTrainHandout
+			// (#26363), read from the stage record's seat. A rebase the
+			// train itself requested through the shared attempts ledger
+			// (RequestedBy "merge-train", e.g. a sibling right after a
+			// front merged) or an operator's still dispatches, for every
+			// authorship class: the `requested` flag above is structurally
+			// false for hive-authored and adopted PRs, so this gate reads
+			// the ledger, not the flag.
+			//
+			// The seat is read from the live stage store, after whichever
+			// stage pass wrote it last. A parked sibling's lane reason is the
+			// seat itself (mergeTrainSkip re-stamps it every sweep), so the
+			// store carries it between passes. A member GitHub reports dirty
+			// stays seated only when the train asked for its rebase, which
+			// the ledger leg dispatches; any other dirty PR leaves the train
+			// and the pass records "conflicting", so this gate finds no seat
+			// and the fixer rebases it as before. Reading a record whose seat
+			// was replaced can only fall back to today's dispatch, never
+			// withhold a rebase the train did not own.
+			ledgerRequested := false
+			if prior, ok := rebaseAttempts().Get(fullRepo, pr.Number); ok && prior.RequestedBy != "" {
+				ledgerRequested = github.ReachableAction(pr) == github.ReachableActionPush && !github.DependencyBotBranch(pr.HeadRef, pr.Author)
+			}
+			if !ledgerRequested && waitingTrainMemberRebase(cfg, stagelabels.Shared(), fullRepo, pr.Number, rebaseAttemptNow()) {
+				if noPusherConflictLog.first(fmt.Sprintf("train-withhold:%s#%d@%s", fullRepo, pr.Number, pr.HeadSHA)) {
+					logger.Info("conflict is a waiting merge-train member's base; the train rebases it when it reaches the front",
+						"repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "mergeable_state", pr.MergeableState)
+				}
+				continue
+			}
 			// Loop guard: attempt n of MaxRebaseAttempts per conflict
 			// episode; a fixer's pushed head that is still dirty is the
 			// next attempt, and past the cap the hive stops re-kicking.
@@ -2410,7 +2505,12 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		logger.Warn("failed to marshal ci-failing", "error", err)
 		return verdicts
 	}
-	atomicWrite(ciFailingPath, failData)
+	if err := atomicfile.WriteFile(ciFailingPath, failData, 0o644); err != nil {
+		// The kick builders and the adjudication lane read this file; without
+		// it they see no work, so a failed write must not be silent
+		// (hivecommons/hive#26530).
+		logger.Error("failed to write ci-failing work file", "path", ciFailingPath, "error", err)
+	}
 	return verdicts
 }
 

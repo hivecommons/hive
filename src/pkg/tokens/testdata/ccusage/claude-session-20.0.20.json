@@ -1,0 +1,68 @@
+{
+	"sessions": [
+		{
+			"cacheCreationTokens": 250,
+			"cacheReadTokens": 16000,
+			"firstActivity": "2025-12-31T23:50:00.000Z",
+			"inputTokens": 2353,
+			"lastActivity": "2026-01-02T10:00:00.000Z",
+			"modelBreakdowns": [
+				{
+					"cacheCreationTokens": 50,
+					"cacheReadTokens": 9000,
+					"cost": 0.5098565,
+					"inputTokens": 1453,
+					"modelName": "claude-sonnet-4-20250514",
+					"outputTokens": 454,
+					"storedCost": 0.5
+				},
+				{
+					"cacheCreationTokens": 200,
+					"cacheReadTokens": 7000,
+					"cost": 0.05775,
+					"inputTokens": 900,
+					"modelName": "claude-opus-4-20250514",
+					"outputTokens": 400
+				}
+			],
+			"modelsUsed": ["claude-opus-4-20250514", "claude-sonnet-4-20250514"],
+			"outputTokens": 854,
+			"projectPath": "-data-agents-scanner",
+			"sessionId": "sess-beta-1",
+			"totalCost": 0.5676065,
+			"totalTokens": 19457
+		},
+		{
+			"cacheCreationTokens": 0,
+			"cacheReadTokens": 100,
+			"firstActivity": "2026-01-03T08:00:00.000Z",
+			"inputTokens": 50,
+			"lastActivity": "2026-01-03T08:05:00.000Z",
+			"modelBreakdowns": [
+				{
+					"cacheCreationTokens": 0,
+					"cacheReadTokens": 100,
+					"cost": 0.00016,
+					"inputTokens": 50,
+					"modelName": "claude-haiku-4-5-20251001",
+					"outputTokens": 20
+				}
+			],
+			"modelsUsed": ["claude-haiku-4-5-20251001"],
+			"outputTokens": 20,
+			"projectPath": "-Users-dev-alpha",
+			"sessionId": "sess-alpha-1",
+			"totalCost": 0.00016,
+			"totalTokens": 170
+		}
+	],
+	"totals": {
+		"cacheCreationTokens": 250,
+		"cacheReadTokens": 16100,
+		"inputTokens": 2403,
+		"outputTokens": 874,
+		"totalCost": 0.5677665,
+		"totalTokens": 19627,
+		"unpricedModels": []
+	}
+}

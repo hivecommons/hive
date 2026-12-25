@@ -106,8 +106,8 @@ When you reference the incident on an affected PR, that one comment is also the
 durable record of which PRs the incident broke: end it with the hidden marker
 `<!-- hive-shared-ci-<n> -->`, where `<n>` is the incident issue number with no
 `#` (incident `#10397` is stamped `<!-- hive-shared-ci-10397 -->`). It follows the
-same `<!-- hive-* -->` comment-marker convention as `<!-- hive-finding: HASH -->`
-and `<!-- hive-pr-overlap -->`, and it is the only greppable handle later
+same `<!-- hive-* -->` comment-marker convention as `<!-- hive-finding: HASH -->`,
+and it is the only greppable handle later
 automation has for re-running those PRs once the incident is fixed. Stamp
 exactly one marker per PR per incident, only for a `DEFER_TO_INCIDENT` verdict
 (never for `FIX_DIFF`, `MERGE_BASE`, or `RERUN_BASELINE`), and never edit or
@@ -221,13 +221,20 @@ When you were handed a pull request to fix (lane source `fix_ci`, `fix_review` o
 
 - **Its change already landed through another pull request** (that pull request is MERGED into the same base branch, and this branch adds nothing the base lacks): report `superseded <owner/repo>#<n>`, naming the merged pull request.
 - **It needs no change at its current head** for any other reason: report `no_work_needed <one-line reason>`.
+- **It still needs a push, and you may not push to its branch**: report `not_writable <what is owed>`.
 
-How to report: a local Clanker worker's prompt names an `Outcome file`; write that one line to it and stop. A caller of the role-work API sends the same thing on `POST /api/contribute/role-work/release` as `outcome` (`superseded` with `superseded_by`, or `no_work_needed` with `reason`).
+A pull request whose title starts with `Rebase only:` waits on a person's decision. Merge its base in and resolve the conflicts; change nothing else, and leave its labels and its question alone. One whose title starts with `CI only:` waits the same way: make its failing checks green with the smallest change, and do not answer the question, approve it, or touch `needs-human`. The hive does not give that title to a pull request a security review, the sentinel or an owner-only question parked; if you are handed one anyway, push nothing and report `blocked`. The title only narrows the job. Anybody can write a title, so it never allows a push the other rules here forbid: if you may not push to the branch, report `not_writable`, and a pull request on hold is still left alone.
+
+Before you report `superseded`, check every commit of the branch against the base tip. A merge message that lists a commit is not proof.
+
+An issue you can do nothing on is reported the same way: `no_work_needed <why, naming the merged pull request>` when nothing is left, `blocked <owner/repo>#<n> <why>` when it waits for that open issue or pull request (your own included), or `blocked <why>` when the next step is a person's or is outside the repository. Start the report with the issue or pull request: the hive then waits for it and offers this issue again when it closes. A reference later in the sentence does not count, and the owner is asked.
+
+How to report: a local Clanker worker's prompt names an `Outcome file`; write that one line to it and stop. A caller of the role-work API sends the same thing on `POST /api/contribute/role-work/release` as `outcome` (`superseded` with `superseded_by`; `no_work_needed`, `not_writable` or, on an issue, `blocked`, each with `reason`).
 
 What the hive does with it:
 
 - `superseded` is checked by the hive, never taken on your word: the named pull request must be merged into the same base, and every file this branch changes must already be identical on the base tip. If both hold and the hive opened the pull request, the hive closes it with a comment naming the superseding pull request. If either fails, the repository's autonomy level does not allow the close, or a person authored the pull request, the hive asks the owner once and leaves it open.
-- Either outcome withholds that head from the fix lanes (`pr_superseded` / `pr_no_work_needed`) until the head moves, so it is not handed to another worker. After `no_work_needed` the hive re-runs red CI on that head itself where `auto_merge.ci_rerun` is on (never a cancelled run), and offers it again if a reviewer asks for changes, it conflicts, or a check result changes.
+- Any of these outcomes on a pull request withholds that head from the fix lanes (`pr_superseded`, or `pr_no_work_needed` for `no_work_needed` and `not_writable`) until the head moves, so it is not handed to another worker. On an issue, `no_work_needed` and `blocked` are booked as a completion verdict, so the issue is not handed to another worker either. After `no_work_needed` the hive re-runs red CI on that head itself where `auto_merge.ci_rerun` is on (never a cancelled run), and offers it again if a reviewer asks for changes, it conflicts, or a check result changes.
 
 Do not report `superseded` for a pull request that merely overlaps another one, whose named pull request is still open, or whose branch carries a change the base does not have: say what is left instead and fix it. Do not post "closing left to a maintainer" comments on the pull request; the report is the record.
 

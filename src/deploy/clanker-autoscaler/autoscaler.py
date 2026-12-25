@@ -20,6 +20,7 @@ token) and derives demand from EVERY item on it, not from a couple of counters:
                             maintainer/permission work, not clanker work)
   needs_adjudication      - rows whose review_activity.state contains
                             "adjudicat" or whose reason names adjudication
+                            (logged only: it never sizes the adjudicator pool)
   actionable              - stage/010-actionable rows
   velocity_per_hour       - merged.velocity_per_hour (fallback: merged.recent
                             inside merged.velocity_window_minutes)
@@ -32,12 +33,23 @@ workers of each role are connected, and how many of them hold work).
 
 SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
 
-  reviewer      want = ceil(lane offerable_total / REVIEWER_PRS_PER_REPLICA)
-  scanner       want = ceil(lane offerable_total / SCANNER_ITEMS_PER_REPLICA)
-  adjudicator   want = ceil(needs_adjudication / ADJUDICATOR_ITEMS_PER_REPLICA)
-                created from the reviewer Deployment template when absent so the
-                pool can pull from its own lane (no queue-file pinning)
-  other roles   want = ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA) (issue lanes)
+  every role    want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
+  reviewer      the divisor is REVIEWER_PRS_PER_REPLICA
+  adjudicator   sized on its own adjudication lane, like reviewer and scanner.
+                The stage-tracker needs_adjudication count is printed, marked
+                "seen but not used", and never sizes the pool, whatever
+                LANE_STAGE_TAKE_MAX says: it is a substring match on board
+                text and also matches pull requests already handed to a
+                person or already ruled on, while the lane counts only what a
+                worker can claim now. Created from the reviewer Deployment
+                template when absent, with ADJUDICATOR_FARM_ROLE as its role.
+
+  busy is the role's roster rows on /api/status that hold at least one item -
+  the same figure the utilisation gate counts. An item in flight is withheld
+  from the lane, so a lane-only want shrinks the pool under the work it is
+  doing (#26731: 28 items in the scanner lane, 3 on offer, 20+ claims held,
+  want 1-3 scanners). Every worker holding a claim keeps its place; the items
+  on offer add their share on top. A role with no roster rows counts 0 busy.
 
   each want is clamped to [max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX] - never
   zero and never above the role's max. reviewer additionally keeps
@@ -168,7 +180,7 @@ ROLE_SCANNER = "scanner"
 ROLE_ADJUDICATOR = "adjudicator"
 
 # Roles sized from their own lane's offerable depth (what a pod can claim now).
-LANE_DRIVEN_ROLES = (ROLE_REVIEWER, ROLE_SCANNER)
+LANE_DRIVEN_ROLES = (ROLE_REVIEWER, ROLE_SCANNER, ROLE_ADJUDICATOR)
 
 # Lane sanity bound. A fixed bound of 200 rejected a real backlog
 # (offerable_total=285 on a board of several hundred items) and the autoscaler
@@ -234,11 +246,19 @@ MODE_LANE = "lane"
 MODE_HOLD = "hold"
 
 # The adjudicator pool is created from the reviewer Deployment's pod template
-# the first time it is needed; its farm lane comes from the env knob below.
+# the first time it is needed; its farm role comes from the env knob below.
+# The role must be the adjudicator's own: with "reviewer" the pods labelled
+# adjudicator run plain review turns beside the reviewer pool and nothing is
+# adjudicated.
 ADJUDICATOR_TEMPLATE_DEPLOYMENT = os.environ.get(
     "ADJUDICATOR_TEMPLATE_DEPLOYMENT", "clanker-reviewer")
 ADJUDICATOR_FARM_ROLE = os.environ.get("ADJUDICATOR_FARM_ROLE", "adjudicator")
 ADJUDICATOR_FARM_ROLE_ENV = "HIVE_REVIEWER_FARM_ROLE"
+# The lane kind the hive reports for the adjudicator's own lane. A hive that
+# predates that lane answers role-work for the adjudicator with the review
+# queue (the agent's role is reviewer): that depth is the reviewer pool's work,
+# so it must never size the adjudicator pool.
+ADJUDICATION_LANE_KIND = "adjudication_queue"
 
 # Board vocabulary.
 STAGE_ACTIONABLE = "stage/010-actionable"
@@ -277,6 +297,10 @@ MIN_REPLICAS = env_int("MIN_REPLICAS", 1)
 DEFAULT_ROLE_MAX = 12
 DEFAULT_SCANNER_MAX = 24
 DEFAULT_REVIEWER_MAX = 24
+# A farm adjudicator holds one claim and delivers one verdict per turn, so one
+# replica is sized for one offerable pull request.
+DEFAULT_ADJUDICATOR_ITEMS_PER_REPLICA = 1
+DEFAULT_ROLE_ITEMS_PER_REPLICA = 3
 
 # Kubernetes in-pod service account wiring.
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -300,10 +324,12 @@ def role_cfg(role):
         }
     prefix = role.upper().replace("-", "_")
     default_max = DEFAULT_SCANNER_MAX if role == ROLE_SCANNER else DEFAULT_ROLE_MAX
+    default_per = (DEFAULT_ADJUDICATOR_ITEMS_PER_REPLICA if role == ROLE_ADJUDICATOR
+                   else DEFAULT_ROLE_ITEMS_PER_REPLICA)
     return {
         "min": env_int("%s_MIN" % prefix, 1),
         "max": env_int("%s_MAX" % prefix, default_max),
-        "per": env_int("%s_ITEMS_PER_REPLICA" % prefix, 3),
+        "per": env_int("%s_ITEMS_PER_REPLICA" % prefix, default_per),
         "floor": 0,
     }
 
@@ -604,15 +630,30 @@ def sense(now=None):
         except Exception as exc:  # noqa: BLE001 - a bad read holds the role
             hold[role] = "lane %s unavailable (%s)" % (role, describe_read_error(exc))
 
-    # The lane is authoritative for what reviewer/scanner pods can claim now.
+    # The lane is authoritative for what reviewer, scanner and adjudicator
+    # pods can claim now.
     offerable = {}
     refused = set()
+    lane_reasons = {}
     for role in LANE_DRIVEN_ROLES:
         if role not in ROLES:
             continue
         try:
             lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            if role == ROLE_ADJUDICATOR and lane.get("lane") != ADJUDICATION_LANE_KIND:
+                # Not the adjudication lane: its depth is another pool's work.
+                # No measurable demand, so the pool sits at its floor.
+                log("lane %s is %r, not %s: this hive has no adjudication lane; no measurable demand, role sits at its floor"
+                    % (role, lane.get("lane"), ADJUDICATION_LANE_KIND))
+                offerable[role] = 0
+                refused.add(role)
+                continue
             offerable[role] = lane_depth(lane, board_total, now)
+            # A lane that is real but idle says why (a dormant adjudication
+            # lane names the hive's level); the decision line repeats it.
+            said = lane.get("reason")
+            if isinstance(said, str) and said.strip():
+                lane_reasons[role] = " ".join(said.split())
         except urllib.error.HTTPError as exc:
             if exc.code in LANE_REFUSED_STATUSES:
                 # A refused lane is not a bad read: the hive has no lane for
@@ -652,6 +693,7 @@ def sense(now=None):
         "lanes": lanes,
         "offerable": offerable,
         "refused": refused,
+        "lane_reasons": lane_reasons,
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
@@ -747,9 +789,41 @@ def clamp(value, lo, hi):
     return max(lo, min(hi, value))
 
 
+def role_band(cfg):
+    """The role's configured band, with a hard never-zero floor: the one
+    place the min/max the log lines name and the clamp apply come from."""
+    return max(cfg["min"], MIN_REPLICAS), max(cfg["max"], MIN_REPLICAS)
+
+
 def clamp_role(value, cfg):
     """Clamp to the role's configured band, with a hard never-zero floor."""
-    return clamp(value, max(cfg["min"], MIN_REPLICAS), max(cfg["max"], MIN_REPLICAS))
+    lo, hi = role_band(cfg)
+    return clamp(value, lo, hi)
+
+
+def busy_workers(sig, role):
+    """Workers of the role holding at least one item on the /api/status
+    roster - the same figure the utilisation gate counts. A role with no
+    roster rows has unknown utilisation and counts 0 busy: nothing says its
+    pool is mid-work."""
+    entry = (sig.get("roster") or {}).get(role)
+    return entry["busy"] if entry else 0
+
+
+def want_with_busy(cfg, busy, demand):
+    """The wanted size (#26731): every worker holding a live claim keeps its
+    place - it is mid-item - plus the share of the items on offer, bounded by
+    the role's band. A pool sized this way never shrinks below the work it is
+    doing; scale-down removes idle workers first."""
+    share = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
+    return clamp_role(busy + share, cfg)
+
+
+def decision_note(cfg, busy, want):
+    """The numbers a decision line names: busy, wanted, and the band both are
+    held in."""
+    lo, hi = role_band(cfg)
+    return "busy=%d; want=%d; min=%d; max=%d" % (busy, want, lo, hi)
 
 
 def want_for(role, sig):
@@ -762,59 +836,80 @@ def want_for(role, sig):
         stage_demand = sig["needs_review"]
         if held:
             return None, "%s; stage-tracker needs_review=%d seen but not used" % (held, stage_demand), MODE_HOLD
+        busy = busy_workers(sig, role)
         if role in (sig.get("refused") or ()):
             # The hive refused the lane (it has none for this role): no
-            # measurable demand, and the stage count never widens a refused
-            # lane, so the pool shrinks to its floor instead of being held.
-            return clamp_role(0, cfg), (
-                "lane refused: no measurable demand; stage-tracker needs_review=%d seen but not used"
-                % stage_demand), MODE_LANE
+            # measurable demand for NEW work, and the stage count never widens
+            # a refused lane. The workers already holding claims keep their
+            # places, so the pool never shrinks under in-flight work.
+            want = clamp_role(busy, cfg)
+            return want, (
+                "lane refused: no measurable demand; busy=%d; stage-tracker needs_review=%d seen but not used"
+                % (busy, stage_demand)), MODE_LANE
         lane_demand = sig["offerable"].get(role)
         demand = lane_demand
         if LANE_STAGE_TAKE_MAX and stage_demand > lane_demand:
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker needs_review=%d; took %d" % (
             lane_demand, cfg["per"], stage_demand, demand)
-        want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-        want = clamp_role(want, cfg)
+        want = want_with_busy(cfg, busy, demand)
         if demand > 0 and sig["velocity"] < MERGE_TARGET_PER_HR:
             want = max(want, cfg["floor"])
-        reason = "%s; velocity=%s/h target=%d floor=%d" % (
-            basis, sig["velocity"], MERGE_TARGET_PER_HR, cfg["floor"])
+        reason = "%s; velocity=%s/h target=%d floor=%d; %s" % (
+            basis, sig["velocity"], MERGE_TARGET_PER_HR, cfg["floor"],
+            decision_note(cfg, busy, want))
         return want, reason, MODE_LANE
     if role == ROLE_SCANNER:
         stage_demand = sig["actionable"] + sig["needs_remediation"]
         if held:
             return None, "%s; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used" % (
                 held, sig["actionable"], sig["needs_remediation"], stage_demand), MODE_HOLD
+        busy = busy_workers(sig, role)
         if role in (sig.get("refused") or ()):
-            # As reviewer: a refused lane is no measurable demand, and the
-            # stage count never widens it.
-            return clamp_role(0, cfg), (
-                "lane refused: no measurable demand; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used"
-                % (sig["actionable"], sig["needs_remediation"], stage_demand)), MODE_LANE
+            # As reviewer: a refused lane is no measurable demand for NEW
+            # work, the stage count never widens it, and the busy workers
+            # keep their places.
+            want = clamp_role(busy, cfg)
+            return want, (
+                "lane refused: no measurable demand; busy=%d; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used"
+                % (busy, sig["actionable"], sig["needs_remediation"], stage_demand)), MODE_LANE
         lane_demand = sig["offerable"].get(role)
         demand = lane_demand
         if LANE_STAGE_TAKE_MAX and stage_demand > lane_demand:
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker (actionable=%d + needs_remediation=%d)=%d; took %d" % (
             lane_demand, cfg["per"], sig["actionable"], sig["needs_remediation"], stage_demand, demand)
-        want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-        want = clamp_role(want, cfg)
-        return want, basis, MODE_LANE
+        want = want_with_busy(cfg, busy, demand)
+        return want, "%s; %s" % (basis, decision_note(cfg, busy, want)), MODE_LANE
+    if role == ROLE_ADJUDICATOR:
+        # The lane alone sizes the pool. The stage-tracker count is a
+        # substring match on board text: it also matches pull requests already
+        # handed to a person or already ruled on, so it is printed and never
+        # used, whatever LANE_STAGE_TAKE_MAX says.
+        seen = "stage-tracker needs_adjudication=%d seen but not used" % sig["needs_adjudication"]
+        busy = busy_workers(sig, role)
+        if held:
+            return None, "%s; %s" % (held, seen), MODE_HOLD
+        if role in (sig.get("refused") or ()):
+            want = clamp_role(busy, cfg)
+            return want, "lane refused: no measurable demand; busy=%d; %s" % (busy, seen), MODE_LANE
+        demand = sig["offerable"].get(role)
+        want = want_with_busy(cfg, busy, demand)
+        reason = "lane offerable_total=%d /%d per replica; %s; %s" % (
+            demand, cfg["per"], seen, decision_note(cfg, busy, want))
+        said = (sig.get("lane_reasons") or {}).get(role)
+        if said:
+            reason += "; hive says: %s" % said
+        return want, reason, MODE_LANE
     if held:
         return None, held, MODE_HOLD
-    if role == ROLE_ADJUDICATOR:
-        demand = sig["needs_adjudication"]
-        want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-        want = clamp_role(want, cfg)
-        reason = "needs_adjudication=%d /%d per replica" % (demand, cfg["per"])
-        return want, reason, MODE_LANE
-    # Other issue-lane roles scale on their own lane's offerable depth alone.
+    # Other issue-lane roles scale on their own lane's offerable depth, plus
+    # the workers already holding claims, like every role above.
+    busy = busy_workers(sig, role)
     demand = sig["lanes"].get(role, 0)
-    want = math.ceil(demand / max(cfg["per"], 1)) if demand else 0
-    want = clamp_role(want, cfg)
-    reason = "lane offerable_total=%d /%d per replica" % (demand, cfg["per"])
+    want = want_with_busy(cfg, busy, demand)
+    reason = "lane offerable_total=%d /%d per replica; %s" % (
+        demand, cfg["per"], decision_note(cfg, busy, want))
     return want, reason, MODE_LANE
 
 

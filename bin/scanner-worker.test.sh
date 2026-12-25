@@ -27,8 +27,9 @@ export HIVE_SCANNER_POLL_SEC=1
 export HIVE_SCANNER_CLAIM_TTL=1800
 export HIVE_SCANNER_TOKEN=test-token
 # The claim-mechanics cases below use generic lane rows without a `source`, so
-# they opt into "every source". The channel-disjointness cases (11-13) clear
-# this to exercise the real default, which is lane-only (`rework_author_owned`).
+# they opt into "every source". The channel-disjointness cases (11-13, 18)
+# clear this to exercise the real default, which is lane-only (rework, the
+# board-derived fixing rows and the scanner's stale claims).
 export HIVE_SCANNER_REST_SOURCES="*"
 # The cases below pin WHICH item a worker takes, so they walk the lane exactly
 # as it is listed. The DEFAULT (each worker walks a priority tier in its own
@@ -165,7 +166,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(409, {"ok": False, "status": "held", "held_by": current})
                 return
             del claims[key]
-            self.send(200, {"ok": True, "status": "released"})
+            # A verdict on a head that already has one: refused, claim freed.
+            if "stub-already-ruled" in body.get("reason", ""):
+                self.send(409, {"ok": False, "status": "already_ruled", "reason_code": "adjudicated_at_head"})
+                return
+            answer = {"ok": True, "status": "released"}
+            # An adjudication verdict's answer says what the hive did about
+            # needs-human. This stub is a hive on the default: the hold stays
+            # for a maintainer.
+            if body.get("outcome") in ("repair", "de-escalate"):
+                answer["adjudication"] = {"outcome": body["outcome"], "needs_human_lifted": False, "closed": False,
+                                          "needs_human_kept": "setting_off", "awaiting": "maintainer_confirmation"}
+            self.send(200, answer)
             return
         self.send(404, {"error": "no such action"})
 
@@ -193,6 +205,9 @@ stub_agent="$tmp/stub/agent.sh"
 cat >"$stub_agent" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$1" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
+if [[ -n "${STUB_PROMPT_DUMP:-}" ]]; then
+  printf '%s\n' "$1" >"$STUB_PROMPT_DUMP"
+fi
 if [[ -n "${STUB_OUTCOME:-}" ]]; then
   # Leave the structured outcome where the prompt says to.
   printf '%s\n' "$STUB_OUTCOME" >"$(printf '%s\n' "$1" | sed -n 's/^Outcome file: \(.*\)$/\1/p')"
@@ -223,9 +238,23 @@ lane() {
 
 count_requests() {
   # count_requests <method> <regex matched against path and body>
+  # hivecommons/hive#26664: the body's `instance` field is dropped before
+  # matching. Every claim, renew, release and presence POST embeds the
+  # worker's instance id `<runner hostname>-worker-<id>`, and the
+  # self-hosted runners are named `...-runner-<random>`: a needle like
+  # 'acme/widget.*64' matched the instance of a perfectly legal claim for
+  # #63 whenever the runner name happened to contain "64" (runners 64vzg
+  # and jwr64 failed case 12, runner 792zc failed case 20, all on
+  # 2026-12-24). Matching only the fields the needles mean — repo, number,
+  # outcome — keeps the assertions independent of which runner picked up
+  # the suite. The instance itself stays in the requests file: the case
+  # that proves claims carry it greps the file directly, and case 12 pins
+  # an instance host containing the withheld row's number so a revert of
+  # the del() fails that case positively instead of flaking on an unlucky
+  # runner name.
   local method="$1" needle="$2"
   jq -r --arg m "$method" --arg n "$needle" \
-    'select((.method == $m) and (((.path // "") + " " + ((.body // {})|tostring))|test($n))) | .method' \
+    'select((.method == $m) and (((.path // "") + " " + ((.body // {})|del(.instance)|tostring))|test($n))) | .method' \
     "$requests" 2>/dev/null | wc -l | tr -d ' '
 }
 
@@ -544,6 +573,9 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 printf '%s\n' "$1" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
+if [[ -n "${STUB_PROMPT_DUMP:-}" ]]; then
+  printf '%s\n' "$1" >"$STUB_PROMPT_DUMP"
+fi
 STUB
 chmod +x "$race_agent"
 export REQUESTS_FILE="$requests"
@@ -885,7 +917,14 @@ lane <<'JSON'
   {"repo":"acme/widget","number":64,"reason":"operator_hold","short":"operator hold"}
 ]}
 JSON
+# The instance host deliberately contains the withheld row's number: the
+# claim the worker rightfully makes for #63 embeds instance
+# pod-64-worker-*, so if count_requests ever stopped dropping `instance`,
+# the needle below would match that legal claim and fail this case (the
+# 2026-12-24 flake, hivecommons/hive#26664) instead of resurfacing only on
+# runners whose random name happens to collide.
 env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_LANE_CLAIM_INSTANCE_HOST=pod-64 \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case12/ledger" \
   "$WORKER" run --once >"$tmp/case12/out.log" 2>&1
 if [[ "$(cat "$INVOCATIONS")" == "acme/widget#63" && "$(count_requests POST 'acme/widget.*64')" == "0" ]]; then
@@ -1016,6 +1055,19 @@ if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
 else
   bad "the no_work_needed turn did not release with its reason"
 fi
+for word in not_writable blocked; do
+  reset_requests
+  STUB_OUTCOME="$word the branch belongs to its author" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case17/ledger" \
+    "$WORKER" run --once >"$tmp/case17/out.log" 2>&1
+  if jq -e --arg word "$word" 'select(.method == "POST" and (.path|endswith("/release")))
+            | .body | select(.outcome == $word and .reason == "the branch belongs to its author")' \
+      "$requests" >/dev/null 2>&1; then
+    ok "a $word turn releases with its reason"
+  else
+    bad "the $word turn did not release with its reason"
+  fi
+done
 for junk in "superseded" "closed it myself #71"; do
   reset_requests
   STUB_OUTCOME="$junk" \
@@ -1219,6 +1271,257 @@ if [[ "$shim_rc" == "127" ]]; then
   ok "the gh shim fails loudly when the real gh is not named"
 else
   bad "the gh shim ran without a real gh (rc=$shim_rc)"
+fi
+
+# ── 19. an adjudicator worker takes the adjudication lane and delivers ───────
+# its verdict with the release. The role comes from HIVE_SCANNER_ROLE; a role
+# other than scanner has no websocket beside it, so it claims its lane's own
+# source without widening HIVE_SCANNER_REST_SOURCES.
+adjudication_lane() {
+  lane <<'JSON'
+{"role":"adjudicator","lane":"adjudication_queue","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"adjudication_queue","title":"fix the widget"}
+]}
+JSON
+}
+adjudicate() { # <case> <outcome line> ; runs one cycle as the adjudicator
+  local name="$1" line="$2"
+  state="$(instance "$name")"
+  : >"$INVOCATIONS"
+  reset_requests
+  adjudication_lane
+  env -u HIVE_SCANNER_REST_SOURCES STUB_OUTCOME="$line" STUB_PROMPT_DUMP="$tmp/$name/prompt.txt" \
+    HIVE_SCANNER_ROLE=adjudicator \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/$name/ledger" \
+    "$WORKER" run --once >"$tmp/$name/out.log" 2>&1 || true
+}
+release_body() { jq -c 'select(.method == "POST" and (.path|endswith("/release"))) | .body' "$requests" 2>/dev/null; }
+
+adjudicate case19a "repair rebased on the base and fixed the nil check; go test ./... passes"
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#80" ]]; then
+  ok "an adjudicator worker claims the adjudication lane's item without a source allowlist"
+else
+  bad "the adjudicator worker took '$(cat "$INVOCATIONS")', want acme/widget#80"
+fi
+if grep -q 'You are the hive adjudicator' "$tmp/case19a/prompt.txt" \
+   && grep -q 'Do NOT comment on the pull request, add or remove labels' "$tmp/case19a/prompt.txt" \
+   && ! grep -q 'You are the hive scanner agent' "$tmp/case19a/prompt.txt"; then
+  ok "the adjudicator turn gets the adjudication contract, not the scanner prompt"
+else
+  bad "the adjudicator turn did not get the adjudication contract"
+fi
+if jq -e 'select(.method == "POST" and (.path|endswith("/claim"))) | .body | select(.role == "adjudicator" and .number == 80)' "$requests" >/dev/null 2>&1; then
+  ok "the claim is made under role adjudicator"
+else
+  bad "the claim was not made under role adjudicator"
+fi
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body | select(.role == "adjudicator")' "$requests" >/dev/null 2>&1; then
+  ok "presence registers the worker under role adjudicator"
+else
+  bad "presence did not register the worker under role adjudicator"
+fi
+if release_body | jq -e 'select(.role == "adjudicator" and .number == 80 and .outcome == "repair" and (.reason|startswith("rebased on the base")) and (has("next_step")|not))' >/dev/null 2>&1; then
+  ok "a repair verdict is released with outcome=repair and its evidence"
+else
+  bad "the repair verdict was not released as a structured outcome"
+fi
+# The roster names the item as adjudication work, never as a review (the hive
+# reads kind "review" as a review in flight) and not as an issue.
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body | select(.role == "adjudicator") | .items[]? | select(.repo == "acme/widget" and .number == 80 and .kind == "adjudication" and .state == "working")' "$requests" >/dev/null 2>&1 \
+   && ! jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body.items[]? | select(.kind == "review" or .kind == "issue")' "$requests" >/dev/null 2>&1; then
+  ok "the adjudicator's presence names its pull request with kind adjudication"
+else
+  bad "the adjudicator's presence did not name its pull request with kind adjudication"
+fi
+if grep -q 'Whether a repair or de-escalate lifts needs-human at once or waits' "$tmp/case19a/prompt.txt" \
+   && grep -q 'never write a /hive command' "$tmp/case19a/prompt.txt" \
+   && ! grep -q 'it is the hive that lifts needs-human' "$tmp/case19a/prompt.txt"; then
+  ok "the contract does not promise the agent that its verdict lifts needs-human"
+else
+  bad "the contract still promises that a repair lifts needs-human"
+fi
+# The worker's log says what the hive did about the hold, so an operator can
+# tell a kept hold from a lifted one without opening the pull request.
+if grep -q 'verdict recorded for acme/widget#80 (outcome=repair needs_human_lifted=false needs_human_kept=setting_off)' "$tmp/case19a/out.log"; then
+  ok "the log says the hold was kept for a maintainer when the hive's switch is off"
+else
+  bad "the log did not say the hold was kept: $(grep 'verdict' "$tmp/case19a/out.log" | tr '\n' ' ')"
+fi
+
+adjudicate case19b "de-escalate the failure was a flake in the shared cache job; re-ran it"
+if release_body | jq -e 'select(.outcome == "de-escalate" and (.reason|startswith("the failure was a flake")))' >/dev/null 2>&1; then
+  ok "a de-escalate verdict is released with its evidence"
+else
+  bad "the de-escalate verdict was not released as a structured outcome"
+fi
+
+adjudicate case19c "recommend-close superseded by acme/widget#79, which merged the same change"
+if release_body | jq -e 'select(.outcome == "recommend-close" and (.reason|startswith("superseded by acme/widget#79")))' >/dev/null 2>&1; then
+  ok "a recommend-close verdict is released with its evidence"
+else
+  bad "the recommend-close verdict was not released as a structured outcome"
+fi
+
+adjudicate case19d "hand-off Run the release workflow with rebuild=true || only a maintainer can dispatch it"
+if release_body | jq -e 'select(.outcome == "hand-off" and .next_step == "Run the release workflow with rebuild=true" and .reason == "only a maintainer can dispatch it")' >/dev/null 2>&1; then
+  ok "a hand-off verdict is released with its next step and its evidence apart"
+else
+  bad "the hand-off verdict did not carry its next step and evidence"
+fi
+
+# A verdict the contract does not allow is not delivered: no evidence, or a
+# hand-off with no next step, releases as a plain completed turn.
+adjudicate case19e "repair"
+if release_body | jq -e 'select(.outcome == "completed" and (has("reason")|not))' >/dev/null 2>&1; then
+  ok "a verdict with no evidence is not delivered"
+else
+  bad "a verdict with no evidence was delivered"
+fi
+adjudicate case19f "hand-off only a maintainer can do this"
+if release_body | jq -e 'select(.outcome == "completed" and (has("next_step")|not))' >/dev/null 2>&1; then
+  ok "a hand-off with no next step is not delivered"
+else
+  bad "a hand-off with no next step was delivered"
+fi
+
+# The hive refuses a second verdict on a head (hivecommons/hive#26540): the
+# worker says it was not needed, not that the item comes back.
+adjudicate case19k "repair stub-already-ruled"
+if grep -q "verdict not needed for acme/widget#80 (outcome=repair): the hive answered 'already_ruled'" "$tmp/case19k/out.log" \
+   && ! grep -q 'verdict NOT recorded' "$tmp/case19k/out.log"; then
+  ok "a verdict refused because the head is ruled on is logged as not needed"
+else
+  bad "the refused second verdict was logged as: $(grep 'verdict' "$tmp/case19k/out.log" | tr '\n' ' ')"
+fi
+
+# The verdict word is read in any case, as the hive reads it.
+adjudicate case19h "REPAIR fixed the nil check; tests pass"
+if release_body | jq -e 'select(.outcome == "repair" and .reason == "fixed the nil check; tests pass")' >/dev/null 2>&1; then
+  ok "a verdict written in capitals is delivered"
+else
+  bad "a verdict written in capitals was dropped"
+fi
+
+# HIVE_SCANNER_REPOS bounds what the worker claims: an item of another repo is
+# left alone, one of a listed repo (any case, spaces trimmed) is taken.
+HIVE_SCANNER_REPOS="acme/other" adjudicate case19i "repair fixed it"
+if [[ ! -s "$INVOCATIONS" && "$(count_requests POST 'acme/widget')" == "0" ]]; then
+  ok "an item outside HIVE_SCANNER_REPOS is not claimed"
+else
+  bad "an item outside HIVE_SCANNER_REPOS was claimed"
+fi
+HIVE_SCANNER_REPOS="acme/other, Acme/Widget" adjudicate case19j "repair fixed it"
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#80" ]]; then
+  ok "an item of a repo listed in HIVE_SCANNER_REPOS is claimed"
+else
+  bad "an item of a listed repo was not claimed"
+fi
+
+# The scanner role is unchanged: it still leaves a source outside its
+# allowlist alone, including the adjudication lane's.
+state="$(instance case19g)"
+: >"$INVOCATIONS"
+reset_requests
+adjudication_lane
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case19g/ledger" \
+  "$WORKER" run --once >"$tmp/case19g/out.log" 2>&1 || true
+if [[ ! -s "$INVOCATIONS" && "$(count_requests POST 'acme/widget')" == "0" ]]; then
+  ok "a scanner worker does not take adjudication work"
+else
+  bad "a scanner worker took adjudication work"
+fi
+
+# ── 20. the default takes the fixing and stale-claim sources too ────────────
+# The lane-only default was widened (hivecommons/hive#25807 review): the
+# board's stage-070 fixing rows and the scanner's stale-claim takeovers are
+# reachable only through this REST poll, so a worker left on the old
+# rework-only default idled beside them. With no HIVE_SCANNER_REST_SOURCES
+# set, the default admits the board-derived fixing rows ahead of issue_lane:
+# the one pick this run makes is a fix_review row, and an issue_lane row is
+# never claimed by the REST poll (that source stays on the websocket). A
+# fix-queue row shares the fix_* tags but carries no stage: the websocket
+# serves it and the issue-lane claim would answer not_in_lane, so the default
+# leaves it alone too (hivecommons/hive#25807 correctness review).
+state="$(instance case20)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":7,"offerable_total":7,"items":[
+  {"repo":"acme/widget","number":79,"claim_key":"k79","source":"fix_ci"},
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane"},
+  {"repo":"acme/widget","number":81,"claim_key":"k81","source":"fix_review","stage":"070-fixing"},
+  {"repo":"acme/widget","number":82,"claim_key":"k82","source":"fix_conflict","stage":"070-fixing"},
+  {"repo":"acme/widget","number":83,"claim_key":"k83","source":"fix_ci","stage":"070-fixing"},
+  {"repo":"acme/widget","number":84,"claim_key":"k84","source":"stale_claim"},
+  {"repo":"acme/widget","number":85,"claim_key":"k85","source":"rework_author_owned"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case20/ledger" \
+  "$WORKER" run --once >"$tmp/case20/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#81" ]]; then
+  ok "the default claims a board-derived fixing row (fix_review) and leaves issue_lane to the websocket"
+else
+  bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#81 (first non-issue row)"
+fi
+if [[ "$(count_requests POST 'acme/widget.*80')" == "0" ]]; then
+  ok "an issue_lane row is never claimed by the default REST poll"
+else
+  bad "the default REST poll claimed an issue_lane row the websocket owns"
+fi
+if [[ "$(count_requests POST 'acme/widget.*79')" == "0" ]]; then
+  ok "a fix-queue row (fix_ci with no stage) is never claimed by the default REST poll"
+else
+  bad "the default REST poll claimed a fix-queue row the websocket owns"
+fi
+
+# ── 21. a turn that may not push says so, and the release carries it ────────
+# hivecommons/hive#25999: a rework turn that cannot push the head branch
+# reports `not_writable` with the sentence of what is still owed (#26624's
+# outcome word; the worker-side `reason` spelling this branch first wired was
+# folded into it on the v6 merge), so the hive stops offering the head to
+# workers that cannot act on it.
+state="$(instance case21)"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":67,"claim_key":"k67","source":"rework_author_owned"}
+]}
+JSON
+STUB_OUTCOME="not_writable the head still owes the marker comment" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case21/ledger" \
+  "$WORKER" run --once >"$tmp/case21/out.log" 2>&1
+if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
+          | .body | select(.number == 67 and .outcome == "not_writable" and .reason == "the head still owes the marker comment" and (has("superseded_by")|not))' \
+  "$requests" >/dev/null 2>&1; then
+  ok "a turn that may not push releases with outcome not_writable and its reason"
+else
+  bad "the not-writable turn did not release with outcome not_writable and its reason"
+fi
+if [[ ! -e "$state/turn-outcome" ]]; then
+  ok "the turn's outcome file is removed once it is read"
+else
+  bad "the turn's outcome file was left behind for the next turn"
+fi
+
+# ── 22. a stale outcome file never speaks for a later turn ───────────────────
+state="$(instance case22)"
+mkdir -p "$state"
+printf 'not_writable\n' >"$state/turn-outcome"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":68,"claim_key":"k68","source":"rework_author_owned"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case22/ledger" \
+  "$WORKER" run --once >"$tmp/case22/out.log" 2>&1
+if [[ "$(count_requests POST 'acme/widget.*68.*completed')" == "1" && "$(count_requests POST 'acme/widget.*68.*not_writable')" == "0" ]]; then
+  ok "an outcome file left by an earlier turn is not sent as this turn's reason"
+else
+  bad "a stale outcome file leaked into this turn's release"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

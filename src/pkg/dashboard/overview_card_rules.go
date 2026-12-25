@@ -19,6 +19,29 @@ import (
 // (testdata/dependency_bot_rules.json) pins the dependency-bot copies to the
 // cmd/hive originals, which stay where they are.
 
+// cardLaneReasonBand places an issue the role-work lane withheld for one of
+// its own reasons (laneWithheldReasons). It lives here because only the card's
+// files may name a card band (TestOverviewCardSourceGuard).
+func cardLaneReasonBand(reason, code string) (OverviewCardBand, bool) {
+	switch reason {
+	case withheldReasonBlocked:
+		return cardBand(cardBandWaitingOnItem, code, "The `blocked` workflow label keeps it off the queue until the blocker clears."), true
+	case withheldReasonNeedsHuman:
+		return cardBand(cardBandReview, code, "It waits on a person (`needs-human`)."), true
+	case withheldReasonMetaTracker:
+		return cardBand(cardBandNotWork, code, "A standing meta-tracker; its child issues carry the work."), true
+	case withheldReasonPartiallyAddressed:
+		return cardBand(cardBandDecide, code, "It is partly done; a person says what is left, or closes it."), true
+	case filterRoleMismatch:
+		return cardBand(cardBandNotWork, code, "It is not in this role's lane; another role or stage owns it."), true
+	case withheldReasonSettledAfterPush:
+		return cardBand(cardBandWorking, code, "It was released after a push; CI or review owns it until its head moves."), true
+	case withheldReasonClosedRow, withheldReasonUnreadableRow, withheldReasonDuplicateRow, withheldReasonUnclassified:
+		return cardBand(cardBandNotWork, code, "The board counted it, but it is not a workable row."), true
+	}
+	return OverviewCardBand{}, false
+}
+
 // cardBotConflictGrace and cardBotRedCIGrace copy depBotConflictGrace and
 // depBotRedCIGrace (cmd/hive/dependency_bot_handoffs.go): how long a
 // dependency-bot PR may conflict, or stay red, before the sweep hands it to
