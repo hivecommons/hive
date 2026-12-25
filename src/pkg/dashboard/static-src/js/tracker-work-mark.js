@@ -4,9 +4,10 @@
        `review` (who is reviewing). In the Simple row the answer on PR in
        progress and Review is the chevron itself: a solid fill and the face of
        whoever is on it, or a dimmed fill and the word "waiting"
-       (stageTrackerWaitingWords). The Claimed chevron and the Detailed strip
-       carry one small still mark instead: a filled dot while somebody is on
-       it, pause bars when nobody is. Who, or why nobody, is the hover. */
+       (stageTrackerSimpleLabel); Claimed is solid with its holder's face. The
+       Detailed strip carries one small still mark instead: a filled dot while
+       somebody is on it, pause bars when nobody is. Who, or why nobody, is
+       the hover. */
     // Pure: 'hold' or 'blocked' on a row nobody is meant to be on (the server's
     // simple.marker / simple.blocked, what the pill and the On hold chip read),
     // else ''. A hold is a person's decision, so it outranks blocked.
@@ -46,13 +47,14 @@
     // hold all of it shows the qualifier alone, since its place in the strip and
     // the column header already name the stage. The browser decides which fits
     // (.ham-chevron-fit, tracker.css); the hover has the whole text.
-    const STAGE_TRACKER_CHEVRON_STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'PR waiting', 'CI', 'Review', 'Review waiting', 'Merge queue'];
+    const STAGE_TRACKER_CHEVRON_STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'PR', 'CI', 'Review', 'Merge queue'];
     // Words too long for a narrow chevron, said shorter. The facts are the
     // server's (simpleFact* in stage_tracker_consistency.go and
     // stage_tracker_recorded_decision.go).
     const STAGE_TRACKER_CHEVRON_SHORT = {
       'waits for merge train slot': 'Waiting', 'released to agents': 'Released', 'claim released': 'Released', 'hive is deciding': 'Deciding',
       'decision not applied': 'Not applied', 'owner must decide': 'Decide', 'owner must choose an option': 'Choose', 'Queued for merge': 'Queued',
+      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting',
       'Hive deciding…': 'Deciding', 'Asking the hive…': 'Asking…', 'Hive deciding each PR…': 'Deciding', 'Hive deciding again…': 'Deciding', 'Releasing claim…': 'Releasing…', 'Releasing hold…': 'Releasing…',
     };
     // Pure: what a narrow chevron shows instead of `words`; '' when they have no
@@ -103,9 +105,6 @@
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
     const STAGE_TRACKER_WORK_WAITING = 'waiting';
-    // What a chevron nobody is on reads in place of its stage name. The stage
-    // itself (simple.stage, the filters, the counts) keeps its name.
-    const STAGE_TRACKER_WAITING_WORDS = { 'PR in progress': 'PR waiting', Review: 'Review waiting' };
     // Pure: the server's answer for this chevron, or null without the field (an
     // older server) or on a row on hold or blocked.
     function stageTrackerWorkAnswer(item, review) {
@@ -116,16 +115,6 @@
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
       return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
-    }
-    // Pure: the chevron's words when nobody is on it: "PR waiting · draft",
-    // "Review waiting". The qualifier stays. A finished review keeps its words
-    // ("Review · passed"): it waits on something other than a reviewer.
-    function stageTrackerWaitingWords(words, item, review) {
-      const w = stageTrackerWorkAnswer(item, review);
-      const text = String(words || '');
-      if (!w || w.active || (review && (w.finished || w.idle === 'reviewed'))) return text;
-      const stage = review ? 'Review' : 'PR in progress';
-      return text === stage || text.indexOf(stage + ' · ') === 0 ? STAGE_TRACKER_WAITING_WORDS[stage] + text.slice(stage.length) : text;
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.
