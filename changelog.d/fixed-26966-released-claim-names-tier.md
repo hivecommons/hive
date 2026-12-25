@@ -1,1 +1,0 @@
-- When the hive will not merge a contributor's pull request because of their trust tier, it keeps saying so after their claim on the issue is released, instead of saying that no claim links the pull request to an issue ([#26966](https://github.com/hivecommons/hive/issues/26966)).
