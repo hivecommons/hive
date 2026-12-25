@@ -100,8 +100,9 @@ func (s *HubServer) benchmarksLogger() *slog.Logger {
 	return slog.Default()
 }
 
-// load reads the persisted state once. A lost state file drops the pending
-// queue, so anything but a first run is logged.
+// load reads the persisted state once. A missing state file — first run or
+// lost alike — stays quiet and drops the pending queue; an unreadable or
+// corrupt file is logged, since it drops the queue just the same.
 func (b *benchmarksHub) load(logger *slog.Logger) {
 	if b.loaded {
 		return
