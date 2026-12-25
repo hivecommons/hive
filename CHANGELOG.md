@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.8)
+
+### Fixed
+
+- A trusted contributor's approved pull request no longer moves to "Ready for human merge" while a release is running, when a stage pass happens to land in the middle of its evaluation ([#26868](https://github.com/hivecommons/hive/issues/26868)).
+- A pull request parked at 085 because GitHub holds its workflow runs for approval now stays there after a hive restart, whatever the lane's own reason is, instead of dropping to 060 and asking a person to merge it by hand until the runs are read again (#26877).
+
 ## 2026-12-25 (v6.415.7)
 
 ### Fixed
