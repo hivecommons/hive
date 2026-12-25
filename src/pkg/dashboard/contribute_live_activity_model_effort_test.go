@@ -185,8 +185,8 @@ func TestCCFormatLoadout_Behaviour(t *testing.T) {
 	}
 
 	want := []string{
-		` <span class="feed-cli">via codex CLI with gpt-5.6-terra (high &middot; unknown)</span>`,
-		` <span class="feed-cli">via codex CLI with gpt-5.6-terra</span>`,
+		` <span class="feed-cli">via codex CLI with <span class="cc-loadout-model">gpt-5.6-terra</span> (high &middot; unknown)</span>`,
+		` <span class="feed-cli">via codex CLI with <span class="cc-loadout-model">gpt-5.6-terra</span></span>`,
 		// Effort without a model must still render: a codex contributor can set
 		// AGENT_REASONING_EFFORT without AGENT_MODEL, and dropping it here would
 		// lose exactly the value this feature exists to surface.
@@ -195,18 +195,18 @@ func TestCCFormatLoadout_Behaviour(t *testing.T) {
 		// No backend: nothing honest to say, so say nothing.
 		``,
 		``,
-		` <span class="feed-cli">via &lt;img src=x onerror=alert(1)&gt; CLI with a&quot;b (c&#39;d &middot; unknown)</span>`,
+		` <span class="feed-cli">via &lt;img src=x onerror=alert(1)&gt; CLI with <span class="cc-loadout-model">a&quot;b</span> (c&#39;d &middot; unknown)</span>`,
 		// hivecommons/hive#7760: an omp contributor with an advisor names both
 		// models, primary first; the advisor's effort is independent of the
 		// primary's, and the pair is escaped like everything else.
-		` <span class="feed-cli">via omp CLI with openai-codex/gpt-5.6-terra (medium &middot; unknown) + advisor anthropic/claude-opus-5 (high)</span>`,
-		` <span class="feed-cli">via omp CLI with openai-codex/gpt-5.6-terra + advisor anthropic/claude-opus-5</span>`,
+		` <span class="feed-cli">via omp CLI with <span class="cc-loadout-model">openai-codex/gpt-5.6-terra</span> (medium &middot; unknown) + advisor anthropic/claude-opus-5 (high)</span>`,
+		` <span class="feed-cli">via omp CLI with <span class="cc-loadout-model">openai-codex/gpt-5.6-terra</span> + advisor anthropic/claude-opus-5</span>`,
 		` <span class="feed-cli">via omp CLI + advisor &lt;b&gt;x&lt;/b&gt; (&quot;h&quot;)</span>`,
 		// hivecommons/hive#21253: omp prewalk names the planner and the
 		// executor, each with its effort, in place of the single model.
-		` <span class="feed-cli">via omp CLI with openai-codex/gpt-6-luna (max) &rarr; prewalk &rarr; ollama/qwen3.6-35b-a3b-text:64k (low) + advisor openai-codex/gpt-6-luna (max)</span>`,
+		` <span class="feed-cli">via omp CLI with <span class="cc-loadout-model">openai-codex/gpt-6-luna (max) &rarr; prewalk &rarr; ollama/qwen3.6-35b-a3b-text:64k (low)</span> + advisor openai-codex/gpt-6-luna (max)</span>`,
 		// Half a pair is not a prewalk story: the running model renders as before.
-		` <span class="feed-cli">via omp CLI with ollama/qwen3.6-35b-a3b-text:64k</span>`,
+		` <span class="feed-cli">via omp CLI with <span class="cc-loadout-model">ollama/qwen3.6-35b-a3b-text:64k</span></span>`,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d results, want %d: %#v", len(got), len(want), got)
