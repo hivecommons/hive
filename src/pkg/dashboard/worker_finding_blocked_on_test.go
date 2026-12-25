@@ -72,11 +72,8 @@ func blockedOnServer(t *testing.T) (*Server, *blockedOnForge, StageTrackerItem) 
 	ts := httptest.NewServer(forge)
 	t.Cleanup(ts.Close)
 	s.deps.GHClient = ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, covBLogger())
-	// The status update starts the background sweeps (stall fallback,
-	// review-question auto-decide, closed rows), which build the board from
-	// the config while the tests change it next (a paused repository, a
-	// blocker's state); none of them is what these tests are about, and the
-	// race detector flags the concurrent config read (hivecommons/hive#27035).
+	// The status update would start background sweeps that read the config while
+	// a test changes it next.
 	hiveReworkSkipSweeps(s)
 	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
 	return s, forge, it
