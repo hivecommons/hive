@@ -924,6 +924,20 @@ configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
 # (hivecommons/hive#26730).
 configure_container_commit_hook "${SCRIPT_DIR}/lib/contributor-commit-msg.sh" ||
   echo "WARNING: environment: the commit-msg hook could not be installed; commit trailers will not be checked (hivecommons/hive#26730)." >&2
+# The template above reaches only the clones made from here on. A clone left
+# in the workspace by an earlier run, and a repository that sets its own
+# core.hooksPath, are reached through the environment instead: the worker git
+# hooks remove a tool's or a model's Signed-off-by at commit time, refuse a
+# push that still carries one, and then run the repository's own hooks (the
+# template's included).
+if _hook_env="$(agent_git_hooks_env "${SCRIPT_DIR}/lib/agent-git-hook.sh")"; then
+  while IFS= read -r _kv; do
+    if [[ -n "$_kv" ]]; then export "${_kv?}"; fi
+  done <<< "$_hook_env"
+else
+  echo "WARNING: environment: the worker git hooks could not be installed; a clone made before this launch keeps its old hooks (hivecommons/hive#26730)." >&2
+fi
+unset _hook_env _kv
 fi
 
 # Disable Claude auto-updates inside container (no npm write permission)
@@ -1073,6 +1087,44 @@ if [[ "$AGENT_BACKEND" == "litellm" || "$AGENT_BACKEND" == "claude" ]]; then
     *bypassPermissions*|*--dangerously-skip-permissions*) export SEED_CLAUDE_BYPASS_CONSENT=1 ;;
   esac
   seed_claude_config
+fi
+
+# seed_copilot_attribution turns off the Co-authored-by trailer the Copilot CLI
+# adds to the commits it makes, for an operator who set
+# HIVE_AGENT_STRIP_AI_COAUTHORS (hivecommons/hive#26730); by default that
+# trailer is welcome and nothing is written. The key is includeCoAuthoredBy
+# (boolean, default true) in the CLI's user settings file, settings.json
+# under COPILOT_HOME or ~/.copilot, per GitHub's "Copilot CLI configuration
+# directory" reference. Merged in only when absent, so an explicit value the
+# contributor staged wins, and an unreadable file is left untouched.
+seed_copilot_attribution() {
+  python3 - <<'COPILOTEOF' 2>/dev/null || true
+import json, os
+d = os.environ.get('COPILOT_HOME') or os.path.join(os.path.expanduser('~'), '.copilot')
+p = os.path.join(d, 'settings.json')
+settings = {}
+if os.path.exists(p):
+    try:
+        with open(p) as f:
+            settings = json.load(f)
+    except Exception:
+        raise SystemExit(0)
+    if not isinstance(settings, dict):
+        raise SystemExit(0)
+if 'includeCoAuthoredBy' in settings:
+    raise SystemExit(0)
+settings['includeCoAuthoredBy'] = False
+os.makedirs(d, exist_ok=True)
+tmp = p + '.tmp'
+with open(tmp, 'w') as f:
+    json.dump(settings, f, indent=2)
+os.chmod(tmp, 0o600)
+os.replace(tmp, p)
+COPILOTEOF
+}
+
+if [[ "$AGENT_BACKEND" == "copilot" ]] && strip_ai_coauthors_enabled; then
+  seed_copilot_attribution
 fi
 
 # Launch the interactive CLI and auto-dismiss its startup prompts — INTERACTIVE
