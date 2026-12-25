@@ -10,13 +10,14 @@ import (
 // pluk_publisher_test.go covers kubestellar/hive#4285: the pipe-pane invocation
 // that is supposed to produce /var/run/pluk/logs/<session>.jsonl.
 //
-// `pluk watch` classifies stdin and prints events to stdout; it opens no file.
-// tmux pipe-pane feeds the pane into that command's stdin and does nothing with
-// its stdout. So the redirect is the only thing that writes the log, and
-// --include-raw is the only thing that puts raw_output in it — which is the sole
-// event type src/deploy/hive-panes.sh reads. Both were dropped in #1759 when the
-// Go `pluk-publish` binary (a publisher, which wrote the file itself) was
-// replaced by `pluk watch`, and the log has been empty ever since.
+// `pluk watch` classifies stdin and prints events to stdout; it never writes
+// the session log itself. tmux pipe-pane feeds the pane into that command's
+// stdin and does nothing with its stdout. So the redirect is the only thing
+// that writes the log, and --include-raw is the only thing that puts
+// raw_output in it — which is the sole event type src/deploy/hive-panes.sh
+// reads. Both were dropped in #1759 when the Go `pluk-publish` binary (a
+// publisher, which wrote the file itself) was replaced by `pluk watch`, and
+// the log has been empty ever since.
 
 // TestPlukPipePaneCmdRedirectsToTheSessionLog is the core regression. Without a
 // redirect the classified events go to a stdout nothing is reading, and every
@@ -80,6 +81,27 @@ func TestPlukPipePaneCmdQuotesEveryOperand(t *testing.T) {
 	nastyCmd := plukPipePaneCmd("/usr/bin/pluk", nasty, "claude", plukSessionLogPath(plukRunDir, nasty))
 	if !strings.Contains(nastyCmd, shellQuote(nasty)) {
 		t.Errorf("a session name containing shell syntax was not quoted: %s", nastyCmd)
+	}
+}
+
+// TestPlukPipePaneCmdDoesNotPointWatchAtTheHiveRunDir pins the pluk 0.13.0
+// rework. watch trims <run-dir>/logs/<session>.jsonl in place once it passes
+// PLUK_LOG_MAX_BYTES (10 MiB by default) and ends every trim with an
+// unconditional chmod 0600 — which strips the group-read peer awareness
+// depends on wherever the watcher uid owns the log (every user session, and
+// any agent log the pane shell created), and the trim has no off switch
+// (PLUK_LOG_MAX_BYTES accepts only positive integers; 0 falls back to the
+// default). With PLUK_RUN_DIR unset, watch resolves its per-uid default run
+// dir, whose logs/<session>.jsonl never exists, so the trim never fires and
+// the log keeps the mode hive set.
+func TestPlukPipePaneCmdDoesNotPointWatchAtTheHiveRunDir(t *testing.T) {
+	cmd := plukPipePaneCmd("/usr/bin/pluk", "hive-brainstorm", "claude",
+		plukSessionLogPath(plukRunDir, "hive-brainstorm"))
+
+	if strings.Contains(cmd, "PLUK_RUN_DIR") {
+		t.Fatalf("the pipe-pane command exports PLUK_RUN_DIR: pluk >= 0.13.0 trims "+
+			"<run-dir>/logs/<session>.jsonl from it and chmods it 0600, stripping the "+
+			"group-read hive-panes and the session jam read: %s", cmd)
 	}
 }
 
