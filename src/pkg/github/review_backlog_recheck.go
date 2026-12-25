@@ -129,8 +129,8 @@ func reviewBacklogRecheckCalls(reports []review.PerspectiveReport, head string) 
 // listed for this PR is filed in that item. When several share it, the call
 // does not say which one was fixed, and marking them all would close the
 // item on merge with findings still open (hivecommons/hive#26900). A
-// still-present call by item number applies to every finding in the item that
-// has no call under its own fingerprint.
+// still-present call by item number applies to every finding in the item, and
+// wins over a fixed call under a finding's own fingerprint.
 func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport, posted *gh.PullRequestReview, now time.Time) {
 	reviewBacklogLedgerMu.Lock()
 	defer reviewBacklogLedgerMu.Unlock()
@@ -170,6 +170,8 @@ func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequ
 					slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.Int("item", rec.ItemNumber), slog.String("fingerprint", fp))
 				ok = false
 			}
+		} else if byItem[rec.ItemNumber].Status == review.BacklogRecheckStillPresent {
+			call = byItem[rec.ItemNumber]
 		}
 		fixedHere := ok && call.Status == review.BacklogRecheckFixed
 		switch {

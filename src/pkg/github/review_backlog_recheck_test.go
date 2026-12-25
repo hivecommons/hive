@@ -356,6 +356,11 @@ func TestReviewBacklogRecheckItemOnlyCalls(t *testing.T) {
 			rechecks: []map[string]any{{"item": 460, "status": "still_present"}},
 			want:     map[string]string{"fp-a": "", "fp-b": ""},
 		},
+		{
+			name: "still present by item wins over fixed by fingerprint", fps: shared[:1], marked: "abc",
+			rechecks: []map[string]any{{"fingerprint": "fp-a", "item": 460, "status": "fixed"}, {"item": 460, "status": "still_present"}},
+			want:     map[string]string{"fp-a": ""},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withReviewBacklogState(t)
