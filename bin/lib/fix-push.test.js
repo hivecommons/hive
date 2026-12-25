@@ -208,6 +208,49 @@ process.exit(result.status ?? 1);
   }
 });
 
+test('#27008 a lent push judges only the worker\'s own commits on the first-parent line', t => {
+  const { checkout, git, persist, run } = fixture(t);
+  const signoff = 'Signed-off-by: Claude Code <noreply@anthropic.com>';
+  // A push that is not refused goes on to git push, which the fixture's
+  // stand-in git fails with exit 99: the script reports that as exit 9.
+  const reachedPush = 9;
+  const refusedForTrailer = 10;
+
+  // Base-branch history a merge brought in (the range is the PR head..HEAD,
+  // so it includes what the merge carried): the worker cannot amend a commit
+  // that already landed, so the push is not refused over it.
+  git('checkout', '-b', 'upstream');
+  git('commit', '--allow-empty', '-m', `fix: landed elsewhere\n\n${signoff}`);
+  git('checkout', 'main');
+  git('commit', '--allow-empty', '-m', 'Fix');
+  git('merge', '--no-edit', 'upstream');
+  persist();
+  const merged = run();
+  assert.equal(merged.status, reachedPush, merged.stderr);
+  assert.doesNotMatch(merged.stderr, /Lent push refused/);
+
+  // A commit somebody else authored, cherry-picked onto the branch: the
+  // commit-msg hook leaves its message as written, so this gate passes it too.
+  git('checkout', '-b', 'theirs', 'main');
+  fs.writeFileSync(path.join(checkout, 'theirs.txt'), 'theirs\n');
+  git('add', 'theirs.txt');
+  git('commit', '-m', `fix: theirs\n\n${signoff}`, '--author', 'Other Contributor <other@example.invalid>');
+  const theirs = git('rev-parse', 'HEAD');
+  git('checkout', 'main');
+  git('cherry-pick', theirs);
+  persist();
+  const picked = run();
+  assert.equal(picked.status, reachedPush, picked.stderr);
+  assert.doesNotMatch(picked.stderr, /Lent push refused/);
+
+  // The worker's own commit with the same line is still refused.
+  git('commit', '--allow-empty', '-m', `fix: mine\n\n${signoff}`);
+  const mine = git('rev-parse', 'HEAD').slice(0, 12);
+  const refused = run();
+  assert.equal(refused.status, refusedForTrailer, refused.stderr);
+  assert.ok(refused.stderr.includes(`Lent push refused: commit ${mine} carries: ${signoff}`), refused.stderr);
+});
+
 test('#26730 a lent push refuses a commit a model signed off, and a tool co-author only when asked to', t => {
   const { git, persist, run } = fixture(t);
   persist();

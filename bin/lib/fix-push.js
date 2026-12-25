@@ -136,20 +136,24 @@ function aiTrailerLines(message) {
   return result.status === 0 ? result.stdout.split('\n').filter(Boolean) : [];
 }
 
-// aiTrailerCommits lists the non-merge commits in base..head whose message
-// carries a line ai-trailers.sh matches, oldest last, as { sha, lines }. A git or bash
+// aiTrailerCommits lists the worker's own commits in base..head whose message
+// carries a line ai-trailers.sh matches, oldest last, as { sha, lines }:
+// --first-parent keeps the scan off the base-branch history a merge brought
+// in (the worker cannot amend commits that already landed), and a commit
+// whose author is not its committer (cherry-picked, rebased from somebody
+// else's work) passes, as it does through the commit-msg hook. A git or bash
 // failure lists nothing: this check never blocks a push by breaking.
 function aiTrailerCommits(runGit, base, head) {
   if (AI_TRAILER_FILTER_OFF.has(String(process.env.HIVE_AGENT_AI_ATTRIBUTION_FILTER || '').trim().toLowerCase())) return [];
-  const log = runGit(['log', '--no-merges', `--max-count=${TRAILER_SCAN_MAX_COMMITS}`, `--format=%H%n%B${COMMIT_END}`, `${base}..${head}`]);
+  const log = runGit(['log', '--no-merges', '--first-parent', `--max-count=${TRAILER_SCAN_MAX_COMMITS}`, `--format=%H%n%ce%n%ae%n%B${COMMIT_END}`, `${base}..${head}`]);
   if (log.status !== 0 || !log.stdout) return [];
   const found = [];
   for (const entry of log.stdout.split(COMMIT_END)) {
-    const text = entry.replace(/^\n+/, '');
-    const newline = text.indexOf('\n');
-    const sha = newline < 0 ? text : text.slice(0, newline);
+    const parts = entry.replace(/^\n+/, '').split('\n');
+    const [sha, committer, author] = parts;
     if (!SHA.test(sha)) continue;
-    const lines = aiTrailerLines(text.slice(newline + 1));
+    if (committer && author && committer.toLowerCase() !== author.toLowerCase()) continue;
+    const lines = aiTrailerLines(parts.slice(3).join('\n'));
     if (lines.length) found.push({ sha, lines });
   }
   return found;

@@ -18,10 +18,11 @@
 #               as written. It never refuses a commit; when no sign-off is
 #               left it says so, and the DCO check is what judges that.
 #   pre-push    the last gate for a worker that pushes straight to the forge:
-#               refuses the push when one of the committer's own outgoing
-#               commits still carries such a line (made with --no-verify, or
-#               before the hook was there), naming the commit and the line.
-#               Other people's commits and merges are not judged.
+#               refuses the push when one of the outgoing commits the committer
+#               both authored and committed still carries such a line (made
+#               with --no-verify, or before the hook was there), naming the
+#               commit and the line. Other people's commits and merges are not
+#               judged.
 #
 # A Co-authored-by or Assisted-by naming a tool, and a "Generated with"
 # footer, are welcome by default and pass untouched. With
@@ -84,11 +85,12 @@ EOF
   fi
 }
 
-# check_push <remote> <stdin-copy>: exit 1 when an outgoing commit of the
-# committer's own carries a line the current settings match.
+# check_push <remote> <stdin-copy>: exit 1 when an outgoing commit the
+# committer both authored and committed carries a line the current settings
+# match.
 check_push() {
   local remote="$1" input="$2" committer zero_re='^0+$' refused=0
-  local local_ref local_sha remote_ref remote_sha sha email lines line subject
+  local local_ref local_sha remote_ref remote_sha sha email author lines line subject
   local -a range
   committer="$(ident_email GIT_COMMITTER_IDENT)" || return 0
   [[ -n "$committer" ]] || return 0
@@ -102,8 +104,11 @@ check_push() {
     else
       range=("$local_sha" --not --remotes)
     fi
-    while read -r sha email; do
-      [[ -n "$sha" && "$(lower "$email")" == "$committer" ]] || continue
+    # Only a commit the committer also authored is judged: a commit somebody
+    # else authored (rebased, cherry-picked) cannot be cleaned here either,
+    # because strip_commit_message leaves its message as written.
+    while read -r sha email author; do
+      [[ -n "$sha" && "$(lower "$email")" == "$committer" && "$(lower "$author")" == "$committer" ]] || continue
       lines="$(git log -1 --format=%B "$sha" 2>/dev/null | ai_trailer_lines)" || continue
       [[ -n "$lines" ]] || continue
       subject="$(git log -1 --format=%s "$sha" 2>/dev/null)"
@@ -114,7 +119,7 @@ check_push() {
 $lines
 EOF
       refused=1
-    done < <(git log --no-merges "--max-count=${PUSH_SCAN_MAX_COMMITS}" --format='%H %ce' "${range[@]}" 2>/dev/null)
+    done < <(git log --no-merges "--max-count=${PUSH_SCAN_MAX_COMMITS}" --format='%H %ce %ae' "${range[@]}" 2>/dev/null)
   done < "$input"
   [[ "$refused" == 1 ]] || return 0
   cat >&2 <<EOF

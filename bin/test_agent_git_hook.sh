@@ -372,6 +372,20 @@ else
   bad "a push carrying somebody else's commit was refused"
 fi
 
+repo="$(push_repo push-rebased)"
+# A rebase leaves the author's name on a commit the committer rewrote: it is
+# not the committer's to reword, so the push is not refused over its message.
+git -C "$repo" -c core.hooksPath=/dev/null commit -q --allow-empty \
+  --author "dana <dana@example.com>" -m "fix: rebased
+
+${TOOL_SIGNOFF}
+Signed-off-by: dana <dana@example.com>"
+if worker "$repo" push -q origin work 2>/dev/null; then
+  ok "a rebased commit another author wrote is not judged, though the committer pushes it"
+else
+  bad "a push carrying a rebased commit of another author was refused"
+fi
+
 repo="$(push_repo push-clean)"
 worker "$repo" commit -q --allow-empty -s -m "fix: i
 

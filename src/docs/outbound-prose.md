@@ -124,16 +124,23 @@ and every repository the agent commits in is covered, old clones included.
   line stays. It never refuses a commit; when no sign-off is left it says so
   (`git commit --amend -s --no-edit` adds the committer's own), and the DCO
   check is what judges that.
-- `pre-push` refuses a push when one of the committer's own outgoing commits
-  still carries such a line (made with `--no-verify`, or before the hook was
-  there), naming the commit and the line. `git commit --amend --no-edit`
-  re-runs `commit-msg` and clears it. Other people's commits and merges are
-  not judged.
+- `pre-push` refuses a push when one of the outgoing commits the committer
+  both authored and committed still carries such a line (made with
+  `--no-verify`, or before the hook was there), naming the commit and the
+  line. `git commit --amend --no-edit` re-runs `commit-msg` and clears it.
+  Other people's commits and merges are not judged: a commit somebody else
+  authored keeps its message through `commit-msg`, so the push gate leaves it
+  alone too — the worker cannot clean what a rebase or a cherry-pick left
+  under the worker's committer identity.
 - Every hook name then runs the repository's own hook: the one in its hooks
   directory or in the `core.hooksPath` its own configuration names.
 
 The relay's lent push (`bin/lib/fix-push.js`) refuses a fix push whose
-commits carry such a sign-off, the same way.
+commits carry such a sign-off, the same way. It walks the first-parent line
+from the PR head only, and skips a commit whose author is not its committer,
+so base-branch history a merge brought in and somebody else's cherry-picked
+commit do not refuse the push: the worker cannot amend a commit that already
+landed.
 
 **Agent co-authors are welcome by default.** CONTRIBUTING.md says an
 `Assisted-by:` or `Co-authored-by:` agent trailer is welcome and is never read
