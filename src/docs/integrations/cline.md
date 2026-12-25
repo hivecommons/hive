@@ -4,7 +4,7 @@ Cline is an opt-in coding backend, implemented using the official headless CLI,
 not the VS Code extension and not an embedded SDK. Install the tested CLI:
 
 ```sh
-npm install -g cline@3.0.74
+npm install -g cline@3.0.77
 cline --version
 cline --help
 cline auth

@@ -975,7 +975,7 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 	case strings.HasPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix):
 		return "the hive re-ran `" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix) + "` as often as `auto_merge.ci_rerun.max_per_head` allows and it is still not green, and there is nothing to change in this pull request that the hive knows of. Open the run: re-run it, fix the workflow, or ask for a change"
 	case strings.HasPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix):
-		return "`" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix) + "` was cancelled on this head, and the hive does not re-run a cancelled run: GitHub does not say whether a person cancelled it. Open the run: re-run it, fix its time limit or the workflow, or close or hold the pull request"
+		return "`" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix) + "` was cancelled on this head, and the hive did not re-run it: it re-runs a cancelled run only when it can tell from GitHub that an optional run was cut off at its time limit after running it in full, so that a person's cancel stands. Open the run: re-run it, fix its time limit or the workflow, or close or hold the pull request"
 	case strings.HasPrefix(reason, requiredCheckNeverReportedPrefix):
 		return "the base branch requires a check named `" + strings.TrimPrefix(reason, requiredCheckNeverReportedPrefix) + "`, and no run on this head reports it. Usually a job or matrix entry was renamed. A maintainer changes the required name (branch protection, or `auto_merge.required_checks`) or the workflow, or merges by hand"
 	case reason == "approval-desk-withheld":

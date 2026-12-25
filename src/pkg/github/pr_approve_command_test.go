@@ -167,6 +167,42 @@ func TestLogUnparkSweepSkipClassifiesTransient(t *testing.T) {
 	}
 }
 
+// The hive always wires PRApproveReply, and that reply marked the command as
+// answered before the sweep reached the code that lifts needs-human
+// (hivecommons/hive#22493, hivecommons/hive#26954). A command that cannot
+// lift the label still gets the plain reply and touches no label.
+func TestSweepPRApproveLiftsNeedsHumanWithReplyWired(t *testing.T) {
+	for _, tc := range []struct {
+		name, author, login, permission string
+		wantRemoved, wantReply          string
+	}{
+		{"a maintainer who may answer", "hive[bot]", "owner", "admin", "reviewer-handoff needs-human", "`needs-human` cleared"},
+		{"a trusted merger who can only read the repository", "hive[bot]", "owner", "read", "", "plain reply"},
+		{"a commenter who is not a trusted merger", "hive[bot]", "stranger", "write", "", "plain reply"},
+		{"a pull request the hive did not open", "alice", "owner", "admin", "", "plain reply"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			labels := []string{PRNeedsDecisionStageLabel, "needs-human", "reviewer-handoff"}
+			issue := parkedPR(22493, tc.author, labels, humanComment(1, tc.login, "/hive approve"))
+			issue.UpdatedAt, issue.CommentCount = unparkNow(), 1
+			c, rec := newUnparkPRClient(t, []unparkWireIssue{issue}, map[string]string{tc.login: tc.permission})
+			result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
+				TrustedMerger:  trustedMergerSet("owner"),
+				PRApproveReply: func(context.Context, string, int, *gh.IssueComment) (string, error) { return "plain reply", nil },
+			})
+			if err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+			if got := strings.Join(rec.removed[22493], " "); got != tc.wantRemoved {
+				t.Fatalf("%s: removed [%s], want [%s]", tc.name, got, tc.wantRemoved)
+			}
+			if result.Replies != 1 || len(rec.posted[22493]) != 1 || !strings.Contains(rec.posted[22493][0], tc.wantReply) {
+				t.Fatalf("%s: replies %d, posted %q, want one reply with %q", tc.name, result.Replies, rec.posted[22493], tc.wantReply)
+			}
+		})
+	}
+}
+
 // The reported shape: the sweep's PR approve reply read fails, the pass is
 // skipped and retried, no reply is posted, and a transient failure is a
 // Debug record while a permanent one stays a WARN.

@@ -11,6 +11,102 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.417.1)
+
+### Fixed
+
+- The hub accepts credentialed skin votes, ratings, reports, and publishes from the configured storefront origin, with a session CSRF token required for browser writes ([#26864](https://github.com/hivecommons/hive/issues/26864)).
+- A lane worker that reports an issue as blocked by another issue or pull request no longer sends it to the owner: the hive waits for the named blocker and offers the issue again when it closes ([#26879](https://github.com/hivecommons/hive/issues/26879)).
+- An issue whose body says that something does not hold it open is no longer mistaken for a permanent tracking issue and hidden from agents and contributors ([#26973](https://github.com/hivecommons/hive/issues/26973)).
+- Substrate kicks now log a warning when suspending or deleting an actor fails, so a snapshot store that never works or an actor left on the cluster is visible to the operator ([#26977](https://github.com/hivecommons/hive/issues/26977)).
+- Admin MCP requests for an already-satisfied repository auto-merge setting now log at Info and count as `no_change`, preventing spurious fleet self-reports ([#26984](https://github.com/hivecommons/hive/issues/26984)).
+
+## 2026-12-25 (v6.417.0)
+
+### Added
+
+- Added `read_surface.block_issue_listing`, an opt-in list of agent lanes whose open-issue enumeration the GitHub proxy refuses whether it comes from `gh issue list`, `gh api`, GraphQL or `curl`, and a [policy enforcement page](src/docs/policy-enforcement.md) that says which policy-file rules the runtime enforces and which are advice (hivecommons/hive#26696).
+
+### Changed
+
+- A relay that asks for an agent role with `HIVE_AGENT_ROLE` is now authorised through the ClanKeR grant gate for every role (`hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry, `max_runners` as the fleet bound) instead of contributor delegation, which previously admitted `scanner`, `quality` and `outreach` without a grant; operators running role relays on the delegated path must grant the role before upgrading, or those relays are refused at connect with a reason naming the missing setting (#26319).
+
+### Fixed
+
+- `hive-open-pr` no longer silently drops `--draft` and opens a ready-for-review PR on a caller that asked for a draft: it now refuses `--draft` (and gh's short `-d`) with exit 2 and no request written, because the request protocol has no draft field and an agent-opened draft has no agent-side path back to ready — drafts remain a server-side `draft_first` repository policy ([#26891](https://github.com/hivecommons/hive/issues/26891)).
+
+## 2026-12-25 (v6.416.2)
+
+### Fixed
+
+- When the hive will not merge a contributor's pull request because of their trust tier, it keeps saying so after their claim on the issue is released, instead of saying that no claim links the pull request to an issue ([#26966](https://github.com/hivecommons/hive/issues/26966)).
+
+## 2026-12-25 (v6.416.1)
+
+### Fixed
+
+- With `auto_merge.ci_rerun` on, an optional CI run that GitHub cancelled because a job hit its own time limit is now re-run like any other timed-out run instead of waiting for a person; the job's recorded span must also cover the `timeout-minutes` its workflow gives it, so an annotation a job's own code printed alone cannot make the hive re-run a run a person cancelled (only a cancel landing inside GitHub's cancellation grace window of the limit can pass, and the re-run budget caps that), and a run cancelled for any other reason, or on a head released as needing no change, is still left alone. A job whose `timeout-minutes` is an expression keeps only its own run with a person, not every job in its workflow ([#26943](https://github.com/hivecommons/hive/issues/26943))
+
+## 2026-12-25 (v6.416.0)
+
+### Added
+
+- Benchmark records exported for agent-authored PRs now carry `task.kind: issue-fix` when the PR's title or body claims an issue with a closing keyword and the agent's lane declared no more specific kind, and `task.size` (changed files, additions, deletions plus an `xs`/`s`/`m`/`l`/`xl` bucket over additions plus deletions) captured from the PR when its evidence bundle started, so the public leaderboard's issue-fix ranking — which requires both — finally has rankable records instead of `unknown` ([#26944](https://github.com/hivecommons/hive/issues/26944)).
+
+### Fixed
+
+- A trusted maintainer's `/hive approve` on a parked pull request the hive opened now takes `needs-human` and `reviewer-handoff` off, as the hive's own comment promises, instead of only being acknowledged ([#26954](https://github.com/hivecommons/hive/issues/26954)).
+- The accepted-models list on the contributor page, the Operations tab and in a relay's rejection message no longer shows versions that do not exist yet when an allowlist regular expression also admits future ones, on the model lines the hive keeps lists for; on any other line the hive cannot tell, and the name is shown as written. Admission is unchanged ([#26957](https://github.com/hivecommons/hive/issues/26957)).
+- A relay that works in a draft pull request no longer loses its issue 30 minutes after claiming it when it has just pushed a commit to that draft: the hive now looks at the draft's newest commit too ([#26962](https://github.com/hivecommons/hive/issues/26962)).
+
+## 2026-12-25 (v6.415.8)
+
+### Fixed
+
+- A trusted contributor's approved pull request no longer moves to "Ready for human merge" while a release is running, when a stage pass happens to land in the middle of its evaluation ([#26868](https://github.com/hivecommons/hive/issues/26868)).
+- A pull request parked at 085 because GitHub holds its workflow runs for approval now stays there after a hive restart, whatever the lane's own reason is, instead of dropping to 060 and asking a person to merge it by hand until the runs are read again (#26877).
+
+## 2026-12-25 (v6.415.7)
+
+### Fixed
+
+- A parent issue whose child issues are all closed no longer asks to be closed as completed while a worker holds it or an open pull request covers it, so unfinished work is not closed by mistake; the question returns when that work ends (#26867).
+- A relay no longer loses its issue 30 minutes after claiming it when it has just pushed a commit: commits pushed with the token the hive gives a relay now count as a sign of work ([#26946](https://github.com/hivecommons/hive/issues/26946)).
+
+## 2026-12-25 (v6.415.6)
+
+### Fixed
+
+- Claim escalation no longer parks an issue whose finished fix only waits for another hive agent's open pull request on the same files; the issue stays on offer so the pull request can be opened once the other one is gone (#26940)
+
+## 2026-12-25 (v6.415.5)
+
+### Fixed
+
+- The comment on an issue parked after repeated claims now names a reply that releases it, `/hive decision` with an instruction; it used to offer `/hive approve`, which the hive then refused (#26942)
+
+## 2026-12-25 (v6.415.4)
+
+### Fixed
+
+- A re-review that reports a follow-up issue fixed by its number alone no longer marks every finding in that issue fixed when it holds several, so the issue is not closed on merge with findings still open; the reviewer has to name each fixed finding by fingerprint ([#26900](https://github.com/hivecommons/hive/issues/26900)).
+
+### Security
+
+- The Cline CLI shipped in the hive and contributor images moves to 3.0.77 with `cross-spawn` overridden to 7.1.2, clearing 13 of the 28 npm advisories in its locked dependency tree; `simple-git` and OpenTelemetry advisories remain until Cline releases a fix ([#26925](https://github.com/hivecommons/hive/issues/26925)).
+
+## 2026-12-25 (v6.415.3)
+
+### Fixed
+
+- The hub now logs a warning when the fleet benchmark publish state is unreadable, corrupt, or fails to write, or when an unreadable month file is replaced by the newest batch, where both losses were silent before; a missing state file, first run or lost alike, stays quiet ([#26905](https://github.com/hivecommons/hive/issues/26905)).
+
+## 2026-12-25 (v6.415.2)
+
+### Fixed
+
+- A pull request parked on a person's decision no longer collects a run of identical "a plain comment is not read as the answer" replies that walk back through older comments one sweep at a time: once the newest eligible plain comment has its reply, the sweep stops there, and only a plain comment newer than it gets one of its own ([#26899](https://github.com/hivecommons/hive/issues/26899)).
+
 ## 2026-12-25 (v6.415.1)
 
 ### Fixed

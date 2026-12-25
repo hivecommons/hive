@@ -297,6 +297,26 @@ for df in "$DOCKERFILE" "$DOCKERFILE_CONTRIB"; do
   fi
 done
 
+# The lockfile must not carry a cross-spawn with the command injection
+# advisories fixed in 7.1.1 (#26925).
+cline_lock="$V2_DIR/deploy/cline/package-lock.json"
+if python3 - "$cline_lock" <<'PY'
+import json, sys
+packages = json.load(open(sys.argv[1]))["packages"]
+bad = [f"{name}@{meta['version']}" for name, meta in packages.items()
+       if name.endswith("node_modules/cross-spawn")
+       and tuple(int(p) for p in meta["version"].split(".")[:3]) < (7, 1, 1)]
+if bad:
+    print("vulnerable: " + ", ".join(bad))
+sys.exit(1 if bad else 0)
+PY
+then
+  pass "cline lockfile carries no cross-spawn older than 7.1.1"
+else
+  fail "cline lockfile carries no cross-spawn older than 7.1.1" \
+       "add or raise the cross-spawn override in src/deploy/cline/package.json"
+fi
+
 # Execute the real Cline install RUN bodies with mocked npm/links/sleep. This
 # keeps the bounded retry covered by the existing supply-chain CI step, and
 # (#24912) proves the locked install survives a registry propagation window

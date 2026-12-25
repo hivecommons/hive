@@ -770,6 +770,11 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 		default:
 		}
 	})
+	// A pull request refused because another open one edits the same files is
+	// finished work that waits, not an idle claim: the escalation skips it.
+	client.SetPRBlockedHook(func(agentName, repo string, blockingPR int, issues []int) {
+		recordPRBlocked(b.issueClaims, b.cfg.Project.Org, agentName, repo, blockingPR, issues, b.logger)
+	})
 	// hivecommons/hive#14705: a recorded dispatched verdict frees its head,
 	// so the governor re-plans now instead of at the next eval cycle.
 	client.SetReviewVerdictHook(b.wakeForReviewVerdict)

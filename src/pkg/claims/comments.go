@@ -185,7 +185,7 @@ func EscalationComment(s Stall, label string) string {
 		}
 		fmt.Fprintf(&b, "| %s UTC | %s |\n", a.ClaimedAt.UTC().Format("2006-01-02 15:04"), ended)
 	}
-	fmt.Fprintf(&b, "\nLabelled `%s` and left out of every work list. Removing the label (or replying `/hive approve`) counts as progress, so the next claim goes ahead.", label)
+	fmt.Fprintf(&b, "\nLabelled `%s` and left out of every work list. To put it back, reply `/hive decision try again, and start from any branch an earlier claim pushed` (or write your own instructions after `/hive decision`), or remove the label. Either counts as progress, so the next claim goes ahead.", label)
 	return b.String()
 }
 

@@ -3079,6 +3079,9 @@ A PR merges through this tier only when all of the following hold:
     with `contributor-lane:no-linked-issue`. The marker's `tier=` must be in
     `require_tiers` (`contributor-lane:claim-tier-untrusted`) and it must say
     `verified=true` (`contributor-lane:claim-unverified`).
+    A released claim only supplies context for a refusal. If the author's
+    registry tier is below `require_tiers`, the skip reason is
+    `contributor-lane:claim-tier-untrusted`.
   - **Auto-promotion**: when the marker path fails on tier, the conservative
     clean-history ratchet (`auto_merge.contributor_tier.auto_promote_after_merged`,
     default 5; negative disables) admits the author if their last N merged
@@ -3519,13 +3522,25 @@ runs on a head a worker released as `no_work_needed`. Turn it on under
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
 
-This re-run never touches a `cancelled` run. The Actions API says who started a
-run, not who or what cancelled it: a person, a concurrency group and a job's own
-`timeout-minutes` all end `cancelled`. So that a person's cancel stands, every
-cancelled run is left alone, and once only cancelled runs hold the head back the
-pull request is parked at 085 as `ci-rerun-cancelled:<workflow>`. The separate
-one-time re-run of a cancelled *required* check on an approved head
-(`check-cancelled:rerun`) is not governed by this switch.
+A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
+that timed out or never got a runner (not on the `no_work_needed` path, which
+leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
+but only when GitHub's annotation on every cancelled job says the job exceeded
+its maximum execution time *and* the job ran at least the `timeout-minutes` its
+workflow gives it. A person's cancel or a concurrency group leaves no such
+annotation, and a job's own code can print one with the same words, but it
+cannot stretch the span GitHub records for the job without limit: the runner
+enforces `timeout-minutes`, and a person's cancel stops a job before its limit
+fires — except that the job's `always()` and `cancelled()` steps keep running
+through GitHub's cancellation grace period (about five minutes), which the
+recorded span includes. A forged annotation therefore passes only when a
+person's cancel lands inside that window of the limit, and the re-run budget
+caps what even that can cost. So that a person's cancel stands, every other
+cancelled run is left alone, and once only those hold the head back the pull
+request is parked at 085 as
+`ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
+*required* check on an approved head (`check-cancelled:rerun`) is not governed
+by this switch.
 
 While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
 run is still not green once its re-runs are spent, the pull request is
