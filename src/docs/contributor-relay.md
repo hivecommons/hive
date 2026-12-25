@@ -32,6 +32,7 @@ claim is left behind ([#22749](https://github.com/hivecommons/hive/issues/22749)
 | --- | --- |
 | Complete your first contributed task | [Basic setup](#basic-setup) → [Choosing a model](#choosing-a-model) → [Check your quota protection](#check-your-quota-protection) → [What happens on a task](#what-happens-on-a-task) |
 | Work for two Hives simultaneously with different models (v6) | [Concurrent isolated relays](#concurrent-isolated-relays) |
+| Run the same relay several times at once (v6) | [Run several copies of one relay](#run-several-copies-of-one-relay) |
 | Know what your trust tier allows and how to move up | [Contributor trust tiers](contributor-trust-and-roles.md#contributor-trust-tiers) |
 | Configure or troubleshoot a running contributor | [Operator reference](#operator-reference), [CLI backends](#choosing-a-cli-backend), or [repository scope](#contributor-repository-scope) |
 | Decide what a hive offers contributors | [Admin: configuring the queue](#admin-configuring-the-queue-governor-config--hub) and [claim behavior](#how-the-hub-picks-work-for-contributors) |
@@ -112,7 +113,8 @@ HIVE_CONTAINER_MEMORY=6g HIVE_CONTAINER_CPUS=3 just contribute-hive claude
 Set either override to `none` to omit that limit on a host that cannot enforce
 the corresponding cgroup controller.
 
-These overrides affect the `just contribute-hive` container only; Kubernetes
+These overrides affect containers started on your machine, including each copy
+started by [`just contribute-relays`](#run-several-copies-of-one-relay); Kubernetes
 keeps the resource requests and limits rendered in its generated manifest.
 
 Use `just contribute-check <backend>` before registering to catch missing CLIs or obvious auth gaps.
@@ -1384,6 +1386,16 @@ stops only the first copy. Without a checkout, use
 
 All copies share your trust-tier limit and your provider quota: copies above the
 limit connect and wait for a free slot.
+
+Each copy may use up to 4 GiB of memory, so three copies can need 12 GiB. If your
+tasks need more, set the limit on the command:
+
+    HIVE_CONTAINER_MEMORY=7g just contribute-relays bluefin 3
+
+On Linux, the command starts only as many copies as fit in the free memory at
+that limit, and says so when some do not fit. Set the variable every time you
+change the number: copies that already run keep the limit they started with, and
+new ones use the current value.
 
 #### Watch, stop, and update one instance
 
@@ -2729,7 +2741,7 @@ For a CI failure pinned to a head, the hub uses a live PR read rather than the c
 - `relay-failed`, `relay-not-free`, `relay-never-reported`, `fix-finished` and `overflow-grace-elapsed` are the scheduler's own reasons for putting a fix back or settling it.
 - `holder-not-live`: the stale-in-flight sweep released a dispatch whose holder had no live presence — no relay heartbeat, no live connection holding the task, and nothing still inside the acceptance window (hivecommons/hive#25724). A dispatch nobody ever leased goes back with no attempt counted and no backoff: no worker started it, so the item is offerable at once; so does one whose holder is still present and only lost the relay connection that owned it. A dispatch whose worker took the lease and then lost its presence altogether is counted like an expired lease - one attempt and the retry backoff - and a PR that loses its worker three times leaves the queue with `relay-gave-up` for the stage engine's re-nudge and adoption path, so a PR that takes its worker down every time is not handed out again forever.
 
-**Requeue and hand-out limits are settings.** A PR head that lost its delivery is put back at most `contribute.rework_requeue_max` (3) times, and any two hand-outs of one head are at least `contribute.rework_requeue_interval` (15m) apart; both were constants ([#26249](https://github.com/hivecommons/hive/issues/26249)). An idle relay with a role lane is also handed the lane's `rework_author_owned` rows, up to `contribute.relay_rework_max_handouts` (6) hand-outs per head in all; see [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md). When none of that rework can be handed to the relay, its `task_unavailable` answer counts it in `filtered` under the `rework_*` names, which the relay prints in plain words.
+**Requeue and hand-out limits are settings.** A PR head that lost its delivery is put back at most `contribute.rework_requeue_max` (3) times, and any two hand-outs of one head are at least `contribute.rework_requeue_interval` (15m) apart; both were constants ([#26249](https://github.com/hivecommons/hive/issues/26249)). An idle relay with a role lane is also handed the lane's `rework_author_owned` rows, up to `contribute.relay_rework_max_handouts` (6) hand-outs per head in all; see [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md). When none of that rework can be handed to the relay, its `task_unavailable` answer counts it in `filtered` under the `rework_*` names, which the relay prints in plain words. A returned PR whose every failing check the hive triaged as transient (`hive-ci-transient`) on its current head is not put back: it needs a re-run, not a commit.
 
 **The hive's own pull requests are among those rows** ([#26253](https://github.com/hivecommons/hive/issues/26253)). With `contribute.hive_authored_rework` on (the default), a PR the hive opened itself that waits in rework at `stage/070-fixing` or `stage/072-returned-to-contributor` is handed to any contributor's relay that holds the role and can deliver the fix, whoever opened it. The credential is the one every `fix-pr` task uses: your own login when it can push the PR's branch (write access to the repository), or a key the hive lends that one task where the owner has turned `hub.contribute_fix_lent_push` on. A relay that has neither is not handed the row and counts it under `rework_cannot_push`. A PR the hive's own fixer is working on its current head is not handed out either (`rework_resident_fixer`), and the fixer leaves alone a PR your relay holds. Add commits on top of the branch; the push refuses anything that does not build on the PR's head.
 
@@ -2757,9 +2769,9 @@ The **Fleet work** card on the Operations tab lists work in flight from two sour
 - **Contributor rows** are the relay-connected contributor agents' tasks and dispatched `fix-pr` repairs, as before.
 - **Hive rows** are the hive's own agents, shown only while an agent holds a specific issue or PR: a review the review planner dispatched to it, a fix dispatched after a changes-requested verdict, or a working agent whose current round acted on one item (claimed it, opened its PR, commented, labelled, reviewed). An idle or paused agent, an agent whose last item is from an earlier round, and roles that sweep a whole repo (supervisor, strategist, telemetry, operations and similar) are not shown, as rows or as a count. A dispatched fix stops showing once the PR has a newer commit than the one the fix was sent for, or two hours after it was sent.
 
-A hive row is a sanitized projection on the public `/api/contribute/fleet` `work[]` array: `who: "hive"`, `agent_name`, `agent_role`, `repo`, `number`, `url`, `activity` (`fixing`, `reviewing`, `rework` or `ci_repair`), `started_at`, `cli_backend` and `model`. It never carries prompts, kick logs, pane output, summaries or tokens; those stay on the operator-only APIs. A hive row for a repository outside the hive's public repositories is shown only to callers holding a dashboard role; anonymous callers see hive rows for public repositories only. Contributor rows carry `who: "contributor"`.
+A hive row is a sanitized projection on the public `/api/contribute/fleet` `work[]` array: `who: "hive"`, `agent_name`, `agent_role`, `repo`, `number`, `url`, `activity` (`fixing`, `reviewing`, `rework` or `ci_repair`), `started_at`, `cli_backend` and `model`. It never carries prompts, kick logs, pane output, summaries or tokens; those stay on the operator-only APIs. A hive row for a repository outside the hive's public repositories is shown only to callers holding a dashboard role; anonymous callers see hive rows for public repositories only. Contributor rows carry `who: "contributor"`, and `role` when the contributor's relay is acting as one of the hive's agent roles (the same value as `clankers[].role`, for example `scanner`). A relay doing ordinary contributor work has no `role`.
 
-Scope chips: **Everyone** (the default, formerly *All contributors*; still `data-scope="all"`) shows both kinds of row, **Hive** shows only hive rows, **Contributor** shows only contributor rows (every status filter applies, including **Done**), and **Mine** is unchanged and never matches a hive row. The status filters include hive work: **Active** includes every hive row, **Reworking PRs** includes hive rework and CI repair and a hive agent fixing a PR at `stage/070-fixing` or `stage/074-adopted-by-hive`, and **Review requests** includes hive reviewer work. **Done** still lists contributor completions only.
+Scope chips: **Everyone** (the default, formerly *All contributors*; still `data-scope="all"`) shows both kinds of row, **Hive** shows only hive rows, **Contributor** shows only the contributor rows that have no `role` (every status filter applies, including **Done**), **Acting as agent** shows only the contributor rows that have a `role`, each marked "acting as" with the role name ([#26590](https://github.com/hivecommons/hive/issues/26590)), and **Mine** is unchanged: it shows the viewer's own rows whatever their role and never matches a hive row. The status filters include hive work: **Active** includes every hive row, **Reworking PRs** includes hive rework and CI repair and a hive agent fixing a PR at `stage/070-fixing` or `stage/074-adopted-by-hive`, and **Review requests** includes hive reviewer work. **Done** still lists contributor completions only.
 
 ### eval tasks
 
