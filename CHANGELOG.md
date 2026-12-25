@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.417.1)
+
+### Fixed
+
+- The hub accepts credentialed skin votes, ratings, reports, and publishes from the configured storefront origin, with a session CSRF token required for browser writes ([#26864](https://github.com/hivecommons/hive/issues/26864)).
+- A lane worker that reports an issue as blocked by another issue or pull request no longer sends it to the owner: the hive waits for the named blocker and offers the issue again when it closes ([#26879](https://github.com/hivecommons/hive/issues/26879)).
+- An issue whose body says that something does not hold it open is no longer mistaken for a permanent tracking issue and hidden from agents and contributors ([#26973](https://github.com/hivecommons/hive/issues/26973)).
+- Substrate kicks now log a warning when suspending or deleting an actor fails, so a snapshot store that never works or an actor left on the cluster is visible to the operator ([#26977](https://github.com/hivecommons/hive/issues/26977)).
+- Admin MCP requests for an already-satisfied repository auto-merge setting now log at Info and count as `no_change`, preventing spurious fleet self-reports ([#26984](https://github.com/hivecommons/hive/issues/26984)).
+
 ## 2026-12-25 (v6.417.0)
 
 ### Added
