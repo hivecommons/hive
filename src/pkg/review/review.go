@@ -120,13 +120,112 @@ func ReportDir(dir string) string {
 // one day, and one PR accumulated six reviews in seventy-seven minutes while
 // fourteen of the hive's sixteen repositories were never reached at all.
 //
-// A var (not const) so tests can point it at a temp dir.
+// A var (not const) so tests can point it at a temp dir — through
+// SetVerdictsPathForTest, never a bare assignment (see reviewPathMu).
 var ReviewVerdictsPath = filepath.Join(DefaultVerdictsDir, ReviewVerdictsFile)
 
 // LegacyReviewVerdictsPath is the pre-migration location. LoadArtifact falls
 // back to it once so an upgrading hive keeps the verdicts it already recorded
 // instead of re-reviewing everything it had already judged.
 var LegacyReviewVerdictsPath = filepath.Join(outputschema.AgentReportDir, ReviewVerdictsFile)
+
+// reviewPathMu guards the four path vars of this package — ReviewVerdictsPath
+// and LegacyReviewVerdictsPath here, ReviewDispatchStatePath and
+// LegacyReviewDispatchStatePath in dispatch.go. They are vars only so tests
+// can redirect them at a temp dir, but they are also read by background
+// goroutines that outlive their own test: the dashboard's status sweeps
+// (spawned by UpdateStatusIfFresh) keep reading them through
+// LoadArtifact/LoadDispatchState after the test that started them has
+// returned, so a later test's bare redirect is a data race under the shuffled
+// -race suite (run 51717570375, hivecommons/hive#26892). Every read therefore
+// goes through the VerdictsPath/... getters and every test redirect through
+// the Set...PathForTest setters, both under this mutex — the same shape as
+// the dashboard's audit log path seam (hivecommons/hive#25889).
+var reviewPathMu sync.RWMutex
+
+// VerdictsPath returns the current verdicts artifact path.
+func VerdictsPath() string {
+	reviewPathMu.RLock()
+	defer reviewPathMu.RUnlock()
+	return ReviewVerdictsPath
+}
+
+// LegacyVerdictsPath returns the current legacy verdicts artifact path.
+func LegacyVerdictsPath() string {
+	reviewPathMu.RLock()
+	defer reviewPathMu.RUnlock()
+	return LegacyReviewVerdictsPath
+}
+
+// DispatchStatePath returns the current review dispatch state path.
+func DispatchStatePath() string {
+	reviewPathMu.RLock()
+	defer reviewPathMu.RUnlock()
+	return ReviewDispatchStatePath
+}
+
+// LegacyDispatchStatePath returns the current legacy dispatch state path.
+func LegacyDispatchStatePath() string {
+	reviewPathMu.RLock()
+	defer reviewPathMu.RUnlock()
+	return LegacyReviewDispatchStatePath
+}
+
+// SetVerdictsPathForTest points the verdicts artifact path at path and
+// returns a func that restores the previous path.
+func SetVerdictsPathForTest(path string) func() {
+	reviewPathMu.Lock()
+	prev := ReviewVerdictsPath
+	ReviewVerdictsPath = path
+	reviewPathMu.Unlock()
+	return func() {
+		reviewPathMu.Lock()
+		ReviewVerdictsPath = prev
+		reviewPathMu.Unlock()
+	}
+}
+
+// SetLegacyVerdictsPathForTest points the legacy verdicts artifact path at
+// path and returns a func that restores the previous path.
+func SetLegacyVerdictsPathForTest(path string) func() {
+	reviewPathMu.Lock()
+	prev := LegacyReviewVerdictsPath
+	LegacyReviewVerdictsPath = path
+	reviewPathMu.Unlock()
+	return func() {
+		reviewPathMu.Lock()
+		LegacyReviewVerdictsPath = prev
+		reviewPathMu.Unlock()
+	}
+}
+
+// SetDispatchStatePathForTest points the review dispatch state path at path
+// and returns a func that restores the previous path.
+func SetDispatchStatePathForTest(path string) func() {
+	reviewPathMu.Lock()
+	prev := ReviewDispatchStatePath
+	ReviewDispatchStatePath = path
+	reviewPathMu.Unlock()
+	return func() {
+		reviewPathMu.Lock()
+		ReviewDispatchStatePath = prev
+		reviewPathMu.Unlock()
+	}
+}
+
+// SetLegacyDispatchStatePathForTest points the legacy review dispatch state
+// path at path and returns a func that restores the previous path.
+func SetLegacyDispatchStatePathForTest(path string) func() {
+	reviewPathMu.Lock()
+	prev := LegacyReviewDispatchStatePath
+	LegacyReviewDispatchStatePath = path
+	reviewPathMu.Unlock()
+	return func() {
+		reviewPathMu.Lock()
+		LegacyReviewDispatchStatePath = prev
+		reviewPathMu.Unlock()
+	}
+}
 
 type PerspectiveReport struct {
 	outputschema.AgentReport
@@ -1746,7 +1845,7 @@ func foldDigestlessReports(groups map[string][]PerspectiveReport) map[string][]P
 func WriteArtifact(path string, artifact Artifact) error {
 	artifact = artifact.Normalize()
 	if path == "" {
-		path = ReviewVerdictsPath
+		path = VerdictsPath()
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -2163,14 +2262,14 @@ func PruneReports(dir string, olderThan time.Duration, now time.Time) (int, erro
 func LoadArtifact(path string) (Artifact, error) {
 	explicit := path != ""
 	if !explicit {
-		path = ReviewVerdictsPath
+		path = VerdictsPath()
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		// Only the default path migrates. An explicit path is a caller's
 		// deliberate choice and must not silently read some other file.
-		if !explicit && errors.Is(err, os.ErrNotExist) && LegacyReviewVerdictsPath != ReviewVerdictsPath {
-			legacy, legacyErr := os.ReadFile(LegacyReviewVerdictsPath)
+		if !explicit && errors.Is(err, os.ErrNotExist) && LegacyVerdictsPath() != path {
+			legacy, legacyErr := os.ReadFile(LegacyVerdictsPath())
 			if legacyErr != nil {
 				return Artifact{}, err
 			}

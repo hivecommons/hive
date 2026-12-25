@@ -17,9 +17,7 @@ import (
 // safe, green), a contributor fix (unreviewed), and a held docs PR.
 func reviewQueueTestServer(t *testing.T, verdictsFile string) *Server {
 	t.Helper()
-	orig := review.ReviewVerdictsPath
-	review.ReviewVerdictsPath = verdictsFile
-	t.Cleanup(func() { review.ReviewVerdictsPath = orig })
+	t.Cleanup(review.SetVerdictsPathForTest(verdictsFile))
 
 	s := covApiServer(t)
 	opened := time.Now().Add(-3 * time.Hour)
@@ -149,9 +147,7 @@ func TestHandleReviewQueue_UnreadableVerdictsIs500(t *testing.T) {
 }
 
 func TestHandleReviewQueue_NoSnapshotIsEmpty(t *testing.T) {
-	orig := review.ReviewVerdictsPath
-	review.ReviewVerdictsPath = filepath.Join(t.TempDir(), "missing.json")
-	t.Cleanup(func() { review.ReviewVerdictsPath = orig })
+	t.Cleanup(review.SetVerdictsPathForTest(filepath.Join(t.TempDir(), "missing.json")))
 	s := covApiServer(t)
 	s.deps.Scheduler = nil
 	rec := httptest.NewRecorder()
@@ -184,9 +180,7 @@ func TestReviewConfigPut_PriorityLabels(t *testing.T) {
 // the start of review from review comments.
 func TestHandleReviewQueue_ReviewTiming(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "review-dispatch-state.json")
-	orig := review.ReviewDispatchStatePath
-	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
-	review.ReviewDispatchStatePath = statePath
+	t.Cleanup(review.SetDispatchStatePathForTest(statePath))
 
 	now := time.Now().UTC()
 	firstDispatch := now.Add(-40 * time.Minute)
