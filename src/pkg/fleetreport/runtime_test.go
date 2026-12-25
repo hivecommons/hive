@@ -67,6 +67,15 @@ func TestRuntimeTrackerDurationThresholdAndTTL(t *testing.T) {
 	}
 }
 
+// The agent runtime observes caveman_plugin_missing itself when it logs this
+// warning, so the slog feed must not also file it as unclassified (#26800).
+func TestCavemanUnregisteredWarningIsNotUnclassified(t *testing.T) {
+	const msg = "caveman plugin is not registered after install"
+	if !MatchesExplicitClass(msg) {
+		t.Fatalf("%q is left to the unclassified repeated-error feed", msg)
+	}
+}
+
 func TestCavemanPluginMissingIsReportedAndCleared(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)

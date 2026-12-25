@@ -376,7 +376,7 @@ func (c *Engine) headGreenSince(ctx context.Context, owner, repo, sha string) ti
 
 // soakFirstGreen records that the head is green at now and returns when its
 // soak started. A head this process has not seen green yet is seeded from
-// headGreenSince, so a pod restart or upgrade does not restart an open soak:
+// soakSeed, so a pod restart or upgrade does not restart an open soak:
 // the lane's own soak (hivecommons/hive#12726), and the soak the human route
 // shows as 060 on a head the lane refuses before its soak step (no linked
 // issue, author association, auto-merge off). Unseeded, every restart sent
@@ -384,7 +384,7 @@ func (c *Engine) headGreenSince(ctx context.Context, owner, repo, sha string) ti
 func (c *Engine) soakFirstGreen(ctx context.Context, owner, repo string, number int, headSHA string, now time.Time) time.Time {
 	var greenSince time.Time
 	if _, seen := c.contributorSoak.FirstGreen(owner, repo, number, headSHA); !seen {
-		greenSince = c.headGreenSince(ctx, owner, repo, headSHA)
+		greenSince = c.soakSeed(ctx, owner, repo, number, headSHA)
 	}
 	return c.contributorSoak.observeGreenSince(contributorSoakKey(owner, repo, number, headSHA), now, greenSince)
 }

@@ -13,14 +13,10 @@ import (
 func seedReviewerAccuracyData(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
-	origVerdicts := review.ReviewVerdictsPath
 	origOutcomes := review.ReviewOutcomesPath
-	review.ReviewVerdictsPath = dir + "/review-verdicts.json"
 	review.ReviewOutcomesPath = dir + "/review-outcomes.json"
-	t.Cleanup(func() {
-		review.ReviewVerdictsPath = origVerdicts
-		review.ReviewOutcomesPath = origOutcomes
-	})
+	t.Cleanup(func() { review.ReviewOutcomesPath = origOutcomes })
+	t.Cleanup(review.SetVerdictsPathForTest(dir + "/review-verdicts.json"))
 	now := time.Now().UTC()
 	artifact := review.Artifact{Items: []review.Aggregate{
 		{
@@ -78,14 +74,10 @@ func TestReviewerAccuracyWindowDaysUsesEnvAndRejectsBadInput(t *testing.T) {
 
 func TestHandleReviewerAccuracy_MissingVerdictsIsEmpty(t *testing.T) {
 	dir := t.TempDir()
-	origVerdicts := review.ReviewVerdictsPath
 	origOutcomes := review.ReviewOutcomesPath
-	review.ReviewVerdictsPath = dir + "/missing-verdicts.json"
 	review.ReviewOutcomesPath = dir + "/missing-outcomes.json"
-	t.Cleanup(func() {
-		review.ReviewVerdictsPath = origVerdicts
-		review.ReviewOutcomesPath = origOutcomes
-	})
+	t.Cleanup(func() { review.ReviewOutcomesPath = origOutcomes })
+	t.Cleanup(review.SetVerdictsPathForTest(dir + "/missing-verdicts.json"))
 	s := covApiServer(t)
 	rec := httptest.NewRecorder()
 	s.handleReviewerAccuracy(rec, httptest.NewRequest(http.MethodGet, "/api/reviewer/accuracy", nil))
