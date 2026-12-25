@@ -719,8 +719,12 @@ and no clock puts the item back on offer. A pull request report asks at once. An
 issue report asks after the 90-second settle window, so the hive can verify and
 close a `no_work_needed` issue itself first. A `blocked` report that starts with
 an open issue or pull request of a repository this hive manages
-(`<owner/repo>#<n> <why>`) does not ask: the issue waits for that item and is
-offered again when it closes.
+(`<owner/repo>#<n> <why>`) does not ask at once: the issue waits for that item
+and is offered again when it closes. Two limits keep that wait from lasting
+forever ([simple-workflow.md](simple-workflow.md)): an issue still waiting after
+14 days is asked about, with the item it waited for named, and a report whose
+named item already waits on this issue, directly or through other issues
+waiting on named blockers, is asked as usual instead of parked.
 
 Either one is recorded against the head it was reported on, in the claim
 ledger, for every role. Until that head moves the pull request is withheld from

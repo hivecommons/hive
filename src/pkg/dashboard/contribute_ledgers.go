@@ -284,6 +284,10 @@ type noWorkVerdictRecord struct {
 	// WaitsOnBlocker is set when the hive itself put the blocked-on marker and
 	// the `blocked` label on the issue for this report (worker_finding_blocked_on.go).
 	WaitsOnBlocker bool `json:"waits_on_blocker,omitempty"`
+	// Blocker is the item key ("owner/repo#n") that report waits on: the
+	// cycle check walks it (blockerChainReaches), and the owner's question
+	// names it once the wait runs out (laneBlockerWaitLimit).
+	Blocker string `json:"blocker,omitempty"`
 	// Unmoved marks a record the hive wrote itself: the issue's turns were
 	// spent, and Reason is the sentence the owner reads.
 	Unmoved      bool   `json:"unmoved,omitempty"`

@@ -719,6 +719,40 @@ func TestSubstrateSnapshotOnIdleDeleteErrorDoesNotFailRun(t *testing.T) {
 	}
 }
 
+func TestSubstrateCleanupErrorsAreLogged(t *testing.T) {
+	tests := []struct {
+		name     string
+		fake     *fakeSubstrate
+		snapshot bool
+		want     []string
+	}{
+		{"suspend", &fakeSubstrate{suspendErr: errors.New("no snapshot store")}, true,
+			[]string{"suspending actor failed", `error="no snapshot store"`}},
+		{"delete actor", &fakeSubstrate{deleteErr: errors.New("actor busy")}, false,
+			[]string{"deleting actor after kick", `error="actor busy"`}},
+		{"delete template", &fakeSubstrate{deleteTemplateErr: errors.New("template busy")}, false,
+			[]string{"deleting actor after kick", `error="template busy"`}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newTestSubstrate(tc.fake)
+			l.Options.SnapshotOnIdle = tc.snapshot
+			var logs bytes.Buffer
+			l.Options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			spec := substrateTestSpec()
+			if _, err := l.Run(context.Background(), spec); err != nil {
+				t.Fatalf("Run: %v (a failed cleanup must not fail the kick)", err)
+			}
+			want := append(tc.want, "level=WARN", "agent="+spec.Name, "actor="+substrateActorName(spec.Name, l.now()))
+			for _, w := range want {
+				if !strings.Contains(logs.String(), w) {
+					t.Errorf("log = %q, want %q", logs.String(), w)
+				}
+			}
+		})
+	}
+}
+
 func TestSubstrateRunContextCancelledMidKick(t *testing.T) {
 	// The kick's context dies while the command runs: Pull is skipped, the
 	// actor is deleted on a fresh context, and the caller gets ctx.Err().
