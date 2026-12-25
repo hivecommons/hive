@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.1)
+
+### Fixed
+
+- In the simple workflow, `needs-human` now comes off a pull request the loop guard parked once the hive's adjudicator clears its current head and CI is green, instead of waiting for a person. The adjudicator is no longer told to remove the label itself, a request the label relay refuses together with its `reviewer-passed` label ([#26768](https://github.com/hivecommons/hive/issues/26768)).
+
 ## 2026-12-25 (v6.414.0)
 
 ### Added
