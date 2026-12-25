@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.417.0)
+
+### Added
+
+- Added `read_surface.block_issue_listing`, an opt-in list of agent lanes whose open-issue enumeration the GitHub proxy refuses whether it comes from `gh issue list`, `gh api`, GraphQL or `curl`, and a [policy enforcement page](src/docs/policy-enforcement.md) that says which policy-file rules the runtime enforces and which are advice (hivecommons/hive#26696).
+
+### Changed
+
+- A relay that asks for an agent role with `HIVE_AGENT_ROLE` is now authorised through the ClanKeR grant gate for every role (`hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry, `max_runners` as the fleet bound) instead of contributor delegation, which previously admitted `scanner`, `quality` and `outreach` without a grant; operators running role relays on the delegated path must grant the role before upgrading, or those relays are refused at connect with a reason naming the missing setting (#26319).
+
+### Fixed
+
+- `hive-open-pr` no longer silently drops `--draft` and opens a ready-for-review PR on a caller that asked for a draft: it now refuses `--draft` (and gh's short `-d`) with exit 2 and no request written, because the request protocol has no draft field and an agent-opened draft has no agent-side path back to ready — drafts remain a server-side `draft_first` repository policy ([#26891](https://github.com/hivecommons/hive/issues/26891)).
+
 ## 2026-12-25 (v6.416.2)
 
 ### Fixed

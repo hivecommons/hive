@@ -19,6 +19,11 @@ import (
 // reaches GitHub: mutations, subscriptions, several operations, batches,
 // compressed or oversized bodies, and documents it cannot tokenize. A query
 // operation cannot write, and GitHub executes it with the relay's read token.
+//
+// A scoped kick gets no GraphQL at all (#356, option A): a selection under an
+// in-scope or public repository can walk to any other repository the shared
+// read token sees, so scopeDecision refuses GraphQL for scoped Jobs, which
+// read GitHub over REST instead.
 const (
 	sandboxReadGraphQLPath     = "/graphql"
 	sandboxReadGraphQLMaxBytes = 64 << 10
@@ -35,6 +40,10 @@ func sandboxReadIsGraphQL(host string, req *http.Request) bool {
 // sandboxReadGraphQLBody reads and checks the request body, restoring it for
 // forwarding. A non-nil error is the refusal reason.
 func sandboxReadGraphQLBody(req *http.Request) error {
+	if req.URL.RawQuery != "" || req.URL.ForceQuery {
+		// Only the body is checked, so nothing else may carry parameters.
+		return errors.New("GraphQL requests with a URL query string are not forwarded by the sandbox read relay")
+	}
 	if req.Header.Get("Content-Encoding") != "" {
 		return errors.New("compressed GraphQL bodies are not forwarded by the sandbox read relay")
 	}
@@ -54,14 +63,50 @@ func sandboxReadGraphQLBody(req *http.Request) error {
 	return nil
 }
 
-// sandboxReadGraphQLReadOnly accepts a request body only when it is one JSON
-// object whose "query" is a single read-only operation.
+// graphQLEnvelopeUnambiguous reports whether body is one JSON object with only
+// the exact GraphQL keys, each at most once. The body is forwarded as sent, but
+// encoding/json matches keys case-insensitively and keeps the last match, so
+// any other spelling or a repeat could make the relay check one document while
+// GitHub runs another.
+func graphQLEnvelopeUnambiguous(body []byte) bool {
+	if !json.Valid(body) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		key, ok := t.(string)
+		if err != nil || !ok || seen[key] {
+			return false
+		}
+		switch key {
+		case "query", "variables", "operationName":
+		default:
+			return false
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// sandboxReadGraphQLReadOnly accepts a request body only when it is one
+// unambiguous JSON object whose "query" is a single read-only operation.
 func sandboxReadGraphQLReadOnly(body []byte) error {
 	var req struct {
 		Query *string `json:"query"`
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	if err := dec.Decode(&req); err != nil || req.Query == nil || dec.More() {
+	if !graphQLEnvelopeUnambiguous(body) {
+		return errGraphQLNotReadOnly
+	}
+	if err := json.Unmarshal(body, &req); err != nil || req.Query == nil {
 		return errGraphQLNotReadOnly
 	}
 	return graphQLDocumentReadOnly(*req.Query)
