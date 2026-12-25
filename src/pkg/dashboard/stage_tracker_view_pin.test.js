@@ -67,6 +67,7 @@ function makePage(rows, opts) {
   const api = new Function(...names, 'page', `var _hashScrollPending = false; var _stageTrackerMenu = null;
     ${PIN_SRC}
     return { pick: hamViewPinPick, delta: hamViewPinDelta, capture: hamViewPinCapture, apply: hamViewPinApply, active: hamViewPinActive, drop: hamViewPinDrop, selfScrolling: hamViewPinSelfScrolling,
+      mutated: hamViewPinMutated, following: () => _hamViewPinFollowing, followUntil: () => _hamViewPinFollowUntil,
       setMenu: m => { _stageTrackerMenu = m; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
   page.api = api;
   page.topOf = key => { const i = page.rows.findIndex(r => r.key === key); return i < 0 ? null : rowTop(i); };
@@ -251,6 +252,68 @@ test('a sidebar navigation that is still settling owns the scroll', () => {
   p.rows.unshift({ key: 'o/r/issue#900', h: 64 });
   p.api.apply();
   assert.deepStrictEqual(p.scrolls, []);
+});
+
+test('a refresh that re-sorts the anchor row does not drag the view after it', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const pin = p.api.capture();
+  assert.strictEqual(pin.cands[0].key, 'o/r/issue#11');
+  assert.strictEqual(pin.cands[0].held, false);
+  // the refresh re-sorted the list: the anchor row moved to the end of it
+  p.rows.push(p.rows.splice(10, 1)[0]);
+  assert.ok(p.topOf('o/r/issue#11') > VIEW_H, 'the re-sorted row is far below the viewport');
+  p.api.apply();
+  // the next row that stayed in place is held instead: the list moves by one
+  // row's worth of shift, not by the distance the anchor was re-sorted by
+  assert.deepStrictEqual(p.scrolls, [-80]);
+  assert.strictEqual(p.topOf('o/r/issue#12'), pin.cands[1].top);
+});
+
+test('the row the viewer is holding is followed even when the refresh re-sorts it', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.setMenu({ items: [{ key: 'o/r/issue#11' }] });
+  const pin = p.api.capture();
+  assert.strictEqual(pin.cands[0].key, 'o/r/issue#11');
+  assert.strictEqual(pin.cands[0].held, true);
+  p.rows.push(p.rows.splice(10, 1)[0]);
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [1520], 'the view follows the menu row down the list');
+  assert.strictEqual(p.topOf('o/r/issue#11'), pin.cands[0].top);
+});
+
+test('a row that only grows is still followed: growing does not change order', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const pin = p.api.capture();
+  // a row above the viewport was expanded by the refresh
+  p.rows[5].h = 260;
+  p.api.apply();
+  assert.strictEqual(p.topOf('o/r/issue#11'), pin.cands[0].top);
+});
+
+test('a run-activity timer tick corrects once without restarting the follow loop', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.capture();
+  assert.strictEqual(p.api.following(), false);
+  // the elapsed-time label of a running row rewrites itself every 1000ms,
+  // shorter than the 1200ms follow window (governor-view.js)
+  const tick = { target: { nodeType: 3, parentElement: { closest: () => true } } };
+  p.rows.unshift({ key: 'o/r/issue#900', h: 64 });
+  p.api.mutated([tick]);
+  assert.deepStrictEqual(p.scrolls, [64], 'the shift is still corrected');
+  assert.strictEqual(p.api.following(), false, 'the per-frame loop is not restarted');
+  assert.strictEqual(p.api.followUntil(), 0, 'the follow window is not extended');
+});
+
+test('a mutation batch that mixes a timer tick with a real change still kicks', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.capture();
+  const tick = { target: { nodeType: 3, parentElement: { closest: () => true } } };
+  const real = { target: { nodeType: 1, closest: () => null } };
+  p.rows.unshift({ key: 'o/r/issue#900', h: 64 });
+  p.api.mutated([tick, real]);
+  assert.strictEqual(p.api.following(), true, 'a real change in the batch kicks the loop');
+  assert.ok(p.api.followUntil() > 0);
+  assert.deepStrictEqual(p.scrolls, [64]);
 });
 
 test('one owner: the section anchors stand down while a tracker row is pinned', () => {

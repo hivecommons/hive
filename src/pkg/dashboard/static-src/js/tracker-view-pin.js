@@ -67,7 +67,7 @@
       for (const r of (prefer ? [prefer] : []).concat(order)) {
         if (seen[r.key]) continue;
         seen[r.key] = true;
-        out.push({ key: r.key, top: r.top });
+        out.push({ key: r.key, top: r.top, held: r === prefer });
       }
       return out;
     }
@@ -78,13 +78,24 @@
     // window has scrolled since the capture, which moves the target with it.
     // null when no candidate survives (nothing to anchor to: leave the
     // scroll position alone).
+    // A data refresh can re-sort the list (a row was acted on and sorted to
+    // the top, a sort key changed): following a row that changed order
+    // against most of its neighbours would drag the whole view after it, so
+    // such a row is skipped for the next candidate that stayed in place —
+    // unless it is the row the viewer is holding (open menu, focus, pointer),
+    // which is followed wherever the refresh put it. A row that only grew or
+    // shrank did not change order and is still followed.
     function hamViewPinDelta(cands, topOf, scrolled) {
+      const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
-        if (top == null) continue;
-        return { key: c.key, delta: top - (c.top - (Number(scrolled) || 0)) };
+        if (top != null) live.push({ c, top });
+        if (live.length >= 5) break;
       }
-      return null;
+      if (!live.length) return null;
+      const jumped = a => live.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length * 2 > live.length - 1;
+      const hit = live[0].c.held ? live[0] : live.find(a => !jumped(a)) || live[0];
+      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
     }
 
     function hamViewPinPanel() {
@@ -217,12 +228,26 @@
       requestAnimationFrame(hamViewPinFollowFrame);
     }
 
+    // The run-activity timers (governor-view.js) rewrite their labels every
+    // 1000ms, shorter than the 1200ms follow window: kicking on them would
+    // keep the per-frame correction loop running for as long as a run is on
+    // screen. A mutation batch that is nothing but those ticks is corrected
+    // once, and the loop is left to end on its own.
+    function hamViewPinMutated(records) {
+      const tick = r => {
+        const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+        return !!(el && el.closest && el.closest('[data-run-activity-elapsed], [data-run-activity-last]'));
+      };
+      if (records.every(tick)) { hamViewPinApply(); return; }
+      hamViewPinKick();
+    }
+
     function initHamViewPin() {
       if (_hamViewPinObserver || typeof MutationObserver === 'undefined') return;
       // Mutation callbacks run as a microtask after the script that changed
       // the DOM and before the browser paints, so the correction lands in
       // the same frame as the change.
-      _hamViewPinObserver = new MutationObserver(hamViewPinKick);
+      _hamViewPinObserver = new MutationObserver(hamViewPinMutated);
       _hamViewPinObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
       // The viewer's own scrolling picks new rows to hold; a correction's
       // scroll event re-measures too, which is harmless.
