@@ -260,6 +260,28 @@ if [[ "${SSL_CERT_FILE:-}" == */.hive/github-read-ca.pem && -r "$SSL_CERT_FILE" 
   unset _roots _merged
 fi
 
+# Commit sign-off (hivecommons/hive#26730): a tool or a model does not sign
+# off a commit; only the committer does. The prompt asks for that; the worker
+# git hooks are what hold when a model adds its own Signed-off-by anyway: one
+# removes the line at commit time, one refuses a push that still carries it.
+# They reach the CLI through its environment (core.hooksPath as a GIT_CONFIG_*
+# pair), so every repository it commits in is covered and no git config file
+# is written. Only where bin/lib ships beside this script: a local worker's
+# checkout and the contributor image. The hub image carries this script alone,
+# and its lanes' pushes are cleaned by the push broker and the egress proxy.
+if [[ -f "${SCRIPT_DIR}/lib/git-identity.sh" && -f "${SCRIPT_DIR}/lib/agent-git-hook.sh" ]]; then
+  # shellcheck source=bin/lib/git-identity.sh
+  source "${SCRIPT_DIR}/lib/git-identity.sh"
+  if _hook_env="$(agent_git_hooks_env "${SCRIPT_DIR}/lib/agent-git-hook.sh")"; then
+    while IFS= read -r _kv; do
+      if [[ -n "$_kv" ]]; then export "${_kv?}"; fi
+    done <<< "$_hook_env"
+  else
+    echo "[agent-launch] WARN: the worker git hooks could not be installed; a model's Signed-off-by will not be removed (hivecommons/hive#26730)" >&2
+  fi
+  unset _hook_env _kv
+fi
+
 # SECURITY (#4045): the backend CLI re-exports live GitHub credentials into
 # the tool shells it spawns. The Copilot CLI authenticates from its own
 # persistent store (or COPILOT_GITHUB_TOKEN above) and sets GITHUB_TOKEN in
