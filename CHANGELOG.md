@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v7.5.1)
+
+### Fixed
+
+- The v7 build now actually carries the login-flash fix its release notes already described: the pinned crux predated the #26814 port, so a Claude agent idling at its signed-in prompt could still be restart-looped to the cap with a false `agent_login_restart_gave_up`; the pin now points at the ported fix ([#26904](https://github.com/hivecommons/hive/issues/26904)).
+
 ## 2026-12-25 (v7.5.0)
 
 ### Added
