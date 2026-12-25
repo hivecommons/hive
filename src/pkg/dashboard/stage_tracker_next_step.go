@@ -85,7 +85,7 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		if claimStall <= 0 || since.IsZero() || now.Sub(since) < claimStall {
 			return nil
 		}
-		return &trackerNextStep{Kind: nextStepClaim, Why: nextStepHolder(it) + " has held this for " + formatSinceWords(now.Sub(since)) + " with no pull request"}
+		return &trackerNextStep{Kind: nextStepClaim, Why: nextStepHolder(it) + " has held this for " + formatSinceWords(now.Sub(since)) + " and has no open pull request"}
 	}
 	stuck := func(kind, why string) *trackerNextStep { return &trackerNextStep{Kind: kind, Why: why} }
 	settled := it.CreatedAt != nil && now.Sub(*it.CreatedAt) >= nextStepUnplacedAfter
