@@ -232,6 +232,30 @@ func (c *Engine) linkedIssueBlock(labels []string) (string, string) {
 	return "", ""
 }
 
+// labelsHoldingPR drops `blocked` from an issue's labels when the blocked
+// sweep found that the issue waits only on this pull request: the
+// hive/waiting-on-pr label is set and the blocker it last read is pr. Such a
+// block lifts when pr merges, so holding pr for it deadlocks both. Every other
+// label still counts. With no blocker on record (right after a restart) the
+// labels are unchanged and the merge waits for the next blocked sweep.
+func labelsHoldingPR(owner, repo string, issue, pr int, labels []string) []string {
+	if !hasLabelFold(labels, hgithub.WaitingOnPRLabel) {
+		return labels
+	}
+	fullRepo := owner + "/" + repo
+	// The sweep records the issue under the repository name it was configured
+	// with, which may lack the owner.
+	for _, key := range []string{fullRepo, repo} {
+		blockerRepo, n, ok := hgithub.ParseBlockedOnReason(hgithub.BlockedOnSeenReason(key, issue))
+		if ok && n == pr && strings.EqualFold(blockerRepo, fullRepo) {
+			return slices.DeleteFunc(slices.Clone(labels), func(label string) bool {
+				return strings.EqualFold(strings.TrimSpace(label), hgithub.BlockedLabel)
+			})
+		}
+	}
+	return labels
+}
+
 // linkedIssueGate refuses a merge while an open issue in the PR's own repo
 // that the PR body closes or refers to is blocked, held or parked. The reason
 // (`linked-issue:hold:#N:<label>` / `linked-issue:needs-decision:#N:<label>`)
@@ -300,7 +324,7 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 				}
 			}
 		}
-		if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind != "" {
+		if kind, label := c.linkedIssueBlock(labelsHoldingPR(owner, repo, n, pr.GetNumber(), labelNames(issue.Labels))); kind != "" {
 			if kind == linkedIssueReasonNeedsDecisionPrefix {
 				if decidedBy, decided := decision(); decided {
 					c.info("automerge: a person's decision on this PR's head releases the linked issue's park", "repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "label", label, "head", pr.GetHead().GetSHA(), "decided_by", decidedBy)
@@ -368,7 +392,7 @@ func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, 
 		if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
 			continue
 		}
-		kind, label := c.linkedIssueBlock(labelNames(issue.Labels))
+		kind, label := c.linkedIssueBlock(labelsHoldingPR(owner, repo, n, number, labelNames(issue.Labels)))
 		if kind == "" {
 			continue
 		}
