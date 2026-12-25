@@ -185,11 +185,41 @@ func (s *Server) simpleLaneClaimed(ctx context.Context, repo string, number int,
 // pull request. A pull request's turns are booked when it is handed out.
 func (h *ContributeWSHub) simpleBookIssueTurn(itemKey string, now time.Time) {
 	ref, ok := worksource.ParseKey(itemKey)
-	if !ok || !ref.IsGitHubIssue() || !h.server.laneItemIsActionableIssue(ref.Repo, ref.Number) {
+	if !ok || !ref.IsGitHubIssue() || !h.server.simpleTurnIsOnAnIssue(ref.Repo, ref.Number) {
 		return
 	}
 	h.simpleDropDecidedTurns(itemKey)
 	h.takeLaneReworkHandout(stagelabels.Key(ref.Repo, ref.Number), "", now)
+}
+
+// simpleTurnIsOnAnIssue reports whether repo#number is an issue workers take:
+// on offer, or off the actionable list only because a worker has it. A turn
+// ends while the last status still shows its claim (hivecommons/hive#26985).
+func (s *Server) simpleTurnIsOnAnIssue(repo string, number int) bool {
+	if s == nil {
+		return false
+	}
+	if s.laneItemIsActionableIssue(repo, number) {
+		return true
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return false
+	}
+	for _, r := range status.Repos {
+		if !sameLaneRepo(r.Full, repo) && !sameLaneRepo(r.Name, repo) {
+			continue
+		}
+		for _, raw := range r.NonActionableIssues {
+			w, ok := repoWorkIssue(raw)
+			if ok && w.Number == number && (w.Bucket == cardBucketClaimed || w.Bucket == cardBucketInProgress) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // simpleIssueSpent reports an issue whose worker turns are spent, or whose last
