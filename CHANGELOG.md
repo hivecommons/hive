@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.420.1)
+
+### Fixed
+
+- The dashboard keeps your place in the sections that have no tracker rows or agent cards (throughput, repos, overview) when something above you in the same section changes height, the evidence card no longer moves the page by a line on every poll, and after a row action the Activity Monitor no longer ends one row lower than where you pressed ([#27030](https://github.com/hivecommons/hive/issues/27030)).
+
 ## 2026-12-25 (v6.420.0)
 
 ### Added
