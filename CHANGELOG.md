@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.413.7)
+
+### Fixed
+
+- The pause icon on an Activity Monitor chevron (nobody is working on this) now has two bars of equal width; one was drawn wider than the other at normal zoom (#26823).
+
 ## 2026-12-24 (v6.413.6)
 
 ### Fixed
