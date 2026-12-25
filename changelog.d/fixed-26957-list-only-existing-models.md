@@ -1,0 +1,1 @@
+- The accepted-models list on the contributor page, the Operations tab and in a relay's rejection message no longer shows versions that do not exist yet when an allowlist regular expression also admits future ones; admission is unchanged ([#26957](https://github.com/hivecommons/hive/issues/26957)).
