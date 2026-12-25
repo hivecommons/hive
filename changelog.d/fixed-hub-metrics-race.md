@@ -1,0 +1,1 @@
+- The hub test override of the request metrics instruments is now swapped atomically, so CI no longer fails intermittently with a data race from a test server goroutine that is still recording.
