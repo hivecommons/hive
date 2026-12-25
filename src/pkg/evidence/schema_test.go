@@ -189,7 +189,12 @@ func TestBundleMatchesSchema(t *testing.T) {
 	if err := Seal(audited, nil); err != nil {
 		t.Fatal(err)
 	}
-	for name, b := range map[string]*Bundle{"signed": signed, "unsigned": unsigned, "minimal": minimal, "linked": linked, "shadowed": shadowed, "complexity delta": measured, "ruling audit": audited} {
+	sized := sample()
+	sized.DiffSize = &DiffSize{ChangedFiles: 3, Additions: 120, Deletions: 7}
+	if err := Seal(sized, nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string]*Bundle{"signed": signed, "unsigned": unsigned, "minimal": minimal, "linked": linked, "shadowed": shadowed, "complexity delta": measured, "ruling audit": audited, "diff size": sized} {
 		t.Run(name, func(t *testing.T) {
 			if errs := validateSchema(root, root, toGeneric(t, b), "$"); len(errs) > 0 {
 				t.Fatalf("bundle does not validate against schema/v1.json:\n%s", strings.Join(errs, "\n"))

@@ -554,11 +554,11 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 			if issue.IsPullRequest() {
 				// `/hive approve` on any PR gets an acknowledgement or an
 				// explanation of why the lane cannot use it
-				// (hivecommons/hive#13087). It never removes labels, so no
-				// parking label is required and the reply is not an action
-				// against the issue path.
+				// (hivecommons/hive#13087). This reply never removes labels. A
+				// command that lifts needs-human is left for
+				// tryUnparkPullRequest below (hivecommons/hive#26954).
 				if opts.PRApproveReply != nil && issue.GetComments() > 0 && !issue.GetUpdatedAt().Time.Before(cutoff) {
-					acted, err := c.replyPRApproveCommand(ctx, repo, owner, repoName, issue, cutoff, opts.PRApproveReply)
+					acted, err := c.replyPRApproveCommand(ctx, repo, owner, repoName, issue, cutoff, opts)
 					if acted || err != nil {
 						c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 					}

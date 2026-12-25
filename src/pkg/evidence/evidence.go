@@ -78,6 +78,12 @@ type Bundle struct {
 	// ComplexityDelta is the advisory complexity and static-warning change
 	// over the PR's touched Go files at this head; nil when not measured.
 	ComplexityDelta *ComplexityDelta `json:"complexity_delta,omitempty"`
+	// DiffSize is the PR's diff size as the forge reported it in the snapshot
+	// that started this bundle: changed files, additions and deletions
+	// (hivecommons/hive#26944). It feeds the benchmark task.size export; nil
+	// on bundles written before it was captured, and on snapshots that did
+	// not carry the numbers (listing endpoints omit them).
+	DiffSize *DiffSize `json:"diff_size,omitempty"`
 	// RulingAudit is the report-only checked-ruling audit of the verdicts
 	// this bundle records (hivecommons/hive#26175); nil when the audit did
 	// not run. Reported only: nothing gates on it.
@@ -94,6 +100,16 @@ type Bundle struct {
 	Signed        bool      `json:"signed"`
 	Hash          string    `json:"hash,omitempty"`
 	Signature     string    `json:"signature,omitempty"`
+}
+
+// DiffSize is the PR's diff size as the forge reported it when the bundle
+// started (hivecommons/hive#26944): changed files, additions and deletions.
+// The benchmark export folds it into task.size with a bucket over additions
+// plus deletions. It is a size signal only: nothing gates on it.
+type DiffSize struct {
+	ChangedFiles int `json:"changed_files"`
+	Additions    int `json:"additions"`
+	Deletions    int `json:"deletions"`
 }
 
 // ComplexityDelta is the base-to-head change in cyclomatic complexity and

@@ -227,7 +227,7 @@ A pull request whose title starts with `Rebase only:` waits on a person's decisi
 
 Before you report `superseded`, check every commit of the branch against the base tip. A merge message that lists a commit is not proof.
 
-An issue you can do nothing on is reported the same way: `no_work_needed <why, naming the merged pull request>` when nothing is left, or `blocked <why>` when the next step is a person's or is outside the repository.
+An issue you can do nothing on is reported the same way: `no_work_needed <why, naming the merged pull request>` when nothing is left, `blocked <owner/repo>#<n> <why>` when it waits for that open issue or pull request (your own included), or `blocked <why>` when the next step is a person's or is outside the repository. Start the report with the issue or pull request: the hive then waits for it and offers this issue again when it closes. A reference later in the sentence does not count, and the owner is asked.
 
 How to report: a local Clanker worker's prompt names an `Outcome file`; write that one line to it and stop. A caller of the role-work API sends the same thing on `POST /api/contribute/role-work/release` as `outcome` (`superseded` with `superseded_by`; `no_work_needed`, `not_writable` or, on an issue, `blocked`, each with `reason`).
 

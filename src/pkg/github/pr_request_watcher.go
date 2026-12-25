@@ -868,6 +868,9 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		c.logger.Warn("pr-request watcher: no PR opened - another hive agent's open PR edits an overlapping set of files; the branch stays on the remote",
 			slog.String("repo", req.Repo), slog.String("head", req.Head), slog.String("agent", req.Agent),
 			slog.Int("blocking_pr", res.Number), slog.Any("issues", blocked))
+		if hook := c.prBlockedHook.Load(); hook != nil && *hook != nil {
+			(*hook)(req.Agent, req.Repo, res.Number, blocked)
+		}
 		c.noteDuplicateGuardOnIssues(ctx, req, res.Number, blocked)
 	} else {
 		c.clearInProgressForPR(ctx, req.Repo, res.Number, covered)

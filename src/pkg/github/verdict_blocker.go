@@ -159,10 +159,11 @@ func verdictBlockerMarkerComment(prRepo string, pr int) string {
 
 // postBlockedOnPRMarker posts comment, which must carry BlockedOnMarker(prRepo,
 // pr), on repo#number unless a comment there already carries that marker.
-// It is the one writer of the blocked-on marker comment, shared by a relay's
-// blocked verdict (RecordVerdictBlocker) and a PR's Depends-on placement
-// (SweepBlockedPRDependencies), so the marker the blocked sweep reads is the
-// same whichever wrote it. Callers consult the write-back gate first.
+// It is shared by a relay's blocked verdict (RecordVerdictBlocker) and a PR's
+// Depends-on placement (SweepBlockedPRDependencies). A lane worker's blocked
+// report posts its own comment (dashboard's parkLaneIssueOnBlocker). All build
+// the marker with BlockedOnMarker, so the blocked sweep reads the same one
+// whichever wrote it. Callers consult the write-back gate first.
 // Reports whether a comment was posted.
 func (c *Client) postBlockedOnPRMarker(ctx context.Context, repo string, number int, prRepo string, pr int, comment string) (bool, error) {
 	marker := BlockedOnMarker(prRepo, pr)
