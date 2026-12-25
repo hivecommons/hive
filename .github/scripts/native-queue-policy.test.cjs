@@ -879,6 +879,27 @@ test('cosmetic flip still honours a live hold even after a prior success', async
   await assert.rejects(replayLastVerdict(blocked), /held by label needs-human/);
 });
 
+// hive#26914 on 2026-12-25: a label event started the run, attempt 1 ended red
+// on a cancelled provider, and the re-run read attempt 1 as the verdict to
+// replay. GitHub lists only the latest attempt of a run, so that check run has
+// no job there and every re-run of the run failed on the identity check.
+test('cosmetic flip re-run does not replay an earlier attempt of its own run', async () => {
+  for (const conclusion of ['failure', 'success']) {
+    const f = replayFixture([{ id: 7, status: 'completed', conclusion }]);
+    f.context.runId = 3007;
+    const paginate = f.github.paginate;
+    f.github.paginate = async (method, args) => {
+      const listed = await paginate(method, args);
+      if (method !== 'jobs' || args.run_id !== 3007) return listed;
+      return listed.map(job => ({
+        ...job, id: 200008, status: 'in_progress', conclusion: null,
+        check_run_url: 'https://api.github.com/repos/acme/widget/check-runs/8',
+      }));
+    };
+    assert.equal(await replayLastVerdict(f), null, conclusion);
+  }
+});
+
 test('replay ignores runs with a different name, head_sha or app id', async () => {
   for (const change of [
     { name: 'other-check' }, { head_sha: sha(99) }, { app: { id: DCO_APP_ID } }, { app: undefined },

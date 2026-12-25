@@ -31,7 +31,7 @@ func humanizeRealBlockerReason(reason string) string {
 		return "the hive re-ran " + runs + " as often as it may and it is still not green; a maintainer must look at the run"
 	}
 	if runs, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonCIRerunCancelledPrefix); ok {
-		return runs + " was cancelled on this head and the hive does not re-run a cancelled run; a maintainer must re-run it or look at why it was cancelled"
+		return runs + " was cancelled on this head and the hive did not re-run it; a maintainer must re-run it or look at why it was cancelled"
 	}
 	switch reason {
 	case stageengineprstage.StageReasonCIRerunRunning:

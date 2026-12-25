@@ -218,3 +218,32 @@ func TestClaimEvidence_HolderActivityOnTheIssue(t *testing.T) {
 		})
 	}
 }
+
+// A relay pushes with a token of the hive's App, so GitHub names the App as the
+// one who referenced the issue from the commit. That commit is the holder's work
+// (hivecommons/hive#26946). The hive's own comments and links are not.
+func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
+	const bot = "hive-test[bot]"
+	window := config.DefaultClaimNoEvidenceRelease
+	for _, tc := range []struct {
+		name, event, actor string
+		released           int
+	}{
+		{name: "a commit pushed with the hive's token", event: "referenced", actor: bot},
+		{name: "a comment by the hive", event: "commented", actor: bot, released: 1},
+		{name: "a link by the hive", event: "cross-referenced", actor: bot, released: 1},
+		{name: "a commit by someone else", event: "referenced", actor: "bystander", released: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + time.Minute)
+			hub, s, _, _ := evidenceHub(t, 26868, t0, now)
+			s.deps.GHClient = ghpkg.NewClientForTest("http://127.0.0.1:1", "myorg", []string{"repo1"}, s.logger)
+			s.deps.GHClient.SetAppBotLogin(bot)
+			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, At: now.Add(-20 * time.Minute)})
+			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
+				t.Errorf("%s: released %d claims, want %d", tc.name, n, tc.released)
+			}
+		})
+	}
+}
