@@ -126,6 +126,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Agent self-healing watchdog](agent-watchdog.md) — **Observe mode by default:** diagnose stalled/crashing agents and review proposed restarts before enabling repair.
 - [Audit log format](audit-log.md) — parse action records, actors, targets, and rotation limits; lookback varies with log volume.
 - [Per-repo agent pause](repo-pause.md) — pause one repository, understand enforcement, and see what reads/operator actions remain allowed.
+- [Feature-frozen release lines](branch-freeze.md) — freeze one branch to security and critical fixes, and steer agent work to the open line.
 - [Token-access audit log](token-access-log.md) — **Owner reference:** inspect credential-access records and understand retention and coverage gaps.
 - [Per-repo agents](per-repo-agents.md) — scope specialists to repositories, preserve operator-owned scopes, and understand enforcement limits.
 

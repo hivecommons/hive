@@ -116,6 +116,47 @@ func (s *Scheduler) issueFilterNotice() string {
 	return b.String()
 }
 
+// frozenBranchNotice renders the operator's feature-frozen release lines
+// (hivecommons/hive#26399) as prompt text, or "" when nothing is frozen. The
+// freeze is ENFORCED at the PR relay (pkg/github pr_request_freeze.go
+// refuses a non-exempt request against a frozen branch) and in dispatched
+// task prompts (the base is steered off the frozen line); this notice is
+// informational, and load-bearing for the same reason the issue-filter one
+// is: it tells agents WHY work that looks like it belongs on the frozen line
+// must instead target the open line, before a session does the work on the
+// wrong base. Like issueFilterNotice it is prepended to every issue list so
+// no agent meets a frozen line for the first time in a refusal.
+func (s *Scheduler) frozenBranchNotice() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	type frozenRepo struct {
+		repo   string
+		branch string
+		labels string
+	}
+	var frozen []frozenRepo
+	for _, repo := range s.cfg.Project.Repos {
+		for _, branch := range s.cfg.FrozenBranchesFor(repo) {
+			frozen = append(frozen, frozenRepo{
+				repo:   repo,
+				branch: branch,
+				labels: strings.Join(config.FreezeExemptLabels(branch), ", "),
+			})
+		}
+	}
+	if len(frozen) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("BRANCH FREEZE (operator policy — already enforced at the PR relay; only security and critical fixes may target a frozen branch):\n")
+	for _, f := range frozen {
+		b.WriteString(fmt.Sprintf("  %s: branch %s is feature-frozen; an issue must carry one of %s for its fix to land there.\n", f.repo, f.branch, f.labels))
+	}
+	b.WriteString("  ⛔ Do NOT open a feature PR against a frozen branch: base the work on the repository's open development line instead (its CONTRIBUTING names it).\n")
+	return b.String()
+}
+
 // breakdownContext marks a parent whose earlier breakdown still has open
 // children (hivecommons/hive#21062), so an agent works those children
 // instead of splitting the parent a second time. The issue relay refuses a
@@ -179,7 +220,7 @@ func (s *Scheduler) scannerFilingKick(agentName string) bool {
 // its lane's held work bundles (#22411): lease names the holder and the PR
 // view, and a nil lease is the stateless dispatch-time bundling.
 func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issue, refsOnly bool, lease *bundleLease) (string, bool) {
-	notice := s.issueFilterNotice() + s.ciPressureClaimNotice(agentName)
+	notice := s.issueFilterNotice() + s.frozenBranchNotice() + s.ciPressureClaimNotice(agentName)
 	if len(issues) == 0 {
 		return notice + "(none)", false
 	}

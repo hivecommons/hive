@@ -121,7 +121,14 @@ type Client struct {
 	// enumeration goroutine is deciding what work exists. Nil (the zero value,
 	// and what every test constructs) means nothing is paused, so the client
 	// behaves exactly as it did before.
-	repoPaused           func(repo string) bool
+	repoPaused func(repo string) bool
+	// branchFreeze reports the feature freeze covering one branch of a repo
+	// (hivecommons/hive#26399). Guarded by reposMu for the same reason as
+	// repoPaused: the dashboard can record a freeze while a relay goroutine
+	// is deciding whether to fulfil a request. Nil (the zero value, and what
+	// every test constructs) means nothing is frozen, so the client behaves
+	// exactly as it did before.
+	branchFreeze         func(repo, branch string) (config.BranchFreeze, bool)
 	scheduledBaseRefresh func(repo string) bool
 	// writeback is the unsolicited write-back gate (writeback_gate.go);
 	// nil allows everything.

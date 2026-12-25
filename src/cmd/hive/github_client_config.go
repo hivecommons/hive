@@ -188,6 +188,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// pause taken in the dashboard narrows the very next enumeration and
 	// automerge sweep without a restart.
 	client.SetRepoPausedFunc(b.cfg.IsRepoPaused)
+	// Per-repo feature-frozen release lines (hivecommons/hive#26399). Live
+	// over the shared config for the same reason: a freeze recorded in the
+	// config refuses the very next PR-open request without a restart.
+	client.SetBranchFreezeFunc(b.cfg.BranchFreezeFor)
 	// Red-main circuit breaker threshold (#13630), live per repo.
 	client.SetRedMainThresholdFunc(b.cfg.RepoRedMainThreshold)
 	// Base-read knobs (#22658), live per repo: whether a cancelled base run

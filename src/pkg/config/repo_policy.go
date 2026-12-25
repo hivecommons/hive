@@ -125,6 +125,17 @@ type RepoPolicy struct {
 	ClankerRequestedCloseMessage *string `yaml:"clanker_requested_close_message,omitempty" json:"clanker_requested_close_message,omitempty"`
 	// ClankerRequestedParkMessage overrides the park notice the same way.
 	ClankerRequestedParkMessage *string `yaml:"clanker_requested_park_message,omitempty" json:"clanker_requested_park_message,omitempty"`
+	// FrozenBranches lists this repository's feature-frozen release lines
+	// (hivecommons/hive#26399): while a branch is listed, the hive opens PRs
+	// against it only for security or critical fixes — the PR relay refuses
+	// anything whose issues carry none of the exempt labels, and dispatched
+	// tasks are steered off the frozen line. The repository's own freeze gate
+	// (on hivecommons/hive, the V5_FEATURE_FREEZE variable arming
+	// v5-freeze-gate.yml) is the GitHub-side half of the same declaration;
+	// record the entry here when the freeze is declared and remove it when it
+	// lifts. Read through Config.FrozenBranchesFor / IsBranchFrozen /
+	// LabelsFreezeExempt (branch_freeze.go).
+	FrozenBranches []string `yaml:"frozen_branches,omitempty" json:"frozen_branches,omitempty"`
 }
 
 // Per-repo merge strategies (hivecommons/hive#10886). The strategy decides how

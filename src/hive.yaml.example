@@ -286,6 +286,16 @@ project:
 #       # hive-open-pr refuses new PRs here; issue filing is unaffected. 0 means
 #       # the default of 12; omit the key for no cap.
 #       max_open_held_prs: 0
+#     - repo: release-line-repo
+#       # Feature-frozen release lines (hivecommons/hive#26399). While a branch
+#       # is listed the hive opens PRs against it only for security or critical
+#       # fixes: the PR relay refuses anything whose issues carry none of
+#       # security, agent/security, priority/critical-urgent or
+#       # <branch>-freeze-exempt, dispatched tasks are steered off the frozen
+#       # line, and every kick says so. Record the entry when the repository
+#       # declares its freeze and remove it when the freeze lifts. The
+#       # repository's own freeze gate stays the GitHub-side backstop.
+#       frozen_branches: [v5]
   # Optional: how the issues and PRs your agents file should read. Rendered as
   # ${WRITING_GUIDE} in every default policy that files an issue or PR, right
   # before the body template the agent fills in — next to the template, which

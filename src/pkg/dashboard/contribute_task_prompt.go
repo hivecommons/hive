@@ -103,7 +103,7 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			sourceLabel(ref.SourceType), ref.URL)
 	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.issueHint()) +
+		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssueFreeze(title, body, branchOverride, repoFull, upstreamBranch(), freezeFromHints(hints)), guide, hints.Host, hints.issueHint()) +
 			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
 			artifactCommitTrailers(issueRef)
 	}
@@ -125,8 +125,20 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			ref.Number, repoFull)
 	}
 	return buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint,
-		taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), canPush, guide, hints, readIssue) +
+		taskBaseBranchForIssueFreeze(title, body, branchOverride, repoFull, upstreamBranch(), freezeFromHints(hints)), canPush, guide, hints, readIssue) +
 		artifactTrailerPromptInstruction(issueRef)
+}
+
+// taskFreezeExempt reports whether an issue's labels admit work against a
+// frozen branch of repo (hivecommons/hive#26399): security, agent/security,
+// priority/critical-urgent or the line's freeze-exempt label. Nil-safe like
+// taskPromptRepoHints: no config means nothing is frozen, and nothing is
+// exempt because nothing needs to be.
+func (h *ContributeWSHub) taskFreezeExempt(repo string, labels []string) bool {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return false
+	}
+	return h.server.deps.Config.LabelsFreezeExempt(repo, labels)
 }
 
 // taskPromptRepoHints resolves the companion repositories configured for
@@ -143,10 +155,11 @@ func (h *ContributeWSHub) taskPromptRepoHints(repo string) taskPromptRepoHints {
 		host = cfg.ForgeURLForRepo(repo)
 	}
 	return taskPromptRepoHints{
-		Companions: cfg.CompanionReposFor(repo),
-		Host:       host,
-		Forge:      forge,
-		DraftFirst: cfg.RepoDraftFirst(repo),
+		Companions:     cfg.CompanionReposFor(repo),
+		Host:           host,
+		Forge:          forge,
+		DraftFirst:     cfg.RepoDraftFirst(repo),
+		FrozenBranches: cfg.FrozenBranchesFor(repo),
 	}
 }
 
@@ -431,6 +444,77 @@ func taskBaseBranchForIssue(title, body, branchOverride, repoFull, hubBranch str
 	return strings.TrimSpace(hubBranch)
 }
 
+// taskBranchFreeze is the feature-freeze view of one task's repository
+// (hivecommons/hive#26399): which of its branches are frozen, and whether
+// this task's issue is exempt. Frozen lines take security and critical fixes
+// only, so a task that resolved to one and is not exempt is steered off it
+// before the prompt ever names a base — the prompt is the only instruction
+// an agent reliably follows (#5729), so it is also the only place a redirect
+// can live. The PR relay enforces the same rule at open time
+// (pr_request_freeze.go); this keeps the fleet from doing the work on the
+// wrong line in the first place.
+type taskBranchFreeze struct {
+	// frozen maps lower-cased frozen branch names of this repo to true.
+	frozen map[string]bool
+	// exempt is true when the task's issue carries a label that admits work
+	// against a frozen line (security / critical / freeze-exempt).
+	exempt bool
+}
+
+// freezeFromHints derives the freeze view from the assigning hive's
+// per-repo hints: FrozenBranches comes from config per repo, FreezeExempt
+// from the task's own issue labels.
+func freezeFromHints(hints taskPromptRepoHints) taskBranchFreeze {
+	f := taskBranchFreeze{exempt: hints.FreezeExempt}
+	for _, b := range hints.FrozenBranches {
+		if b = strings.TrimSpace(b); b != "" {
+			if f.frozen == nil {
+				f.frozen = map[string]bool{}
+			}
+			f.frozen[strings.ToLower(b)] = true
+		}
+	}
+	return f
+}
+
+// redirect returns the base a frozen-line task should use instead of base:
+// the base itself when it is not frozen or the task is exempt; otherwise the
+// hive's own build branch when this is the hive's repo and that branch is
+// itself open; otherwise empty, which is not a gap — the prompt's
+// unresolved-base wording already tells the agent to read the repository's
+// own target rules. An empty result never licenses inheriting whatever
+// branch the checkout is on; that clause is the load-bearing half of #5729
+// and it stays in force on every path.
+//
+// The fallback to hubBranch covers the shape that produced the v4 incident:
+// the hubBranch fallback in taskBaseBranchForIssue is exactly how untagged
+// work on a hive built from a frozen line inherited that line. A hive built
+// from an open line (v6 while v5 is frozen) is the correct answer for its
+// own repository — the same branch the contribute onboarding page already
+// points contributors at.
+func (f taskBranchFreeze) redirect(base, repoFull, hubBranch string) string {
+	b := strings.TrimSpace(base)
+	if b == "" || len(f.frozen) == 0 || !f.frozen[strings.ToLower(b)] || f.exempt {
+		return base
+	}
+	hub := strings.TrimSpace(hubBranch)
+	if hub != "" && !f.frozen[strings.ToLower(hub)] && isHiveOwnRepo(repoFull) {
+		return hub
+	}
+	return ""
+}
+
+// taskBaseBranchForIssueFreeze is taskBaseBranchForIssue plus the
+// feature-freeze redirect: a task whose resolved base is a frozen release
+// line and whose issue carries no exempt label is steered to the open line
+// instead (hivecommons/hive#26399). Live dispatch passes the freeze derived
+// from the assigning hive's config; a zero freeze (nil frozen map) leaves
+// the resolution exactly as taskBaseBranchForIssue returns it, which is what
+// every pre-existing caller and test sees.
+func taskBaseBranchForIssueFreeze(title, body, branchOverride, repoFull, hubBranch string, freeze taskBranchFreeze) string {
+	return freeze.redirect(taskBaseBranchForIssue(title, body, branchOverride, repoFull, hubBranch), repoFull, hubBranch)
+}
+
 // buildTaskPromptBody renders the assignment prompt's text. baseBranch is the
 // branch this task's work belongs on; it is empty only when the hive cannot
 // resolve one at all, which changes the wording below but never licenses
@@ -462,6 +546,17 @@ type taskPromptRepoHints struct {
 	// RemainderAsk is set on an issue merged pull requests already did part of
 	// (partialRemainderAsk).
 	RemainderAsk string
+	// FrozenBranches lists this repo's feature-frozen release lines
+	// (hivecommons/hive#26399), from project.repo_policies[].frozen_branches.
+	// A task whose resolved base is one of them and whose issue is not
+	// FreezeExempt is steered off the frozen line — see taskBranchFreeze.
+	// Empty (the zero value) means nothing is frozen and every prompt is
+	// byte-identical to what it was before.
+	FrozenBranches []string
+	// FreezeExempt is true when the task's issue carries a label that admits
+	// work against a frozen line: security, agent/security,
+	// priority/critical-urgent or the line's <branch>-freeze-exempt label.
+	FreezeExempt bool
 }
 
 // issueHint is what the assigning hive knows about the issue beyond its text:

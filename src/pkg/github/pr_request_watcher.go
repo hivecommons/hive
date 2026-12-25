@@ -594,6 +594,23 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		return
 	}
 
+	// Feature-frozen release line (hivecommons/hive#26399, pr_request_freeze.go):
+	// while a branch is frozen the repository takes security and critical
+	// fixes only, and this relay is the ONLY way an agent opens a PR — so the
+	// freeze is enforced here, before the PR exists, instead of leaving the
+	// agent to discover it as a failed required check and a parked needs-human
+	// PR. Checked after the claim gates (which have already fetched and
+	// validated the issues whose labels exempt a frozen-line fix) and before
+	// the signed-commit rewrite and CreatePR, so a refused request writes
+	// nothing. A failed lookup is retried.
+	if reason, err := c.prRequestFreezeRefusal(ctx, req); err != nil {
+		c.failPRRequest(path, req, err, nowFn)
+		return
+	} else if reason != "" {
+		c.rejectPRRequest(path, req, GateFreeze, reason, nowFn)
+		return
+	}
+
 	// Enforce the PR-title convention in code instead of relying on prompt prose:
 	// hivecommons/hive#7159 told agents that [<lane>] is not used for PRs, but
 	// custom prompt overrides and model behavior still produced prefixed titles.

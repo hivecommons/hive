@@ -2459,6 +2459,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		hints := h.taskPromptRepoHints(chosen.repoFull)
 		hints.UnparkDecision = chosen.unparkDecision
 		hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
+		hints.FreezeExempt = h.taskFreezeExempt(chosen.repoFull, chosen.labels)
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 			chosen.targetBranch, false, h.writingGuideSection(), hints)
 		if chosen.stage != "" {
@@ -2611,6 +2612,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	hints := h.taskPromptRepoHints(chosen.repoFull)
 	hints.UnparkDecision = chosen.unparkDecision
 	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
+	hints.FreezeExempt = h.taskFreezeExempt(chosen.repoFull, chosen.labels)
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
 	if chosenDraft != nil {
@@ -2691,7 +2693,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
 		// #23930: a contributor without push access works from a fork whose
 		// base branch the relay brings up to date before the agent starts.
-		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch()),
+		// The freeze redirect matches the prompt's base
+		// (hivecommons/hive#26399) so the fork sync prepares the branch the
+		// task will actually use.
+		BaseBranch: taskBaseBranchForIssueFreeze(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch(), freezeFromHints(hints)),
 		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a

@@ -97,6 +97,12 @@ artifact** (PR, workflow run, dashboard state), never on intent.
       Evidence: agent/hive configuration change or operator note, plus the
       first post-freeze week of v4 history showing only security/critical
       traffic.
+      Mechanised since [#26399](https://github.com/hivecommons/hive/issues/26399)
+      as `project.repo_policies[].frozen_branches`
+      ([branch-freeze.md](branch-freeze.md)): recording the frozen line
+      refuses non-exempt PR requests at the relay, steers dispatched tasks
+      to the open line and states the freeze in every kick, so this row is
+      one config entry rather than a same-day scramble.
 - [ ] sec-check remains pointed at v4 (security fixes stay in scope).
       Evidence: same configuration artifact.
 
