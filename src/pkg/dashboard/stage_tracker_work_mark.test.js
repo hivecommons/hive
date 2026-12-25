@@ -1,7 +1,9 @@
 // The "PR in progress" and "Review" chevrons say whether somebody is on the item
-// (tracker-work-mark.js, from the server's `work` field and its `review`): a
-// filled dot while somebody is, pause bars when nobody is, and the reason in the
-// hover. Runs the shipped Simple row and the shipped Detailed strip.
+// (tracker-work-mark.js, from the server's `work` field and its `review`). In
+// the Simple row the chevron itself says it: solid with the worker's face, or
+// dimmed and reading "PR waiting" / "Review waiting", with no icon either way.
+// The Detailed strip and the Claimed chevron keep a filled dot or pause bars.
+// The reason is the hover. Runs the shipped Simple row and Detailed strip.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -49,28 +51,43 @@ const cases = [
   ['a clanker at work', { active: true, kind: 'clanker', login: 'sam', since: ago(1), last_push_at: ago(27) }, [], 'Working on it now: sam (clanker), for 1h. Last push 27h ago.'],
   ['the hive at work', { active: true, kind: 'hive', login: 'scanner', since: ago(0) }, [], 'Working on it now: scanner (hive).'],
   ['a person who just pushed', { active: true, kind: 'person', login: 'ann', since: ago(1), last_push_at: ago(1) }, [], 'Working on it now: ann (person), for 1h. Last push 1h ago.'],
-  ['nobody', { active: false, idle: 'nobody', last_push_at: ago(27) }, [], 'No one is working on this. Last push 27h ago.'],
-  ['nobody, no push on record', { active: false, idle: 'nobody', last_progress_at: ago(5) }, [], 'No one is working on this. Last activity 5h ago.'],
-  ['a draft nobody is on', { active: false, idle: 'nobody', last_push_at: ago(27) }, ['draft'], 'Draft. No one is working on this. Last push 27h ago.'],
-  ['held without a push', { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35), last_push_at: ago(40) }, [], 'Held by sam (clanker) for 35h with no push.'],
-  ['held, gone quiet after a push', { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35), last_push_at: ago(9) }, [], 'Held by sam (clanker) for 35h. Last push 9h ago.'],
+  ['nobody', { active: false, idle: 'nobody', last_push_at: ago(27) }, [], 'Waiting for a worker: no one is working on this. Last push 27h ago.'],
+  ['nobody, no push on record', { active: false, idle: 'nobody', last_progress_at: ago(5) }, [], 'Waiting for a worker: no one is working on this. Last activity 5h ago.'],
+  ['a draft nobody is on', { active: false, idle: 'nobody', last_push_at: ago(27) }, ['draft'], 'Draft. Waiting for a worker: no one is working on this. Last push 27h ago.'],
+  ['held without a push', { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35), last_push_at: ago(40) }, [], 'Waiting on sam (clanker): held for 35h with no push.'],
+  ['held, gone quiet after a push', { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35), last_push_at: ago(9) }, [], 'Waiting on sam (clanker): held for 35h. Last push 9h ago.'],
 ];
 
+// The Simple row says it with the fill: no dot, no bars, no column icon. A
+// screen reader hears "Working: ..." or "Waiting: ...", and the face of whoever
+// works stands after the words.
+function assertFill(chevron, work, line, name) {
+  const state = work.active ? 'working' : 'waiting';
+  assert.ok(!chevron.includes('ham-work-mark') && !chevron.includes('ham-work-' + (work.active ? 'waiting' : 'working')), name + ': ' + chevron);
+  assert.match(chevron, new RegExp('^<li class="ham-seg active ham-work-' + state + '"'), name);
+  const lead = work.active ? 'Working' : 'Waiting';
+  assert.ok(chevron.includes('<span class="ham-work-say" role="img" aria-label="' + (line.startsWith(lead) ? line : lead + ': ' + line) + '"></span><span class="ham-chevron-copy">'), name + ': ' + chevron);
+  assert.equal(chevron.includes('class="ham-claim-who"'), !!work.active, name + ': a face only while somebody works');
+  if (work.active) assert.ok(chevron.includes('data-claim-kind="' + work.kind + '"'), name);
+}
 for (const [view, render] of Object.entries(views)) {
   test(view + ': the lit PR in progress chevron names who is on it, or that nobody is', () => {
     for (const [name, work, modifiers, line] of cases) {
       const chevron = lit(render(Object.assign({}, PR, { work, modifiers })));
-      const marks = chevron.match(/class="ham-work-mark [^"]*"/g) || [];
-      assert.deepEqual(marks, ['class="ham-work-mark ' + (work.active ? 'ham-work-active' : 'ham-work-idle') + '"'], name);
-      assert.ok(chevron.includes('aria-label="' + line + '"'), name + ': ' + chevron);
+      if (view === 'Simple') assertFill(chevron, work, line, name);
+      else {
+        const marks = chevron.match(/class="ham-work-mark [^"]*"/g) || [];
+        assert.deepEqual(marks, ['class="ham-work-mark ' + (work.active ? 'ham-work-active' : 'ham-work-idle') + '"'], name);
+        assert.ok(chevron.includes('aria-label="' + line + '"'), name + ': ' + chevron);
+      }
       assert.deepEqual(hoverOf(chevron).slice(0, 2), [textOf(chevron), line], name + ': the hover is the full text, then who is on it');
       assert.ok(!/<(circle|path|svg)[^>]*(animate|spin)/.test(chevron), 'still');
     }
   });
   test(view + ': no mark on another chevron, or from a server without the field', () => {
     const work = { active: false, idle: 'nobody' };
-    assert.ok(!render(Object.assign({}, PR, { work, lit: 80, simple: { stage: 'Merge queue' } })).includes('ham-work-mark'));
-    assert.ok(!render(PR).includes('ham-work-mark'));
+    assert.ok(!/ham-work-(mark|say|working|waiting)/.test(render(Object.assign({}, PR, { work, lit: 80, simple: { stage: 'Merge queue' } }))));
+    assert.ok(!/ham-work-(mark|say|working|waiting)/.test(render(PR)));
   });
 }
 
@@ -98,14 +115,62 @@ for (const [view, render] of Object.entries(reviewViews)) {
     // Nobody works on the PR itself: that answer must not leak into Review.
     for (const [name, review, line] of reviewCases) {
       const chevron = render(Object.assign({}, REVIEW, { work: { active: !review.active, idle: 'nobody', review } }));
-      const marks = chevron.match(/class="ham-work-mark [^"]*"/g) || [];
-      assert.deepEqual(marks, ['class="ham-work-mark ' + (review.active ? 'ham-work-active' : 'ham-work-idle') + '"'], name);
-      assert.ok(chevron.includes('aria-label="' + line + '"'), name + ': ' + chevron);
+      if (view === 'Simple') assertFill(chevron, review, line, name);
+      else {
+        const marks = chevron.match(/class="ham-work-mark [^"]*"/g) || [];
+        assert.deepEqual(marks, ['class="ham-work-mark ' + (review.active ? 'ham-work-active' : 'ham-work-idle') + '"'], name);
+        assert.ok(chevron.includes('aria-label="' + line + '"'), name + ': ' + chevron);
+      }
       assert.deepEqual(hoverOf(chevron).slice(0, 2), [textOf(chevron), line], name + ': the hover is the full text, then who is on it');
     }
-    assert.ok(!render(Object.assign({}, REVIEW, { work: { active: false, idle: 'nobody' } })).includes('ham-work-mark'), 'an older server has no answer for Review');
+    const older = render(Object.assign({}, REVIEW, { work: { active: false, idle: 'nobody' } }));
+    assert.ok(!/ham-work-(mark|say|working|waiting)/.test(older), 'an older server has no answer for Review');
   });
 }
+// ---- the Simple row's words: "PR waiting", "Review waiting" ----
+const simpleWords = item => textOf(lit(views.Simple(item)));
+const idle = { active: false, idle: 'nobody' };
+const busy = { active: true, kind: 'clanker', login: 'sam', since: ago(1) };
+for (const [fact, words] of Object.entries({ '': 'PR waiting', draft: 'PR waiting · draft', red: 'PR waiting · red', conflicts: 'PR waiting · conflicts', 'fix owed': 'PR waiting · fix owed' })) {
+  test('Simple: a PR nobody works on reads "' + words + '"', () => {
+    const simple = { stage: 'PR in progress', fact };
+    const chevron = lit(views.Simple(Object.assign({}, PR, { work: idle, simple })));
+    assert.equal(textOf(chevron), words);
+    assert.equal(hoverOf(chevron)[0], words, 'the hover opens with the same words');
+    assert.match(hoverOf(chevron)[1], /^Waiting for a worker: /, 'then what it waits for');
+    const inProgress = 'PR in progress' + (fact ? ' · ' + fact : '');
+    assert.equal(simpleWords(Object.assign({}, PR, { work: busy, simple })), inProgress, 'somebody is working: the stage name stays');
+    assert.equal(simpleWords(Object.assign({}, PR, { simple })), inProgress, 'no answer from the server: the stage name stays');
+  });
+}
+test('Simple: a review nobody is on reads "Review waiting"', () => {
+  const words = (review, fact) => simpleWords(Object.assign({}, REVIEW, { simple: { stage: 'Review', fact }, work: { active: true, kind: 'clanker', login: 'sam', review } }));
+  assert.equal(words({ active: false, idle: 'no-reviewer' }), 'Review waiting');
+  assert.equal(words({ active: false, idle: 'ci' }, '2/5'), 'Review waiting · 2/5', 'the qualifier stays');
+  assert.equal(words({ active: false, idle: 'decision' }), 'Review waiting', 'not reviewed yet');
+  assert.equal(words({ active: true, kind: 'clanker', login: 'sam' }, '2/5'), 'Review · 2/5', 'somebody is reviewing');
+});
+test('Simple: a finished review keeps its words, on the dimmed fill', () => {
+  for (const review of [{ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 }, { active: false, idle: 'decision', finished: true }, { active: false, idle: 'reviewed' }]) {
+    const chevron = lit(views.Simple(Object.assign({}, REVIEW, { simple: { stage: 'Review', fact: 'passed' }, work: { active: false, idle: 'nobody', review } })));
+    assert.equal(textOf(chevron), 'Review · passed');
+    assert.match(chevron, /^<li class="ham-seg active ham-work-waiting"/);
+    assert.ok(!chevron.includes('ham-work-mark'));
+  }
+});
+test('Simple: the stage keeps its name in the payload; only the chevron reads "waiting"', () => {
+  const item = Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', fact: 'draft' } });
+  views.Simple(item);
+  assert.equal(item.simple.stage, 'PR in progress');
+  assert.deepEqual([ctx.stageTrackerWaitingWords('CI · 3/5', item, false), ctx.stageTrackerWaitingWords('PR in progress · draft', item, false)], ['CI · 3/5', 'PR waiting · draft']);
+});
+test('Simple: the dimmed fill keeps the stage colour and the text colour, in tokens', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
+  const waiting = css.match(/\.ham-simple \.ham-seg\.active\.ham-work-waiting \{[^}]*\}/)[0];
+  assert.match(waiting, /background: color-mix\(in srgb, var\(--amber\) \d+%, var\(--surface-2\)\)/);
+  assert.match(waiting, /color: var\(--text\)/);
+  assert.match(waiting, /box-shadow: inset [^;]*var\(--amber\)/);
+});
 test('Detailed: a Review track that is not lit has no mark', () => {
   const review = { active: false, idle: 'no-reviewer' };
   assert.ok(!reviewViews.Detailed(Object.assign({}, REVIEW, { lead: 'ci', work: { active: false, review } })).includes('ham-work-mark'));
@@ -128,9 +193,9 @@ test('the hover starts with the full chevron text, with and without a work line'
     for (const fact of ['fix owed', 'a fact so long that no chevron on any screen would ever show the end of it']) {
       for (const work of [undefined, { active: false, idle: 'nobody' }]) {
         const chevron = lit(render(Object.assign({}, PR, { work, simple: { stage: 'PR in progress', fact } })));
-        const words = view === 'Simple' ? 'PR in progress · ' + fact : 'Remediating';
+        const words = view === 'Simple' ? (work ? 'PR waiting · ' : 'PR in progress · ') + fact : 'Remediating';
         assert.equal(hoverOf(chevron)[0], words, view);
-        assert.equal(hoverOf(chevron)[1] === 'No one is working on this.', !!work, view);
+        assert.equal(hoverOf(chevron)[1] === 'Waiting for a worker: no one is working on this.', !!work, view);
       }
     }
   }
@@ -211,6 +276,29 @@ test('a Claimed chevron shows who holds it, for how long, and whether they are o
   }
 });
 
+test('Simple: a worked PR or review shows the worker\'s face as Claimed shows its holder, and none when nobody is named', () => {
+  const faces = { clanker: /src="https:\/\/avatars\.test\/sam[^>]*>[^]*data-icon="clanker"/, person: /src="https:\/\/avatars\.test\/sam/, hive: /data-icon="hive"/ };
+  for (const [kind, face] of Object.entries(faces)) {
+    const who = { active: true, kind, login: 'sam', since: ago(1) };
+    const rows = { 'PR in progress': Object.assign({}, PR, { work: who }), Review: Object.assign({}, REVIEW, { work: { active: false, idle: 'nobody', review: who } }) };
+    for (const [stage, item] of Object.entries(rows)) {
+      const chevron = lit(views.Simple(item));
+      const shown = chevron.match(/<span class="ham-claim-who"[^]*?<\/span>/g) || [];
+      assert.equal(shown.length, 1, kind + ' ' + stage + ': one face');
+      assert.match(shown[0], face, kind + ' ' + stage);
+      assert.ok(shown[0].includes('data-claim-kind="' + kind + '"') && shown[0].includes('sam (' + kind + ')'), kind + ' ' + stage);
+      assert.ok(!/ title=/.test(shown[0]), 'the chevron\'s hover is the one hover');
+      assert.ok(chevron.indexOf('ham-claim-who') > chevron.indexOf('ham-chevron-copy'), 'after the words');
+      assert.match(hoverOf(chevron)[1], /^(Working on|Reviewing) it now: sam \(/, 'the hover still names them');
+    }
+  }
+  const unnamed = lit(views.Simple(Object.assign({}, PR, { work: { active: true, kind: 'clanker' } })));
+  assert.match(unnamed, /^<li class="ham-seg active ham-work-working"/);
+  assert.ok(!unnamed.includes('ham-claim-who'), 'solid, and no invented face');
+  const waiting = lit(views.Simple(Object.assign({}, PR, { work: { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35) } })));
+  assert.ok(!waiting.includes('ham-claim-who'), 'no face while it waits');
+});
+
 test('Release claim is in the menu of a Claimed row, for those the endpoint lets', () => {
   const [ann] = claims.person, [sam] = claims.clanker;
   const action = (claimant, who, over) => ctx.stageTrackerClaimReleaseAction(Object.assign({}, CLAIMED, { claimant }, over), who);
@@ -230,7 +318,7 @@ test('Release claim is in the menu of a Claimed row, for those the endpoint lets
 test('a chevron too narrow for its words has a short form that keeps the qualifier', () => {
   const short = (words, parked, live) => ctx.stageTrackerChevronShort(words, parked, live);
   for (const [words, want] of Object.entries({
-    'Open · blocked': 'Blocked', 'PR in progress · fixing': 'Fixing', 'PR in progress · draft': 'Draft', 'PR in progress · fix owed': 'Fix owed', 'Review · 3/5': '3/5', 'Review · passed': 'Passed',
+    'Open · blocked': 'Blocked', 'PR in progress · fixing': 'Fixing', 'PR in progress · draft': 'Draft', 'PR waiting · draft': 'Draft', 'PR waiting': '', 'Review waiting': '', 'Review waiting · 2/5': '2/5', 'PR in progress · fix owed': 'Fix owed', 'Review · 3/5': '3/5', 'Review · passed': 'Passed',
     'Review · waits for merge train slot': 'Waiting', 'CI · 85/86 · 1st': '85/86 · 1st', 'Merge queue · 2nd': '2nd', 'Claimed · 12m': '12m', 'Actionable · claim released': 'Released',
     'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · workflow files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', 'PR in progress': '',
   })) assert.equal(short(words), want, words);
