@@ -70,19 +70,20 @@ func TestParseAgentSpecDefaultMode(t *testing.T) {
 
 func TestParseAgentSpecRejections(t *testing.T) {
 	cases := map[string]string{
-		"malformed yaml":    "name: [oops\n\tbad",
-		"missing name":      "backend: b\nmodel: m\n",
-		"missing backend":   "name: a\nmodel: m\n",
-		"missing model":     "name: a\nbackend: b\n",
-		"unknown mode":      "name: a\nbackend: b\nmodel: m\nmode: rogue\n",
-		"bad tools preset":  "name: a\nbackend: b\nmodel: m\ntools:\n  preset: nope\n",
-		"bad tools pattern": "name: a\nbackend: b\nmodel: m\ntools:\n  rules:\n    - action: deny\n",
-		"bad tools action":  "name: a\nbackend: b\nmodel: m\ntools:\n  rules:\n    - pattern: x\n      action: nope\n",
-		"bad allow empty":   "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [Read, \"\"]\n",
-		"bad allow mcp":     "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [mcp__github__get_issue]\n",
-		"bad allow pattern": "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [\"Bash(git status:*)\"]\n",
-		"bad allow default": "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [default]\n",
-		"bad allow shape":   "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [\"Read; rm -rf\"]\n",
+		"malformed yaml":         "name: [oops\n\tbad",
+		"missing name":           "backend: b\nmodel: m\n",
+		"missing backend":        "name: a\nmodel: m\n",
+		"missing model":          "name: a\nbackend: b\n",
+		"unknown mode":           "name: a\nbackend: b\nmodel: m\nmode: rogue\n",
+		"bad tools preset":       "name: a\nbackend: b\nmodel: m\ntools:\n  preset: nope\n",
+		"bad tools pattern":      "name: a\nbackend: b\nmodel: m\ntools:\n  rules:\n    - action: deny\n",
+		"bad tools action":       "name: a\nbackend: b\nmodel: m\ntools:\n  rules:\n    - pattern: x\n      action: nope\n",
+		"bad allow empty":        "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [Read, \"\"]\n",
+		"bad allow mcp":          "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [mcp__github__get_issue]\n",
+		"bad allow pattern":      "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [\"Bash(git status:*)\"]\n",
+		"bad allow default":      "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [default]\n",
+		"bad allow default case": "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [Read, Default]\n",
+		"bad allow shape":        "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [\"Read; rm -rf\"]\n",
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -1064,7 +1064,13 @@ func validateToolsAllow(agentName string, allow []string) error {
 		if strings.Contains(name, "(") {
 			return fmt.Errorf("agent %s: tools.allow[%d]: %q is a rule pattern, not a tool name; put Bash(command:*) patterns in tools.rules", agentName, i, name)
 		}
-		if name == "default" {
+		// Case-insensitive to match the launch-side drop in
+		// claudeAllowToolName (strings.EqualFold): a case variant that
+		// passed here would be dropped at launch, the filtered list
+		// would be empty, no --tools flag would be emitted, and the
+		// agent would start with the CLI's FULL default tool set — the
+		// opposite of the configured allowlist.
+		if strings.EqualFold(name, "default") {
 			return fmt.Errorf("agent %s: tools.allow[%d]: %q restores the CLI's default tool set; remove the allow list to get that instead of listing it", agentName, i, name)
 		}
 		if !validToolName.MatchString(name) {

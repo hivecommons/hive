@@ -618,6 +618,8 @@ func TestValidateTools(t *testing.T) {
 		{"allow mcp tool rejected", &ToolsConfig{Allow: []string{"mcp__github__get_issue"}}, true},
 		{"allow rule pattern rejected", &ToolsConfig{Allow: []string{"Bash(git status:*)"}}, true},
 		{"allow default rejected", &ToolsConfig{Allow: []string{"default"}}, true},
+		{"allow default case variant rejected", &ToolsConfig{Allow: []string{"Read", "Default"}}, true},
+		{"allow default upper rejected", &ToolsConfig{Allow: []string{"DEFAULT"}}, true},
 		{"allow non-identifier rejected", &ToolsConfig{Allow: []string{"Read; rm -rf"}}, true},
 		{"allow with preset and rules valid", &ToolsConfig{Preset: "advisory", Allow: []string{"Read"}, Rules: []ToolRule{{Pattern: "mcp__github__delete_*", Action: "deny"}}}, false},
 	}

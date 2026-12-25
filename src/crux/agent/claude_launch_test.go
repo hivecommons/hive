@@ -156,6 +156,13 @@ func TestClaudeToolRulesLaunchCmd_ToolAllowlist(t *testing.T) {
 	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{"Read", "default"}}); got != " --tools 'Read'" {
 		t.Errorf("claudeToolsAllowFlag must drop \"default\" beside real names; got %q", got)
 	}
+	// Case variants too: the launch filter compares case-insensitively, and
+	// validateToolsAllow rejects them for exactly this reason — a "Default"
+	// that survived validation would be dropped here, the list would filter
+	// to nothing real, and no --tools flag would mean the FULL default set.
+	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{"Read", "Default", "DEFAULT"}}); got != " --tools 'Read'" {
+		t.Errorf("claudeToolsAllowFlag must drop \"default\" case-insensitively; got %q", got)
+	}
 
 	// Backends without a --tools flag ignore the allowlist rather than
 	// failing to parse a flag they do not have.

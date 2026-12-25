@@ -152,7 +152,11 @@ func validateSpecTools(tools *SpecTools) error {
 		if strings.Contains(name, "(") {
 			return fmt.Errorf("skillreg: agent spec tools.allow[%d]: %q is a rule pattern, not a tool name; put Bash(command:*) patterns in tools.rules", i, name)
 		}
-		if name == "default" {
+		// Case-insensitive to match the launch-side drop in
+		// claudeAllowToolName: a case variant that passed here would be
+		// dropped at launch and the agent would start with the CLI's
+		// FULL default tool set, the opposite of the allowlist.
+		if strings.EqualFold(name, "default") {
 			return fmt.Errorf("skillreg: agent spec tools.allow[%d]: %q restores the CLI's default tool set; omit allow for that", i, name)
 		}
 		if !specToolNameRe.MatchString(name) {
