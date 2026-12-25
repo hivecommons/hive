@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"strconv"
+	"strings"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
@@ -35,10 +36,21 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 	ctx, cancel := context.WithTimeout(context.Background(), clankerLaneSupersededVerifyTimeout)
 	defer cancel()
 	gh := s.deps.GHClient
+	// The blocker is read before anything is written, as a relay's blocked
+	// verdict reads its own (RecordVerdictBlocker): a number that names nothing
+	// readable and open must not park the issue, because a `blocked` label that
+	// nothing can lift would hide it from the owner for good.
+	if summary, found, err := gh.IssueSummary(ctx, m[1], blocker); err != nil || !found || summary.State != "open" {
+		s.logger.Info("lane blocked report: named blocker unreadable, missing or closed; the owner is asked instead", "repo", full, "number", number, "blocker", m[1]+"#"+m[2], "error", err)
+		return false
+	}
 	// The marker first: a `blocked` label with no marker is one nothing lifts.
 	// pr= also covers an issue: the sweep reads it as one when no such pull
-	// request exists.
-	comment := ghpkg.BlockedOnMarker(m[1], blocker) + "\nWaiting for " + m[1] + "#" + m[2] + ". The hive offers this issue again when that closes. A worker reported: " + workerFindingText(reason) + "."
+	// request exists. The worker's sentence carries no `<` either: the marker
+	// sanitizer's output could still form one (`<!` plus two em dashes), and a
+	// second hive:blocked-on inside this hive-authored comment would be read by
+	// the sweep as real.
+	comment := ghpkg.BlockedOnMarker(m[1], blocker) + "\nWaiting for " + m[1] + "#" + m[2] + ". The hive offers this issue again when that closes. A worker reported: " + strings.ReplaceAll(workerFindingText(reason), "<", "&lt;") + "."
 	if err := gh.CreateIssueComment(ctx, full, number, comment); err != nil { // writeback:solicited the worker's own blocked report on this item
 		s.logger.Warn("lane blocked report: posting the blocked-on marker failed; the owner is asked instead", "repo", full, "number", number, "error", err)
 		return false
