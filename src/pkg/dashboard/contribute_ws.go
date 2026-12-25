@@ -1497,11 +1497,11 @@ func activityPRLink(prURL string) (string, string) {
 	return "https://" + u.Host + "/" + repo + "/pull/" + strconv.Itoa(n), repo + "#" + strconv.Itoa(n)
 }
 
-// activityFailureReason scrubs (emails, links, tokens, repo refs) and bounds
-// (scrubBattleLogText caps at 120 runes) a relay-reported failure reason for
-// the public activity feed.
+// activityFailureReason scrubs a relay-reported reason for the public activity
+// feed and bounds it at maxFailureReasonLen, like the run log. The page
+// shortens a long one and shows the rest on request.
 func activityFailureReason(reason string) string {
-	return scrubBattleLogText(reason)
+	return truncateFailureReason(scrubPublicText(redactTokens(reason)))
 }
 
 // advisorInfo is the optional trailing argument to addActivity: the advisor
