@@ -984,7 +984,7 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		return prstage.CauseApprovalDeskWithheld
 	case strings.HasPrefix(reason, prstage.FiledForHelpReasonPrefix):
 		target, filer, _ := strings.Cut(strings.TrimPrefix(reason, prstage.FiledForHelpReasonPrefix), ":")
-		return target + " carries `" + hgithub.FiledForHelpMarker(filer) + "`: this PR's agent filed the issue for outside help. Leave it to another contributor, approve this pull request's current head (a GitHub Approve, the dashboard's Approve, `/hive decision approve`), or have a maintainer remove the marker from the issue to release this PR"
+		return target + " carries `" + hgithub.FiledForHelpMarker(filer) + "`: this PR's agent filed the issue for outside help. The merge gate holds this PR while someone else has taken " + target + ", and releases it on its own once nobody has; while it is taken, approve this pull request's current head (a GitHub Approve, the dashboard's Approve, `/hive decision approve`), or have a maintainer remove the marker from the issue to release this PR"
 	case strings.HasPrefix(reason, "linked-issue:"):
 		if kind, issue, label, ok := prstage.ParseLinkedIssueReason(reason); ok {
 			ref := "#" + strconv.Itoa(issue)

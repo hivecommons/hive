@@ -89,6 +89,14 @@ test('Needs decision comes with something to press, or not at all', () => {
   }
 });
 
+test('a PR parked on its own filed-for-help issue names the park on the chevron', () => {
+  const app = load();
+  // hivecommons/hive#26992: the park used to read only "Review", with the
+  // reason hidden behind the Needs decision pill's tooltip.
+  const html = row(app, { stage: 'Review', fact: 'filed for help', needs_decision: true, why: 'guide, which opened this PR, filed #134 without claiming it, so the hive holds this PR for someone else' });
+  assert.deepEqual(lit(html), ['Review · filed for help']);
+});
+
 test('an early-stage row nobody is moving offers Let hive decide, and Approve only where it moves the item', () => {
   const app = load();
   const issue = simple => app.stageTrackerSimpleRowHtml({ kind: 'issue', repo: 'acme/api', number: 3, title: 'Broken', simple }, [], { nowMs: NOW, items: [] });

@@ -121,6 +121,9 @@
     };
     const STAGE_TRACKER_SIMPLE_STILL_HELD = 'decided, still held';
     const STAGE_TRACKER_SIMPLE_PASSED = 'passed';
+    // A PR parked at 085 on the filed-for-help issue its own agent filed
+    // names the park on the chevron (hivecommons/hive#26992).
+    const STAGE_TRACKER_SIMPLE_FILED_FOR_HELP = 'filed for help';
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
     // What a chevron nobody is on reads in place of its stage name. The stage
     // itself (simple.stage, the filters, the counts) keeps its name.
@@ -143,6 +146,7 @@
     //   Review · 2/5          somebody is reviewing, or the server does not say
     //   Review waiting        nobody is, and the review is not finished
     //   Review · passed
+    //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
     // work ('working' / 'waiting' / ''), finished (the review is). parked is
@@ -167,7 +171,7 @@
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
       else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
-      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && fact === STAGE_TRACKER_SIMPLE_PASSED) said = fact;
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && (fact === STAGE_TRACKER_SIMPLE_PASSED || fact === STAGE_TRACKER_SIMPLE_FILED_FOR_HELP)) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };

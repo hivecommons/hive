@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.420.3)
+
+### Fixed
+
+- A pull request by the agent that filed its issue for outside help is no longer parked at `stage/085-needs-decision` waiting for the owner when nobody else ever took the issue: the merge gates now release it on their own, and park it only while someone else holds a claim on the issue, is assigned to it, or has another open pull request (a draft included) for it; when GitHub cannot be read, nothing merges on that pass. When the pull request names several issues its agent filed for help, every one of them must be untaken before it is released, and a hold or blocked label on a marked issue still parks the pull request; while a park stands, the Activity Monitor's Simple-view chevron names it (*Review · filed for help*) instead of reading only "Review" with Needs decision ([#26992](https://github.com/hivecommons/hive/issues/26992)).
+
+## 2026-12-25 (v6.420.2)
+
+### Fixed
+
+- A hive no longer self-reports `unclassified_error_repeated` when a relay whose role serves no issues from the contribute websocket (a CI-maintainer role whose work is pull requests, or a producer role) keeps polling for tasks: the "refusing task: agent role has no work lane" warning is the lane policy working as designed and is now treated as benign by the fleet report, while a role that is not permitted at all stays reportable ([#27026](https://github.com/hivecommons/hive/issues/27026)).
+- In the Activity Monitor's Simple view the lit chevron now always shows its whole label on one line ("PR in progress", "Open · blocked", "Actionable · hold", "Review · passed") instead of a cut or shortened one, and no longer draws a stage icon before it. The lit column grows to fit its words and the worker's avatar while the icon-only columns give up the room, at desktop, tablet and phone widths; the Detailed view is unchanged ([#27047](https://github.com/hivecommons/hive/issues/27047)).
+
 ## 2026-12-25 (v6.420.1)
 
 ### Fixed
