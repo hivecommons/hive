@@ -3519,10 +3519,12 @@ runs on a head a worker released as `no_work_needed`. Turn it on under
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
 
-A job's own `timeout-minutes` also ends the run `cancelled`. The hive re-runs
-such an optional run like a `timed_out` one, but only when GitHub's annotation on
+A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
+that timed out or never got a runner (not on the `no_work_needed` path, which
+leaves every cancelled run alone), the hive re-runs it like a `timed_out` one, but only when GitHub's annotation on
 every cancelled job says the job exceeded its maximum execution time. A person's
-cancel or a concurrency group leaves no such annotation. So that a person's cancel
+cancel or a concurrency group leaves no such annotation, though a job's own code
+can print one with the same words. So that a person's cancel
 stands, every other cancelled run is left alone, and once only those hold the head back the
 pull request is parked at 085 as `ci-rerun-cancelled:<workflow>`. The separate
 one-time re-run of a cancelled *required* check on an approved head

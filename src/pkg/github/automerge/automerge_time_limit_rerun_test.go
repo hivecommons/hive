@@ -61,3 +61,38 @@ func TestRunCutOffByItsTimeLimitIsRerun(t *testing.T) {
 		}
 	}
 }
+
+// The never-got-a-runner path also re-runs a run cut off by its time limit
+// that sits on the same head.
+func TestTimeLimitRunBesideUnassignedRunnerRunIsRerun(t *testing.T) {
+	f := newCIRerunFixture(t, 9140, "cancelled", 1)
+	f.jobs = []map[string]any{{"id": 901, "run_id": 77, "name": "mutation", "status": "completed", "conclusion": "cancelled", "runner_id": 5, "steps": []any{}}}
+	f.annotation = "The job has exceeded the maximum execution time of 1h0m0s"
+	served := f.api.extra
+	reran := 0
+	f.api.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		run := func(id int, name, conclusion string) map[string]any {
+			return map[string]any{"id": id, "name": name, "workflow_id": id, "run_number": 1, "run_attempt": 1,
+				"head_sha": f.head, "status": "completed", "conclusion": conclusion}
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/actions/runs"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "workflow_runs": []map[string]any{
+				run(77, "Link check", "cancelled"), run(78, "Build", "failure")}})
+		case strings.Contains(r.URL.Path, "/actions/runs/78/attempts/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "jobs": []map[string]any{
+				{"id": 906, "run_id": 78, "name": "build", "status": "completed", "conclusion": "cancelled", "runner_id": 0, "steps": []any{}}}})
+		case strings.HasSuffix(r.URL.Path, "/check-runs/906/annotations"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"annotation_level": "failure", "message": "The job was not acquired by Runner of type hosted even after multiple attempts"}})
+		case strings.Contains(r.URL.Path, "/actions/runs/78/rerun"):
+			reran++
+			w.WriteHeader(http.StatusCreated)
+		default:
+			return served(w, r)
+		}
+		return true
+	}
+	if rec := f.pass(t, "ci-failed-run:Build=failure", &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 || reran != 1 {
+		t.Fatalf("reason %q, re-runs: cut off %d, no runner %d, want one each", rec.Reason, f.reruns, reran)
+	}
+}
