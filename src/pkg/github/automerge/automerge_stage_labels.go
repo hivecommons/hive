@@ -235,7 +235,7 @@ type StageLabelPolicy struct {
 	// maintainer at 085 with reason `workflow-approval-required:held-runs:<ids>`.
 	// A nil result is unknown; a non-nil empty result reports no hold. An
 	// unknown result cannot replace an existing same-head held-runs park
-	// with pending CI. A nil callback disables that check.
+	// with 050, 060 or 090. A nil callback disables that check.
 	HeldWorkflowRuns func(repo string, number int, head string) []int64
 	// TransientCITriaged reports whether the hive's own `hive-ci-transient`
 	// triage covers every failing check run on the PR head (repo
@@ -1671,11 +1671,15 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		verdict, role, obs := resolveStage(list)
 		key := stageKey(obs.Owner, obs.Repo, obs.Number)
 		if policy.HeldWorkflowRuns != nil && obs.HeldWorkflowRuns == nil && obs.HeadSHA != "" &&
-			!verdict.Terminal && (verdict.Stage == stagelabels.ReviewPending || verdict.Stage == stagelabels.Reviewed) &&
-			classifyCIReason(obs.Reason) == ciReasonPending && stagelabels.Current(obs.Labels) == stagelabels.NeedsDecision {
-			// A missing check is not evidence that approval is no longer
-			// needed. Keep both the label and the recorded held-run reason
-			// until the CI index has an answer for this head (#23476).
+			!verdict.Terminal && (verdict.Stage == stagelabels.ReviewPending || verdict.Stage == stagelabels.Reviewed || verdict.Stage == stagelabels.ReadyForHumanMerge) &&
+			stagelabels.Current(obs.Labels) == stagelabels.NeedsDecision {
+			// Neither a missing check nor a lane that stopped at another gate
+			// is evidence that approval is no longer needed. Keep both the
+			// label and the recorded held-run reason until the CI index has an
+			// answer for this head (#23476). The lane's reason does not matter:
+			// an admission reason (`contributor-lane:no-claim`) arrives here as
+			// a 090 candidate and is refined to 050 or 060 only below, so a
+			// restart dropped the park (hivecommons/hive#26877).
 			if prev, ok := store.Get(key); ok && prev.Stage == stagelabels.NeedsDecision &&
 				strings.EqualFold(prev.ActivityHead, obs.HeadSHA) && strings.HasPrefix(prev.Reason, prstage.WorkflowRunsHeldPrefix) {
 				result.Skipped++
