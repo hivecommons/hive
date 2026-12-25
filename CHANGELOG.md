@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.0)
+
+### Added
+
+- An owner can now turn the automatic re-runs of red optional CI runs on and off without editing `hive.yaml` ([#26869](https://github.com/hivecommons/hive/issues/26869)). **Settings → Features → Auto-merge → Re-run red optional CI runs** has the switch, the number of re-runs per workflow run and the wait for a required check that never reports, and the admin MCP's `auto_merge.update` takes the same three settings. They change `auto_merge.ci_rerun`, stay off by default, and apply on the next pass with no restart.
+
 ## 2026-12-25 (v6.413.10)
 
 ### Fixed
