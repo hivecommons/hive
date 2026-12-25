@@ -1807,6 +1807,13 @@ only.
   `{"repo_required_checks": {"org/a": ["build-and-test"]}}` gives `org/a`
   its own non-empty check list. Send `null` for that repository to restore
   the hive-wide `required_checks`. The preview sends only changed repositories.
+- **Re-running red optional CI runs:** `{"ci_rerun_enabled": true}` turns on
+  `auto_merge.ci_rerun`. `ci_rerun_max_per_head` is the number of re-runs of
+  one workflow run (0 is the default, 2), and
+  `ci_rerun_required_check_report_grace` is a duration (`"0s"` turns the
+  missing-check rule off). Turning the re-runs on, or allowing more of them, is
+  named as widening. The preview does not check that the GitHub App has Actions
+  write, which the re-runs need.
 - **Entries you do not name are kept.** The endpoint replaces each list and
   map it is sent, so the preview reads the current settings and sends the
   merged whole value. It shows every change before and after.

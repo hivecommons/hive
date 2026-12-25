@@ -41,6 +41,10 @@ const (
 var (
 	mergedPRAlreadyDonePattern = regexp.MustCompile(`(?i)\bmerged\s+(?:pull\s+request|PR)\s*#\d+\b`)
 	alreadyDoneReasonPattern   = regexp.MustCompile(`(?i)\b(?:already\s+(?:resolved|fixed|implemented|merged|done)|no[-\s]?op)\b`)
+	// workLeftPattern matches a report that names work still to do. A report can
+	// cite a merged pull request for one part of an issue and say in the same
+	// sentence that another part is open.
+	workLeftPattern = regexp.MustCompile(`(?i)\bwhat(?:'s| is)? (?:remains|left)\b|\bnot (?:yet )?done\b|\b(?:keep|leave) (?:this|the) issue open\b`)
 )
 
 // settleIssueFromVerdict turns a no_work_needed verdict's citation into a
@@ -133,6 +137,13 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 			continue
 		}
 		claim := res.Claim
+		if claim.MergedPR && workLeftPattern.MatchString(reason) {
+			const why = "the report itself says work is left"
+			h.logger.Info("[contribute-ws] verdict settle: reference does not settle the issue",
+				"repo", repo, "number", number, "ref", ref.String(), "reason", why)
+			refused = append(refused, ref.String()+": "+why)
+			continue
+		}
 		if !claim.MergedPR && reporter != "" && strings.EqualFold(strings.TrimSpace(claim.PRAuthor), reporter) {
 			// hivecommons/hive#7890: an OPEN PR settles the issue only when
 			// someone OTHER than the reporter is on it. The reporter citing

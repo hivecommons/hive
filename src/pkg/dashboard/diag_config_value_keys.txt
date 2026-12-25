@@ -49,6 +49,9 @@ auto_merge.max_merges
 auto_merge.min_head_age
 auto_merge.self_authored
 auto_merge.require_current_base_default
+auto_merge.ci_rerun.enabled
+auto_merge.ci_rerun.max_per_head
+auto_merge.ci_rerun.required_check_report_grace
 auto_merge.native_merge_queue.enabled
 auto_merge.native_merge_queue.repos[*]
 # Review gate: a boolean naming whether a trusted merger's APPROVED review
