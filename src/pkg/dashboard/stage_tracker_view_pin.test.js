@@ -68,7 +68,7 @@ function makePage(rows, opts) {
     ${PIN_SRC}
     return { pick: hamViewPinPick, delta: hamViewPinDelta, capture: hamViewPinCapture, apply: hamViewPinApply, active: hamViewPinActive, drop: hamViewPinDrop, selfScrolling: hamViewPinSelfScrolling,
       mutated: hamViewPinMutated, following: () => _hamViewPinFollowing, followUntil: () => _hamViewPinFollowUntil,
-      setMenu: m => { _stageTrackerMenu = m; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
+      setMenu: m => { _stageTrackerMenu = m; }, touch: (key, at) => { _hamViewPinTouched = { key, at }; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
   page.api = api;
   page.topOf = key => { const i = page.rows.findIndex(r => r.key === key); return i < 0 ? null : rowTop(i); };
   return page;
@@ -181,6 +181,14 @@ test('the row under the pointer, the focus or an open row menu is the one held',
   assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#15');
   p.api.setMenu({ items: [{ key: 'o/r/issue#14' }] });
   assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#14', 'the menu row wins over the pointer');
+  // a row the viewer pressed outranks the pointer for a while (the confirm dialog moved the pointer away)
+  p.api.setMenu(null);
+  p.api.touch('o/r/issue#16', p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#16');
+  p.now += 60000;
+  assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#15', 'and then the pointer row leads again');
+  p.api.setMenu({ items: [{ key: 'o/r/issue#14' }] });
+  p.api.capture();
   const before = p.topOf('o/r/issue#14');
   // a row between the top of the viewport and the menu row grows (it was expanded by a refresh)
   p.rows.find(r => r.key === 'o/r/issue#12').h = 260;

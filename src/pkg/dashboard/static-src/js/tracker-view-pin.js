@@ -38,10 +38,16 @@
     // arriving one grows for 220ms; each phase starts with a DOM change that
     // restarts this window, so it only has to outlast the longest one.
     const HAM_VIEW_PIN_FOLLOW_MS = 1200;
+    // A row the viewer pressed stays the preferred anchor this long: its
+    // action's confirm dialog takes the focus and the pointer elsewhere, and
+    // the refresh that shows the result lands a few seconds later.
+    const HAM_VIEW_PIN_TOUCHED_MS = 15000;
     let _hamViewPin = null;
+    let _hamViewPinTouched = { key: '', at: 0 };
     let _hamViewPinSelfScrollAt = 0;
     let _hamViewPinFollowUntil = 0;
     let _hamViewPinFollowing = false;
+    let _hamViewPinLookQueued = false;
     let _hamViewPinObserver = null;
 
     // Pure: the anchor candidates, best first. rows is the panel's keyed
@@ -124,7 +130,9 @@
       return bottom;
     }
     // The row the viewer is acting on: the open row menu's, the focused
-    // one, the one under the pointer, or one they expanded. '' when none.
+    // one, the one they last pressed, the one under the pointer, or one they
+    // expanded. '' when none. A preferred row that is not on screen is
+    // ignored by hamViewPinPick.
     function hamViewPinPreferKey(panel) {
       try {
         if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
@@ -132,6 +140,8 @@
       const a = document.activeElement;
       const focused = a && a !== document.body && panel.contains(a) && a.closest ? a.closest('.ham-row[data-ham-key]') : null;
       if (focused) return focused.getAttribute('data-ham-key');
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (_hamViewPinTouched.key && now - _hamViewPinTouched.at < HAM_VIEW_PIN_TOUCHED_MS) return _hamViewPinTouched.key;
       const hovered = panel.querySelector('.ham-row[data-ham-key]:hover');
       if (hovered) return hovered.getAttribute('data-ham-key');
       // A row the viewer opened (its details or its notes) is the one being read.
@@ -184,7 +194,8 @@
     }
 
     // Put the anchor row back where it was. Returns the pixels scrolled.
-    function hamViewPinApply() {
+    // light (the per-frame follow) skips the re-measure when nothing moved.
+    function hamViewPinApply(light) {
       const pin = _hamViewPin;
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
@@ -193,6 +204,7 @@
       const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
       if (!hit) { hamViewPinCapture(); return 0; }
       let moved = 0;
+      if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
       if (Math.abs(hit.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX) {
         const before = window.scrollY;
         window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
@@ -214,12 +226,21 @@
     function hamViewPinFollowFrame() {
       const now = performance.now();
       if (now >= _hamViewPinFollowUntil || document.hidden) { _hamViewPinFollowing = false; return; }
-      hamViewPinApply();
+      hamViewPinApply(true);
       requestAnimationFrame(hamViewPinFollowFrame);
     }
     // Something changed: correct now (before the next paint) and keep
     // correcting on every frame while animations and late layout play out.
     function hamViewPinKick() {
+      // No tracker row on screen: nothing to hold. The dashboard changes
+      // somewhere on most frames, so only look again once per frame for the
+      // list having come into view.
+      if (!_hamViewPin) {
+        if (_hamViewPinLookQueued || typeof requestAnimationFrame !== 'function') return;
+        _hamViewPinLookQueued = true;
+        requestAnimationFrame(function() { _hamViewPinLookQueued = false; if (!_hamViewPin) hamViewPinCapture(); });
+        return;
+      }
       hamViewPinApply();
       if (typeof requestAnimationFrame !== 'function') return;
       _hamViewPinFollowUntil = performance.now() + HAM_VIEW_PIN_FOLLOW_MS;
@@ -271,6 +292,12 @@
       if (document.fonts && typeof document.fonts.addEventListener === 'function') document.fonts.addEventListener('loadingdone', hamViewPinKick);
       // The pointer or focus moving to another row makes that row the one to hold.
       document.addEventListener('focusin', hamViewPinCapture, true);
+      document.addEventListener('pointerdown', function(e) {
+        const row = e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
+        if (!row) return;
+        _hamViewPinTouched = { key: row.getAttribute('data-ham-key'), at: performance.now() };
+        hamViewPinCapture();
+      }, { capture: true, passive: true });
       document.addEventListener('pointerover', function(e) {
         const row = e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
         if (row && (!_hamViewPin || _hamViewPin.cands[0].key !== row.getAttribute('data-ham-key'))) hamViewPinCapture();
