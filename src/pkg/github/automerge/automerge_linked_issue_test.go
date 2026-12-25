@@ -457,6 +457,62 @@ func TestFiledForHelpReleaseLetsTheFilersPRMerge(t *testing.T) {
 	}
 }
 
+// An approve bound to the PR's current head (a GitHub Approve, the
+// dashboard's Approve, `/hive decision approve`) lifts the filed-for-help
+// park for that PR (hivecommons/hive#27010): the row leaves 085 and the
+// review starts, instead of waiting for someone to remove the marker from
+// the issue by hand. An approve on another head lifts nothing, and a hold
+// on the marked issue is never lifted by a decision — including on a
+// target the linked-issue gate never reads, one the PR names only by a
+// plain mention rather than a closing keyword.
+func TestFiledForHelpParkReleasedByDecisionOnPR(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		head       string
+		labels     []string
+		body       string
+		wantReason string
+	}{
+		{name: "decision on head lifts the park", head: "sha7"},
+		{name: "decision on another head does not", head: "sha6", wantReason: "filed-for-help:acme/widget#42:scanner"},
+		{name: "a hold on the marked issue is never lifted", head: "sha7", labels: []string{"hold"}, wantReason: "linked-issue:hold:#42:hold"},
+		{name: "a hold on a plain-mention target is never lifted", head: "sha7", labels: []string{"hold"}, body: "#42\n\n-- hive: agent=scanner", wantReason: "linked-issue:hold:#42:hold"},
+		{name: "decision on head lifts the park on a plain-mention target", head: "sha7", body: "#42\n\n-- hive: agent=scanner"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merges := 0
+			api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+			defer api.Close()
+			front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), labels: tc.labels})
+			defer srv.Close()
+			if tc.body == "" {
+				tc.body = "Closes #42\n\n-- hive: agent=scanner"
+			}
+			front.setBody(tc.body)
+			decisions := review.NewHumanChangeRequests("")
+			if err := decisions.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: tc.head, Actor: "bob", Kind: review.HumanChangeRequestKindApprove, Source: review.HumanChangeRequestSourceDecision, SourceID: 1}); err != nil {
+				t.Fatal(err)
+			}
+			c := newAutoMergeSweepClient(srv.URL)
+			c.humanChangeRequests = decisions
+			_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if merges != wantMerges {
+				t.Fatalf("merges = %d, want %d", merges, wantMerges)
+			}
+		})
+	}
+}
+
 // The configured dashboard hold (hive-pause/<id>) on the issue counts, via
 // the transport's hold predicate.
 func TestLinkedIssueGateHonorsHivePauseHold(t *testing.T) {

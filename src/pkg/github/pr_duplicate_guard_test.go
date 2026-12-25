@@ -68,6 +68,13 @@ type guardServer struct {
 
 func (g *guardServer) start(t *testing.T) *httptest.Server {
 	t.Helper()
+	// Every guardServer PR's head sha is "sha<number>", and prChangedFiles
+	// caches file lists package-wide keyed on repo#number@sha. Two tests
+	// that give one PR number different files would otherwise read each
+	// other's list: the overlap check then saw a cached [app.py] for #640
+	// instead of [Justfile] (hivecommons/hive#27022).
+	resetDupCache()
+	t.Cleanup(resetDupCache)
 	enc := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)

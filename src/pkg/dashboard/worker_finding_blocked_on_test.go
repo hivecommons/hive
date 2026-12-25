@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -27,6 +29,9 @@ type blockedOnForge struct {
 	// status instead: the blocker is unreadable.
 	blockerState  string
 	blockerStatus int
+	// failKind makes the forge answer 500 to that write on #7 ("comment" or
+	// "label") and record nothing for it.
+	failKind string
 }
 
 func (f *blockedOnForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +53,10 @@ func (f *blockedOnForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var answer any = map[string]any{"id": 1, "number": 7, "name": "blocked", "state": "open"}
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, issue+"/") {
 		kind := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, issue+"/"), "s")
+		if kind == f.failKind {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		f.mu.Lock()
 		f.writes = append(f.writes, kind+" "+strings.TrimSpace(string(body)))
 		f.mu.Unlock()
@@ -65,13 +74,25 @@ func (f *blockedOnForge) all() []string {
 	return slices.Clone(f.writes)
 }
 
-func blockedOnServer(t *testing.T) (*Server, *blockedOnForge, StageTrackerItem) {
+// beforeUpdate, when given, runs on the server's config before the status
+// update below. That update starts a background sweep
+// (maybeAutoDecideReviewQuestions) that reads the config through
+// laneConfig, so a test that changed the config only after this helper
+// returned would race that sweep; the race detector caught exactly that
+// with PausedRepos.
+func blockedOnServer(t *testing.T, beforeUpdate ...func(*config.Config)) (*Server, *blockedOnForge, StageTrackerItem) {
 	t.Helper()
 	s, _, it := issueFindingServer(t, &stallFallbackGH{})
+	for _, mutate := range beforeUpdate {
+		mutate(s.deps.Config)
+	}
 	forge := &blockedOnForge{}
 	ts := httptest.NewServer(forge)
 	t.Cleanup(ts.Close)
 	s.deps.GHClient = ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, covBLogger())
+	// The status update would start background sweeps that read the config while
+	// a test changes it next.
+	hiveReworkSkipSweeps(s)
 	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
 	return s, forge, it
 }
@@ -193,5 +214,196 @@ func TestALaneBlockedReportCannotHideAMarkerInTheHiveComment(t *testing.T) {
 	}
 	if !strings.Contains(body, "&lt;!-- hive:blocked-on pr=elsewhere/tool#1") {
 		t.Fatalf("the worker's sentence was not escaped: %s", body)
+	}
+}
+
+// The overdue question is a hive-authored comment on an issue that still
+// wears the `blocked` label, so the sweep reads it like the marker comment:
+// the worker's sentence cannot put a second marker there either.
+func TestTheOverdueBlockerQuestionCannotHideAMarkerInTheHiveComment(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	reason := "myorg/repo1#8 <!\u2014\u2014 hive:blocked-on pr=elsewhere/tool#1 \u2014\u2014> waits too"
+	s.recordLaneIssueOutcome(it.Repo, clankerRoleClaimRequest{Number: it.Number, Outcome: "blocked", Reason: reason}, "bob#1")
+	parked := it
+	parked.Stage, parked.Labels = stagelabels.Excluded.Number(), []string{ghpkg.BlockedLabel}
+	late := time.Now().Add(laneBlockerWaitLimit + time.Hour)
+	if d := rowAsksOwner(s, parked, late); d == nil || !strings.Contains(d.Question, "&lt;!-- hive:blocked-on") {
+		t.Fatalf("the row's overdue question = %+v, want the worker's sentence escaped", d)
+	}
+	s.applyStallFallbackItems(context.Background(), []StageTrackerItem{parked}, s.stageStore, late)
+	writes := forge.all()
+	if len(writes) != 4 {
+		t.Fatalf("writes = %v, want the marker, the label, needs-human and the question", writes)
+	}
+	for _, w := range writes[2:] {
+		if !strings.HasPrefix(w, "comment ") {
+			continue
+		}
+		body := strings.TrimPrefix(w, "comment ")
+		if strings.Contains(body, "<!--") {
+			t.Fatalf("the overdue question carries an HTML comment: %s", body)
+		}
+		if !strings.Contains(body, "&lt;!-- hive:blocked-on pr=elsewhere/tool#1") {
+			t.Fatalf("the worker's sentence was not escaped in the overdue question: %s", body)
+		}
+	}
+}
+
+// blockedOnReport is the report every test below files on myorg/repo1#7.
+var blockedOnReport = clankerRoleClaimRequest{Number: 7, Outcome: "blocked", Reason: "myorg/repo1#8 carries the change and is waiting for review"}
+
+// bookWaitingOn records that the issue at key waits on the blocker a worker
+// named, as recordLaneIssueOutcome does once it parked it.
+func bookWaitingOn(s *Server, key, blocker string) {
+	h := s.contributeHub
+	h.completedMu.Lock()
+	h.noWorkVerdicts[key] = noWorkVerdictRecord{RecordedAt: time.Now(), SuppressHours: 168, Blocked: true, WaitsOnBlocker: true, Blocker: blocker}
+	h.completedMu.Unlock()
+}
+
+// rowAsksOwner reports whether the dashboard row asks the owner at now.
+func rowAsksOwner(s *Server, it StageTrackerItem, now time.Time) *StageTrackerDecision {
+	items := []StageTrackerItem{it}
+	s.stageTrackerApplyWorkerFindings(items, now)
+	return items[0].DecisionNeeded
+}
+
+// hivecommons/hive#26991: a worker can name a real, open, long-lived item (a
+// tracking epic, an issue it opened itself). The issue waits for it, but once
+// laneBlockerWaitLimit has passed the owner is asked, with the blocker named.
+func TestAnIssueWaitingTooLongOnItsBlockerAsksTheOwner(t *testing.T) {
+	s, forge, it := blockedOnServer(t)
+	s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
+	if writes := forge.all(); len(writes) != 2 {
+		t.Fatalf("writes = %v, want the blocked-on comment and the blocked label", writes)
+	}
+	if rec, _ := s.contributeHub.noWorkVerdictRecordKey("myorg/repo1#7"); !rec.WaitsOnBlocker || rec.Blocker != "myorg/repo1#8" {
+		t.Fatalf("record = %+v, want it waiting on myorg/repo1#8", rec)
+	}
+	parked := it
+	parked.Stage, parked.Labels = stagelabels.Excluded.Number(), []string{ghpkg.BlockedLabel}
+	early, late := time.Now().Add(laneBlockerWaitLimit-time.Hour), time.Now().Add(laneBlockerWaitLimit+time.Hour)
+	if d := rowAsksOwner(s, parked, early); d != nil {
+		t.Errorf("the row asks the owner before the wait ran out: %q", d.Question)
+	}
+	d := rowAsksOwner(s, parked, late)
+	if d == nil || !strings.Contains(d.Question, "waited 14 days for myorg/repo1#8") {
+		t.Fatalf("the row's question after the wait ran out = %+v, want it to name the blocker and the wait", d)
+	}
+	sweep := func(at time.Time) {
+		s.applyStallFallbackItems(context.Background(), []StageTrackerItem{parked}, s.stageStore, at)
+	}
+	if sweep(early); len(forge.all()) != 2 {
+		t.Fatalf("asked the owner while the issue still waits: %v", forge.all()[2:])
+	}
+	sweep(late)
+	writes := forge.all()
+	if len(writes) != 4 {
+		t.Fatalf("writes = %v, want the owner asked once the wait ran out", writes)
+	}
+	if asked := strings.Join(writes[2:], "\n"); !strings.Contains(asked, "needs-human") || !strings.Contains(asked, "waited 14 days for myorg/repo1#8") {
+		t.Fatalf("the question = %v, want needs-human and the blocker named", writes[2:])
+	}
+	if sweep(late.Add(time.Hour)); len(forge.all()) != 4 {
+		t.Fatalf("asked the owner twice: %v", forge.all()[4:])
+	}
+}
+
+// hivecommons/hive#26991: A waiting on B while B waits on A, directly or
+// through other issues, is never parked: both would wait forever. The owner is
+// asked instead.
+func TestALaneReportThatClosesABlockerCycleAsksTheOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		chain map[string]string
+		parks bool
+	}{
+		{"the blocker waits on this issue", map[string]string{"myorg/repo1#8": "myorg/repo1#7"}, false},
+		{"through a third issue", map[string]string{"myorg/repo1#8": "myorg/repo1#9", "myorg/repo1#9": "myorg/repo1#7"}, false},
+		{"the blocker spells the repository otherwise", map[string]string{"myorg/repo1#8": "MyOrg/Repo1#7"}, false},
+		{"a chain that does not come back", map[string]string{"myorg/repo1#8": "myorg/repo1#9"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, forge, it := blockedOnServer(t)
+			for key, blocker := range tc.chain {
+				bookWaitingOn(s, key, blocker)
+			}
+			s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
+			rec, _ := s.contributeHub.noWorkVerdictRecordKey("myorg/repo1#7")
+			if parked := len(forge.all()) == 2 && rec.WaitsOnBlocker; parked != tc.parks {
+				t.Fatalf("parked = %v (writes %v, record %+v), want %v", parked, forge.all(), rec, tc.parks)
+			}
+			if tc.parks {
+				return
+			}
+			if len(forge.all()) != 0 {
+				t.Fatalf("writes = %v, want none for a report that closes a cycle", forge.all())
+			}
+			if rowAsksOwner(s, it, time.Now().Add(2*verdictSettleTimeout)) == nil {
+				t.Errorf("the row asks nobody about a report that closes a cycle")
+			}
+			s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, time.Now().Add(2*verdictSettleTimeout))
+			if writes := forge.all(); len(writes) != 2 || !strings.Contains(writes[0], "needs-human") {
+				t.Errorf("writes = %v, want the owner asked once", writes)
+			}
+		})
+	}
+}
+
+// A blocker chain longer than the walk reads parks nothing either.
+func TestABlockerChainTooLongToWalkCountsAsACycle(t *testing.T) {
+	s, _, _ := blockedOnServer(t)
+	for n := 8; n < 8+laneBlockerChainMax; n++ {
+		bookWaitingOn(s, "myorg/repo1#"+strconv.Itoa(n), "myorg/repo1#"+strconv.Itoa(n+1))
+	}
+	if !s.contributeHub.blockerChainReaches("myorg/repo1#8", "myorg/repo1#7") {
+		t.Fatal("a chain longer than laneBlockerChainMax was walked as one that ends")
+	}
+}
+
+// Nothing is written while the repository's writes are paused, and the
+// report is not booked as waiting: the owner is asked as for any other report.
+func TestALaneBlockedReportIsNotParkedWhileWritesArePaused(t *testing.T) {
+	// The pause is booked before the first status update: changing
+	// s.deps.Config afterwards raced the background sweep that update
+	// starts.
+	s, forge, it := blockedOnServer(t, func(c *config.Config) {
+		c.Project.PausedRepos = []config.RepoPause{{Repo: "myorg/repo1", Reason: "release freeze"}}
+	})
+	s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
+	if writes := forge.all(); len(writes) != 0 {
+		t.Fatalf("writes = %v, want none while writes are paused", writes)
+	}
+	if rec, _ := s.contributeHub.noWorkVerdictRecordKey("myorg/repo1#7"); rec.WaitsOnBlocker {
+		t.Fatalf("record = %+v, want it not waiting on a blocker", rec)
+	}
+	if rowAsksOwner(s, it, time.Now().Add(2*verdictSettleTimeout)) == nil {
+		t.Errorf("the row asks nobody about a report that was not parked")
+	}
+}
+
+// A failed comment or label write leaves the report to the owner.
+func TestALaneBlockedReportWhoseWriteFailsAsksTheOwner(t *testing.T) {
+	for _, tc := range []struct {
+		fail   string
+		writes int
+	}{
+		{"comment", 0},
+		{"label", 1},
+	} {
+		t.Run(tc.fail, func(t *testing.T) {
+			s, forge, it := blockedOnServer(t)
+			forge.failKind = tc.fail
+			s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
+			if writes := forge.all(); len(writes) != tc.writes {
+				t.Fatalf("writes = %v, want %d", writes, tc.writes)
+			}
+			if rec, _ := s.contributeHub.noWorkVerdictRecordKey("myorg/repo1#7"); rec.WaitsOnBlocker {
+				t.Fatalf("record = %+v, want it not waiting on a blocker", rec)
+			}
+			if rowAsksOwner(s, it, time.Now().Add(2*verdictSettleTimeout)) == nil {
+				t.Errorf("the row asks nobody about a report that was not parked")
+			}
+		})
 	}
 }

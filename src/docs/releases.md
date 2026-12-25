@@ -451,6 +451,36 @@ cosign verify ghcr.io/hivecommons/hive@sha256:<digest> \
   --certificate-identity-regexp '^https://github.com/hivecommons/hive/\.github/workflows/(docker|tagged-release)\.yml@'
 ```
 
+## hivectl release binaries
+
+Every tagged release attaches prebuilt `hivectl` binaries for `linux/amd64`
+and `linux/arm64` — `hivectl-linux-<arch>` — so a contributor who runs no
+local image (Forager's terminal-free setup) can download the client instead
+of extracting it from one ([#26889](https://github.com/hivecommons/hive/issues/26889)).
+The binary is copied out of the just-released `hive` image, not rebuilt, so
+the published file is byte-identical to the client the image ships at
+`/usr/local/share/hive/hivectl` — the same reuse-not-rebuild rule as the
+image retags. `docker create` (never `docker run`) makes the copy, which is
+why a foreign architecture costs nothing: nothing executes.
+
+Each binary ships beside a SHA-256 checksum (`hivectl-linux-<arch>.sha256`)
+and a keyless cosign bundle (`hivectl-linux-<arch>.sigstore.json`), signed
+under the same workflow identity as the image signatures above. A checksum
+detects a damaged download; the signature also proves the file came from
+this repository's release workflow. Verify both:
+
+```
+sha256sum -c hivectl-linux-amd64.sha256
+cosign verify-blob hivectl-linux-amd64 \
+  --bundle hivectl-linux-amd64.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/hivecommons/hive/\.github/workflows/tagged-release\.yml@'
+```
+
+On an image-based host the installer route in
+[hivectl.md](hivectl.md#getting-the-binary) stays preferable: its client
+always matches the running hive.
+
 ## Software bill of materials (SBOM)
 
 Every tagged release ships a downloadable SBOM per image — `hive`,
