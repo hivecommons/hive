@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,17 +23,19 @@ import (
 // never served to a Job without access.
 //
 // Scope is by repository, derived from what the request names:
-// /repos/OWNER/REPO and /repositories/ID on the API, OWNER/REPO on github.com,
-// codeload and raw hosts, and repository(owner:, name:) in GraphQL. Requests
-// that cannot be tied to one repository (search, org listings, GraphQL roots
-// other than repository) are refused for scoped kicks.
+// /repos/OWNER/REPO and /repositories/ID on the API and OWNER/REPO on
+// github.com, codeload and raw hosts. Requests that cannot be tied to one
+// repository (search, org listings) are refused for scoped kicks, and so is
+// GraphQL outright (#356, option A): a selection under an in-scope or public
+// repository can walk to any other repository the shared read token sees, and
+// the relay cannot prove a document does not. Scoped Jobs read GitHub over
+// REST.
 const (
 	sandboxReadVisibilityTTL     = 10 * time.Minute
 	sandboxReadVisibilityMissTTL = time.Minute
 	sandboxReadVisibilityMax     = 4096
 	sandboxReadVisibilityBody    = 64 << 10
 	sandboxReadVisibilityTimeout = 15 * time.Second
-	sandboxReadGraphQLRepoField  = "repository"
 )
 
 // sandboxReadRepoFree are API paths that name no repository and expose no
@@ -96,7 +97,10 @@ func sandboxReadScopeRefs(host string, req *http.Request) ([]sandboxReadRepoRef,
 	switch host {
 	case sandboxReadAPIHost:
 		if sandboxReadIsGraphQL(host, req) {
-			return sandboxReadGraphQLRepoRefs(req)
+			// GraphQL is refused outright for scoped kicks (#356, option A):
+			// scopeDecision answers it before this runs, and a document never
+			// names the request's repositories here.
+			return nil, errSandboxReadScopeUnresolved
 		}
 		switch {
 		case segs[0] == "repos" && len(segs) >= 3:
@@ -117,239 +121,6 @@ func sandboxReadScopeRefs(host string, req *http.Request) ([]sandboxReadRepoRef,
 		}
 	}
 	return nil, errSandboxReadScopeUnresolved
-}
-
-// sandboxReadGraphQLRepoRefs reads the request body (restoring it) and returns
-// the repositories its root repository(owner:, name:) fields name. Any other
-// root field except rateLimit is refused, as is any spread at the root.
-func sandboxReadGraphQLRepoRefs(req *http.Request) ([]sandboxReadRepoRef, error) {
-	body, err := io.ReadAll(io.LimitReader(req.Body, sandboxReadGraphQLMaxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	var doc struct {
-		Query     string                     `json:"query"`
-		Variables map[string]json.RawMessage `json:"variables"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, errSandboxReadScopeUnresolved
-	}
-	toks, ok := graphQLTokens(doc.Query)
-	if !ok {
-		return nil, errSandboxReadScopeUnresolved
-	}
-	pairs, ok := graphQLRootRepositoryArgs(toks)
-	if !ok {
-		return nil, errSandboxReadScopeUnresolved
-	}
-	resolve := func(t graphQLToken) (string, bool) {
-		if t.kind == gqlString {
-			return t.text, true
-		}
-		if t.kind == gqlVar {
-			var s string
-			if raw, found := doc.Variables[t.text]; found && json.Unmarshal(raw, &s) == nil {
-				return s, true
-			}
-		}
-		return "", false
-	}
-	var refs []sandboxReadRepoRef
-	for _, p := range pairs {
-		owner, ok1 := resolve(p.owner)
-		name, ok2 := resolve(p.name)
-		if !ok1 || !ok2 {
-			return nil, errSandboxReadScopeUnresolved
-		}
-		ref, ok := sandboxReadOwnerNameRef(owner, name)
-		if !ok {
-			return nil, errSandboxReadScopeUnresolved
-		}
-		refs = append(refs, ref)
-	}
-	return refs, nil
-}
-
-type graphQLTokenKind int
-
-const (
-	gqlName graphQLTokenKind = iota
-	gqlString
-	gqlVar
-	gqlPunct
-)
-
-type graphQLToken struct {
-	kind graphQLTokenKind
-	text string
-}
-
-// graphQLTokens splits a document into names, plain strings, $variables and
-// single punctuation tokens. Block strings and anything unrecognized fail.
-func graphQLTokens(doc string) ([]graphQLToken, bool) {
-	var toks []graphQLToken
-	for i := 0; i < len(doc); {
-		c := doc[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
-			i++
-		case c == '#':
-			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
-				i++
-			}
-		case c == '"':
-			if strings.HasPrefix(doc[i:], `"""`) {
-				return nil, false
-			}
-			end, ok := graphQLSkipString(doc, i)
-			if !ok {
-				return nil, false
-			}
-			var s string
-			if json.Unmarshal([]byte(doc[i:end]), &s) != nil {
-				return nil, false
-			}
-			toks = append(toks, graphQLToken{gqlString, s})
-			i = end
-		case c == '$':
-			j := i + 1
-			for j < len(doc) && graphQLNameChar(doc[j]) {
-				j++
-			}
-			toks = append(toks, graphQLToken{gqlVar, doc[i+1 : j]})
-			i = j
-		case graphQLNameStart(c):
-			j := i
-			for j < len(doc) && graphQLNameChar(doc[j]) {
-				j++
-			}
-			toks = append(toks, graphQLToken{gqlName, doc[i:j]})
-			i = j
-		case c == '.' && strings.HasPrefix(doc[i:], "..."):
-			toks = append(toks, graphQLToken{gqlPunct, "..."})
-			i += 3
-		default:
-			toks = append(toks, graphQLToken{gqlPunct, string(c)})
-			i++
-		}
-	}
-	return toks, true
-}
-
-type graphQLRepoArgs struct{ owner, name graphQLToken }
-
-// graphQLRootRepositoryArgs walks the one operation's root selection set. It
-// accepts only repository(owner:, name:) and rateLimit fields and returns the
-// owner/name argument tokens of each repository field.
-func graphQLRootRepositoryArgs(toks []graphQLToken) ([]graphQLRepoArgs, bool) {
-	i := 0
-	skipBalanced := func(open, closer string) bool {
-		depth := 0
-		for ; i < len(toks); i++ {
-			if toks[i].kind != gqlPunct {
-				continue
-			}
-			switch toks[i].text {
-			case open:
-				depth++
-			case closer:
-				depth--
-				if depth == 0 {
-					i++
-					return true
-				}
-			}
-		}
-		return false
-	}
-	var out []graphQLRepoArgs
-	sawOp := false
-	for i < len(toks) {
-		t := toks[i]
-		switch {
-		case t.kind == gqlName && t.text == "fragment":
-			for i < len(toks) && !(toks[i].kind == gqlPunct && toks[i].text == "{") {
-				i++
-			}
-			if !skipBalanced("{", "}") {
-				return nil, false
-			}
-		case t.kind == gqlName && t.text == "query" || t.kind == gqlPunct && t.text == "{":
-			if sawOp {
-				return nil, false
-			}
-			sawOp = true
-			for i < len(toks) && !(toks[i].kind == gqlPunct && toks[i].text == "{") {
-				if toks[i].kind == gqlPunct && toks[i].text == "(" {
-					if !skipBalanced("(", ")") {
-						return nil, false
-					}
-					continue
-				}
-				i++
-			}
-			i++ // root "{"
-			for i < len(toks) && !(toks[i].kind == gqlPunct && toks[i].text == "}") {
-				if toks[i].kind != gqlName {
-					return nil, false // "...", "@" or stray punctuation at the root
-				}
-				field := toks[i].text
-				i++
-				if i < len(toks) && toks[i].kind == gqlPunct && toks[i].text == ":" {
-					i++
-					if i >= len(toks) || toks[i].kind != gqlName {
-						return nil, false
-					}
-					field = toks[i].text
-					i++
-				}
-				var args graphQLRepoArgs
-				var haveOwner, haveName bool
-				if i < len(toks) && toks[i].kind == gqlPunct && toks[i].text == "(" {
-					start := i
-					if !skipBalanced("(", ")") {
-						return nil, false
-					}
-					for j := start + 1; j+2 < i; j++ {
-						if toks[j].kind == gqlName && toks[j+1].kind == gqlPunct && toks[j+1].text == ":" {
-							switch toks[j].text {
-							case "owner":
-								args.owner, haveOwner = toks[j+2], true
-							case "name":
-								args.name, haveName = toks[j+2], true
-							}
-						}
-					}
-				}
-				switch field {
-				case sandboxReadGraphQLRepoField:
-					if !haveOwner || !haveName {
-						return nil, false
-					}
-					out = append(out, args)
-				case "rateLimit", "__typename":
-				default:
-					return nil, false
-				}
-				if i < len(toks) && toks[i].kind == gqlPunct && toks[i].text == "@" {
-					return nil, false
-				}
-				if i < len(toks) && toks[i].kind == gqlPunct && toks[i].text == "{" {
-					if !skipBalanced("{", "}") {
-						return nil, false
-					}
-				}
-			}
-			if i >= len(toks) {
-				return nil, false
-			}
-			i++ // root "}"
-		default:
-			i++
-		}
-	}
-	return out, sawOp
 }
 
 // sandboxReadVisibility remembers whether a repository is public.
@@ -469,7 +240,13 @@ func (r *SandboxReadRelay) lookupVisibility(ref sandboxReadRepoRef) (sandboxRead
 // ranks across every repository the shared read token can see, private
 // project repositories included, so search stays refused and the agent is
 // pointed at reads on a known repository.
-const sandboxReadSearchHint = "the sandbox read relay serves a scoped Job only requests that name one repository, so search, org listings and cross-repo GraphQL are refused because they could return private repositories outside this Job's scope; use `gh issue list -R OWNER/REPO`, `gh pr list -R OWNER/REPO`, `gh pr view N -R OWNER/REPO` or `gh api repos/OWNER/REPO/...` on a known repository, or grep the checkout"
+const sandboxReadSearchHint = "the sandbox read relay serves a scoped Job only requests that name one repository, so search and org listings are refused because they could return private repositories outside this Job's scope; use `gh api repos/OWNER/REPO/issues`, `gh api repos/OWNER/REPO/pulls` or `gh api repos/OWNER/REPO/...` on a known repository, or grep the checkout"
+
+// sandboxReadGraphQLRefusal is the refusal text for GraphQL from a scoped Job
+// (#356, option A). A selection under an in-scope or public repository can
+// walk to any other repository the shared read token can see, and the relay
+// cannot prove a document does not, so scoped Jobs read GitHub over REST.
+const sandboxReadGraphQLRefusal = "the sandbox read relay refuses GraphQL for a scoped Job because a selection can reach private repositories outside this Job's scope; use REST reads such as `gh api repos/OWNER/REPO/pulls`, `gh api repos/OWNER/REPO/issues` or `gh api repos/OWNER/REPO/...` on a known repository"
 
 // scopeDecision applies a scoped kick's repository scope to an allowed,
 // credentialed request. It returns a refusal reason, or retry=true when the
@@ -480,6 +257,12 @@ const sandboxReadSearchHint = "the sandbox read relay serves a scoped Job only r
 func (r *SandboxReadRelay) scopeDecision(kick *sandboxReadKick, host string, req *http.Request) (reason string, retry, revalidate bool) {
 	if !kick.scoped {
 		return "", false, false
+	}
+	if sandboxReadIsGraphQL(host, req) {
+		// Refused outright (#356, option A): only the root fields of a
+		// document could be tied to repositories, and a nested selection can
+		// still walk to any repository the shared read token sees.
+		return sandboxReadGraphQLRefusal, false, false
 	}
 	refs, err := sandboxReadScopeRefs(host, req)
 	if err != nil {
