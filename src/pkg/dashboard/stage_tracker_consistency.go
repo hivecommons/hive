@@ -533,7 +533,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	if it.remainderDone && out.NeedsDecision {
 		out.Answer, out.Approve, out.Actions = it.workerFinding, "", remainderDoneActions()
 	}
-	// Merge queue means nothing stands between the row and its merge.
+	// Merge queue means nothing but its turn stands between the row and its
+	// merge: a row on hold or blocked goes back to Review, and one waiting for
+	// a merge train slot stays here, with the fact saying what it waits for.
 	// Read before the stage moves below: the rule counts what was contradicted.
 	queuedButBlocked := !terminal && ready && blocked != "" && (review.State == reviewStateApproved || out.Stage == simpleStageMerge)
 	if out.Stage == simpleStageMerge && !terminal {
@@ -541,7 +543,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case out.Marker != "":
 			out.Stage, out.Fact = simpleStageReview, simpleFactPassed
 		case stageTrackerWaitsForTrainSlot(it):
-			out.Stage, out.Fact = simpleStageReview, simpleFactTrainSlot
+			out.Fact = simpleFactTrainSlot
 		}
 	}
 

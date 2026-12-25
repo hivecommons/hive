@@ -71,7 +71,7 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_pr_followup_*` | PR follow-up routing (resumed, fallback, skipped, deferred, handoffs, pruned pointers). Appear only once follow-ups have run. |
 | `hive_trajectory_*` | Trajectory review lane decisions: reviewed/skipped and the reasons, plus reviews that gave no verdict (`hive_trajectory_no_verdict_total{reason}`). |
 | `hive_stage_*` | Central stage engine: derivations, rejected transitions (`hive_stage_transition_anomaly_total`), writer writes and healed duplicate pills. |
-| `hive_admin_mcp_tool_calls_total{tool,outcome}` | Admin MCP `tools/call` requests answered by the HTTP endpoint, per allowlisted tool (or `unknown`) and outcome class (`success`, `invalid_request`, `forbidden`, `error`). The endpoint answers JSON-RPC errors with HTTP 200, so this series and the Warn-level log records are what tell a failing admin tool call from a working one. |
+| `hive_admin_mcp_tool_calls_total{tool,outcome}` | Admin MCP `tools/call` requests answered by the HTTP endpoint, per allowlisted tool (or `unknown`) and outcome class (`success`, `invalid_request`, `forbidden`, `no_change`, `error`). The endpoint answers JSON-RPC errors with HTTP 200. An already-satisfied repository auto-merge request counts as `no_change` and logs at Info. Other tool call errors log at Warn. |
 
 The authoritative list is the comment block at the top of `pkg/dashboard/metrics_prometheus.go`; `curl` the endpoint to see what your hive exports.
 

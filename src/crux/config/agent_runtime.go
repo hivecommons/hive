@@ -152,8 +152,19 @@ type ToolRule struct {
 
 // ToolsConfig declares what tools an agent can use.
 type ToolsConfig struct {
-	Preset string     `yaml:"preset,omitempty" json:"preset,omitempty"`
-	Rules  []ToolRule `yaml:"rules,omitempty" json:"rules,omitempty"`
+	Preset string `yaml:"preset,omitempty" json:"preset,omitempty"`
+	// Allow is the built-in tool allowlist (hivecommons/hive#26696, option 4
+	// of the issue: "tool allowlist at launch"). When non-empty, the claude
+	// CLI is launched with `--tools <names>`, so every built-in tool not
+	// listed is absent from the session: the agent gets exactly the declared
+	// set and cannot use anything else. Removal holds under
+	// --dangerously-skip-permissions, which allow rules in a settings file do
+	// not — that is why this rides the command line. Entries are plain tool
+	// names (Read, Edit, Bash, Grep, …); MCP tools are not governed here (a
+	// `--tools` list does not remove them), they are governed by rules and
+	// connections. Empty (the default) keeps the CLI's own default tool set.
+	Allow []string   `yaml:"allow,omitempty" json:"allow,omitempty"`
+	Rules []ToolRule `yaml:"rules,omitempty" json:"rules,omitempty"`
 }
 
 // ConnectionAuth describes how to authenticate to a connection.

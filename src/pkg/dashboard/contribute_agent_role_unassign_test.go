@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // Clearing an owner-assigned role back to the relay's own choice
@@ -28,6 +29,11 @@ func TestOwnerCanClearAssignedRoleBackToRelayChoice(t *testing.T) {
 	}
 	s, deps := apiServer(t)
 	seedAssignableRoleConfig(deps)
+	// hivecommons/hive#26319: the relay's own HIVE_AGENT_ROLE request meets
+	// the ClankeR grant gate, so the cleared login needs a scanner grant for
+	// its own choice to apply again.
+	deps.Config.Hub.ClankerAgentRoles = []string{"scanner"}
+	deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
 
 	rec := putAssignedRole(t, s, "c-alice", "unassigned")
 	if rec.Code != http.StatusOK {

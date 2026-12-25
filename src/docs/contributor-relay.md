@@ -1381,7 +1381,7 @@ does not stop the others. The copies are named `bluefin`, `bluefin.2` and
 They run in the background and use the saved settings of `bluefin` when they
 start. Scaling down stops idle copies first and lets a busy one finish its task;
 run the command again later to stop that one. `just contribute-stop bluefin`
-stops only the first copy. Without a checkout, use
+stops only the first copy and names the others that still run. Without a checkout, use
 `hivectl relay start bluefin --count 3`.
 
 All copies share your trust-tier limit and your provider quota: copies above the
@@ -1707,7 +1707,7 @@ That is not a move: run `contribute-setup` against the new hive with `HIVE_HUB` 
 
 ## Acting as a spoke agent role
 
-Set `HIVE_AGENT_ROLE` to request a delegated role, or use the **Acting as** control in `/contribute` where available:
+Set `HIVE_AGENT_ROLE` to request an agent role, or use the **Acting as** control in `/contribute` where available:
 
 ```bash
 export HIVE_AGENT_ROLE=quality
@@ -1716,9 +1716,9 @@ just contribute-hive
 
 `HIVE_AGENT_ROLE` works in container, krun and local mode, either exported in the shell or set in `contributor.env`.
 
-`HIVE_AGENT_ROLE=reviewer` puts the relay on the review queue when the hive lists `reviewer` in `hub.clanker_agent_roles` and your login holds a `reviewer` grant in `hub.clanker_agent_grants`; without that grant the hive refuses the role. Posting reviews also needs a `review.external_verdicts` grant for the repository. To run one relay as a scanner and another as a reviewer under one login, give each relay its own `HIVE_AGENT_ROLE` and leave the login without an owner-assigned role. The owner's steps, the commands for each way of starting a relay, and the refusals you may see are in [Run two or more ClankeRs with different roles under one login](clanker-hive-agent-roles.md#run-two-or-more-clankers-with-different-roles-under-one-login).
+Since [#26319](https://github.com/hivecommons/hive/issues/26319) every role named in `HIVE_AGENT_ROLE` runs on the ClanKeR path on a configured hub: the hive must list the role in `hub.clanker_agent_roles` and your login must hold a grant for that same role in `hub.clanker_agent_grants`, whatever the role is; without the grant the hive refuses the connection with a reason naming the missing setting. `HIVE_AGENT_ROLE=reviewer` puts the relay on the review queue, and posting reviews also needs a `review.external_verdicts` grant for the repository. To run one relay as a scanner and another as a reviewer under one login, give each relay its own `HIVE_AGENT_ROLE` and leave the login without an owner-assigned role. The owner's steps, the commands for each way of starting a relay, and the refusals you may see are in [Run two or more ClankeRs with different roles under one login](clanker-hive-agent-roles.md#run-two-or-more-clankers-with-different-roles-under-one-login).
 
-The hive may override the request with an owner-assigned role. See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) for tier, grant, and allow-list requirements.
+The hive may override the request with an owner-assigned role. Owner-assigned delegated roles keep the requirements in [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md); a role the relay asks for itself always needs the ClanKeR grant.
 
 ## Admin: configuring the queue (Governor Config → Hub)
 
