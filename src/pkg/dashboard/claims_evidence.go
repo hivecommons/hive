@@ -91,7 +91,8 @@ func (h *ContributeWSHub) claimNoEvidenceWindow() time.Duration {
 const claimEvidenceRetry = 5 * time.Minute
 
 // recentWorkSign reports whether the holder commented on the issue, referenced
-// it from a commit or opened a pull request for it within window. The last
+// it from a commit, opened a pull request for it or pushed to the draft that
+// covers it (draftCommitAt) within window. The last
 // sign found is remembered, so the forge is asked again only once that sign
 // has aged out of the window. A failed read keeps the claim by memoizing a
 // synthetic timestamp rather than a sign of work — now plus
@@ -128,6 +129,20 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 	for _, e := range events {
 		if h.workSignBy(c, e) && e.At.After(last) {
 			last = e.At
+		}
+	}
+	if now.Sub(last) >= window {
+		pushed, err := h.draftCommitAt(ctx, c)
+		if err != nil {
+			h.logger.Warn("[claims] could not read the draft's newest commit, keeping the claim", "issue", c.Key(), "holder", c.Holder, "error", err)
+			h.rememberWorkSign(key, now.Add(claimEvidenceRetry-window))
+			return true
+		}
+		if pushed.After(now) {
+			pushed = now // a worker's clock may run ahead
+		}
+		if pushed.After(last) {
+			last = pushed
 		}
 	}
 	h.rememberWorkSign(key, last)

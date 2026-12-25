@@ -112,6 +112,16 @@
         }}
       }
     },
+    "diff_size": {
+      "type": "object",
+      "required": ["changed_files", "additions", "deletions"],
+      "additionalProperties": false,
+      "properties": {
+        "changed_files": {"type": "integer", "minimum": 0},
+        "additions": {"type": "integer", "minimum": 0},
+        "deletions": {"type": "integer", "minimum": 0}
+      }
+    },
     "ruling_audit": {
       "type": "object",
       "required": ["audited_at", "files_complete", "verdicts_audited", "findings_checked", "findings_uncited"],

@@ -69,13 +69,15 @@ A claim means a worker is on the issue now. A worker's claim ends, and the issue
 
 - the worker is gone for 5 minutes, or connected and busy elsewhere for 2 minutes;
 - the worker has sent no progress for the task for 15 minutes;
-- 30 minutes passed with no pull request, commit or comment by the holder on the issue (`governor.claims.no_evidence_release_s`).
+- 30 minutes passed with no pull request, commit or comment by the holder on the issue (a commit pushed with the token the hive gave the relay counts) (`governor.claims.no_evidence_release_s`).
 
 A pull request that waits on your decision is offered to nobody, except for the one mechanical job its head needs before any answer could let it merge, when the hive or an owner opened it: a conflict with its base, or a red check. A worker then merges the base in, or makes the failing checks green, and changes nothing else. See [A parked pull request with a red check or a conflict](#a-parked-pull-request-with-a-red-check-or-a-conflict).
 
 This rule never ends a person's claim. It lasts its own time (`governor.claims.human_ttl_s`, 4 hours) unless renewed. After the same 30 minutes without a pull request the row asks "alice claimed this 10h ago with no PR. Release it?" with a **Release** button. An author who assigns an issue to themself within a minute of filing it has not claimed it, and a claim you release stays released while the old assignment is still on the issue.
 
 The hive's own agents follow the same 30 minutes. For them a claim, a start comment, a pull request or a commit that names the issue counts; other comments do not, because the hive posts under the same login. An issue a kick only lists stays on offer to every worker until the agent claims it.
+
+A draft pull request does not stop the 30 minutes, because a draft can be left behind. Each commit the holder pushes to the draft starts them again.
 
 A claim that was kept because its issue is `hive/partially-addressed` ends once every covering pull request has merged and its holder is not working on it.
 

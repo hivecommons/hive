@@ -1325,7 +1325,9 @@ func (c *Engine) commentContributorAutoPromotion(ctx context.Context, owner, rep
 // policy.RequireTiers and verified=true. Reasons are ranked so the most
 // specific failure wins: an untrusted tier beats an unverified login, which
 // beats a marker for another hive, then a marker for another author, then no
-// marker at all.
+// marker at all. If there is no applicable claim marker, an App-authored
+// release for this contributor can explain a refusal based on the author's
+// current registry tier.
 func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string, pr *gh.PullRequest, policy ContributorLanePolicy) (contributorClaimMatch, error) {
 	appLogin := strings.TrimSpace(c.transport.AppBotLogin())
 	if appLogin == "" {
@@ -1338,6 +1340,7 @@ func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string,
 		return contributorClaimMatch{Reason: contributorLaneReasonNoLinkedIssue}, nil
 	}
 	sawOtherHive, sawOtherAuthor, sawUntrustedTier, sawUnverified := false, false, false, false
+	var sawReleased bool
 	observedTier := ""
 	for _, issue := range issues {
 		comments, err := c.listIssueComments(ctx, owner, repo, issue)
@@ -1348,7 +1351,12 @@ func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string,
 			if comment == nil || !strings.EqualFold(hgithub.SafeGetLogin(comment.GetUser()), appLogin) {
 				continue
 			}
-			claim, ok := issueclaim.ParseMarker(comment.GetBody())
+			body := comment.GetBody()
+			if release, ok := issueclaim.ParseReleaseMarker(body); ok && strings.EqualFold(release.Kind, contributorLaneClaimKind) &&
+				strings.EqualFold(strings.TrimPrefix(release.Identity, "@"), author) {
+				sawReleased = true
+			}
+			claim, ok := issueclaim.ParseMarker(body)
 			if !ok || !strings.EqualFold(claim.Kind, contributorLaneClaimKind) {
 				continue
 			}
@@ -1381,6 +1389,11 @@ func (c *Engine) verifyContributorClaim(ctx context.Context, owner, repo string,
 		return contributorClaimMatch{Reason: contributorLaneReasonClaimOtherHive}, nil
 	case sawOtherAuthor:
 		return contributorClaimMatch{Reason: contributorLaneReasonClaimAuthor}, nil
+	}
+	if sawReleased {
+		if tier := c.observedRegistryTier(author); tier != "" && !policy.RequireTiers[tier] {
+			return contributorClaimMatch{Reason: contributorLaneReasonClaimTier, ObservedTier: tier}, nil
+		}
 	}
 	return contributorClaimMatch{Reason: contributorLaneReasonNoClaim}, nil
 }

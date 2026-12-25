@@ -19,6 +19,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/evidence"
+	"github.com/hivecommons/hive/pkg/evidence/benchmarks"
 	"github.com/hivecommons/hive/pkg/modelfamily"
 	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
@@ -443,13 +444,54 @@ func (c *Client) newReviewEvidenceBundle(repo string, number int, head string, p
 		ID:               evidence.BundleID(repo, number, head),
 		Repo:             repo,
 		Number:           number,
-		Author:           evidenceAuthor(repo, number, pr.GetUser()),
+		Author:           stampEvidenceIssueFix(evidenceAuthor(repo, number, pr.GetUser()), pr, repo),
 		BaseSHA:          pr.GetBase().GetSHA(),
 		HeadSHA:          head,
 		PreviousBundleID: previousReviewEvidenceID(filepath.Dir(path), head),
 		Policy:           c.reviewEvidencePolicy(policy),
+		DiffSize:         evidenceDiffSize(pr),
 		CreatedAt:        now,
 	}
+}
+
+// stampEvidenceIssueFix stamps the issue-fix benchmark kind on an
+// agent-authored PR whose lane declared no more specific kind (neither the
+// bundle's task_kind nor the agent's name hints at one) when the PR's title
+// or body claims to close an issue (ParseClaimedIssues). It runs at bundle
+// start, from what is known when the PR is reviewed: the kind is never
+// derived from IssueClosures, which are recorded only for merged PRs and
+// would read every issue-fix record as merged (hivecommons/hive#26944).
+func stampEvidenceIssueFix(a evidence.Author, pr *gh.PullRequest, repo string) evidence.Author {
+	if a.Kind != evidence.AuthorAgent || pr == nil {
+		return a
+	}
+	if k := strings.TrimSpace(a.TaskKind); k != "" && k != benchmarks.KindUnknown {
+		return a
+	}
+	if k := benchmarks.TaskKindFor(a.Agent); k != "" && k != benchmarks.KindUnknown {
+		return a
+	}
+	if len(ParseClaimedIssues(pr.GetTitle()+"\n"+pr.GetBody(), repo)) == 0 {
+		return a
+	}
+	a.TaskKind = benchmarks.KindIssueFix
+	return a
+}
+
+// evidenceDiffSize captures the PR's diff size as the forge reported it in
+// the snapshot that started the bundle: changed files, additions and
+// deletions (hivecommons/hive#26944). nil when the snapshot did not carry
+// the numbers — listing endpoints omit them — so the benchmark export leaves
+// task.size off those records.
+func evidenceDiffSize(pr *gh.PullRequest) *evidence.DiffSize {
+	if pr == nil {
+		return nil
+	}
+	files, additions, deletions := pr.GetChangedFiles(), pr.GetAdditions(), pr.GetDeletions()
+	if files <= 0 && additions <= 0 && deletions <= 0 {
+		return nil
+	}
+	return &evidence.DiffSize{ChangedFiles: files, Additions: additions, Deletions: deletions}
 }
 
 // StartReviewEvidence starts the evidence bundle for repo#number@head from pr
