@@ -60,6 +60,9 @@ type stackPR struct {
 	fork    bool
 	created time.Time
 	labels  []string
+	// mergedOn is the base tip the pull request merged onto. GitHub does not
+	// move a merged pull request's base.sha with the branch.
+	mergedOn string
 	// queuedBy is the merger whose queue approval stands on the head.
 	queuedBy string
 }
@@ -167,6 +170,10 @@ func (h *stackHub) prJSON(p *stackPR) map[string]any {
 	if p.fork {
 		headRepo = "someone/widget"
 	}
+	baseSHA := tip
+	if p.mergedOn != "" {
+		baseSHA = p.mergedOn
+	}
 	labels := []map[string]string{}
 	for _, l := range p.labels {
 		labels = append(labels, map[string]string{"name": l})
@@ -174,7 +181,7 @@ func (h *stackHub) prJSON(p *stackPR) map[string]any {
 	return map[string]any{"number": p.number, "state": state, "title": "stack fixture", "mergeable": true, "mergeable_state": mergeable, "merge_commit_sha": test,
 		"created_at": p.created.Format(time.RFC3339), "user": map[string]string{"login": testHiveAppBotLogin}, "labels": labels,
 		"head": map[string]any{"sha": p.head, "ref": "topic-" + strconv.Itoa(p.number), "repo": map[string]string{"full_name": headRepo}},
-		"base": map[string]any{"ref": "main", "sha": tip, "repo": map[string]string{"full_name": "acme/widget"}}}
+		"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]string{"full_name": "acme/widget"}}}
 }
 
 func (h *stackHub) serve(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +252,7 @@ func (h *stackHub) serve(w http.ResponseWriter, r *http.Request) {
 			parents = append(parents, p.head)
 		}
 		h.branches["main"] = h.newCommit(tree, "merge", parents...)
-		p.open = false
+		p.open, p.mergedOn = false, tip
 		h.merged = append(h.merged, n)
 		reply(200, map[string]any{"merged": true, "sha": h.branches["main"]})
 	case r.Method == http.MethodPut && seg[0] == "pulls" && seg[2] == "update-branch":
@@ -926,6 +933,77 @@ func TestMergeTrainStackMemberWaitsForTheFrontThatPreparedTheBase(t *testing.T) 
 		}
 		if got := l.evaluate(1); got != "merged" {
 			t.Fatalf("the front did not merge first: %q\n%s", got, l.logs)
+		}
+	})
+}
+
+// The merger-queue lane keeps the same order: its stacked member waits for
+// the green front, and one that may pass it counts toward front_max_passes
+// (hivecommons/hive#26315).
+func TestMergeTrainStackQueuedLaneWaitsForTheFrontThatPreparedTheBase(t *testing.T) {
+	const label = "hive/auto-merge"
+	setup := func(t *testing.T, passed int, files ...string) (*stackLane, func() string) {
+		l := newStackLane(t, 2)
+		l.hub.prs[1].fork = true
+		l.hub.files[2] = files
+		l.hub.prs[2].labels, l.hub.prs[2].queuedBy = []string{label}, "bob"
+		queued := func() string {
+			t.Helper()
+			ev, reason, err := l.c.trySweepQueuedPR(context.Background(), "acme/widget", "acme", "widget", 2, label)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ev.MergeSHA != "" {
+				return "merged"
+			}
+			return reason
+		}
+		queued()
+		l.tick()
+		queued()
+		if !slices.Equal(l.stacked(), []int{2}) {
+			t.Fatalf("stack %v", l.stacked())
+		}
+		l.hub.setRefChecks(l.c, 2, "success")
+		l.tick()
+		greenFront(l, passed)
+		return l, queued
+	}
+	passes := func(l *stackLane) int {
+		snapshot, err := l.c.preparationStore().ownerSnapshot(preparationKey("acme", "widget", "main"))
+		if err != nil {
+			l.t.Fatal(err)
+		}
+		return snapshot.Owner.Passed
+	}
+	t.Run("a proven member waits and the front merges first", func(t *testing.T) {
+		l, queued := setup(t, 0)
+		if got := queued(); got != preparationQueued(1) {
+			t.Fatalf("a queued member merged past the green front: %q\n%s", got, l.logs)
+		}
+		if got := l.evaluate(1); got != "merged" {
+			t.Fatalf("the front did not merge first: %q\n%s", got, l.logs)
+		}
+		queued()
+		l.hub.setRefChecks(l.c, 0, "success")
+		l.tick()
+		if got := queued(); got != "merged" {
+			t.Fatalf("the queued member did not merge after the front: %q\n%s", got, l.logs)
+		}
+	})
+	t.Run("an unrelated member that passes the front is counted", func(t *testing.T) {
+		l, queued := setup(t, 0, "pkg/other.go")
+		if got := queued(); got != "merged" {
+			t.Fatalf("inside the limit an unrelated member was held: %q\n%s", got, l.logs)
+		}
+		if got := passes(l); got != 1 {
+			t.Fatalf("front passed %d times, want 1\n%s", got, l.logs)
+		}
+	})
+	t.Run("past front_max_passes the front merges first", func(t *testing.T) {
+		l, queued := setup(t, DefaultMergeTrainPolicy.FrontMaxPasses, "pkg/other.go")
+		if got := queued(); got != preparationQueued(1) {
+			t.Fatalf("past the limit a queued member merged past the front: %q\n%s", got, l.logs)
 		}
 	})
 }

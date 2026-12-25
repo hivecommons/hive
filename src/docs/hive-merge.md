@@ -2233,7 +2233,11 @@ pull request the stack cannot serve, such as a fork's — merges before the
 stack's members, and `auto_merge.merge_train.front_max_passes` still bounds
 how many may pass it. A member proven in the stack waits for that front with
 the ordinary `base-refresh:queued-behind#<front>` reason, so merging it does
-not send the front back for another refresh and CI run.
+not send the front back for another refresh and CI run. As without the
+setting, a member that shares no build-affecting file with the front may still
+merge past it until that limit is reached, and the wait ends 30 minutes after
+the front's refresh. The queued lane follows the same order for the members it
+has in the stack, and its merges count toward the limit.
 
 **One stack per base.** Pull requests that share no files stand in the same
 stack. Two stacks side by side on one base would void each other: the first
