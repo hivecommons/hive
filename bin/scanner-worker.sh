@@ -719,6 +719,7 @@ Failing checks: ${checks:-unknown}
 Checks: ${checks_url:-unknown}
 Held: ${held} (a person's merge gate: repair the red, never lift the hold)
 Stage: ${stage:-none}
+Outcome file: ${OUTCOME_FILE}
 
 The lane is built from the hive's last enumeration and may be behind (this
 page said snapshot_stale: ${stale}): re-check this pull request's head and its
