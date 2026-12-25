@@ -1381,7 +1381,7 @@ does not stop the others. The copies are named `bluefin`, `bluefin.2` and
 They run in the background and use the saved settings of `bluefin` when they
 start. Scaling down stops idle copies first and lets a busy one finish its task;
 run the command again later to stop that one. `just contribute-stop bluefin`
-stops only the first copy. Without a checkout, use
+stops only the first copy and names the others that still run. Without a checkout, use
 `hivectl relay start bluefin --count 3`.
 
 All copies share your trust-tier limit and your provider quota: copies above the
