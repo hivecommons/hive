@@ -282,6 +282,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonFailureCooldown:               cardBandQueued,
 		withheldReasonInFlight:                      cardBandWorking,
 		withheldReasonOwnerWorking:                  cardBandWorking,
+		withheldReasonNoProgress:                    cardBandDecide,
 		withheldReasonHumanClaim:                    cardBandWorking,
 		withheldReasonContributorFilter:             cardBandNotWork,
 		withheldReasonAssignedToOther:               cardBandWorking,

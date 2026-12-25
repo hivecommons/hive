@@ -11,7 +11,7 @@
  * one ordered tick: BASE_RECONNECT_DELAY_MS = 1000ms. Thus the production
  * constants map as:
  *   RELEASE_COOLDOWN = 10 ticks  (failedTaskCooldownMinutes = 10)
- *   LEASE_TTL        = 30 ticks  (wsTaskTimeout / leaseTTL = 30 minutes)
+ *   LEASE_TTL        = 15 ticks  (wsTaskTimeout / leaseTTL = 15 minutes)
  *   RECONNECT_BACKOFF = 1 tick   (BASE_RECONNECT_DELAY_MS = 1000ms)
  * The reconnect assertion is about ordering, not wall-clock magnitude.
  */
@@ -20,7 +20,7 @@
 #define C1 1
 #define NCONTRIB 2
 #define RELEASE_COOLDOWN 10
-#define LEASE_TTL 30
+#define LEASE_TTL 15
 #define RECONNECT_BACKOFF 1
 
 #ifdef BUG_INSTANT_RELEASE
@@ -191,7 +191,7 @@ active proctype Protocol() {
 
 #ifndef MON_RECONNECT
 	/* Long outage resume path: after a sleep/VPN outage, contributor 0 can still
-	 * resume while its 30-minute lease is alive. In the pre-#7773 timer relation,
+	 * resume while its 15-minute lease is alive. In the pre-#7773 timer relation,
 	 * contributor 1 can already have been assigned after the 10-minute cooldown. */
 	:: dropped0 && !live[C0] && lease_valid(C0) ->
 		live[C0] = true;

@@ -579,8 +579,23 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				// (prOpenDecisionQuestion), and never a notice.
 				atDecisionStage := labelPresent(labels, PRNeedsDecisionStageLabel) || labelPresent(labels, stagelabels.Fixing.Label())
 				var asked prDecisionQuestion
+				prCutoff := cutoff
 				if !atDecisionStage {
-					if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
+					// The simple workflow's loop guard asks with needs-human
+					// and a comment and writes no stage label. Its question
+					// is answered as at 085: for the live head, by a comment
+					// posted since the question.
+					parkAskedAt, err := c.simpleParkAskedAt(ctx, owner, repoName, issue, labels, cutoff)
+					if err != nil {
+						c.logUnparkSweepSkip("unpark sweep skipped PR park question", repo, "pr", issue.GetNumber(), err)
+						result.Skipped++
+						continue
+					}
+					if !parkAskedAt.IsZero() {
+						if parkAskedAt.After(prCutoff) {
+							prCutoff = parkAskedAt
+						}
+					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
 						// Nothing reads a `/hive decision` here; a trusted
 						// maintainer's gets one reply saying so rather than
 						// silence. Read only for a PR commented on lately,
@@ -606,7 +621,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				if atDecisionStage {
 					waitingPRs[issue.GetNumber()] = true
 				}
-				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, cutoff, asked, opts, result)
+				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, prCutoff, asked, opts, result)
 				if acted || err != nil {
 					c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 				}
@@ -842,6 +857,10 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		return false, err
 	}
 	menu := c.unparkMenuFor(issue.GetBody(), issue.GetUser(), comments)
+	// The recommended option may name a PR that has since closed
+	// (hivecommons/hive#26502): the notice and `/hive help` say so, so an
+	// approve does not follow a direction that is already gone.
+	menu.closedPRNote = c.unparkClosedPRNote(ctx, owner, repo, menu)
 	if menu.releaseStep != nil || c.issueOwnerStepProposed(issue, comments) {
 		c.rememberIssueOwnerStep(displayRepo, number, menu.releaseStep)
 	}
@@ -856,7 +875,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 			if err := c.settleSelfClearingWaitNotice(ctx, owner, repo, issue, comments, selfClearingWaitNotice(owner+"/"+repo, prRepo, pr)); err != nil {
 				return false, err
 			}
-		} else if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
+		} else if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, menu, comments, releasePolicy.enabled); err != nil {
 			return false, err
 		}
 	}
@@ -1694,10 +1713,12 @@ func (c *Client) eligibleUnparkCommand(ctx context.Context, owner, repo string, 
 		}
 		// The decision hint (a bare `B`, `option 1`, `decide ...`) and prose
 		// assent (`approved`, `lgtm`, ...) are only for the issue sweep, the
-		// one place they earn a hint. The PR sweep posts no hint, so there
-		// such a comment could only hide an older valid `/hive decision` as
-		// the newest candidate: a one-letter reply is common on a PR, and so
-		// is a note that says the maintainer "approved" in the decision above.
+		// one place they earn a hint. The PR sweep's own hint
+		// (replyPRPlainDecisionComment) runs only after this scan found no
+		// command at all, so here such a comment could only hide an older
+		// valid `/hive decision` as the newest candidate: a one-letter reply
+		// is common on a PR, and so is a note that says the maintainer
+		// "approved" in the decision above.
 		if !isCommand && !(proseDecision && (isUnparkProseAssent(cm.GetBody()) || isUnparkProseDecisionHint(cm.GetBody()))) {
 			continue
 		}
@@ -2226,7 +2247,9 @@ func unparkOptionLetter(line string) string {
 // ensureUnparkNoticeComment keeps the "What to reply" block as the newest
 // comment on a parked issue, so a maintainer reading the bottom of the issue
 // always sees the current commands. Options and owner-only steps the hive
-// posted in comments count as well as the body.
+// posted in comments count as well as the body. The menu is the one the
+// caller built for the same issue and comments, with its closed-PR note
+// already filled in.
 //
 // While nothing newer buries it, the notice is edited in place when the
 // options change. Once a later comment buries it (an agent's new owner step,
@@ -2237,7 +2260,7 @@ func unparkOptionLetter(line string) string {
 // issue. Earlier notices left by an interrupted move are deleted too. Moving
 // and deleting consult the write-back gate (KindNeedsDecisionComment, as the
 // park re-check note does); a refusal keeps the in-place edit.
-func (c *Client) ensureUnparkNoticeComment(ctx context.Context, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, releaseOnApprove bool) error {
+func (c *Client) ensureUnparkNoticeComment(ctx context.Context, owner, repo string, issue *gh.Issue, menu unparkMenu, comments []*gh.IssueComment, releaseOnApprove bool) error {
 	number := issue.GetNumber()
 	// A write here changes the comments the sweep cached for the item.
 	wrote := false
@@ -2246,7 +2269,7 @@ func (c *Client) ensureUnparkNoticeComment(ctx context.Context, owner, repo stri
 			c.forgetUnparkRead(ctx, owner, repo, number)
 		}
 	}()
-	desired := renderUnparkNoticeForPolicy(c.unparkMenuFor(issue.GetBody(), issue.GetUser(), comments), releaseOnApprove)
+	desired := renderUnparkNoticeForPolicy(menu, releaseOnApprove)
 	var notices []*gh.IssueComment
 	last := -1
 	for i, cm := range comments {

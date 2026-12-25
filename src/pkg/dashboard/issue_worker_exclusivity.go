@@ -282,8 +282,6 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		outcome  admissionOutcome
 		cand     withheldCandidate
 		ladder   *admissionLadder
-
-		standingIssue map[string]any
 	)
 	// repo is the canonical spelling the claim resolved (the snapshot's Full),
 	// so it is matched exactly: two repositories that share a short name in
@@ -306,24 +304,11 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 			}
 			found, repoFull = true, r.Full
 			cand = withheldCandidateFrom(r.Full, ref, issue)
-			standingIssue = issue
-			outcome = ladder.classifyCandidate(r, issue, ref, nil)
+			outcome = ladder.issueOffer(r, issue, ref, nil)
 		})
 	}
 	if !found {
 		return nil
-	}
-	// The listing withholds a standing-label issue before the ladder runs; the
-	// claim applies the same check, in the same order, so a worker that knows
-	// the number is refused with the reason the listing's withheld row
-	// carries. The order matters since the tracker rule also holds an issue
-	// wearing hive/partially-addressed (hivecommons/hive#26491): run after
-	// the ladder, that hold would answer `tracker` where the listing says
-	// `partially_addressed`, and the lane's two halves would disagree about
-	// the same row.
-	if reason, ok := standingLabelReason(standingIssue, hub.standingDirectionAt(repoFull, number)); ok {
-		w := newWithheldItem(cand, reason)
-		return &issueLaneClaimRefusal{withheld: &w}
 	}
 	if outcome.heldItem != nil {
 		w := newWithheldItem(cand, filterOperatorHold)

@@ -493,6 +493,13 @@ type HubConfig struct {
 	// WorkflowMode is the issue-to-merge workflow: detailed (default) or
 	// simple. Resolved by EffectiveWorkflowMode (workflow_mode.go).
 	WorkflowMode string `yaml:"workflow_mode,omitempty"`
+	// SimpleParkedFix lets the simple workflow offer a pull request that waits
+	// on a person's decision for its red checks alone, and draw such a row as
+	// PR in progress with the decision deferred. The question and its label
+	// stay for a red check; a conflict moves the label to the fixing stage
+	// (hivecommons/hive#26482). Unset is on; it has no effect in detailed
+	// mode. Resolved by SimpleParkedFixEnabled (workflow_mode.go).
+	SimpleParkedFix *bool `yaml:"simple_parked_fix,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`
@@ -665,6 +672,14 @@ type HubConfig struct {
 	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
 	// the next claim or renew without a restart.
 	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
+	// ClankerLaneNoProgressCap is how many lane turns may end on one head of
+	// a pull request without a new head before the lane stops offering that
+	// head (withheld reason no_progress, hivecommons/hive#25999). It bounds
+	// the loop in which worker after worker claims the same head, pushes
+	// nothing and leaves another comment. A new head starts from zero. Zero
+	// or unset means DefaultClankerLaneNoProgressCap; hot reload applies a
+	// new value to the next lane read.
+	ClankerLaneNoProgressCap int `yaml:"clanker_lane_no_progress_cap,omitempty" json:"clanker_lane_no_progress_cap,omitempty"`
 	// PriorityItems is hub.priority_items (hivecommons/hive#26224): which
 	// items every hand-out surface offers first - a counted star, an end-user
 	// customer's issue, a high-priority label - and the starvation guard for

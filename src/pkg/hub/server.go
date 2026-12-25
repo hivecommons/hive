@@ -263,6 +263,26 @@ type RegistryEntry struct {
 	// "not authenticated" never reads as "provider unavailable" or vice
 	// versa. Nil = old spoke or provider status disabled (no signal).
 	Providers []crux.ProviderStatus `json:"providers,omitempty"`
+	// ProviderHeadroom is the spoke-reported per-provider capacity reading
+	// (RFC #5698 limit windows) for fleet-level aggregation
+	// (hivecommons/hive#26148, RFC #5691 slice 2): a list of limit windows
+	// with freshness and error category, never a scalar. The hub aggregates
+	// by the reported pool key and never calls provider usage endpoints
+	// itself. Nil = old spoke or a spoke with no headroom reporter (no
+	// signal); carried forward across a beat that omits it. Withheld from
+	// the public registry copy: it exposes subscription usage of the
+	// operator's accounts.
+	ProviderHeadroom []spoke.FleetProviderHeadroom `json:"providerHeadroom,omitempty"`
+	// GitHubAppBudget is the spoke's reading of the GitHub App installation
+	// budget it spends (hivecommons/hive#26148, RFC #5691 slice 3): the
+	// installation's core-bucket remaining and reset, from the passive
+	// snapshot the spoke's REST transport keeps. The hub aggregates these
+	// keyed by App/installation ID into fleet budget pressure and never
+	// calls GitHub itself. Nil = old spoke or a PAT-authed hive (no
+	// signal); carried forward across a beat that omits it. Withheld from
+	// the public registry copy: it exposes how hard the operators'
+	// installation budget is being spent.
+	GitHubAppBudget *spoke.GitHubAppBudgetReport `json:"githubAppBudget,omitempty"`
 	// ProviderLimitReason is the spoke-reported provider spending/quota refusal
 	// banner. It is separate from BudgetExhausted, which is hive-local governor
 	// budget; this means the upstream provider is refusing token purchases.
@@ -2311,6 +2331,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		ProviderLimitHiveWide: payload.ProviderLimitHiveWide,
 		ProviderLimitAgents:   sanitizeAgentNameList(payload.ProviderLimitAgents),
 		Providers:             sanitizeProviderStatuses(payload.Providers),
+		ProviderHeadroom:      sanitizeFleetHeadroom(payload.ProviderHeadroom),
+		GitHubAppBudget:       sanitizeGitHubAppBudget(payload.GitHubAppBudget),
 		DashboardURL:          payload.DashboardURL,
 		PublicURLSelfCheck:    sanitizePublicURLSelfCheck(payload.PublicURLSelfCheck),
 		RouteExists:           sanitizeRouteExistenceCheck(payload.RouteExists),
@@ -2752,6 +2774,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 				entry.ProviderLimitHiveWide = h.ProviderLimitHiveWide
 				entry.ProviderLimitAgents = h.ProviderLimitAgents
 				entry.Providers = h.Providers
+				entry.ProviderHeadroom = h.ProviderHeadroom
+				entry.GitHubAppBudget = h.GitHubAppBudget
 				entry.AgentErrorStreaks = h.AgentErrorStreaks
 				entry.ConsentWedged = h.ConsentWedged
 				entry.NoCadenceAgents = h.NoCadenceAgents
@@ -2867,6 +2891,22 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 			if entry.Improve == nil && h.Improve != nil {
 				entry.Improve = h.Improve
+			}
+			// Fleet provider headroom (#26148, RFC #5691 slice 2): a beat
+			// from an older spoke, or one that runs no headroom reporter,
+			// omits the field — that is "no signal", never "no headroom",
+			// so the last reported readings survive; the wire cannot
+			// state "none" — fleetHeadroomFreshBound ages those out.
+			if entry.ProviderHeadroom == nil && h.ProviderHeadroom != nil {
+				entry.ProviderHeadroom = h.ProviderHeadroom
+			}
+			// GitHub App budget (#26148, RFC #5691 slice 3): same
+			// nil-preserving rule — a beat from an older spoke or a
+			// PAT-authed hive omits the field, which is "no signal",
+			// never "no budget reading"; fleetAppBudgetFreshBound ages
+			// the stored one out instead.
+			if entry.GitHubAppBudget == nil && h.GitHubAppBudget != nil {
+				entry.GitHubAppBudget = h.GitHubAppBudget
 			}
 			// Carry the last real repo-activity summary forward when this beat
 			// omits it (minimal upgrade-beat, or a spoke whose collector hasn't
@@ -4183,6 +4223,20 @@ func (s *HubServer) publicRegistryHivesLocked(livePrivate map[string]bool) []Reg
 		// The Betty improvement summary carries theme keys derived from
 		// attendee questions: same admin-only rule as Compliance.
 		h.Improve = nil
+		// Fleet provider headroom (#26148, RFC #5691 slice 2) exposes the
+		// subscription usage of the operator's provider accounts — the
+		// per-hive dashboard gates the same readings behind write access —
+		// so it is owner/admin-only on My Hives and never rides the
+		// unauthenticated public registry. h is a copy, so the stored entry
+		// and what saveRegistryNow persists are untouched.
+		h.ProviderHeadroom = nil
+		// The GitHub App installation budget reading (#26148, RFC #5691
+		// slice 3) exposes how hard the operators' installation budget is
+		// being spent — same admin-only rule as ProviderHeadroom, and the
+		// fleet rollup is admin-gated — so it never rides the
+		// unauthenticated public registry. h is a copy, so the stored entry
+		// and what saveRegistryNow persists are untouched.
+		h.GitHubAppBudget = nil
 		// The charter override's updated_by names the admin who set it: same
 		// admin-only rule as Compliance. The value itself is public (the
 		// fleet view renders it); only the provenance is withheld. h is a

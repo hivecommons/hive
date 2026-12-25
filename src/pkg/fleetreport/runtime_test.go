@@ -67,6 +67,15 @@ func TestRuntimeTrackerDurationThresholdAndTTL(t *testing.T) {
 	}
 }
 
+// The agent runtime observes caveman_plugin_missing itself when it logs this
+// warning, so the slog feed must not also file it as unclassified (#26800).
+func TestCavemanUnregisteredWarningIsNotUnclassified(t *testing.T) {
+	const msg = "caveman plugin is not registered after install"
+	if !MatchesExplicitClass(msg) {
+		t.Fatalf("%q is left to the unclassified repeated-error feed", msg)
+	}
+}
+
 func TestCavemanPluginMissingIsReportedAndCleared(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
@@ -1966,4 +1975,21 @@ func TestDataDiskPressureLogFedKeyIdleClears(t *testing.T) {
 	if len(cleared) != 1 || cleared[0].Key != logFed {
 		t.Fatalf("TakeCleared = %+v, want the log-fed key", cleared)
 	}
+}
+
+// The sandbox clone-token mint deadline is reported by crux/agent under
+// ClassForgeUnreachable with a message containing "github host unreachable"
+// (crux/agent TestClassifySandboxFailureMintMessageStable). crux may not import
+// this package, so the allow-list half of that contract is pinned here.
+func TestForgeUnreachableKeywordMatchesSandboxMintMessage(t *testing.T) {
+	spec, ok := Classes[ClassForgeUnreachable]
+	if !ok {
+		t.Fatalf("class %q missing from the allow-list", ClassForgeUnreachable)
+	}
+	for _, kw := range spec.Keywords {
+		if kw == "github host unreachable" {
+			return
+		}
+	}
+	t.Fatalf("keywords %v lack %q", spec.Keywords, "github host unreachable")
 }

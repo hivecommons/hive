@@ -398,6 +398,8 @@ func humanizeStageReason(reason string) string {
 		// In no train with the pull request that is refreshing: it waits for
 		// the limit, not for that pull request (hivecommons/hive#26258).
 		return "merge train of one: waiting for a refresh slot, every slot on this base is in use by other merge trains"
+	case "base-refresh:train-pr-not-built":
+		return "no train pull request was built for it this pass: it goes back to the ordinary base refresh"
 	case "base-refresh:github-requires-current-branch":
 		return "merge train of one: GitHub requires an up-to-date branch on this base, so one pull request refreshes per base tip"
 	}
@@ -878,6 +880,30 @@ func joinClause(head, clause string) string {
 // rest (stageengine.ReasonIsOwnerDirection).
 const stageTrackerOwnerDirectionCaption = "Owner gave a direction; offered to the scanner with it until a PR opened after the direction covers the issue"
 
+// stageTrackerOnOfferCaption is the caption of an ordinary issue on offer.
+const stageTrackerOnOfferCaption = "Triaged and eligible; waiting for the scanner to pick it up"
+
+// stageTrackerSaysOnOffer reports a caption that promises a worker. No row the
+// lane withholds may wear one (stageTrackerNotOnOffer).
+func stageTrackerSaysOnOffer(it StageTrackerItem) bool {
+	return it.Kind == "issue" && (strings.HasPrefix(it.Caption, stageTrackerOnOfferCaption) || it.Caption == stageTrackerOwnerDirectionCaption)
+}
+
+// stageTrackerNotOnOffer replaces such a caption with the lane's own reason. An
+// empty why keeps what the caption already says after the promise: the blockers
+// an open dependency names.
+func stageTrackerNotOnOffer(it *StageTrackerItem, why string) {
+	if !stageTrackerSaysOnOffer(*it) {
+		return
+	}
+	const head = "Not on offer to workers"
+	if rest, ok := strings.CutPrefix(it.Caption, stageTrackerOnOfferCaption); ok && why == "" {
+		it.Caption = head + rest
+		return
+	}
+	it.Caption = joinClause(head, strings.TrimSpace(why))
+}
+
 const stageTrackerRemediationNeededCaption = "CI failed or review changes requested; remediation needed"
 
 // stageTrackerNativeQueuedCaption and stageTrackerNativeQueuedActor are the
@@ -925,7 +951,7 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		if kind == "issue" && stageengine.ReasonIsOwnerDirection(reason) {
 			return stageTrackerOwnerDirectionCaption, "scanner"
 		}
-		return joinClause("Triaged and eligible; waiting for the scanner to pick it up", clause), "scanner"
+		return joinClause(stageTrackerOnOfferCaption, clause), "scanner"
 	case stagelabels.TriageNeeded:
 		// The lane reason ("triage needed: carries needs-triage") would say
 		// triage a third time after the chevron word; the caption is the ask.

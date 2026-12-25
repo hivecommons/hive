@@ -100,8 +100,12 @@ const (
 	// takeover (hivecommons/hive#25040): the item joins the unclaimed fix
 	// queue any relay, hive lane or person may pick up.
 	decisionActionReleaseQueue = "decide:release-queue"
-	decisionActionNeedsHuman   = "needs-human"
-	decisionActionRetry        = "retry"
+	// decisionActionGiveBackToAgents is the churn row's other answer
+	// (hivecommons/hive#26501): apply the churn-triaged label so the hive
+	// offers the issue to agents again, next to Close.
+	decisionActionGiveBackToAgents = "decide:give-back-to-agents"
+	decisionActionNeedsHuman       = "needs-human"
+	decisionActionRetry            = "retry"
 )
 
 // Who asked, in the plain words the popover prints (owner, 2026-10-28:
@@ -581,11 +585,13 @@ func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecisio
 // decisionForIssueChurn is the popover of an actionable issue the contributor
 // queue withholds for issue_churn (hivecommons/hive#25797). Several PRs
 // already merged or closed on it, so the answer is a person's: close it when
-// it is done (the lead, one click), or add the churn-triaged label on GitHub
-// to hand it back to agents.
+// it is done (the lead, one click), or give it back to agents — the
+// churn-triaged label applied from the row, not a hand edit on GitHub
+// (hivecommons/hive#26501: crux#216 still had work left, and Close was the
+// only answer offered).
 func decisionForIssueChurn(it StageTrackerItem, held bool) *StageTrackerDecision {
 	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByLane, BlockerReason: "issue_churn"}
-	d.Question = "Several PRs already merged or closed on this issue. Is it finished? Close it, or add " + churnTriagedMarker + " to give it back to agents."
+	d.Question = "Several PRs already merged or closed on this issue. Is it finished? Close it, or give it back to agents."
 	d.Blocker = "The hive withholds it from agents until a maintainer says what is left. " + strings.TrimSpace(it.issueChurnReason) + "."
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
@@ -593,7 +599,9 @@ func decisionForIssueChurn(it StageTrackerItem, held bool) *StageTrackerDecision
 	closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
 	closeOpt.Lead = true
 	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
-	d.Options = []StageTrackerDecisionOption{closeOpt, decisionHoldOption(held)}
+	giveBack := decisionOption(decisionActionGiveBackToAgents, "Give it back to agents", !held, decisionWhyHeld)
+	giveBack.Consequence = "Applies `" + churnTriagedMarker + "`; the hive offers this issue to agents again on its next pass"
+	d.Options = []StageTrackerDecisionOption{closeOpt, giveBack, decisionHoldOption(held)}
 	return d
 }
 

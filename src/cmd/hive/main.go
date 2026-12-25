@@ -224,6 +224,55 @@ func heartbeatProviders(cfg *config.Config, agents []spoke.AgentSummary) []crux.
 	return spoke.ProviderStatusForHeartbeat(agents)
 }
 
+// fleetHeadroomForHeartbeat is the per-provider normalized capacity reading
+// (RFC #5698 limit windows) the spoke reports for fleet-level aggregation on
+// the hub (hivecommons/hive#26148, RFC #5691 slice 2). It reads the last
+// stored probe snapshot — never probes itself — so it is cheap enough for
+// every beat. Nil when this hive runs no headroom reporter (no rotation
+// manager and no publish-only publisher): the hub then preserves its stored
+// value instead of reading the omission as "no headroom".
+func (b *boot) fleetHeadroomForHeartbeat() []spoke.FleetProviderHeadroom {
+	reporter := b.headroomReporter()
+	if reporter == nil {
+		return nil
+	}
+	return spoke.FleetHeadroomFromResponse(reporter.HeadroomResponse(), b.cfg.Governor.Rotation.Providers)
+}
+
+// githubAppBudgetForHeartbeat is the GitHub App installation budget reading
+// (RFC #5691 slice 3, hivecommons/hive#26148) the spoke reports so the hub
+// can render fleet budget pressure keyed by App/installation ID. It reads
+// the passive core-bucket snapshot the REST transport already maintains —
+// never spends an API call — and reports only when the hive's live GitHub
+// client authenticates as an App installation and a reading exists. Nil
+// otherwise (older semantics: PAT-authed hive, or no GitHub call has
+// produced headers yet): the hub preserves its stored value instead of
+// reading the omission as "no budget".
+func (b *boot) githubAppBudgetForHeartbeat() *spoke.GitHubAppBudgetReport {
+	// The gate is the live auth mode, never the raw config fields: a
+	// placeholder app_id (config.PlaceholderAppID passes a bare
+	// `AppID > 0` test) or a real-App hive whose key never resolved runs its
+	// transport on a PAT, and that PAT's user-account core bucket must not
+	// be reported under the configured App/installation IDs as installation
+	// pressure (#26772 review). Client.AppAuth is nil exactly when the
+	// client authenticates with a static token, across every rebuild path
+	// (adoptGitHubClient republishes the pair). The IDs come from the same
+	// live AppAuth, so they name the installation whose budget the transport
+	// is actually spending — including after healGitHubAppInstallation or
+	// AdoptInstallationID corrected a stale config value in place.
+	auth := b.currentGitHubClient().AppAuth()
+	if auth == nil {
+		return nil
+	}
+	ev, ok := github.CoreRateLimitEvidence()
+	if !ok {
+		return nil
+	}
+	return spoke.GitHubAppBudgetFromCoreReading(
+		auth.AppID(), auth.InstallationID(), b.cfg.GitHub.AppSlug,
+		ev.Remaining, ev.Limit, ev.Reset, ev.ObservedAt)
+}
+
 func agentActivityFor(mgr crux.Runtime, cfg *config.Config, govState governor.State, currentMode, name string, proc *crux.Process, onDemandFromPack map[string]bool) hub.AgentActivity {
 	act := hub.AgentActivity{
 		Paused:         proc.Paused,
@@ -2078,21 +2127,21 @@ func experimentAgentEnv(cfg *config.Config, getenv func(string) string) map[stri
 }
 
 // taskMCPURLForAgents is the bare task MCP endpoint handed to hub-launched
-// agents. It deliberately carries no credential: until #8348 it embedded the
-// dashboard auth token, so every agent (and anything it forwarded the URL to)
-// held dashboard-wide authority. The per-launch credential is minted by
-// taskMCPLaunchTokenForAgents and attached by the agent manager at launch.
+// agents, on the local port: they run beside the dashboard, and the hub cannot
+// proxy to every spoke. It carries no credential: until #8348 it embedded the
+// dashboard auth token, giving agents dashboard-wide authority. The per-launch
+// one is minted by taskMCPLaunchTokenForAgents and attached at launch.
 func (b *boot) taskMCPURLForAgents() string {
 	if b == nil || b.cfg == nil || b.dashboardURLForFreshHeartbeat == nil {
 		return ""
 	}
-	return strings.TrimRight(b.dashboardURLForFreshHeartbeat(), "/") + taskmcp.EndpointPath
+	return fmt.Sprintf("http://localhost:%d", b.cfg.Dashboard.Port) + taskmcp.EndpointPath
 }
 
 // resolveSpokeDashboardURL is the single resolver for the URL of THIS spoke's
-// dashboard, shared by both heartbeat paths and the task MCP URL handed to
-// hub-launched agents so they cannot drift (#10282). servedHost reports the
-// host the spoke's own Route/Ingress serves ("" when unknown).
+// dashboard, shared by both heartbeat paths so they cannot drift (#10282).
+// Agents get the local port instead (taskMCPURLForAgents). servedHost reports
+// the host the spoke's own Route/Ingress serves ("" when unknown).
 //
 // The synthesised "<hiveID>.<hub host>" is only correct when this spoke is
 // fronted by the hub's wildcard domain, so it is used only when the hub is
@@ -3377,6 +3426,19 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// before any proxied traffic leaves totals unchanged.
 	if b.cfg.Tokens.WireLedgerEnabled(os.Getenv) {
 		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
+	}
+	// #26111 stage 3: report-only ccusage parallel run. Mode current (the
+	// default) leaves it off; totals and budget input never change.
+	if src := b.cfg.Tokens.Source; src != nil && b.cfg.Tokens.SourceMode() != config.TokenSourceModeCurrent {
+		if err := b.tokenCollector.SetSourceDiff(tokens.SourceDiffSettings{
+			Mode:         b.cfg.Tokens.SourceMode(),
+			Path:         src.CCUsage.Path,
+			Version:      src.CCUsage.Version,
+			Backends:     src.CCUsage.Backends,
+			ParallelDiff: src.CCUsage.ParallelDiff,
+		}); err != nil {
+			b.logger.Warn("ccusage parallel run disabled", "error", err)
+		}
 	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
@@ -5983,6 +6045,14 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				ProviderLimitHiveWide: providerLimitHiveWide,
 				ProviderLimitAgents:   providerLimitAgents,
 				Providers:             spoke.TimedSection("providers", func() []crux.ProviderStatus { return heartbeatProviders(b.cfg, agents) }),
+				// Fleet headroom (#26148, RFC #5691 slice 2): a locked
+				// snapshot of the last probe results, cheap enough for the
+				// full beat.
+				ProviderHeadroom: spoke.TimedSection("provider_headroom", b.fleetHeadroomForHeartbeat),
+				// GitHub App installation budget (#26148, RFC #5691
+				// slice 3): the passive core-bucket snapshot, so the full
+				// beat carries it too.
+				GitHubAppBudget: b.githubAppBudgetForHeartbeat(),
 				// Installed marketplace skins and pending apply reports (RFC
 				// #22969 S-35): the hub answers skin_updates on the same beat.
 				Skins:                   skinReport,
@@ -6454,10 +6524,20 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						ProviderLimitHiveWide:   providerLimitHiveWide,
 						ProviderLimitAgents:     providerLimitAgents,
 						Providers:               heartbeatProviders(b.cfg, agents),
-						LastWriteCapableKickAt:  lastWriteKickAt,
-						LastKickDisposition:     kickDisposition,
-						LastKickSkipReason:      kickSkipReason,
-						NotWritableQueued:       notWritableQueued,
+						// Fleet headroom (#26148, RFC #5691 slice 2): the same
+						// locked snapshot the full beat carries, so even this
+						// minimal beat keeps the hub's stored readings instead
+						// of blanking them.
+						ProviderHeadroom: b.fleetHeadroomForHeartbeat(),
+						// GitHub App installation budget (#26148, RFC #5691
+						// slice 3): the same passive snapshot the full beat
+						// carries, so the minimal beat keeps the hub's stored
+						// reading instead of blanking it.
+						GitHubAppBudget:        b.githubAppBudgetForHeartbeat(),
+						LastWriteCapableKickAt: lastWriteKickAt,
+						LastKickDisposition:    kickDisposition,
+						LastKickSkipReason:     kickSkipReason,
+						NotWritableQueued:      notWritableQueued,
 						// Remediation-hint detectors (#5577): all three are
 						// cheap in-memory reads, so even this minimal upgrading
 						// beat carries them — the pod is about to restart, and
@@ -7191,16 +7271,26 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					// The hub rebuilds the registry entry from each payload
 					// verbatim, so the fresh overlay carries the tunnel state
 					// too rather than blanking it (#24407).
-					HubTunnel:               b.hubTunnelHeartbeat(),
-					ACMMLevel:               acmmLvl,
-					Agents:                  agents,
-					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
-					Health:                  freshHeartbeatHealthSummary(agents),
-					ProviderLimitReason:     providerLimitReason,
-					ProviderLimitRebuffs:    providerLimitRebuffs,
-					ProviderLimitHiveWide:   providerLimitHiveWide,
-					ProviderLimitAgents:     providerLimitAgents,
-					Providers:               heartbeatProviders(b.cfg, agents),
+					HubTunnel:             b.hubTunnelHeartbeat(),
+					ACMMLevel:             acmmLvl,
+					Agents:                agents,
+					Governor:              spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
+					Health:                freshHeartbeatHealthSummary(agents),
+					ProviderLimitReason:   providerLimitReason,
+					ProviderLimitRebuffs:  providerLimitRebuffs,
+					ProviderLimitHiveWide: providerLimitHiveWide,
+					ProviderLimitAgents:   providerLimitAgents,
+					Providers:             heartbeatProviders(b.cfg, agents),
+					// Fleet headroom (#26148, RFC #5691 slice 2): the same
+					// locked snapshot the full beat carries, so even this
+					// minimal beat keeps the hub's stored readings instead
+					// of blanking them.
+					ProviderHeadroom: b.fleetHeadroomForHeartbeat(),
+					// GitHub App installation budget (#26148, RFC #5691
+					// slice 3): the same passive snapshot the full beat
+					// carries, so the fresh overlay keeps the hub's stored
+					// reading instead of blanking it.
+					GitHubAppBudget:         b.githubAppBudgetForHeartbeat(),
 					LastWriteCapableKickAt:  lastWriteKickAt,
 					LastKickDisposition:     kickDisposition,
 					LastKickSkipReason:      kickSkipReason,

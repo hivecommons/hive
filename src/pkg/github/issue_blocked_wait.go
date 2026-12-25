@@ -24,9 +24,41 @@ type BlockedRef struct {
 // String is owner/repo#N.
 func (r BlockedRef) String() string { return r.Repo + "#" + strconv.Itoa(r.Number) }
 
+// In spells the reference in full for an issue of home: a bare repository name,
+// or none, is one of home's owner.
+func (r BlockedRef) In(home string) BlockedRef {
+	if r.Repo = strings.TrimSpace(r.Repo); r.Repo == "" {
+		r.Repo = home
+	}
+	if owner, _, ok := strings.Cut(home, "/"); ok && !strings.Contains(r.Repo, "/") {
+		r.Repo = owner + "/" + r.Repo
+	}
+	return r
+}
+
+// From is the reference as an issue of home writes it: "#N" in its own
+// repository.
+func (r BlockedRef) From(home string) string {
+	if r = r.In(home); strings.EqualFold(r.Repo, home) {
+		return "#" + strconv.Itoa(r.Number)
+	}
+	return r.String()
+}
+
+// AddRef adds a blocker of an issue in home, in full spelling, unless it is
+// already listed.
+func (w *BlockedWait) AddRef(home string, ref BlockedRef) {
+	ref = ref.In(home)
+	if !slices.ContainsFunc(w.Refs, func(have BlockedRef) bool {
+		return have.Number == ref.Number && strings.EqualFold(have.In(home).Repo, ref.Repo)
+	}) {
+		w.Refs = append(w.Refs, ref)
+	}
+}
+
 // BlockedWait is what a blocked issue waits for. Refs are the issues and pull
-// requests it names; Event is anything else, in the issue's own words: an
-// owner's step, a file, or a sentence of the body. All empty: nothing says.
+// requests it names; Event is anything else, as a marker or a worker's report
+// put it: an owner's step, a file, an outside event. All empty: nothing says.
 type BlockedWait struct {
 	Refs  []BlockedRef
 	Event string
@@ -56,16 +88,22 @@ var (
 	// blockedProseRefRE matches a sentence naming its blocker right after
 	// the waiting words: "blocked until #202 lands", "waits on PR #7".
 	blockedProseRefRE = regexp.MustCompile(`(?i)\b(?:blocked (?:on|by|until)|waits? (?:on|for)|waiting (?:on|for)|depends on|must not (?:be )?start(?:ed)? before)\s+(?:the\s+)?(?:issue\s+|pr\s+|pull request\s+)?\[?((?:[\w.-]+/[\w.-]+)?)#(\d+)\b`)
-	// blockedProseEventRE matches a sentence that waits for something else.
-	blockedProseEventRE = regexp.MustCompile(`(?i)\b(?:blocked (?:on|by|until)|waits? (?:on|for)|waiting (?:on|for)|gated (?:on|upstream)|dormant)\b`)
-	blockedSentenceRE   = regexp.MustCompile(`[^.\n]+(?:\.[^\s.\n][^.\n]*)*`)
-	markdownLinkRE      = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	// blockedSelfRE matches a sentence that says the issue itself is blocked:
+	// "This stays blocked until the vendor publishes the schema."
+	blockedSelfRE     = regexp.MustCompile(`(?i)^\W*(?:this|the)(?: (?:issue|work|change))?(?: is| stays| remains) blocked (?:on|by|until)\b`)
+	blockedSentenceRE = regexp.MustCompile(`[^.\n]+(?:\.[^\s.\n][^.\n]*)*`)
+	markdownLinkRE    = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 )
 
-// ReadBlockedWait reads what the issue waits for from the newest comment
-// carrying a blocked-on marker, else the body's markers, else the body's and
-// the comments' sentences. comments are oldest first.
-func ReadBlockedWait(repo, body string, comments []string) BlockedWait {
+// ReadBlockedWait reads what the issue waits for. Only a statement about the
+// blocker counts, the first of these: the newest comment carrying a blocked-on
+// marker; the body's markers; the sentence the last worker gave as its blocker
+// (report); a sentence of the body that names an issue or pull request right
+// after "blocked on" and the like, or that says the issue itself is blocked.
+// Any other sentence with such words is text: hivecommons/forager#337 was held
+// "until" its own instruction about not waiting for CI. comments are oldest
+// first.
+func ReadBlockedWait(repo, body string, comments []string, report string) BlockedWait {
 	for i := len(comments) - 1; i >= 0; i-- {
 		if w, ok := blockedWaitMarker(comments[i]); ok {
 			return w
@@ -74,26 +112,28 @@ func ReadBlockedWait(repo, body string, comments []string) BlockedWait {
 	if w, ok := blockedWaitMarker(body); ok {
 		return w
 	}
-	var w BlockedWait
-	for _, text := range append([]string{body}, comments...) {
-		for _, m := range blockedProseRefRE.FindAllStringSubmatch(text, -1) {
-			n, err := strconv.Atoi(m[2])
-			if err != nil || n <= 0 {
-				continue
-			}
-			ref := BlockedRef{Repo: m[1], Number: n}
-			if ref.Repo == "" {
-				ref.Repo = repo
-			}
-			if !slices.Contains(w.Refs, ref) {
-				w.Refs = append(w.Refs, ref)
-			}
+	if report = strings.TrimSpace(report); report != "" {
+		if w := blockedProseRefs(repo, report); len(w.Refs) > 0 {
+			return w
 		}
+		return BlockedWait{Event: PlainOneLine(report, blockedEventMaxRunes)}
 	}
+	w := blockedProseRefs(repo, body)
 	for _, sentence := range blockedSentenceRE.FindAllString(stripMarkerComments(body), -1) {
-		if blockedProseEventRE.MatchString(sentence) && !blockedProseRefRE.MatchString(sentence) {
+		if blockedSelfRE.MatchString(sentence) && !blockedProseRefRE.MatchString(sentence) {
 			w.Event = PlainOneLine(sentence, blockedEventMaxRunes)
 			break
+		}
+	}
+	return w
+}
+
+// blockedProseRefs are the blockers a text names in a sentence.
+func blockedProseRefs(repo, text string) BlockedWait {
+	var w BlockedWait
+	for _, m := range blockedProseRefRE.FindAllStringSubmatch(text, -1) {
+		if n, err := strconv.Atoi(m[2]); err == nil && n > 0 {
+			w.AddRef(repo, BlockedRef{Repo: m[1], Number: n})
 		}
 	}
 	return w

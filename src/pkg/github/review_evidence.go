@@ -60,6 +60,12 @@ type ReviewEvidenceSettings struct {
 	// runs go vet and staticcheck on the base and head trees for it.
 	Complexity     bool
 	StaticAnalysis bool
+	// RulingAudit records the report-only checked-ruling audit of each
+	// verdict's cited findings against the PR diff
+	// (evidence.ruling_audit, hivecommons/hive#26175). Default on with the
+	// bundles: it reuses one changed-file listing per relay pass that
+	// records a verdict.
+	RulingAudit bool
 }
 
 // SetReviewEvidence wires the evidence.* settings. Read through a func so a
@@ -140,6 +146,10 @@ type reviewEvidenceUpdate struct {
 	// complexity is the advisory complexity delta for the head
 	// (hivecommons/hive#21516); recorded once, never overwritten.
 	complexity *evidence.ComplexityDelta
+	// audit is the checked-ruling audit of this pass's verdicts, parallel
+	// to verdicts (review_evidence_ruling_audit.go); folded into the
+	// bundle's RulingAudit only for verdicts that are newly appended.
+	audit []verdictCitationAudit
 }
 
 // recordReviewEvidence adds what the relay just recorded to the evidence
@@ -227,6 +237,13 @@ func (c *Client) recordReviewEvidence(ctx context.Context, req ReviewRequest, re
 	}
 	if len(heads) == 0 {
 		return
+	}
+
+	// The checked-ruling audit reads the PR's diff before any bundle lock is
+	// taken, like the PR fetch above it, so the merge-eligibility poll loop
+	// that shares reviewEvidenceMu never waits on the network for it.
+	if settings.RulingAudit {
+		c.auditRulingCitations(ctx, owner, name, req.Number, updates, heads, fetchPR)
 	}
 
 	key, err := evidence.LoadSigningKey(settings.SigningKeyFile)
@@ -342,12 +359,18 @@ func (c *Client) upsertReviewEvidence(repo string, number int, head string, u re
 	for _, v := range u.verdicts {
 		signals.Peers = append(signals.Peers, evidenceConfidenceReport(v, repo, number, head))
 	}
-	for _, v := range u.verdicts {
+	for i, v := range u.verdicts {
 		v = stampEvidenceVerdictFamily(v, b.Author)
 		if !containsEvidenceVerdict(b.Verdicts, v) {
 			derived := review.DerivedConfidence(evidenceConfidenceReport(v, repo, number, head), signals)
 			v.ConfidenceDerived = &derived
 			b.Verdicts = append(b.Verdicts, v)
+			// The citation check folds in beside the verdict it checked, so
+			// a re-relayed verdict (not appended) folds nothing and the
+			// audit block never churns the hash on a repeat pass.
+			if i < len(u.audit) {
+				foldRulingAudit(b, u.audit[i], now)
+			}
 			changed = true
 		}
 	}

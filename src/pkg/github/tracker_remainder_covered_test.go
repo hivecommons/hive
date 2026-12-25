@@ -146,3 +146,25 @@ func TestTrackerAllDelivered(t *testing.T) {
 		})
 	}
 }
+
+// An ordinary issue with a `roadmap` label is work again once a pull request
+// that did part of it merged, although every pull request naming it is merged
+// (hivecommons/crux#289); a real tracker keeps its rest.
+func TestPartialRemainderIsWork(t *testing.T) {
+	partial := []string{"roadmap", PartiallyAddressedLabel}
+	list := "- [ ] #1\n- [ ] #2\n- [ ] #3"
+	for _, tc := range []struct {
+		name, title, body string
+		labels            []string
+		want              bool
+	}{
+		{"partly done", "Tracked commitment: first driver", "", partial, true},
+		{"nothing merged yet", "Tracked commitment: first driver", "", []string{"roadmap"}, false},
+		{"a task list of issues", "Follow-ups", list, partial, false},
+		{"a title that names the tracker", "Upstream candidates \u2014 the single tracker", "", partial, false},
+	} {
+		if got := partialRemainderIsWork(tc.title, tc.labels, tc.body, nil); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

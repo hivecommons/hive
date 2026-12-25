@@ -75,23 +75,41 @@ and skips the round.
 
 ### 1. Demand
 
-| Role | Demand figure |
-|---|---|
-| `reviewer` | lane `offerable_total` / `REVIEWER_PRS_PER_REPLICA` |
-| `scanner` | lane `offerable_total` / `SCANNER_ITEMS_PER_REPLICA` |
-| `adjudicator` | lane `offerable_total` / `ADJUDICATOR_ITEMS_PER_REPLICA` |
-| any other role | lane `offerable_total` / `<ROLE>_ITEMS_PER_REPLICA` |
+The wanted size of every role's pool is
 
-The result is clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]`. For
-reviewer and scanner the lane is the demand figure: it counts what a worker
-can claim right now, with in-flight claims already withheld. The same is true
+```text
+want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
+```
+
+clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]` (for reviewer the
+divisor is `REVIEWER_PRS_PER_REPLICA`).
+
+**`busy` is the role's workers holding at least one item** on the
+`/api/status` `clankerAgents` roster — the same figure the utilisation rule
+below counts. An item in flight is withheld from the lane, so a lane-only want
+shrinks the pool under the work it is doing: the scanner lane once held 28
+items of which 3 were on offer, 20+ workers held claims, and the pool was
+asked for 1 to 3 scanners, holding its size only after a minimum of 26 was
+set by hand
+([#26731](https://github.com/hivecommons/hive/issues/26731)). With the busy
+term a scale-down removes idle workers first and never goes below the workers
+mid-item; a hand-set minimum is no longer needed to keep a pool at the size
+of its work. A role with no roster rows has unknown utilisation and counts 0
+busy, sizing on its lane alone. The roster is role-wide, so the busy term
+counts workers of the role wherever they run, bounded by the role's max.
+
+For reviewer and scanner the lane is the demand figure for the offered share:
+it counts what a worker can claim right now, with in-flight claims already
+withheld. The same is true
 of every other role's lane: the depth sized on is the lane's `offerable_total`
 — what the dispatcher would hand out — never the raw `total`, which also
 counts withheld rows no worker can claim. For
 reviewer and scanner, with `LANE_STAGE_TAKE_MAX=1` (the script default), a board that shows more waiting
 work than the lane offers widens the figure to the larger of the two; the
 shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
-never replaces a lane that could not be read.
+never replaces a lane that could not be read. A refused lane sizes the pool
+at its busy workers (0 busy means the floor): no new work is measurable, but
+workers holding live claims are not removed mid-item.
 
 The adjudicator is sized on its adjudication lane alone
 (`GET /api/contribute/role-work?role=adjudicator`). This needs a hive that
@@ -175,7 +193,9 @@ holding at least one item.
   lower. The down-streak and down-cooldown below still apply, so it takes
   `DOWN_STREAK_ROUNDS` consecutive rounds before anything is removed.
 - **Busy workers are not idle capacity.** A demand-driven scale-down never
-  goes below `ceil(current x busy / total)`.
+  goes below `ceil(current x busy / total)`. Demand itself already counts the
+  busy workers (above), so this rule matters when the roster is wider than
+  the Deployment's own pods.
 - A role with no roster rows has unknown utilisation. The line says so and the
   role is not gated. The gate never holds a role below its floor.
 
@@ -215,11 +235,13 @@ to the role's ceiling, and later rounds scale it like any other Deployment.
 ### Reading the log
 
 One summary line per round carries the board figures, the roster and every
-role's want. Then each role gets exactly one line that names the input it used:
+role's want. Then each role gets exactly one line that names the input it used,
+including the busy workers, the wanted size and the band it is held in:
 
 ```text
-DECISION scanner: scale UP 20 -> 25 (lane offerable_total=285 /1 per replica; stage-tracker (actionable=247 + needs_remediation=43)=290; took 285; utilisation: 20 of 20 scanner workers busy (external 10/10, relay 10/10); step-limited from 100: at most +5 per decision (larger of +4 replicas and +25%))
-scanner: 35 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=200 /1 per replica; ...; scale-up to 100 BLOCKED by utilisation: 17 of 35 scanner workers busy (...), 49% < 85% needed to add workers; idle capacity: ..., 49% < 50%, sized for 75% busy -> 23)
+DECISION scanner: scale UP 20 -> 25 (lane offerable_total=285 /1 per replica; stage-tracker (actionable=247 + needs_remediation=43)=290; took 285; busy=20; want=100; min=1; max=100; utilisation: 20 of 20 scanner workers busy (external 10/10, relay 10/10); step-limited from 100: at most +5 per decision (larger of +4 replicas and +25%))
+scanner: 35 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=200 /1 per replica; ...; busy=17; want=100; min=1; max=100; scale-up to 100 BLOCKED by utilisation: 17 of 35 scanner workers busy (...), 49% < 85% needed to add workers; idle capacity: ..., 49% < 50%, sized for 75% busy -> 23)
+scanner: 26 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=3 /1 per replica; ...; took 3; busy=20; want=23; min=1; max=100; utilisation: 20 of 26 scanner workers busy (...))
 scanner: 20 -> 20 HELD: no scale-up and no scale-down (lane scanner unavailable (listing timeout (timed out)); stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used)
 ```
 
@@ -348,7 +370,9 @@ bash src/deploy/test_clanker_autoscaler.sh
 
 No cluster and no network: the hive and the Kubernetes API are fakes. One test
 class per rule (single owner, lane sanity bound, hold on a bad read, bounded
-steps, utilisation, shipped defaults, decision lines, fresh service-account
-token), with the log lines and figures from #26122 as fixtures. The same run
+steps, utilisation, busy workers as demand, shipped defaults, decision lines,
+fresh service-account
+token), with the log lines and figures from #26122 and #26731 as fixtures. The
+same run
 asserts that every knob the script reads and every key in `config.yaml` is
 documented on this page.

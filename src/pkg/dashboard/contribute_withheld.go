@@ -80,6 +80,12 @@ const (
 	// (measured live, 2026-12-21). The value stays in the snake_case wire
 	// vocabulary the other reason codes use.
 	withheldReasonOwnerWorking = "owner_working"
+	// withheldReasonNoProgress: a pull request on a fixing lane whose current
+	// head already had its share of clanker turns and none of them pushed, or
+	// whose branch a worker reported it cannot push to
+	// (clanker_lane_no_progress.go, hivecommons/hive#25999). The head is not
+	// offered again until it moves.
+	withheldReasonNoProgress = "no_progress"
 	// withheldReasonContributorFilter: the hub's title / author / label
 	// contributor filters rejected the candidate.
 	withheldReasonContributorFilter = "contributor_filter"
@@ -154,8 +160,9 @@ const (
 	// withheldReasonMetaTracker: the issue is a standing tracker
 	// (`meta-tracker`); its children carry the work.
 	withheldReasonMetaTracker = "meta_tracker"
-	// withheldReasonPartiallyAddressed: the hive marked the issue
-	// partially-addressed, so the remainder is a person's decision.
+	// withheldReasonPartiallyAddressed: merged pull requests did part of the
+	// issue and a person has to say what is left, or close it
+	// (partialRemainderRefusal).
 	withheldReasonPartiallyAddressed = "partially_addressed"
 	// withheldReasonSettledAfterPush: the item was released after a push and
 	// its head has not moved, so CI/review own it until the settle window
@@ -214,6 +221,7 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonInFlight:                      "Already in flight",
 	withheldReasonHumanClaim:                    "Claimed by a person: agents stay off it until the claim is released or expires",
 	withheldReasonOwnerWorking:                  "The owner's live clanker is working it",
+	withheldReasonNoProgress:                    "Clanker turns ended on this head without a push; waiting for a new head or a person",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
@@ -290,6 +298,7 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonInFlight:                      "Agent working",
 	withheldReasonHumanClaim:                    "Person claimed it",
 	withheldReasonOwnerWorking:                  "Owner's clanker working",
+	withheldReasonNoProgress:                    "No progress on this head",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",

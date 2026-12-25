@@ -579,6 +579,14 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 	}
 	defer releaseDestination()
 
+	// A member of an open train pull request waits for it, before the
+	// optional branch update moves its head (hivecommons/hive#26761). The
+	// destination lease above keeps a train from opening in between.
+	if train, held := c.TrainHold(owner+"/"+repoName, req.Number); held {
+		c.parkMergeRequestForTrain(path, req, attempts, &TrainHoldError{Train: train, Number: req.Number}, nowFn)
+		return
+	}
+
 	// A PR stacked on a person's PR head (#20635): merging it writes the
 	// lane's commits onto the person's branch, which a squash merge of their
 	// PR then ships under their name. A lane asked for this merge, so it is

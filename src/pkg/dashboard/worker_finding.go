@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -39,6 +40,10 @@ const (
 	// needs-human label may still be the listing lagging behind. Past it, the
 	// label is off because somebody took it off.
 	workerFindingLabelLag = 30 * time.Minute
+
+	// unmovedFindingRetention is how long the detailed workflow, which has no
+	// rule against it, would keep a spent issue's finding.
+	unmovedFindingRetention = 7 * 24 * time.Hour
 )
 
 // workerFindingLinkRE is a markdown link or image: a worker's sentence keeps
@@ -119,13 +124,20 @@ func (s *Server) itemDecidedAt(repo string, number int) time.Time {
 	return at
 }
 
-// simpleDecidedAtKey is itemDecidedAt for a stage-record or work-item key.
+// simpleDecidedAtKey is when the state workers report on last changed, for a
+// stage-record or work-item key: a person's decision, or the merge of a pull
+// request that did part of the issue. What workers reported before it no longer
+// counts, so each partial merge puts the rest on offer once.
 func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
 	ref, ok := worksource.ParseKey(key)
 	if !ok || !ref.IsGitHubIssue() {
 		return time.Time{}
 	}
-	return h.server.itemDecidedAt(ref.Repo, ref.Number)
+	at := h.server.itemDecidedAt(ref.Repo, ref.Number)
+	if merged := h.partialMergedAt(ref); merged.After(at) {
+		at = merged
+	}
+	return at
 }
 
 // simpleCountSinceDecision is rq without the turns a person's decision ended.
@@ -182,17 +194,55 @@ func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noW
 		return noWorkVerdictRecord{}, false
 	}
 	rec, ok := h.noWorkVerdictRecordKey(itemKey)
-	if !ok || rec.WrongBase || rec.AwaitsNextRun {
-		return noWorkVerdictRecord{}, false
-	}
-	if now.Sub(rec.RecordedAt) >= max(rec.suppressWindow(), quarantineCooldownHours*time.Hour) {
+	if !ok || rec.WrongBase || rec.AwaitsNextRun || h.simpleBlockerClosed(itemKey, rec) {
 		return noWorkVerdictRecord{}, false
 	}
 	return rec, !rec.RecordedAt.Before(h.simpleDecidedAtKey(itemKey))
 }
 
+// simpleBlockerClosed reports a "blocked" report that is answered: what the
+// issue waited on closed after the worker wrote it. Without it
+// hivecommons/forager#391 was unblocked by the hive and then parked for its
+// owner with the report about the very blocker that had closed.
+func (h *ContributeWSHub) simpleBlockerClosed(itemKey string, rec noWorkVerdictRecord) bool {
+	ref, ok := worksource.ParseKey(itemKey)
+	if !rec.Blocked || !ok || !ref.IsGitHubIssue() {
+		return false
+	}
+	stage, _ := h.stageStoreOrShared().Get(stagelabels.Key(ref.Repo, ref.Number))
+	return stage.BlockerClosedAt.After(rec.RecordedAt)
+}
+
+// simpleDropAnsweredBlock forgets such a report, so it cannot come back when
+// the issue's stage record is dropped.
+func (h *ContributeWSHub) simpleDropAnsweredBlock(itemKey string) {
+	rec, ok := h.noWorkVerdictRecordKey(itemKey)
+	if !ok || !h.simpleBlockerClosed(itemKey, rec) {
+		return
+	}
+	h.completedMu.Lock()
+	if h.noWorkVerdicts[itemKey].RecordedAt.Equal(rec.RecordedAt) {
+		delete(h.noWorkVerdicts, itemKey)
+	}
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
+}
+
+// verdictLapsed reports that a verdict's own window is over. In simple mode a
+// conclusion the owner is asked about has no window: it stands until a decision,
+// so an issue nobody decided on does not go back to workers after a week.
+func (h *ContributeWSHub) verdictLapsed(rec noWorkVerdictRecord, now time.Time) bool {
+	if h.simpleWorkflow() && !rec.WrongBase && !rec.AwaitsNextRun {
+		return false
+	}
+	return now.Sub(rec.RecordedAt) >= rec.suppressWindow()
+}
+
 // issueFinding is the plain sentence the owner reads for rec.
 func (rec noWorkVerdictRecord) issueFinding() string {
+	if rec.Unmoved {
+		return rec.Reason
+	}
 	note := workerFindingText(rec.Reason)
 	switch {
 	case rec.Blocked:
@@ -287,6 +337,30 @@ func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now t
 	return rec, standing
 }
 
+// simpleIssueUnmovedFinding says how many workers left an issue without a pull
+// request, with the last one's own words when the hive has them.
+func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
+	h.completedMu.Lock()
+	last := workerFindingText(h.idleCompletions[itemKey].Reason)
+	h.completedMu.Unlock()
+	text := fmt.Sprintf("%d workers in a row left this without a pull request.", config.SimpleWorkflowMaxIssueTurns)
+	if last != "" {
+		text += " The last one said: " + last + "."
+	}
+	return text + " Say what to do next, or close it?"
+}
+
+// simpleKeepUnmoved keeps that sentence for the row while the owner is asked.
+func (h *ContributeWSHub) simpleKeepUnmoved(itemKey, finding string, now time.Time) {
+	h.completedMu.Lock()
+	if h.noWorkVerdicts != nil {
+		h.noWorkVerdicts[itemKey] = noWorkVerdictRecord{RecordedAt: now, SuppressHours: unmovedFindingRetention.Hours(), Reason: finding, NeedsDecision: true, Unmoved: true, ParkedAt: now}
+	}
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
+	h.simpleForgetCounts(itemKey)
+}
+
 // issueVerifiedDone reports an issue whose row already asks to close it on
 // evidence the hive checked itself.
 func issueVerifiedDone(it StageTrackerItem) bool {
@@ -302,24 +376,43 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		return
 	}
 	claims := s.clankerLaneClaims()
+	deferQuestion := s.simpleParkedFixEnabled()
 	for i := range items {
 		it := &items[i]
-		if it.LiveHolder != nil || stageTrackerOnHold(*it) || it.Mirrored {
+		if stageTrackerOnHold(*it) || it.Mirrored {
+			continue
+		}
+		var v authorOwnedLaneVerdict
+		if it.Kind == "pr" {
+			v = s.simpleReworkLaneVerdict(*it, claims)
+			// On offer for its mechanical job, or a worker has it: the row is
+			// work in progress and its question waits behind the job.
+			// A person-only park is offered its conflict as before and keeps
+			// asking.
+			if deferQuestion && v.parkedFix != "" && v.withheldReason != completionVerdictNeedsDecision && !parkedPersonOnly(*it) {
+				it.ParkedFix = v.parkedFix
+			}
+		}
+		if it.LiveHolder != nil {
 			continue
 		}
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v := s.simpleReworkLaneVerdict(*it, claims); v.withheldReason == completionVerdictNeedsDecision && s.simpleReworkUnheld(*it) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it) {
 				finding = v.detail
 			}
 		case "issue":
 			waits := it.Stage == stagelabels.Actionable.Number() || it.Stage == stagelabels.Excluded.Number() || it.Stage == stagelabels.None.Number()
-			if s.contributeHub == nil || !waits || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it) {
+			// Asking the owner moves the issue to 045; on a partly done one the
+			// question stays "is anything left?".
+			asked := it.Stage == stagelabels.IssueNeedsDecision.Number() && issuePartlyDone(it.Labels)
+			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it) {
 				continue
 			}
-			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok {
-				finding, done = rec.issueFinding(), !rec.Blocked && !rec.NeedsDecision
+			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) {
+				finding, done = rec.remainderFinding(it.Labels), rec.saysDone()
+				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}
 		}
 		if finding == "" {
@@ -339,6 +432,9 @@ func decisionForWorkerFinding(it StageTrackerItem, finding string, done bool) *S
 	delegate := decisionDelegateOption(false, "The hive decides under its policy, or says why it leaves it to you")
 	direction := decisionOption(decisionActionDirection, "Send back", true, "")
 	direction.Consequence = "Records your direction; workers are offered it again"
+	if it.remainderDone {
+		direction.Label = "Say what is left"
+	}
 	if it.Kind == "issue" {
 		closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
 		closeOpt.Consequence = "Closes this issue as completed, attributed to you"
@@ -386,6 +482,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		return "", false
 	}
 	h.simpleDropDecidedTurns(itemKey)
+	h.simpleDropAnsweredBlock(itemKey)
 	rec, found := h.simpleIssueFinding(itemKey, now)
 	parked := labelled || it.Stage == stagelabels.IssueNeedsDecision.Number()
 	switch {
@@ -402,13 +499,29 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it), issueVerifiedDone(it):
 		return "", false
 	case !found:
-		return simpleUnmovedFinding("pull request"), true
+		if s.simpleIssueHasOpenPR(it) {
+			return "", false
+		}
+		return h.simpleIssueUnmovedFinding(itemKey), true
 	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout:
 		// Already asked, or the hive is still checking the evidence and may
 		// close the issue itself.
 		return "", false
 	}
-	return rec.issueFinding(), true
+	return rec.remainderFinding(it.Labels), true
+}
+
+// simpleIssueHasOpenPR reports that an open pull request already works on the
+// issue. It asks what admission asks before it offers an issue: the claim
+// ledger, then the live listing, which sees a pull request marked ready before
+// the ledger does. A draft does not count in either.
+func (s *Server) simpleIssueHasOpenPR(it StageTrackerItem) bool {
+	h, repo := s.contributeHub, s.canonicalLaneRepo(it.Repo)
+	if claim, ok := h.issueClaimedByOpenPR(repo, it.Repo, it.Number); ok && !claim.MergedPR {
+		return true
+	}
+	_, linked := h.openPRLinkingIssue(contributorAdmissionCandidate{repoFull: repo, repoName: it.Repo, number: it.Number, labels: it.Labels})
+	return linked
 }
 
 // noteSuperseded copies the forge check's result onto the record.
