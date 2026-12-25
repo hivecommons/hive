@@ -3860,6 +3860,7 @@ contribute-stop instance="":
       # Every recorded instance has its own record; stop them all.
       if hive_stop_local_relays "$INSTANCE_CONFIG_DIR"; then STOPPED=true; fi
       $STOPPED && echo "Stopped instance {{instance}}." || echo "Instance {{instance}} is not running."
+      hive_report_running_copies "$INSTANCE"
       exit 0
     fi
     # Stop contributor containers under whichever runtimes are installed.
