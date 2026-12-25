@@ -83,7 +83,11 @@ func TestSelfAuthoredSweepHoldWithdrawsContributorQueueEntry(t *testing.T) {
 	defer api.Close()
 	c := newAutoMergeSweepClient(api.URL)
 	f := &nativeQueueFake{Transport: c.transport, state: hgithub.NativeMergeQueueState{ID: "PR_7", HeadRefOid: "sha7", IsMergeQueueEnabled: true}}
-	c.transport = f
+	// Keep the real hold check when substituting the native queue transport.
+	c.transport = struct {
+		*nativeQueueFake
+		levelHoldTransport
+	}{nativeQueueFake: f, levelHoldTransport: c.transport.(*hgithub.Client)}
 	enableNativeQueue(c)
 	f.state.IsInMergeQueue = true
 	f.state.MergeQueueEntry = queueEntry(testHiveAppBotLogin)
