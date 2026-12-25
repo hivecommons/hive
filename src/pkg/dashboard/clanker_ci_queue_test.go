@@ -507,3 +507,82 @@ func TestCIQueueSettledItemHiddenUntilHeadMoves(t *testing.T) {
 		t.Fatalf("moved head not offered again: total=%d items=%+v", resp.Total, resp.Items)
 	}
 }
+
+// TestCIQueueNoWorkOutcomeWithheld pins that a CI worker's nothing-to-push
+// report is honoured on the CI lane itself: the head is withheld from the
+// listing (named, with the worker's own reason) and a claim of it is refused,
+// so a grantee without push rights is not handed the same red pull request
+// every cycle — the gap this lane's role doc used to carry, now closed by the
+// lane worker's release carrying the head it was handed
+// (hivecommons/hive#26319 step 3).
+func TestCIQueueNoWorkOutcomeWithheld(t *testing.T) {
+	s := ciQueueTestServer(t,
+		ciQueueRedPR(1, time.Now().Add(-2*time.Hour)),
+		ciQueueRedPR(2, time.Now().Add(-1*time.Hour)),
+	)
+
+	// Alice claims #1 and reports she cannot push to its head, naming the
+	// head she was handed exactly as the lane worker's release does.
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 1}); rec.Code != http.StatusOK {
+		t.Fatalf("claim = %d %s", rec.Code, rec.Body.String())
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 1,
+			"outcome": "not_writable", "reason": "this identity cannot push to the protected head", "head_sha": "head1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode release: %v", err)
+	}
+	noWork, ok := body["no_work"].(map[string]any)
+	if !ok || noWork["withheld"] != true {
+		t.Fatalf("release answer does not report the head withheld: %v", body["no_work"])
+	}
+
+	// The listing names the withheld head instead of offering it again; #2,
+	// never reported on, stays on offer.
+	resp := ciQueueList(t, s, "alice")
+	if len(resp.Items) != 1 || resp.Items[0].Number != 2 {
+		t.Fatalf("the reported head is still on offer: items=%+v", resp.Items)
+	}
+	if len(resp.Withheld) != 1 || resp.Withheld[0].Number != 1 {
+		t.Fatalf("the reported head is not named as withheld: %+v", resp.Withheld)
+	}
+	if resp.Withheld[0].Reason != withheldReasonPRNoWorkNeeded ||
+		!strings.Contains(resp.Withheld[0].Detail, "this identity cannot push to the protected head") {
+		t.Fatalf("the withheld row does not carry the worker's reason: %+v", resp.Withheld[0])
+	}
+	if resp.OfferableTotal != 1 || resp.LaneTotal != 2 || resp.Total != 2 {
+		t.Fatalf("offerable=%d lane_total=%d total=%d, want 1/2/2", resp.OfferableTotal, resp.LaneTotal, resp.Total)
+	}
+
+	// A claim of the withheld head is refused: the listing names it, so the
+	// claim must not hand it out.
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 1}); rec.Code != http.StatusConflict {
+		t.Fatalf("claim on a withheld head = %d %s, want 409", rec.Code, rec.Body.String())
+	} else {
+		var refusal map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+			t.Fatalf("decode refusal: %v", err)
+		}
+		if refusal["status"] != "not_in_lane" {
+			t.Fatalf("refusal status = %v, want not_in_lane", refusal["status"])
+		}
+	}
+
+	// A head that moves is offered again: the report was about head1, and
+	// head1-new is new work.
+	moved := ciQueueRedPR(1, time.Now().Add(-2*time.Hour))
+	moved.HeadSHA = "head1-new"
+	s.deps.Scheduler = metricsSchedulerStub{actionable: ciQueueActionable(
+		moved, ciQueueRedPR(2, time.Now().Add(-1*time.Hour)),
+	)}
+	resp = ciQueueList(t, s, "alice")
+	if len(resp.Items) != 2 {
+		t.Fatalf("a moved head is not offered again: items=%+v", resp.Items)
+	}
+}

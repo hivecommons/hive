@@ -306,7 +306,7 @@ func (s *Server) lanePRHead(ctx context.Context, repo string, number int) string
 // recordLaneNoWorkOutcome handles a release whose outcome says no push is
 // coming. It returns the fields the release answer adds under "no_work", nil
 // when the outcome is not one it acts on or the role's lane carries no fix
-// work.
+// work: the issue lane's pull-request rows and every row of the CI lane.
 //
 // A superseded report is checked against the forge first, inside this request
 // and bounded by clankerLaneSupersededVerifyTimeout; the check outlives a
@@ -317,7 +317,13 @@ func (s *Server) lanePRHead(ctx context.Context, repo string, number int) string
 func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	claims := s.clankerLaneClaims()
-	if claims == nil || resolveClankerLane(s.laneConfig(), role).Kind != clankerLaneIssues {
+	laneKind := resolveClankerLane(s.laneConfig(), role).Kind
+	// The CI lane's rows are pull requests a worker may also find nothing to
+	// push on (a grantee without push rights, a red no commit can fix), and
+	// its listing withholds a reported head exactly as the issue lane's fix
+	// rows do, so it takes the same reports. Every other lane kind (review,
+	// adjudication, none) carries no fix work this record speaks for.
+	if claims == nil || (laneKind != clankerLaneIssues && laneKind != clankerLaneCIQueue) {
 		return nil
 	}
 	if booked := s.recordLaneIssueOutcome(repo, req, holder); booked != nil {
@@ -326,8 +332,16 @@ func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string,
 	if outcome != clankerLaneOutcomeSuperseded && outcome != clankerLaneOutcomeNoWorkNeeded && outcome != clankerLaneOutcomeNotWritable {
 		return nil
 	}
+	// The head the worker was handed, when its release names one, is the head
+	// the report is about: the lanes a CI worker reads may list a head the
+	// fix queue and tracker no longer carry, and a report keyed on no head is
+	// refused below because it could never lift.
+	headSHA := strings.TrimSpace(req.HeadSHA)
+	if headSHA == "" {
+		headSHA = s.lanePRHead(ctx, repo, req.Number)
+	}
 	rec := clankerLaneNoWork{
-		Outcome: outcome, Holder: holder, HeadSHA: s.lanePRHead(ctx, repo, req.Number),
+		Outcome: outcome, Holder: holder, HeadSHA: headSHA,
 		Reason: strings.TrimSpace(req.Reason),
 	}
 	if pr, ok := s.listedPR(repo, req.Number); ok && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) {

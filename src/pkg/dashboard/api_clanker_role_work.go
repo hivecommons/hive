@@ -1134,8 +1134,12 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	headSHA = strings.TrimSpace(headSHA)
 	reason = strings.TrimSpace(reason)
 	// not_writable says the worker pushed nothing, whatever head_sha a client
-	// sends beside it: it never settles (hivecommons/hive#25999 review).
-	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown && reason != clankerLaneReleaseNotWritable)
+	// sends beside it: it never settles (hivecommons/hive#25999 review). The
+	// word is read from the outcome as well as the reason, because the lane
+	// worker releases not_writable as the outcome with its sentence as the
+	// reason, and the head beside it keys the nothing-to-push record, not a
+	// settlement.
+	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown && reason != clankerLaneReleaseNotWritable && outcome != clankerLaneOutcomeNotWritable)
 	if settled {
 		if st.settled == nil {
 			st.settled = map[string]clankerLaneSettlement{}
@@ -1808,10 +1812,12 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.Total = resp.LaneTotal
 		resp.ActionableTotal = resp.LaneTotal
 	case clankerLaneCIQueue:
-		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
-		resp.LaneTotal = resp.Total
-		resp.OfferableTotal = resp.Total
-		resp.ActionableTotal = resp.Total
+		var withheld []clankerRoleWorkWithheld
+		resp.Items, withheld, resp.OfferableTotal, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
+		resp.Withheld = withheld
+		resp.LaneTotal = resp.OfferableTotal + len(withheld)
+		resp.Total = resp.LaneTotal
+		resp.ActionableTotal = resp.LaneTotal
 	case clankerLaneIssues:
 		// Served from the role's shared snapshot (clanker_lane_snapshot.go):
 		// the lane is built at most once per clankerLaneSnapshotTTL, not once
@@ -2734,11 +2740,17 @@ func (s *Server) sharedReviewQueueSnapshot() (reviewQueueSnapshotResult, error) 
 // last enumeration stored (not a live forge read). A PR whose newer
 // enumeration shows it green is no longer a candidate, so the claim is
 // refused rather than handed out; inside one enumeration cycle the PR is
-// still claimable, which the role doc states.
+// still claimable, which the role doc states. A head a worker reported
+// nothing-to-push on is refused the same way: the listing withholds it, and
+// the claim must not hand out what the listing names.
 func (s *Server) claimInCIQueueLane(repo string, number int) (string, bool) {
 	want := normalizeClankerLaneRepo(repo)
+	claims := s.clankerLaneClaims()
 	for _, c := range s.clankerCIQueueCandidates() {
 		if c.pr.Number == number && laneRepoMatches(c.repo, want) {
+			if _, standing := s.standingNoWork(claims, c.repo, c.pr.Number, c.pr.HeadSHA); standing {
+				return "", false
+			}
 			return c.repo, true
 		}
 	}
@@ -3301,8 +3313,8 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 	case clankerLaneAdjudication:
 		return s.adjudicationLaneDemand(time.Now())
 	case clankerLaneCIQueue:
-		_, total, _ := s.clankerCIQueueItems(role, 1)
-		return total
+		_, _, offerable, _ := s.clankerCIQueueItems(role, 1)
+		return offerable
 	case clankerLaneIssues:
 		// The whole lane, not a page of one: the count rides the warning's
 		// reason ("N item(s) are waiting in its lane"), so a capped page

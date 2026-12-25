@@ -10,12 +10,23 @@
 #   clanker-run.sh --stop --all
 #
 # This is a LAUNCHER, not a second worker loop. Each role group runs the repo's
-# existing entry point:
+# existing entry point, picked by where the role's work is:
 #
 #   reviewer   bin/reviewer-farm.sh worker <id>, the farm's own loop, which
 #              re-checks the hive gate every cycle and claims one PR at a time.
+#   ci_queue   bin/scanner-worker.sh run, the role-generic lane worker, for a
+#   adjudica-  role whose hive lane is ci_queue (ci-maintainer) or
+#   tion_queue adjudication_queue (adjudicator): the relay is REFUSED work for
+#              those lanes (agent_role_no_work_lane), so the lane worker is
+#              their only runnable entry point.
 #   <other>    the relay, through `just contribute-hive <backend> local`, with
 #              HIVE_AGENT_ROLE=<role> and HIVE_CONTRIBUTOR_INSTANCE=<role>-<n>.
+#
+# The lane is read once per role, best-effort (GET /api/contribute/role-work
+# ?role=<role>&limit=1, `.lane`), with any of the Clanker worker tokens; a
+# hive that cannot be asked keeps the fallback above (reviewer the farm, every
+# other role the relay). The entry point chosen at start is recorded with the
+# instance, so stop and status do not depend on asking again.
 #
 # Instance identity is <role>-<n> (n starts at 1). Liveness comes from the
 # entry point's OWN pid record, never from a tmux session that may be stale:
@@ -25,6 +36,8 @@
 #              record the relay atomically claims at startup.
 #   reviewer   <reviewer-farm-state>/pids/worker-<role>-<n>.pid, written by the
 #              farm worker itself.
+#   lane       <clanker-state>/lane-workers/<role>-<n>/worker.pid, written by
+#              the lane worker itself.
 #
 # A start refuses to double-start an instance whose record is live, reports
 # every instance it started, and leaves the rest of the set alone.
@@ -37,7 +50,13 @@
 #                                 (default ~/.local/state/hive/clanker-run)
 #   HIVE_REVIEWER_FARM_STATE      the farm's state dir (read for worker pid records)
 #   HIVE_CLANKER_REVIEWER_FARM    farm script (default bin/reviewer-farm.sh)
+#   HIVE_CLANKER_LANE_WORKER      lane worker script (default bin/scanner-worker.sh)
 #   HIVE_CLANKER_JUST             just binary (default just)
+#   HIVE_URL                     hive base URL for the lane read
+#                                 (default http://127.0.0.1:8080)
+#   HIVE_CLANKER_TOKEN            token for the lane read; else the reviewer or
+#                                 scanner worker token (HIVE_REVIEWER_TOKEN /
+#                                 HIVE_SCANNER_TOKEN, or their files)
 #   HIVE_CLANKER_NO_TMUX          test seam: run children with nohup instead of
 #                                 tmux, for hosts and CI without a tmux server
 #
@@ -53,10 +72,18 @@ BACKEND="${HIVE_CLANKER_BACKEND:-claude}"
 CONFIG_DIR="${HIVE_CLANKER_CONFIG_DIR:-${HOME}/.config/hive}"
 STATE="${HIVE_CLANKER_STATE:-${HOME}/.local/state/hive/clanker-run}"
 FARM="${HIVE_CLANKER_REVIEWER_FARM:-$BIN_DIR/reviewer-farm.sh}"
+LANE_WORKER="${HIVE_CLANKER_LANE_WORKER:-$BIN_DIR/scanner-worker.sh}"
 JUST_BIN="${HIVE_CLANKER_JUST:-just}"
 FARM_STATE="${HIVE_REVIEWER_FARM_STATE:-${HOME}/.local/state/hive/reviewer-farm}"
+HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
+HIVE_URL="${HIVE_URL%/}"
 RECORD_DIR="$STATE/instances"
 LOG_DIR="$STATE/logs"
+# The lane kinds whose work only the role-work REST surface serves: the relay
+# is refused these lanes outright, so the lane worker is the entry point.
+LANE_WORKER_KINDS="ci_queue adjudication_queue"
+# role_lane's per-run cache: role -> lane kind ("" once asked and unanswered).
+declare -A ROLE_LANE=()
 
 # shellcheck source=/dev/null
 source "$BIN_DIR/contributor-local-relay.sh"
@@ -149,13 +176,120 @@ worker_live() {
   printf '%s\n' "$pid"
 }
 
+# The lane worker's own records, one state directory per instance, exactly as
+# the farm's hand-over (bin/reviewer-farm.sh) lays them out.
+lane_state_dir() { printf '%s/lane-workers/%s\n' "$STATE" "$1"; }
+lane_worker_pid_file() { printf '%s/worker.pid\n' "$(lane_state_dir "$1")"; }
+
+# lane_worker_live INSTANCE prints the live lane worker's PID and returns 0, or
+# returns 1, with the same recycled-PID guard as worker_live.
+lane_worker_live() {
+  local instance="$1" pid_file pid cmdline
+  pid_file="$(lane_worker_pid_file "$instance")"
+  [[ -f "$pid_file" ]] || return 1
+  pid="$(tr -d '\r\n' <"$pid_file" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  cmdline="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [[ "$cmdline" == *"scanner-worker"* && "$cmdline" == *"run"* ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+# clanker_token prints a token the lane read may authenticate with: the
+# launcher's own, else the ones the farm and the lane worker read. The relay
+# recipe owns its own credentials and is never asked.
+clanker_token() {
+  local f
+  if [[ -n "${HIVE_CLANKER_TOKEN:-}" ]]; then printf '%s' "$HIVE_CLANKER_TOKEN"; return 0; fi
+  if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then printf '%s' "$HIVE_REVIEWER_TOKEN"; return 0; fi
+  if [[ -n "${HIVE_SCANNER_TOKEN:-}" ]]; then printf '%s' "$HIVE_SCANNER_TOKEN"; return 0; fi
+  for f in "${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}" \
+           "${HIVE_SCANNER_TOKEN_FILE:-$HOME/.config/hive/scanner-token}"; do
+    if [[ -r "$f" ]]; then
+      tr -d '\r\n' <"$f"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# role_lane ROLE prints the lane kind the hive resolves for this role, or
+# nothing when it cannot be asked (no token, no jq, unreachable, or the role
+# is not permitted for this identity). One best-effort read per role per run:
+# the launcher only picks the entry point, never any work. The token goes to
+# curl through --config on stdin, never on the command line.
+role_lane() {
+  local role="$1" token body
+  if [[ -n "${ROLE_LANE[$role]+x}" ]]; then
+    printf '%s' "${ROLE_LANE[$role]}"
+    return 0
+  fi
+  ROLE_LANE[$role]=""
+  command -v jq >/dev/null 2>&1 || return 0
+  token="$(clanker_token)" || return 0
+  if ! body="$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl -sS --connect-timeout 2 --max-time 5 --config - \
+      "$HIVE_URL/api/contribute/role-work?role=$role&limit=1" 2>/dev/null)"; then
+    return 0
+  fi
+  ROLE_LANE[$role]="$(printf '%s' "$body" | jq -r '.lane // ""' 2>/dev/null || true)"
+  printf '%s' "${ROLE_LANE[$role]}"
+}
+
+# mechanism_for ROLE prints the entry point a start uses: farm, lane or relay.
+# reviewer keeps the farm (its lane is the review queue the farm serves). A
+# role whose hive lane only the role-work REST surface serves gets the
+# role-generic lane worker. Everything else, and any role whose lane could not
+# be read, keeps the relay.
+mechanism_for() {
+  local role="$1" lane
+  if [[ "$role" == "reviewer" ]]; then
+    printf 'farm'
+    return 0
+  fi
+  lane="$(role_lane "$role")"
+  # An unreadable lane (empty) must not match: the guard names the kind.
+  if [[ -n "$lane" && " $LANE_WORKER_KINDS " == *" $lane "* ]]; then
+    printf 'lane'
+  else
+    printf 'relay'
+  fi
+}
+
+# recorded_mechanism INSTANCE prints the entry point a previous start
+# recorded, or nothing.
+recorded_mechanism() {
+  [[ -f "$RECORD_DIR/$1" ]] || return 0
+  sed -n 's/^mechanism=//p' "$RECORD_DIR/$1" | head -n 1
+}
+
+# mechanism_for_instance ROLE INSTANCE prefers what the instance's own record
+# says (a stop or status must not depend on asking the hive again), else what
+# the role resolves to now.
+mechanism_for_instance() {
+  local m
+  m="$(recorded_mechanism "$2")"
+  if [[ -n "$m" ]]; then
+    printf '%s' "$m"
+    return 0
+  fi
+  mechanism_for "$1"
+}
+
 # instance_live ROLE INSTANCE prints "PID" when the instance is live.
 instance_live() {
-  local role="$1" instance="$2" info
-  if [[ "$role" == "reviewer" ]]; then
-    worker_live "$instance"
-    return
-  fi
+  local role="$1" instance="$2" info m
+  m="$(mechanism_for_instance "$role" "$instance")"
+  case "$m" in
+    farm)
+      worker_live "$instance"
+      return
+      ;;
+    lane)
+      lane_worker_live "$instance"
+      return
+      ;;
+  esac
   info="$(hive_live_local_relay "$(relay_pid_file "$instance")")" || return 1
   printf '%s\n' "${info%% *}"
 }
@@ -185,75 +319,140 @@ spawn() {
   tmux new-session -d -s "$session" -c "$workdir" bash -c 'exec "$@" >>"$0" 2>&1' "$log_file" "$@"
 }
 
-# record_instance ROLE INSTANCE SESSION - one small file per instance, so a
-# repeated start cannot duplicate a record and --all can walk the live set.
+# record_instance ROLE INSTANCE SESSION MECHANISM - one small file per
+# instance, so a repeated start cannot duplicate a record and --all can walk
+# the live set. The mechanism names the entry point this start chose, so stop
+# and status read it back instead of asking the hive again.
 record_instance() {
   mkdir -p "$RECORD_DIR"
-  printf 'role=%s\nsession=%s\n' "$1" "$3" >"$RECORD_DIR/$2"
+  printf 'role=%s\nsession=%s\nmechanism=%s\n' "$1" "$3" "$4" >"$RECORD_DIR/$2"
 }
 
 forget_instance() { rm -f "$RECORD_DIR/$1"; }
 
 start_instance() {
-  local role="$1" n="$2" instance session log_file live workdir="$PWD"
+  local role="$1" n="$2" instance session log_file live workdir="$PWD" mechanism
   local -a cmd
   instance="$(instance_of "$role" "$n")"
   session="$(session_name "$instance")"
+  mechanism="$(mechanism_for_instance "$role" "$instance")"
   if live="$(instance_live "$role" "$instance")"; then
     log "$instance already running (PID $live); leaving it alone"
-    record_instance "$role" "$instance" "$session"
+    record_instance "$role" "$instance" "$session" "$mechanism"
     return 0
   fi
   mkdir -p "$LOG_DIR"
-  if [[ "$role" == "reviewer" ]]; then
-    log_file="$FARM_STATE/logs/worker-$instance.log"
-    mkdir -p "$FARM_STATE/logs" "$FARM_STATE/pids"
-    # The farm's own worker loop; the id keeps the role prefix so it can never
-    # collide with a worker the farm itself started.
-    cmd=(env "HIVE_REVIEWER_FARM_ROLE=$role" "$FARM" worker "$instance")
-  else
-    log_file="$LOG_DIR/$instance.log"
-    # The relay recipe owns every backend, sandbox and credential decision;
-    # this launcher only names the role and the instance. The explicit
-    # per-instance pid and log paths are the ones contributor-local-relay.sh
-    # derives, handed over so the launcher and the relay agree on the record.
-    workdir="$ROOT_DIR"
-    cmd=(env "HIVE_AGENT_ROLE=$role" "HIVE_CONTRIBUTOR_CONFIG_DIR=$CONFIG_DIR" "HIVE_CONTRIBUTOR_INSTANCE=$instance" "HIVE_RELAY_LOG_FILE=$(relay_log_file "$instance")" "HIVE_RELAY_PID_FILE=$(relay_pid_file "$instance")" "$JUST_BIN" contribute-hive "$BACKEND" local)
-  fi
+  case "$mechanism" in
+    farm)
+      log_file="$FARM_STATE/logs/worker-$instance.log"
+      mkdir -p "$FARM_STATE/logs" "$FARM_STATE/pids"
+      # The farm's own worker loop; the id keeps the role prefix so it can never
+      # collide with a worker the farm itself started.
+      cmd=(env "HIVE_REVIEWER_FARM_ROLE=$role" "$FARM" worker "$instance")
+      ;;
+    lane)
+      # The role-generic lane worker (bin/scanner-worker.sh run): the role's
+      # lane is served only by the role-work REST surface, which the relay is
+      # refused, so this is the role's runnable entry point. The worker writes
+      # its own pid record in its own state directory and re-checks the gate
+      # on every cycle.
+      log_file="$LOG_DIR/$instance.log"
+      mkdir -p "$(lane_state_dir "$instance")"
+      cmd=(env "HIVE_SCANNER_ROLE=$role" "HIVE_SCANNER_WORKER_ID=$instance" "HIVE_SCANNER_WORKER_STATE=$(lane_state_dir "$instance")" "HIVE_SCANNER_LEDGER=$STATE/lane-ledger")
+      # The lane worker reads the scanner token settings; bridge the farm's,
+      # as the farm's own hand-over does, when the operator set those instead.
+      if [[ -z "${HIVE_SCANNER_TOKEN:-}" && -z "${HIVE_SCANNER_TOKEN_FILE:-}" ]]; then
+        if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
+          cmd+=("HIVE_SCANNER_TOKEN=$HIVE_REVIEWER_TOKEN")
+        else
+          cmd+=("HIVE_SCANNER_TOKEN_FILE=${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}")
+        fi
+      fi
+      cmd+=("$LANE_WORKER" run)
+      ;;
+    *)
+      mechanism="relay"
+      log_file="$LOG_DIR/$instance.log"
+      # The relay recipe owns every backend, sandbox and credential decision;
+      # this launcher only names the role and the instance. The explicit
+      # per-instance pid and log paths are the ones contributor-local-relay.sh
+      # derives, handed over so the launcher and the relay agree on the record.
+      workdir="$ROOT_DIR"
+      cmd=(env "HIVE_AGENT_ROLE=$role" "HIVE_CONTRIBUTOR_CONFIG_DIR=$CONFIG_DIR" "HIVE_CONTRIBUTOR_INSTANCE=$instance" "HIVE_RELAY_LOG_FILE=$(relay_log_file "$instance")" "HIVE_RELAY_PID_FILE=$(relay_pid_file "$instance")" "$JUST_BIN" contribute-hive "$BACKEND" local)
+      ;;
+  esac
   if ! spawn "$session" "$workdir" "$log_file" "${cmd[@]}"; then
     log "$instance FAILED to start (see $log_file)"
     return 1
   fi
-  record_instance "$role" "$instance" "$session"
-  log "started $instance (role $role, session $session, log $log_file)"
+  record_instance "$role" "$instance" "$session" "$mechanism"
+  log "started $instance (role $role, mechanism $mechanism, session $session, log $log_file)"
   return 0
 }
 
 stop_instance() {
-  local role="$1" instance="$2" pid pid_file session
+  local role="$1" instance="$2" pid pid_file session mechanism f child
   session="$(session_name "$instance")"
-  if [[ "$role" == "reviewer" ]]; then
-    pid_file="$(worker_pid_file "$instance")"
-    if pid="$(worker_live "$instance")"; then
-      kill -TERM "$pid" 2>/dev/null || true
-      for _ in $(seq 1 20); do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 0.25
+  mechanism="$(mechanism_for_instance "$role" "$instance")"
+  case "$mechanism" in
+    farm)
+      pid_file="$(worker_pid_file "$instance")"
+      if pid="$(worker_live "$instance")"; then
+        kill -TERM "$pid" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+          kill -0 "$pid" 2>/dev/null || break
+          sleep 0.25
+        done
+        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+        log "stopped $instance (PID $pid)"
+      else
+        log "$instance already stopped"
+      fi
+      rm -f "$pid_file"
+      ;;
+    lane)
+      # TERM reaches the lane worker's own stop handling: it aborts a turn in
+      # progress, kills its agent child and renewer, and releases its claim
+      # before it exits. Anything it left recorded (a worker killed before its
+      # cleanup ran) is finished off from the pids it wrote, the same order
+      # its own `stop` uses.
+      pid_file="$(lane_worker_pid_file "$instance")"
+      if pid="$(lane_worker_live "$instance")"; then
+        kill -TERM "$pid" 2>/dev/null || true
+        # The worker's own stop bound (bin/scanner-worker.sh stop): its run
+        # loop may be mid-poll-sleep when TERM arrives, and its cleanup (kill
+        # the agent, release the claim) runs when the sleep yields.
+        for _ in $(seq 1 60); do
+          kill -0 "$pid" 2>/dev/null || break
+          sleep 0.25
+        done
+        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+        log "stopped $instance (PID $pid)"
+      else
+        log "$instance already stopped"
+      fi
+      for f in "$(lane_state_dir "$instance")/renewer.pid" "$(lane_state_dir "$instance")/agent.pid"; do
+        [[ -r "$f" ]] || continue
+        child="$(tr -d '\r\n' <"$f" 2>/dev/null || true)"
+        if [[ "$child" =~ ^[1-9][0-9]*$ ]] && kill -0 "$child" 2>/dev/null; then
+          kill -TERM "$child" 2>/dev/null || true
+          sleep 0.5
+          kill -KILL "$child" 2>/dev/null || true
+          log "stopped $instance leftover $(basename "${f%.pid}") pid $child"
+        fi
+        rm -f "$f"
       done
-      kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
-      log "stopped $instance (PID $pid)"
-    else
-      log "$instance already stopped"
-    fi
-    rm -f "$pid_file"
-  else
-    # The relay's own stop path: SIGTERM, grace, then its record and session.
-    if hive_stop_local_relay "$(relay_pid_file "$instance")"; then
-      log "stopped $instance"
-    else
-      log "$instance already stopped"
-    fi
-  fi
+      rm -f "$pid_file"
+      ;;
+    *)
+      # The relay's own stop path: SIGTERM, grace, then its record and session.
+      if hive_stop_local_relay "$(relay_pid_file "$instance")"; then
+        log "stopped $instance"
+      else
+        log "$instance already stopped"
+      fi
+      ;;
+  esac
   if command -v tmux >/dev/null 2>&1; then
     tmux kill-session -t "=$session" 2>/dev/null || true
   fi
@@ -263,9 +462,9 @@ stop_instance() {
 show_instance() {
   local role="$1" instance="$2"
   if pid="$(instance_live "$role" "$instance")"; then
-    printf '  %s (%s): running, PID %s\n' "$instance" "$role" "$pid"
+    printf '  %s (%s, %s): running, PID %s\n' "$instance" "$role" "$(mechanism_for_instance "$role" "$instance")" "$pid"
   else
-    printf '  %s (%s): stopped\n' "$instance" "$role"
+    printf '  %s (%s, %s): stopped\n' "$instance" "$role" "$(mechanism_for_instance "$role" "$instance")"
   fi
 }
 
