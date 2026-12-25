@@ -85,6 +85,9 @@ func blockedOnServer(t *testing.T, setup ...func(*Server)) (*Server, *blockedOnF
 	ts := httptest.NewServer(forge)
 	t.Cleanup(ts.Close)
 	s.deps.GHClient = ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, covBLogger())
+	// The status update would start background sweeps that read the config while
+	// a test changes it next.
+	hiveReworkSkipSweeps(s)
 	for _, f := range setup {
 		f(s)
 	}
