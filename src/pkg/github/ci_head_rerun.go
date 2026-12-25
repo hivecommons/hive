@@ -25,11 +25,12 @@ import (
 //
 // A cancelled run is re-run here only by the two optional-run causes (timed out
 // or stale, and never got a runner), and only when GitHub's annotation on every
-// cancelled job says the job hit its time limit (ci_time_limit.go). The
-// no-change path leaves every cancelled run alone. The run itself does not say who or what cancelled it: a
-// person, a concurrency group and a job's own timeout-minutes all read
-// `cancelled`. A person's cancel must stand, so every other cancelled run is
-// left to a person.
+// cancelled job says the job hit its time limit and the job ran at least the
+// timeout-minutes its workflow gives it (ci_time_limit.go). The no-change path
+// leaves every cancelled run alone. The run itself does not say who or what
+// cancelled it: a person, a concurrency group and a job's own timeout-minutes
+// all read `cancelled`. A person's cancel must stand, so every other cancelled
+// run is left to a person.
 
 const (
 	// CIRerunSkippedExhausted is the Skipped reason of a head whose re-run
@@ -100,8 +101,10 @@ var ciRerunCauseUnassignedRunner = ciHeadRerunCause{label: "optional run never g
 // head that ended `failure` only because GitHub never gave their jobs a runner
 // (runRedOnUnassignedRunner), at most maxPerHead times, together with any
 // timed-out or stale run beside them, and any run GitHub cancelled at a job's
-// time limit. Any other cancelled run is left as it is, and so is a whole head
-// with any other failure among its red runs: that needs a fix. It never pushes (hivecommons/hive#26444).
+// time limit, told by its annotation and its recorded span (ci_time_limit.go).
+// Any other cancelled run is left as it is, and so is a whole head with any
+// other failure among its red runs: that needs a fix. It never pushes
+// (hivecommons/hive#26444).
 func (c *Client) RerunUnassignedRunnerHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnassignedRunner)
 }

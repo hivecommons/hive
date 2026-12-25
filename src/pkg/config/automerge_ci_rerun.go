@@ -17,7 +17,8 @@ import (
 // `failure` only because GitHub never gave its jobs a runner (and any timed-out
 // or stale run beside it). A run that concluded cancelled is
 // re-run only when it is optional and GitHub says its jobs hit their time limit
-// (never on the no-change path), so that a person's cancel stands. It never
+// and ran at least the timeout-minutes their workflow gives them (never on the
+// no-change path), so that a person's cancel stands. It never
 // pushes. Where the re-run cannot
 // happen, or did not help, the pull request is parked for a person with the
 // reason on its row. Separately, and with the re-runs off too, it names a

@@ -14,7 +14,8 @@ const (
 	StageReasonCIRerunExhaustedPrefix = "ci-rerun-exhausted:"
 	// StageReasonCIRerunCancelledPrefix: only the named cancelled runs keep
 	// this head from green. The hive re-runs a cancelled run only when GitHub
-	// says an optional one hit a job's time limit; these were left for a person.
+	// says an optional one hit a job's time limit after running it in full;
+	// these were left for a person.
 	StageReasonCIRerunCancelledPrefix = "ci-rerun-cancelled:"
 	// UnauthorizedStepRerunCI: re-running a workflow needs `actions: write`,
 	// which the hive's GitHub App does not have here.

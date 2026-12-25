@@ -3521,14 +3521,18 @@ next pass, without a restart.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
 that timed out or never got a runner (not on the `no_work_needed` path, which
-leaves every cancelled run alone), the hive re-runs it like a `timed_out` one, but only when GitHub's annotation on
-every cancelled job says the job exceeded its maximum execution time. A person's
-cancel or a concurrency group leaves no such annotation, though a job's own code
-can print one with the same words. So that a person's cancel
-stands, every other cancelled run is left alone, and once only those hold the head back the
-pull request is parked at 085 as `ci-rerun-cancelled:<workflow>`. The separate
-one-time re-run of a cancelled *required* check on an approved head
-(`check-cancelled:rerun`) is not governed by this switch.
+leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
+but only when GitHub's annotation on every cancelled job says the job exceeded
+its maximum execution time *and* the job ran at least the `timeout-minutes` its
+workflow gives it. A person's cancel or a concurrency group leaves no such
+annotation, and a job's own code can print one with the same words, but it
+cannot stretch the span GitHub records for the job: the runner enforces
+`timeout-minutes`, and a person's cancel stops a job before its limit fires. So
+that a person's cancel stands, every other cancelled run is left alone, and once
+only those hold the head back the pull request is parked at 085 as
+`ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
+*required* check on an approved head (`check-cancelled:rerun`) is not governed
+by this switch.
 
 While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
 run is still not green once its re-runs are spent, the pull request is
