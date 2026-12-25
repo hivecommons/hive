@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.3)
+
+### Fixed
+
+- The hub now logs a warning when the fleet benchmark publish state is unreadable, corrupt, or fails to write, or when an unreadable month file is replaced by the newest batch, where both losses were silent before; a missing state file, first run or lost alike, stays quiet ([#26905](https://github.com/hivecommons/hive/issues/26905)).
+
 ## 2026-12-25 (v6.415.2)
 
 ### Fixed
