@@ -11,6 +11,80 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.4)
+
+### Fixed
+
+- A re-review that reports a follow-up issue fixed by its number alone no longer marks every finding in that issue fixed when it holds several, so the issue is not closed on merge with findings still open; the reviewer has to name each fixed finding by fingerprint ([#26900](https://github.com/hivecommons/hive/issues/26900)).
+
+### Security
+
+- The Cline CLI shipped in the hive and contributor images moves to 3.0.77 with `cross-spawn` overridden to 7.1.2, clearing 13 of the 28 npm advisories in its locked dependency tree; `simple-git` and OpenTelemetry advisories remain until Cline releases a fix ([#26925](https://github.com/hivecommons/hive/issues/26925)).
+
+## 2026-12-25 (v6.415.3)
+
+### Fixed
+
+- The hub now logs a warning when the fleet benchmark publish state is unreadable, corrupt, or fails to write, or when an unreadable month file is replaced by the newest batch, where both losses were silent before; a missing state file, first run or lost alike, stays quiet ([#26905](https://github.com/hivecommons/hive/issues/26905)).
+
+## 2026-12-25 (v6.415.2)
+
+### Fixed
+
+- A pull request parked on a person's decision no longer collects a run of identical "a plain comment is not read as the answer" replies that walk back through older comments one sweep at a time: once the newest eligible plain comment has its reply, the sweep stops there, and only a plain comment newer than it gets one of its own ([#26899](https://github.com/hivecommons/hive/issues/26899)).
+
+## 2026-12-25 (v6.415.1)
+
+### Fixed
+
+- The hub test override of the request metrics instruments is now swapped atomically, so CI no longer fails intermittently with a data race from a test server goroutine that is still recording.
+
+## 2026-12-25 (v6.415.0)
+
+### Added
+
+- `hivectl relay status -o json` now shows the contributor image being pulled while a relay starts, as `image_pull` with layers and bytes done and in total when they are known, so an app can show a real progress bar for the 2 GB first download. Clients detect it with the `relay.status_image_pull` feature ([#26885](https://github.com/hivecommons/hive/issues/26885)).
+
+### Changed
+
+- test(automerge): do not inherit a cached unprotected-branch answer between tests (#26898)
+
+## 2026-12-25 (v6.414.5)
+
+### Fixed
+
+- A review follow-up issue that holds several findings is no longer closed when its pull request merges with only some of them fixed; it is unblocked and stays open for the rest ([#26893](https://github.com/hivecommons/hive/issues/26893)).
+
+## 2026-12-25 (v6.414.4)
+
+### Fixed
+
+- review: guard the verdicts and dispatch-state path test seams against background readers, fixing a shuffled `-race` dashboard suite failure (#26892)
+
+## 2026-12-25 (v6.414.3)
+
+### Fixed
+
+- The Activity Monitor no longer asks for a decision on an issue that its own workflow closes after the next passing run, and no longer counts it as waiting on you; the Overview card already showed it as waiting on that run ([#26874](https://github.com/hivecommons/hive/issues/26874)).
+
+## 2026-12-25 (v6.414.2)
+
+### Fixed
+
+- When the pull request behind a worker's claim has closed or merged and its issue is still open, **Let hive decide** now releases the claim once the worker has had its normal time, instead of asking the owner to close a pull request that is already closed; the row no longer says there never was one (#26866).
+
+## 2026-12-25 (v6.414.1)
+
+### Fixed
+
+- In the simple workflow, `needs-human` now comes off a pull request the loop guard parked once the hive's adjudicator clears its current head and CI is green, instead of waiting for a person. The adjudicator is no longer told to remove the label itself, a request the label relay refuses together with its `reviewer-passed` label ([#26768](https://github.com/hivecommons/hive/issues/26768)).
+
+## 2026-12-25 (v6.414.0)
+
+### Added
+
+- An owner can now turn the automatic re-runs of red optional CI runs on and off without editing `hive.yaml` ([#26869](https://github.com/hivecommons/hive/issues/26869)). **Settings → Features → Auto-merge → Re-run red optional CI runs** has the switch, the number of re-runs per workflow run and the wait for a required check that never reports, and the admin MCP's `auto_merge.update` takes the same three settings. They change `auto_merge.ci_rerun`, stay off by default, and apply on the next pass with no restart.
+
 ## 2026-12-25 (v6.413.10)
 
 ### Fixed

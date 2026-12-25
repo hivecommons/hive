@@ -303,10 +303,8 @@ func TestHivePRFixStalledPRsByBandRow(t *testing.T) {
 // the rule then decides nothing.
 func TestOwnershipDispatchLoadedOnlyWhenRead(t *testing.T) {
 	dir := t.TempDir()
-	path, legacy := review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath
-	t.Cleanup(func() { review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath = path, legacy })
-	review.ReviewDispatchStatePath = filepath.Join(dir, "missing.json")
-	review.LegacyReviewDispatchStatePath = filepath.Join(dir, "legacy-missing.json")
+	t.Cleanup(review.SetLegacyDispatchStatePathForTest(filepath.Join(dir, "legacy-missing.json")))
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(dir, "missing.json")))
 	var missing ownershipEnv
 	missing.loadReviewSwarm()
 	if !missing.reviewSwarm.dispatchLoaded {
@@ -318,7 +316,7 @@ func TestOwnershipDispatchLoadedOnlyWhenRead(t *testing.T) {
 	if err := os.Mkdir(unreadable, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	review.ReviewDispatchStatePath = unreadable
+	review.SetDispatchStatePathForTest(unreadable)
 	env := ownershipEnv11565(5)
 	env.requiredChecksDeclared = func(string) bool { return false }
 	env.loadReviewSwarm()
