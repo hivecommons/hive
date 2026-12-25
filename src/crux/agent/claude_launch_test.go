@@ -93,6 +93,70 @@ func TestClaudeToolRulesLaunchCmd_CarriesEffort(t *testing.T) {
 	}
 }
 
+// TestClaudeToolRulesLaunchCmd_ToolAllowlist pins the built-in tool allowlist
+// (hivecommons/hive#26696, option 4 of the issue): a configured tools.allow
+// renders as ONE quoted --tools word (the shell launch path word-splits the
+// flag string, so a space-separated list would arrive as separate argv words
+// and silently allow nothing), an unset allow keeps the CLI's default tool
+// set by leaving the flag off, and only the claude backend grows the flag.
+func TestClaudeToolRulesLaunchCmd_ToolAllowlist(t *testing.T) {
+	tools := &config.ToolsConfig{Allow: []string{"Read", "Edit", "Bash"}}
+	cmd := toolRulesToLaunchCmd("claude", "claude-fable-5", config.ClaudeBackend, tools, false, "")
+	if !strings.Contains(cmd, "--tools 'Read,Edit,Bash'") {
+		t.Errorf("allowlist must render as one quoted --tools word; cmd: %q", cmd)
+	}
+	if !strings.HasPrefix(cmd, "claude --model claude-fable-5 --dangerously-skip-permissions") {
+		t.Errorf("allowlist must not displace the base launch contract; cmd: %q", cmd)
+	}
+
+	// The allowlist narrows; deny rules beside it must survive.
+	tools.Rules = []config.ToolRule{{Pattern: "Bash(rm *)", Action: "deny"}}
+	cmd = toolRulesToLaunchCmd("claude", "claude-fable-5", config.ClaudeBackend, tools, false, "")
+	if !strings.Contains(cmd, "--tools 'Read,Edit,Bash'") || !strings.Contains(cmd, "--disallowed-tools 'Bash(rm *)'") {
+		t.Errorf("allowlist and deny rules must coexist; cmd: %q", cmd)
+	}
+
+	// No allowlist configured: no --tools flag, the CLI keeps its default set.
+	if cmd := toolRulesToLaunchCmd("claude", "claude-fable-5", config.ClaudeBackend, &config.ToolsConfig{}, false, ""); strings.Contains(cmd, "--tools") {
+		t.Errorf("no allowlist configured must not carry --tools; cmd: %q", cmd)
+	}
+
+	// Blank entries are dropped: an empty name would make the CLI read the
+	// list as "no tools at all" and brick the agent.
+	if got, want := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{" Read ", "", "Grep"}}), " --tools 'Read,Grep'"; got != want {
+		t.Errorf("claudeToolsAllowFlag with blanks = %q, want %q", got, want)
+	}
+	if got := claudeToolsAllowFlag(nil); got != "" {
+		t.Errorf("claudeToolsAllowFlag(nil) = %q, want empty", got)
+	}
+	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{" ", ""}}); got != "" {
+		t.Errorf("claudeToolsAllowFlag with only blanks = %q, want empty", got)
+	}
+
+	// The launch command is a shell string; an entry that is not a plain
+	// tool name (config validation rejects these, but the dashboard's tools
+	// endpoint can set the in-memory config without running it) is dropped
+	// rather than interpolated. Fail closed: the tool is not enabled.
+	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{"Read", "x'; rm -rf /"}}); got != " --tools 'Read'" {
+		t.Errorf("claudeToolsAllowFlag must drop non-identifier entries; got %q", got)
+	}
+	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{"mcp__github__get_issue"}}); got != "" {
+		t.Errorf("claudeToolsAllowFlag must drop MCP names (--tools does not govern them); got %q", got)
+	}
+	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{"Bash(rm *)"}}); got != "" {
+		t.Errorf("claudeToolsAllowFlag must drop rule patterns; got %q", got)
+	}
+
+	// Backends without a --tools flag ignore the allowlist rather than
+	// failing to parse a flag they do not have.
+	for _, backend := range []string{"copilot", "gemini", "goose", bobBackend, "unknown-cli"} {
+		cmd := toolRulesToLaunchCmd(backend, "m", backend, tools, false, "")
+		if strings.Contains(cmd, "--tools") {
+			t.Errorf("%s must ignore a configured allowlist; cmd: %q", backend, cmd)
+		}
+	}
+}
+
 // TestOtherBackendsIgnoreClaudeEffort pins that a configured effort reaches
 // only the backends with an effort control: copilot, gemini, goose and bob
 // get no --effort even when a claude-valid value is stored (a backend switch

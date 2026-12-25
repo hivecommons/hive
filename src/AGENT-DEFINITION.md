@@ -142,6 +142,7 @@ Tools declare what tools an agent can use. When omitted, the existing `mode` fie
 ```yaml
 tools:
   preset: full                              # advisory, issues-only, issues-prs, full
+  allow: [Read, Edit, Bash, Grep, Glob]     # built-in tool allowlist (claude backend)
   rules:
     - pattern: "mcp__github__delete_*"
       action: deny
@@ -150,6 +151,17 @@ tools:
       action: allow
       reason: "override preset deny for outreach"
 ```
+
+### Allowlist
+
+`allow` names the built-in tools the agent's CLI starts with; every built-in
+tool not named is removed at launch (`--tools` on the Claude CLI, which holds
+under `--dangerously-skip-permissions`). Entries are plain tool names — MCP
+tools and `Bash(command:*)` rule patterns are rejected here and belong in
+`rules` or `connections`. Empty or omitted keeps the CLI's default tool set;
+backends without a `--tools` flag ignore the list. See
+[the policy enforcement page](docs/policy-enforcement.md#holding-a-lane-to-a-tool-set-at-launch)
+for what this does and does not cover.
 
 ### Presets
 

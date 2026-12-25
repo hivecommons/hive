@@ -1,0 +1,1 @@
+- Added `agents.<name>.tools.allow`, an opt-in built-in tool allowlist: a claude-backend agent whose list is set launches with `--tools` and gets only the tools it names, so a policy line like "no web fetches" becomes a removal the runtime enforces under `--dangerously-skip-permissions` (hivecommons/hive#26696, the launch-side half beside the merged proxy gate).

@@ -481,6 +481,7 @@ Three optional blocks replace hardcoded behavior with declarations:
       - type: kick               # kick is the only supported type (see below)
     tools:                       # tool permissions. Omit = the mode field governs.
       preset: issues-only        # advisory | issues-only | issues-prs | full
+      allow: [Read, Edit, Bash, Grep, Glob]  # built-in tool allowlist (see below)
       rules:                     # per-tool allow/deny overrides on top of the preset
         - pattern: "mcp__github__create_issue"
           action: allow
@@ -498,6 +499,17 @@ Three optional blocks replace hardcoded behavior with declarations:
 ```
 
 Presets map onto modes (`advisory` denies issue and PR creation, `issues-only` denies PRs, `issues-prs` and `full` deny nothing), and an explicit `allow` rule overrides a preset `deny`.
+
+#### Built-in tool allowlist (`tools.allow`)
+
+`tools.allow` is the launch-side allowlist ([#26696](https://github.com/hivecommons/hive/issues/26696)): when it is set, the agent's CLI starts with **only** the built-in tools it names, and every built-in tool it does not name is absent from the session. An agent given `[Read, Grep, Glob, Bash]` cannot fetch a web page, write a file or spawn a subagent, whatever its policy file says it may.
+
+- **Claude backend only** (and the inference backends that launch through it): the list is passed to the CLI as `--tools`, a removal that still holds under `--dangerously-skip-permissions` — allow rules in a settings file would not. Other backends (copilot, codex, agy, …) have no equivalent flag and ignore the list.
+- **Fail-closed by construction.** A name the CLI does not know is never enabled, so a typo narrows the agent instead of widening it. Config validation still rejects entries that would silently mean something else: `mcp__…` names (MCP tools are not governed by `--tools` — use `tools.rules` or `connections`), rule patterns like `Bash(git status:*)` (those belong in `tools.rules`), and `default` (which would restore the CLI's full default set; omit `allow` for that).
+- **Empty or omitted** keeps the CLI's default tool set. Nothing changes for existing configurations.
+- An allowlist composes with `preset` and `rules`: the preset and deny rules still govern the tools that remain.
+
+What an allowlist cannot do on its own: it removes tools, but a remaining `Bash` can still run any command, including a `gh api` the policy text forbids. Hold a lane to its kick on the GitHub side with [`read_surface.block_issue_listing`](policy-enforcement.md#blocking-issue-listing-for-a-lane) and [`write_surface.enforce`](github-write-surface.md#enforcing-the-write-surface); see [policy-enforcement.md](policy-enforcement.md) for which policy rules the runtime enforces and which are advice.
 
 #### MCP connections
 

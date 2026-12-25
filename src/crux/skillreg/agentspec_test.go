@@ -14,6 +14,7 @@ launch_cmd: custom-agent --flag
 prompt: "Start with the ADR checklist."
 tools:
   preset: advisory
+  allow: [Read, Grep, Bash]
   rules:
     - pattern: mcp__github__create_issue
       action: deny
@@ -49,6 +50,9 @@ func TestParseAgentSpecValid(t *testing.T) {
 	if spec.Tools == nil || spec.Tools.Preset != "advisory" || len(spec.Tools.Rules) != 1 {
 		t.Fatalf("tools = %+v", spec.Tools)
 	}
+	if got := spec.Tools.Allow; len(got) != 3 || got[0] != "Read" || got[2] != "Bash" {
+		t.Errorf("tools.allow = %v, want [Read Grep Bash]", got)
+	}
 	if got := spec.DefaultSkills(); len(got) != 2 || got[0] != "go-testing" {
 		t.Errorf("skills = %v", got)
 	}
@@ -74,6 +78,11 @@ func TestParseAgentSpecRejections(t *testing.T) {
 		"bad tools preset":  "name: a\nbackend: b\nmodel: m\ntools:\n  preset: nope\n",
 		"bad tools pattern": "name: a\nbackend: b\nmodel: m\ntools:\n  rules:\n    - action: deny\n",
 		"bad tools action":  "name: a\nbackend: b\nmodel: m\ntools:\n  rules:\n    - pattern: x\n      action: nope\n",
+		"bad allow empty":   "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [Read, \"\"]\n",
+		"bad allow mcp":     "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [mcp__github__get_issue]\n",
+		"bad allow pattern": "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [\"Bash(git status:*)\"]\n",
+		"bad allow default": "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [default]\n",
+		"bad allow shape":   "name: a\nbackend: b\nmodel: m\ntools:\n  allow: [\"Read; rm -rf\"]\n",
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {
