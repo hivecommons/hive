@@ -298,6 +298,9 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 		// Off the request: it reads the forge several times.
 		go s.contributeHub.settleIssueFromVerdict(repo, req.Number, reason, time.Now(), login)
 	}
+	if outcome == completionVerdictBlocked && s.parkLaneIssueOnBlocker(repo, req.Number, reason) {
+		s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker = true })
+	}
 	s.laneSnapshots().invalidate()
 	return map[string]any{"outcome": outcome, "withheld": true}
 }
@@ -503,7 +506,9 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 			return "", false
 		}
 		return h.simpleIssueUnmovedFinding(itemKey), true
-	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout:
+	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout,
+		// The `blocked` label the hive just added is not on the row yet.
+		rec.WaitsOnBlocker && now.Sub(rec.RecordedAt) < workerFindingLabelLag:
 		// Already asked, or the hive is still checking the evidence and may
 		// close the issue itself.
 		return "", false
