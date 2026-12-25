@@ -34,6 +34,13 @@ type staleRedRefresher interface {
 	RefreshStaleRedPR(ctx context.Context, pr github.PullRequest, base github.StaleRedBaseState) (github.StaleRedRefreshOutcome, error)
 }
 
+// forkGuardRefresher is the refresh of a fork PR that waits on a check only a
+// maintainer can run; *github.Client implements it. It decides itself whether
+// the head may move (github.Client.RefreshForkGuardPR).
+type forkGuardRefresher interface {
+	RefreshForkGuardPR(ctx context.Context, pr github.PullRequest, base github.StaleRedBaseState) (github.StaleRedRefreshOutcome, error)
+}
+
 // staleRedRefreshState is the pass clock and the memo of (PR → head|base
 // tip) pairs already settled, so a PR is updated at most once per base tip.
 // It is in memory: after a restart a settled pair costs one compare call
@@ -144,7 +151,11 @@ func refreshStaleRedBehindPRs(
 		}
 		skip := staleRedRefreshSkip(pr)
 		botBranch := skip == "dependency-bot-branch"
-		if skip != "" && !botBranch {
+		var guard forkGuardRefresher
+		if skip == "fork-guard" && baseRefreshBranchOwnerSkip(pr) == "" {
+			guard, _ = refresher.(forkGuardRefresher)
+		}
+		if skip != "" && !botBranch && guard == nil {
 			continue
 		}
 		if baseRefreshSupersededSkip(repo, pr.Number) != "" {
@@ -212,12 +223,16 @@ func refreshStaleRedBehindPRs(
 			updated[escalation.Key(repo, pr.Number)] = true
 			continue
 		}
-		if verdict != github.StaleRedBaseClears {
+		if guard == nil && verdict != github.StaleRedBaseClears {
 			// Nothing is spent on a PR the base does not clear, and the
 			// base tip's checks may still complete: read again next pass.
 			continue
 		}
-		outcome, err := refresher.RefreshStaleRedPR(ctx, pr, base.state)
+		refresh, reason := refresher.RefreshStaleRedPR, "failing checks green on the base tip"
+		if guard != nil {
+			refresh, reason = guard.RefreshForkGuardPR, "merge queue rejected an earlier head and no maintainer run stands on this one"
+		}
+		outcome, err := refresh(ctx, pr, base.state)
 		if err != nil {
 			if logger != nil {
 				logger.Warn("stale-red base refresh: update failed; retrying next pass", "repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "base_sha", base.state.SHA, "error", err)
@@ -228,7 +243,7 @@ func refreshStaleRedBehindPRs(
 			st.settled[memoKey] = pair
 		}
 		if !outcome.Updated {
-			if logger != nil && outcome.Skipped != "current" {
+			if logger != nil && outcome.Skipped != "current" && outcome.Skipped != "no-queue-rejection" && outcome.Skipped != "sentinel-alert" {
 				logger.Info("stale-red base refresh skipped", "repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "base_sha", base.state.SHA, "reason", outcome.Skipped)
 			}
 			continue
@@ -236,12 +251,12 @@ func refreshStaleRedBehindPRs(
 		perRepo[repo]++
 		total++
 		if logger != nil {
-			logger.Info("stale-red base refresh: merged the base into a red PR whose failing checks are green on the base tip",
-				"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "base", pr.BaseRef, "base_sha", base.state.SHA, "behind_by", outcome.BehindBy, "failing_checks", pr.FailingChecks)
+			logger.Info("stale-red base refresh: merged the base into a red PR",
+				"repo", repo, "pr", pr.Number, "head", pr.HeadSHA, "base", pr.BaseRef, "base_sha", base.state.SHA, "behind_by", outcome.BehindBy, "failing_checks", pr.FailingChecks, "reason", reason)
 		}
 		if audit != nil {
-			audit(repo, pr.Number, fmt.Sprintf("repo=%s, pr=%d, head=%s, base_sha=%s, behind_by=%d, checks=%s, reason=failing checks green on the base tip",
-				repo, pr.Number, pr.HeadSHA, base.state.SHA, outcome.BehindBy, strings.Join(pr.FailingChecks, ",")))
+			audit(repo, pr.Number, fmt.Sprintf("repo=%s, pr=%d, head=%s, base_sha=%s, behind_by=%d, checks=%s, reason=%s",
+				repo, pr.Number, pr.HeadSHA, base.state.SHA, outcome.BehindBy, strings.Join(pr.FailingChecks, ","), reason))
 		}
 		if updated == nil {
 			updated = map[string]bool{}
