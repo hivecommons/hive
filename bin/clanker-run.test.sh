@@ -465,6 +465,20 @@ else
   else
     bad "stop left the bridged token file behind"
   fi
+  # The leftover case: the lane start that wrote the token is gone and a later
+  # start re-resolved to the relay (the hive was unreachable, say), re-recording
+  # the instance under that mechanism. The stop that follows must still remove
+  # the bridged token — removal must not depend on the recorded mechanism.
+  mkdir -p "$(dirname "$token_file")"
+  ( umask 077 && printf 'super-secret-token-value' >"$token_file" )
+  printf 'role=quality\nsession=stub\nmechanism=relay\n' \
+    >"$HIVE_CLANKER_STATE/instances/quality-1"
+  "$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+  if [[ ! -e "$token_file" ]]; then
+    ok "stop removes the bridged token file under a relay-mechanism record too"
+  else
+    bad "a relay-mechanism stop left the bridged token file behind"
+  fi
 fi
 kill "$ci_stub3_pid" 2>/dev/null || true
 wait "$ci_stub3_pid" 2>/dev/null || true

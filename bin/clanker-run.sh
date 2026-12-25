@@ -488,9 +488,6 @@ stop_instance() {
         fi
         rm -f "$f"
       done
-      # The bridged token this start wrote for the worker, if it wrote one:
-      # the operator's token should not outlive the instance it was handed to.
-      rm -f "$(lane_state_dir "$instance")/token"
       rm -f "$pid_file"
       ;;
     *)
@@ -502,6 +499,12 @@ stop_instance() {
       fi
       ;;
   esac
+  # The bridged token a lane start wrote for the worker, if it wrote one:
+  # the operator's token should not outlive the instance it was handed to.
+  # This is unconditional on purpose — a start that resolved to the relay (the
+  # hive was unreachable, say) re-records the instance under that mechanism,
+  # and the token an earlier lane start left must still not survive the stop.
+  rm -f "$(lane_state_dir "$instance")/token"
   if command -v tmux >/dev/null 2>&1; then
     tmux kill-session -t "=$session" 2>/dev/null || true
   fi
