@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.0)
+
+### Added
+
+- An owner can now turn the automatic re-runs of red optional CI runs on and off without editing `hive.yaml` ([#26869](https://github.com/hivecommons/hive/issues/26869)). **Settings → Features → Auto-merge → Re-run red optional CI runs** has the switch, the number of re-runs per workflow run and the wait for a required check that never reports, and the admin MCP's `auto_merge.update` takes the same three settings. They change `auto_merge.ci_rerun`, stay off by default, and apply on the next pass with no restart.
+
+## 2026-12-25 (v6.413.10)
+
+### Fixed
+
+- A hive restart no longer sends a pull request that finished its soak from 090 back to 060 because a label write started new check runs on it: the soak's start is read from the saved stage record first (#26777).
+- The contributor lane's merge soak is now measured from a workflow's pull request runs, not from its slower runs after a merge, so an approved pull request no longer waits 45 minutes for a check that takes 2 ([#26833](https://github.com/hivecommons/hive/issues/26833)).
+- In the simple workflow, the hive no longer asks a person about a pull request while a relay is still fixing it; the question comes only when the fifth worker turn has ended without a commit ([#26835](https://github.com/hivecommons/hive/issues/26835)).
+- An issue is no longer closed as fixed when the worker's `no_work_needed` report names a merged pull request but also says that work is left; the hive leaves it open and asks a maintainer ([#26846](https://github.com/hivecommons/hive/issues/26846)).
+
 ## 2026-12-25 (v6.413.9)
 
 ### Fixed

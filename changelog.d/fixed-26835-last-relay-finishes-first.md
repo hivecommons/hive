@@ -1,1 +1,0 @@
-- In the simple workflow, the hive no longer asks a person about a pull request while a relay is still fixing it; the question comes only when the fifth worker turn has ended without a commit ([#26835](https://github.com/hivecommons/hive/issues/26835)).
