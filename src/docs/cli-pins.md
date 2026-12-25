@@ -137,7 +137,8 @@ For eligible version changes, the job:
    (for claude also an unauthenticated `claude --help`). A CLI whose install
    layer or startup path broke never becomes a PR.
 4. **Open one PR per CLI** on branch `cli-pin-bump/<cli>` against the base
-   branch (`v5` by default; the dispatch input `base` picks another). The PR
+   branch (the branch the workflow runs from, which is the default branch for
+   scheduled runs; the dispatch input `base` picks another). The PR
    body carries the resolved `KEY=VALUE` provenance and the smoke transcript.
    An open PR for the same CLI is refreshed rather than duplicated, and if it
    already carries the same target version the job does nothing.
@@ -231,8 +232,8 @@ A pin change can leave Hive's model lists behind. Two layers cover it:
   (`agyStaticModels` in `cli_models_agy.go`, `ompStaticModels` in
   `cli_models_omp.go`, and the matching `AGY_CLI_MODELS` / `OMP_CLI_MODELS`
   in `backends-tokens.js` and `static/index.html`) are **not** refreshed by CI,
-  because neither subcommand answers without a login. Checked on the pinned
-  binaries (agy 1.5.0, omp 18.22.0) with an empty `HOME` and no credentials:
+  because neither subcommand answers without a login. Checked at agy 1.5.0 and
+  omp 18.22.0 (not re-run on each bump) with an empty `HOME` and no credentials:
   `agy models` prints `Please sign in to view available models` and exits 1,
   and `omp models --json` exits 0 with `{"models":[]}`. A key in the
   environment would make omp list that one provider's catalogue, but that is

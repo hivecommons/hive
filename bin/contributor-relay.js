@@ -57,8 +57,16 @@
 //                           reports the effort the CLI records (omp's
 //                           `:level`, codex's turn_context effort or config.toml
 //                           model_reasoning_effort), else "default" (#21723).
-//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (scanner,
-//                           quality, outreach, etc.; hub-enforced)
+//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (any role the
+//                           hub enables). Since #26319 a configured hub
+//                           admits a self-claimed role only through the
+//                           ClanKeR gate: the role must be listed in
+//                           hub.clanker_agent_roles and the login must hold
+//                           a hub.clanker_agent_grants grant for that same
+//                           role, else the hub refuses the connection with
+//                           a reason naming the missing setting (see
+//                           src/docs/contributor-relay.md, "Acting as a
+//                           spoke agent role")
 //   HIVE_AGENT_SESSION     — tmux session name for the agent (default: contributor)
 //   HIVE_CONTRIBUTOR_TEAM_METADATA — opt in to sending privacy-bounded OS/distro/
 //                           kernel/agent team metadata for sub-leaderboards.
@@ -126,6 +134,8 @@ const {
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+// Which quota windows count for the model this relay runs (hivecommons/hive#26660).
+const quotaWindowScope = require('./lib/quota-window-scope.js');
 const relayBudget = require('./lib/relay-budget.js');
 const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
@@ -1991,7 +2001,7 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   const resetBacked = QUOTA_AUTO_USE_BANKED_RESET && state === 'available'
     && Number.isInteger(reading.reset_credits_available) && reading.reset_credits_available > 0;
   let usedBankedReset = false;
-  for (const window of (reading.limits || [])) {
+  for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
     if (!quotaWindowAppliesToModel(window)) continue;
     const kind = (window.kind || '').toString();
     // Every window is evaluated, including kinds this build has never heard of
@@ -3695,7 +3705,7 @@ function relayQuotaStatus() {
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
-          for (const window of (reading.limits || [])) {
+          for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
             if (!quotaWindowAppliesToModel(window)) continue;
             const remaining = Number(window.pct_remaining ?? window.remaining_pct);
             if (!Number.isFinite(remaining)) continue;
@@ -4533,7 +4543,11 @@ function probeQuotaRecovery() {
   if (!quotaRecoveryRequired) return;
   const reading = readContributorQuotaReading();
   const captured = contributorReadingCapturedAtMs(reading);
-  const limits = reading && reading.limits;
+  // The same model-scoped filter as the guard and the status figure
+  // (hivecommons/hive#26660): another model's scoped window must not keep this
+  // hold armed, and a reading with no window for this model is not proof of
+  // recovery.
+  const limits = quotaWindowScope.windowsForModel(reading && reading.limits, BACKEND, MODEL);
   if (reading.state === 'available' && captured > quotaExhaustedAt && captured <= Date.now() &&
       Array.isArray(limits) && limits.length > 0 && limits.every(window => {
         if (!window || typeof window !== 'object') return false;

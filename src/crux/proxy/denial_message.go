@@ -14,6 +14,7 @@ const (
 	DenyReasonAgentRepoScope       = "agent_repo_scope"
 	DenyReasonRepoAutoMergeOff     = "repo_auto_merge_disabled"
 	DenyReasonWriteSurfaceEnforced = "write_surface_enforce"
+	DenyReasonIssueListing         = "issue_listing"
 	DenyReasonLinear               = "linear_policy"
 	DenyReasonGraphQLMutation      = "graphql_mutation"
 	DenyReasonGraphQL              = "graphql_denied"

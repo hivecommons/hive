@@ -124,6 +124,13 @@ func reviewBacklogRecheckCalls(reports []review.PerspectiveReport, head string) 
 // not report the item fixed at its own head, including when it reports no
 // re-checks at all: the item was listed again at the new head, and only a
 // fresh fixed call there may keep it.
+//
+// A fixed call that names only an item number counts only when one finding
+// listed for this PR is filed in that item. When several share it, the call
+// does not say which one was fixed, and marking them all would close the
+// item on merge with findings still open (hivecommons/hive#26900). A
+// still-present call by item number applies to every finding in the item, and
+// wins over a fixed call under a finding's own fingerprint.
 func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport, posted *gh.PullRequestReview, now time.Time) {
 	reviewBacklogLedgerMu.Lock()
 	defer reviewBacklogLedgerMu.Unlock()
@@ -144,6 +151,10 @@ func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequ
 		return
 	}
 	sort.Strings(fps)
+	findingsInItem := map[int]int{}
+	for _, fp := range fps {
+		findingsInItem[ledger.Fingerprints[repoKey][fp].ItemNumber]++
+	}
 	head := c.reviewBacklogRecheckHead(ctx, req, posted)
 	byFP, byItem := reviewBacklogRecheckCalls(reports, head)
 	routing, _ := c.reviewBacklogRoutingConfig()
@@ -154,6 +165,13 @@ func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequ
 		call, ok := byFP[fp]
 		if !ok && rec.ItemNumber > 0 {
 			call, ok = byItem[rec.ItemNumber]
+			if ok && call.Status == review.BacklogRecheckFixed && findingsInItem[rec.ItemNumber] > 1 {
+				c.logger.Info("review backlog: fixed re-check ignored, it names an item holding several findings and no fingerprint",
+					slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.Int("item", rec.ItemNumber), slog.String("fingerprint", fp))
+				ok = false
+			}
+		} else if byItem[rec.ItemNumber].Status == review.BacklogRecheckStillPresent {
+			call = byItem[rec.ItemNumber]
 		}
 		fixedHere := ok && call.Status == review.BacklogRecheckFixed
 		switch {
@@ -282,4 +300,31 @@ func (c *Client) reviewBacklogCloseReportedFixed(ctx context.Context, sink Revie
 		logger.Info("review backlog block sweep: finding reported fixed by the PR's review, item closed", "item", rec.ItemKey, "pr", repo+"#"+strconv.Itoa(rec.BlockedOnPR), "head", head)
 	}
 	return true, nil, nil
+}
+
+// reviewBacklogSharedItemPending reports whether another finding filed in
+// rec's item is still unresolved, so closing the item would drop it. A
+// finding counts as resolved when its own record is closed, or when a
+// re-review reported it fixed at mergedHead, the head the PR merged at ("" when
+// no fixed mark applies). A finding folded into the item later has no
+// BlockedOnPR and is skipped: closing the item files it again on its own
+// (review_backlog_split.go).
+func reviewBacklogSharedItemPending(records map[string]reviewBacklogFingerprintRecord, fp string, rec reviewBacklogFingerprintRecord, mergedHead string) bool {
+	if rec.ItemID == "" {
+		return false
+	}
+	mergedHead = strings.TrimSpace(mergedHead)
+	for other, o := range records {
+		if other == fp || o.Destination != rec.Destination || o.ItemID != rec.ItemID || o.BlockedOnPR <= 0 {
+			continue
+		}
+		if o.BlockState == reviewBacklogBlockClosed {
+			continue
+		}
+		if mergedHead != "" && strings.EqualFold(strings.TrimSpace(o.FixedAtHead), mergedHead) {
+			continue
+		}
+		return true
+	}
+	return false
 }

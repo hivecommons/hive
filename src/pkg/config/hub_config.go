@@ -496,8 +496,9 @@ type HubConfig struct {
 	// SimpleParkedFix lets the simple workflow offer a pull request that waits
 	// on a person's decision for its red checks alone, and draw such a row as
 	// PR in progress with the decision deferred. The question and its label
-	// stay. Unset is on; it has no effect in detailed mode. Resolved by
-	// SimpleParkedFixEnabled (workflow_mode.go).
+	// stay for a red check; a conflict moves the label to the fixing stage
+	// (hivecommons/hive#26482). Unset is on; it has no effect in detailed
+	// mode. Resolved by SimpleParkedFixEnabled (workflow_mode.go).
 	SimpleParkedFix *bool `yaml:"simple_parked_fix,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
@@ -632,7 +633,9 @@ type HubConfig struct {
 	// backward-compatible auto-accept default via IsContributeRequireExplicitAccept().
 	ContributeRequireExplicitAccept *bool `yaml:"contribute_require_explicit_accept,omitempty"`
 	// ContributeDelegatableRoles is the hive-wide allow-list of spoke agent roles
-	// a contributor relay may request via HIVE_AGENT_ROLE / auth_response.role.
+	// an owner may assign to a contributor ("Acting as"). It does NOT govern a
+	// relay's own HIVE_AGENT_ROLE / auth_response.role request: since #26319
+	// that is checked against ClankerAgentRoles and ClankerAgentGrants.
 	// Empty means the safe default set: scanner, quality, outreach. Privileged roles
 	// (ci-maintainer, sec-check, architect) must be explicitly listed here AND
 	// granted on the contributor profile; supervisor is never delegatable.

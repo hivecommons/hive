@@ -158,6 +158,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.reviewFeedbackSweep.rerequestStaleApprovals":      {Class: NotificationClassRequiredReview},
 
 	// protocol_command: machine-consumed comments.
+	"dashboard.(*Server).parkLaneIssueOnBlocker":         {Class: NotificationClassProtocolCommand},
 	"dashboard.postClaimComment":                         {Class: NotificationClassProtocolCommand},
 	"github.(*Client).PostClaimNote":                     {Class: NotificationClassProtocolCommand},
 	"github.(*Client).reportOperatorPullRequestApproval": {Class: NotificationClassProtocolCommand},

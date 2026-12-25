@@ -108,7 +108,7 @@ var glossary = []GlossaryEntry{
 	{Slug: RuleBlockerResolved, Kind: GlossaryRule, Plain: "what the issue was blocked on is done",
 		Detail: "Every issue it waited on is closed and every pull request it waited on is merged, so the hive took the blocked label off."},
 	{Slug: RuleStaleClaim, Kind: GlossaryRule, Plain: "the worker's claim showed no progress",
-		Detail: "A worker held the issue past the claimed stage's expected time with no pull request and no recent comment, so the hive released the claim and other workers may take it."},
+		Detail: "A worker held the issue past the claimed stage's expected time with no open pull request — none was opened, or the one the claim waited on closed or merged — and no recent comment, so the hive released the claim and other workers may take it."},
 	{Slug: RuleClaimAlreadyDone, Kind: GlossaryRule, Plain: "the hive had already verified the work as done",
 		Detail: "The issue carried the hive's own verified-done label, so the hive closed it."},
 	{Slug: RuleProposalAccepted, Kind: GlossaryRule, Plain: "the proposal says what done means, so it was accepted as written",

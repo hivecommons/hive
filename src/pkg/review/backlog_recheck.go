@@ -70,6 +70,6 @@ func backlogRecheckSection(pr PullRequest) string {
 			fmt.Fprintf(&b, "  - fingerprint %s (%s): %s\n", fp, loc, title)
 		}
 	}
-	fmt.Fprintf(&b, "Add \"backlog_rechecks\" to your JSON report (once, on one report object when you return several): one object per item above, {\"fingerprint\": \"<fingerprint, verbatim>\", \"item\": <issue number, if any>, \"status\": \"%s|%s\", \"note\": \"<one line citing the code you read at this head>\"}. Say %s only when you read the code at this head and the finding no longer holds; when unsure, say %s or leave the item out. These items are not findings of this review: do not list them under findings.\n", BacklogRecheckFixed, BacklogRecheckStillPresent, BacklogRecheckFixed, BacklogRecheckStillPresent)
+	fmt.Fprintf(&b, "Add \"backlog_rechecks\" to your JSON report (once, on one report object when you return several): one object per item above, {\"fingerprint\": \"<fingerprint, verbatim>\", \"item\": <issue number, if any>, \"status\": \"%s|%s\", \"note\": \"<one line citing the code you read at this head>\"}. Say %s only when you read the code at this head and the finding no longer holds; when unsure, say %s or leave the item out. Always give the fingerprint: a %s call with only an item number is ignored when several findings share that item. These items are not findings of this review: do not list them under findings.\n", BacklogRecheckFixed, BacklogRecheckStillPresent, BacklogRecheckFixed, BacklogRecheckStillPresent, BacklogRecheckFixed)
 	return b.String()
 }

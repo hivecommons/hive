@@ -239,7 +239,11 @@ var humanConflictReasons = map[string]bool{"conflicting": true, "not-mergeable":
 
 // humanConflict reports a head that does not merge cleanly. The stage reason
 // is what classifyStage chose; for a hive or clanker PR a decision-requested
-// verdict outranks the conflict (hivecommons/hive#14607). A person's own PR
+// verdict used to outrank the conflict (hivecommons/hive#14607), but since
+// hivecommons/hive#26482 a conflict the classifier can spell outranks the
+// pending decision, so what still hides a conflict behind the decision
+// reason is one the classifier could not spell (the gated path's cached
+// dirty state, automerge_stage_gated_conflict.go). A person's own PR
 // is different: the conflict is theirs to fix, so the lane's own reason
 // (kept in LaneReason) still counts (hivecommons/hive#15202).
 func humanConflict(obs stageObservation) bool {
@@ -971,7 +975,7 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 	case strings.HasPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix):
 		return "the hive re-ran `" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix) + "` as often as `auto_merge.ci_rerun.max_per_head` allows and it is still not green, and there is nothing to change in this pull request that the hive knows of. Open the run: re-run it, fix the workflow, or ask for a change"
 	case strings.HasPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix):
-		return "`" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix) + "` was cancelled on this head, and the hive does not re-run a cancelled run: GitHub does not say whether a person cancelled it. Open the run: re-run it, fix its time limit or the workflow, or close or hold the pull request"
+		return "`" + strings.TrimPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix) + "` was cancelled on this head, and the hive did not re-run it: it re-runs a cancelled run only when it can tell from GitHub that an optional run was cut off at its time limit after running it in full, so that a person's cancel stands. Open the run: re-run it, fix its time limit or the workflow, or close or hold the pull request"
 	case strings.HasPrefix(reason, requiredCheckNeverReportedPrefix):
 		return "the base branch requires a check named `" + strings.TrimPrefix(reason, requiredCheckNeverReportedPrefix) + "`, and no run on this head reports it. Usually a job or matrix entry was renamed. A maintainer changes the required name (branch protection, or `auto_merge.required_checks`) or the workflow, or merges by hand"
 	case reason == "approval-desk-withheld":

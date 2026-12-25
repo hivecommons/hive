@@ -281,6 +281,9 @@ type noWorkVerdictRecord struct {
 	// set once needs-human was seen on the issue (worker_finding.go).
 	ParkedAt time.Time `json:"parked_at,omitzero"`
 	Asked    bool      `json:"asked,omitempty"`
+	// WaitsOnBlocker is set when the hive itself put the blocked-on marker and
+	// the `blocked` label on the issue for this report (worker_finding_blocked_on.go).
+	WaitsOnBlocker bool `json:"waits_on_blocker,omitempty"`
 	// Unmoved marks a record the hive wrote itself: the issue's turns were
 	// spent, and Reason is the sentence the owner reads.
 	Unmoved      bool   `json:"unmoved,omitempty"`
@@ -883,6 +886,13 @@ func (h *ContributeWSHub) markTaskCompletedVerdict(repo string, number int, prUR
 // (contribute_already_done_cleanup.go). A part GitHub refuses for good (403,
 // 404, 410, 422) is logged as given up instead.
 func (h *ContributeWSHub) markAlreadyDoneUnverified(repo string, number int, reporter, reason string, evidence *VerdictEvidence, dispatchedAt time.Time) {
+	h.markAlreadyDoneUnverifiedChecked(repo, number, reporter, reason, evidence, dispatchedAt, "")
+}
+
+// markAlreadyDoneUnverifiedChecked is markAlreadyDoneUnverified for a verdict
+// whose cited references were checked and refused. checked names them with
+// the verifier's reasons (alreadyDoneCheckedText) and goes into the comment.
+func (h *ContributeWSHub) markAlreadyDoneUnverifiedChecked(repo string, number int, reporter, reason string, evidence *VerdictEvidence, dispatchedAt time.Time, checked string) {
 	if h == nil || repo == "" || number <= 0 {
 		return
 	}
@@ -894,6 +904,7 @@ func (h *ContributeWSHub) markAlreadyDoneUnverified(repo string, number int, rep
 		DispatchedAt: dispatchedAt,
 		Reporter:     reporter,
 		HoldHours:    hold.Hours(),
+		Checked:      checked,
 	}
 	// The label removal and the comment go out before the hold is booked so
 	// the hive's own activity does not count as newer issue activity that
@@ -907,7 +918,7 @@ func (h *ContributeWSHub) markAlreadyDoneUnverified(repo string, number int, rep
 		cleanup.Label = h.unverifiedAlreadyDoneRetryable(repo, number, unverifiedAlreadyDonePartLabel, 0, err)
 	}
 	cancel()
-	if _, err := h.noteAlreadyDoneUnverified(context.Background(), repo, number, reporter, hold); err != nil && err != ghpkg.ErrNoGitHubClient {
+	if _, err := h.noteAlreadyDoneUnverified(context.Background(), repo, number, reporter, hold, checked); err != nil && err != ghpkg.ErrNoGitHubClient {
 		cleanup.Comment = h.unverifiedAlreadyDoneRetryable(repo, number, unverifiedAlreadyDonePartComment, 0, err)
 	}
 	rec := noWorkVerdictRecord{

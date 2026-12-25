@@ -554,11 +554,11 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 			if issue.IsPullRequest() {
 				// `/hive approve` on any PR gets an acknowledgement or an
 				// explanation of why the lane cannot use it
-				// (hivecommons/hive#13087). It never removes labels, so no
-				// parking label is required and the reply is not an action
-				// against the issue path.
+				// (hivecommons/hive#13087). This reply never removes labels. A
+				// command that lifts needs-human is left for
+				// tryUnparkPullRequest below (hivecommons/hive#26954).
 				if opts.PRApproveReply != nil && issue.GetComments() > 0 && !issue.GetUpdatedAt().Time.Before(cutoff) {
-					acted, err := c.replyPRApproveCommand(ctx, repo, owner, repoName, issue, cutoff, opts.PRApproveReply)
+					acted, err := c.replyPRApproveCommand(ctx, repo, owner, repoName, issue, cutoff, opts)
 					if acted || err != nil {
 						c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 					}
@@ -579,8 +579,23 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				// (prOpenDecisionQuestion), and never a notice.
 				atDecisionStage := labelPresent(labels, PRNeedsDecisionStageLabel) || labelPresent(labels, stagelabels.Fixing.Label())
 				var asked prDecisionQuestion
+				prCutoff := cutoff
 				if !atDecisionStage {
-					if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
+					// The simple workflow's loop guard asks with needs-human
+					// and a comment and writes no stage label. Its question
+					// is answered as at 085: for the live head, by a comment
+					// posted since the question.
+					parkAskedAt, err := c.simpleParkAskedAt(ctx, owner, repoName, issue, labels, cutoff)
+					if err != nil {
+						c.logUnparkSweepSkip("unpark sweep skipped PR park question", repo, "pr", issue.GetNumber(), err)
+						result.Skipped++
+						continue
+					}
+					if !parkAskedAt.IsZero() {
+						if parkAskedAt.After(prCutoff) {
+							prCutoff = parkAskedAt
+						}
+					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
 						// Nothing reads a `/hive decision` here; a trusted
 						// maintainer's gets one reply saying so rather than
 						// silence. Read only for a PR commented on lately,
@@ -606,7 +621,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				if atDecisionStage {
 					waitingPRs[issue.GetNumber()] = true
 				}
-				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, cutoff, asked, opts, result)
+				acted, err := c.tryUnparkPullRequest(ctx, repo, owner, repoName, issue, prCutoff, asked, opts, result)
 				if acted || err != nil {
 					c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 				}
@@ -1698,10 +1713,12 @@ func (c *Client) eligibleUnparkCommand(ctx context.Context, owner, repo string, 
 		}
 		// The decision hint (a bare `B`, `option 1`, `decide ...`) and prose
 		// assent (`approved`, `lgtm`, ...) are only for the issue sweep, the
-		// one place they earn a hint. The PR sweep posts no hint, so there
-		// such a comment could only hide an older valid `/hive decision` as
-		// the newest candidate: a one-letter reply is common on a PR, and so
-		// is a note that says the maintainer "approved" in the decision above.
+		// one place they earn a hint. The PR sweep's own hint
+		// (replyPRPlainDecisionComment) runs only after this scan found no
+		// command at all, so here such a comment could only hide an older
+		// valid `/hive decision` as the newest candidate: a one-letter reply
+		// is common on a PR, and so is a note that says the maintainer
+		// "approved" in the decision above.
 		if !isCommand && !(proseDecision && (isUnparkProseAssent(cm.GetBody()) || isUnparkProseDecisionHint(cm.GetBody()))) {
 			continue
 		}

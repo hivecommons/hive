@@ -20,8 +20,9 @@ package automerge
 //
 // The first three are re-run at most auto_merge.ci_rerun.max_per_head times, and
 // only where auto_merge.ci_rerun.enabled is set: it is off by default. A
-// cancelled run is never re-run, since GitHub does not say whether a person
-// cancelled it; a head only cancelled runs hold back is parked with them named.
+// cancelled run is re-run only for an optional run GitHub says hit a job's time
+// limit, never for a no-change report; a head other cancelled runs hold back is
+// parked with them named.
 // While a re-run is going the pull request reads as CI pending. Once the
 // budget is spent, or where GitHub refuses the re-run, it is parked at 085
 // with the reason; a refused never-got-a-runner re-run instead leaves the row

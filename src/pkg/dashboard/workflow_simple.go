@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/stallfallback"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -248,7 +249,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 			}
 			return false
 		}
-		if !s.simpleReworkUnheld(it) {
+		if !s.simpleReworkUnheld(it, now) {
 			return false
 		}
 		if !standing {
@@ -265,6 +266,9 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		if !s.parkUnmoved(ctx, it, v.detail) {
 			return false
 		}
+		// The ledger says this needs-human is the hive's own, so the
+		// adjudicator's clearance can lift it (liftStallFallbackNeedsHuman).
+		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), config.SimpleWorkflowMaxUnmovedTurns, now)
 		store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 		if standing {
 			claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {
@@ -290,10 +294,15 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 	return false
 }
 
-// simpleReworkUnheld reports that no live lane claim holds the item: a
-// worker on its last allowed turn finishes it first.
-func (s *Server) simpleReworkUnheld(it StageTrackerItem) bool {
-	repo := normalizeClankerLaneRepo(s.canonicalLaneRepo(it.Repo))
+// simpleReworkUnheld reports that nobody works on the item now, neither a lane
+// worker nor a relay from the fix queue: a worker on its last allowed turn
+// finishes it first.
+func (s *Server) simpleReworkUnheld(it StageTrackerItem, now time.Time) bool {
+	repo := s.canonicalLaneRepo(it.Repo)
+	if _, working := s.contributeHub.liveFixDispatchFor(repo, it.Number, now); working {
+		return false
+	}
+	repo = normalizeClankerLaneRepo(repo)
 	for _, c := range s.clankerLaneClaims().heldClaims() {
 		if c.Number == it.Number && laneRepoMatches(c.Repo, repo) {
 			return false
@@ -319,7 +328,7 @@ func simpleUnmovedFinding(missing string) string {
 }
 
 func simpleUnmovedComment(finding string) string {
-	return "Needs decision: " + simpleUnmovedReason + ". " + finding + "\n\nNo worker is offered this until you decide. Sending it back puts it on offer again."
+	return ghpkg.SimpleParkQuestionPrefix + " " + finding + "\n\nNo worker is offered this until you decide. Sending it back puts it on offer again."
 }
 
 // simpleForgetIssueTurns starts an issue's count over.

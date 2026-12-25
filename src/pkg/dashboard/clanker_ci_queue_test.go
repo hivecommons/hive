@@ -64,9 +64,7 @@ func ciQueueTestServer(t *testing.T, prs ...ghpkg.PullRequest) *Server {
 	s.deps.Scheduler = metricsSchedulerStub{actionable: ciQueueActionable(prs...)}
 	// The lane reads the fix dispatcher's record; point it at an empty temp
 	// file so a developer's real hive state never leaks into the test.
-	orig := review.ReviewDispatchStatePath
-	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
-	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "review-dispatch-state.json")
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(t.TempDir(), "review-dispatch-state.json")))
 	return s
 }
 
