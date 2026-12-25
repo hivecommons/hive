@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,9 +63,34 @@ func (c *Engine) filedForHelpReleased(createdAt time.Time) bool {
 	return hgithub.FiledForHelpReleased(off, after, createdAt, c.clock())
 }
 
+// filedForHelpContested reports whether someone other than the filer has
+// taken the filed-for-help issue target (owner/repo#N): a claim, or another
+// open pull request (hgithub.FiledForHelpTakenBy). When nobody has, the
+// filer's pull request is released on its own — the park exists to hold it
+// for whoever takes the issue, and with no taker that hold is an owner's
+// rubber stamp (hivecommons/hive#26992). A target that does not parse or
+// cannot be read keeps the park: the release is the new behaviour, so on
+// any doubt the gate parks exactly as it did before.
+func (c *Engine) filedForHelpContested(ctx context.Context, target, filer string, skipPR int) (bool, error) {
+	repoRef, num, ok := strings.Cut(strings.TrimSpace(target), "#")
+	owner, name, ok2 := strings.Cut(repoRef, "/")
+	n, err := strconv.Atoi(num)
+	if !ok || !ok2 || err != nil || n <= 0 {
+		return true, nil
+	}
+	issue, _, err := c.gh.Issues.Get(ctx, owner, name, n)
+	if err != nil {
+		return true, fmt.Errorf("reading filed-for-help target %s: %w", target, err)
+	}
+	return hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, issue, filer, skipPR, c.logger) != "", nil
+}
+
 // filedForHelpGate runs before merge admission, not only once CI is green.
 // Neither approval on the PR nor a new head removes the marker on the issue;
 // project.filed_for_help_release_after releases it as the claim gate does.
+// When nobody else has taken the issue, the gate stands down: the filer's
+// PR proceeds to review and merge without an owner's approve
+// (hivecommons/hive#26992).
 func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	app := c.transport.AppBotLogin()
 	text := pr.GetTitle() + "\n" + pr.GetBody()
@@ -86,7 +112,15 @@ func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *g
 		return linkedIssueReasonCheck, err
 	}
 	if filer != "" {
-		return prstage.FiledForHelpReasonPrefix + target + ":" + filer, nil
+		contested, err := c.filedForHelpContested(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), target, filer, pr.GetNumber())
+		if err != nil {
+			return linkedIssueReasonCheck, err
+		}
+		if contested {
+			return prstage.FiledForHelpReasonPrefix + target + ":" + filer, nil
+		}
+		c.info("automerge: nobody else took the filed-for-help issue; releasing the filer's pull request",
+			"repo", fullRepo, "pr", pr.GetNumber(), "issue", target, "filer", filer)
 	}
 	return "", nil
 }
@@ -146,7 +180,18 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 		if filer := hgithub.ParseFiledForHelpMarker(issue.GetBody()); filer != "" {
 			agent := hgithub.PROpeningAgent(fullRepo, pr.GetNumber(), pr.GetUser().GetLogin(), pr.GetBody(), c.transport.AppBotLogin())
 			if strings.EqualFold(filer, agent) && !c.filedForHelpReleased(issue.GetCreatedAt().Time) {
-				return fmt.Sprintf("%s%s#%d:%s", prstage.FiledForHelpReasonPrefix, fullRepo, n, filer), nil
+				// The park holds the filer's PR for whoever takes the
+				// issue. With no taker (no claim, no other open PR) there
+				// is nobody to hold it for, so the PR is released on its
+				// own and only the issue's own gates below still apply
+				// (hivecommons/hive#26992).
+				if who := hgithub.FiledForHelpTakenBy(caller, c.gh, owner, repo, issue, filer, pr.GetNumber(), c.logger); who != "" {
+					c.info("automerge: filed-for-help issue taken by another; holding the filer's pull request",
+						"repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "filer", filer, "taken_by", who)
+					return fmt.Sprintf("%s%s#%d:%s", prstage.FiledForHelpReasonPrefix, fullRepo, n, filer), nil
+				}
+				c.info("automerge: nobody else took the filed-for-help issue; releasing the filer's pull request",
+					"repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "filer", filer)
 			}
 		}
 		if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind != "" {

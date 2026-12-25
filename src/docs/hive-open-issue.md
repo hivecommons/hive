@@ -710,7 +710,10 @@ help, so a later `claim` of it by the same agent — or the hub dispatching it
 back to that agent — is refused. The GitHub PR relay also checks the marker
 before recording a start or opening a PR. If a PR from the filer already
 exists, Hive parks it at `stage/085-needs-decision` and names the marker on
-the linked issue. A marker already in the request body is
+the linked issue — but only while someone else has taken the issue (a claim,
+or another open pull request for it); with no other taker the park holds the
+PR for nobody, so the merge gates release it on its own
+([#26992](https://github.com/hivecommons/hive/issues/26992)). A marker already in the request body is
 replaced by the filer's own, so the body cannot name someone else. Other
 agents and contributors may still claim it; a maintainer who wants the filer to take it
 after all presses **Let \<agent\> work on this** on the issue's (or the parked PR's)
