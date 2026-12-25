@@ -1,0 +1,13 @@
+{
+  "admin": false,
+  "csrf": "ca22e9be7272647b2ac0e3ed0664121e0e785c8efdc29371b45c992f6026fe5a",
+  "ratings": {
+    "clubanderson/honey-amp": 5,
+    "someuser/ember-remix": 3
+  },
+  "user": "alice",
+  "votes": {
+    "clubanderson/honey-amp": 1,
+    "someuser/ember-remix": 1
+  }
+}

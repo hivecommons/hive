@@ -2295,6 +2295,18 @@ func (s *Server) buildExportYAML(name string, cfg config.AgentConfig, cadences m
 		if cfg.Tools.Preset != "" {
 			b.WriteString(fmt.Sprintf("    preset: %s\n", cfg.Tools.Preset))
 		}
+		// The allowlist rides the export too: it is part of the portable
+		// agent definition (AGENT-DEFINITION.md, hivecommons/hive#26696) and
+		// is enforced at launch, so an export that dropped it would
+		// re-import as an agent whose CLI starts with the full default tool
+		// set. Quoted like the rule patterns below: the in-memory config the
+		// dashboard serves can bypass load validation.
+		if len(cfg.Tools.Allow) > 0 {
+			b.WriteString("    allow:\n")
+			for _, name := range cfg.Tools.Allow {
+				b.WriteString(fmt.Sprintf("      - %q\n", name))
+			}
+		}
 		if len(cfg.Tools.Rules) > 0 {
 			b.WriteString("    rules:\n")
 			for _, r := range cfg.Tools.Rules {

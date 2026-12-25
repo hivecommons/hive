@@ -52,6 +52,9 @@ type sweepMemory struct {
 	// trainPR is the open train pull requests and their cooldowns
 	// (automerge_train_pull_request.go), under its own lock.
 	trainPR trainPRState
+	// headOutOfSync is when a pull request's head was first seen to differ
+	// from its branch's tip (automerge_head_out_of_sync.go), under onceMu.
+	headOutOfSync map[string]time.Time
 }
 
 // sweepMemoryStateName is the name the memory is kept under on the client

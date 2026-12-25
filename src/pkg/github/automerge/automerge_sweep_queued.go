@@ -198,8 +198,10 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	// This lane has no current-base gate of its own. With the merge train
 	// tested as a stack its pull requests take their place in it, or each of
 	// its merges would void the stack.
+	stacked := false
 	if !serialized {
-		if stackReason, handled, err := c.mergeTrainStackGate(ctx, owner, repo, baseBranch, number, headSHA, pr, mergeTrainStackQueuedLane, false); handled && (stackReason != "" || err != nil) {
+		var stackReason string
+		if stackReason, stacked, err = c.mergeTrainStackQueuedGate(ctx, owner, repo, baseBranch, number, headSHA, pr); stackReason != "" || err != nil {
 			return AutoMergeSweepEvent{}, stackReason, err
 		}
 	}
@@ -293,6 +295,11 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	// the trail is what makes this merge count as hive output. path=queue:
 	// a person queued this PR; the sweep only carried the merge out.
 	c.transport.RecordPRMergedAudit(owner+"/"+repo, number, method, mergeResult.GetSHA(), hgithub.PRAuditPathQueue)
+	if stacked {
+		// This lane records no stage, so it reports its own merge: one past
+		// the base's front counts toward front_max_passes.
+		c.observeBasePreparation(mergeTrainStackQueuedLane, owner, repo, pr, "", true, nil)
+	}
 	event := AutoMergeSweepEvent{
 		Repo:     displayRepo,
 		Number:   number,
