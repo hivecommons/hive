@@ -11,6 +11,56 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.421.1)
+
+### Fixed
+
+- A model's or a coding tool's `Signed-off-by` no longer reaches a pull request branch beside the real one: every worker launch path (local workers, contributor containers, local mode) now gives the agent git hooks that remove it at commit time and refuse a push that still carries it, the relay's lent fix push and the "Sign-off survives the squash" check refuse it too, and the squash message the hive composes drops it, logging the commit and the line. Agent `Co-authored-by` and `Assisted-by` trailers stay welcome by default; `HIVE_AGENT_STRIP_AI_COAUTHORS=true` in a worker's environment makes the same steps remove and refuse them as well ([#26730](https://github.com/hivecommons/hive/issues/26730)).
+
+## 2026-12-25 (v6.421.0)
+
+### Added
+
+- A ClankeR running the `ci-maintainer` role now has a worker: `bin/clanker-run.sh --role ci-maintainer` (and `HIVE_SCANNER_ROLE=ci-maintainer bin/scanner-worker.sh run`) polls the CI lane and pushes the fix to the claimed pull request's own head with the worker's own login, and the hive settles the item at that head while its checks re-run; a turn that ends without a push reports `not_writable`/`no_work_needed`/`blocked`/`superseded` with the head it was handed, and the hive withholds that head from the CI lane — named, with the worker's reason — until it moves (a `no_work_needed` head also when its checks end differently), and answers a claim of it with that `withheld_reason`, instead of silently settling it or handing the same red pull request to the next worker every claim window (#26319).
+
+### Fixed
+
+- A contributor's pull request on `hold` that has a conflict, a failing check or requested changes now shows as returned to its author instead of `stage/070-fixing`, the hive's own rework stage, and a held draft no longer gets a stage; both also stop changing stage after every restart ([#26969](https://github.com/hivecommons/hive/issues/26969)).
+
+## 2026-12-25 (v6.420.3)
+
+### Fixed
+
+- A pull request by the agent that filed its issue for outside help is no longer parked at `stage/085-needs-decision` waiting for the owner when nobody else ever took the issue: the merge gates now release it on their own, and park it only while someone else holds a claim on the issue, is assigned to it, or has another open pull request (a draft included) for it; when GitHub cannot be read, nothing merges on that pass. When the pull request names several issues its agent filed for help, every one of them must be untaken before it is released, and a hold or blocked label on a marked issue still parks the pull request; while a park stands, the Activity Monitor's Simple-view chevron names it (*Review · filed for help*) instead of reading only "Review" with Needs decision ([#26992](https://github.com/hivecommons/hive/issues/26992)).
+
+## 2026-12-25 (v6.420.2)
+
+### Fixed
+
+- A hive no longer self-reports `unclassified_error_repeated` when a relay whose role serves no issues from the contribute websocket (a CI-maintainer role whose work is pull requests, or a producer role) keeps polling for tasks: the "refusing task: agent role has no work lane" warning is the lane policy working as designed and is now treated as benign by the fleet report, while a role that is not permitted at all stays reportable ([#27026](https://github.com/hivecommons/hive/issues/27026)).
+- In the Activity Monitor's Simple view the lit chevron now always shows its whole label on one line ("PR in progress", "Open · blocked", "Actionable · hold", "Review · passed") instead of a cut or shortened one, and no longer draws a stage icon before it. The lit column grows to fit its words and the worker's avatar while the icon-only columns give up the room, at desktop, tablet and phone widths; the Detailed view is unchanged ([#27047](https://github.com/hivecommons/hive/issues/27047)).
+
+## 2026-12-25 (v6.420.1)
+
+### Fixed
+
+- The dashboard keeps your place in the sections that have no tracker rows or agent cards (throughput, repos, overview) when something above you in the same section changes height, the evidence card no longer moves the page by a line on every poll, and after a row action the Activity Monitor no longer ends one row lower than where you pressed ([#27030](https://github.com/hivecommons/hive/issues/27030)).
+
+## 2026-12-25 (v6.420.0)
+
+### Added
+
+- Tagged releases now attach prebuilt `hivectl` binaries for linux/amd64 and linux/arm64, extracted from the released image, each beside a SHA-256 checksum and a keyless cosign bundle, so contributors who run no local image (and Forager's terminal-free setup) can download and verify the client instead of extracting it from a container image ([#26889](https://github.com/hivecommons/hive/issues/26889)).
+
+### Changed
+
+- The Activity Monitor's Simple row chevrons now read the stage and at most one short qualifier, and say who is working with the fill instead of a dot or pause icon. A solid chevron followed by the worker's or reviewer's avatar means somebody is on it; a dimmed chevron reading "PR waiting" or "Review waiting" means nobody is. Facts such as draft, red, conflicts and fix owed moved from the chevron to its hover, a held Actionable row reads "Actionable · hold", and a pull request waiting for a merge train slot now sits at Merge queue ("Merge queue · 2nd", `simple.stage` `Merge queue`) instead of Review, so the Merge queue filter and the progress sort place it there ([#26993](https://github.com/hivecommons/hive/issues/26993)).
+
+### Fixed
+
+- **Merge train stack: a member no longer merges past a green front** ([#26315](https://github.com/hivecommons/hive/issues/26315)). On a repository opted into `auto_merge.merge_train.stack`, a member proven in the stack could merge past a green, reviewed front that was refreshing the base on the one-at-a-time path (a fork or rebase-merge pull request), sending that front back for another refresh and CI run, and `auto_merge.merge_train.front_max_passes` never bounded it. The base refresh's front order now holds the stack's members too, bounded by the same window and pass limit as without the setting, and the merger-queue lane, which has its own path to the stack, keeps the same order and counts its merges toward that limit.
+- The checked-in self-hosted CI runner image now pins actions/runner v2.339.1 (`ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3`) instead of v2.337.0, which GitHub began rejecting as deprecated on 2026-12-25 and which took every self-hosted job down for about three hours, so applying the files under `src/deploy/ci-runners/` no longer breaks CI again. A daily `ci-runner-version.yml` check opens one issue with the upgrade steps when the pin falls behind upstream, and the runner README has a "CI queue grows and no self-hosted job starts" runbook ([#27017](https://github.com/hivecommons/hive/issues/27017)).
+
 ## 2026-12-25 (v6.419.0)
 
 ### Added

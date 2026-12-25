@@ -197,9 +197,76 @@ signoff_is_represented() {
   return 1
 }
 
+# Commits that already landed on a protected line are out of scope (#6919).
+#
+# This gate's whole premise is that "the branch is still writable at PR time".
+# That is true for a commit original to the PR, and false for one that already
+# merged. A sync pull request (v4 -> v5) carries every v4 commit that v5 has not
+# seen yet: those are reachable from the default branch but not from this PR's
+# base, so base..head enumerates them and re-flags bot sign-offs that already
+# passed this same gate on their own pull request. The advice it then prints -
+# amend and force-push - is impossible on protected history.
+#
+# Excluding them is not a bypass: to be reachable from the default branch a
+# commit must already have merged through this check.
+landed_excludes=()
+for landed_ref in ${LANDED_REFS:-origin/v4 v4}; do
+  if git rev-parse --verify --quiet "${landed_ref}^{commit}" >/dev/null; then
+    landed_excludes+=("^${landed_ref}")
+  fi
+done
+
+# A tool's or a model's sign-off beside a real one (hivecommons/hive#26730).
+#
+# The rule below accepts a commit as soon as one represented human signed it,
+# so a second `Signed-off-by: Claude ...` beside the real sign-off passed, and
+# the squash then copied it onto the protected branch (e5e9de273, the squash
+# of #26674; 30d48a87b7 on #26994 is the same shape). Pass 2 now fails such a
+# commit as `tool-signoff`. The match list is bin/lib/ai-trailers.sh, the one
+# the worker git hooks use; it names AI coding tools and models only, so a
+# hive lane's own bot sign-off beside its owner's is still accepted.
+#
+# An agent `Co-authored-by` or `Assisted-by` is welcome (CONTRIBUTING.md,
+# "Multi-author and agent PRs") and is not judged. A repository that turned
+# HIVE_AGENT_STRIP_AI_COAUTHORS on for its workers can have this check report
+# them too: AI_TRAILER_CHECK_MODE=warn annotates, `fail` makes them a failure.
+# Unset or `off` (the default) says nothing about them.
+ai_trailer_mode=$(printf '%s' "${AI_TRAILER_CHECK_MODE:-off}" | lower)
+ai_trailer_lib="$SCRIPT_DIR/../../bin/lib/ai-trailers.sh"
+ai_trailer_ready=0
+ai_trailer_failed=0
+if [ -r "$ai_trailer_lib" ]; then
+  # shellcheck source=bin/lib/ai-trailers.sh
+  . "$ai_trailer_lib" && ai_trailer_ready=1
+fi
+if [ "$ai_trailer_ready" -eq 1 ] && { [ "$ai_trailer_mode" = "warn" ] || [ "$ai_trailer_mode" = "fail" ]; }; then
+  ai_trailer_found=0
+  while IFS= read -r sha; do
+    [ -n "$sha" ] || continue
+    at_lines=$(git log -1 --format=%B "$sha" | ai_trailer_lines attribution)
+    [ -n "$at_lines" ] || continue
+    while IFS= read -r at_line; do
+      [ -n "$at_line" ] || continue
+      ai_trailer_found=1
+      if [ "$ai_trailer_mode" = "fail" ]; then
+        echo "FAIL ${sha} ai-attribution ${at_line}"
+      else
+        echo "WARN ${sha} ai-attribution ${at_line}"
+        echo "::warning title=AI tool attribution::commit ${sha} carries '${at_line}' (AI_TRAILER_CHECK_MODE=warn)."
+      fi
+    done <<EOF_AT
+$at_lines
+EOF_AT
+  done < <(git rev-list --no-merges "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
+  if [ "$ai_trailer_found" -eq 1 ] && [ "$ai_trailer_mode" = "fail" ]; then
+    echo "This repository set AI_TRAILER_CHECK_MODE=fail: remove the agent Co-authored-by, Assisted-by and \"Generated with\" lines above and push again." >&2
+    ai_trailer_failed=1
+  fi
+fi
+
 if [ -n "$pr_author" ] && is_bot_identity "$pr_author"; then
   echo "PR author ${pr_author} is a bot; squash will stay bot-authored, nothing to check."
-  exit 0
+  exit "$ai_trailer_failed"
 fi
 
 # is_release_commit <sha> <author-name> <author-email-lc> <signoff-emails>
@@ -228,25 +295,6 @@ $rc_paths
 EOF
   return 0
 }
-
-# Commits that already landed on a protected line are out of scope (#6919).
-#
-# This gate's whole premise is that "the branch is still writable at PR time".
-# That is true for a commit original to the PR, and false for one that already
-# merged. A sync pull request (v4 -> v5) carries every v4 commit that v5 has not
-# seen yet: those are reachable from the default branch but not from this PR's
-# base, so base..head enumerates them and re-flags bot sign-offs that already
-# passed this same gate on their own pull request. The advice it then prints -
-# amend and force-push - is impossible on protected history.
-#
-# Excluding them is not a bypass: to be reachable from the default branch a
-# commit must already have merged through this check.
-landed_excludes=()
-for landed_ref in ${LANDED_REFS:-origin/v4 v4}; do
-  if git rev-parse --verify --quiet "${landed_ref}^{commit}" >/dev/null; then
-    landed_excludes+=("^${landed_ref}")
-  fi
-done
 
 # Pass 1: who will the squash represent? The PR author, every non-bot commit
 # author (GitHub adds a Co-authored-by trailer for each), and every human a
@@ -400,6 +448,16 @@ $signoff_emails
 EOF
 
   if [ "$human_signed" -eq 1 ]; then
+    # A real sign-off does not excuse a tool's or a model's beside it: the
+    # squash would carry both onto the protected branch (see the header of
+    # the AI trailer section above).
+    if [ "$ai_trailer_ready" -eq 1 ]; then
+      tool_signoffs=$(git log -1 --format=%B "$sha" | ai_trailer_lines signoff | tr '\n' ';' | sed 's/;$//')
+      if [ -n "$tool_signoffs" ]; then
+        failures="${failures}FAIL ${sha} tool-signoff ${tool_signoffs} subject=${subject}
+"
+      fi
+    fi
     continue
   fi
 
@@ -445,8 +503,10 @@ if [ -n "$failures" ]; then
 Every commit needs a Signed-off-by from a HUMAN who is represented in the
 squash commit: the PR author, the author of any commit in this PR (GitHub adds
 a Co-authored-by trailer for each), or a human named in a Co-authored-by
-trailer. These commits have a sign-off that is a bot's (bot-signoff) or that is
-tied to nobody in this PR (foreign-signoff, the impersonation guard).
+trailer. These commits have a sign-off that is a bot's (bot-signoff), that is
+tied to nobody in this PR (foreign-signoff, the impersonation guard), or that
+names an AI tool or a model beside the real one (tool-signoff): remove that
+line, a tool does not sign off.
 
 Fix it now, while the branch is still writable:
 
@@ -463,6 +523,10 @@ Signed-off-by is a certification of origin under the DCO. See
 CONTRIBUTING.md ("Multi-author and agent PRs") and
 src/docs/dco-multi-author-signoff.md.
 EXPLAIN
+  exit 1
+fi
+
+if [ "$ai_trailer_failed" -ne 0 ]; then
   exit 1
 fi
 

@@ -1,0 +1,1 @@
+- Live activity shows the model name in bold yellow, so which model did a run stands out from the grey text around it ([#27056](https://github.com/hivecommons/hive/issues/27056)).

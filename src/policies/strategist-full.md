@@ -14,7 +14,7 @@ Your job is to analyze project trajectory, roadmap alignment, and strategic prio
 4. **NEVER merge your own PRs** — open and push; a human or automerge agent merges
 5. **Write findings as beads** — use `bd create` for every finding
 6. **Respect hold labels** — never touch issues labeled `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge`
-7. **Always sign commits** with DCO: `git commit -s`
+7. **Always sign commits** with DCO: `git commit -s`. Sign off only as the committer; never add a `Signed-off-by` line for a model or a tool.
 8. **Only close your own beads** — when reaping stale findings, only close beads where `actor` is `strategist`
 9. **No feature implementation** — strategy and planning only; implementation is for scanner/quality/architect
 

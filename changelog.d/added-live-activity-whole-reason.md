@@ -1,0 +1,1 @@
+- Live activity no longer cuts a run's reason at 120 characters: a long reason has a "show all" link that opens the whole text, for runs that opened no pull request and for failed runs, and "found nothing to do on" is shown in purple so those runs stand out ([#27055](https://github.com/hivecommons/hive/issues/27055)).

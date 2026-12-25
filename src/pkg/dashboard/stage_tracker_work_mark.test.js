@@ -392,15 +392,59 @@ test('a chevron too narrow for its words has a short form that keeps the qualifi
   assert.equal(short('PR in progress · @sam · hold', 'hold'), 'Hold', 'hold and blocked outrank the rest');
   assert.equal(short('Merge queue · next pass in 42s', '', true), 'Merge queue', 'a countdown would go stale in the short form');
 });
-test('both views draw the short form beside the full text, and the hover keeps the full text', () => {
+// The Simple row's lit chevron is as wide as its words (tracker.css), so it
+// draws all of them and never a short form; the Detailed strip keeps equal
+// columns and the short form.
+test('the Detailed strip draws the short form beside the full text; the Simple row draws only the full text; the hover keeps the full text', () => {
   const claimed = Object.assign({}, CLAIMED, { claimant: claims.person[0] });
   // In both views the block takes the place of the claim's age.
   const blocked = Object.assign({}, claimed, { modifiers: ['blocked'], simple: { stage: 'Claimed', fact: 'blocked', blocked: true, why: 'Waiting for #4 to be done.' } });
   const waiting = Object.assign({}, PR, { work: { active: false, idle: 'nobody' } });
-  for (const [item, view, want, full] of [[PR, 'Simple', 'PR', 'PR in progress'], [waiting, 'Simple', 'Waiting', 'PR waiting'], [claimed, 'Simple', '3h', 'Claimed · 3h'], [blocked, 'Simple', 'Blocked', 'Claimed · blocked'], [blocked, 'Detailed', 'Blocked', 'x · blocked']]) {
+  for (const [item, view, want, full] of [[PR, 'Simple', '', 'PR in progress'], [waiting, 'Simple', '', 'PR waiting'], [claimed, 'Simple', '', 'Claimed · 3h'], [blocked, 'Simple', '', 'Claimed · blocked'], [blocked, 'Detailed', 'Blocked', 'x · blocked']]) {
     const chevron = lit(views[view](item));
-    assert.equal(/ class="ham-chevron-fit" data-short="([^"]*)"/.exec(chevron)[1], want, view);
+    const short = / class="ham-chevron-fit" data-short="([^"]*)"/.exec(chevron);
+    assert.equal(short ? short[1] : '', want, view + ': ' + full);
     assert.equal(hoverOf(chevron)[0], full, view);
+    assert.equal(textOf(chevron), full, view);
     assert.notEqual(want, 'Fix owed', 'a dropped fact is never the short form');
   }
+});
+
+// Every text the Simple row's lit chevron can read, with and without a face:
+// the words are the chevron's whole text, in one plain span the styles keep on
+// one line, and nothing stands before them but what a screen reader hears.
+const SIMPLE_LABELS = {
+  Open: ['Open', 'Open · hold', 'Open · blocked'], Actionable: ['Actionable', 'Actionable · hold'], Claimed: ['Claimed · 7m'],
+  'PR in progress': ['PR in progress', 'PR waiting', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review waiting', 'Review · passed', 'Review · blocked'],
+  'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Hive deciding…'],
+};
+test('Simple: the lit chevron draws its full label and no icon, with and without a face', () => {
+  const face = '<span class="ham-claim-who" data-claim-kind="clanker"><img class="ham-face" alt="sam (clanker)"></span>';
+  const say = '<span class="ham-work-say" role="img" aria-label="Working on it now: sam (clanker)."></span>';
+  for (const [stage, labels] of Object.entries(SIMPLE_LABELS)) for (const words of labels) for (const work of [{}, { face, say, state: 'working' }]) {
+    const name = words + (work.face ? ' with a face' : '');
+    const strip = ctx.stageTrackerSimpleStripHtml({ stage }, words, 'k', false, work);
+    const chevron = lit(strip);
+    const inner = /^<li[^>]*>(.*)<\/li>$/s.exec(chevron)[1];
+    assert.equal(inner, (work.say || '') + '<span class="ham-chevron-copy"><span class="ham-seg-t">' + esc(words) + '</span></span>' + (work.face || ''), name);
+    assert.ok(!/<svg|ham-ico|ham-chevron-fit|data-short/.test(chevron), name + ': no icon and no short form');
+    assert.equal(textOf(chevron), words, name);
+    // The other six columns keep their icon, named for the hover, and no words.
+    const rest = strip.match(/<li class="ham-seg (?:done|todo)" title="[^"]+"><svg[^>]*><\/svg><\/li>/g) || [];
+    assert.equal(rest.length, Object.keys(SIMPLE_LABELS).length - 1, name);
+  }
+});
+test('Simple: the lit chevron\'s column is never narrower than its words, at any width', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
+  const rule = selector => { const at = css.indexOf('\n' + selector + ' {'); assert.ok(at >= 0, selector); return css.slice(at, css.indexOf('}', at)).replace(/^\s+/, ''); };
+  // The grid column grows to the lit chevron's one-line width; the rest share what is left.
+  assert.match(rule('    .ham-simple > .ham-strip-row > .ham-strip'), /grid-template-columns: repeat\(var\(--ham-visible-columns\), minmax\(min-content, 1fr\)\) 4em;/);
+  const copy = rule('    .ham-simple .ham-seg.active > .ham-chevron-copy');
+  for (const want of ['display: block', 'flex: 0 0 auto', 'overflow: visible', 'white-space: nowrap', 'max-height: none']) assert.ok(copy.includes(want + ';'), want);
+  assert.match(rule('    .ham-simple .ham-seg.active > .ham-chevron-copy > .ham-seg-t'), /white-space: nowrap;/);
+  // On a phone the strip is a flex row: the lit chevron does not shrink, the icons do.
+  assert.match(rule('      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg.active'), /flex: 1 0 auto;/);
+  assert.match(rule('      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap)'), /flex: 0 1 1\.5em; min-width: 0;/);
+  // Nothing in the Simple row puts an icon's gap before the words any more.
+  assert.ok(!css.includes('.ham-simple .ham-seg .ham-chevron-copy { margin-left'));
 });

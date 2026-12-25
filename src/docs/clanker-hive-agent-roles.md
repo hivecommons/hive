@@ -312,7 +312,11 @@ HIVE_SESSION=review HIVE_AGENT_ROLE=reviewer just contribute-hive claude   # ter
 
 `bin/clanker-run.sh --role scanner --count 2` starts several local relays of
 one role and names each one `<role>-<n>` for you. For `--role reviewer` it
-starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays.
+starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays, and
+for a role whose lane the relay is refused (`ci-maintainer`, `adjudicator`)
+it starts the [lane worker](#point-clankers-at-ci-work): the launcher asks
+the hive for the role's lane and picks the entry point, so the same command
+runs every role.
 
 #### In Kubernetes
 
@@ -1025,9 +1029,11 @@ status is one of:
   `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
   own when its head or stage changes. On an issue lane, a pull request a fixer
-  already released as `superseded` or `no_work_needed` answers the same way,
+  already released as `superseded` or `no_work_needed` answers the same way
+  (and so does one on the CI lane, released as either of those, `not_writable`
+  or `blocked`),
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
-  head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
+  head moves. A withhold from a `no_work_needed` release also lifts on the same head when a
   newer review asks for changes, the pull request starts to conflict with its
   base, or its checks settle with a different result, and it ends on its own
   while the pull request still needs work (see the `no_work_needed` outcome).
@@ -1392,7 +1398,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
-| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
+| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` or `ci_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator), [Point Clankers at CI work](#point-clankers-at-ci-work)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
 | `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
 | `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
@@ -2499,8 +2505,23 @@ Nothing about the CI lane widens the gate, and there is no second queue to
 wire: the lane is built on every read from the actionable snapshot the hive's
 last evaluation cycle stored, so a PR that went green since that cycle is
 still listed until the next enumeration lands and the claimant must re-check
-`head_sha` and the checks before pushing. The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer`
-and reads the lane with:
+`head_sha` and the checks before pushing. The role's worker is the lane
+worker, not a relay: the contribute websocket refuses a `ci-maintainer` relay
+issue work with `agent_role_no_work_lane` (this lane's items are pull
+requests, never issues), so a CI Clanker runs as
+
+```bash
+bin/clanker-run.sh --role ci-maintainer [--count N]   # the launcher reads the
+                                                     # role's lane and starts
+                                                     # the lane worker
+HIVE_SCANNER_ROLE=ci-maintainer bin/scanner-worker.sh run   # the same worker,
+                                                            # started directly
+```
+
+A reviewer farm started with `HIVE_REVIEWER_FARM_ROLE=ci-maintainer` hands
+its workers over to that lane worker on its own, exactly as it does for the
+adjudicator. The lane the worker polls — and what an operator can read by
+hand — is
 
 ```bash
 curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
@@ -2541,9 +2562,12 @@ branch with its own login; the claim issues no task credential and the hive
 lends no key on this path (the lent key of the `fix-pr` task path is
 websocket-task based and does not apply here). So a `ci-maintainer` grant
 should go to a login with `write` or `admin` on the repository, or the PR's
-author; a grantee without push rights ends every session with a refused push,
-and the lane cannot see that, so the same red PR comes back when the claim
-lapses. The push-rights table in [the contributor
+author. A grantee without push rights ends the turn with a `not_writable`
+report that names the head and what it still owes, and the hive withholds
+that head from the lane until it moves, so the
+same red PR does not come back every claim window (the report is recorded
+against the head, exactly as a fix lane's nothing-to-push report is). The
+push-rights table in [the contributor
 relay](contributor-relay.md#rework-queue) says who can push to
 which head branch. For the same reason a fork PR whose author did not allow
 maintainer edits is not listed at all: only its author and the fork's owner
@@ -2558,6 +2582,21 @@ Held PRs are offered on purpose and mirror what the hive's own fixer sees:
 the hold (a reporter-trust gate, a dashboard pause) is a person's decision
 about merging, not about repairing the red, and the worker must leave it in
 place.
+
+**The turn's contract.** One turn works one claimed pull request: check out
+its head (`gh pr checkout <number>`), diagnose the failing checks, and push
+the fix to that same head branch with `git commit -s` — never a second pull
+request, never a force-push, and no waiting on CI after the push. The worker
+ends the turn by writing ONE line to its outcome file, and the release
+carries it to the hive:
+
+| Outcome line | What the hive does with the release |
+| --- | --- |
+| `pushed <what changed>` | Settles the item at the head the worker was handed: the lane does not offer it again while the checks re-run, and offers it again once the head moves. |
+| `not_writable <what is owed>` | Withholds the head from the lane until it moves, so an unpushable head is not re-offered. |
+| `no_work_needed <why>` | Withholds the head too: the red needed no push (already green, external, transient, or the base branch's own). Besides a moved head, this one also lifts when the checks end differently, a reviewer asks for changes, the pull request conflicts with its base, or its window lapses while it still needs work. |
+| `blocked <owner/repo>#<n> <why>` | Withholds the head from the lane until it moves, with the item you named recorded as the reason, so a blocked red is not re-offered to the next worker every cycle. |
+| `superseded <owner/repo>#<n>` | Verifies the report against the forge before acting on it, as on the fix lanes. |
 
 The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
 `ci-failure`, `nightly` and the like) stay on the hive's own `ci-maintainer`

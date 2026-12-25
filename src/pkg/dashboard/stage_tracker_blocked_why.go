@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Why an issue is blocked, in one sentence (github.BlockedSentence). The row,
@@ -17,6 +18,9 @@ import (
 const (
 	simpleFactHold    = "hold"
 	simpleFactBlocked = "blocked"
+	// simpleFactFiledForHelp is a PR parked at 085 on the filed-for-help
+	// issue its own agent filed (StageTrackerItem.FiledForHelpIssue).
+	simpleFactFiledForHelp = "filed for help"
 )
 
 // blockedChainMax bounds how far back a chain of blocked issues is followed.
@@ -87,14 +91,20 @@ func stageTrackerIssueBlocked(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modBlocked) || it.BlockedOnPR != nil || len(it.BlockedOn) > 0 || it.BlockedOwnerReason != "" || it.BlockedOutsideReason != ""
 }
 
-// stageTrackerParkedFact puts "hold" or "blocked" in a resolved row's lit
-// chevron, in place of the column's own fact.
+// stageTrackerParkedFact puts "hold", "blocked" or the park's own short
+// reason in a resolved row's lit chevron, in place of the column's own fact.
 func stageTrackerParkedFact(it StageTrackerItem, out *StageTrackerSimple) {
 	switch {
 	case out.Marker == simpleMarkerHold:
 		out.Fact = simpleFactHold
 	case out.Marker == simpleMarkerBlocked, out.NeedsDecision && out.nextStep != nil && out.nextStep.Kind == nextStepBlocked:
 		out.Fact, out.Blocked = simpleFactBlocked, true
+	case it.Kind == "pr" && it.FiledForHelpIssue > 0 && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
+		// A PR parked at 085 because its agent filed the issue it works on
+		// for outside help used to read only "Review" with Needs decision,
+		// the why hidden behind the pill's tooltip; the chevron now names
+		// the park's own reason (hivecommons/hive#26992).
+		out.Fact = simpleFactFiledForHelp
 	}
 }
 
