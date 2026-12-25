@@ -724,9 +724,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # --- Layer 8.27: OMP CLI (Oh My Pi — backend: omp) ---
 # Mirrored from Dockerfile.contributor so hub agents can launch backend: omp.
 # Downloads are optional like Goose/agy, but checksum mismatches are fatal.
-ARG OMP_VERSION=19.6.0
-ARG OMP_SHA256_AMD64=7e2a5ce837f9924b7f7f3fbd5f74577fdccf08f97e42876d4481472e27c26d7c
-ARG OMP_SHA256_ARM64=dbb26b44da4a7ac87ce24fd83df46da4b735a43a9c873782c2fda9b29fb33172
+ARG OMP_VERSION=19.8.14
+ARG OMP_SHA256_AMD64=91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
+ARG OMP_SHA256_ARM64=443d295404a20375635343310c8d74aa1edb95f807e10b70ff26416da48a2432
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64|x86_64) OMP_ASSET=omp-linux-x64; OMP_SHA256="$OMP_SHA256_AMD64" ;; \
