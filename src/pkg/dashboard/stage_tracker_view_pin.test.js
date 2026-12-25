@@ -23,7 +23,7 @@ const VIEW_H = 800;
 // offset above them moves every rect the way a real layout would.
 function makePage(rows, opts) {
   opts = opts || {};
-  const page = { rows: rows.map(r => Object.assign({ h: 80 }, r)), above: opts.above == null ? 5000 : opts.above, scrollY: opts.scrollY || 0, maxScroll: opts.maxScroll == null ? 1e9 : opts.maxScroll, scrolls: [], menu: null, focusKey: '', hoverKey: '', settling: false, now: 1000 };
+  const page = { rows: rows.map(r => Object.assign({ h: 80 }, r)), above: opts.above == null ? 5000 : opts.above, scrollY: opts.scrollY || 0, maxScroll: opts.maxScroll == null ? 1e9 : opts.maxScroll, scrolls: [], viewH: VIEW_H, menu: null, focusKey: '', hoverKey: '', settling: false, now: 1000 };
   const rect = (top, h) => ({ top, bottom: top + h, height: h });
   const rowTop = i => page.above + page.rows.slice(0, i).reduce((a, r) => a + r.h, 0) - page.scrollY;
   const rowNode = i => {
@@ -46,7 +46,7 @@ function makePage(rows, opts) {
   const sticky = { getBoundingClientRect: () => rect(0, STICKY_BOTTOM) };
   const env = {
     window: {
-      innerHeight: VIEW_H,
+      get innerHeight() { return page.viewH; },
       get scrollY() { return page.scrollY; },
       scrollBy: o => { const want = page.scrollY + o.top; const got = Math.max(0, Math.min(page.maxScroll, opts.whole ? Math.round(want) : want)); if (got !== page.scrollY) page.scrolls.push(got - page.scrollY); page.scrollY = got; },
       CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') },
@@ -228,6 +228,20 @@ test('a filter, sort or page change by the viewer is not chased', () => {
   assert.strictEqual(p.scrollY, at);
   // and the render path does drop the pin on a view change, as shipped
   assert.ok(/if \(viewChanged && typeof hamViewPinDrop === 'function'\) hamViewPinDrop\(\);/.test(html), 'renderStageTracker no longer drops the pin on a view change');
+});
+
+test('a viewport resize keeps the pin: a phone address bar sliding does not move the list', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.capture();
+  const before = p.topOf('o/r/issue#11');
+  // the bar slides away: the viewport is 80px taller and a section sized in viewport units above the list grew with it
+  p.viewH += 80; p.above += 52;
+  p.api.apply();
+  assert.strictEqual(p.topOf('o/r/issue#11'), before);
+  p.viewH -= 80; p.above -= 52;
+  p.api.apply();
+  assert.strictEqual(p.topOf('o/r/issue#11'), before);
+  assert.ok(/window\.addEventListener\('resize', hamViewPinKick/.test(html), 'a resize no longer applies the pin');
 });
 
 test('a sidebar navigation that is still settling owns the scroll', () => {

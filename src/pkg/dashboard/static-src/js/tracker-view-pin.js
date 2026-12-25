@@ -38,15 +38,10 @@
     // arriving one grows for 220ms; each phase starts with a DOM change that
     // restarts this window, so it only has to outlast the longest one.
     const HAM_VIEW_PIN_FOLLOW_MS = 1200;
-    // A viewport resize (rotation, a phone's address bar sliding) changes
-    // every rect: targets from the old viewport are dropped and re-measured
-    // once it has been quiet this long.
-    const HAM_VIEW_PIN_RESIZE_QUIET_MS = 120;
     let _hamViewPin = null;
     let _hamViewPinSelfScrollAt = 0;
     let _hamViewPinFollowUntil = 0;
     let _hamViewPinFollowing = false;
-    let _hamViewPinQuietUntil = 0;
     let _hamViewPinObserver = null;
 
     // Pure: the anchor candidates, best first. rows is the panel's keyed
@@ -174,9 +169,7 @@
     function hamViewPinHeld() {
       // A sidebar or hash navigation owns the scroll until it settles.
       if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
-      if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return true;
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      return now < _hamViewPinQuietUntil;
+      return typeof ocScrollSettleActive === 'function' && ocScrollSettleActive();
     }
 
     // Put the anchor row back where it was. Returns the pixels scrolled.
@@ -237,11 +230,14 @@
         if (hamViewPinSelfScrolling() && _hamViewPin) return;
         hamViewPinCapture();
       }, { passive: true });
-      window.addEventListener('resize', function() {
-        _hamViewPin = null;
-        _hamViewPinQuietUntil = performance.now() + HAM_VIEW_PIN_RESIZE_QUIET_MS;
-        setTimeout(hamViewPinCapture, HAM_VIEW_PIN_RESIZE_QUIET_MS);
-      }, { passive: true });
+      // A viewport resize (rotation, a window drag, a phone's address bar
+      // sliding) re-flows what is above the list: sections sized in viewport
+      // units grow and shrink with it. The anchor row's target is its offset
+      // from the top of the viewport, which a resize does not change, so the
+      // pin is kept and applied rather than dropped; measured on the phone
+      // layout, dropping it let the list move 104px per address bar slide.
+      window.addEventListener('resize', hamViewPinKick, { passive: true });
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') window.visualViewport.addEventListener('resize', hamViewPinKick, { passive: true });
       // Layout that changes with no DOM write: a CSS animation or transition
       // starting, an image or a font arriving.
       document.addEventListener('animationstart', hamViewPinKick, true);
