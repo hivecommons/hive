@@ -23,7 +23,8 @@ func fixtureBundles() []*evidence.Bundle {
 	latest := &evidence.Bundle{
 		SchemaVersion: evidence.SchemaVersion, ID: "b", Repo: "hivecommons/hive", Number: 42,
 		Author: first.Author, HeadSHA: "h2", Policy: evidence.Policy{ACMMLevel: 3},
-		CI: evidence.CI{Status: "success"},
+		CI:       evidence.CI{Status: "success"},
+		DiffSize: &evidence.DiffSize{ChangedFiles: 3, Additions: 120, Deletions: 7},
 		Verdicts: []evidence.Verdict{
 			{Perspective: "security", Model: "claude-fable-5.1", Backend: "copilot", Verdict: "approve", Confidence: 0.9},
 			{Perspective: "style", Model: "claude-fable-5.1", Backend: "copilot", Verdict: "comment", Confidence: 0.7},
@@ -37,6 +38,7 @@ func fixtureBundles() []*evidence.Bundle {
 		SchemaVersion: evidence.SchemaVersion, ID: "c", Repo: "acme/secret", Number: 7,
 		Author:  evidence.Author{Login: "x", Kind: evidence.AuthorAgent, Agent: "fixer", Backend: "pi", Model: "gpt-5.3-codex", Runtime: "podman", TaskKind: "issue-fix"},
 		HeadSHA: "p1", Policy: evidence.Policy{ACMMLevel: 2},
+		DiffSize:  &evidence.DiffSize{ChangedFiles: 2, Additions: 25, Deletions: 4},
 		Outcome:   &evidence.Outcome{Source: "ledger", State: evidence.BackfillStateClosed, At: t0(5 * time.Hour)},
 		CreatedAt: t0(0), UpdatedAt: t0(5 * time.Hour),
 	}
@@ -355,6 +357,64 @@ func TestConvertHiveHashOverridesHiveID(t *testing.T) {
 	for _, r := range Convert(fixtureBundles(), opts) {
 		if r.Source.HiveID != "0123456789abcdef" {
 			t.Fatalf("source.hive_id = %q, want the supplied hash", r.Source.HiveID)
+		}
+	}
+}
+
+// TestConvertExportsTaskSize covers the done-when of hivecommons/hive#26944:
+// an authored record whose bundle captured the PR's diff numbers carries
+// task.size with a bucket, whether or not the PR merged, and a bundle without
+// them exports no size so already-published records stay unchanged.
+func TestConvertExportsTaskSize(t *testing.T) {
+	recs := Convert(fixtureBundles(), testOptions())
+
+	a := byRole(recs, "hivecommons/hive", RoleAuthor)
+	if a == nil || a.Task.Size == nil {
+		t.Fatalf("merged author record has no task.size: %+v", a)
+	}
+	want := TaskSize{FilesChanged: 3, Additions: 120, Deletions: 7, Bucket: "l"}
+	if *a.Task.Size != want {
+		t.Fatalf("task.size = %+v, want %+v", *a.Task.Size, want)
+	}
+	r := byRole(recs, "hivecommons/hive", RoleReviewer)
+	if r == nil || r.Task.Size != nil {
+		t.Fatalf("reviewer record carries a size: %+v", r)
+	}
+
+	// The unmerged issue-fix record is the one the leaderboard ranks: it must
+	// carry both the kind and the bucket.
+	p := byRole(recs, "", RoleAuthor)
+	if p == nil || p.Task.Kind != KindIssueFix || p.Task.Size == nil || p.Task.Size.Bucket != "s" {
+		t.Fatalf("unmerged issue-fix record: kind=%q size=%+v", p.Task.Kind, p.Task.Size)
+	}
+
+	// A bundle that captured no diff numbers exports no size.
+	bare := &evidence.Bundle{
+		SchemaVersion: evidence.SchemaVersion, ID: "z", Repo: "o/r", Number: 11,
+		Author:  evidence.Author{Login: "bot", Kind: evidence.AuthorAgent, Agent: "scanner", Model: "m"},
+		HeadSHA: "z1", CreatedAt: t0(0), UpdatedAt: t0(time.Hour),
+	}
+	for _, rec := range Convert([]*evidence.Bundle{bare}, Options{HiveID: "x"}) {
+		if rec.Task.Size != nil {
+			t.Fatalf("bundle without diff numbers exported a size: %+v", rec.Task.Size)
+		}
+	}
+}
+
+func TestSizeBucket(t *testing.T) {
+	tests := []struct {
+		lines int
+		want  string
+	}{
+		{0, "xs"}, {9, "xs"},
+		{10, "s"}, {29, "s"},
+		{30, "m"}, {99, "m"},
+		{100, "l"}, {499, "l"},
+		{500, "xl"}, {5000, "xl"},
+	}
+	for _, tt := range tests {
+		if got := sizeBucket(tt.lines); got != tt.want {
+			t.Errorf("sizeBucket(%d) = %q, want %q", tt.lines, got, tt.want)
 		}
 	}
 }

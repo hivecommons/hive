@@ -21,6 +21,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/evidence"
+	"github.com/hivecommons/hive/pkg/evidence/benchmarks"
 	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
 )
@@ -37,6 +38,14 @@ type evidencePRFixture struct {
 	// filesStatus, when non-zero, makes that listing fail, so the audit
 	// sees an incomplete changed-file list.
 	filesStatus int
+	// title, body, additions, deletions and changedFiles shape the PR the
+	// single-PR GET serves, so tests can exercise the diff-size and
+	// issue-claim stamping at bundle start.
+	title        string
+	body         string
+	additions    int
+	deletions    int
+	changedFiles int
 }
 
 func (f *evidencePRFixture) fetches() int {
@@ -63,10 +72,15 @@ func newEvidencePRServer(t *testing.T, f *evidencePRFixture) *httptest.Server {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"number": 7,
-				"user":   map[string]any{"login": "alice", "type": "User"},
-				"base":   map[string]any{"sha": "base000"},
-				"head":   map[string]any{"sha": f.head},
+				"number":        7,
+				"user":          map[string]any{"login": "alice", "type": "User"},
+				"base":          map[string]any{"sha": "base000"},
+				"head":          map[string]any{"sha": f.head},
+				"title":         f.title,
+				"body":          f.body,
+				"additions":     f.additions,
+				"deletions":     f.deletions,
+				"changed_files": f.changedFiles,
 			})
 		case "/repos/o/r/pulls/7/files":
 			if f.filesStatus != 0 {
@@ -570,5 +584,82 @@ func TestReviewConfidenceDiffUnavailable(t *testing.T) {
 				t.Fatalf("unknown diff presented as evidence: %+v", s)
 			}
 		})
+	}
+}
+
+func TestStampEvidenceIssueFix(t *testing.T) {
+	scanner := evidence.Author{Login: "hive[bot]", Kind: evidence.AuthorAgent, Agent: "scanner", Backend: "copilot", Model: "m"}
+	pr := func(title, body string) *gh.PullRequest {
+		return &gh.PullRequest{Number: gh.Ptr(7), Title: gh.Ptr(title), Body: gh.Ptr(body)}
+	}
+	tests := []struct {
+		name   string
+		author evidence.Author
+		pr     *gh.PullRequest
+		want   string
+	}{
+		{name: "closing keyword in title", author: scanner, pr: pr("Fixes #6", ""), want: benchmarks.KindIssueFix},
+		{name: "closing keyword in body", author: scanner, pr: pr("", "resolves #6 and closes other/r#9"), want: benchmarks.KindIssueFix},
+		{name: "plain reference is not a claim", author: scanner, pr: pr("Update docs", "see #6 for context"), want: ""},
+		{name: "no claim leaves kind unstamped", author: scanner, pr: pr("Update docs", ""), want: ""},
+		{name: "lane kind wins over the claim", author: func() evidence.Author { a := scanner; a.TaskKind = "docs"; return a }(), pr: pr("Fixes #6", ""), want: "docs"},
+		{name: "stamped unknown still claims", author: func() evidence.Author { a := scanner; a.TaskKind = benchmarks.KindUnknown; return a }(), pr: pr("Fixes #6", ""), want: benchmarks.KindIssueFix},
+		{name: "name hint left to the exporter", author: evidence.Author{Login: "hive[bot]", Kind: evidence.AuthorAgent, Agent: "ci-fixer"}, pr: pr("Fixes #6", ""), want: ""},
+		{name: "human author untouched", author: evidence.Author{Login: "alice", Kind: evidence.AuthorHuman}, pr: pr("Fixes #6", ""), want: ""},
+		{name: "nil PR untouched", author: scanner, pr: nil, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := stampEvidenceIssueFix(tt.author, tt.pr, "o/r")
+			if got.TaskKind != tt.want {
+				t.Fatalf("task kind = %q, want %q", got.TaskKind, tt.want)
+			}
+			if got.Agent != tt.author.Agent || got.Kind != tt.author.Kind {
+				t.Fatalf("stamp rewrote the author: %+v", got)
+			}
+		})
+	}
+}
+
+func TestEvidenceDiffSize(t *testing.T) {
+	if got := evidenceDiffSize(nil); got != nil {
+		t.Fatalf("nil PR = %+v, want nil", got)
+	}
+	listed := &gh.PullRequest{Number: gh.Ptr(7)} // listing snapshot: no diff numbers
+	if got := evidenceDiffSize(listed); got != nil {
+		t.Fatalf("snapshot without numbers = %+v, want nil", got)
+	}
+	full := &gh.PullRequest{Number: gh.Ptr(7), ChangedFiles: gh.Ptr(3), Additions: gh.Ptr(120), Deletions: gh.Ptr(7)}
+	if got := evidenceDiffSize(full); got == nil || *got != (evidence.DiffSize{ChangedFiles: 3, Additions: 120, Deletions: 7}) {
+		t.Fatalf("full snapshot = %+v", got)
+	}
+}
+
+// TestRecordReviewEvidenceStampsIssueFixAndDiffSize covers the done-when of
+// hivecommons/hive#26944 at the writer: an agent-authored PR whose lane gave
+// no more specific kind and whose title claims an issue gets task_kind
+// issue-fix and its diff size stamped on the bundle, whether or not it merges.
+func TestRecordReviewEvidenceStampsIssueFixAndDiffSize(t *testing.T) {
+	root := withEvidenceRoot(t)
+	line := `{"ts":"` + time.Now().UTC().Format(time.RFC3339) + `","action":"agent_pr_created","detail":"repo=o/r, number=7","agent":"scanner"}` + "\n"
+	if err := os.WriteFile(reviewVerdictAuditPath, []byte(line), 0o644); err != nil {
+		t.Fatalf("write audit: %v", err)
+	}
+	f := &evidencePRFixture{head: "head111", title: "Fixes #6", additions: 120, deletions: 7, changedFiles: 3}
+	c := evidenceTestClient(t, f, &ReviewEvidenceSettings{Enabled: true})
+	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	c.recordReviewEvidence(context.Background(), ReviewRequest{Repo: "o/r", Number: 7, Agent: "reviewer"}, []review.PerspectiveReport{
+		evidenceReport(review.PerspectiveSecurity, review.VerdictApprove, "head111"),
+	}, nil, now)
+
+	b := mustLoadBundle(t, root, "head111")
+	if err := b.Validate(); err != nil {
+		t.Fatalf("bundle invalid: %v", err)
+	}
+	if b.Author.Kind != evidence.AuthorAgent || b.Author.TaskKind != benchmarks.KindIssueFix {
+		t.Fatalf("author = %+v, want an agent with task_kind issue-fix", b.Author)
+	}
+	if b.DiffSize == nil || *b.DiffSize != (evidence.DiffSize{ChangedFiles: 3, Additions: 120, Deletions: 7}) {
+		t.Fatalf("diff size = %+v, want 3 files / +120 / -7", b.DiffSize)
 	}
 }

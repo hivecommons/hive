@@ -1,0 +1,1 @@
+- The Cline CLI shipped in the hive and contributor images moves to 3.0.77 with `cross-spawn` overridden to 7.1.2, clearing 13 of the 28 npm advisories in its locked dependency tree; `simple-git` and OpenTelemetry advisories remain until Cline releases a fix ([#26925](https://github.com/hivecommons/hive/issues/26925)).

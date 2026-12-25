@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -31,6 +32,7 @@ type ciRerunFixture struct {
 	labels     []string
 	jobs       []map[string]any
 	annotation string
+	workflow   string
 }
 
 func newCIRerunFixture(t *testing.T, number int, conclusion string, attempt int) *ciRerunFixture {
@@ -45,7 +47,12 @@ func newCIRerunFixture(t *testing.T, number int, conclusion string, attempt int)
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "workflow_runs": []map[string]any{{
 				"id": 77, "name": "Link check", "workflow_id": 5, "run_number": 1, "run_attempt": f.attempt,
 				"head_sha": f.head, "status": f.status, "conclusion": f.conclusion,
+				"path": ".github/workflows/link-check.yml",
 			}}})
+			return true
+		case strings.HasSuffix(r.URL.Path, "/contents/.github/workflows/link-check.yml"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(f.workflow))})
 			return true
 		case strings.Contains(r.URL.Path, "/actions/runs/77/attempts/"):
 			jobs := f.jobs

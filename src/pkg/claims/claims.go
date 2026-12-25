@@ -158,6 +158,10 @@ type Attempt struct {
 	// Ended is how it ended: "expired", a release reason, or "taken over by
 	// <holder>".
 	Ended string `json:"ended,omitempty"`
+	// BlockedByPR is the open pull request that made the hive refuse this
+	// claim's own pull request, because both edit the same files. The claim's
+	// work was finished, so Stall does not count it. Zero for other claims.
+	BlockedByPR int `json:"blocked_by_pr,omitempty"`
 }
 
 // AttemptRetention is how long an agent's claim attempts are remembered. A
@@ -1202,6 +1206,26 @@ func (l *Ledger) endAttemptLocked(c Claim, reason string, at time.Time) {
 	}
 }
 
+// NotePRBlocked records on holder's live claim that the hive refused its pull
+// request because open pull request blockingPR edits the same files. It
+// reports whether a live claim by holder was found.
+func (l *Ledger) NotePRBlocked(repo string, issue int, holder string, blockingPR int) bool {
+	if l == nil || blockingPR <= 0 {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list := l.attempts[Key(strings.TrimSpace(repo), issue)]
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].Holder == holder && list[i].EndedAt.IsZero() {
+			list[i].BlockedByPR = blockingPR
+			_ = l.saveLocked()
+			return true
+		}
+	}
+	return false
+}
+
 // pruneLocked forgets attempts and escalations older than AttemptRetention.
 func (l *Ledger) pruneLocked(now time.Time) {
 	cutoff := now.Add(-AttemptRetention)
@@ -1506,6 +1530,9 @@ func (l *Ledger) Stall(repo string, issue, threshold int) (Stall, bool) {
 func (l *Ledger) stallLocked(repo string, issue, threshold int) Stall {
 	byHolder := map[string][]Attempt{}
 	for _, a := range l.attempts[Key(repo, issue)] {
+		if a.BlockedByPR > 0 {
+			continue // finished work, waiting for another open pull request
+		}
 		byHolder[ReplicaBase(a.Holder)] = append(byHolder[ReplicaBase(a.Holder)], a)
 	}
 	var best Stall

@@ -2,6 +2,7 @@ package adminmcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -30,8 +31,8 @@ func observedLog(t *testing.T, buf *bytes.Buffer) []map[string]any {
 }
 
 // serveObserved runs one JSON-RPC request through a Handler wired to a
-// capturing logger and a fresh counter set.
-func serveObserved(t *testing.T, h *Handler, buf *bytes.Buffer, counters *CallCounters, body string) {
+// capturing logger and the supplied counter set.
+func serveObserved(t *testing.T, h *Handler, buf *bytes.Buffer, counters *CallCounters, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	h.Logger = slog.New(slog.NewJSONHandler(buf, nil))
 	h.Counters = counters
@@ -40,6 +41,7 @@ func serveObserved(t *testing.T, h *Handler, buf *bytes.Buffer, counters *CallCo
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 	}
+	return rec
 }
 
 // The admin MCP endpoint answers JSON-RPC errors with HTTP 200, so a failing
@@ -131,6 +133,48 @@ func TestObserveCallLogsAndCountsToolCallOutcomes(t *testing.T) {
 		if b, err := json.Marshal(rec); err == nil && strings.Contains(string(b), "hunter2") {
 			t.Fatalf("log recorded tool arguments: %s", b)
 		}
+	}
+}
+
+func TestObserveRepoAutoMergePreviewNoChange(t *testing.T) {
+	var buf bytes.Buffer
+	counters := NewCallCounters()
+	p := newRepoAutoMergeProvider()
+	h := repoAutoMergeHandler(p)
+	const request = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write_preview","arguments":{"operation":"repository.auto_merge","args":{"repo":"org/a","enabled":true}}}}`
+	const message = "nothing would change: auto-merge is already on for org/a"
+
+	rec := serveObserved(t, h, &buf, counters, request)
+	var resp rpcResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode RPC response: %v", err)
+	}
+	if resp.Result != nil || resp.Error == nil || resp.Error.Code != -32000 || resp.Error.Message != message {
+		t.Fatalf("unexpected no-change response: %s", rec.Body.String())
+	}
+	pending, err := h.PendingStore.List(context.Background())
+	if err != nil || len(pending) != 0 || len(p.requests) != 0 {
+		t.Fatalf("no-change preview: pending = %v, writes = %v, error = %v", pending, p.requests, err)
+	}
+
+	records := observedLog(t, &buf)
+	if len(records) != 1 || records[0]["level"] != "INFO" || records[0]["tool"] != ToolWritePreview || records[0]["error"] != message {
+		t.Fatalf("no-change log = %#v", records)
+	}
+	if got := counters.Snapshot(); len(got) != 1 || got[0] != (CallCounterSample{Tool: ToolWritePreview, Outcome: OutcomeNoChange, Count: 1}) {
+		t.Fatalf("no-change counters = %#v", got)
+	}
+
+	// A real read failure for the same preview still warns and counts as an error.
+	buf.Reset()
+	p.readErr = fmt.Errorf("hive API returned HTTP 503")
+	serveObserved(t, h, &buf, counters, request)
+	records = observedLog(t, &buf)
+	if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["tool"] != ToolWritePreview {
+		t.Fatalf("failed preview log = %#v", records)
+	}
+	if got := counterFor(counters, ToolWritePreview, OutcomeError); got != 1 {
+		t.Fatalf("write_preview/error counter = %d, want 1", got)
 	}
 }
 

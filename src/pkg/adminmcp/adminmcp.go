@@ -58,6 +58,8 @@ const (
 
 var ErrForbidden = errors.New("admin MCP forbidden")
 
+var errNoChange = errors.New("nothing would change")
+
 type Provider interface {
 	Read(ctx context.Context, tool string, args map[string]any) (any, error)
 }
@@ -265,6 +267,8 @@ type rpcResponse struct {
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+
+	noChange bool // Internal observation only.
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -1267,7 +1271,7 @@ func toolErr(err error) *rpcError {
 	if errors.Is(err, ErrForbidden) {
 		return &rpcError{Code: -32003, Message: scrubOutboundString(err.Error())}
 	}
-	return &rpcError{Code: -32000, Message: scrubOutboundString(err.Error())}
+	return &rpcError{Code: -32000, Message: scrubOutboundString(err.Error()), noChange: errors.Is(err, errNoChange)}
 }
 func writeRPC(w http.ResponseWriter, resp rpcResponse) {
 	w.Header().Set("Content-Type", "application/json")
