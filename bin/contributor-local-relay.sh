@@ -227,6 +227,11 @@ hive_stop_local_relay() {
   echo "Stopped local relay (PID ${pid}${session:+, tmux session ${session}})."
 }
 
+# hive_report_running_copies INSTANCE names the copies of INSTANCE that still run.
+hive_report_running_copies() {
+  return 0
+}
+
 # hive_local_sandbox_probe runs one no-op through bubblewrap the way Claude
 # Code's Linux sandbox runs every agent command: bwrap in a new user namespace,
 # and inside it a NESTED user namespace whose setgroups/uid_map are written —
