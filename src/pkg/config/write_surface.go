@@ -10,8 +10,8 @@ import (
 )
 
 // writeSurfaceMu guards WriteSurface.Allowlist against the dashboard editor
-// (#9587 phase 2). The relays read the allowlist on their own goroutines on
-// every request, while the dashboard replaces it at runtime.
+// (#9587 phase 2). The relays read the allowlist on their own goroutines on every
+// request, while the dashboard replaces it. IssueListingBlocked also reads under it.
 //
 // Lock order is saveMu -> writeSurfaceMu, never the reverse (the same order as
 // agentReposMu).

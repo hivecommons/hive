@@ -112,7 +112,7 @@ separately.
 **Search closed items too.** Before filing, check closed issues and PRs as
 well as the open ones in your work list: `gh issue view` / `gh pr view` the
 numbers your kick, knowledge section, and beads cite for the finding's
-component (`gh issue list` and `gh search` are proxy-blocked for agents, so
+component (listing with `gh issue list`, `gh search` or `gh api` is off limits, so
 work from the numbers you are given), and treat a `"rejected_duplicate": true`
 result from `hive-open-issue` as the authoritative closed-item match. If a
 closed item covers the same root cause, reference it and comment there or file

@@ -49,7 +49,7 @@ One report is enough. The item goes to Needs decision with the worker's sentence
 | `not_writable` | It may not push to the branch | |
 | `superseded` | A merged pull request already carries the change. The row says whether the hive could confirm that all of it is on the base branch | |
 | `no_work_needed` | Nothing to change at this head | Nothing left to do. The hive closes it when it can verify the merged pull request and the report does not say that work is left, otherwise the row offers Close |
-| `blocked` | | The next step is a person's, or is outside the repository |
+| `blocked` | | The next step is a person's, or is outside the repository. A report that starts with an open issue or pull request waits for that item instead, and the owner is not asked (see below) |
 
 The hive adds `needs-human` and one comment with the same sentence. A pull request goes back on offer when it gets a new commit. Under `no_work_needed` it also goes back when a reviewer asks for changes, it starts to conflict, or a check ends differently; under `superseded` or `not_writable` those signals change nothing, and the report stands until the head moves — a new review, conflict or check result does not alter what the worker found. Either goes back on offer when you decide, or take `needs-human` off.
 
@@ -57,7 +57,7 @@ The hive's own park also ends without you ([#26768](https://github.com/hivecommo
 
 On a pull request you can answer that comment with `/hive decision approve`, whatever its stage label says. The hive records your approval for the current head and takes `needs-human` off. You must be a trusted merger, and only a comment posted after the question counts. A `needs-human` that a person added is not this question.
 
-A `blocked` report on an issue also ends when the issue or pull request it waited for closes after the report: the hive lifts the `blocked` label and offers the issue to workers again, without asking you. A `blocked` report made after that closing is about something else and is asked as usual.
+A `blocked` report on an issue also ends when the issue or pull request it waited for closes after the report: the hive lifts the `blocked` label and offers the issue to workers again, without asking you. A `blocked` report made after that closing is about something else and is asked as usual. A lane worker names the blocker by starting the report with it, `blocked <owner/repo>#<n> <why>`; the repository must be one this hive manages, and the item must be one the hive can read as open, otherwise the owner is asked as usual. The hive then writes the marker and the label itself.
 
 A worker that reports nothing is counted: five turns in a row with no new commit send a pull request there too, and two workers in a row that leave no pull request send an issue there. A worker that vanishes with the claim counts as one. A new commit, or any decision you record, starts the count over; only turns after your last decision count. A hand-out that is dropped before a worker gets it, because the conflict is already gone, is not a turn. The question waits until nobody works on the pull request: a worker or relay on its fifth turn finishes it first. The pull request's park is the hive's own, so the adjudicator's clearance above ends it without you; an issue's park is not.
 

@@ -1850,7 +1850,7 @@ Choose <strong>Apple MLX</strong> above for copy-pastable installation, model ve
 brew install just gh
 git clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive
 export HIVE_HUB=%s
-# Optional: export HIVE_AGENT_ROLE=scanner (or a granted privileged role such as ci-maintainer) to claim a spoke-agent lane.
+# Optional: export HIVE_AGENT_ROLE=&lt;role&gt; to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.
 just contribute-setup claude
 just contribute-hive</pre>
 </div>
@@ -1896,7 +1896,7 @@ macos:'brew install just gh',
 linux:'curl --proto \'=https\' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to ~/.local/bin\n(type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) && sudo mkdir -p -m 755 /etc/apt/keyrings && out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg && cat $out | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null && sudo apt update && sudo apt install gh -y',
 windows:'winget install --id Casey.Just --exact\nwinget install --id GitHub.cli'
 };
-var roleHelp='# Optional: export HIVE_AGENT_ROLE=scanner (or a granted privileged role such as ci-maintainer) to claim a spoke-agent lane.\n';
+var roleHelp='# Optional: export HIVE_AGENT_ROLE=<role> to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.\n';
 var containerTpl='PREREQ\ngit clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive\nexport HIVE_HUB='+hubURL+'\nROLEHELPjust contribute-setup CLI\njust contribute-hive CLI';
 var hostTpl='PREREQ\nINSTALL\ngit clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive\nexport HIVE_HUB='+hubURL+'\nROLEHELPjust contribute-setup CLI\njust contribute-hive CLI local';
 // Kubernetes (#2549): register locally, then generate + apply a headless
@@ -6249,7 +6249,7 @@ function clankerAgentRoleGrantControl(c,cid){
   var granted={};grants.forEach(function(r){granted[r]=true;});
   var addOpts=adminGrantableAgentRoles.filter(function(r){return !granted[r];}).map(function(r){return '<option value="'+esc(r)+'">'+esc(r)+'</option>';}).join('');
   var add=addOpts?('<select class="agent-role-add" title="Grant a privileged agent role" data-cid="'+cid+'" data-role="agent-role-add"><option value="">+ grant</option>'+addOpts+'</select>'):'';
-  var tip='Defaults scanner, quality and outreach need no grant. Privileged roles require trusted+ tier, hive allow-listing and this per-contributor grant. Supervisor is never delegatable.';
+  var tip='These per-contributor grants cover owner Acting as assignments of privileged roles (ci-maintainer, sec-check, architect, hive-doctor), which also require trusted+ tier. A relay that asks for a role itself (HIVE_AGENT_ROLE) is not covered by them: on a configured hub it needs the role in hub.clanker_agent_roles and a hub.clanker_agent_grants entry for its login since #26319. Scanner, quality and outreach need no per-contributor grant; supervisor is never delegatable.';
   return '<div class="agent-role-grants"><span class="agent-role-grants__label">Agent roles</span><span class="info-affordance"><button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="How agent-role grants work" title="'+tip+'">&#9432;</button></span>'+chips+add+'</div>';
 }
 function updateContributorAgentRoleGrants(cid,removeRole,addRole){

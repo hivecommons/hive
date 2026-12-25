@@ -1,0 +1,1 @@
+- An issue whose body says that something does not hold it open is no longer mistaken for a permanent tracking issue and hidden from agents and contributors ([#26973](https://github.com/hivecommons/hive/issues/26973)).

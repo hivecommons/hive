@@ -117,6 +117,8 @@ Approval is checked when Hive acts. Raising a contributor to an approved tier ap
 
 A contributor relay can request an agent role with `HIVE_AGENT_ROLE` or the WebSocket `auth_response.role`. The `/contribute` UI labels this as **Acting as**. Operators may also assign a role directly from a contributor card; that owner assignment is shown as the active role and takes precedence over whatever the relay requested. Choosing **relay decides** in that control (API value `unassigned`) removes the owner assignment, so each relay uses its own request again from its next connect; **none (general work)** keeps an assignment that forces general work.
 
+Since [#26319](https://github.com/hivecommons/hive/issues/26319) a role the relay requests itself always runs on the ClanKeR path on a configured hub: the role must be in `hub.clanker_agent_roles` and the login must hold a `hub.clanker_agent_grants` entry for it, for every role, with `max_runners` as the fleet bound. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md). The table and allow-list below govern the owner's "Acting as" assignments of delegated roles, which keep the delegation checks.
+
 The current role gates are:
 
 | Role | Minimum contributor tier | Extra grant required? |
@@ -142,7 +144,7 @@ hub:
 
 If the list is empty, Hive uses the safe default: `scanner`, `quality`, and `outreach`. Privileged roles must be both listed here and granted on the contributor profile. The owner UI exposes these grants as chips/check boxes; assigning a privileged role auto-preserves the matching grant so reconnects keep working.
 
-This table governs a relay taking delegated work as a role. Running a hive agent role inside the ClankeR itself is a separate, stricter path with its own `hub.clanker_agent_roles` and `hub.clanker_agent_grants` settings, and its own work lanes. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
+This table governs an owner-assigned delegated role. A role a relay requests itself runs on the ClanKeR path instead, with its own `hub.clanker_agent_roles` and `hub.clanker_agent_grants` settings, and its own work lanes. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
 
 ### Capping how many runners a contributor may run
 
@@ -186,9 +188,11 @@ against the same account's ordinary relays. Before
 [#26130](https://github.com/hivecommons/hive/issues/26130) the tier row
 applied to both, so a fleet of granted runners under one login was held to
 that login's `max_concurrent` (5 for `trusted` and `merger`) and the rest sat
-idle on `concurrency_limit` with work queued. An ordinary relay that takes a
-delegated role without the ClankeR grant is still metered by its tier, and so
-is a runner whose grant was revoked. If a granted login should not be able to
+idle on `concurrency_limit` with work queued. An owner-assigned relay working
+a delegated role is still metered by its tier. A runner whose grant is revoked
+is not moved onto tier metering: the hive closes it with `Clanker grant revoked`
+and, since [#26319](https://github.com/hivecommons/hive/issues/26319), refuses
+it at reconnect too if it asks for the role itself. If a granted login should not be able to
 run an unbounded fleet, give its grant a `max_runners`.
 
 The cap is enforced where the hive can count. The relay count covers
