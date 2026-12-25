@@ -207,6 +207,7 @@ case "$1 $2" in
     exit 0 ;;
   "pr create")
     echo pr >> "$state/timeline"
+    echo "$args" > "$state/pr_args"
     if [ "$RPR_SCENARIO" = pr_create_fails ]; then
       echo "gh: a pull request for branch release-gate/v4.0.1 already exists"
       exit 1
@@ -255,6 +256,17 @@ grep -q '^pushed=true$' <<<"$ghout" && note_ok "pushed=true" || note_fail "GITHU
 [ "$(tr '\n' ' ' < "$st/timeline")" = "status pr merge dispatch status " ] \
   && note_ok "gate, PR, merge, exact-SHA dispatch, and hold-clear status are ordered" \
   || note_fail "unexpected status/PR/merge order: $(tr '\n' ' ' < "$st/timeline")"
+
+grep -q -- '--label' "$st/pr_args" \
+  && note_fail "release PR labelled although v5 is not frozen: $(cat "$st/pr_args")" \
+  || note_ok "no freeze label while V5_FEATURE_FREEZE is unset"
+
+echo "case: release PR is freeze-exempt while v5 is frozen (#26399)"
+V5_FEATURE_FREEZE="abc1234 2026-12-23" run_step ok
+[ "$rc" -eq 0 ] && note_ok "exit 0" || note_fail "exit $rc, want 0: $output"
+grep -q -- '--label v5-freeze-exempt' "$st/pr_args" \
+  && note_ok "release PR carries v5-freeze-exempt" \
+  || note_fail "release PR would fail the v5 freeze gate: $(cat "$st/pr_args")"
 
 echo "case: gate status publication failure stops before opening the PR"
 run_step status_fails

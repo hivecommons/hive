@@ -889,6 +889,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN != '' && secrets.RELEASE_PR_TOKEN || secrets.GITHUB_TOKEN }}
           ACTIONS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HELD_PRS: ${{ needs.precheck.outputs.held_prs }}
+          V5_FEATURE_FREEZE: ${{ vars.V5_FEATURE_FREEZE }}
         run: |
           set -euo pipefail
           scratch="release-gate/v${VERSION}"
@@ -1030,11 +1031,21 @@ jobs:
           fi
 
           if [ "$merged" != true ]; then
+            # #26399: under the v5 freeze the required `freeze-gate` check
+            # rejects an unlabelled PR, this one included (v4's release PR
+            # carries v4-freeze-exempt for the same reason). Only while the
+            # freeze is declared: `gh pr create --label` fails on a label that
+            # does not exist, and the label is created as part of declaring it.
+            freeze_label=()
+            if [ "$RELEASE_LINE" = v5 ] && [ -n "${V5_FEATURE_FREEZE:-}" ]; then
+              freeze_label=(--label v5-freeze-exempt)
+            fi
             echo "Opening a PR from ${scratch} into ${RELEASE_LINE}..."
             if ! pr_url="$(gh pr create \
               --base "$RELEASE_LINE" \
               --head "${scratch}" \
               --title "release: v${VERSION}" \
+              "${freeze_label[@]}" \
               --body "Automated release PR (#5222/#5356). Merges the release commit for v${VERSION}, carrying a successful gate check and mirrored status on ${commit_sha}." 2>&1)"; then
             echo "::error::gh pr create failed: ${pr_url:-<no output captured>}" >&2
             exit 1
