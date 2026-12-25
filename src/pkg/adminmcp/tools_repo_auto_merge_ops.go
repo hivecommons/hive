@@ -164,10 +164,10 @@ func repoAutoMergePlanFor(ctx context.Context, args map[string]any, provider Pro
 		if enabled {
 			return repoAutoMergePlan{}, fmt.Errorf("auto-merge requires autonomy level %s, and this hive is at level %d: auto-merge is off for every repository, so the endpoint refuses to switch it on for %s. Raise the level first (%s); moving to level %s turns auto-merge on for every active repository", level, st.level, rs.repo, WriteOpFleetAutonomyLevel, level)
 		}
-		return repoAutoMergePlan{}, fmt.Errorf("nothing would change: auto-merge is already off for %s, as for every repository while this hive is below autonomy level %s (it is at level %d). Moving to level %s turns it on for every active repository, so switch %s off after that", rs.repo, level, st.level, level, rs.repo)
+		return repoAutoMergePlan{}, fmt.Errorf("%w: auto-merge is already off for %s, as for every repository while this hive is below autonomy level %s (it is at level %d). Moving to level %s turns it on for every active repository, so switch %s off after that", errNoChange, rs.repo, level, st.level, level, rs.repo)
 	}
 	if rs.enabled == enabled {
-		return repoAutoMergePlan{}, fmt.Errorf("nothing would change: auto-merge is already %s for %s", repoAutoMergeOnOff(enabled), rs.repo)
+		return repoAutoMergePlan{}, fmt.Errorf("%w: auto-merge is already %s for %s", errNoChange, repoAutoMergeOnOff(enabled), rs.repo)
 	}
 	before := map[string]any{"repo": rs.repo, "enabled": rs.enabled, "value": rs.value, "acmm_level": st.level}
 	return repoAutoMergePlan{state: st, repo: rs, enabled: enabled, fingerprint: settingsFingerprint(before)}, nil

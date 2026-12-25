@@ -293,6 +293,16 @@ func ResetClassicNotProtectedCacheForTest(now func() time.Time, notProtectedTTL 
 	}
 }
 
+// ForgetClassicNotProtectedForTest drops every cached classic-protection
+// answer, keeping the clock and TTLs a test installed, so tests in other
+// packages do not inherit an answer cached against an earlier mock server.
+func ForgetClassicNotProtectedForTest() {
+	c := sharedBranchRulesClassicCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = map[string]branchRulesClassicEntry{}
+}
+
 // isClassicBranchNotProtected reports the classic required_status_checks
 // endpoint's "Branch not protected" answer: go-github's
 // gh.ErrBranchNotProtected sentinel, or the raw 404 *gh.ErrorResponse a path

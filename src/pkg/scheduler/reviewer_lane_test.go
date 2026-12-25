@@ -177,7 +177,7 @@ func TestBuildReviewerMessage_ContractAtL5(t *testing.T) {
 		"diff/test-count parity",
 		"SAME branch",
 		"Do NOT open a replacement PR",
-		"--remove-label needs-human",
+		"Leave needs-human on: Hive refuses an agent's request to remove it",
 		"--add-label " + ReviewerPassedLabel,
 		"[reviewer] recommend close:",
 		"hive-review <number> --repo <owner/repo> --comment",

@@ -39,6 +39,28 @@ podman cp hivectl-extract:/usr/local/share/hive/hivectl ~/.local/bin/hivectl
 podman rm hivectl-extract
 ```
 
+Without any local image, each tagged GitHub release publishes the binary as
+a release asset: `hivectl-linux-<arch>` for `amd64` and `arm64`, extracted
+from the released image, so the download is byte-identical to the client
+that image ships (#26889). Each asset sits beside a SHA-256 checksum
+(`.sha256`) and a keyless cosign bundle (`.sigstore.json`) — the checksum
+catches a damaged download, the signature proves the release workflow
+published the file:
+
+```bash
+sha256sum -c hivectl-linux-amd64.sha256
+cosign verify-blob hivectl-linux-amd64 \
+  --bundle hivectl-linux-amd64.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/hivecommons/hive/\.github/workflows/tagged-release\.yml@'
+chmod +x hivectl-linux-amd64
+mkdir -p ~/.local/bin && mv hivectl-linux-amd64 ~/.local/bin/hivectl
+```
+
+This is the route for a contributor who only connects to remote hives (it is
+the route Forager's terminal-free setup builds on); on an image-based host
+prefer the installer above, whose client always matches the running hive.
+
 Contributors working from a checkout usually do not need a Go toolchain: `just contribute-tui` and `just contribute-hives` call `bin/hivectl-bootstrap.sh`, which resolves `HIVECTL`, `./bin/hivectl`, user/system installs, and `PATH` in that order. If none exists, it resolves an image from the checkout: a reachable release tag image such as `ghcr.io/hivecommons/hive:v5.4.0` wins when `git describe --tags --abbrev=0` names a release tag and the checkout has no newer `src/pkg/hivectl` changes than that image; otherwise it falls back to the branch channel (`v5` → `stable`, `v6` → `candidate`, `v4` → `stable`), and pulls that channel again when the copy on the machine is too old for the checkout. It extracts the binary into `./bin/hivectl`, records the image digest plus `hivectl version` in `./bin/.hivectl.source`, and refreshes when the digest changes. Before running a staged binary, the bootstrap refuses if that binary's commit predates checkout-local `src/pkg/hivectl` changes (excluding Go and Node test files and `testdata` fixtures), naming the checkout version, image/binary version, and the escape hatches. Override the image with `HIVECTL_BOOTSTRAP_IMAGE=...`; the skew check still runs and the error notes the override. An explicit `HIVECTL=/path/to/hivectl` bypasses image and skew checks because the user chose the binary.
 
 To build from source manually, run from the repository root:
@@ -2319,6 +2341,8 @@ The Hives overlay of `hivectl tui --hives` stops a relay through this same contr
 
 `relay status -o json` also lists `tasks`: every task the relay holds, keyed by `id`, each with `role` (`primary`, or `parallel_fix` for a parallel fix session), `hive`, `repo`, `number`, `started_at`, `state` (`running` or `paused`) and, while frozen, `paused_at` and `hold_deadline`. `task` stays the primary task, so existing readers are unaffected. A relay that does not report the table is shown with no `tasks`. Clients detect this with the `relay.status_tasks` feature (#24846 H13).
 
+While `relay start` is still pulling the contributor image, `relay status -o json` carries `image_pull`: the `image`, `started_at` and, once it is known, `progress` with `layers_total`, `layers_done`, `bytes_total` and `bytes_done`. The counts are of the image's distinct layers and their compressed size; layers this machine already had count as done. `state` stays `stopped` until the relay runs, as before. The built-in launcher gets the counts by pulling through the container runtime's API (Docker's socket, or a `podman system service` it runs for the length of the pull) and the totals from the registry's manifest, which it reads without credentials; it then runs `docker pull` or `podman pull` as before, and that command decides whether the pull worked. `progress` is absent, never estimated, while nothing has been counted and whenever one of these is not possible: a private image, an image name without a registry host, a Docker context that is not a local socket, or podman on macOS. `bytes_done` can pause near the end while the runtime unpacks layers, can go down when the runtime retries a layer, and equal totals mean downloaded, not started. `image_pull` is gone when the pull ends. A relay launched from a checkout's Justfile does not report it. With `--watch`, each update (at most one a second) prints a line. Clients detect this with the `relay.status_image_pull` feature.
+
 `relay hand-back` writes a `hand_back` request: the relay sends `task_release` (reason `contributor_hand_back`, capability `task_release_v1`), stops its agent as a revoke does, and stays connected without taking new work until `relay resume`. The hive books no failure and can offer the issue to someone else at once. The verb returns once the hive acknowledges with `task_released`, or after 15 seconds without failing; the status's `hand_back.state` says where it stands. A hive that is not connected or does not take the frame fails the verb and the relay keeps the task (reason `hand_back_unsupported`). Handing back again before a resume succeeds with `changed: false`.
 
 With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-back`, `resume` and `permit` print one [result object](#result-object-for-commands-that-change-state) whose `data` is the status below; `status` prints the status object itself.
@@ -2352,6 +2376,7 @@ With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-ba
 | `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
 | `login` | Which sign-in to renew, `ai_tool` or `github`, while `reason` is `login_expired`. Advertised as `relay.login_hold`; `github` appears only where `relay.login_hold_github` is also advertised; `quota_unmeasurable` is advertised as `relay.quota_unmeasurable`. |
 | `supervisor` | For a relay started by `relay start`: the supervisor's `pid` and `state`, `running` or `dead`. A dead supervisor makes a live relay `error` and a stopped one `stopped`, both with reason `supervisor_dead`: the relay ran, or runs, without the supervisor's credential re-staging and cleanup. Omitted for any other launch. |
+| `image_pull` | While a starting relay waits for its contributor image: `image`, `started_at` and, when known, `progress` (`layers_total`, `layers_done`, `bytes_total`, `bytes_done`). Omitted otherwise; advertised as `relay.status_image_pull`. |
 | `quota` | The reading behind quota holds: `source` (`automatic`, `file` or `unprovisioned`), `left_percent` (the tightest remaining window) and `reserve_percent` (the reserve that triggers a hold). The percentages are `null` when there is no fresh reading. The relay updates it within about 7 seconds of a change in the reading, also while it is drained, held or idle. Omitted by relays that predate it; advertised as `relay.status_quota`. |
 | `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it; `paused_at` and `hold_deadline` while it is paused (`hold_deadline` only when the hive said its maximum hold). |
 | `hand_back` | While a `relay hand-back` request stands: `task_id`, `state` (`sent`, `released` once the hive acknowledged, `no_task`, or `unsupported`) and `released_at`. Omitted otherwise. |

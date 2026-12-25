@@ -4,8 +4,21 @@ import "strconv"
 
 // stageTrackerFinishedParent reports a parent or tracker issue with nothing
 // left under it that the hive will not close by itself (hivecommons/hive#26631).
+// One that is still worked on is not finished.
 func stageTrackerFinishedParent(it StageTrackerItem) bool {
-	return it.Kind == "issue" && it.finishedParentWhy != "" && it.Children != nil && it.Children.AllClosed() && !it.Mirrored
+	return it.Kind == "issue" && it.finishedParentWhy != "" && it.Children != nil && it.Children.AllClosed() && !it.Mirrored && !stageTrackerParentWorkedOn(it)
+}
+
+// stageTrackerParentWorkedOn reports a parent that a worker holds or an open
+// pull request covers: its closed children say nothing about that work.
+func stageTrackerParentWorkedOn(it StageTrackerItem) bool {
+	switch it.Stage {
+	case trackerNumberClaimed, trackerNumberPRInProgress:
+		return true
+	case trackerNumberCoveredByPR:
+		return !stageTrackerCoverMerged(it)
+	}
+	return false
 }
 
 // decisionForFinishedParent asks whether to close it, Close first.

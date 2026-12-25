@@ -1580,6 +1580,7 @@
     .agent-activity-table .agent-now { text-align: left; margin-top: 0; }
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
+    #activity-monitor-section { overflow-anchor: none; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
     :root {
       --ham-tab-w: 30px;
@@ -2652,6 +2653,8 @@
     .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-1); }
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
+    .ham-simple .ham-seg.active.ham-work-waiting { background-color: color-mix(in srgb, var(--amber) 22%, var(--surface-2)); color: var(--text); box-shadow: inset 0 0 0 var(--line-width) var(--amber); }
+    .ham-work-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
     .ham-work-idle { gap: 2px; }
     .ham-work-idle::before, .ham-work-idle::after { content: ''; display: block; width: 2px; height: 8px; border-radius: var(--r-pill); background: var(--amber); }
@@ -29836,12 +29839,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return !!(rm && (rm.state === 'approved' || rm.state === 'rebasing' || rm.state === 'ci-pending'));
     }
     /* ---- Is somebody on it? ------------------------------------------------
-       The lit "PR in progress" chevron and the lit "Review" chevron carry one
-       small still mark each, drawn from the server's `work` field
-       (stage_tracker_work.go) and its `review` (who is reviewing): a filled dot
-       while somebody is on it, pause bars when nobody is. The two differ in
-       shape, and neither moves, so they do not read as the stripes of a
-       decision in flight. Who, or why nobody, is the hover. */
+       Asked of the lit "Claimed", "PR in progress" and "Review" chevrons, and
+       answered by the server's `work` field (stage_tracker_work.go) and its
+       `review` (who is reviewing). In the Simple row the answer on PR in
+       progress and Review is the chevron itself: a solid fill and the face of
+       whoever is on it, or a dimmed fill and the word "waiting"
+       (stageTrackerSimpleLabel); Claimed is solid with its holder's face. The
+       Detailed strip carries one small still mark instead: a filled dot while
+       somebody is on it, pause bars when nobody is. Who, or why nobody, is
+       the hover. */
     // Pure: 'hold' or 'blocked' on a row nobody is meant to be on (the server's
     // simple.marker / simple.blocked, what the pill and the On hold chip read),
     // else ''. A hold is a person's decision, so it outranks blocked.
@@ -29881,13 +29887,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold all of it shows the qualifier alone, since its place in the strip and
     // the column header already name the stage. The browser decides which fits
     // (.ham-chevron-fit, tracker.css); the hover has the whole text.
-    const STAGE_TRACKER_CHEVRON_STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue'];
+    const STAGE_TRACKER_CHEVRON_STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'PR', 'CI', 'Review', 'Merge queue'];
     // Words too long for a narrow chevron, said shorter. The facts are the
     // server's (simpleFact* in stage_tracker_consistency.go and
     // stage_tracker_recorded_decision.go).
     const STAGE_TRACKER_CHEVRON_SHORT = {
       'waits for merge train slot': 'Waiting', 'released to agents': 'Released', 'claim released': 'Released', 'hive is deciding': 'Deciding',
       'decision not applied': 'Not applied', 'owner must decide': 'Decide', 'owner must choose an option': 'Choose', 'Queued for merge': 'Queued',
+      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting',
       'Hive deciding…': 'Deciding', 'Asking the hive…': 'Asking…', 'Hive deciding each PR…': 'Deciding', 'Hive deciding again…': 'Deciding', 'Releasing claim…': 'Releasing…', 'Releasing hold…': 'Releasing…',
     };
     // Pure: what a narrow chevron shows instead of `words`; '' when they have no
@@ -29923,12 +29930,48 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const c = item && item.claimant;
       const f = stageTrackerClaimFacts(item, 0);
       if (!f) return '';
-      const kind = { clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human';
-      const label = f.who + ' (' + f.kind + ')';
+      return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind);
+    }
+    // The face itself, shared by the Claimed chevron and the worker's face
+    // below. kind: 'clanker', 'hive' or 'human' — one vocabulary for both
+    // call sites, recorded on data-claim-kind; word: the kind in words.
+    function stageTrackerWhoFaceHtml(kind, who, word) {
+      const label = who + ' (' + word + ')';
       const face = kind !== 'hive' && typeof clankerFace === 'function'
-        ? clankerFace(kind, f.who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
+        ? clankerFace(kind, who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
         : stageTrackerIcon(kind, 'ham-ico', label);
-      return `<span class="ham-claim-who" data-claim-kind="${esc(String(c.kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+    }
+    // ---- working or waiting, said by the chevron itself (Simple row) ----
+    const STAGE_TRACKER_WORK_WORKING = 'working';
+    const STAGE_TRACKER_WORK_WAITING = 'waiting';
+    // Pure: the server's answer for this chevron, or null without the field (an
+    // older server) or on a row on hold or blocked.
+    function stageTrackerWorkAnswer(item, review) {
+      const w = item && item.work && (review ? item.work.review : item.work);
+      return !w || stageTrackerParkedWord(item) ? null : w;
+    }
+    // Pure: 'working', 'waiting', or '' when there is no answer.
+    function stageTrackerWorkState(item, review) {
+      const w = stageTrackerWorkAnswer(item, review);
+      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
+    }
+    // The face of whoever is working, as the Claimed chevron draws its holder;
+    // '' when nobody is, or when the server named nobody.
+    function stageTrackerWorkFaceHtml(item, review) {
+      const w = stageTrackerWorkAnswer(item, review);
+      const who = w && w.active ? String(w.login || '').trim().replace(/^@/, '') : '';
+      if (!who) return '';
+      return stageTrackerWhoFaceHtml({ clanker: 'clanker', hive: 'hive' }[w.kind] || 'human', who, String(w.kind || 'person'));
+    }
+    // Pure: what a screen reader hears in place of the fill: "Working: …" or
+    // "Waiting: …" and the hover's line. '' when there is no answer.
+    function stageTrackerWorkSayHtml(item, nowMs, review) {
+      const state = stageTrackerWorkState(item, review);
+      const line = state ? stageTrackerWorkLine(item, nowMs, review) : '';
+      if (!line) return '';
+      const lead = state.charAt(0).toUpperCase() + state.slice(1);
+      return `<span class="ham-work-say" role="img" aria-label="${esc(line.indexOf(lead) === 0 ? line : lead + ': ' + line)}"></span>`;
     }
     const STAGE_TRACKER_CLAIM_FACE_PX = 14;
     // The hover of a chevron, in lines. It opens with the chevron's own text at
@@ -29977,10 +30020,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
       if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
-      if (w.idle !== 'no-push') return draft + 'No one is working on this.' + last;
+      if (w.idle !== 'no-push') return draft + 'Waiting for a worker: no one is working on this.' + last;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
-      return draft + 'Held by ' + who + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
+      return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
     }
     // Pure: why nobody is reviewing, in one line.
     function stageTrackerReviewIdleLine(w, since) {
@@ -31985,14 +32028,76 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerSimpleState(item) {
       return (item && item.simple) || { stage: STAGE_TRACKER_SIMPLE_COLUMNS[0].name, needs_decision: false };
     }
-    // Pure: the lit chevron's words: the column, at most one short fact, and
-    // a train member's place (a member keeps its seat while its CI runs again).
+    // Pure: the Merge-queue chevron's words: the column, at most one short
+    // fact, and a train member's place (a member keeps its seat while its CI
+    // runs again). Every other stage's words come from stageTrackerSimpleLabel,
+    // which calls this for that one branch.
     function stageTrackerSimpleWords(state, subject, place) {
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       const fact = soak || (place && !word ? stageTrackerOrdinal(place) : '');
       return (word || state.stage) + (fact ? ' · ' + fact : '');
+    }
+    // ---- the lit chevron's label ----
+    // The stage name and at most one short qualifier; whatever else the server
+    // said about the row is a line of the hover. What a dropped fact says there:
+    const STAGE_TRACKER_SIMPLE_FACT_LINES = {
+      draft: 'Draft.', red: 'A check is red.', conflicts: 'The branch has conflicts.', 'fix owed': 'A fix is owed.',
+      'waits for merge train slot': 'Waiting for a merge train slot.', 'decision deferred': 'The decision is deferred.',
+    };
+    const STAGE_TRACKER_SIMPLE_STILL_HELD = 'decided, still held';
+    const STAGE_TRACKER_SIMPLE_PASSED = 'passed';
+    const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
+    // What a chevron nobody is on reads in place of its stage name. The stage
+    // itself (simple.stage, the filters, the counts) keeps its name.
+    const STAGE_TRACKER_SIMPLE_WAITING = { 'PR in progress': 'PR waiting', Review: 'Review waiting' };
+    // Pure: a fact as hover sentences: "red, decision deferred" is two.
+    function stageTrackerSimpleFactLine(fact) {
+      return String(fact || '').split(/, (?=decision deferred$)/).map(part => {
+        const text = part.trim();
+        return !text ? '' : STAGE_TRACKER_SIMPLE_FACT_LINES[text] || text.charAt(0).toUpperCase() + text.slice(1).replace(/\.$/, '') + '.';
+      }).filter(Boolean).join(' ');
+    }
+    // Pure: { words, parked, reasons }. words is one of:
+    //   Open, Actionable, Claimed, CI, Review, Merge queue: "<Stage>",
+    //     "<Stage> · hold", "<Stage> · blocked"
+    //   Claimed · 7m          the claim's age
+    //   PR in progress        somebody is working, or the server does not say
+    //   PR waiting            nobody is
+    //   PR · hold, PR · blocked
+    //   CI · 13/30
+    //   Review · 2/5          somebody is reviewing, or the server does not say
+    //   Review waiting        nobody is, and the review is not finished
+    //   Review · passed
+    //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
+    // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
+    // work ('working' / 'waiting' / ''), finished (the review is). parked is
+    // the word the chevron ends with, '' on a row that is not parked. reasons
+    // are the hover's lines for what the chevron no longer says.
+    function stageTrackerSimpleLabel(state, subject, place, opts) {
+      opts = opts || {};
+      const stage = state.stage;
+      const fact = String(state.fact || '');
+      const stillHeld = fact.indexOf(STAGE_TRACKER_SIMPLE_STILL_HELD) === 0;
+      const parked = opts.parked || (stillHeld || fact === 'hold' ? 'hold' : fact === 'blocked' ? 'blocked' : '');
+      const why = state.why ? stageTrackerSimpleClip(state.why) : '';
+      const count = /^\d+\/\d+$/.test(fact) ? fact : '';
+      const dropped = said => (fact && fact !== said ? [count ? stage + ' ' + count + '.' : stageTrackerSimpleFactLine(fact), why] : []).filter(Boolean);
+      if (stage === STAGE_TRACKER_SIMPLE_MERGE && !parked) {
+        const words = stageTrackerSimpleWords(state, subject, place);
+        return { words, parked: '', reasons: dropped('') };
+      }
+      const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
+      if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
+      const waiting = opts.work === 'waiting';
+      let name = stage, said = '';
+      if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
+      else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && fact === STAGE_TRACKER_SIMPLE_PASSED) said = fact;
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
+      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
     function stageTrackerSimpleClip(text) {
@@ -32060,7 +32165,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
         const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${icon}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.mark || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${stageTrackerChevronFitHtml(words, esc(words), work.parked)}</span></span>${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${stageTrackerChevronFitHtml(words, esc(words), work.parked)}</span></span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -32090,13 +32195,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
       // A Claimed row always shows who holds it and for how long.
       const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
-      const words = stageTrackerSimpleWords(claim && !state.fact ? Object.assign({}, state, { fact: claim.age }) : state, subject, seated ? train.place : 0);
-      // Is somebody on it? Asked of Claimed, PR in progress and Review; the mark
-      // takes the column icon's place, so the words keep their room.
+      // Is somebody on it? Asked of Claimed, PR in progress and Review, and
+      // answered with no icon: PR in progress and Review are solid with the
+      // worker's face, or dimmed and reading "waiting"; Claimed is solid with
+      // its holder's face. A row on hold or blocked answers neither.
       const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
-      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || state.stage === STAGE_TRACKER_SIMPLE_CLAIMED) && typeof stageTrackerWorkLine === 'function';
-      const parked = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
-      const work = { lines: [parked, claim ? stageTrackerClaimLine(item, nowMs) : '', worked ? stageTrackerWorkLine(item, nowMs, review) : ''], face: claim ? stageTrackerClaimFaceHtml(item) : '', parked: parked ? stageTrackerParkedWord({ simple: state }) : '', mark: worked ? stageTrackerWorkMarkHtml(item, nowMs, review) : '' };
+      const claimed = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED;
+      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || claimed) && typeof stageTrackerWorkLine === 'function';
+      const parkedLine = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
+      const answer = worked ? stageTrackerWorkAnswer(item, review) : null;
+      const label = stageTrackerSimpleLabel(state, subject, seated ? train.place : 0, {
+        age: claim ? claim.age : '', parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
+        work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
+      });
+      const on = worked && !label.parked;
+      const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
+      // "Draft." already opens the work line of a draft nobody is on.
+      const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
+      const words = label.words;
+      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons), parked: label.parked,
+        face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
+        state: on && !claimed ? stageTrackerWorkState(item, review) : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
@@ -36291,6 +36410,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
       const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
       _stageTrackerViewSig = viewSig;
+      // A view change is the viewer's own: the pin holds rows across data
+      // refreshes only, and must not chase a row to wherever a new sort or
+      // filter put it.
+      if (viewChanged && typeof hamViewPinDrop === 'function') hamViewPinDrop();
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
@@ -36406,11 +36529,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return d && Array.isArray(d.items) ? d : null;
       } catch (e) { return null; }
     }
+    // True once this tab has loaded its saved filter. A forced re-read (a row
+    // action, a stale gate verb) clears the etag and the signature to get a
+    // fresh payload; it is not a first load, so it must not reload the filter:
+    // stageTrackerLoadFilter starts at page 1 and would take the viewer off
+    // the page they were on (hivecommons/hive#27000).
+    var _stageTrackerFilterLoaded = false;
     async function fetchStageTracker() {
       try {
+        const firstLoad = !_stageTrackerFilterLoaded;
+        _stageTrackerFilterLoaded = true;
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
-        if (!_stageTrackerSig && !_stageTrackerEtag) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
-        if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerApplyUrlFilter();
+        if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
+        if (firstLoad) stageTrackerApplyUrlFilter();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -36464,7 +36595,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_DECISION_GLOSSARY = {
       "blocker-resolved": {"kind": "rule", "plain": "what the issue was blocked on is done", "detail": "Every issue it waited on is closed and every pull request it waited on is merged, so the hive took the blocked label off."},
       "open-proposal-accepted": {"kind": "rule", "plain": "the proposal says what done means, so it was accepted as written", "detail": "An open proposal with acceptance criteria, or with evidence of the problem it prevents, is accepted as written and offered to workers."},
-      "stale-claim-released": {"kind": "rule", "plain": "the worker's claim showed no progress", "detail": "A worker held the issue past the claimed stage's expected time with no pull request and no recent comment, so the hive released the claim and other workers may take it."},
+      "stale-claim-released": {"kind": "rule", "plain": "the worker's claim showed no progress", "detail": "A worker held the issue past the claimed stage's expected time with no open pull request — none was opened, or the one the claim waited on closed or merged — and no recent comment, so the hive released the claim and other workers may take it."},
       "claim-already-done": {"kind": "rule", "plain": "the hive had already verified the work as done", "detail": "The issue carried the hive's own verified-done label, so the hive closed it."},
       "abandoned-stale": {"kind": "rule", "plain": "the PR went quiet past the abandon threshold; close it as stale or take it over", "detail": "A contributor PR parked waiting on its author (071) or on an adoption the hive could not push (085) has had no push, comment or review from anyone but the hive for longer than governor.labels.stage.abandon_after. Nothing the hive can do moves it. The hive recommends closing it as stale, with a note on how to reopen, or a person taking it over; it never closes or takes it over on its own."},
       "accept-proposal": {"kind": "action", "plain": "accepted the proposal as written", "detail": "The proposal is accepted as written with its stated defaults."},
@@ -37904,7 +38035,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         el.style.setProperty('left', pos.left + 'px');
         el.style.setProperty('top', pos.top + 'px');
       }
-      m.onAway = e => { if (e.type !== 'pointerdown' || !el.contains(e.target)) stageTrackerCloseMenu(false); };
+      m.onAway = e => {
+        // The view pin's own correction scrolls the window to keep this row
+        // where it is, so the menu is still on its row: not a scroll away.
+        if (e.type === 'scroll' && typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
+        if (e.type !== 'pointerdown' || !el.contains(e.target)) stageTrackerCloseMenu(false);
+      };
       m.onKey = e => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stageTrackerCloseMenu(true); return; }
         if (!el.contains(e.target)) return;
@@ -78295,6 +78431,11 @@ function burnAreaChart() {
       // Row anchoring (#24050) is unaffected: an in-section refresh never holds
       // a navigation, so it still restores against the keyed row below.
       if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
+      // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
+      // one owner of the scroll position. It holds the row against its own
+      // remembered target, so applying this anchor too would count the same
+      // shift twice.
+      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinApply(); return; }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
@@ -79879,6 +80020,317 @@ function burnAreaChart() {
         resizeTimer = setTimeout(function () { resizeTimer = null; hiveSkinCoachRecordDevice(); }, 1500);
       });
     });
+    // ── Activity Monitor view pin ───────────────────────────────────────
+    // The rows a viewer is reading stay where they are on screen while the
+    // dashboard updates around them (hivecommons/hive#27006).
+    //
+    // Measured on a live hive and on a replay of its payloads, the list
+    // moved under the viewer for four reasons the older anchors could not
+    // see:
+    //   - the scroll stabilizer only reacts to a section RESIZE, so rows
+    //     re-ordered above the viewport (same total height) were never
+    //     corrected, and a row collapsing out over 300ms was corrected a
+    //     frame late on every frame;
+    //   - its anchor was the first row with any pixel below y=0, a row that
+    //     sits under the sticky bars; when that row left the payload the
+    //     anchor fell back to the section's top edge and the correction
+    //     threw the list by the height of everything that changed above;
+    //   - native scroll anchoring corrected the same shift a second time
+    //     whenever the browser's own anchor node survived the reconcile,
+    //     and not at all when the node was swapped;
+    //   - every one of those corrections is a window scroll, and the row
+    //     menu closes on any window scroll.
+    //
+    // This keeps ONE owner of the scroll position while a tracker row is on
+    // screen. It remembers where a short list of rows sits (the row under
+    // the pointer, focus or open menu first, then the visible rows top to
+    // bottom, then their nearest neighbours), and after anything changes it
+    // puts the first of them that still exists back at the same viewport
+    // offset. Positions are compared net of the viewer's own scrolling, so
+    // wheel, touch momentum and keyboard scrolling are never fought: a row's
+    // target moves with every pixel the window scrolled since the capture.
+    // Native scroll anchoring is turned off for the section in CSS
+    // (overflow-anchor: none) so the two never double-count.
+    const HAM_VIEW_PIN_MIN_DELTA_PX = 0.5;
+    // Neighbours kept on each side of the visible rows: the rows that take
+    // over as the anchor when every visible row has left the page.
+    const HAM_VIEW_PIN_NEIGHBOURS = 6;
+    // How long corrections keep running on every frame after the last
+    // change. A departing row is held 600ms and collapses for 300ms, an
+    // arriving one grows for 220ms; each phase starts with a DOM change that
+    // restarts this window, so it only has to outlast the longest one.
+    const HAM_VIEW_PIN_FOLLOW_MS = 1200;
+    // A row the viewer pressed stays the preferred anchor this long: its
+    // action's confirm dialog takes the focus and the pointer elsewhere, and
+    // the refresh that shows the result lands a few seconds later.
+    const HAM_VIEW_PIN_TOUCHED_MS = 15000;
+    let _hamViewPin = null;
+    let _hamViewPinTouched = { key: '', at: 0 };
+    let _hamViewPinSelfScrollAt = 0;
+    let _hamViewPinFollowUntil = 0;
+    let _hamViewPinFollowing = false;
+    let _hamViewPinLookQueued = false;
+    let _hamViewPinObserver = null;
+
+    // Pure: the anchor candidates, best first. rows is the panel's keyed
+    // rows in document order as { key, top, bottom, leaving }; a row is
+    // visible when any of it shows between the sticky chrome (viewTop) and
+    // the bottom of the viewport (viewBottom). A row that is collapsing out
+    // is never an anchor: its own height is what is changing. Returns [] when
+    // no row is visible, which hands the scroll back to the section anchors.
+    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours) {
+      const live = (rows || []).filter(r => r && r.key && !r.leaving && r.bottom > r.top);
+      const visible = live.filter(r => r.bottom > viewTop && r.top < viewBottom);
+      if (!visible.length) return [];
+      const n = Number(neighbours) >= 0 ? Number(neighbours) : 0;
+      // A row cut by the sticky chrome is still a better anchor than none,
+      // but a fully shown row below it is what the viewer is reading.
+      const whole = visible.filter(r => r.top >= viewTop);
+      const cut = visible.filter(r => r.top < viewTop);
+      const below = live.filter(r => r.top >= viewBottom).slice(0, n);
+      const above = live.filter(r => r.bottom <= viewTop).slice(-n).reverse();
+      const order = whole.concat(cut, below, above);
+      const prefer = preferKey ? visible.find(r => r.key === preferKey) : null;
+      const out = [], seen = {};
+      for (const r of (prefer ? [prefer] : []).concat(order)) {
+        if (seen[r.key]) continue;
+        seen[r.key] = true;
+        out.push({ key: r.key, top: r.top, held: r === prefer });
+      }
+      return out;
+    }
+
+    // Pure: how far the view has to scroll to put the first surviving
+    // candidate back at its target. topOf(key) is the row's viewport top now,
+    // or null when it is gone or collapsing out; scrolled is how far the
+    // window has scrolled since the capture, which moves the target with it.
+    // null when no candidate survives (nothing to anchor to: leave the
+    // scroll position alone).
+    // A data refresh can re-sort the list (a row was acted on and sorted to
+    // the top, a sort key changed): following a row that changed order
+    // against most of its neighbours would drag the whole view after it, so
+    // such a row is skipped for the next candidate that stayed in place —
+    // unless it is the row the viewer is holding (open menu, focus, pointer),
+    // which is followed wherever the refresh put it. A row that only grew or
+    // shrank did not change order and is still followed.
+    function hamViewPinDelta(cands, topOf, scrolled) {
+      const live = [];
+      for (const c of (cands || [])) {
+        const top = topOf(c.key);
+        if (top != null) live.push({ c, top });
+        if (live.length >= 5) break;
+      }
+      if (!live.length) return null;
+      const jumped = a => live.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length * 2 > live.length - 1;
+      const hit = live[0].c.held ? live[0] : live.find(a => !jumped(a)) || live[0];
+      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
+    }
+
+    function hamViewPinPanel() {
+      return typeof document !== 'undefined' ? document.getElementById('activity-monitor-panel') : null;
+    }
+    // The top edge of whatever is fixed over the bottom of the list (the
+    // phone's bottom bar), or the viewport's own bottom.
+    function hamViewPinChromeTop() {
+      const bar = document.getElementById('oc-bottom-bar');
+      if (!bar || getComputedStyle(bar).position !== 'fixed') return window.innerHeight;
+      const r = bar.getBoundingClientRect();
+      return r.height > 0 && r.top > window.innerHeight / 2 ? r.top : window.innerHeight;
+    }
+    // The bottom edge of whatever is stuck over the top of the list: the
+    // navbar, the monitor's sticky bar, the column header.
+    function hamViewPinChromeBottom() {
+      let bottom = 0;
+      const half = window.innerHeight / 2;
+      const nodes = document.querySelectorAll('#oc-topbar, #activity-monitor-sticky, #activity-monitor-attn-line, #activity-monitor-panel > .ham-cols');
+      for (let i = 0; i < nodes.length; i++) {
+        const pos = getComputedStyle(nodes[i]).position;
+        if (pos !== 'sticky' && pos !== 'fixed') continue;
+        const r = nodes[i].getBoundingClientRect();
+        if (r.height > 0 && r.top < half && r.bottom < half && r.bottom > bottom) bottom = r.bottom;
+      }
+      return bottom;
+    }
+    // The row the viewer is acting on: the open row menu's, the focused
+    // one, the one they last pressed, the one under the pointer, or one they
+    // expanded. '' when none. A preferred row that is not on screen is
+    // ignored by hamViewPinPick.
+    function hamViewPinPreferKey(panel) {
+      try {
+        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
+      } catch (e) { /* menu state is optional */ }
+      const a = document.activeElement;
+      const focused = a && a !== document.body && panel.contains(a) && a.closest ? a.closest('.ham-row[data-ham-key]') : null;
+      if (focused) return focused.getAttribute('data-ham-key');
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (_hamViewPinTouched.key && now - _hamViewPinTouched.at < HAM_VIEW_PIN_TOUCHED_MS) return _hamViewPinTouched.key;
+      const hovered = panel.querySelector('.ham-row[data-ham-key]:hover');
+      if (hovered) return hovered.getAttribute('data-ham-key');
+      // A row the viewer opened (its details or its notes) is the one being read.
+      const open = panel.querySelector('.ham-row[data-ham-key] [aria-expanded="true"]');
+      const opened = open && open.closest ? open.closest('.ham-row[data-ham-key]') : null;
+      return opened ? opened.getAttribute('data-ham-key') : '';
+    }
+    function hamViewPinRowTop(panel, key) {
+      const safe = (window.CSS && CSS.escape) ? CSS.escape(key) : String(key).replace(/["\\]/g, '\\$&');
+      const row = panel.querySelector(`.ham-row[data-ham-key="${safe}"]:not(.ham-leaving)`);
+      if (!row) return null;
+      const r = row.getBoundingClientRect();
+      return r.height > 0 ? r.top : null;
+    }
+
+    // Measure the rows and remember the candidates. Returns the pin, or null
+    // when no tracker row is on screen.
+    function hamViewPinCapture() {
+      const panel = hamViewPinPanel();
+      if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
+      const pr = panel.getBoundingClientRect();
+      if (pr.bottom <= 0 || pr.top >= window.innerHeight) { _hamViewPin = null; return null; }
+      const nodes = panel.querySelectorAll('.ham-row[data-ham-key]');
+      const rows = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const r = nodes[i].getBoundingClientRect();
+        rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top, bottom: r.bottom, leaving: nodes[i].classList.contains('ham-leaving') });
+      }
+      const cands = hamViewPinPick(rows, hamViewPinChromeBottom(), hamViewPinChromeTop(), hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
+      _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
+      return _hamViewPin;
+    }
+    // True while a tracker row is the viewer's anchor: the section anchors
+    // (captureScrollAnchor, the scroll stabilizer) stand down for it.
+    function hamViewPinActive() { return !!_hamViewPin; }
+    // True for the scroll event the pin's own correction produced. The row
+    // menu closes on a window scroll; a correction keeps the row (and so the
+    // menu on it) exactly where it was, so it is not a reason to close.
+    function hamViewPinSelfScrolling() {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return now - _hamViewPinSelfScrollAt < 250;
+    }
+    // A view change the viewer asked for (filter, sort, page, grouping): the
+    // rows are a different list, so nothing is carried over.
+    function hamViewPinDrop() { _hamViewPin = null; }
+    function hamViewPinHeld() {
+      // A sidebar or hash navigation owns the scroll until it settles.
+      if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
+      return typeof ocScrollSettleActive === 'function' && ocScrollSettleActive();
+    }
+
+    // Put the anchor row back where it was. Returns the pixels scrolled.
+    // light (the per-frame follow) skips the re-measure when nothing moved.
+    function hamViewPinApply(light) {
+      const pin = _hamViewPin;
+      if (!pin) { hamViewPinCapture(); return 0; }
+      if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
+      const panel = hamViewPinPanel();
+      if (!panel) { _hamViewPin = null; return 0; }
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
+      if (!hit) { hamViewPinCapture(); return 0; }
+      let moved = 0;
+      if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
+      if (Math.abs(hit.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX) {
+        const before = window.scrollY;
+        window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
+        moved = window.scrollY - before;
+        if (moved) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      }
+      // Re-measure the candidates (rows came and went), but keep the anchor's
+      // own target: what the scroll could not reach (a sub-pixel remainder,
+      // the end of the document) stays owed instead of being forgotten, so
+      // many small corrections never add up to a drift.
+      const owed = hit.delta - moved;
+      const next = hamViewPinCapture();
+      if (next && Math.abs(owed) >= 0.01 && Math.abs(owed) < window.innerHeight) {
+        for (const c of next.cands) c.top -= owed;
+      }
+      return moved;
+    }
+
+    function hamViewPinFollowFrame() {
+      const now = performance.now();
+      if (now >= _hamViewPinFollowUntil || document.hidden) { _hamViewPinFollowing = false; return; }
+      hamViewPinApply(true);
+      requestAnimationFrame(hamViewPinFollowFrame);
+    }
+    // Something changed: correct now (before the next paint) and keep
+    // correcting on every frame while animations and late layout play out.
+    function hamViewPinKick() {
+      // No tracker row on screen: nothing to hold. The dashboard changes
+      // somewhere on most frames, so only look again once per frame for the
+      // list having come into view.
+      if (!_hamViewPin) {
+        if (_hamViewPinLookQueued || typeof requestAnimationFrame !== 'function') return;
+        _hamViewPinLookQueued = true;
+        requestAnimationFrame(function() { _hamViewPinLookQueued = false; if (!_hamViewPin) hamViewPinCapture(); });
+        return;
+      }
+      hamViewPinApply();
+      if (typeof requestAnimationFrame !== 'function') return;
+      _hamViewPinFollowUntil = performance.now() + HAM_VIEW_PIN_FOLLOW_MS;
+      if (_hamViewPinFollowing) return;
+      _hamViewPinFollowing = true;
+      requestAnimationFrame(hamViewPinFollowFrame);
+    }
+
+    // The run-activity timers (governor-view.js) rewrite their labels every
+    // 1000ms, shorter than the 1200ms follow window: kicking on them would
+    // keep the per-frame correction loop running for as long as a run is on
+    // screen. A mutation batch that is nothing but those ticks is corrected
+    // once, and the loop is left to end on its own.
+    function hamViewPinMutated(records) {
+      const tick = r => {
+        const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+        return !!(el && el.closest && el.closest('[data-run-activity-elapsed], [data-run-activity-last]'));
+      };
+      if (records.every(tick)) { hamViewPinApply(); return; }
+      hamViewPinKick();
+    }
+
+    function initHamViewPin() {
+      if (_hamViewPinObserver || typeof MutationObserver === 'undefined') return;
+      // Mutation callbacks run as a microtask after the script that changed
+      // the DOM and before the browser paints, so the correction lands in
+      // the same frame as the change.
+      _hamViewPinObserver = new MutationObserver(hamViewPinMutated);
+      _hamViewPinObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+      // The viewer's own scrolling picks new rows to hold; a correction's
+      // scroll event re-measures too, which is harmless.
+      window.addEventListener('scroll', function() {
+        if (hamViewPinSelfScrolling() && _hamViewPin) return;
+        hamViewPinCapture();
+      }, { passive: true });
+      // A viewport resize (rotation, a window drag, a phone's address bar
+      // sliding) re-flows what is above the list: sections sized in viewport
+      // units grow and shrink with it. The anchor row's target is its offset
+      // from the top of the viewport, which a resize does not change, so the
+      // pin is kept and applied rather than dropped; measured on the phone
+      // layout, dropping it let the list move 104px per address bar slide.
+      window.addEventListener('resize', hamViewPinKick, { passive: true });
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') window.visualViewport.addEventListener('resize', hamViewPinKick, { passive: true });
+      // Layout that changes with no DOM write: a CSS animation or transition
+      // starting, an image or a font arriving.
+      document.addEventListener('animationstart', hamViewPinKick, true);
+      document.addEventListener('transitionrun', hamViewPinKick, true);
+      document.addEventListener('load', hamViewPinKick, true);
+      if (document.fonts && typeof document.fonts.addEventListener === 'function') document.fonts.addEventListener('loadingdone', hamViewPinKick);
+      // The pointer or focus moving to another row makes that row the one to hold.
+      document.addEventListener('focusin', hamViewPinCapture, true);
+      document.addEventListener('pointerdown', function(e) {
+        const row = e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
+        if (!row) return;
+        _hamViewPinTouched = { key: row.getAttribute('data-ham-key'), at: performance.now() };
+        hamViewPinCapture();
+      }, { capture: true, passive: true });
+      document.addEventListener('pointerover', function(e) {
+        const row = e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
+        if (row && (!_hamViewPin || _hamViewPin.cands[0].key !== row.getAttribute('data-ham-key'))) hamViewPinCapture();
+      }, { capture: true, passive: true });
+      hamViewPinCapture();
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamViewPin);
+      else queueMicrotask(initHamViewPin);
+    }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the
     // page has many other repaint paths (SSE panel updates, lazy section
@@ -79949,6 +80401,13 @@ function burnAreaChart() {
     }
 
     function _ssCorrect() {
+      // A tracker row is on screen: the view pin owns the correction (it also
+      // follows the frames of a row collapsing out, which a resize callback
+      // sees one frame late). This comes before the resize quiet window: the
+      // pin's targets survive a viewport resize, and this callback is the
+      // last one before the paint, so it is what catches a section sized in
+      // viewport units re-flowing in the frame of the resize.
+      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
@@ -89702,6 +90161,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Auto-merge', label: 'Workflow approval', key: 'governor.ci.auto_approve_workflows', text: 'workflow approval approve and run held workflow runs action_required dependabot renovate fork first-time contributor github-actions trusted actors governor.ci.auto_approve_workflows governor.ci.auto_approve_workflow_actors governor.ci.auto_approve_workflow_actors[]' },
       { tab: 'Features', section: 'Auto-merge', label: 'Merge train', key: 'auto_merge.merge_train.enabled', text: 'merge train conflict overlap rebase attempts stall warning after seconds governor.merge_train_stall_warn_s auto_merge.merge_train.max_rebase_attempts tested as a stack throwaway refs depth stacks per repository one re-run proof timeout read interval required checks auto_merge.merge_train.stack' },
       { tab: 'Features', section: 'Auto-merge', label: 'Train pull request', key: 'auto_merge.train_pull_request.enabled', text: 'train pull request one pull request lands a merge train batch size bases repositories build limit proof timeout check interval auto_merge.train_pull_request.repos auto_merge.train_pull_request.bases auto_merge.train_pull_request.batch_size auto_merge.train_pull_request.max_builds auto_merge.train_pull_request.proof_ttl auto_merge.train_pull_request.check_every' },
+      { tab: 'Features', section: 'Auto-merge', label: 'Re-run red optional CI runs', key: 'auto_merge.ci_rerun.enabled', text: 'ci rerun re-run retry workflow run timed out never got a runner optional check missing required check auto_merge.ci_rerun.max_per_head auto_merge.ci_rerun.required_check_report_grace' },
       { tab: 'Features', section: 'Auto-merge', label: 'Auto-merge sweep limits', key: 'auto_merge.min_head_age', text: 'auto merge max merges per sweep minimum head age required author role auto_merge.max_merges auto_merge.min_head_age auto_merge.trusted_authors.require_role bot takeover github-actions auto_merge.bot_takeover.enabled dependency bot adopt renovate dependabot red ci auto_merge.dependency_bot_adopt.enabled repository issue red bump base green auto_merge.dependency_bot_red_issue.enabled' },
       { tab: 'Features', section: 'Experimental', label: 'Long-running runs: checkpoints and triage', key: 'runs.checkpoints.implement', text: 'runs checkpoints spec plan implement hold owner approval wait timeout severity triage clarify comment body length spek spektacular runs.checkpoints.spec runs.checkpoints.implement runs.wait_timeout_seconds runs.wait_severity runs.triage.min_body_chars runs.triage.clarify_comment runs.spektacular.binary' },
       { tab: 'Workflows', section: 'Task workflows', label: 'Task workflows', key: 'workflow.tasks.enabled', lazy: true, text: 'task workflows executable dag pipeline steps depends on retry backoff timeout pool regression schedule cron run trigger token external scheduler hive-step-done concurrency retention report grace workflow.tasks.enabled workflow.tasks.max_concurrent_steps workflow.tasks.max_active_runs workflow.tasks.default_step_timeout workflow.tasks.report_grace workflow.tasks.schedules_enabled workflow.tasks.retention_runs workflow.tasks.retention_days workflow.tasks.trigger_tokens_enabled notifications notify webhook signed hmac workflow.tasks.notify.enabled workflow.tasks.notify.allowed_private_hosts workflow.tasks.notify.allowed_private_hosts[]' },
@@ -96439,7 +96899,7 @@ function burnAreaChart() {
         else if (name !== name.toLowerCase()) why = 'Relays claim roles in lower case, so an agent whose name has capitals cannot be covered.';
         else why = `Not available: add <code>${esc(name)}</code> to <code>hub.contribute_delegatable_roles</code> so contributors may act as this role.`;
       }
-      const tip = `When on, a connected contributor relay acting as this role becomes the lane's primary worker and the resident agent's kicks are withheld. Kicks resume on the normal cadence once no relay has covered the role for the grace below. Budget pause and standby are unaffected, and a manual Kick still works. The role must be one contributors may act as (hub.contribute_delegatable_roles, or the default scanner, quality and outreach).`;
+      const tip = `When on, a connected contributor relay acting as this role becomes the lane's primary worker and the resident agent's kicks are withheld. Kicks resume on the normal cadence once no relay has covered the role for the grace below. Budget pause and standby are unaffected, and a manual Kick still works. The role must be one contributors may act as (hub.contribute_delegatable_roles, or the default scanner, quality and outreach). That check covers only the owner's "Acting as" assignments: a relay that asks for the role itself with HIVE_AGENT_ROLE is refused at connect unless the role is also in hub.clanker_agent_roles and its login holds a hub.clanker_agent_grants entry, so grant the role to each login that should cover the lane.`;
       const graceTip = `How long the resident agent's kicks stay withheld after the last relay covering this role disconnects, so a relay can reconnect without the resident agent being kicked in between. Use s, m or h, e.g. 10m. Leave blank for the default, 10m.`;
       const grace = Number(g.contributorFirstGrace) || 0;
       return `<div class="config-toggle">
@@ -109731,6 +110191,19 @@ function burnAreaChart() {
           <div class="config-toggle mt-4">
             <div class="config-toggle-switch ${am.dependency_bot_red_issue_enabled === true ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="auto-merge" data-key="dependency_bot_red_issue_enabled"></div>
             <span class="config-toggle-label">File a repository issue for red dependency-bot PRs whose checks pass on the base ${yamlHint('auto_merge.dependency_bot_red_issue.enabled')} ${settingHelpMark('operator-reference/README', 'app-self-merge-sweep-auto_merge', 'File a repository issue for red dependency-bot PRs', `Off by default. Applies to any dependency-bot PR (Renovate, Dependabot or mergeraptor; the bot need not be a trusted bot author). When its red-CI hand-off fires (a required check red on the same head for 4 hours) and adoption did not take it, the hive files one issue in that repository only for a reproduced failure that never passed on the head, on at most 5 checks that no other open PR fails for the same cause (both PRs running without the repository&apos;s secrets, or the same failure-level error message; with none to compare, the two failed jobs&apos; logs sharing an error line or either having none, compared in memory only; a check of the same name alone is not enough), and whose newest run on the base branch tip concluded success in a run that started after the failure started. Reproduced means one of two things: in-suite, on a head that already contains that tip, a failing attempt started after an earlier failing attempt of the same check finished within one check suite, or the hive&apos;s transient re-run failed again; or across heads, the same checks failed (never passing) on the previous head and again on this newer head, which may be behind the tip but contains a base commit the previous head lacked (the bot regenerated it or the hive refreshed it), and every failing check passed on that very base commit. A PR still parked by its own hand-off for an earlier head is checked once for its newer red head, and a hand-off head that got only a temporary answer (the per-pass budget, a server error or a rate limit) is tried again, at most 3 times per head; either gets the issue only, and only while its needs-human label is still the one the hive added. The issue links the PR and its failing runs, quotes the failure annotations (never a job&apos;s log; for a job that left only the exit code it names the job and failed steps), and asks for a repository fix instead of an edit to the bot&apos;s branch. One issue per PR and set of failing checks, found again by a marker in its body; an existing issue is linked only if the hive wrote it, and an open issue a member (not the PR&apos;s author) filed about the PR since it opened is named instead of filing another, until it closes with the PR still red. At most 3 PRs per pass are checked; any other hand-off posts at once without an issue, and no hand-off waits for one. Files nothing when the base is red or has not run a check, when the head is behind a base that passes and the previous head did not fail the same checks (a rebase is the answer there: for Renovate the hive may ask it, for Dependabot a person asks it), when an open shared-CI incident names the check, when the hive cannot tell its own issues apart, or when the issue_file write-back is refused. Applies on the next sweep.`)}</span>
+          </div>
+          <div class="config-toggle mt-4">
+            <div data-ux-tier="advanced" class="config-toggle-switch ${am.ci_rerun_enabled === true ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="auto-merge" data-arg2="ci_rerun_enabled" data-prevent="1" data-section="auto-merge" data-key="ci_rerun_enabled" role="switch" tabindex="0" aria-label="Re-run red optional CI runs" aria-checked="${am.ci_rerun_enabled === true ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="am-ci-rerun-max">Re-runs per workflow run ${yamlHint('auto_merge.ci_rerun.max_per_head')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-runs per workflow run', `How many times the hive re-runs one workflow run on a head before the pull request is parked for a person. GitHub counts a person&apos;s re-run too. Default 2; 0 uses that default.`)}</label>
+            <input data-ux-tier="advanced" id="am-ci-rerun-max" type="number" min="0" step="1" value="${esc(String(am.ci_rerun_max_per_head ?? 2))}" data-change-action="markDirty" data-arg0="auto-merge" data-arg1="ci_rerun_max_per_head" data-arg-types="s,s,N">
+          </div>
+          <div class="config-field">
+            <label for="am-ci-rerun-grace">Missing required check after ${yamlHint('auto_merge.ci_rerun.required_check_report_grace')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Missing required check after', `How long an approved head may wait for a required check that no run reports, once every run on it has finished, before the pull request is parked with that check named. Works with the re-runs off too. Default 60m; an empty field uses it; 0 turns this off.`)}</label>
+            <input data-ux-tier="advanced" id="am-ci-rerun-grace" type="text" value="${esc(am.ci_rerun_required_check_report_grace || '1h0m0s')}" placeholder="60m" data-change-action="markDirty" data-arg0="auto-merge" data-arg1="ci_rerun_required_check_report_grace" data-arg-types="s,s,w">
+            <p class="config-help">Go duration, for example 60m; 0 turns it off.</p>
           </div>
           <div class="config-field mt-4" id="am-repo-policy">
             <label>Per-repository merge policy ${settingHelpMark('operator-reference/README', 'app-self-merge-sweep-auto_merge', 'Per-repository merge policy', `Repo-scoped rules every auto-merge lane applies. Repositories come from project.repos; saving writes each list in full and applies on the next sweep.`)}</label>

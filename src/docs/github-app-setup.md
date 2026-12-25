@@ -221,9 +221,12 @@ files the fleet report above.
 ### Optional shared-CI recovery
 
 The bounded re-run of `auto_merge.ci_rerun` (off by default; optional runs that
-timed out, red runs on a head a worker found nothing to change on, and an
-optional run that ended `failure` only because GitHub never gave its jobs a
-runner, never a run a person cancelled) needs the same permission.
+timed out, red runs on a head a worker found nothing to change on, an optional
+run that ended `failure` only because GitHub never gave its jobs a runner, and
+an optional run GitHub cancelled at a job's own time limit once every cancelled
+job carries GitHub's time-limit annotation and ran the `timeout-minutes` its
+workflow gives it — never any other run that ended `cancelled`, which a person
+may have cancelled) needs the same permission.
 Without it the pull request is parked as `unauthorized:rerun-ci` with one note,
 and a person re-runs the jobs. The never-got-a-runner case is the exception:
 a refusal can be answered before the hive has read the run's jobs, so it cannot

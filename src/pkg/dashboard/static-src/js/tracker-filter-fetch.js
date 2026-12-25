@@ -14,11 +14,19 @@
         return d && Array.isArray(d.items) ? d : null;
       } catch (e) { return null; }
     }
+    // True once this tab has loaded its saved filter. A forced re-read (a row
+    // action, a stale gate verb) clears the etag and the signature to get a
+    // fresh payload; it is not a first load, so it must not reload the filter:
+    // stageTrackerLoadFilter starts at page 1 and would take the viewer off
+    // the page they were on (hivecommons/hive#27000).
+    var _stageTrackerFilterLoaded = false;
     async function fetchStageTracker() {
       try {
+        const firstLoad = !_stageTrackerFilterLoaded;
+        _stageTrackerFilterLoaded = true;
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
-        if (!_stageTrackerSig && !_stageTrackerEtag) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
-        if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerApplyUrlFilter();
+        if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
+        if (firstLoad) stageTrackerApplyUrlFilter();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -72,7 +80,7 @@
     const STAGE_TRACKER_DECISION_GLOSSARY = {
       "blocker-resolved": {"kind": "rule", "plain": "what the issue was blocked on is done", "detail": "Every issue it waited on is closed and every pull request it waited on is merged, so the hive took the blocked label off."},
       "open-proposal-accepted": {"kind": "rule", "plain": "the proposal says what done means, so it was accepted as written", "detail": "An open proposal with acceptance criteria, or with evidence of the problem it prevents, is accepted as written and offered to workers."},
-      "stale-claim-released": {"kind": "rule", "plain": "the worker's claim showed no progress", "detail": "A worker held the issue past the claimed stage's expected time with no pull request and no recent comment, so the hive released the claim and other workers may take it."},
+      "stale-claim-released": {"kind": "rule", "plain": "the worker's claim showed no progress", "detail": "A worker held the issue past the claimed stage's expected time with no open pull request — none was opened, or the one the claim waited on closed or merged — and no recent comment, so the hive released the claim and other workers may take it."},
       "claim-already-done": {"kind": "rule", "plain": "the hive had already verified the work as done", "detail": "The issue carried the hive's own verified-done label, so the hive closed it."},
       "abandoned-stale": {"kind": "rule", "plain": "the PR went quiet past the abandon threshold; close it as stale or take it over", "detail": "A contributor PR parked waiting on its author (071) or on an adoption the hive could not push (085) has had no push, comment or review from anyone but the hive for longer than governor.labels.stage.abandon_after. Nothing the hive can do moves it. The hive recommends closing it as stale, with a note on how to reopen, or a person taking it over; it never closes or takes it over on its own."},
       "accept-proposal": {"kind": "action", "plain": "accepted the proposal as written", "detail": "The proposal is accepted as written with its stated defaults."},

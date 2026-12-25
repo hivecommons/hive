@@ -262,9 +262,9 @@ func TestDriveRebaseMergeStopsAtSentinelLabel(t *testing.T) {
 	srv := newRepoItemDecisionServer(t, mock)
 	srv.operatorActionStore = newOperatorActionStore(filepath.Join(t.TempDir(), "ops.json"))
 	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
-	prevNow := rebaseMergeNow
-	rebaseMergeNow = func() time.Time { return now }
-	t.Cleanup(func() { rebaseMergeNow = prevNow })
+	prevNow := rebaseMergeNowSeam.Load()
+	setRebaseMergeNow(func() time.Time { return now })
+	t.Cleanup(func() { rebaseMergeNowSeam.Store(prevNow) })
 
 	f := rebasemerge.Arm("testorg/testrepo", 8, "writer", "main", "feedfacefeedfacefeedfacefeedfacefeedface", false, now)
 	f.Kicked(now, "fixer")

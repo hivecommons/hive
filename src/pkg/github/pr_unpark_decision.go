@@ -357,7 +357,11 @@ func prDecisionOpenOn(opts IssueUnparkSweepOptions, owner, repo string, number i
 // prose never learned the question was still open — the tracker showed the
 // same question for hours. The newest eligible plain comment posted after
 // the question gets ONE marker reply naming the exact form; nothing is
-// recorded, and the marker keeps the reply from repeating.
+// recorded, and the marker keeps the reply from repeating. Once that newest
+// eligible comment has its reply, the sweep stops there: it does not walk
+// back through older plain comments one reply per sweep
+// (hivecommons/hive#26899), though a plain comment newer than the answered
+// one still gets its own reply.
 //
 // Eligibility is the decision path's own bar: a person other than the hive
 // (isHumanAuthor) who is a trusted merger with write access or above, the
@@ -389,11 +393,11 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 	checked := 0
 	for i := len(comments) - 1; i >= 0 && checked < unparkCandidateLimit; i-- {
 		cm := comments[i]
-		if cm == nil || cm.GetID() <= 0 || answered[cm.GetID()] {
+		if cm == nil || cm.GetID() <= 0 {
 			continue
 		}
 		created := cm.GetCreatedAt().Time
-		if created.Before(cutoff) || cm.GetUpdatedAt().Time.After(created) {
+		if created.Before(cutoff) {
 			continue
 		}
 		if line := firstNonEmptyLine(cm.GetBody()); line == "" || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") || strings.HasPrefix(line, "/") {
@@ -404,6 +408,17 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 			continue
 		}
 		if !c.isHumanAuthor(cm.GetUser()) || isHiveSelfDecisionComment(cm.GetBody()) {
+			continue
+		}
+		if answered[cm.GetID()] {
+			// The newest eligible plain comment already has its marker
+			// reply: stop, instead of falling through to older comments
+			// one sweep at a time (hivecommons/hive#26899). A newer plain
+			// comment was replied to above, before this is reached.
+			return false, nil
+		}
+		if cm.GetUpdatedAt().Time.After(created) {
+			// An edited comment is not a plain answer.
 			continue
 		}
 		checked++

@@ -98,7 +98,7 @@ type skinJamView struct {
 // fresh, else the catalogue's top-rated listed skin (installs, then id,
 // break ties). An empty catalogue answers {"skin":null} so the card hides.
 func (s *HubServer) handleSkinOfWeek(w http.ResponseWriter, r *http.Request) {
-	now := time.Now().UTC()
+	now := skinMarketplaceNow()
 	view := s.skinOfWeek(now)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -107,7 +107,7 @@ func (s *HubServer) handleSkinOfWeek(w http.ResponseWriter, r *http.Request) {
 
 // handleSkinJam answers the Skin Jam banner state.
 func (s *HubServer) handleSkinJam(w http.ResponseWriter, r *http.Request) {
-	now := time.Now().UTC()
+	now := skinMarketplaceNow()
 	view := skinJamView{}
 	if jam := readSkinJamFile(); jam != nil && skinJamActive(jam, now) {
 		view = skinJamViewFromFile(jam)
