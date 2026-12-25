@@ -722,9 +722,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/charmbracelet/x/ansi
-Version:  v0.12.1
+Version:  v0.12.2
 License:  MIT
-Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.1/ansi/LICENSE
+Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.2/ansi/LICENSE
 
 MIT License
 
@@ -2720,9 +2720,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/lucasb-eyer/go-colorful
-Version:  v1.4.1
+Version:  v1.5.0
 License:  MIT
-Source:   https://github.com/lucasb-eyer/go-colorful/blob/v1.4.1/LICENSE
+Source:   https://github.com/lucasb-eyer/go-colorful/blob/v1.5.0/LICENSE
 
 Copyright (c) 2013 Lucas Beyer
 
@@ -2752,9 +2752,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -----------------------------------------------------------------------------
 
 Package:  github.com/mattn/go-runewidth
-Version:  v0.0.27
+Version:  v0.0.34
 License:  MIT
-Source:   https://github.com/mattn/go-runewidth/blob/v0.0.27/LICENSE
+Source:   https://github.com/mattn/go-runewidth/blob/v0.0.34/LICENSE
 
 The MIT License (MIT)
 
