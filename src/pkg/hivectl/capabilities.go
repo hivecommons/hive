@@ -90,6 +90,10 @@ const (
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
+	// FeatureRelayStatusImagePull means `relay status` reports the pull of the
+	// contributor image as image_pull while a relay is starting, with layer and
+	// byte counts when they are known.
+	FeatureRelayStatusImagePull = "relay.status_image_pull"
 	// relay.pause and relay.hand_back mean this hivectl has the verbs
 	// (#24535). The relay acts on them only from the release that added them;
 	// an older relay ignores the request, and the verb says so.
@@ -187,7 +191,7 @@ func Features() []string {
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost, FeatureHivesStats, FeatureHivesLeaderboardOptOut, FeatureHivesWaiting,
 		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl, FeatureRelayBudgetDeclaration, FeatureRelayTaskPark, FeatureHivesModelServer,
-		FeatureHivesListModel,
+		FeatureHivesListModel, FeatureRelayStatusImagePull,
 	}
 	sort.Strings(features)
 	return features

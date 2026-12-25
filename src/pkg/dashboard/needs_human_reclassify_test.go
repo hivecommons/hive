@@ -373,10 +373,8 @@ func TestForkTakeoverInReachForGuards(t *testing.T) {
 // still waits on its author.
 func TestBuiltAuthorRowWithRedCIAsksNoDecision(t *testing.T) {
 	dir := t.TempDir()
-	origDispatch, origVerdicts := review.ReviewDispatchStatePath, review.ReviewVerdictsPath
-	review.ReviewDispatchStatePath = filepath.Join(dir, review.ReviewDispatchStateFile)
-	review.ReviewVerdictsPath = filepath.Join(dir, review.ReviewVerdictsFile)
-	t.Cleanup(func() { review.ReviewDispatchStatePath, review.ReviewVerdictsPath = origDispatch, origVerdicts })
+	t.Cleanup(review.SetVerdictsPathForTest(filepath.Join(dir, review.ReviewVerdictsFile)))
+	t.Cleanup(review.SetDispatchStatePathForTest(filepath.Join(dir, review.ReviewDispatchStateFile)))
 
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	head := "4f1c2e9a0b7d6c5e4f3a2b1c0d9e8f7a6b5c4d3e"

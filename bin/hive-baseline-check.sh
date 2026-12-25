@@ -27,10 +27,13 @@
 # hivecommons/hive#19191: two false incidents (#19190, #19191) were filed from
 # siblings whose reds were their own. (d) A sibling whose failing check says
 # in its annotations that it is a "per-PR provider verdict, not a shared CI
-# incident" (native-queue-policy relaying the PR's own red provider) is not
-# evidence of a shared failure and is not counted. (e) A check with no result
-# on the default branch at all (a PR-only check) has no baseline to compare
-# against, so behind or unreadable siblings cannot make it shared: it takes
+# incident" (native-queue-policy relaying the PR's own red provider), or that
+# its red is "PR state, not a CI failure" (native-queue-policy refusing a
+# held, draft or moved PR, #18134), is not evidence of a shared failure and
+# is not counted — six needs-human-held siblings tripped the threshold and
+# filed a false incident that way (hivecommons/hive#26783). (e) A check with
+# no result on the default branch at all (a PR-only check) has no baseline
+# to compare against, so behind or unreadable siblings cannot make it shared: it takes
 # THRESHOLD up-to-date red siblings, otherwise base is merged first.
 #
 # A dependency bot's branch (a renovate/ head ref or a dependency-bot author)
@@ -62,7 +65,8 @@ Exit status:
      least one of which is up to date with the default branch (N of which,
      when the check has no result on the default branch at all), or red on
      the upstream repository's default branch (DEFER_EXTERNAL). Siblings
-     whose failure annotation calls it a per-PR verdict are not counted.
+     whose failure annotation calls it a per-PR verdict or per-PR state are
+     not counted.
   1  PR-local: the evidence does not point at a repository incident. The
      `action` says what to do — FIX_DIFF, MERGE_BASE (the branch is behind
      the default branch; merge it before diagnosing), BOT_REBASE (behind,
@@ -130,6 +134,13 @@ VERDICT_SAMPLE="${HIVE_BASELINE_VERDICT_SAMPLE:-20}"
 # The phrase a check writes into its failure annotation when its red is the
 # PR's own verdict rather than a shared incident (native-queue-policy, #18280).
 PER_PR_VERDICT_MARKER="not a shared CI incident"
+# native-queue-policy's ineligibility verdict is the other per-PR red: the PR
+# is held, a draft, or its head or base moved, and its annotation says
+# "PR state, not a CI failure" instead of the marker above (#18134). Held and
+# draft siblings trip the sibling threshold as easily as provider verdicts
+# and filed a false shared-CI incident (#26783), so either phrase excuses a
+# sibling.
+PER_PR_STATE_MARKER="PR state, not a CI failure"
 JSON_OUTPUT=false
 UPSTREAM=""
 while [[ $# -gt 0 ]]; do
@@ -335,18 +346,20 @@ SIBLING_PRS="$(jq -c 'unique' <<<"$SIBLING_PRS")"
 SIBLING_COUNT="$(jq -r 'length' <<<"$SIBLING_PRS")"
 
 # per_pr_verdict <owner/repo> <check-run-id> → succeeds when the check run's
-# annotations say its red is the PR's own verdict. Any API failure answers
-# "no": an unreadable annotation list must not hide a real shared failure.
+# annotations say its red is the PR's own verdict or state. Any API failure
+# answers "no": an unreadable annotation list must not hide a real shared
+# failure.
 per_pr_verdict() {
   local annotations_json
   annotations_json="$(gh api "repos/$1/check-runs/$2/annotations" 2>/dev/null)" || return 1
-  jq -e --arg marker "$PER_PR_VERDICT_MARKER" \
-    'any(.[]?; ((.message // "") | contains($marker)))' <<<"$annotations_json" >/dev/null 2>&1
+  jq -e --arg verdict "$PER_PR_VERDICT_MARKER" --arg state "$PER_PR_STATE_MARKER" \
+    'any(.[]?; ((.message // "") | contains($verdict) or contains($state)))' <<<"$annotations_json" >/dev/null 2>&1
 }
 
-# Drop red siblings whose failure is a per-PR verdict (#19191, case d). The
-# check run id is the job id at the end of an Actions detailsUrl; a status
-# context or a non-Actions check has none and is kept as evidence.
+# Drop red siblings whose failure is a per-PR verdict or PR state (#19191,
+# case d; #26783). The check run id is the job id at the end of an Actions
+# detailsUrl; a status context or a non-Actions check has none and is kept
+# as evidence.
 PER_PR_SIBLINGS='[]'
 if (( SIBLING_COUNT >= THRESHOLD && VERDICT_SAMPLE > 0 )); then
   while IFS=$'\t' read -r sib_number sib_run_id; do

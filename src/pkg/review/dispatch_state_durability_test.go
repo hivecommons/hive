@@ -25,14 +25,9 @@ func TestReviewDispatchStateIsNotOnScratchStorage(t *testing.T) {
 }
 
 func TestLoadDispatchStateMigratesFromLegacyPath(t *testing.T) {
-	oldPath, oldLegacy := ReviewDispatchStatePath, LegacyReviewDispatchStatePath
-	t.Cleanup(func() {
-		ReviewDispatchStatePath, LegacyReviewDispatchStatePath = oldPath, oldLegacy
-	})
-
 	dir := t.TempDir()
-	ReviewDispatchStatePath = filepath.Join(dir, "durable", ReviewDispatchStateFile)
-	LegacyReviewDispatchStatePath = filepath.Join(dir, "scratch", ReviewDispatchStateFile)
+	t.Cleanup(SetLegacyDispatchStatePathForTest(filepath.Join(dir, "scratch", ReviewDispatchStateFile)))
+	t.Cleanup(SetDispatchStatePathForTest(filepath.Join(dir, "durable", ReviewDispatchStateFile)))
 
 	legacy := DispatchState{Pending: []PendingReview{{Repo: "o/r", Number: 7, HeadSHA: "abc", Perspective: DefaultPerspectives[0], Agent: "reviewer"}}}
 	if err := WriteDispatchState(LegacyReviewDispatchStatePath, legacy); err != nil {
@@ -66,11 +61,8 @@ func TestLoadDispatchStateMigratesFromLegacyPath(t *testing.T) {
 }
 
 func TestLoadDispatchStateExplicitPathDoesNotFallBack(t *testing.T) {
-	oldLegacy := LegacyReviewDispatchStatePath
-	t.Cleanup(func() { LegacyReviewDispatchStatePath = oldLegacy })
-
 	dir := t.TempDir()
-	LegacyReviewDispatchStatePath = filepath.Join(dir, ReviewDispatchStateFile)
+	t.Cleanup(SetLegacyDispatchStatePathForTest(filepath.Join(dir, ReviewDispatchStateFile)))
 	if err := WriteDispatchState(LegacyReviewDispatchStatePath, DispatchState{Pending: []PendingReview{{Repo: "o/r", Number: 1}}}); err != nil {
 		t.Fatalf("seed legacy state: %v", err)
 	}
