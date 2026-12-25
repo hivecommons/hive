@@ -117,23 +117,58 @@ prod5="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_WORKER_SCHEDULE="*/5
 has "$prod5" 'schedule: "\*/5 \* \* \* \*"' "the schedule is a parameter"
 
 # ── 7. refusals: no role, no URL, no repositories, never supervisor ─────────
-refuses() { # refuses DESCRIPTION [env as VAR=VAL ...] -- args...
+# ARGS is an array, so it is assigned on its own line before each call:
+# `ARGS=(scanner) refuses ...` as a command prefix would export the literal
+# string "(scanner)" instead of passing the arguments, and the generator
+# would refuse that string at the role check - every assertion below would
+# pass without its condition ever running.
+refuses() { # refuses DESCRIPTION [env as VAR=VAL ...] -- args in ARGS
   local desc="$1"; shift
-  if env "$@" "$GENERATOR" "${ARGS[@]}" >/dev/null 2>&1; then
+  if env "$@" "$GENERATOR" ${ARGS[@]+"${ARGS[@]}"} >/dev/null 2>&1; then
     bad "accepted: $desc"
   else
     ok "refused: $desc"
   fi
 }
-ARGS=(scanner) refuses "no role"
-ARGS=() refuses "the empty role"
-ARGS=(supervisor) refuses "supervisor (never runnable)"
-ARGS=(Bad_Role) refuses "a role outside the object-name alphabet"
-ARGS=(scanner) HIVE_URL="" refuses "no HIVE_URL"
-ARGS=(scanner) HIVE_CLANKER_WORKER_KIND=bogus refuses "an unknown kind"
-ARGS=(scanner) HIVE_CLANKER_WORKER_REPLICAS=many refuses "a non-numeric replica count"
-ARGS=(quality) HIVE_CLANKER_WORKER_KIND=producer refuses "a producer without repositories"
-ARGS=(scanner a b) refuses "too many arguments"
+ARGS=()
+refuses "no role"
+ARGS=("")
+refuses "the empty role"
+ARGS=(supervisor)
+refuses "supervisor (never runnable)"
+ARGS=(Bad_Role)
+refuses "a role outside the object-name alphabet"
+ARGS=(scanner)
+HIVE_URL="" refuses "no HIVE_URL"
+ARGS=(scanner)
+HIVE_URL="https://user:pass@hive.example.com" refuses "a HIVE_URL with credentials"
+ARGS=(scanner)
+HIVE_URL="https://hive.example.com/hive?x=1" refuses "a HIVE_URL with a query string"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_KIND=bogus refuses "an unknown kind"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_REPLICAS=many refuses "a non-numeric replica count"
+ARGS=(scanner "not a namespace")
+refuses "a namespace outside the object-name alphabet"
+ARGS=(scanner)
+# shellcheck disable=SC2016  # the literal $(id) is the injection payload
+HIVE_CLANKER_WORKER_IMAGE='ghcr.io/hivecommons/hive-contributor:v6-latest"$(id)"' \
+  refuses "an image reference with a quote"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_SECRET="two words" refuses "a lane Secret name with a space"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_SCHEDULE=$'0 9 * * *\n      name: injected' \
+  refuses "a schedule with a second line"
+ARGS=(quality)
+HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS="org/one,not a repo" \
+  refuses "a producer repositories list that is not owner/name pairs"
+ARGS=(quality)
+HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS="org/one" \
+  HIVE_CLANKER_PRODUCER_SECRET="two words" refuses "a producer Secret name with a space"
+ARGS=(quality)
+HIVE_CLANKER_WORKER_KIND=producer refuses "a producer without repositories"
+ARGS=(scanner a b)
+refuses "too many arguments"
 
 # ── 8. no credential passes through: the Secret is only named ───────────────
 "$GENERATOR" scanner >"$tmp/hint-check.yaml" 2>"$tmp/hint-check.err"

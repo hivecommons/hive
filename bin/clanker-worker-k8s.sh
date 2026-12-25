@@ -73,11 +73,22 @@
 #                                owner/name repositories, one the focus of
 #                                each run
 #
+# Every value above (and the namespace argument) is checked against the
+# narrow shape it must have before it lands in the YAML, the rule
+# bin/clanker-brokered-k8s.sh set: a value that could inject a key into the
+# manifest is refused, not emitted.
+#
 # The ConfigMap the workers envFrom is open for the operator's own keys
 # (AGENT_BACKEND, AGENT_MODEL, a backend API key through a secretKeyRef, ...)
 # without touching this generator. A role-specific policy for an issue role
 # can be mounted over /usr/local/share/hive/policies/scanner.md.
 set -euo pipefail
+
+BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+# k8s_iso_valid_name: the DNS-1123 shape check for the object names below,
+# the same one bin/clanker-brokered-k8s.sh applies to its own names.
+# shellcheck source=bin/lib/k8s-isolation.sh
+source "$BIN_DIR/lib/k8s-isolation.sh"
 
 readonly DEFAULT_NAMESPACE="hive-clankers"
 readonly DEFAULT_KIND="lane"
@@ -134,15 +145,38 @@ PRODUCER_REPOS="${HIVE_CLANKER_PRODUCER_REPOS:-}"
 HIVE_BASE="${HIVE_URL:-}"
 HIVE_BASE="${HIVE_BASE%/}"
 
+# Every value below lands in the printed YAML. Each is checked against the
+# narrow shape it must have, so nothing needs quoting tricks and nothing can
+# inject a key - the same rule bin/clanker-brokered-k8s.sh applies to every
+# value it interpolates.
+readonly URL_RE='^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
+
 case "$KIND" in
   lane|producer) ;;
   *) die "HIVE_CLANKER_WORKER_KIND must be lane or producer, not $KIND" ;;
 esac
-[[ -n "$HIVE_BASE" ]] || die "HIVE_URL is required (the hive base URL the workers call)"
+[[ "$HIVE_BASE" =~ $URL_RE ]] ||
+  die "HIVE_URL is required: the hive base URL the workers call (http or https, no credentials, no query)"
 [[ "$REPLICAS" =~ ^[0-9]+$ ]] || die "HIVE_CLANKER_WORKER_REPLICAS must be a number, not $REPLICAS"
 (( REPLICAS <= MAX_REPLICAS )) || die "HIVE_CLANKER_WORKER_REPLICAS is capped at $MAX_REPLICAS"
-if [[ "$KIND" == "producer" && -z "$PRODUCER_REPOS" ]]; then
-  die "HIVE_CLANKER_PRODUCER_REPOS is required for a producer (comma-separated owner/name)"
+k8s_iso_valid_name "$NS" || die "namespace '$NS' is not a valid name"
+[[ "$IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] ||
+  die "HIVE_CLANKER_WORKER_IMAGE is not an image reference"
+k8s_iso_valid_name "$SECRET" ||
+  die "HIVE_CLANKER_WORKER_SECRET '$SECRET' is not a valid Secret name"
+k8s_iso_valid_name "$PRODUCER_SECRET" ||
+  die "HIVE_CLANKER_PRODUCER_SECRET '$PRODUCER_SECRET' is not a valid Secret name"
+# Five cron fields (minutes hours day-of-month month day-of-week; the
+# controller takes no macros and no time zone). The value lands inside a
+# quoted YAML scalar, so the fields cannot carry anything else.
+[[ "$SCHEDULE" =~ ^[0-9A-Za-z*,/?-]+( [0-9A-Za-z*,/?-]+){4}$ ]] ||
+  die "HIVE_CLANKER_WORKER_SCHEDULE is not a five-field cron schedule, not '$SCHEDULE'"
+if [[ "$KIND" == "producer" ]]; then
+  if [[ -z "$PRODUCER_REPOS" ]]; then
+    die "HIVE_CLANKER_PRODUCER_REPOS is required for a producer (comma-separated owner/name)"
+  fi
+  [[ "$PRODUCER_REPOS" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$ ]] ||
+    die "HIVE_CLANKER_PRODUCER_REPOS must be comma-separated owner/name repositories, not '$PRODUCER_REPOS'"
 fi
 
 NAME="clanker-$ROLE"
