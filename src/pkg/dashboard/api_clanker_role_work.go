@@ -2529,9 +2529,10 @@ func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role stri
 // login is the verified caller. The reviewer lane's admission depends on it
 // (a reviewer is not offered its own PR, or a repository its verdict grant
 // does not cover), so the claim must be decided for the same caller the
-// listing was. withheld names the reviewer lane's reason when the item is in
-// the queue but withheld from this caller; it is empty for an item that is
-// simply not there, and for every other lane.
+// listing was. withheld names the lane's reason when the item is there but
+// withheld: the reviewer lane's code for this caller, the CI lane's
+// nothing-to-push code, or an author-owned rework row's. It is empty for an
+// item that is simply not there.
 //
 // known is false when the lane could not be READ rather than read as empty:
 // there is no status snapshot yet, the rework tracker build failed, or the
@@ -2555,8 +2556,8 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		// The CI queue is read from the stored enumeration (the same
 		// snapshot the gone decision's first half already judged), so an
 		// empty answer here is a positive one.
-		canonicalRepo, inLane = s.claimInCIQueueLane(repo, number)
-		return canonicalRepo, "", inLane, true, nil
+		canonicalRepo, withheld, inLane = s.claimInCIQueueLane(repo, number)
+		return canonicalRepo, withheld, inLane, true, nil
 	case clankerLaneAdjudication:
 		return s.claimInAdjudicationLane(repo, number, time.Now())
 	}
@@ -2770,19 +2771,20 @@ func (s *Server) sharedReviewQueueSnapshot() (reviewQueueSnapshotResult, error) 
 // refused rather than handed out; inside one enumeration cycle the PR is
 // still claimable, which the role doc states. A head a worker reported
 // nothing-to-push on is refused the same way: the listing withholds it, and
-// the claim must not hand out what the listing names.
-func (s *Server) claimInCIQueueLane(repo string, number int) (string, bool) {
+// the claim must not hand out what the listing names. withheld is then the
+// code its withheld row carries; it is empty for a PR that is not in the lane.
+func (s *Server) claimInCIQueueLane(repo string, number int) (canonicalRepo, withheld string, inLane bool) {
 	want := normalizeClankerLaneRepo(repo)
 	claims := s.clankerLaneClaims()
 	for _, c := range s.clankerCIQueueCandidates() {
 		if c.pr.Number == number && laneRepoMatches(c.repo, want) {
-			if _, standing := s.standingNoWork(claims, c.repo, c.pr.Number, c.pr.HeadSHA); standing {
-				return "", false
+			if rec, standing := s.standingNoWork(claims, c.repo, c.pr.Number, c.pr.HeadSHA); standing {
+				return c.repo, rec.withheldReason(), false
 			}
-			return c.repo, true
+			return c.repo, "", true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // claimInIssueLane is the issue lane's half of claimInLane. known is false

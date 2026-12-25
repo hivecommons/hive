@@ -334,6 +334,9 @@ func TestCIQueueRedToGreenRaceRefused(t *testing.T) {
 	if body["status"] != "not_in_lane" {
 		t.Fatalf("refusal status = %v, want not_in_lane", body["status"])
 	}
+	if reason, has := body["withheld_reason"]; has {
+		t.Fatalf("a PR that left the lane is refused with withheld_reason %v, want none", reason)
+	}
 	// No claim was recorded: the item is green and absent, so nothing is held.
 	if _, held := s.clankerLaneClaims().liveClaim("ci-maintainer", "myorg/repo1", 1); held {
 		t.Fatal("a claim was recorded for a PR that had already gone green")
@@ -572,6 +575,14 @@ func TestCIQueueNoWorkOutcomeWithheld(t *testing.T) {
 		}
 		if refusal["status"] != "not_in_lane" {
 			t.Fatalf("refusal status = %v, want not_in_lane", refusal["status"])
+		}
+		// It says why with the code the listing's withheld row carries, not
+		// that the checks may have gone green.
+		if refusal["withheld_reason"] != withheldReasonPRNoWorkNeeded {
+			t.Fatalf("refusal withheld_reason = %v, want %q", refusal["withheld_reason"], withheldReasonPRNoWorkNeeded)
+		}
+		if reason, _ := refusal["reason"].(string); !strings.Contains(reason, "withheld from the ci-maintainer lane") {
+			t.Fatalf("refusal reason = %q, want it to say the item is withheld", reason)
 		}
 	}
 

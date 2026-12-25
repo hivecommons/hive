@@ -760,8 +760,8 @@ When no push is coming, write ONE line to the Outcome file instead and stop:
                                   the base tip before saying so
 
 The hive withholds a head you reported not_writable, no_work_needed or blocked
-on until that head moves or its checks end differently, so write the reason for
-a reader who has not seen this turn.
+on until that head moves (a no_work_needed head also when its checks end
+differently), so write the reason for a reader who has not seen this turn.
 
 Hard rules:
 - Work ONLY this item. Do not list, filter or redirect the lane; the hive owns

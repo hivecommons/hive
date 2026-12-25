@@ -1025,9 +1025,11 @@ status is one of:
   `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
   own when its head or stage changes. On an issue lane, a pull request a fixer
-  already released as `superseded` or `no_work_needed` answers the same way,
+  already released as `superseded` or `no_work_needed` answers the same way
+  (and so does one on the CI lane, released as either of those, `not_writable`
+  or `blocked`),
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
-  head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
+  head moves. A withhold from a `no_work_needed` release also lifts on the same head when a
   newer review asks for changes, the pull request starts to conflict with its
   base, or its checks settle with a different result, and it ends on its own
   while the pull request still needs work (see the `no_work_needed` outcome).
@@ -2558,7 +2560,7 @@ websocket-task based and does not apply here). So a `ci-maintainer` grant
 should go to a login with `write` or `admin` on the repository, or the PR's
 author. A grantee without push rights ends the turn with a `not_writable`
 report that names the head and what it still owes, and the hive withholds
-that head from the lane until it moves or its checks end differently, so the
+that head from the lane until it moves, so the
 same red PR does not come back every claim window (the report is recorded
 against the head, exactly as a fix lane's nothing-to-push report is). The
 push-rights table in [the contributor
@@ -2587,9 +2589,9 @@ carries it to the hive:
 | Outcome line | What the hive does with the release |
 | --- | --- |
 | `pushed <what changed>` | Settles the item at the head the worker was handed: the lane does not offer it again while the checks re-run, and offers it again once the head moves. |
-| `not_writable <what is owed>` | Withholds the head from the lane until it moves or its checks end differently, so an unpushable head is not re-offered. |
-| `no_work_needed <why>` | The same withholding: the red needed no push (already green, external, transient, or the base branch's own). |
-| `blocked <owner/repo>#<n> <why>` | Withholds the head from the lane until it moves or its checks end differently, with the item you named recorded as the reason, so a blocked red is not re-offered to the next worker every cycle. |
+| `not_writable <what is owed>` | Withholds the head from the lane until it moves, so an unpushable head is not re-offered. |
+| `no_work_needed <why>` | Withholds the head too: the red needed no push (already green, external, transient, or the base branch's own). Besides a moved head, this one also lifts when the checks end differently, a reviewer asks for changes, the pull request conflicts with its base, or its window lapses while it still needs work. |
+| `blocked <owner/repo>#<n> <why>` | Withholds the head from the lane until it moves, with the item you named recorded as the reason, so a blocked red is not re-offered to the next worker every cycle. |
 | `superseded <owner/repo>#<n>` | Verifies the report against the forge before acting on it, as on the fix lanes. |
 
 The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
