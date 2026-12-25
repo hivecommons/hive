@@ -75,9 +75,11 @@
 #                                   it spawns, so `start --role scanner` and
 #                                   this variable are equivalent entry points.
 #                                   A role whose lane the hive reports as
-#                                   adjudication_queue (adjudicator) is
-#                                   handed to scanner-worker.sh, which runs
-#                                   the adjudication contract.
+#                                   adjudication_queue (adjudicator) or
+#                                   ci_queue (ci-maintainer) is handed to
+#                                   scanner-worker.sh, which runs that lane's
+#                                   own turn contract (an adjudication
+#                                   verdict, a CI fix pushed to the head).
 #   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
 #                                   (owner/name or owner/*). Empty (default)
 #                                   means every repo in the queue.
@@ -1828,8 +1830,11 @@ on_worker_signal() {
   exit 143
 }
 
-# The lane kind the hive reports for an adjudicator role (role-work `lane`).
+# The lane kinds the hive reports for roles whose work is never a review turn
+# (role-work `lane`): an adjudicator delivers a verdict, a ci-maintainer pushes
+# a fix to the pull request's own head.
 ADJUDICATION_LANE_KIND="adjudication_queue"
+CI_LANE_KIND="ci_queue"
 FARM_LANE_KIND=""
 
 # farm_lane_kind prints the lane kind the hive resolves for this farm's role,
@@ -1846,7 +1851,7 @@ farm_lane_kind() {
 # the environment or its file, never on a command line.
 hand_over_to_lane_worker() {
   local id="$1" once_arg=()
-  log "worker $id: role $ROLE works the adjudication lane, not the review queue; handing over to scanner-worker.sh"
+  log "worker $id: role $ROLE works the ${FARM_LANE_KIND:-lane worker} lane, not the review queue; handing over to scanner-worker.sh"
   trap - EXIT INT TERM
   export HIVE_SCANNER_ROLE="$ROLE"
   export HIVE_SCANNER_WORKER_ID="$id"
@@ -1926,13 +1931,14 @@ run_worker() {
       nap "$POLL_SEC"
       continue
     fi
-    # A role whose lane is the adjudication queue does not review: it is
-    # handed to the lane worker, which runs the adjudication contract. Asked
-    # once the hive answers (a refused gate answers nothing, so it is asked
-    # again next cycle); never asked for the reviewer role itself.
+    # A role whose lane is the adjudication or CI queue does not review: it
+    # is handed to the lane worker, which runs that lane's own turn contract
+    # (an adjudication verdict, a CI fix pushed to the head). Asked once the
+    # hive answers (a refused gate answers nothing, so it is asked again next
+    # cycle); never asked for the reviewer role itself.
     if [[ "$ROLE" != "reviewer" && -z "$FARM_LANE_KIND" ]]; then
       FARM_LANE_KIND="$(farm_lane_kind || true)"
-      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" ]]; then
+      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" || "$FARM_LANE_KIND" == "$CI_LANE_KIND" ]]; then
         hand_over_to_lane_worker "$id"
       fi
     fi
