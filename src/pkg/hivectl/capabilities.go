@@ -87,6 +87,10 @@ const (
 	// `relay supervise` process, and `relay status` reports that supervisor
 	// (#24866).
 	FeatureRelayStart = "relay.start"
+	// FeatureRelayCopies means `relay start --count` keeps several copies of
+	// one saved relay running, and `relay stop --only` stops the relay without
+	// stopping its copies.
+	FeatureRelayCopies = "relay.copies"
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"

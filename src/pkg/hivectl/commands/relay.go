@@ -254,7 +254,8 @@ func newRelayLaunchCommand(env *commandEnv) *cobra.Command {
 }
 
 func newRelayStopCommand(env *commandEnv) *cobra.Command {
-	return &cobra.Command{
+	var only bool
+	cmd := &cobra.Command{
 		Use:   "stop <name>",
 		Short: "Stop a relay and wait for it to exit",
 		Long: "End the relay and return once it and its container have exited. A container relay is stopped " +
@@ -267,6 +268,8 @@ func newRelayStopCommand(env *commandEnv) *cobra.Command {
 			return env.runRelayStop(cmd, args[0])
 		},
 	}
+	cmd.Flags().BoolVar(&only, "only", false, "stop only this relay and leave its copies running")
+	return cmd
 }
 
 func newRelayDrainCommand(env *commandEnv) *cobra.Command {
