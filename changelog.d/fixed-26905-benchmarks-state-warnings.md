@@ -1,0 +1,1 @@
+- The hub now logs a warning when the fleet benchmark publish state cannot be read or written, or when an unreadable month file is replaced by the newest batch, where both losses were silent before ([#26905](https://github.com/hivecommons/hive/issues/26905)).
