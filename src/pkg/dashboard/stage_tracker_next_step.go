@@ -119,6 +119,8 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return stuck(nextStepParked, "Parked until a person decides")
 	case it.OpenChildren > 0 || nextStepTrackerRefusal(it.Withheld):
 		return stuck(nextStepTracker, nextStepTrackerWhy(it))
+	case it.Bucket == ghpkg.ClosesOnNextRunBucket:
+		return nil // its own workflow closes it after the next passing run
 	case it.Stage == stagelabels.Excluded.Number() || it.Stage == 0 && it.Bucket == repoWorkBucketFiltered:
 		return stuck(nextStepFiltered, "The hive's filters leave this issue out")
 	case stageTrackerCoverMerged(it):
