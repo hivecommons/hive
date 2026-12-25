@@ -499,7 +499,7 @@ RUN timeout -k 15s 180s npm install -g --ignore-scripts --no-fund --no-audit \
 # local stdio, no network, unaffected by the proxy CA) falls back to the
 # static list, and non-codex backends are unaffected.
 ARG CODEX_VERSION=0.180.0
-ARG CLINE_VERSION=3.0.74
+ARG CLINE_VERSION=3.0.77
 # --- Layer 5: Cline CLI (pinned WITH a committed lockfile; #24912) ---
 # `npm install cline@X` re-resolves cline's whole dependency tree on every
 # build, so a fresh publish of any transitive dependency (ai@7.1.12 and
