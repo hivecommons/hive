@@ -1,0 +1,1 @@
+- The hub accepts credentialed skin votes, ratings, reports, and publishes from the configured storefront origin, with a session CSRF token required for browser writes ([#26864](https://github.com/hivecommons/hive/issues/26864)).
