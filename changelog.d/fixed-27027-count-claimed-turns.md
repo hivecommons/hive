@@ -1,0 +1,1 @@
+- In the simple workflow, a worker that vanishes or shows no work is counted even while its issue is still listed as claimed, so an issue that two workers in a row left without a pull request goes to its owner instead of being handed out again and again ([#27027](https://github.com/hivecommons/hive/issues/27027)).
