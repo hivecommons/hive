@@ -66,7 +66,8 @@ var staleRedRefresh = &staleRedRefreshState{}
 // one whose every required check passed and only non-required checks are
 // red (not a dependency bot's), deferred to an open shared-CI incident, red
 // on the base as well, red only on fork guards (a maintainer's run proves
-// the exact head), a fork
+// the exact head; the exception, after a merge queue rejection and with no
+// run standing on the head, is github.Client.RefreshForkGuardPR), a fork
 // with "allow edits by maintainers" off, or adopted by the hive (074, whose
 // recovery owns it). A dependency bot's branch is never updated: where the
 // pass would update it, it asks the bot to rebase instead, and also once per
@@ -315,7 +316,9 @@ func staleRedRefreshSkip(pr github.PullRequest) string {
 		// fork, not because the base fixed anything. A maintainer's run
 		// proves one exact head, and a merge of the base discards it
 		// (projectbluefin/utah-packages#1258: Canary, merged over at
-		// 6:55 AM EST on 2026-11-21).
+		// 6:55 AM EST on 2026-11-21). The pass still offers such a head to
+		// RefreshForkGuardPR, which updates it only after a merge queue
+		// rejection and while no maintainer's run stands on it.
 		return "fork-guard"
 	}
 	if skip := baseRefreshBranchOwnerSkip(pr); skip != "returned-to-contributor" {
