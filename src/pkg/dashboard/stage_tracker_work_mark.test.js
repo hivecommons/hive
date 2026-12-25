@@ -61,6 +61,9 @@ const cases = [
 // The Simple row says it with the fill: no dot, no bars, no column icon. A
 // screen reader hears "Working: ..." or "Waiting: ...", and the face of whoever
 // works stands after the words.
+// The face's data-claim-kind carries one vocabulary ('clanker', 'hive',
+// 'human') whichever side of the row named the person.
+const faceKind = k => ({ clanker: 'clanker', hive: 'hive' }[k] || 'human');
 function assertFill(chevron, work, line, name) {
   const state = work.active ? 'working' : 'waiting';
   assert.ok(!chevron.includes('ham-work-mark') && !chevron.includes('ham-work-' + (work.active ? 'waiting' : 'working')), name + ': ' + chevron);
@@ -68,7 +71,7 @@ function assertFill(chevron, work, line, name) {
   const lead = work.active ? 'Working' : 'Waiting';
   assert.ok(chevron.includes('<span class="ham-work-say" role="img" aria-label="' + (line.startsWith(lead) ? line : lead + ': ' + line) + '"></span><span class="ham-chevron-copy">'), name + ': ' + chevron);
   assert.equal(chevron.includes('class="ham-claim-who"'), !!work.active, name + ': a face only while somebody works');
-  if (work.active) assert.ok(chevron.includes('data-claim-kind="' + work.kind + '"'), name);
+  if (work.active) assert.ok(chevron.includes('data-claim-kind="' + faceKind(work.kind) + '"'), name);
 }
 for (const [view, render] of Object.entries(views)) {
   test(view + ': the lit PR in progress chevron names who is on it, or that nobody is', () => {
@@ -220,7 +223,8 @@ test('Simple: the stage keeps its name in the payload; only the chevron reads "w
 test('Simple: the dimmed fill keeps the stage colour and the text colour, in tokens', () => {
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
   const waiting = css.match(/\.ham-simple \.ham-seg\.active\.ham-work-waiting \{[^}]*\}/)[0];
-  assert.match(waiting, /background: color-mix\(in srgb, var\(--amber\) \d+%, var\(--surface-2\)\)/);
+  assert.match(waiting, /background-color: color-mix\(in srgb, var\(--amber\) \d+%, var\(--surface-2\)\)/);
+  assert.ok(!/background: /.test(waiting), 'longhand only, so the in-flight stripes (a background-image) survive the dimmed fill');
   assert.match(waiting, /color: var\(--text\)/);
   assert.match(waiting, /box-shadow: inset [^;]*var\(--amber\)/);
 });
@@ -347,7 +351,7 @@ test('Simple: a worked PR or review shows the worker\'s face as Claimed shows it
       const shown = chevron.match(/<span class="ham-claim-who"[^]*?<\/span>/g) || [];
       assert.equal(shown.length, 1, kind + ' ' + stage + ': one face');
       assert.match(shown[0], face, kind + ' ' + stage);
-      assert.ok(shown[0].includes('data-claim-kind="' + kind + '"') && shown[0].includes('sam (' + kind + ')'), kind + ' ' + stage);
+      assert.ok(shown[0].includes('data-claim-kind="' + faceKind(kind) + '"') && shown[0].includes('sam (' + kind + ')'), kind + ' ' + stage);
       assert.ok(!/ title=/.test(shown[0]), 'the chevron\'s hover is the one hover');
       assert.ok(chevron.indexOf('ham-claim-who') > chevron.indexOf('ham-chevron-copy'), 'after the words');
       assert.match(hoverOf(chevron)[1], /^(Working on|Reviewing) it now: sam \(/, 'the hover still names them');

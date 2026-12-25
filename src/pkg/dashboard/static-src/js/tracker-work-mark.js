@@ -90,17 +90,17 @@
       const c = item && item.claimant;
       const f = stageTrackerClaimFacts(item, 0);
       if (!f) return '';
-      return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind, c.kind);
+      return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind);
     }
     // The face itself, shared by the Claimed chevron and the worker's face
-    // below. kind: 'clanker', 'hive' or 'human'; word: the kind in words;
-    // recorded: the kind as the server wrote it.
-    function stageTrackerWhoFaceHtml(kind, who, word, recorded) {
+    // below. kind: 'clanker', 'hive' or 'human' — one vocabulary for both
+    // call sites, recorded on data-claim-kind; word: the kind in words.
+    function stageTrackerWhoFaceHtml(kind, who, word) {
       const label = who + ' (' + word + ')';
       const face = kind !== 'hive' && typeof clankerFace === 'function'
         ? clankerFace(kind, who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
         : stageTrackerIcon(kind, 'ham-ico', label);
-      return `<span class="ham-claim-who" data-claim-kind="${esc(String(recorded || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
     }
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
@@ -122,7 +122,7 @@
       const w = stageTrackerWorkAnswer(item, review);
       const who = w && w.active ? String(w.login || '').trim().replace(/^@/, '') : '';
       if (!who) return '';
-      return stageTrackerWhoFaceHtml({ clanker: 'clanker', hive: 'hive' }[w.kind] || 'human', who, String(w.kind || 'person'), w.kind);
+      return stageTrackerWhoFaceHtml({ clanker: 'clanker', hive: 'hive' }[w.kind] || 'human', who, String(w.kind || 'person'));
     }
     // Pure: what a screen reader hears in place of the fill: "Working: …" or
     // "Waiting: …" and the hover's line. '' when there is no answer.

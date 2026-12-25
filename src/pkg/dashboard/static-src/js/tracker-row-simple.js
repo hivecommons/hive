@@ -101,8 +101,10 @@
     function stageTrackerSimpleState(item) {
       return (item && item.simple) || { stage: STAGE_TRACKER_SIMPLE_COLUMNS[0].name, needs_decision: false };
     }
-    // Pure: the lit chevron's words: the column, at most one short fact, and
-    // a train member's place (a member keeps its seat while its CI runs again).
+    // Pure: the Merge-queue chevron's words: the column, at most one short
+    // fact, and a train member's place (a member keeps its seat while its CI
+    // runs again). Every other stage's words come from stageTrackerSimpleLabel,
+    // which calls this for that one branch.
     function stageTrackerSimpleWords(state, subject, place) {
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
