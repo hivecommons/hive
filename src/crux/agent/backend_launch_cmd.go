@@ -235,17 +235,17 @@ var claudeToolNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 // ignored (config validation still checks its shape). Entries are joined
 // comma-separated into ONE quoted word because the shell launch path
 // word-splits the flag string (bin/agent-launch.sh) — the same contract
-// claudeHostStateDenyTools keeps. Blank and non-identifier entries are
-// dropped so a trailing comma in YAML cannot produce an empty tool name
-// (which the CLI would read as "no tools at all") and a malformed one cannot
-// reach the shell.
+// claudeHostStateDenyTools keeps. Blank entries and entries that are not
+// plain built-in tool names are dropped (claudeAllowToolName) so a trailing
+// comma in YAML cannot produce an empty tool name (which the CLI would read
+// as "no tools at all") and a malformed one cannot reach the shell.
 func claudeToolsAllowFlag(tools *config.ToolsConfig) string {
 	if tools == nil {
 		return ""
 	}
 	names := make([]string, 0, len(tools.Allow))
 	for _, a := range tools.Allow {
-		if a = strings.TrimSpace(a); a != "" && claudeToolNameRe.MatchString(a) {
+		if a = strings.TrimSpace(a); claudeAllowToolName(a) {
 			names = append(names, a)
 		}
 	}
@@ -253,6 +253,23 @@ func claudeToolsAllowFlag(tools *config.ToolsConfig) string {
 		return ""
 	}
 	return " --tools '" + strings.Join(names, ",") + "'"
+}
+
+// claudeAllowToolName reports whether name may ride the --tools allowlist: a
+// plain built-in tool name and nothing else. It is the launch-side twin of
+// the shape rejections in pkg/config's validateToolsAllow and
+// skillreg's validateSpecTools: "mcp__…" passes the identifier regex but is
+// an MCP tool, which --tools does not govern, so listing it would look
+// allowed while changing nothing; "default" passes too but the CLI reads it
+// as its FULL built-in set — the opposite of an allowlist. Both are dropped
+// here as well because the dashboard's tools endpoint can set the in-memory
+// config without running load validation, and the agent relaunches from
+// memory. Fail closed: a dropped tool is simply not enabled.
+func claudeAllowToolName(name string) bool {
+	if name == "" || strings.HasPrefix(name, "mcp__") || strings.EqualFold(name, "default") {
+		return false
+	}
+	return claudeToolNameRe.MatchString(name)
 }
 
 // copilotEffortFlag renders Copilot CLI's `--reasoning-effort <v>` for a

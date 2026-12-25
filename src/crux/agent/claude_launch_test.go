@@ -147,6 +147,16 @@ func TestClaudeToolRulesLaunchCmd_ToolAllowlist(t *testing.T) {
 		t.Errorf("claudeToolsAllowFlag must drop rule patterns; got %q", got)
 	}
 
+	// "default" is an identifier but the CLI reads it as its FULL built-in
+	// set (the PR body verified that semantics), the opposite of an
+	// allowlist: it must never ride the flag, alone or beside real names.
+	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{"default"}}); got != "" {
+		t.Errorf("claudeToolsAllowFlag must drop \"default\" (it restores the CLI's full default set); got %q", got)
+	}
+	if got := claudeToolsAllowFlag(&config.ToolsConfig{Allow: []string{"Read", "default"}}); got != " --tools 'Read'" {
+		t.Errorf("claudeToolsAllowFlag must drop \"default\" beside real names; got %q", got)
+	}
+
 	// Backends without a --tools flag ignore the allowlist rather than
 	// failing to parse a flag they do not have.
 	for _, backend := range []string{"copilot", "gemini", "goose", bobBackend, "unknown-cli"} {
