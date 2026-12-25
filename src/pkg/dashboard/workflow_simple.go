@@ -214,7 +214,7 @@ func (s *Server) simpleTurnIsOnAnIssue(repo string, number int) bool {
 		}
 		for _, raw := range r.NonActionableIssues {
 			w, ok := repoWorkIssue(raw)
-			if ok && w.Number == number && (w.Bucket == cardBucketClaimed || w.Bucket == cardBucketInProgress) {
+			if ok && w.Number == number && (w.Bucket == repoWorkBucketClaimed || w.Bucket == repoWorkBucketInProgress) {
 				return true
 			}
 		}
