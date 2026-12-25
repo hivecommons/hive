@@ -300,9 +300,9 @@ RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
 #
 # No credential is baked in: muse needs META_API_KEY in the environment or a
 # credential at $HOME/.config/muse/auth.json.
-ARG MUSE_VERSION=1.4.1-R4503.1
-ARG MUSE_SHA256_AMD64=8b53c9cdbc025bc2d9068bc7016e2c1e51c3a0c608821da17528ad23be900a12
-ARG MUSE_SHA256_ARM64=a6d46239975adac282aa829d2a5bd1cd3119334c18ecfa776d4377daebddb595
+ARG MUSE_VERSION=1.5.5-R11585.1
+ARG MUSE_SHA256_AMD64=cd34211ca3e22a1847108c0ea2631a54f5e682b5c4ccda2312443685cde409af
+ARG MUSE_SHA256_ARM64=ca1f71034563d1542d8a0d3a78cf1f2ecc1aa9342fa2976de66de3f04e102a13
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     case "$ARCH" in \
       amd64|x86_64) MUSE_FILE=muse-x86-linux; MUSE_SHA256="$MUSE_SHA256_AMD64" ;; \
