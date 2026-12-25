@@ -1,0 +1,1 @@
+- A parked pull request with several plain comments now gets one reply naming the `/hive decision` form, instead of one more reply on an older comment every sweep ([#26899](https://github.com/hivecommons/hive/issues/26899)).

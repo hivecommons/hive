@@ -389,11 +389,11 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 	checked := 0
 	for i := len(comments) - 1; i >= 0 && checked < unparkCandidateLimit; i-- {
 		cm := comments[i]
-		if cm == nil || cm.GetID() <= 0 || answered[cm.GetID()] {
+		if cm == nil || cm.GetID() <= 0 {
 			continue
 		}
 		created := cm.GetCreatedAt().Time
-		if created.Before(cutoff) || cm.GetUpdatedAt().Time.After(created) {
+		if created.Before(cutoff) {
 			continue
 		}
 		if line := firstNonEmptyLine(cm.GetBody()); line == "" || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") || strings.HasPrefix(line, "/") {
@@ -404,6 +404,14 @@ func (c *Client) replyPRPlainDecisionComment(ctx context.Context, owner, repo st
 			continue
 		}
 		if !c.isHumanAuthor(cm.GetUser()) || isHiveSelfDecisionComment(cm.GetBody()) {
+			continue
+		}
+		if answered[cm.GetID()] {
+			// The newest plain comment has its reply; falling through
+			// would answer one older comment per sweep (#26899).
+			return false, nil
+		}
+		if cm.GetUpdatedAt().Time.After(created) {
 			continue
 		}
 		checked++

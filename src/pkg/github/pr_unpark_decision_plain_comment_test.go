@@ -66,6 +66,37 @@ func TestSweepIssueUnparkCommandsPlainCommentOnParkedPRGetsCommandFormReply(t *t
 	}
 }
 
+// hivecommons/hive#26899: once the newest plain comment has its reply, later
+// sweeps must not walk back and answer the older ones one at a time.
+func TestSweepIssueUnparkCommandsAnsweredPlainCommentDoesNotFallThroughToOlder(t *testing.T) {
+	pr := parkedPR(41, "danathar", []string{PRNeedsDecisionStageLabel},
+		humanComment(70, "clubanderson", "Progress note: rebased."),
+		humanComment(71, "clubanderson", "Yes, go ahead."))
+	perms := map[string]string{"clubanderson": "admin"}
+	opts := IssueUnparkSweepOptions{
+		HumanChangeRequests: review.NewHumanChangeRequests(""),
+		TrustedMerger:       trustedMergerSet("clubanderson"),
+	}
+
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, perms)
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), opts); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(rec.posted[41]) != 1 || !strings.Contains(rec.posted[41][0], unparkReplyMarkerPrefix+"71 -->") {
+		t.Fatalf("posted = %v, want one reply to the newest comment", rec.posted[41])
+	}
+
+	pr.Comments = append(pr.Comments, unparkWireComment{ID: 9001, Body: rec.posted[41][0], User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow()})
+	c2, rec2 := newUnparkPRClient(t, []unparkWireIssue{pr}, perms)
+	result, err := c2.SweepIssueUnparkCommands(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+	if result.Replies != 0 || len(rec2.posted[41]) != 0 {
+		t.Fatalf("second sweep answered an older comment: %+v posted=%v", result, rec2.posted[41])
+	}
+}
+
 // On the asked path (no 085 label; the review verdict asks about the head),
 // only a plain comment posted after the question gets the reply; one posted
 // before it stays silent, and a later `/hive decision` still wins over an
