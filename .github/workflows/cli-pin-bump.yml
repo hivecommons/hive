@@ -217,14 +217,23 @@ jobs:
             gh)  bin=/opt/hive/bin/gh-real ;;   # off-PATH by design (Layer 2b)
             *)   bin="$CLI" ;;
           esac
+          # How the smoke asks for the version. pluk's CLI has no --version
+          # flag, only the `version` subcommand (verified against 0.13.0's
+          # dist/cli.js: `pluk --version` exits 1 with "Unknown command:
+          # --version"), so the default spelling would fail the first real
+          # pluk bump's smoke gate and no pin PR would ever open.
+          case "$CLI" in
+            pluk) ver="version" ;;
+            *)    ver="--version" ;;
+          esac
           name="cli-pin-smoke-${GITHUB_RUN_ID}-${CLI}"
           cleanup() { docker rm -f -v "$name" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           {
-            echo "\$ $bin --version"
+            echo "\$ $bin $ver"
             timeout --signal=TERM --kill-after=10s 120s \
               docker run --rm --name "$name" --network none -e HOME=/tmp \
-                --entrypoint "$bin" hive-pin-smoke:"$CLI" --version
+                --entrypoint "$bin" hive-pin-smoke:"$CLI" "$ver"
             if [ "$CLI" = "claude" ]; then
               # An invocation that needs no credential and exercises the
               # CLI's own startup path, not just the version banner.

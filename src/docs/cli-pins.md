@@ -135,8 +135,9 @@ For eligible version changes, the job:
    exact `ARG` line.
 3. **Smoke before the PR exists.** The job builds `src/Dockerfile` for
    linux/amd64 with the new pin and runs `<cli> --version` inside the image
-   (for claude also an unauthenticated `claude --help`). A CLI whose install
-   layer or startup path broke never becomes a PR.
+   (for claude also an unauthenticated `claude --help`; for pluk its
+   `version` subcommand, since pluk has no `--version` flag). A CLI whose
+   install layer or startup path broke never becomes a PR.
 4. **Open one PR per CLI** on branch `cli-pin-bump/<cli>` against the base
    branch (the branch the workflow runs from, which is the default branch for
    scheduled runs; the dispatch input `base` picks another). The PR
