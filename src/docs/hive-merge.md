@@ -3526,10 +3526,15 @@ but only when GitHub's annotation on every cancelled job says the job exceeded
 its maximum execution time *and* the job ran at least the `timeout-minutes` its
 workflow gives it. A person's cancel or a concurrency group leaves no such
 annotation, and a job's own code can print one with the same words, but it
-cannot stretch the span GitHub records for the job: the runner enforces
-`timeout-minutes`, and a person's cancel stops a job before its limit fires. So
-that a person's cancel stands, every other cancelled run is left alone, and once
-only those hold the head back the pull request is parked at 085 as
+cannot stretch the span GitHub records for the job without limit: the runner
+enforces `timeout-minutes`, and a person's cancel stops a job before its limit
+fires — except that the job's `always()` and `cancelled()` steps keep running
+through GitHub's cancellation grace period (about five minutes), which the
+recorded span includes. A forged annotation therefore passes only when a
+person's cancel lands inside that window of the limit, and the re-run budget
+caps what even that can cost. So that a person's cancel stands, every other
+cancelled run is left alone, and once only those hold the head back the pull
+request is parked at 085 as
 `ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
 *required* check on an approved head (`check-cancelled:rerun`) is not governed
 by this switch.

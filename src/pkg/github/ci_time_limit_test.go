@@ -71,6 +71,12 @@ func TestWorkflowJobTimeouts(t *testing.T) {
     timeout-minutes: 10
   badge:
 `
+	const expression = `jobs:
+  build:
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+  lint:
+    timeout-minutes: 20
+`
 	mux := http.NewServeMux()
 	file := func(body string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +90,7 @@ func TestWorkflowJobTimeouts(t *testing.T) {
 		file(workflow)(w, r)
 	})
 	mux.HandleFunc("/repos/fork/widget/contents/.github/workflows/link-check.yml", file(workflow))
+	mux.HandleFunc("/repos/acme/widget/contents/.github/workflows/expression.yml", file(expression))
 	mux.HandleFunc("/repos/acme/widget/contents/.github/workflows/empty.yml", file(""))
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -110,6 +117,19 @@ func TestWorkflowJobTimeouts(t *testing.T) {
 			HeadRepository: &gh.Repository{Owner: &gh.User{Login: gh.Ptr("fork")}, Name: gh.Ptr("widget")}})
 	if limit, ok := forked(job("mutation")); !ok || limit != time.Hour {
 		t.Errorf("a head on a fork: timeout = %v, %v, want 1h", limit, ok)
+	}
+
+	// A job whose timeout-minutes is an expression cannot be read, but it must
+	// not take the limits of the jobs beside it with it (the review of
+	// hivecommons/hive#26947): only a run of the unreadable job itself stays
+	// with a person.
+	expressed := c.workflowJobTimeouts(context.Background(), "acme", "widget",
+		&gh.WorkflowRun{Path: gh.Ptr(".github/workflows/expression.yml"), HeadSHA: gh.Ptr("sha")})
+	if limit, ok := expressed(job("lint")); !ok || limit != 20*time.Minute {
+		t.Errorf("a job beside one with an expression timeout: timeout = %v, %v, want 20m", limit, ok)
+	}
+	if limit, ok := expressed(job("build")); ok {
+		t.Errorf("a job with an expression timeout: timeout = %v, want none", limit)
 	}
 
 	empty := c.workflowJobTimeouts(context.Background(), "acme", "widget",

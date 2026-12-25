@@ -30,7 +30,13 @@ const defaultJobTimeout = 360 * time.Minute
 // stopped before its limit fires besides: the runner enforces timeout-minutes
 // and GitHub records the timestamps, while a job's own code can print an
 // annotation with GitHub's words (the security review of hivecommons/hive#26947),
-// so the text alone is not trusted. annotations returns the annotation
+// so the text alone is not trusted. The span check narrows forgery to a window
+// rather than closing it: a job's `always()` and `cancelled()` steps keep
+// running through GitHub's cancellation grace period (about five minutes)
+// after a person cancels, and the recorded completed_at includes them, so
+// hostile code that printed the annotation can pass the span check when the
+// cancel lands within that window of the limit. The opt-in and the run_attempt
+// budget bound what even that can cost. annotations returns the annotation
 // messages of one job, timeout its timeout-minutes; either answering false
 // leaves the run with a person.
 func runHitTimeLimit(conclusion string, jobs []*gh.WorkflowJob, annotations func(jobID int64) []string, timeout func(job *gh.WorkflowJob) (time.Duration, bool)) bool {
@@ -122,12 +128,18 @@ func (c *Client) workflowJobTimeouts(ctx context.Context, owner, repo string, ru
 // from the fork's repository when the head is one - and maps every name a job
 // of it can report, its key, its name, and that name with the matrix tail
 // dropped, to the timeout-minutes it runs under, the largest one where names
-// agree, so the answer is never less than the limit the file gives. A
-// pull_request run executes the head merged into its base, so a head that
-// does not carry the workflow file itself reads the timeouts of the commit it
-// branched from: only a base that raised a timeout after that can make the
-// answer smaller than the limit the job ran under, and the head's author
-// cannot choose that. It answers nil when anything cannot be read.
+// agree, so the answer is never less than the limit that file gives. The file
+// at the head is not always the one that governed the run, so the answer is a
+// bound the span check compares against, not proof: a pull_request run
+// executes the head merged into its base, so a base that raised a timeout
+// after the head branched enforces a larger limit than this reads, and a
+// pull_request_target run executes the base's copy while this reads the
+// head's, so a head that differs can set the value outright. A smaller answer
+// only weakens the span check toward trusting the annotation text (the review
+// of hivecommons/hive#26947), which the opt-in and the run_attempt budget
+// bound. It answers nil when the file cannot be read or names no job; a job
+// that cannot be decoded is skipped alone, and a run of only that job stays
+// with a person.
 func (c *Client) readWorkflowJobTimeouts(ctx context.Context, owner, repo string, run *gh.WorkflowRun) map[string]time.Duration {
 	if c == nil || c.client == nil || run == nil || run.GetPath() == "" || run.GetHeadSHA() == "" {
 		return nil
@@ -149,11 +161,15 @@ func (c *Client) readWorkflowJobTimeouts(ctx context.Context, owner, repo string
 	if err != nil {
 		return nil
 	}
+	// Jobs are decoded one at a time so that a job whose timeout-minutes is an
+	// expression (`timeout-minutes: ${{ matrix.timeout }}`, which cannot read
+	// as an int) or is otherwise unreadable is skipped alone: the workflow's
+	// other jobs keep their limits, and a run of only the unreadable job stays
+	// with a person. Decoding the whole file at once would return one type
+	// error and disable the re-run for every job in it (the review of
+	// hivecommons/hive#26947).
 	var workflow struct {
-		Jobs map[string]struct {
-			Name           string `yaml:"name"`
-			TimeoutMinutes *int   `yaml:"timeout-minutes"`
-		} `yaml:"jobs"`
+		Jobs map[string]yaml.Node `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(text), &workflow); err != nil || len(workflow.Jobs) == 0 {
 		return nil
@@ -164,7 +180,14 @@ func (c *Client) readWorkflowJobTimeouts(ctx context.Context, owner, repo string
 			byName[name] = limit
 		}
 	}
-	for key, job := range workflow.Jobs {
+	for key, node := range workflow.Jobs {
+		var job struct {
+			Name           string `yaml:"name"`
+			TimeoutMinutes *int   `yaml:"timeout-minutes"`
+		}
+		if err := node.Decode(&job); err != nil {
+			continue
+		}
 		limit := defaultJobTimeout
 		if job.TimeoutMinutes != nil {
 			if *job.TimeoutMinutes <= 0 {
