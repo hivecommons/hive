@@ -1,0 +1,1 @@
+- A relay that works in a draft pull request no longer loses its issue 30 minutes after claiming it when it has just pushed a commit to that draft: the hive now looks at the draft's newest commit too ([#26962](https://github.com/hivecommons/hive/issues/26962)).
