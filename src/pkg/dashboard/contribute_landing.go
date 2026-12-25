@@ -1371,6 +1371,12 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
 .cc-log-body .cc-log-dur{display:block}
 .cc-log-body .ref.cc-log-err{color:var(--cc-red)}
+.cc-log-none{color:var(--acmm-level-5)}
+.cc-log-why>summary{cursor:pointer;list-style:none}
+.cc-log-why>summary::-webkit-details-marker{display:none}
+.cc-log-why-more,.cc-log-why-less{color:var(--cc-accent);text-decoration:underline;text-underline-offset:2px}
+.cc-log-why[open] .cc-log-why-short,.cc-log-why[open] .cc-log-why-more,.cc-log-why:not([open]) .cc-log-why-less{display:none}
+.cc-log-why-full{overflow-wrap:anywhere}
 .cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
@@ -2971,6 +2977,7 @@ var ADMIN_COOLDOWN_MIN_HOURS=1;
 var ADMIN_COOLDOWN_MAX_HOURS=8760;
 var ccActivity=[];       // chronological (oldest→newest) activity backlog for the rail
 var ccActivitySeen={};   // dedupe set keyed by ccActivityKey(); shared by poll + SSE
+var ccOpenReasons={};    // Live activity reasons the viewer opened, keyed by ccActivityKey()
 // Operations card layout (#23648): a direct /contribute/operations load runs
 // initOpsCardLayout from the deep-link activateTab call during script eval, so the
 // template and drag state must be assigned here, not beside the layout functions.
@@ -8756,11 +8763,27 @@ function ccDurationLine(e){
 function ccCompletedLook(e){
   var v=String((e&&e.verdict)||'');
   if(!v||v==='shipped')return {ic:'✅',verb:'completed',ok:true};
-  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
+  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on','cc-log-none'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
   var l=looks[v]||looks.idle;
-  return {ic:l[0],verb:l[1],ok:false};
+  return {ic:l[0],verb:l[1],cls:l[2]||'',ok:false};
 }
 window.ccCompletedLook=ccCompletedLook;
+// ccLongReason renders a reason too long for one feed line: its first 120
+// characters with "show all", which opens the whole reason. ccOpenReasons
+// keeps it open when the feed is redrawn. ccNarrate calls it only for a reason
+// over 140 characters, so nothing is folded to hide a few words.
+function ccLongReason(e,cls){
+  var full=String(e.reason),k=ccActivityKey(e);
+  return ' <details class="cc-log-why" data-why="'+esc(k)+'"'+(ccOpenReasons[k]?' open':'')+'>'+
+    '<summary data-ux-tier="beginner"><span class="'+cls+' cc-log-why-short">('+esc(Array.from(full).slice(0,120).join('').trim())+'&hellip;)</span> '+
+    '<span class="cc-log-why-more">show all</span><span class="cc-log-why-less">show less</span></summary>'+
+    '<div class="'+cls+' cc-log-why-full">('+esc(full)+')</div></details>';
+}
+// Toggle events do not bubble, so this listens in the capture phase.
+onEl('cc-log','toggle',function(e){
+  var d=e.target,k=d&&d.getAttribute&&d.getAttribute('data-why');if(!k)return;
+  if(d.open)ccOpenReasons[k]=true;else delete ccOpenReasons[k];
+},true);
 
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
@@ -8774,8 +8797,8 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'')+ccDurationLine(e);} break;
-    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref cc-log-err">('+esc(e.reason)+')</span>':'')+ccDurationLine(e); break;
+    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
+    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
     // #25795: each PR a fix attempt names links to that pull request.
     case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
@@ -8794,12 +8817,14 @@ function ccRenderLog(){
   var el=document.getElementById('cc-log');if(!el)return;
   var cnt=document.getElementById('cc-log-count');if(cnt)cnt.textContent=ccLogLines.length+(ccLogLines.length===1?' event':' events');
   if(!ccLogLines.length){el.innerHTML='<div class="ops-empty">Watching the hive&hellip;</div>';return;}
+  // While a reason is open, keep the reader's place; new rows go in above it.
+  var below=el.querySelector('.cc-log-why[open]')?el.scrollHeight-el.scrollTop:-1;
   // Newest at TOP (reads best for a live feed).
   el.innerHTML=ccLogLines.slice().reverse().map(function(l){
     var t='';try{var d=new Date(l.ts);if(!isNaN(d))t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}catch(e){}
     return '<div class="cc-log-line"><span class="cc-log-ic">'+l.ic+'</span><div class="cc-log-body">'+l.body+'</div><span class="cc-log-time">'+esc(t)+'</span></div>';
   }).join('');
-  el.scrollTop=0;
+  el.scrollTop=below<0?0:el.scrollHeight-below;
 }
 function ccPushLog(e){
   ccLogLines.push(ccNarrate(e));
@@ -9538,7 +9563,7 @@ const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
 const icon=look?look.ic:(icons[e.action]||'⚡');
-const verb=look?look.verb:(verbs[e.action]||e.action);
+const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');
