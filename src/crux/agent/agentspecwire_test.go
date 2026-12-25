@@ -20,6 +20,7 @@ launch_cmd: /opt/agents/reviewer --stdio --model claude-opus-4-6
 prompt: "Use the external review checklist."
 tools:
   preset: full
+  allow: [Read, Grep]
 skills:
   - review-checklist
 `
@@ -57,6 +58,9 @@ skills:
 	}
 	if cfg.Tools == nil || cfg.Tools.Preset != "full" {
 		t.Fatalf("tools = %+v, want full preset", cfg.Tools)
+	}
+	if got := cfg.Tools.Allow; len(got) != 2 || got[0] != "Read" || got[1] != "Grep" {
+		t.Errorf("tools.allow = %v, want [Read Grep]", got)
 	}
 	if len(cfg.Skills) != 1 || cfg.Skills[0] != "review-checklist" {
 		t.Errorf("skills = %v", cfg.Skills)

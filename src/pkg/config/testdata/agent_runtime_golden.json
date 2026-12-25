@@ -974,6 +974,7 @@
     "targets": {}
   },
   "write_surface": {},
+  "read_surface": {},
   "publication": {},
   "release_sentinel": {},
   "nous": {

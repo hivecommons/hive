@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// A person's scope note ("start read-only, no write permission") and a
+// A person's scope note ("start read-only, no write permission"), a
+// "/hive decision" command and a repository path ("hivecommons/hive"), and a
 // contributor's own missing access say nothing about what the App can do.
 func TestScopeNoteIsNotAMissingAppPermission(t *testing.T) {
 	at := time.Date(2026, 11, 25, 11, 36, 39, 0, time.UTC)
@@ -13,6 +14,8 @@ func TestScopeNoteIsNotAMissingAppPermission(t *testing.T) {
 		"Each PR follows that repo's own review rules. Start read-only (preview, no write permission, no secrets), as the issue says.",
 		"One PR per repository (site, docs, printer-app), each starting read-only (preview, no write permission, no secrets).",
 		"The change is on my fork, as octocat has no push access to this repo.",
+		"/hive decision A: start read-only, no write permission",
+		"Filed against hivecommons/hive (no write permission yet, read-only for now).",
 	} {
 		if k, ok := Infer(text); ok {
 			t.Errorf("Infer = %q; want none for %q", k, text)

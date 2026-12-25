@@ -990,6 +990,9 @@ Hard rules:
   For an issue:
     no_work_needed <one-line why>  nothing is left to do; name the merged pull
                                    request that did it
+    blocked <owner/repo>#<n> <why> it waits for that open issue or pull request,
+                                   your own included. Start with it: the hive
+                                   offers this issue again when it closes
     blocked <one-line why>         the next step is a person's or is outside
                                    this repository
   The hive verifies a superseded report itself, then closes the pull request
