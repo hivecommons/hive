@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.415.0)
+
+### Added
+
+- `hivectl relay status -o json` now shows the contributor image being pulled while a relay starts, as `image_pull` with layers and bytes done and in total when they are known, so an app can show a real progress bar for the 2 GB first download. Clients detect it with the `relay.status_image_pull` feature ([#26885](https://github.com/hivecommons/hive/issues/26885)).
+
+### Changed
+
+- test(automerge): do not inherit a cached unprotected-branch answer between tests (#26898)
+
 ## 2026-12-25 (v6.414.5)
 
 ### Fixed
