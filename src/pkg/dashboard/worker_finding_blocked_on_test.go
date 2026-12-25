@@ -81,6 +81,11 @@ func blockedOnServer(t *testing.T) (*Server, *blockedOnForge, StageTrackerItem) 
 	ts := httptest.NewServer(forge)
 	t.Cleanup(ts.Close)
 	s.deps.GHClient = ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, covBLogger())
+	// A status update on a server with a GitHub client starts the background
+	// sweeps, and they read the config (OfferView) while the test changes it
+	// next — the paused repositories below raced the sweep's read. None of
+	// these tests is about a sweep, so they start marked as just run.
+	hiveReworkSkipSweeps(s)
 	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
 	return s, forge, it
 }
