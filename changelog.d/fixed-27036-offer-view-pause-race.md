@@ -1,0 +1,1 @@
+- The simple-workflow offer view now copies the config under the repo-pause lock, so a dashboard repo pause or repo-policy write no longer races the stall-fallback sweep that reads it; the flaky dashboard test that exposed it now sets its pause before the sweep starts ([#27036](https://github.com/hivecommons/hive/issues/27036)).

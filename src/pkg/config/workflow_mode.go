@@ -76,7 +76,13 @@ func (c *Config) OfferView() *Config {
 		return c
 	}
 	on, off := true, false
+	// The copy reads every field, Project.PausedRepos and the other
+	// repoPauseMu-guarded repo settings among them, so it takes that lock:
+	// a dashboard pause or repo-policy write runs on other goroutines
+	// (hivecommons/hive#27036).
+	repoPauseMu.RLock()
 	view := *c
+	repoPauseMu.RUnlock()
 	view.Contribute.ContributorRoundRobin = &off
 	view.Contribute.ReworkTakeover = &on
 	view.Contribute.HiveAuthoredRework = &on

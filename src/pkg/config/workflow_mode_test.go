@@ -36,6 +36,27 @@ func TestOfferView(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27036: the dashboard reads the offer view on the
+// stall-fallback goroutine while a repo pause is written on another. Run under
+// -race, the copy must not race the pause write.
+func TestOfferViewDoesNotRaceARepoPause(t *testing.T) {
+	cfg := newPauseTestConfig(t, "console")
+	cfg.Hub.WorkflowMode = WorkflowModeSimple
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			_ = cfg.OfferView()
+		}
+	}()
+	for i := 0; i < 10; i++ {
+		if _, err := cfg.SetRepoPausedAndSave("console", i%2 == 0, "alice", "freeze"); err != nil {
+			t.Fatalf("SetRepoPausedAndSave: %v", err)
+		}
+	}
+	<-done
+}
+
 func TestSimpleParkedFixEnabled(t *testing.T) {
 	on, off := true, false
 	for _, tc := range []struct {
