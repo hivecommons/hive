@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.414.3)
+
+### Fixed
+
+- The Activity Monitor no longer asks for a decision on an issue that its own workflow closes after the next passing run, and no longer counts it as waiting on you; the Overview card already showed it as waiting on that run ([#26874](https://github.com/hivecommons/hive/issues/26874)).
+
 ## 2026-12-25 (v6.414.2)
 
 ### Fixed
