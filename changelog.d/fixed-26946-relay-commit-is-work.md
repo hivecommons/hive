@@ -1,1 +1,0 @@
-- A relay no longer loses its issue 30 minutes after claiming it when it has just pushed a commit: commits pushed with the token the hive gives a relay now count as a sign of work ([#26946](https://github.com/hivecommons/hive/issues/26946)).
