@@ -89,18 +89,18 @@ func hiveReworkTestServer(t *testing.T, canPush func(login string) bool) (*Serve
 	} {
 		s.stageStore.Observe(stagelabels.Key(oneFixerRepo, number), entry.stage, entry.reason)
 	}
-	hiveReworkSkipSweeps(s)
+	skipStatusSweeps(s)
 	s.UpdateStatus(status)
 	s.laneSnapshots().invalidate()
 	return s, hub
 }
 
-// hiveReworkSkipSweeps marks the background sweeps a status update starts on a
+// skipStatusSweeps marks the background sweeps a status update starts on a
 // server with a GitHub client (stall fallback, review-question auto-decide,
 // closed rows) as having just run. They build the board from the config, the
 // claim store and the stage records while the test changes those next, and none
 // of them is what these tests are about.
-func hiveReworkSkipSweeps(s *Server) {
+func skipStatusSweeps(s *Server) {
 	now := time.Now()
 	s.stallFallbackMu.Lock()
 	s.stallFallbackLastAt = now

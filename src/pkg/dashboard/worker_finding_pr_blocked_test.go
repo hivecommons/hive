@@ -19,12 +19,15 @@ func TestAFinishedChangeThatWaitsForAPullRequestStartsTheIssueCountOver(t *testi
 	fake := &stallFallbackGH{}
 	s, hub, it := issueFindingServer(t, fake)
 	const key = "myorg/repo1#7"
-	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
+	// The ledger is wired before the status update: the update starts the
+	// background stall-fallback sweep, and that sweep reads deps.IssueClaims
+	// while the test would still be writing it.
 	ledger, err := claims.New(filepath.Join(t.TempDir(), "claims.json"), claims.DefaultPolicy(), claims.Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.deps.IssueClaims = ledger
+	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
 	now := time.Now()
 	sweep := func() []string {
 		s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, now)
