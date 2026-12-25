@@ -1,0 +1,173 @@
+{
+  "generatedAt": "2026-12-01T08:12:00Z",
+  "page": 0,
+  "pages": 1,
+  "skins": [
+    {
+      "id": "clubanderson/honey-amp",
+      "owner": "clubanderson",
+      "slug": "honey-amp",
+      "version": "1.0.0",
+      "name": "Honey Amp",
+      "description": "Warm amber on near-black.",
+      "author": "clubanderson",
+      "license": "CC-BY-4.0",
+      "tags": [
+        "retro"
+      ],
+      "surfaces": [
+        "spoke"
+      ],
+      "dark": false,
+      "tier": "community",
+      "channels": [
+        "edge",
+        "candidate",
+        "stable"
+      ],
+      "digest": "sha256:<normalized>",
+      "signature": "<normalized>",
+      "publishedAt": "2026-11-20T09:00:00Z",
+      "publishedBy": "clubanderson",
+      "downloads": 0,
+      "installs": 2,
+      "active": 2,
+      "ratingsSum": 9,
+      "ratings": 2,
+      "votes": 2,
+      "reports": 0,
+      "days": {
+        "2026-12-01": {
+          "votes": 2,
+          "installs": 2
+        }
+      },
+      "rating": 4.1875,
+      "trending": 3
+    },
+    {
+      "id": "clubanderson/honey-amp",
+      "owner": "clubanderson",
+      "slug": "honey-amp",
+      "version": "1.10.0",
+      "name": "Honey Amp",
+      "description": "Warm amber on near-black.",
+      "author": "clubanderson",
+      "license": "CC-BY-4.0",
+      "tags": [
+        "retro"
+      ],
+      "surfaces": [
+        "spoke"
+      ],
+      "dark": false,
+      "tier": "community",
+      "channels": [
+        "edge"
+      ],
+      "digest": "sha256:<normalized>",
+      "signature": "<normalized>",
+      "publishedAt": "2026-11-28T09:00:00Z",
+      "publishedBy": "clubanderson",
+      "downloads": 0,
+      "installs": 2,
+      "active": 2,
+      "ratingsSum": 9,
+      "ratings": 2,
+      "votes": 2,
+      "reports": 0,
+      "days": {
+        "2026-12-01": {
+          "votes": 2,
+          "installs": 2
+        }
+      },
+      "rating": 4.1875,
+      "trending": 3
+    },
+    {
+      "id": "clubanderson/honey-amp",
+      "owner": "clubanderson",
+      "slug": "honey-amp",
+      "version": "1.2.0",
+      "name": "Honey Amp",
+      "description": "Warm amber on near-black.",
+      "author": "clubanderson",
+      "license": "CC-BY-4.0",
+      "tags": [
+        "retro"
+      ],
+      "surfaces": [
+        "spoke"
+      ],
+      "dark": false,
+      "tier": "community",
+      "channels": [
+        "edge",
+        "candidate"
+      ],
+      "digest": "sha256:<normalized>",
+      "signature": "<normalized>",
+      "publishedAt": "2026-11-25T09:00:00Z",
+      "publishedBy": "clubanderson",
+      "downloads": 0,
+      "installs": 2,
+      "active": 2,
+      "ratingsSum": 9,
+      "ratings": 2,
+      "votes": 2,
+      "reports": 0,
+      "days": {
+        "2026-12-01": {
+          "votes": 2,
+          "installs": 2
+        }
+      },
+      "rating": 4.1875,
+      "trending": 3
+    },
+    {
+      "id": "someuser/ember-remix",
+      "owner": "someuser",
+      "slug": "ember-remix",
+      "version": "1.0.0",
+      "name": "Ember Remix",
+      "description": "Honey Amp, turned up to ember.",
+      "author": "someuser",
+      "license": "CC-BY-4.0",
+      "tags": [
+        "retro"
+      ],
+      "surfaces": [
+        "spoke"
+      ],
+      "dark": false,
+      "tier": "community",
+      "channels": [
+        "edge"
+      ],
+      "digest": "sha256:<normalized>",
+      "remixOf": "clubanderson/honey-amp@1.0.0",
+      "signature": "<normalized>",
+      "publishedAt": "2026-11-29T09:00:00Z",
+      "publishedBy": "someuser",
+      "downloads": 1,
+      "installs": 0,
+      "active": 0,
+      "ratingsSum": 3,
+      "ratings": 1,
+      "votes": 1,
+      "reports": 0,
+      "days": {
+        "2026-12-01": {
+          "votes": 1,
+          "downloads": 1
+        }
+      },
+      "rating": 4.0227272727272725,
+      "trending": 1.1
+    }
+  ],
+  "sort": "top",
+  "total": 4
+}

@@ -1681,6 +1681,30 @@ func TestBuildExportYAML_Basic(t *testing.T) {
 	}
 }
 
+func TestBuildExportYAML_ToolAllowlist(t *testing.T) {
+	srv := newFullServer(t)
+	agentCfg := config.AgentConfig{
+		Backend: "claude",
+		Tools: &config.ToolsConfig{
+			Preset: "advisory",
+			Allow:  []string{"Read", "Grep"},
+			Rules:  []config.ToolRule{{Pattern: "Bash(rm *)", Action: "deny"}},
+		},
+	}
+	yaml := srv.buildExportYAML("guide", agentCfg, nil, false, "")
+	if yaml == "" {
+		t.Error("expected non-empty YAML")
+	}
+	// The allowlist is part of the portable agent definition
+	// (hivecommons/hive#26696): an export that dropped it would re-import
+	// as an agent launched with the CLI's full default tool set.
+	for _, want := range []string{"tools:", "preset: advisory", "allow:", `- "Read"`, `- "Grep"`, "rules:"} {
+		if !strings.Contains(yaml, want) {
+			t.Errorf("export YAML missing %q:\n%s", want, yaml)
+		}
+	}
+}
+
 func TestBuildExportYAML_NoPrompt(t *testing.T) {
 	srv := newFullServer(t)
 	agentCfg := config.AgentConfig{Backend: "copilot"}

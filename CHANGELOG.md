@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.418.0)
+
+### Added
+
+- Added `agents.<name>.tools.allow`, an opt-in built-in tool allowlist: a claude-backend agent whose list is set launches with `--tools` and gets only the tools it names, so a policy line like "no web fetches" becomes a removal the runtime enforces under `--dangerously-skip-permissions` (hivecommons/hive#26696, the launch-side half beside the merged proxy gate).
+
+### Fixed
+
+- A comment such as "start read-only, no write permission" or "I have no push access to this repo", a `/hive decision …` line, or a repository path such as "hivecommons/hive" is no longer recorded as the GitHub App being unable to push, which could later drop a maintainer's `/hive decision` and ask for an App permission that was never missing ([#26972](https://github.com/hivecommons/hive/issues/26972)).
+- The Activity Monitor stays on the page you were viewing after a row action (release hold, approve, let hive decide and the rest) instead of jumping back to page 1; a page that no longer exists shows the last page, and changing a filter, sort, search, grouping or view still starts at page 1 ([#27000](https://github.com/hivecommons/hive/issues/27000)).
+- The Activity Monitor keeps the rows you are reading at the same place on screen while the dashboard refreshes, on desktop, tablet and phone: rows arriving, leaving or re-ordering above them, banners and sections changing height, and rows collapsing out no longer move the list, and an open row menu no longer closes on a refresh. Only your own filter, sort or page change moves it ([#27006](https://github.com/hivecommons/hive/issues/27006)).
+
+### Security
+
+- The Sandbox Job GitHub read relay now refuses GraphQL for a repository-scoped Job, closing an authorization bypass where a nested selection under an in-scope or public repository could read private repositories outside the Job's scope through the shared read token. `gh` commands that use GraphQL, such as `gh pr view`, `gh pr list` and `gh issue list`, now fail inside such Jobs; use `gh api repos/OWNER/REPO/...` REST reads instead. The relay also canonicalizes the CONNECT host and refuses GraphQL requests with a URL query string or an ambiguous JSON envelope ([crux#356](https://github.com/hivecommons/crux/issues/356)).
+
+## 2026-12-25 (v6.417.1)
+
+### Fixed
+
+- The hub accepts credentialed skin votes, ratings, reports, and publishes from the configured storefront origin, with a session CSRF token required for browser writes ([#26864](https://github.com/hivecommons/hive/issues/26864)).
+- A lane worker that reports an issue as blocked by another issue or pull request no longer sends it to the owner: the hive waits for the named blocker and offers the issue again when it closes ([#26879](https://github.com/hivecommons/hive/issues/26879)).
+- An issue whose body says that something does not hold it open is no longer mistaken for a permanent tracking issue and hidden from agents and contributors ([#26973](https://github.com/hivecommons/hive/issues/26973)).
+- Substrate kicks now log a warning when suspending or deleting an actor fails, so a snapshot store that never works or an actor left on the cluster is visible to the operator ([#26977](https://github.com/hivecommons/hive/issues/26977)).
+- Admin MCP requests for an already-satisfied repository auto-merge setting now log at Info and count as `no_change`, preventing spurious fleet self-reports ([#26984](https://github.com/hivecommons/hive/issues/26984)).
+
 ## 2026-12-25 (v6.417.0)
 
 ### Added
