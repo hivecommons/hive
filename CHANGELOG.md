@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-25 (v6.423.0)
+
+### Added
+
+- Live activity no longer cuts a run's reason at 120 characters: a long reason has a "show all" link that opens the whole text, for runs that opened no pull request and for failed runs, and "found nothing to do on" is shown in purple so those runs stand out ([#27055](https://github.com/hivecommons/hive/issues/27055)).
+
+### Changed
+
+- The hive image now installs `@hivecommons/pluk` 0.13.0 instead of 0.8.0 from the superseded `@kubestellar` scope (five releases behind, missing the rotation-stall and wedged-tmux-timeout fixes), a bad `PLUK_VERSION` pin now fails the build instead of silently installing the old package, and the automated CLI pin bump keeps the pin current ([#27031](https://github.com/hivecommons/hive/issues/27031)). The pluk publisher keeps the session log's shared group-read mode: the pipe-pane command no longer exports `PLUK_RUN_DIR`, because pluk 0.13.0's log trim would reset the mode to 0600 and lock peer readers out.
+
+### Fixed
+
+- In the simple workflow, a worker that vanishes or shows no work is counted even while its issue is still listed as claimed, so an issue that two workers in a row left without a pull request goes to its owner instead of being handed out again and again; a relay that drops and resumes its lease counts once, not once per drop ([#27027](https://github.com/hivecommons/hive/issues/27027)).
+- A fork pull request that waits on a maintainer-run check now gets the base merged in before the run instead of after it, once the merge queue has rejected it, so a maintainer no longer runs the check on a commit the queue will refuse ([#27041](https://github.com/hivecommons/hive/issues/27041)).
+
 ## 2026-12-25 (v6.422.0)
 
 ### Added
