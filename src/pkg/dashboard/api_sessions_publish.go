@@ -144,6 +144,15 @@ type sessionBranchPusher interface {
 	PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error)
 }
 
+// sessionMayPushWorkflows reports whether a publish may push changes under
+// .github/workflows/: only when a hive owner publishes a session that was
+// never shared. Every read-write user may type into a shared session, so its
+// branch is not the owner's word alone, and unsharing it does not change what
+// could have been written while it was (#26983).
+func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord) bool {
+	return actor.owner && !rec.Shared && !rec.EverShared
+}
+
 // sessionPushedBranch is the branch a publish pushed.
 type sessionPushedBranch struct {
 	Branch string `json:"branch"`
@@ -369,7 +378,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	if body.Push {
 		branch := sessionBranch(rec.ID)
 		var commit string
-		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, actor.owner); err == nil {
+		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, sessionMayPushWorkflows(actor, rec)); err == nil {
 			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)

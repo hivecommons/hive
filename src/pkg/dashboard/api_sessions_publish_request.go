@@ -305,7 +305,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 	defer cancel()
 	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
 	branch := sessionBranch(rec.ID)
-	commit, err := pusher.PushSessionBranch(ctx, rec.ID, repo, actor.owner)
+	commit, err := pusher.PushSessionBranch(ctx, rec.ID, repo, sessionMayPushWorkflows(actor, rec))
 	if err != nil {
 		err = fmt.Errorf("pushing %s: %w", branch, err)
 	} else {

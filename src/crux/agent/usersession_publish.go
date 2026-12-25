@@ -136,7 +136,7 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 //
 // workflows lets the push carry changes under .github/workflows/: it mints a
 // trusted-tier token instead of a contributor one. The caller passes true only
-// for a hive owner.
+// for a hive owner publishing a session that was never shared.
 func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", err
@@ -243,7 +243,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	if err != nil {
 		err = outputErr("git push "+branch+" to "+repo, err, out)
 		if strings.Contains(string(out), "without `workflows` permission") {
-			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes and its GitHub App has the Workflows: write permission. Otherwise push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
+			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared and its GitHub App has the Workflows: write permission. Otherwise push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
 		}
 		return "", err
 	}

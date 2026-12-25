@@ -1067,8 +1067,8 @@ importance:
   or worktree, so a planted hook, config entry, URL rewrite, credential
   helper or symlink cannot capture the token or redirect the push.
   The token asks for GitHub's Workflows permission only when a hive owner
-  publishes, so a read-write user cannot push a workflow file through a
-  session. See
+  publishes a session that was never shared, so neither a read-write user nor
+  a shared session can push a workflow file through a hive owner's publish. See
   [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 - **Resume ids** never start with `-` and a resume command may carry only the
   vendor binary, a fixed set of resume words and a flag-free id, so a planted
