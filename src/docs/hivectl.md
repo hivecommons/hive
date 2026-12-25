@@ -39,6 +39,28 @@ podman cp hivectl-extract:/usr/local/share/hive/hivectl ~/.local/bin/hivectl
 podman rm hivectl-extract
 ```
 
+Without any local image, each tagged GitHub release publishes the binary as
+a release asset: `hivectl-linux-<arch>` for `amd64` and `arm64`, extracted
+from the released image, so the download is byte-identical to the client
+that image ships (#26889). Each asset sits beside a SHA-256 checksum
+(`.sha256`) and a keyless cosign bundle (`.sigstore.json`) — the checksum
+catches a damaged download, the signature proves the release workflow
+published the file:
+
+```bash
+sha256sum -c hivectl-linux-amd64.sha256
+cosign verify-blob hivectl-linux-amd64 \
+  --bundle hivectl-linux-amd64.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github\.com/hivecommons/hive/\.github/workflows/tagged-release\.yml@'
+chmod +x hivectl-linux-amd64
+mkdir -p ~/.local/bin && mv hivectl-linux-amd64 ~/.local/bin/hivectl
+```
+
+This is the route for a contributor who only connects to remote hives (it is
+the route Forager's terminal-free setup builds on); on an image-based host
+prefer the installer above, whose client always matches the running hive.
+
 Contributors working from a checkout usually do not need a Go toolchain: `just contribute-tui` and `just contribute-hives` call `bin/hivectl-bootstrap.sh`, which resolves `HIVECTL`, `./bin/hivectl`, user/system installs, and `PATH` in that order. If none exists, it resolves an image from the checkout: a reachable release tag image such as `ghcr.io/hivecommons/hive:v5.4.0` wins when `git describe --tags --abbrev=0` names a release tag and the checkout has no newer `src/pkg/hivectl` changes than that image; otherwise it falls back to the branch channel (`v5` → `stable`, `v6` → `candidate`, `v4` → `stable`), and pulls that channel again when the copy on the machine is too old for the checkout. It extracts the binary into `./bin/hivectl`, records the image digest plus `hivectl version` in `./bin/.hivectl.source`, and refreshes when the digest changes. Before running a staged binary, the bootstrap refuses if that binary's commit predates checkout-local `src/pkg/hivectl` changes (excluding Go and Node test files and `testdata` fixtures), naming the checkout version, image/binary version, and the escape hatches. Override the image with `HIVECTL_BOOTSTRAP_IMAGE=...`; the skew check still runs and the error notes the override. An explicit `HIVECTL=/path/to/hivectl` bypasses image and skew checks because the user chose the binary.
 
 To build from source manually, run from the repository root:
