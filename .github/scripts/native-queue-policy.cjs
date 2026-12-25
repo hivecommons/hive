@@ -816,6 +816,10 @@ async function replayLastVerdict({ github, context, currentCheckRunId }) {
       r.head_sha === pr.head.sha && r.app?.id === ACTIONS_APP_ID && r.id !== currentCheckRunId)
     .sort((a, b) => b.id - a.id)[0];
   if (!prior) return null;
+  // A re-run of a label-flip run finds the earlier attempt of its own workflow
+  // run here. The jobs API lists only the latest attempt, so that check run can
+  // never be bound to a job; run the full evidence wait instead.
+  if (actionsRunID(repo, prior) === context.runId) return null;
   // A same-named job from any other workflow shares the Actions App id; only
   // a run of this workflow file on this event may be replayed.
   await assertActionsProvenance(github, repo, pr.number, pr.head.sha, prior, POLICY_CHECK_SOURCE, new Map());
