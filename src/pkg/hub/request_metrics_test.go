@@ -28,10 +28,9 @@ func useTestHubMetrics(t *testing.T) *sdkmetric.ManualReader {
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	m := newHubRequestMetrics(mp.Meter(hubInstrumentationScope))
-	prev := globalHubRequestMetrics
-	globalHubRequestMetrics = func() hubRequestMetrics { return m }
+	prev := testHubRequestMetrics.Swap(&m)
 	t.Cleanup(func() {
-		globalHubRequestMetrics = prev
+		testHubRequestMetrics.Store(prev)
 		_ = mp.Shutdown(context.Background())
 	})
 	return reader
@@ -165,6 +164,43 @@ func TestHubInstrumentPreservesFlusher(t *testing.T) {
 		}
 	}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/registry", nil))
+}
+
+// TestHubTestMetricsSwapDuringRequests: swapping the instruments, and
+// restoring them in Cleanup, is safe while another goroutine is still
+// serving requests, as a server left over from an earlier test can be. The
+// race detector is the assertion.
+func TestHubTestMetricsSwapDuringRequests(t *testing.T) {
+	h := instrumentRequests(newTestHubMux())
+	stop := make(chan struct{})
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serve := func() {
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/registry", nil))
+		}
+		serve()
+		close(started)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				serve()
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		<-done
+	}()
+	<-started
+
+	const swaps = 100
+	for range swaps {
+		t.Run("swap", func(t *testing.T) { useTestHubMetrics(t) })
+	}
 }
 
 // TestHubBoundedMethod: non-standard methods collapse to _OTHER so a
