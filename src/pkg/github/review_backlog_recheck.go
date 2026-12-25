@@ -283,3 +283,30 @@ func (c *Client) reviewBacklogCloseReportedFixed(ctx context.Context, sink Revie
 	}
 	return true, nil, nil
 }
+
+// reviewBacklogSharedItemPending reports whether another finding filed in
+// rec's item is still unresolved, so closing the item would drop it. A
+// finding counts as resolved when its own record is closed, or when a
+// re-review reported it fixed at mergedHead, the head the PR merged at ("" when
+// no fixed mark applies). A finding folded into the item later has no
+// BlockedOnPR and is skipped: closing the item files it again on its own
+// (review_backlog_split.go).
+func reviewBacklogSharedItemPending(records map[string]reviewBacklogFingerprintRecord, fp string, rec reviewBacklogFingerprintRecord, mergedHead string) bool {
+	if rec.ItemID == "" {
+		return false
+	}
+	mergedHead = strings.TrimSpace(mergedHead)
+	for other, o := range records {
+		if other == fp || o.Destination != rec.Destination || o.ItemID != rec.ItemID || o.BlockedOnPR <= 0 {
+			continue
+		}
+		if o.BlockState == reviewBacklogBlockClosed {
+			continue
+		}
+		if mergedHead != "" && strings.EqualFold(strings.TrimSpace(o.FixedAtHead), mergedHead) {
+			continue
+		}
+		return true
+	}
+	return false
+}
