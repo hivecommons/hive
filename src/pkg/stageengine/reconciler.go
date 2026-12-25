@@ -210,7 +210,7 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 		tr.From, tr.To, tr.Reason = last.to, last.to, last.reason
 		// Legacy sweep callers may already have observed their opinion.
 		// Restore the last written stage rather than retaining that reversal.
-		r.opts.Store.ObserveProgress(key, last.to, last.reason, false)
+		r.opts.Store.UndoSuppressedMove(key, last.to, last.reason)
 		tr.Outcome.Suppressed = true
 		// The suppressed reversal was not the pass's applied opinion, so a
 		// held move must not keep its old window across this pass.

@@ -235,9 +235,6 @@ auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a h
 auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only
 auto_merge.merge_train.requeue_turns_per_pass # hive-authored PRs behind a gone front re-evaluated per lane pass (#26371); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
-auto_merge.ci_rerun.enabled # opt-in bounded CI re-runs on heads nobody will push to (#26368, #26370); yaml-only
-auto_merge.ci_rerun.max_per_head # how often one workflow run is re-run per head (#26368, #26370); yaml-only
-auto_merge.ci_rerun.required_check_report_grace # when a required check that never reports parks the PR (#26370); yaml-only
 auto_merge.ci_awareness.enabled # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only

@@ -50,7 +50,7 @@ on:
       base:
         description: 'Branch whose lists to update and to open the PR against'
         type: string
-        default: v5
+        default: ''
       dry_run:
         description: 'Print every edit; do not push a branch or open a PR'
         type: boolean
@@ -68,11 +68,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: claude-model-freshness-${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.base || 'v5' }}
+  group: claude-model-freshness-${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.base || github.ref_name }}
   cancel-in-progress: false
 
 env:
-  BASE_BRANCH: ${{ inputs.base || 'v5' }}
+  BASE_BRANCH: ${{ inputs.base || github.ref_name }}
   HEAD_BRANCH: bot/claude-model-freshness
 
 jobs:
