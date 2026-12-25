@@ -182,14 +182,18 @@ func (s *Server) simpleLaneClaimed(ctx context.Context, repo string, number int,
 }
 
 // simpleBookIssueTurn books a relay's turn on an issue that ended without a
-// pull request. A pull request's turns are booked when it is handed out.
-func (h *ContributeWSHub) simpleBookIssueTurn(itemKey string, now time.Time) {
+// pull request, returning when the turn was booked (zero when nothing was
+// counted). A pull request's turns are booked when it is handed out.
+func (h *ContributeWSHub) simpleBookIssueTurn(itemKey string, now time.Time) time.Time {
 	ref, ok := worksource.ParseKey(itemKey)
 	if !ok || !ref.IsGitHubIssue() || !h.server.simpleTurnIsOnAnIssue(ref.Repo, ref.Number) {
-		return
+		return time.Time{}
 	}
 	h.simpleDropDecidedTurns(itemKey)
-	h.takeLaneReworkHandout(stagelabels.Key(ref.Repo, ref.Number), "", now)
+	if h.takeLaneReworkHandout(stagelabels.Key(ref.Repo, ref.Number), "", now) != "" {
+		return time.Time{}
+	}
+	return now
 }
 
 // simpleTurnIsOnAnIssue reports whether repo#number is an issue workers take:
@@ -220,6 +224,41 @@ func (s *Server) simpleTurnIsOnAnIssue(repo string, number int) bool {
 		}
 	}
 	return false
+}
+
+// simpleReturnDisconnectTurn returns the vanished-worker turn a disconnect
+// release booked on this lease's issue (contribute_flap.go), because the relay
+// came back and resumed the lease: the worker never vanished, so its flap must
+// not spend the issue's turn budget. Only the turn this lease's disconnect
+// booked is returned — the stage record's last booking must still be it, same
+// head and same instant — so a worker that really vanished inside the flap's
+// window keeps its count (the review of hivecommons/hive#27027).
+func (h *ContributeWSHub) simpleReturnDisconnectTurn(identity, taskID string) {
+	if h == nil || !h.simpleWorkflow() {
+		return
+	}
+	itemKey, bookedAt := h.takeLeaseDisconnectTurn(identity, taskID)
+	if bookedAt.IsZero() {
+		return
+	}
+	ref, ok := worksource.ParseKey(itemKey)
+	if !ok || !ref.IsGitHubIssue() {
+		return
+	}
+	h.fixQueueMu.Lock()
+	defer h.fixQueueMu.Unlock()
+	store := h.stageStoreOrShared()
+	key := stagelabels.Key(ref.Repo, ref.Number)
+	rec, ok := store.Get(key)
+	if !ok {
+		return
+	}
+	st := rec.ReworkRequeue
+	if st.Head != "" || st.Count <= 0 || !st.At.Equal(bookedAt) {
+		return
+	}
+	st.Count--
+	store.SetReworkRequeue(key, st)
 }
 
 // simpleIssueSpent reports an issue whose worker turns are spent, or whose last
