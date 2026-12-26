@@ -78,6 +78,10 @@ const NO_MODEL_FLAG_BACKENDS = [];
 const HEADLESS_BACKENDS = { copilot: { flag: '-p' } };
 const resolveBackend = () => ({ cmd: 'copilot', perm: '--allow-all' });
 const launchLineDropsEffort = () => false;
+// requestedReasoningEffort reads the relay's top-level COPILOT_LAUNCH_EFFORTS
+// constant; funcSourceJS extracts functions only, so the vocabulary is
+// restated here — the case table above pins it level for level.
+const COPILOT_LAUNCH_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 `
 
 const copilotEffortChecks = `

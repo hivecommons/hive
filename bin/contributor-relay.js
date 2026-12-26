@@ -7337,6 +7337,16 @@ const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'
 // leaves Claude Code at its own default. Only the plain `claude` backend gets
 // the flag; inference routes (litellm) that drive the same binary do not.
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// The Copilot CLI's `--reasoning-effort <level>` launch levels, mirroring
+// config.CopilotReasoningEffortLevels hub-side (hivecommons/hive#23087): a
+// ceiling on what the flag parses, not what a given model offers. Wider than
+// the observed COPILOT_EFFORTS below, which only names the levels per-request
+// usage records actually carry. Like muse and claude, a value outside the set
+// is dropped rather than passed — the CLI would refuse the flag — but unlike
+// them the level only applies with a concrete model: auto picks a model per
+// task, so a per-model effort has nothing to attach to
+// (config.CopilotLaunchEffort, hivecommons/hive#27147).
+const COPILOT_LAUNCH_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 // requestedReasoningEffort is the effort the launch command builder applies:
 // what buildLaunchCommand() and buildHeadlessArgv() pass to the CLI.
@@ -7347,7 +7357,9 @@ function requestedReasoningEffort() {
   if (BACKEND === 'muse') return MUSE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // claude likewise: --effort with or without --model, only for its own levels.
   if (BACKEND === 'claude') return CLAUDE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  if (BACKEND === 'copilot') return MODEL && !/^auto$/i.test(MODEL) && /^(none|minimal|low|medium|high|xhigh|max)$/.test(REASONING_EFFORT) ? REASONING_EFFORT : '';
+  // copilot likewise takes only its own levels, and only with a concrete
+  // model: auto picks a model per task, so the effort has nothing to attach to.
+  if (BACKEND === 'copilot') return MODEL && !/^auto$/i.test(MODEL) && COPILOT_LAUNCH_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // omp takes its effort from its own config (the `:level` suffix on the model selection),
   // read by detectOmpSelection; the env var still wins when set, as in effectiveModel() (#7760).
   return REASONING_EFFORT || detectedEffort || '';
