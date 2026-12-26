@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.425.4)
+
+### Fixed
+
+- A contributor relay that cannot write its own per-task setting, for example because its disk is full, is now held out of work for a while, and its failed tasks no longer count as worker turns that send healthy issues to Needs decision (hivecommons/hive#27085).
+
 ## 2026-12-26 (v6.425.3)
 
 ### Changed
