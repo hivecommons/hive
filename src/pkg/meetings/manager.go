@@ -464,7 +464,9 @@ func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting
 			mt.State = StateBlocked
 		}
 		mt.EndedAt, mt.UpdatedAt = timePtr(now), now
-		_ = m.opts.Store.Save(mt)
+		if serr := m.opts.Store.Save(mt); serr != nil {
+			m.log.Warn("[meetings] saving a failed join", "meeting", mt.ID, "error", serr)
+		}
 		m.emit(Update{Meeting: mt})
 		return mt, err
 	}
@@ -569,6 +571,8 @@ func (m *Manager) update(id string, ev *Event, fn func(*Meeting)) (Meeting, erro
 	fn(&mt)
 	mt.UpdatedAt = m.opts.Now()
 	if err := m.opts.Store.Save(mt); err != nil {
+		// Logged here because finish and the consent paths drop the error.
+		m.log.Warn("[meetings] saving a meeting update", "meeting", id, "error", err)
 		return mt, err
 	}
 	m.emit(Update{Meeting: mt, Event: ev})
@@ -1179,7 +1183,9 @@ func (m *Manager) handleLine(ctx context.Context, id string, ev Event) bool {
 	} else if cur, err := m.opts.Store.Get(id); err == nil && ev.Seq > cur.LastSeq {
 		// Quietly: the replay cursor is bookkeeping, not an update.
 		cur.LastSeq = ev.Seq
-		_ = m.opts.Store.Save(cur)
+		if err := m.opts.Store.Save(cur); err != nil {
+			m.log.Warn("[meetings] saving the replay cursor", "meeting", id, "error", err)
+		}
 	}
 	if m.leave.Match(ev.Text) {
 		m.log.Info("[meetings] leave requested in the meeting", "meeting", id, "by", ev.Who())
