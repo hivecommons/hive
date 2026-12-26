@@ -3,7 +3,7 @@
     {
       "id": "hive/basic-view",
       "version": "1.0.0",
-      "digest": "sha256:172c76a83ccbb16804c7581f33a9557292369c4e3da13454752a62a1cf3c5015",
+      "digest": "sha256:df1fcf38525ce96684b19f880e350fb2f9df7d45b670c5049694b4546c9ac669",
       "file": "hive__basic-view.css",
       "surfaces": [
         "spoke"

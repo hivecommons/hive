@@ -227,6 +227,12 @@
                 "only": {
                   "type": "boolean"
                 },
+                "pin": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "order": {
                   "items": {
                     "type": "string"

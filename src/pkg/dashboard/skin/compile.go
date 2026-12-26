@@ -267,6 +267,7 @@ func mergeLayouts(base, over Layout) Layout {
 	}
 	out.Hide = unionStrings(out.Hide, over.Hide)
 	out.Collapse = unionStrings(out.Collapse, over.Collapse)
+	out.Pin = unionStrings(out.Pin, over.Pin)
 	if over.Only {
 		out.Only = true
 	}
@@ -288,6 +289,7 @@ func normalizeLayout(l Layout) Layout {
 	out.Order = append([]string(nil), l.Order...)
 	out.Hide = append([]string(nil), l.Hide...)
 	out.Collapse = append([]string(nil), l.Collapse...)
+	out.Pin = append([]string(nil), l.Pin...)
 	out.Spans = mergeStringMap(nil, l.Spans)
 	out.Regions = mergeStringSliceMap(nil, l.Regions)
 	out.Widgets = mergeWidgets(nil, l.Widgets)
