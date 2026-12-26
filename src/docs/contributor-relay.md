@@ -2733,7 +2733,7 @@ For a CI failure pinned to a head, the hub uses a live PR read rather than the c
 
 **Why a fix left the queue.** Every removal is logged as `[contribute-ws] fix queue remove` with a `reason` field. The same field is on the `dequeue` line when the removal empties a dispatch, and on the `requeue`, `return`, `release` and `overflow` lines:
 
-- `left-stage-072`: the stage engine moved the PR out of 072. A PR that left only because a check is running again on the same commit keeps a fix that a relay is working on, with its push key, until the check finishes: the move on from review-pending — or a stay there waiting only on review, or a newer head — then ends the task and revokes the key, and a return to 072 keeps them.
+- `left-stage-072`: the stage engine moved the PR out of 072. A PR that left only because a check is running again on the same commit — or because the check's reporting could not be read (`ci-reporting-unverified`) — keeps a fix that a relay is working on, with its push key, until the check is done: the move on from review-pending — or a stay there waiting only on review, a newer head, or a confirmed reporting stall (`ci-reporting-stalled`) — then ends the task and revokes the key, and a return to 072 keeps them.
 - `pr-closed`: the dispatch check read the PR merged or closed. The `fix queue: dropped a PR that is no longer open` line follows.
 - `relay-gave-up`: the relay failed the fix three times.
 - `reroute-cancelled`: an operator's reroute lapsed or went elsewhere.

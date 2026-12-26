@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/cipressure"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -630,10 +631,12 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 }
 
 // fixRunsWhileChecksPending reports that repo#number left stage 072 only
-// because a check is running again on the head a live fix dispatch works on.
-// The head is as red as it was, so the worker keeps its task and push key
-// until it finishes; a new head, a head no longer waiting on a check (one
-// that stays review-pending only for review has finished its checks) or an
+// because a check is not yet finished on the head a live fix dispatch works
+// on — running, queued, or a read of it the API could not verify (the head
+// is as red as it was either way), so the worker keeps its task and push
+// key until it finishes. A new head, a head no longer waiting on a check
+// (one that stays review-pending only for review has finished its checks,
+// and a confirmed reporting stall has stopped them without a verdict) or an
 // ended dispatch does not count. The stage pass writes the record before it
 // calls Resolve, so the last hop is the move being reported and the record's
 // reason is the one that pass classified the PR at.
@@ -646,11 +649,18 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 	if hop.From != stagelabels.ReturnedToContributor || hop.Head == "" {
 		return false
 	}
-	// The hop names the check that earned the keep; the record's own reason
-	// must still be it. A green head waiting only on review stays at
-	// ReviewPending under review-gate:… and a same-stage reason change
-	// appends no hop, so the hop alone would keep naming a finished check.
-	if !pendingCheckStageReason(hop.Reason) || !pendingCheckStageReason(rec.Reason) {
+	// The hop names the wait that earned the keep — a check not yet finished
+	// on this head — and the record's own reason must still be one, judged
+	// by the same cistatus.ReasonAwaitsCheck the report side (resolveNudge's
+	// leftReviewPendingAfterPendingCheck) uses, so a removal that report
+	// asks for is never re-kept. A green head waiting only on review stays
+	// at ReviewPending under review-gate:… and a same-stage reason change
+	// appends no hop, so the hop alone would keep naming a finished check;
+	// and a pending reason commit_ci.go rewrites to ci-reporting-unverified
+	// after an API read error still waits on the check, while
+	// ci-reporting-stalled — a check that has provably stopped — does not
+	// (review of hivecommons/hive#27141).
+	if !cistatus.ReasonAwaitsCheck(hop.Reason) || !cistatus.ReasonAwaitsCheck(rec.Reason) {
 		return false
 	}
 	d, live := h.liveFixDispatchFor(repo, number, now)
@@ -668,15 +678,6 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 		}
 	}
 	return false
-}
-
-// pendingCheckStageReason reports that reason is one of the pending-check
-// reasons pkg/github/commit_ci.go writes ("check-pending",
-// "required-check-pending:<name>", "status-pending"): a check was still
-// running on the head the reason was read for.
-func pendingCheckStageReason(reason string) bool {
-	return reason == humanNeedReasonCheckPending || reason == humanNeedReasonStatusPending ||
-		strings.HasPrefix(reason, humanNeedReasonCheckPendingPrefix)
 }
 
 func firstOf(list []string) string {

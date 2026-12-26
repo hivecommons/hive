@@ -2470,15 +2470,17 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// A transition the flap dampener refused leaves the record at
 			// 072 (tr.Suppressed): the PR did not really leave, so the
 			// leave resolveNudge reports never happened. The refused move
-			// is a check running again on the head the flaps were counted
-			// on — the keep's own case, and the only reason gated here —
-			// while a refused move for any other reason is a real leave
-			// the store only delayed and still reports. A later real move
+			// is a check not yet finished on the head the flaps were
+			// counted on — running, queued or unverified, the keep's own
+			// case and the only reason gated here — while a refused move
+			// for any other reason is a real leave the store only delayed
+			// and still reports: a confirmed ci-reporting-stalled check
+			// has stopped, so it is a real leave too. A later real move
 			// reports the gated one too: the dampener window is 30 minutes
 			// and a new head resets it (review of
 			// hivecommons/hive#27141).
 			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
-				if !tr.Suppressed || !pendingCheckStageReason(obs.Reason) {
+				if !tr.Suppressed || !cistatus.ReasonAwaitsCheck(obs.Reason) {
 					c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 				}
 				c.withdrawNudge(ctx, store, key, obs)

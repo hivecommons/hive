@@ -615,13 +615,16 @@ func TestNudgeDiagnosisHumanAsksTellContributorToPush(t *testing.T) {
 }
 
 // A PR whose running fix task the sink kept because a check started again
-// on the same head — the trailing 072 → 050 hop carries a check-pending
-// reason — is reported again once it stops waiting on that check: it leaves
-// 050 for anywhere but a return to 072 (071 included: the check finished
-// and the author owes work), or it stays at 050 for a reason that is no
-// longer a running check (a green head waiting only on review reads
-// review-gate:…, and a same-stage reason change appends no hop), or the
-// check it waits on runs on a newer head. The checks finished, so the
+// on the same head — the trailing 072 → 050 hop carries a reason that waits
+// on a check — is reported again once it stops waiting on that check: it
+// leaves 050 for anywhere but a return to 072 (071 included: the check
+// finished and the author owes work), or it stays at 050 for a reason that
+// no longer waits on a check (a green head waiting only on review reads
+// review-gate:…, and a same-stage reason change appends no hop; a confirmed
+// ci-reporting-stalled check has stopped without a verdict), or the check
+// it waits on runs on a newer head. A check whose reporting could not be
+// read (ci-reporting-unverified) still waits, so it is not reported. The
+// checks finished, so the
 // task ends and its push key is revoked instead of waiting out the
 // worker's lease, which let a worker push a new head over a green or
 // reviewed one (review of hivecommons/hive#27141).
@@ -653,6 +656,10 @@ func TestResolveNudgeReportsReviewPendingLeftAfterPendingCheck(t *testing.T) {
 		{"status pending then closed", reviewPending(stagelabels.ReturnedToContributor, "status-pending"), true, stagelabels.None, at("", ""), true},
 		{"still waiting on the check", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at("check-pending", "abc"), false},
 		{"another check still pending", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at("required-check-pending:build", "abc"), false},
+		{"unverified read of the pending check", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at(`ci-reporting-unverified:check="build" head-read: api-http-502 (permission/rate-limit/unavailable; not a CI verdict) owner-action-required`, "abc"), false},
+		{"confirmed stall of the pending check", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at(`ci-reporting-stalled:check="build" check-id=42 run=9 attempt=1 job=7 check-state=in_progress job-state=completed job-result="" workflow="build.yml" owner-action-required`, "abc"), true},
+		{"left 072 for an unverified check read", reviewPending(stagelabels.ReturnedToContributor, `ci-reporting-unverified:check="build" head-read: api-http-502 (permission/rate-limit/unavailable; not a CI verdict) owner-action-required`), true, stagelabels.Reviewed, at("", ""), true},
+		{"left 072 for a confirmed stall", reviewPending(stagelabels.ReturnedToContributor, `ci-reporting-stalled:check="build" check-id=42 run=9 attempt=1 job=7 check-state=in_progress job-state=completed job-result="" workflow="build.yml" owner-action-required`), true, stagelabels.Reviewed, at("", ""), false},
 		{"pending check, head unknown", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at("check-pending", ""), false},
 		{"pending check then waiting only on review", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at("review-gate:awaiting-review-approval", "abc"), true},
 		{"pending check on a newer head", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at("check-pending", "def"), true},
@@ -700,23 +707,9 @@ func TestSuppressedFlapKeepsTheFixTaskForTheNextRealMove(t *testing.T) {
 	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
 	store := e.stageStoreOrShared()
 	key := stageKey("acme", "widget", 7)
-	// The label flapped 072↔050 four times on head aaa inside the window.
-	// Moves into 072 are exempt from refusal, so all four land; the record
-	// ends at 072 with the dampener counting four moves between the pair.
-	store.ObserveHead(key, "aaa", stagelabels.ReturnedToContributor, "check-failing:unit")
-	for _, hop := range []struct {
-		stage  stagelabels.Stage
-		reason string
-	}{
-		{stagelabels.ReviewPending, "check-pending"},
-		{stagelabels.ReturnedToContributor, "check-failing:unit"},
-		{stagelabels.ReviewPending, "check-pending"},
-		{stagelabels.ReturnedToContributor, "check-failing:unit"},
-	} {
-		if tr := store.ObserveHead(key, "aaa", hop.stage, hop.reason); tr.Suppressed {
-			t.Fatalf("setup: the %s flap was already suppressed", hop.reason)
-		}
-	}
+	// The label flapped 072↔050 four times on head aaa inside the window,
+	// so the dampener refuses the next 072→050 move.
+	flapLabelToDampener(t, store, key)
 	// The pass meets the dampener: the check started again on the same
 	// head, the store refuses the fifth move, and the record stays 072 —
 	// so no leave is reported.
@@ -735,6 +728,79 @@ func TestSuppressedFlapKeepsTheFixTaskForTheNextRealMove(t *testing.T) {
 	}
 	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
 		t.Fatalf("the later real move did not report: resolved=%v", sink.resolved)
+	}
+}
+
+// flapLabelToDampener drives acme/widget#7's record through enough 072↔050
+// moves on head aaa inside the window that the store's transition dampener
+// refuses the next 072→050 one: moves into 072 are exempt from refusal, so
+// all land, and the record ends at 072.
+func flapLabelToDampener(t *testing.T, store *stagelabels.Store, key string) {
+	t.Helper()
+	store.ObserveHead(key, "aaa", stagelabels.ReturnedToContributor, "check-failing:unit")
+	for _, hop := range []struct {
+		stage  stagelabels.Stage
+		reason string
+	}{
+		{stagelabels.ReviewPending, "check-pending"},
+		{stagelabels.ReturnedToContributor, "check-failing:unit"},
+		{stagelabels.ReviewPending, "check-pending"},
+		{stagelabels.ReturnedToContributor, "check-failing:unit"},
+	} {
+		if tr := store.ObserveHead(key, "aaa", hop.stage, hop.reason); tr.Suppressed {
+			t.Fatalf("setup: the %s flap was already suppressed", hop.reason)
+		}
+	}
+}
+
+// The dampener gate keeps only a move that still waits on a check: a
+// suppressed 072→050 move classified for a confirmed reporting stall is a
+// real leave the store only delayed, so it is reported — the check has
+// provably stopped, and the task it would have kept ends (review of
+// hivecommons/hive#27141).
+func TestSuppressedFlapStillReportsAConfirmedStall(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	flapLabelToDampener(t, store, key)
+	// The pass meets the dampener on a stalled check: the store refuses the
+	// move, but the leave is reported anyway.
+	contributorStagePass(t, e, api, nudgePR(7, "aaa"),
+		`ci-reporting-stalled:check="build" check-id=42 run=9 attempt=1 job=7 check-state=in_progress job-state=completed job-result="" workflow="build.yml" owner-action-required`)
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.ReturnedToContributor {
+		t.Fatalf("record = %s, want the dampener to keep it at 072", rec.Stage)
+	}
+	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
+		t.Fatalf("the suppressed stall was not reported: resolved=%v", sink.resolved)
+	}
+}
+
+// The dampener gate also holds for a check whose reporting could not be
+// read: an unverified re-read says nothing about whether the check
+// finished, so a suppressed 072→050 move classified for it is the keep's
+// own case and is not reported — reporting it would drop the running fix
+// task and revoke its push key mid-check (review of
+// hivecommons/hive#27141).
+func TestSuppressedFlapKeepsAnUnverifiedReadOfTheCheck(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	flapLabelToDampener(t, store, key)
+	contributorStagePass(t, e, api, nudgePR(7, "aaa"),
+		`ci-reporting-unverified:check="build" head-read: api-http-502 (permission/rate-limit/unavailable; not a CI verdict) owner-action-required`)
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.ReturnedToContributor {
+		t.Fatalf("record = %s, want the dampener to keep it at 072", rec.Stage)
+	}
+	if len(sink.resolved) != 0 {
+		t.Fatalf("the suppressed unverified read reported the leave: resolved=%v", sink.resolved)
 	}
 }
 

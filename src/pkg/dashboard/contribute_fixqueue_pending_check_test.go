@@ -41,7 +41,8 @@ func (lp *lentPushHub) leaveRework(head string, stage stagelabels.Stage, reason 
 // The running fix task was dropped and its push key revoked 12 seconds after
 // delivery, and the loop guard then parked the PR under the worker.
 func TestFixTaskSurvivesAPendingCheckOnTheSameHead(t *testing.T) {
-	for _, reason := range []string{"check-pending", "required-check-pending:build", "status-pending"} {
+	for _, reason := range []string{"check-pending", "required-check-pending:build", "status-pending",
+		`ci-reporting-unverified:check="build" head-read: api-http-502 (permission/rate-limit/unavailable; not a CI verdict) owner-action-required`} {
 		lp, task := runningLentFix(t)
 		lp.leaveRework("abc", stagelabels.ReviewPending, reason)
 		if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
@@ -50,6 +51,53 @@ func TestFixTaskSurvivesAPendingCheckOnTheSameHead(t *testing.T) {
 		if !lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 0 {
 			t.Fatalf("%s on the same head revoked the running task's push key", reason)
 		}
+	}
+}
+
+// A pending reason can be rewritten while the check still runs: an API read
+// error on the head or workflow run replaces it with
+// ci-reporting-unverified:… (commit_ci.go), which says nothing about whether
+// the check finished. The keep must read it as still waiting — dropping the
+// running task and revoking its key mid-check is the hivecommons/hive#27136
+// drop again (review of hivecommons/hive#27141).
+func TestFixTaskSurvivesAnUnverifiedReadOfThePendingCheck(t *testing.T) {
+	lp, task := runningLentFix(t)
+	lp.leaveRework("abc", stagelabels.ReviewPending, "check-pending")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Fatal("setup: the pending check dropped the running fix task")
+	}
+	// Same stage, so no hop is appended: only the record's reason flips.
+	lp.leaveRework("abc", stagelabels.ReviewPending,
+		`ci-reporting-unverified:check="build" workflow-runs: api-http-502 (permission/rate-limit/unavailable; not a CI verdict) owner-action-required`)
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Error("an unverified read of the still-running check dropped the fix task")
+	}
+	if !lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 0 {
+		t.Error("an unverified read of the still-running check revoked the push key")
+	}
+}
+
+// The explicit counter-case: a confirmed reporting stall
+// (ci-reporting-stalled:…) is a terminal workflow still reporting an
+// unfinished blocking check, past the propagation grace. The check has
+// provably stopped and cannot finish without an owner-authorized rerun, so
+// the wait is over — the task ends and the key is revoked instead of riding
+// the worker's lease on a head whose CI is wedged (review of
+// hivecommons/hive#27141).
+func TestFixTaskEndsWhenThePendingCheckStalledOut(t *testing.T) {
+	lp, task := runningLentFix(t)
+	lp.leaveRework("abc", stagelabels.ReviewPending, "check-pending")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Fatal("setup: the pending check dropped the running fix task")
+	}
+	// Same stage, so no hop is appended: only the record's reason flips.
+	lp.leaveRework("abc", stagelabels.ReviewPending,
+		`ci-reporting-stalled:check="build" check-id=42 run=9 attempt=1 job=7 check-state=in_progress job-state=completed job-result="" workflow="build.yml" owner-action-required`)
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); live {
+		t.Error("the fix task still runs after the check stalled out")
+	}
+	if lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 1 {
+		t.Error("the push key was not revoked after the check stalled out")
 	}
 }
 
