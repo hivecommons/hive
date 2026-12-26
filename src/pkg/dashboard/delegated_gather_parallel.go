@@ -258,7 +258,7 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 		filesErr, permErr                       error
 		filesLate, permLate                     bool
 		ci                                      delegatedHeadCIState
-		changesRequestedBy                      []string
+		changesRequestedBy, changesOnOlder      []string
 		files                                   []*gh.CommitFile
 		permission                              string
 	)
@@ -281,7 +281,7 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 		ci, ciErr = delegatedHeadCI(ctx, api, owner, repoName, pr, state)
 	})
 	branch(opts.readTimeout, func(ctx context.Context) {
-		changesRequestedBy, reviewErr = s.delegatedChangesRequestedBy(ctx, api, owner, repoName, number)
+		changesRequestedBy, changesOnOlder, reviewErr = s.delegatedChangesRequestedBy(ctx, api, owner, repoName, number, pr.GetHead().GetSHA())
 	})
 	// A reviewer's question is classified from the changed files, so they
 	// are required then; otherwise a failed listing was always tolerated.
@@ -328,6 +328,7 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 		return report, fmt.Errorf("reading reviews for %s#%d: %w", repoFull, number, reviewErr)
 	}
 	in.ChangesRequestedBy = changesRequestedBy
+	in.ReReviewFrom = s.delegatedReReviewFrom(repoFull, number, pr, changesRequestedBy, changesOnOlder)
 	in.ForkGuardChecks = s.delegatedForkGuard(repoFull, number, in.HeadSHA, push.Fork, ci.red)
 	in.SentinelReason = s.delegatedSentinelReason(repoFull, number, pr.GetHead().GetSHA(), req.SentinelReason)
 	if filesErr != nil && filesRequired {
