@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.428.1)
+
+### Fixed
+
+- A review submission left Unknown by an ambiguous GitHub response is no longer reported as a stuck effect-ledger operation after 30 minutes while the queue keeps refusing retries: `review_submit` now shares the one-hour unresolved TTL the review callers already pass to the reconciling boundary, so the stuck report is held inside that window and the operation is expired to not-applied past it, letting the caller's next attempt settle it — the PR's reviews are re-observed first, so an approval that actually landed replays as idempotent success instead of a duplicate ([#27122](https://github.com/hivecommons/hive/issues/27122)).
+
 ## 2026-12-26 (v6.428.0)
 
 ### Added
