@@ -483,7 +483,8 @@ replaced by the next kick and lapses after `RoutedReplyWindow`; it never
 allows a delete.
 Any other PR, any other agent, anyone else's comment, an older comment, and
 any lookup that fails are refused with the `review_thread` reason, and the
-agent is told to stop rather than probe another route. The exception is a
+agent is told to stop rather than probe another route — a stop the proxy
+enforces after a first refusal, not just states. The exception is a
 lookup GitHub refused for quota or failed with an outage: a 429; a 403 with
 `Retry-After`, `X-RateLimit-Remaining: 0` or a rate-limit message (primary or
 secondary limit); a 5xx; or a timeout or network error (a lookup that panics is
@@ -498,9 +499,47 @@ the replied-to comment, if that PR is the replying agent's, once however often
 the agent retries, and the needs-human note marks it as possibly posted by the
 agent itself (`src/crux/proxy/review_thread_transient.go`,
 `src/cmd/hive/review_feedback_wire.go`). A plain 403, a 404 or an unreadable
-answer is still refused. The mode tier still
-applies on top (replies and PR review comments at `ISSUES_AND_PRS` or with
-`converse`, deletes at `ISSUES_ONLY`). On a reference repo the same gate runs
+answer is still refused.
+
+A first refusal also holds the PR's other write routes
+([#27102](https://github.com/hivecommons/hive/issues/27102),
+`src/crux/proxy/review_thread_quarantine.go`): once the gate has refused an
+agent a reply or PR review comment on a PR, that agent's writes to the same
+PR are refused too for one hour (`reviewRefusalQuarantineWindow`, which
+outlasts the rest of the kick that was refused — the kick queue's turn
+timeout defaults to 60 minutes, so the window is intended to expire before
+the next kick). Every REST
+write whose path addresses the PR number directly is held — an issue
+comment, a review, a label, a reaction, a title or body edit, update-branch,
+requested reviewers — under either surface, since PRs and issues share one
+number space; reads of the PR keep flowing, and no other agent or PR is
+held. The refusal keeps the `review_thread` reason code and the "Do NOT
+retry … NEVER post a test or probe comment. Stop here" directives, and the
+blocked write counts as a violation like the refusal it follows. The
+quarantine is in memory, per (agent, repo, PR), so a proxy restart clears
+it, and bounded like the violation log (`maxReviewQuarantineEntries`
+entries, mirroring `maxViolationLog`; a repo slug longer than
+`maxReviewQuarantineRepoLen` — no real GitHub full name is — is not
+recorded): the keys are built from unvalidated request paths and nothing
+throttles how many distinct PRs one agent can be refused on, so neither the
+entry count nor the key length can grow the shared proxy's memory without
+limit. At its bounds the quarantine fails open — the refusal itself still
+blocks its guarded route; only the cross-route hold is not recorded. The
+gate's latest verdict wins: an allowed reply or PR review comment
+by the opener, or by the agent the sweep routed the review to, lifts the
+quarantine at once, so a legitimate hand-off reopens the PR. A transient
+lookup failure the agent was told to retry never records one, and neither
+does a refused comment delete or a reply whose comment could not be
+resolved to a PR: nothing the gate cannot attribute to one agent on one PR
+is recorded. A refusal the gate reached only because its OwnPR or RoutedPR
+seam panicked or timed out records nothing and lifts nothing either: that
+refusal is fail-closed (`policyCallbackFailedReason`, "retry shortly") and
+asserts no ownership fact — the caller may be the opener, or the routed
+agent, and a hive fault must not hold either off the PR for the window.
+
+The mode tier still applies on top (replies and PR review comments at
+`ISSUES_AND_PRS` or with `converse`, deletes at `ISSUES_ONLY`). On a
+reference repo the same gate runs
 after the reference-repo rules. When a reply on a hive-opened PR is refused by
 any gate, the proxy keeps the drafted text and the sweep posts it in its
 needs-human note, at most once per `HIVE_REVIEW_FEEDBACK_WINDOW`, so a person
@@ -511,7 +550,10 @@ sec-check), so it was not posted"; distinct reasons are listed once each, as
 one line with credentials masked (`src/pkg/reviewfeedback/refusal.go`). A
 draft kept without a reason gets the note without the parenthesis. The GraphQL `addPullRequestReviewThreadReply` mutation carries
 only node ids and stays on the mode ladder (conversation bucket); this gate is
-REST-only.
+REST-only, and so is the post-refusal quarantine: `addComment` and
+`addPullRequestReview` name their subject by node id with no PR number in the
+request, so a path-keyed quarantine cannot see them — the same best-effort
+attribution limitation the other GraphQL gates document.
 
 ## Enforcing the write surface
 
