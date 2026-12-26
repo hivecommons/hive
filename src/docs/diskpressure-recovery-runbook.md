@@ -36,10 +36,19 @@ In priority order, all regenerable:
    `cmd/hive/main.go`'s `runSessionPrune`; per-agent
    `/data/home/agents/<agent>/.copilot/session-state` trees are pruned the same
    way), but a spoke that has been
-   crash-looping may not have had a clean tick to run it. Safe to clear by
-   hand if still over budget:
+   crash-looping may not have had a clean tick to run it. If still over
+   budget, clear by hand only the session directories with nothing written in
+   them for 7 days. Do not aim a wider delete at `.copilot` itself: it also
+   holds the CLI's `config.json` and installed state.
    ```bash
-   find /data/home/.copilot -maxdepth 1 -type d -mtime +7 -exec rm -rf {} +
+   for root in /data/home/.copilot/session-state /data/home/agents/*/.copilot/session-state; do
+     [ -d "$root" ] && [ ! -L "$root" ] || continue
+     for dir in "$root"/????????-????-????-????-????????????; do
+       [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+       recent=$(find "$dir" -mtime -7) || continue
+       [ -n "$recent" ] || rm -rf -- "$dir"
+     done
+   done
    ```
 2. **CLI caches** (`~/.cache`, `~/.npm`, language-server caches under agent
    homes) — fully regenerable, never required for correctness. The self-janitor
