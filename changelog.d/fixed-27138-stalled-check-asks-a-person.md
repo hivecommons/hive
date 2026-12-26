@@ -1,1 +1,0 @@
-- The hive's own pull requests now ask a person to re-run a check that GitHub still shows as running after its job ended, instead of saying they merge on their own (hivecommons/hive#27138).

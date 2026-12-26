@@ -1171,6 +1171,10 @@ const SELECTION_CASES = [
   ['claude', '', 'xhigh'],
   ['litellm', 'anthropic/claude-sonnet-4', 'high'],
   ['copilot', 'gpt-5.6-luna', ''],
+  ['copilot', 'gpt-5.6-luna', 'high'],
+  ['copilot', 'gpt-5.6-luna', 'ultra'],
+  ['copilot', 'auto', 'high'],
+  ['copilot', '', 'high'],
   ['codex', 'gpt-5.5', 'high'],
   ['codex', '', 'low'],
   ['agy', 'gemini-3.6-flash-high', 'medium'],
@@ -3872,7 +3876,7 @@ test('#21723 backends with no recorded effort report "default" and launch withou
 });
 
 test('#21723 the env var still wins on a backend with no recorded effort', () => {
-  const relay = loadRelay({ backend: 'copilot', reasoningEffort: 'medium' });
+  const relay = loadRelay({ backend: 'copilot', model: 'gpt-5.6-luna', reasoningEffort: 'medium' });
   try {
     assert.strictEqual(authEffort(relay), 'medium');
   } finally { teardown(relay); }
