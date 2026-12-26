@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The Activity monitor over admin MCP: stage_tracker_read reads the board the
@@ -107,6 +108,12 @@ func DelegatedDecisionStatusPath(args map[string]any) (string, error) {
 // StageTrackerReadResult filters, trims and pages a decoded GET
 // /api/stage-tracker answer for stage_tracker_read.
 func StageTrackerReadResult(data any, args map[string]any) (any, error) {
+	return stageTrackerReadResultAt(data, args, time.Now().UTC())
+}
+
+// stageTrackerReadResultAt is StageTrackerReadResult at a given time, which
+// the age, opened_since and decisions filters are measured against.
+func stageTrackerReadResultAt(data any, args map[string]any, now time.Time) (any, error) {
 	refuse := func(reason string) (any, error) {
 		return RefusalData{Type: "refusal", Operation: ToolStageTrackerRead, Kind: RefusalKindInvalidArgument, Reason: reason}, nil
 	}
