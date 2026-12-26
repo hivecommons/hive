@@ -1205,7 +1205,7 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 		if dir == "" {
 			dir = filepath.Join(p.home, ".openhands")
 		}
-		if relayFileExists(filepath.Join(dir, "settings.json")) {
+		if relayFileExists(filepath.Join(dir, "agent_settings.json")) {
 			stage(dir, ".openhands")
 			mount(".openhands", "/home/dev/.openhands")
 		}
