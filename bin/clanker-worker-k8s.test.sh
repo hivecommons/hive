@@ -73,8 +73,10 @@ has "$lane" 'terminationGracePeriodSeconds: 60' "TERM reaches the worker before 
 # The Secret volume is root-owned with defaultMode 0440: without an fsGroup
 # matching the pod's own group, uid 1000 cannot read its token files.
 has "$lane" 'fsGroup: 1000' "the lane pod's fsGroup can read the 0440 Secret files"
-# These workers call the hive over HTTPS and nothing else (the pod-level
-# hardening k8s_iso_pod_security applies to the brokered generator's pods).
+# These pods need no Kubernetes API and no in-cluster service discovery
+# (the workers call the hive, the forges and the model endpoints from
+# outside the cluster), so the pod-level hardening k8s_iso_pod_security
+# applies to the brokered generator's pods.
 has "$lane" 'automountServiceAccountToken: false' "no service-account token in the lane pod"
 has "$lane" 'enableServiceLinks: false' "no service environment variables in the lane pod"
 has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
