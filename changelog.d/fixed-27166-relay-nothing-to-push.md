@@ -1,1 +1,0 @@
-- When a relay reports that a returned pull request needs no push, the hive now keeps that answer for the commit instead of handing the same commit to the next worker ([#27166](https://github.com/hivecommons/hive/issues/27166)).

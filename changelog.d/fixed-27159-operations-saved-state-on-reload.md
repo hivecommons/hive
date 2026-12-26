@@ -1,1 +1,0 @@
-- Reloading the Operations tab now keeps the Live Activity log collapsed and the Head-to-head, Contributor PR outcomes and Most effective models panels open, as the viewer left them, and the restored panels load their content instead of sticking on their Loading placeholder ([#27159](https://github.com/hivecommons/hive/issues/27159)).

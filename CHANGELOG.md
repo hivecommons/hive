@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.432.1)
+
+### Fixed
+
+- A contributor relay on the `litellm` backend (LiteLLM, OpenRouter, vLLM, llm-d) now reports the tokens its tasks used, so they show a cost in `hivectl hives audit` and count towards a monthly spending cap (hivecommons/hive#27183).
+- The contribute page now gives the OpenRouter, vLLM and llm-d addresses without `/v1`, because Claude Code adds it itself and the doubled path is not found; if you copied one of them before, remove `/v1` from `HIVE_LITELLM_ENDPOINT` (hivecommons/hive#27184).
+
+## 2026-12-26 (v6.432.0)
+
+### Added
+
+- **Fleet work on the Operations tab has a New work filter**, beside Reworking PRs. It shows only the fresh issue work that contributor agents and hive agents are doing now, without PR repairs or reviews, so an operator can see what new work is moving ([#27165](https://github.com/hivecommons/hive/issues/27165)).
+- The Activity Monitor's **Since** menu has *Opened in the last hour*, *day* and *week*, so you can list only recently added issues and pull requests; before, it could only hide them ([#27188](https://github.com/hivecommons/hive/issues/27188)).
+
+### Fixed
+
+- `hivectl relay start` now passes a relay's budget, monthly spending cap, Copilot allowance and `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED` to its container, so a cap is applied and a pay-per-use relay is no longer held for a missing usage reading (hivecommons/hive#27182).
+
+## 2026-12-26 (v6.431.1)
+
+### Fixed
+
+- A pull request parked after a worker found nothing to change is no longer handed back to workers because the hive's own `needs-human` label turned `native-queue-policy` red ([#27167](https://github.com/hivecommons/hive/issues/27167)).
+- `hivectl relay start` now runs a Cline relay in the contributor container, without a hive checkout: it stages only the selected provider of your `cline auth` sign-in, and says so when there is none (hivecommons/hive#27185).
+
+## 2026-12-26 (v6.431.0)
+
+### Added
+
+- `hivectl mcp` lets an AI client such as Claude Code read the contributor relays on your own computer: which ones run, which are saved, and what one is doing. It only reads, opens no network port and never returns a registration token (#27152).
+- The Live Activity log on the Operations tab is wider by default and can be resized by dragging its left edge; the width is remembered per browser, and a model name no longer breaks over two lines ([#27158](https://github.com/hivecommons/hive/issues/27158)).
+
+### Fixed
+
+- A contributor relay on Copilot now starts the CLI with the reasoning effort you set (`--reasoning-effort`). Before, it ran at the model's default effort while telling the hive your setting was in use. As for the hive's own Copilot agents, no effort is passed when the model is unset or `auto`, and a level Copilot does not know is dropped and no longer reported (#27147).
+- Reloading the Operations tab now keeps the Live Activity log collapsed and the Head-to-head, Contributor PR outcomes and Most effective models panels open, as the viewer left them, and the restored panels load their content instead of sticking on their Loading placeholder ([#27159](https://github.com/hivecommons/hive/issues/27159)).
+- When a relay reports that a returned pull request needs no push, the hive now keeps that answer for the commit instead of handing the same commit to the next worker ([#27166](https://github.com/hivecommons/hive/issues/27166)).
+
 ## 2026-12-26 (v6.430.0)
 
 ### Added
