@@ -1,0 +1,1 @@
+- A check that starts again on the same commit, for example after a label change, no longer drops the fix task a relay is working on or revokes its push key (hivecommons/hive#27136).
