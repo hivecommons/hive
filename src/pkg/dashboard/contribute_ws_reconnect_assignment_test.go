@@ -300,10 +300,15 @@ func TestReconnect5322_DeferBeforeResumeLeavesNoStaleReleaseCooldown(t *testing.
 	})
 	waitForHeldTask(t, s.contributeHub, cid, assign.TaskID, 3*time.Second)
 
-	// The resume proves the release never happened: withdraw the hedge.
-	if s.contributeHub.isTaskInFailureCooldown(assign.Repo, assign.Number) {
-		t.Fatalf("#5322: %s#%d still carries a release cooldown after the original relay resumed it from the server lease — an in-flight issue is recorded as recently released", assign.Repo, assign.Number)
-	}
+	// The resume proves the release never happened: withdraw the hedge. The
+	// withdrawal runs in the same handler pass that recorded the held task,
+	// but AFTER the resumed lease's renewal — a persist that can outlast the
+	// held-task poll above — so poll for the withdrawal instead of asserting
+	// on the instant, exactly as the #22208 ordering below waits out the same
+	// handler through its "left" activity row.
+	testutil.Eventually(t, 3*time.Second, func() bool {
+		return !s.contributeHub.isTaskInFailureCooldown(assign.Repo, assign.Number)
+	}, "#5322: %s#%d still carries a release cooldown after the original relay resumed it from the server lease — an in-flight issue is recorded as recently released", assign.Repo, assign.Number)
 	if readyQueueHas(s.contributeHub, assign.Repo, assign.Number) {
 		t.Fatalf("#5322: %s#%d offered in the ready queue while the reconnected contributor holds it", assign.Repo, assign.Number)
 	}

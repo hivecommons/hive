@@ -574,6 +574,47 @@ const TASK_WORKSPACE_DIR = process.env.HIVE_WORKSPACE_DIR || process.cwd();
 // mode the relay's cwd is the operator's own hive checkout, and a sweep that
 // fell back to it would stash the operator's work.
 const TASK_CHECKOUT_ROOT = (process.env.HIVE_WORKSPACE_DIR || '').trim();
+// ── Remote-task mode (hivecommons/hive#26330) ───────────────────────────────
+//
+// Opt-in split of this relay across two pods (src/docs/clanker-isolation.md):
+// with HIVE_CONTRIBUTOR_REMOTE_TASKS=1 this process is the TRUSTED half. It
+// keeps the hub websocket, the registration token and every task token, and
+// runs no coding CLI itself: each task's one-shot CLI runs in a task pod that
+// holds no credential at all, claims the task from this relay through the
+// credential broker (bin/clanker-broker.js, role "relay", same pod as this
+// process), and reports the CLI's exit back. The model key lives in the
+// broker; the task pod reaches the model, GitHub reads and git fetch/push
+// only through the broker's allowlist, with the task token injected there.
+//
+// The hand-off is a POLL, not a per-task Job: neither this relay nor the
+// broker needs a service-account token, Kubernetes API access or Job-creation
+// RBAC, and a task pod that is already running starts a task in one round
+// trip. A per-task Job would hand the trusted pod cluster credentials to save
+// nothing but a warm-up.
+//
+// Headless only: the interactive tmux path has no meaning without a local
+// CLI, so the combination is refused at startup rather than half-run.
+const REMOTE_TASKS = process.env.HIVE_CONTRIBUTOR_REMOTE_TASKS === '1';
+if (REMOTE_TASKS && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
+  console.error('FATAL: HIVE_CONTRIBUTOR_REMOTE_TASKS=1 needs CONTRIBUTOR_MODE=headless: the remote hand-off drives a one-shot CLI in a task pod.');
+  process.exit(1);
+}
+// The broker's loopback admin port in this pod, where the task in hand is
+// declared (its repositories and the hub-minted task token).
+const BROKER_LOCAL_URL = (process.env.HIVE_CLANKER_BROKER_LOCAL_URL || 'http://127.0.0.1:8377').replace(/\/+$/, '');
+// How long after a task pod's own hard deadline a result may still arrive
+// (a slow exit path, a full result POST) before the relay gives up on the
+// assignment and hands it back. The task pod enforces the CLI deadline
+// itself — only it can kill the child.
+const REMOTE_RESULT_GRACE_MS = 10 * 60 * 1000;
+// The task pod's preparation between claim and spawn: runOne may clone the
+// repository for up to 10 minutes (CLONE_TIMEOUT_MS) and install its declared
+// toolchain for 10 more (TOOLCHAIN_TIMEOUT_MS, bin/clanker-relay-task.js)
+// before the CLI starts and bundle.timeout_ms begins to run. The backstop
+// must cover that budget or it fails a healthy in-deadline task while the
+// pod is still preparing — the same prep runs locally before the timeout
+// clock starts.
+const REMOTE_PREP_BUDGET_MS = 20 * 60 * 1000;
 
 // Where the headless runner records its current lifecycle state as JSON, so a
 // supervising process (or a future K8s liveness/readiness probe reading the
@@ -754,6 +795,15 @@ function parsePositiveIntegerEnv(name, fallback) {
 // CLI cannot grow the buffer without bound. The tail is what matters for an
 // audit trail, mirroring TMUX_TAIL_LINES on the interactive path.
 const HEADLESS_MAX_OUTPUT_BYTES = parsePositiveIntegerEnv(HEADLESS_MAX_OUTPUT_ENV, DEFAULT_HEADLESS_MAX_OUTPUT_BYTES);
+// The task API this relay serves on loopback when HIVE_CONTRIBUTOR_REMOTE_TASKS=1;
+// the broker's /relay routes forward the task pods' claim, result and status
+// calls here. (Declared beside the other parsed-positive-integer settings
+// because it uses the same helper. Port 0 — an ephemeral port — is allowed
+// for the test harness; the real address is read from the listening server.)
+const TASK_API_HOST = process.env.HIVE_CONTRIBUTOR_TASK_API_HOST || '127.0.0.1';
+const TASK_API_PORT = process.env.HIVE_CONTRIBUTOR_TASK_API_PORT === '0'
+  ? 0
+  : parsePositiveIntegerEnv('HIVE_CONTRIBUTOR_TASK_API_PORT', 8388);
 
 // #7932: the hub reads a contributor frame under a hard cap — wsMaxMessageSize
 // in src/pkg/dashboard/contribute_ws.go, 64 KiB — installed with
@@ -2311,8 +2361,25 @@ function ownsGitHubCredential(env = process.env) {
 // rework a push key or leaves it queued instead of handing out work the relay
 // could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
-if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
+if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
+// Remote-task mode (#26330) runs every CLI in a task pod, so the
+// capabilities whose work this process would run LOCALLY are not advertised:
+// the sandboxed clanker review turn (its scratch checkout and verdict files
+// live beside this process) and the lent push credential (the fix-push
+// record it writes is read by a CLI in this pod's filesystem). Forgejo work
+// is not advertised either: the task pod's egress is the broker, and the
+// broker's relay role speaks GitHub only (/git and /github forward to
+// github.com and api.github.com), so a Forgejo task dispatched here would
+// run against the wrong forge. The hub never dispatches any of the three to
+// a remote-task relay, and the handlers below decline one that arrives
+// anyway from an older hub.
+if (REMOTE_TASKS) {
+  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'forgejo_contributor_v1']) {
+    const i = RELAY_CAPABILITIES.indexOf(cap);
+    if (i >= 0) RELAY_CAPABILITIES.splice(i, 1);
+  }
+}
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -6798,7 +6865,9 @@ function detectCapabilities() {
   // HIVE_EVAL_OPT_IN=1, so the hub offers eval work only to relays that
   // asked for it.
   const evalCaps = evalCapabilities();
-  if (evalCaps) caps.eval = evalCaps;
+  // A remote-task relay runs no CLI beside itself (the eval sandbox needs one),
+  // so it must not ask the hub for eval work it would only decline.
+  if (evalCaps && !REMOTE_TASKS) caps.eval = evalCaps;
   cachedCapabilities = caps;
   return caps;
 }
@@ -10295,7 +10364,21 @@ function taskDisplay(task) {
 // lease for work that is not happening.
 function headlessProgressTick(task) {
   if (!currentTask || currentTask.task_id !== task.task_id || currentTask.task_gen !== task.task_gen) return;
-  if (!headlessChild || headlessChild.killed) return;
+  if (REMOTE_TASKS) {
+    // Remote-task mode has no local child for the guard below to point at —
+    // headlessChild is only ever assigned on the local spawn path — so without
+    // this branch every tick returned early, the hub heard exactly one
+    // task_progress at dispatch, and reclaimExpiredLeases took the task back
+    // at wsTaskTimeout (30min), booking a live run as wedged hours inside the
+    // HEADLESS_TASK_TIMEOUT_MS ceiling this mode itself enforces through the
+    // task pod (#26330, hivecommons/hive#26382 review). The live hand-off IS
+    // the work: remoteRun holds it from dispatch until the pod's result POST
+    // (or the run's cancellation), and every remote end path clears this
+    // interval through the run's dispose, so the guard below stays a no-op
+    // once the hand-off is gone.
+    if (!remoteRun || remoteRun.taskId !== String(task.task_id) ||
+        String(remoteRun.task.task_gen) !== String(task.task_gen)) return;
+  } else if (!headlessChild || headlessChild.killed) return;
   // hivecommons/hive#24535: a paused task's child is frozen; the hub holds its
   // lease on task_paused, as progressTick() leaves it for an interactive one.
   if (pausedTaskIsCurrent()) return;
@@ -10382,7 +10465,11 @@ function installRepoToolchain(task, then) {
 // ── fix-pr interrupt implementation (hivecommons/hive#12436) ─────────────────
 
 function relaySupportsParallelFixes() {
-  return FIX_PR_MAX_PARALLEL > 0 && headlessSupportsBackend();
+  // Remote-task mode runs one task pod hand-off at a time: a parallel fix
+  // child would be a second CLI in this pod, which is exactly what the mode
+  // exists to avoid. The hub still dispatches fix work; it arrives as the
+  // primary task or is deferred until the current one exits.
+  return !REMOTE_TASKS && FIX_PR_MAX_PARALLEL > 0 && headlessSupportsBackend();
 }
 
 function fixPRLabel(task) {
@@ -11751,8 +11838,568 @@ function runClankerReviewTask(task, hub) {
   child.on('close', (code, signal) => onDone(code, signal, null));
 }
 
+// ── Remote-task hand-off (hivecommons/hive#26330) ───────────────────────────
+//
+// With HIVE_CONTRIBUTOR_REMOTE_TASKS=1 this relay is the trusted half of the
+// split described in src/docs/clanker-isolation.md. It owns the websocket and
+// every credential, and instead of spawning the one-shot CLI it:
+//
+//   1. declares the task in hand to the broker (same pod, loopback): the
+//      repositories the task may write and the GitHub credential its calls
+//      carry — the hub-minted task token, or this relay's own long-lived
+//      token for a task the hub dispatched without one (fix-pr dispatches
+//      carry no minted token today); still broker-scoped to the task's
+//      repositories, and still never in the task pod;
+//   2. serves the task on loopback for the broker's /relay routes: a task pod
+//      claims it, runs the CLI the relay built, and reports the exit;
+//   3. feeds that report into the SAME onHeadlessClose the local child used,
+//      so verdict detection, PR finding, the head check and the task_complete
+//      frame are one code path, not a parallel implementation.
+//
+// The task pod enforces the CLI deadlines (only it can kill the child); this
+// relay keeps its own timers as the backstop and a watchdog past them, so a
+// task pod that dies mid-task cannot hold the assignment forever.
+
+// The loopback task API server, started on first use in remote mode.
+let remoteTaskServer = null;
+// The one remote run in flight: null when no task is queued or running. A
+// relay works one task at a time, exactly as the local headless path does.
+let remoteRun = null;
+// Whether THIS process has declared a task scope to the broker, and the
+// pending retry (if any) of the startup clearing below. Both exist so a
+// leftover-scope clear can never race a real declaration.
+let remoteScopeDeclared = false;
+let staleScopeClearTimer = null;
+
+function brokerLocalRequest(method, brokerPath, body) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const headers = {};
+    if (data) {
+      headers['content-type'] = 'application/json';
+      headers['content-length'] = data.length;
+    }
+    const req = http.request(`${BROKER_LOCAL_URL}${brokerPath}`, { method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (res.statusCode >= 200 && res.statusCode < 300) resolve(text);
+        else reject(new Error(`the broker answered ${res.statusCode}: ${oneLine(text, 200)}`));
+      });
+    });
+    req.setTimeout(15000, () => req.destroy(new Error('the broker did not answer')));
+    req.on('error', reject);
+    req.end(data || undefined);
+  });
+}
+
+// remoteTaskWriteRepos names the repositories the task in hand may write to:
+// the task's own repository, the contributor's fork of it when the hub marked
+// the task push-to-fork, and each fix-pr's head repository (where the branch
+// an existing pull request waits on lives). Reads through the broker are
+// wider (the operator's HIVE_BROKER_REPOS list plus these); writes are
+// exactly these, and only while the task runs.
+function remoteTaskWriteRepos(task) {
+  const repos = new Set();
+  const add = (value) => {
+    const entry = String(value || '').toLowerCase();
+    if (TASK_REPO_SHAPE.test(entry) && !entry.split('/').some((seg) => seg === '.' || seg === '..')) repos.add(entry);
+  };
+  add(task.repo);
+  if (task.push_to_fork === true && CONTRIBUTOR_LOGIN) {
+    const name = String(task.repo || '').split('/')[1];
+    if (name) add(`${CONTRIBUTOR_LOGIN}/${name}`);
+  }
+  for (const pr of Array.isArray(task.fix_prs) ? task.fix_prs : []) add(pr && pr.head_repo);
+  return [...repos];
+}
+
+// remoteTaskGitHubToken is the credential the broker injects for the task in
+// hand: the hub-minted task token when the hub sent one, otherwise this
+// relay's own long-lived token. A task with neither cannot push, open a pull
+// request or even clone through the broker, so the caller fails it with a
+// named reason instead of running it credentialless.
+function remoteTaskGitHubToken(task) {
+  if (task.github_token) return task.github_token;
+  return process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
+}
+
+// declareRemoteTaskScope hands the broker the task's write scope and
+// credential. It must succeed before a task pod can claim the task: a broker
+// that never heard of the task serves its pods no GitHub route at all.
+async function declareRemoteTaskScope(task) {
+  const token = remoteTaskGitHubToken(task);
+  if (!token) {
+    throw new Error(`task ${task.task_id} carries no GitHub token and this relay holds none; a brokered task pod would have no way to clone, push or open a pull request`);
+  }
+  // This process's own declaration: the startup clearing of a previous
+  // process's leftover scope must stop here, so a retry still in flight can
+  // never wipe the scope this declaration sets.
+  remoteScopeDeclared = true;
+  if (staleScopeClearTimer) { clearTimeout(staleScopeClearTimer); staleScopeClearTimer = null; }
+  await brokerLocalRequest('POST', '/internal/task', {
+    task_id: String(task.task_id),
+    task_gen: task.task_gen,
+    repos: remoteTaskWriteRepos(task),
+    github_token: token,
+  });
+}
+
+// redeclareRemoteTaskScope re-sends the declaration for the run in flight (a
+// refreshed token, or the keepalive that heals a broker restart). Fenced like
+// the assignment-time declaration: only while that run is still the live one.
+// When the response returns past a task transition, what happens next is
+// decided by who holds the slot THEN, not by this response: a successor's
+// declaration was sent after this one, so the broker holds it (or is about
+// to), and an unconditional DELETE here could land after it and wipe the live
+// task's scope — 503s on the new task pod's /github and /git routes until its
+// own 30-second keepalive re-declared (hivecommons/hive#26382 review).
+// Re-declaring the successor instead is idempotent when its scope is already
+// live and is the heal when this late landing means the broker holds OUR
+// stale scope; only an empty slot needs the clear, which is how a late
+// declaration can never outlive its task on the broker.
+function redeclareRemoteTaskScope(run) {
+  if (remoteRun !== run) return;
+  declareRemoteTaskScope(run.task).then(() => {
+    if (remoteRun && remoteRun !== run) redeclareRemoteTaskScope(remoteRun);
+    else if (!remoteRun) clearRemoteTaskScope();
+  }, (e) => {
+    console.error(`Could not update the broker task scope: ${e.message}`);
+  });
+}
+
+// clearRemoteTaskScope drops the declaration when the task ends, so the
+// broker's write allowlist and the credential it injects never outlive the
+// assignment (the same fence dropTaskCredential keeps for the token cache).
+// Best-effort: a broker that cannot be reached has already been logged by
+// whichever call failed first. The DELETE is tracked while it is in flight,
+// because the shutdown path must not exit past it unsent (see
+// exitAfterScopeClear): process.exit does not wait for a socket write still
+// queued behind it.
+let remoteScopeClearInFlight = null;
+function clearRemoteTaskScope() {
+  if (!REMOTE_TASKS) return;
+  remoteScopeClearInFlight = brokerLocalRequest('DELETE', '/internal/task').then(() => {
+    remoteScopeClearInFlight = null;
+  }, (e) => {
+    remoteScopeClearInFlight = null;
+    console.error(`Could not clear the broker task scope: ${e.message}`);
+  });
+}
+
+// clearStaleRemoteTaskScope drops whatever task-scope declaration a PREVIOUS
+// relay process left in the broker. The broker is a separate container in the
+// same pod, so it survives this process's crash or OOM kill — and every path
+// that clears a scope lives in the relay process that declared it, so nothing
+// else would drop the leftover: until the next task overwrote it, every
+// /github and /git route would keep answering for the dead task's
+// repositories with its credential (for a token-less fix-pr dispatch, this
+// relay's own long-lived token). A fresh process cannot honor a scope it did
+// not declare, so the startup path clears it before this relay accepts any
+// work. Best-effort with a few retries — a whole pod coming up may start the
+// relay before the broker is listening, and then there is nothing to clear
+// anyway — and the retries stop the moment this process declares its own
+// first task, so a slow retry can never race a real declaration (#26330).
+let remoteStaleScopeRetryMs = 5000;
+function clearStaleRemoteTaskScope() {
+  if (!REMOTE_TASKS) return;
+  const attempt = (left) => {
+    if (remoteScopeDeclared) return;
+    brokerLocalRequest('DELETE', '/internal/task').then(() => {
+      console.log('Remote: cleared the broker task scope a previous relay process may have left');
+    }, (e) => {
+      // A declaration that landed meanwhile replaced the scope: nothing left
+      // to clear, and a retry would wipe the fresh declaration.
+      if (remoteScopeDeclared) return;
+      if (left <= 0) {
+        console.error(`Could not clear a leftover broker task scope at startup: ${e.message}`);
+        return;
+      }
+      staleScopeClearTimer = setTimeout(() => attempt(left - 1), remoteStaleScopeRetryMs);
+      if (staleScopeClearTimer.unref) staleScopeClearTimer.unref();
+    });
+  };
+  attempt(5);
+}
+
+// remoteTaskKnowledge is the hive knowledge export the task pod's CLI would
+// otherwise download with a registration token it must never hold. The relay
+// keeps it fresh (the entrypoint's knowledge sync writes $HOME/agent.md
+// here); each claim carries the current text and the task pod writes it where
+// its CLI reads it. Capped so a pathological export cannot bloat every claim.
+const REMOTE_KNOWLEDGE_MAX_BYTES = 2 * 1024 * 1024; // mirrored by MAX_KNOWLEDGE_BYTES in bin/clanker-relay-task.js
+const REMOTE_SCOPE_KEEPALIVE_MS = 30 * 1000;
+// A result body may exceed the output cap by this much (the runner stays under
+// it with its own, smaller RESULT_OVERHEAD_BYTES in bin/clanker-relay-task.js).
+const REMOTE_RESULT_OVERHEAD_BYTES = 1024 * 1024;
+function remoteTaskKnowledge() {
+  try {
+    const text = fs.readFileSync(path.join(process.env.HOME || '', 'agent.md'), 'utf8');
+    return text.length > REMOTE_KNOWLEDGE_MAX_BYTES ? text.slice(0, REMOTE_KNOWLEDGE_MAX_BYTES) : text;
+  } catch {
+    return '';
+  }
+}
+
+// remoteTaskPromptNote tells the agent in the task pod what the hub prompt
+// cannot know: gh has no login here, so its fork / pr create / api calls fail.
+// The broker serves git over the rewritten github.com remote and the GitHub
+// REST API (writes included, limited to this task's repositories) at
+// $HIVE_CLANKER_GITHUB_API; the broker supplies the credential. The push
+// bullet follows the task: a push-to-fork task's write allowlist carries the
+// contributor's fork (remoteTaskWriteRepos), every other task writes the
+// repository itself — and the read example must be a path the broker actually
+// serves (GitHub reads are /repos/<owner>/<name>/... only; /user is refused).
+function remoteTaskPromptNote(task) {
+  const repoName = String((task && task.repo) || '').split('/')[1] || '';
+  const forkName = task && task.push_to_fork === true && CONTRIBUTOR_LOGIN && repoName ? repoName : '';
+  const pushBullet = forkName
+    ? `- git clone, fetch and push to https://github.com/<owner>/<repo> work unchanged; the broker authenticates them. This task is push-to-fork: push your branch to your fork https://github.com/${CONTRIBUTOR_LOGIN}/${forkName} — it is on this task's write allowlist. (gh repo fork does not work here; the fork must already exist.)`
+    : '- git clone, fetch and push to https://github.com/<owner>/<repo> work unchanged; the broker authenticates them. Push your branch to the task repository itself (no fork is needed or possible).';
+  return [
+    'Credential broker mode (this overrides any instruction above about gh):',
+    '- This pod holds no GitHub credential and gh has no login: do not run gh auth, and do not use gh repo fork, gh pr create or gh api; they fail here.',
+    pushBullet,
+    '- Open or update the pull request, and comment, with the GitHub REST API through the broker:',
+    '    curl -sS -X POST "$HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo>/pulls" -H "Content-Type: application/json" -d \'{"title":"...","head":"<branch>","base":"<default branch>","body":"..."}\'',
+    '  Reads are the same URLs with GET, under /repos/<owner>/<name>/... only (for example $HIVE_CLANKER_GITHUB_API/repos/<owner>/<repo> for the task\'s repository). Do not send an Authorization header.',
+    '- Every other host is refused by design.',
+  ].join('\n');
+}
+
+// remoteTaskBundle is what a task pod may ask for, and all it gets: the task's
+// identity, the prompt and CLI command the relay built (the argv is the
+// relay's own — the task pod executes it, it does not choose it), the
+// deadlines to enforce, the child-environment deltas that are not credentials,
+// and the knowledge text. No token of any kind is in here; the task pod's
+// GitHub and model calls go through the broker, which holds them.
+//
+// `prompt` is the text the CLI is invoked with — the caller (runHeadlessTask,
+// via startRemoteHeadlessRun) appends the broker note BEFORE building the
+// argv, so this field and command/stdin carry one and the same prompt and the
+// note cannot exist in one and miss the other.
+function remoteTaskBundle(task, built, prompt) {
+  const env = {
+    HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
+    HIVE_PLAIN_TEXT_AGENT_FOOTER: task.plain_text_agent_footer === true ? 'true' : 'false',
+  };
+  if (BACKEND === 'openhands' && MODEL && !process.env.LLM_MODEL) env.LLM_MODEL = MODEL;
+  // The task pod's HOME is a fresh emptyDir with no git config, so without an
+  // identity its first commit fails ("Author identity unknown") and the agent
+  // picks one of its own. Same noreply form bin/lib/git-identity.sh uses; the
+  // relay does not know the numeric GitHub id, so the login-only form.
+  if (/^[A-Za-z0-9](-?[A-Za-z0-9])*$/.test(CONTRIBUTOR_LOGIN) && CONTRIBUTOR_LOGIN !== 'unknown') {
+    const email = `${CONTRIBUTOR_LOGIN}@users.noreply.github.com`;
+    env.GIT_AUTHOR_NAME = CONTRIBUTOR_LOGIN;
+    env.GIT_COMMITTER_NAME = CONTRIBUTOR_LOGIN;
+    env.GIT_AUTHOR_EMAIL = email;
+    env.GIT_COMMITTER_EMAIL = email;
+  }
+  return {
+    type: 'task',
+    task_id: String(task.task_id),
+    task_gen: task.task_gen,
+    kind: task.kind,
+    repo: task.repo,
+    number: task.number,
+    title: task.title,
+    prompt,
+    command: { bin: built.bin, args: built.args },
+    stdin: built.input || '',
+    timeout_ms: HEADLESS_TASK_TIMEOUT_MS,
+    startup_deadline_ms: HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? HEADLESS_STARTUP_DEADLINE_MS : null,
+    max_output_bytes: HEADLESS_MAX_OUTPUT_BYTES,
+    env,
+    knowledge: remoteTaskKnowledge(),
+  };
+}
+
+// The drain ceiling for a body that was already refused as too large: the
+// broker refuses any hand-off body declaring more than MAX_RELAY_BODY_BYTES
+// (32 MiB, bin/clanker-broker.js), so every body that legitimately reaches
+// this loopback server fits under this, and a stream past it is not a result
+// at all — it is cut, not drained forever.
+const REMOTE_DRAIN_MAX_BYTES = 32 * 1024 * 1024;
+
+function readJsonBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let over = false;
+    req.on('data', (chunk) => {
+      if (over) {
+        // Draining, not buffering: the caller has been told the body is too
+        // large and is writing its refusal on this same socket. The remaining
+        // bytes must still be read — destroying the request here would turn
+        // the written 413 into a connection reset, which the broker reports
+        // to the task pod as a 502, and the pod would re-POST the identical
+        // oversize body until the watchdog killed the task
+        // (hivecommons/hive#26382 review). The bytes are never kept.
+        size += chunk.length;
+        if (size > REMOTE_DRAIN_MAX_BYTES) req.destroy();
+        return;
+      }
+      size += chunk.length;
+      if (size > limit) {
+        over = true;
+        chunks.length = 0;
+        reject(Object.assign(new Error('body too large'), { tooLarge: true }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve(null);
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+// The startup promise, so a second caller while the first listen is pending
+// shares its result instead of racing it into EADDRINUSE.
+let remoteTaskServerStarting = null;
+
+// startRemoteTaskAPI brings up the loopback task API. Idempotent, so the
+// assignment path and the tests share one entry point, and it always answers
+// the startup promise — including on the first call, where the assignment
+// path chains on it to arm the never-claimed watchdog and to fail the task
+// when the listen itself errors. The server binds TASK_API_HOST (loopback):
+// only the broker in this pod can reach it, and it is the broker that task
+// pods talk to.
+function startRemoteTaskAPI() {
+  if (remoteTaskServerStarting) return remoteTaskServerStarting;
+  return (remoteTaskServerStarting = new Promise((resolve, reject) => {
+    if (remoteTaskServer) return resolve(remoteTaskServer);
+    const server = http.createServer(async (req, res) => {
+      try {
+        const url = new URL(req.url, 'http://localhost');
+        const route = `${req.method} ${url.pathname}`;
+        if (route === 'POST /task/claim') {
+          const body = await readJsonBody(req, 64 * 1024).catch(() => null);
+          const worker = body && typeof body.worker === 'string' ? body.worker.slice(0, 200) : 'unknown worker';
+          if (remoteRun && remoteRun.ready && !remoteRun.claimed) {
+            remoteRun.claimed = true;
+            remoteRun.worker = worker;
+            // The backstop re-arms here so a claim delayed past the
+            // assignment must not eat into the run's own budget; its delay
+            // covers the pod's preparation and the CLI deadline that starts
+            // at spawn (see remoteWatchdogDelayMs).
+            rearmRemoteWatchdog(remoteRun);
+            console.log(`Remote task ${remoteRun.task.task_id} claimed by ${worker}`);
+            sendJson(res, 200, remoteRun.bundle);
+          } else {
+            // 204 carries no body by definition: "nothing to do right now".
+            res.writeHead(204);
+            res.end();
+          }
+          return;
+        }
+        if (route === 'POST /task/result') {
+          let oversize = false;
+          const body = await readJsonBody(req, HEADLESS_MAX_OUTPUT_BYTES + REMOTE_RESULT_OVERHEAD_BYTES).catch((e) => {
+            if (!e.tooLarge) throw e;
+            oversize = true;
+            return null;
+          });
+          if (oversize) {
+            // Not 409: the pod treats 409 as "the relay already ended it" and
+            // stops; 413 tells it to resend a smaller body, and limit_bytes
+            // names the read limit to fit under (the cap can shrink after
+            // the claim, e.g. a relay restarted with a smaller env). The
+            // refusal is written on the connection the oversize body is still
+            // arriving on: readJsonBody drains the remainder rather than
+            // destroying the socket, so this answer actually reaches the pod
+            // through the broker instead of a reset it would read as a 502.
+            sendJson(res, 413, { error: 'result body too large', limit_bytes: HEADLESS_MAX_OUTPUT_BYTES + REMOTE_RESULT_OVERHEAD_BYTES });
+            return;
+          }
+          const run = remoteRun;
+          if (!run || !run.claimed || String(body && body.task_id) !== run.taskId ||
+              String(body && body.task_gen) !== String(run.task.task_gen)) {
+            sendJson(res, 409, { error: 'no such claimed task' });
+            return;
+          }
+          remoteRun = null;
+          if (run.watchdog) clearTimeout(run.watchdog);
+          console.log(`Remote task ${run.task.task_id} reported by ${run.worker}: code=${body.code} signal=${body.signal || '-'}${body.timed_out ? ' (timed out)' : ''}`);
+          if (body.timed_out) run.noteTimeout(body.startup_timed_out === true);
+          if (body.spawn_error) run.noteSpawnError(new Error(String(body.spawn_error).slice(0, 300)));
+          // A toolchain the task pod could not install (its egress is the
+          // broker and DNS only, and the broker serves no package route):
+          // say so here, or the loss lives only in the pod's log.
+          if (body.toolchain_lost) console.warn(`Remote task ${run.task.task_id}: the repository's declared toolchain (.hive/tools) was not installed in the task pod — it has no route to a package index; the CLI ran without those tools`);
+          const text = typeof body.output === 'string' ? body.output : '';
+          if (text) run.onOutput(Buffer.from(text));
+          run.onClose(body.code === undefined ? null : body.code, body.signal || null);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        if (route === 'GET /task/status') {
+          const id = String(url.searchParams.get('task_id') || '');
+          const gen = url.searchParams.get('task_gen');
+          // Unknown task means cancelled: the run it asks about is gone, and
+          // the only safe answer for a CLI still running under it is "stop".
+          // The gen closes the re-dispatch window (hivecommons/hive#26382
+          // review): the hub can revoke or fail a task and re-dispatch the
+          // SAME task_id with a new gen to this relay inside a pod's poll
+          // window, and without comparing it the OLD pod would read the NEW
+          // run's status and never stop its CLI. A pod that sends no gen (an
+          // older build) keeps the legacy answer; the result route has
+          // always compared gens.
+          const cancelled = !remoteRun || remoteRun.taskId !== id || remoteRun.cancelled ||
+            (gen != null && gen !== '' && String(remoteRun.task.task_gen) !== String(gen));
+          sendJson(res, 200, { cancelled });
+          return;
+        }
+        req.resume();
+        sendJson(res, 404, { error: 'unknown route' });
+      } catch (e) {
+        console.error(`Task API error on ${req.method} ${req.url}: ${e.message}`);
+        try { sendJson(res, 500, { error: 'internal error' }); } catch (_) { res.destroy(); }
+      }
+    });
+    server.once('error', (e) => {
+      // A failed startup must not poison every later task with the same
+      // rejection: clear the memo so the next assignment tries again.
+      remoteTaskServerStarting = null;
+      reject(e);
+    });
+    server.listen(TASK_API_PORT, TASK_API_HOST, () => {
+      server.off('error', reject);
+      server.on('error', (e) => console.error(`Task API server error: ${e.message}`));
+      remoteTaskServer = server;
+      console.log(`Task API listening on ${TASK_API_HOST}:${server.address().port} (broker hand-off only)`);
+      resolve(server);
+    });
+  }));
+}
+
+function stopRemoteTaskAPI() {
+  remoteTaskServerStarting = null;
+  if (!remoteTaskServer) return;
+  try { remoteTaskServer.close(); } catch (_) { /* already closed */ }
+  remoteTaskServer = null;
+}
+
+// rearmRemoteWatchdog is the relay's backstop for a hand-off that never
+// reports: a task pod killed mid-task, a result POST that kept failing. Its
+// delay must cover everything a healthy run may legitimately spend — the
+// pod's preparation after claim (clone, toolchain), the CLI deadline that
+// starts at spawn, and the result-delivery grace past that — or it fails a
+// task that is still inside its own deadline.
+function remoteWatchdogDelayMs() {
+  return HEADLESS_TASK_TIMEOUT_MS + REMOTE_PREP_BUDGET_MS + REMOTE_RESULT_GRACE_MS;
+}
+
+function rearmRemoteWatchdog(run) {
+  if (run.watchdog) clearTimeout(run.watchdog);
+  run.watchdog = setTimeout(() => {
+    if (remoteRun !== run) return;
+    remoteRun = null;
+    run.dispose();
+    clearRemoteTaskScope();
+    failCurrentTask(`the task pod never reported a result for ${run.task.task_id} (preparation plus deadline plus ${Math.round(REMOTE_RESULT_GRACE_MS / 60000)}min grace)`, { kind: 'environment', failureReason: 'idle_timeout', skipCLI: true });
+  }, remoteWatchdogDelayMs());
+  if (run.watchdog.unref) run.watchdog.unref();
+}
+
+// startRemoteHeadlessRun is the remote half of runHeadlessTask: declare the
+// scope, queue the task for a poll, and keep the watchdog that fails the
+// assignment if no result ever comes back (a task pod killed mid-task, a
+// result POST that kept failing). The callbacks are runHeadlessTask's own
+// closures, so the report is judged by the same code that judges a local
+// child's exit.
+function startRemoteHeadlessRun(task, built, prompt, hooks) {
+  const run = {
+    task,
+    taskId: String(task.task_id),
+    bundle: remoteTaskBundle(task, built, prompt),
+    ready: false,
+    claimed: false,
+    cancelled: false,
+    worker: '',
+    watchdog: null,
+    onOutput: hooks.onHeadlessOutput,
+    onClose: hooks.onHeadlessClose,
+    noteSpawnError: hooks.noteSpawnError,
+    noteTimeout: hooks.noteTimeout,
+    dispose: hooks.dispose || (() => {}),
+  };
+  remoteRun = run;
+  declareRemoteTaskScope(task).then(() => {
+    // The task ended while the declaration was in flight: the broker may have
+    // stored it after that task's clear, so fence it as a redeclare does.
+    if (remoteRun !== run) {
+      if (remoteRun) redeclareRemoteTaskScope(remoteRun);
+      else clearRemoteTaskScope();
+      return;
+    }
+    run.ready = true;
+    // The broker keeps the scope in memory only: a broker container restart
+    // mid-task would drop it, and nothing else re-declares. Re-send it on a
+    // timer while this run is live (idempotent overwrite); the timer ends
+    // itself with the run.
+    const keepalive = setInterval(() => {
+      if (remoteRun !== run) { clearInterval(keepalive); return; }
+      redeclareRemoteTaskScope(run);
+    }, REMOTE_SCOPE_KEEPALIVE_MS);
+    if (keepalive.unref) keepalive.unref();
+    startRemoteTaskAPI().then(() => {
+      console.log(`Remote: task ${task.task_id} queued for a task pod (${built.bin} one-shot, ${task.repo}#${task.number})`);
+    }, (e) => {
+      if (remoteRun !== run) return;
+      remoteRun = null;
+      run.dispose();
+      failCurrentTask(`the task API could not start on ${TASK_API_HOST}:${TASK_API_PORT}: ${e.message}`, { permanent: true, kind: 'environment', failureReason: 'container_or_toolchain', skipCLI: true });
+    });
+    // The task pod enforces timeout_ms itself; this is the backstop past the
+    // pod's preparation, its deadline and the result-delivery grace, for a
+    // pod that never reports. Re-armed at claim (rearmRemoteWatchdog); this
+    // one covers a pod that never claims at all.
+    rearmRemoteWatchdog(run);
+  }, (e) => {
+    if (remoteRun !== run) return;
+    remoteRun = null;
+    run.dispose();
+    failCurrentTask(`cannot declare the task to the broker: ${e.message}`, { permanent: true, kind: 'environment', failureReason: 'missing_credentials', skipCLI: true });
+  });
+}
+
+// cancelRemoteRun marks the queued or running hand-off cancelled, so a task
+// pod polling for its task kills the CLI, and clears it from the queue. The
+// assignment's own fencing (currentTask already cleared by the caller) keeps
+// a late result from completing revoked work.
+function cancelRemoteRun() {
+  if (!remoteRun) return;
+  remoteRun.cancelled = true;
+  if (remoteRun.watchdog) clearTimeout(remoteRun.watchdog);
+  remoteRun.dispose();
+  const taskId = remoteRun.taskId;
+  remoteRun = null;
+  console.log(`Remote task ${taskId} cancelled; a task pod running it will stop its CLI`);
+}
+
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
+  // Remote mode: the broker note has to travel inside the prompt the CLI is
+  // invoked with. The task pod's runner executes bundle.command and pipes
+  // bundle.stdin — it never reads bundle.prompt — so the note is appended
+  // HERE, before the argv is built: one text then drives the argv, the stdin
+  // and the bundle's prompt field alike, and they can never disagree again
+  // (hivecommons/hive#26382 review). The local path is unchanged.
+  const cliPrompt = REMOTE_TASKS ? `${prompt}\n\n${remoteTaskPromptNote(task)}` : prompt;
   // Start state for the end-of-turn head check: the one-shot child's exit IS
   // the end of the turn.
   captureTaskForgeBaseline(task);
@@ -11771,7 +12418,7 @@ function runHeadlessTask(task) {
   markModelRotationDispatched();
   let built;
   try {
-    built = buildHeadlessArgv(prompt);
+    built = buildHeadlessArgv(cliPrompt);
   } catch (e) {
     const reason = e.message;
     writeHeadlessStatus(HEADLESS_STATE_FAILED, { task_id: task.task_id, task_gen: task.task_gen, result: 'failed', reason });
@@ -11792,37 +12439,33 @@ function runHeadlessTask(task) {
   // Both budgets stop while `hivectl relay pause` holds the child frozen
   // (#24535): pausableTimer, registered in headlessTaskTimers.
   const timeout = pausableTimer(() => {
+    // Remote mode: the task pod enforces the deadline itself — from SPAWN,
+    // after its preparation (clone, toolchain), reporting the kill as a
+    // SIGKILL with the result — so a clean exit inside the pod's own deadline
+    // must not be failed because this assignment-based clock ran out first.
+    if (REMOTE_TASKS) return;
     timedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_TASK_TIMEOUT_MS);
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
   const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? pausableTimer(() => {
+    // Remote mode: the CLI's output reaches this relay only with the result
+    // POST, so this clock cannot see the pod's startup — and there is no
+    // local child to kill. A long remote task must be classified by its real
+    // exit, not as a silent startup (the task-timeout timer above carries
+    // the same guard).
+    if (REMOTE_TASKS) return;
     startupTimedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_STARTUP_DEADLINE_MS) : null;
   const clearStartupTimer = () => { if (startupTimer) startupTimer.clear(); };
   headlessTaskTimers = startupTimer ? [timeout, startupTimer] : [timeout];
+  // The local one-shot child, once spawned; null in remote-task mode, where
+  // the CLI runs in a task pod and this process owns no child to stop.
+  let child = null;
 
-  headlessChild = spawn(bin, args, {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    cwd: activeWorkspaceDir,
-    env: headlessChildEnv(task),
-  });
   const onHeadlessOutput = chunk => { clearStartupTimer(); output.append(chunk); };
-  if (headlessChild.stdout) headlessChild.stdout.on('data', onHeadlessOutput);
-  if (headlessChild.stderr) headlessChild.stderr.on('data', onHeadlessOutput);
-  headlessChild.on('error', err => { spawnError = err; });
-  // codex exec prints "Reading additional input from stdin..." and then blocks
-  // on stdin-EOF even with the prompt already passed as an argv element; with
-  // execFile's default piped stdio nothing ever closes that pipe, so a
-  // headless codex task produced zero output and hung until the timeout
-  // killed it (found live by bin/test_backend_smoke.sh). Close stdin for
-  // every backend — a one-shot child has no interactive input coming.
-  if (headlessChild.stdin) {
-    headlessChild.stdin.on('error', err => { spawnError = err; });
-    headlessChild.stdin.end(built.input);
-  }
   // #7778: keep the hub's progress lease alive for as long as the child is.
   // Without this the hub heard exactly one task_progress per headless task and
   // reclaimed it at wsTaskTimeout (then 30 min, now 15 min), two hours or
@@ -11833,7 +12476,6 @@ function runHeadlessTask(task) {
   if (progressInterval) clearInterval(progressInterval);
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
   let routerFinalDone = false;
-  const child = headlessChild;
   const onHeadlessClose = (code, signal) => {
     timeout.clear();
     clearStartupTimer();
@@ -11981,7 +12623,53 @@ function runHeadlessTask(task) {
       }
     });
   };
-  headlessChild.on('close', (code, signal) => onHeadlessClose(code, signal));
+
+  if (REMOTE_TASKS) {
+    // The trusted half of the split (#26330): hand the one-shot CLI to a task
+    // pod instead of spawning it here. Everything above (status, progress
+    // lease, budgets) and the closure just defined (verdict detection, PR
+    // finding, head check, task_complete) are shared with the local path;
+    // only the process is remote, and only the task pod holds no credential.
+    startRemoteHeadlessRun(task, built, cliPrompt, {
+      onHeadlessOutput,
+      onHeadlessClose,
+      noteSpawnError: err => { spawnError = err; },
+      // The deadline clocks run in the task pod in remote mode (both timers
+      // here return early), so its report sets the flags they would have.
+      noteTimeout: startup => { timedOut = true; if (startup) startupTimedOut = true; },
+      // A remote run that ends without a report (a failed declaration, a
+      // cancelled task, the watchdog) must release the budgets a local
+      // child's exit event would have released through onHeadlessClose.
+      dispose: () => {
+        timeout.clear();
+        clearStartupTimer();
+        headlessTaskTimers = headlessTaskTimers.filter(t => t !== timeout && t !== startupTimer);
+        if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+      },
+    });
+    return;
+  }
+
+  headlessChild = spawn(bin, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: activeWorkspaceDir,
+    env: headlessChildEnv(task),
+  });
+  if (headlessChild.stdout) headlessChild.stdout.on('data', onHeadlessOutput);
+  if (headlessChild.stderr) headlessChild.stderr.on('data', onHeadlessOutput);
+  headlessChild.on('error', err => { spawnError = err; });
+  // codex exec prints "Reading additional input from stdin..." and then blocks
+  // on stdin-EOF even with the prompt already passed as an argv element; with
+  // execFile's default piped stdio nothing ever closes that pipe, so a
+  // headless codex task produced zero output and hung until the timeout
+  // killed it (found live by bin/test_backend_smoke.sh). Close stdin for
+  // every backend — a one-shot child has no interactive input coming.
+  if (headlessChild.stdin) {
+    headlessChild.stdin.on('error', err => { spawnError = err; });
+    headlessChild.stdin.end(built.input);
+  }
+  child = headlessChild;
+  child.on('close', (code, signal) => onHeadlessClose(code, signal));
 }
 
 // A tmux pane can be left in bash's PS2 continuation state ("> ") when task
@@ -15225,6 +15913,10 @@ function relaunchCLI() {
 function dropTaskCredential() {
   try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
   try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
+  // Remote-task mode (#26330): the broker's copy of the scope — the write
+  // allowlist and the credential it injects — dies with the same fence, so a
+  // credential never outlives its assignment on the broker side either.
+  clearRemoteTaskScope();
   tokenExpiresAt = null;
   // The credential this failure was ABOUT is gone, so the condition dies with
   // it — otherwise a stale "refresh failed" would colour the next task's
@@ -15424,6 +16116,12 @@ function stopAgentForTaskExitInner(opts) {
       headlessChild = null;
       writeHeadlessStatus(HEADLESS_STATE_WAITING);
     }
+    // Remote-task mode (#26330): there is no local child to kill. Mark the
+    // hand-off cancelled so a task pod polling for its task stops its own CLI
+    // on the next status round; the broker scope was already cleared by
+    // dropTaskCredential above, so its pushes have nothing to authenticate
+    // with the moment the fence drops.
+    if (REMOTE_TASKS) cancelRemoteRun();
     preserveTaskLeftovers(task, reason);
     return;
   }
@@ -18416,6 +19114,15 @@ function handleMessage(data, hub) {
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_batch_bounded' });
         break;
       }
+      // Remote-task mode (#26330): the clanker review turn runs a sandboxed
+      // CLI and its verdict files beside this process, which is the shape the
+      // mode removes. The capability is not advertised either; this covers a
+      // hub that dispatches on an older capability snapshot.
+      if (REMOTE_TASKS) {
+        console.log(`Declining review task ${taskKey(msg)} - remote-task mode runs no local review sandbox`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_remote_tasks' });
+        break;
+      }
       if (currentTask || activeFixWorkerFor(msg)) {
         console.log(`Declining review task ${taskKey(msg)} - a real task is active`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_while_task_active' });
@@ -18469,6 +19176,14 @@ function handleMessage(data, hub) {
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_not_opted_in' });
         break;
       }
+      // Remote-task mode (#26330): the eval sandbox runs the CLI beside this
+      // process. Declined, not failed — the work item is fine, this relay
+      // just does not run evals while its CLIs live in a task pod.
+      if (REMOTE_TASKS) {
+        console.log(`Declining eval task ${taskKey(msg)} - remote-task mode runs no local eval sandbox`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_remote_tasks' });
+        break;
+      }
       if (currentTask || activeFixWorkerFor(msg)) {
         console.log(`Declining eval task ${taskKey(msg)} - a real task is active; eval never preempts work`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_while_task_active' });
@@ -18520,6 +19235,24 @@ function handleMessage(data, hub) {
           (msg.forge === 'forgejo' && (!forgejoBase(msg) || !/^[1-9]\d*$/.test(String(msg.number || '')))) ||
           (currentTask && msg.kind === FIX_PR_KIND && (msg.forge === 'forgejo' || currentTask.forge === 'forgejo'))) {
         sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
+        break;
+      }
+      // Remote-task mode (#26330, hivecommons/hive#26382 review): the task
+      // pod's egress is the broker, and the broker's relay role speaks
+      // GitHub only — /git and /github forward to github.com and
+      // api.github.com, injecting the task token as the credential. A
+      // Forgejo task dispatched here would run against the wrong forge: the
+      // clone can even succeed against an unrelated public GitHub repository
+      // of the same owner/name (reads need no valid token), burning a full
+      // model run before the push or PR fails on auth and books the task
+      // failed with a misleading reason. Declined, not failed — the work
+      // item is fine, this relay just cannot run it with its CLIs in a
+      // GitHub-only task pod. forgejo_contributor_v1 is not advertised
+      // either; this covers a hub that dispatches on an older capability
+      // snapshot.
+      if (REMOTE_TASKS && msg.forge === 'forgejo') {
+        console.log(`Declining ${taskKey(msg)} — remote-task mode runs GitHub tasks only (the broker has no Forgejo route)`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'forgejo_remote_tasks' });
         break;
       }
       if (hub.disabled) {
@@ -18797,6 +19530,18 @@ function handleMessage(data, hub) {
           }
         } else {
           injectGhToken(msg.github_token);
+        }
+        // The record is the task's live credential from here on: assignment
+        // copied the hub's first token onto currentTask, and without this a
+        // later reader — the re-declaration below, the resume path's
+        // re-inject — would still see the credential the task STARTED with.
+        currentTask.github_token = msg.github_token;
+        // Remote-task mode (#26330): the broker injects the task token on the
+        // task pod's GitHub calls, so a renewed token must reach the broker
+        // the moment this process has it — the task pod's next push or PR
+        // call carries the new credential, not the expired one.
+        if (REMOTE_TASKS && remoteRun && remoteRun.task === currentTask) {
+          redeclareRemoteTaskScope(remoteRun);
         }
         tokenExpiresAt = msg.token_expires_at ? new Date(msg.token_expires_at).getTime() : null;
         // A delivered credential resolves any earlier renewal failure, and
@@ -19252,6 +19997,11 @@ function cleanup() {
   if (commonsStatusTimer) { clearInterval(commonsStatusTimer); commonsStatusTimer = null; }
   stopVerdictWatch();
   disarmAutoUpdatePeriodicCheck();
+  // Remote-task mode (#26330): the loopback task API dies with this process;
+  // the broker's /relay routes fail closed behind it (a task pod's claim gets
+  // no answer, never a task), and the scope was already cleared by the
+  // task-exit contract above.
+  stopRemoteTaskAPI();
   // A shutdown with a task in flight must run the same task-exit contract as
   // every other way a task stops being ours (kubestellar/hive#5655, #5353).
   // Ctrl-C is the NORMAL way a contributor stops a relay, and this path used
@@ -19279,6 +20029,26 @@ function cleanup() {
 // Overridable in tests only, so the handler can be driven in-process.
 let exitProcess = (code) => process.exit(code);
 
+// exitAfterScopeClear ends the process once the remote task scope's clearing
+// DELETE has reached the broker, bounded by REMOTE_SCOPE_CLEAR_FLUSH_MS (the
+// broker is loopback and answers in milliseconds; the bound stays far inside
+// the container runtime's 10 s stop timeout that SHUTDOWN_FLUSH_DEADLINE_MS
+// also lives under). Without this wait the shutdown path's clear was
+// fire-and-forget against process.exit — provably never sent, and the ended
+// task's write scope and credential would live on in the broker until the
+// relay container restarted (#26382 review). Synchronous when nothing is in
+// flight, so a shutdown with no remote scope declared stays as immediate as
+// it always was.
+const REMOTE_SCOPE_CLEAR_FLUSH_MS = 1000;
+function exitAfterScopeClear() {
+  const clear = remoteScopeClearInFlight;
+  if (!clear) { exitProcess(0); return; }
+  let exited = false;
+  const exit = () => { if (!exited) { exited = true; exitProcess(0); } };
+  clear.then(exit, exit);
+  setTimeout(exit, REMOTE_SCOPE_CLEAR_FLUSH_MS);
+}
+
 // SIGTERM/SIGINT. With no finished task's frame still on the wire this is the
 // old immediate cleanup-and-exit. With one (see SHUTDOWN_HELD_FRAMES), wait
 // for its write callback, bounded by SHUTDOWN_FLUSH_DEADLINE_MS, then exit.
@@ -19288,20 +20058,20 @@ function handleShutdownSignal(signal) {
   if (shuttingDown) {
     console.warn(`${signal} again while waiting to report a finished task — exiting now`);
     cleanup();
-    exitProcess(0);
+    exitAfterScopeClear();
     return;
   }
   shuttingDown = true;
   if (unflushedHeldFrames.size === 0) {
     cleanup();
-    exitProcess(0);
+    exitAfterScopeClear();
     return;
   }
   const what = Array.from(unflushedHeldFrames, e => `${e.type} for ${e.taskID || '(no task)'} to ${e.hubURL || 'the hub'}`).join(', ');
   console.log(`${signal}: waiting up to ${Math.round(SHUTDOWN_FLUSH_DEADLINE_MS / 1000)}s for ${what} to be written before exiting`);
   waitForHeldFrames(Date.now() + SHUTDOWN_FLUSH_DEADLINE_MS).then(drained => {
     if (!drained) console.warn(`${signal}: exiting with a finished task's frame still unwritten after ${SHUTDOWN_FLUSH_DEADLINE_MS}ms — the hub will book the task from the dropped connection`);
-    try { cleanup(); } finally { exitProcess(0); }
+    try { cleanup(); } finally { exitAfterScopeClear(); }
   });
 }
 
@@ -19982,6 +20752,21 @@ if (CHECK_ADMISSION) {
     headlessSupportsBackend,
     buildHeadlessArgv,
     runHeadlessTask,
+    // Remote-task mode (hivecommons/hive#26330): the hand-off surface, so the
+    // tests can drive a task pod's claim/result/status round trip against a
+    // loaded relay and a fake broker.
+    remoteTasksEnabled: () => REMOTE_TASKS,
+    remoteTaskWriteRepos,
+    remoteTaskPromptNote,
+    remoteTaskBundle,
+    remoteWatchdogDelayMs,
+    declareRemoteTaskScope,
+    clearStaleRemoteTaskScope,
+    __remoteScopeDeclared: () => remoteScopeDeclared,
+    __setRemoteStaleScopeRetryMs: (ms) => { remoteStaleScopeRetryMs = ms; },
+    cancelRemoteRun,
+    startRemoteTaskAPI,
+    __remoteTaskApiPort: () => (remoteTaskServer ? remoteTaskServer.address().port : null),
     getHeadlessChild: () => headlessChild,
     setHeadlessChild: (v) => { headlessChild = v; },
     getParkedTasks: () => parkedTasks,
@@ -20209,6 +20994,10 @@ if (CHECK_ADMISSION) {
   // forwarding parent for the new build; connecting and arming the periodic
   // check belong to that build alone.
   if (checkAndApplyUpdate({ isLaunch: true })) return;
+  // Remote-task mode (#26330): a relay that replaces a crashed process must
+  // not leave the broker serving that process's task declaration — clear any
+  // leftover before this relay accepts work (see clearStaleRemoteTaskScope).
+  clearStaleRemoteTaskScope();
   connect();
   // Arm periodic auto-update check at task boundaries
   armAutoUpdatePeriodicCheck();

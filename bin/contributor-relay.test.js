@@ -27939,6 +27939,801 @@ test('a dropped parked task has its own checkout swept (#24846 H14)', () => {
   } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+// ---------------------------------------------------------------------------
+// Remote-task mode (hivecommons/hive#26330): the relay as the trusted half of
+// the brokered split. It keeps every credential, spawns no CLI, hands each
+// task to a task pod through the broker, and judges the pod's report with the
+// same completion path a local child's exit uses.
+// ---------------------------------------------------------------------------
+
+// startFakeSplitBroker stands in for the credential broker's loopback admin
+// routes in the relay's pod: it records every task declaration and clearing.
+async function startFakeSplitBroker() {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      seen.push({ method: req.method, path: req.url, body: text ? JSON.parse(text) : null });
+      const out = '{"ok":true}';
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+      res.end(out);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((r) => server.close(r)) };
+}
+
+function splitPostJson(port, route, body) {
+  const http = require('http');
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: route,
+      headers: { 'content-type': 'application/json', 'content-length': data.length } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+function splitGet(port, route) {
+  const http = require('http');
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: route }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    }).on('error', reject);
+  });
+}
+
+async function splitWaitFor(predicate, what, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await predicate();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+function remoteSplitEnv(brokerUrl) {
+  return {
+    HIVE_CONTRIBUTOR_REMOTE_TASKS: '1',
+    HIVE_CLANKER_BROKER_LOCAL_URL: brokerUrl,
+    HIVE_CONTRIBUTOR_TASK_API_PORT: '0',
+  };
+}
+
+// attachSingleHubSink wires the default one-hub relay's socket, the shape
+// attachHubSinks gives the two-hub fixtures.
+function attachSingleHubSink(relay) {
+  const hub = relay.getHubs()[0];
+  const sent = [];
+  hub.ws = { readyState: 1, send: (p) => sent.push(JSON.parse(p)) };
+  return { hub, sent };
+}
+
+test('remote-task mode: the local-CLI capabilities are not advertised and local-sandbox work is declined', () => {
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv('http://127.0.0.1:1') });
+  try {
+    assert.strictEqual(relay.remoteTasksEnabled(), true);
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('clanker_review_v1'), 'a remote-task relay must not offer the local review sandbox');
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('fix_lent_push_v1'), 'a remote-task relay must not offer the lent push credential');
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('forgejo_contributor_v1'),
+      'a remote-task relay must not offer Forgejo work: the broker speaks GitHub only');
+    assert.strictEqual(relay.relaySupportsParallelFixes(), false, 'a remote-task relay runs one hand-off at a time');
+
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'clanker_review_assign', task_id: 'rev-1', task_gen: 1, repo: 'foo/bar', number: 3 }), hub);
+    assert.ok(sentA.some(m => m.type === 'task_declined' && m.reason === 'review_remote_tasks'),
+      'a review assignment must be declined, not run in a local sandbox');
+    // A Forgejo assignment must be declined too (hivecommons/hive#26382
+    // review): the task pod's egress is the broker and the broker's relay
+    // role forwards /git and /github to github.com and api.github.com, so a
+    // Forgejo task dispatched here would run against the wrong forge — the
+    // clone can even succeed against an unrelated public GitHub repository
+    // of the same owner/name, burning a model run before the push fails.
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'fj-1', task_gen: 1, kind: 'issue', forge: 'forgejo',
+      repo: 'org/repo', number: 5, host: 'forge.example.com', forge_url: 'https://forge.example.com',
+      title: 'forgejo work', prompt: 'fix the thing', github_token: 'ghs_forgejo_unused' }), hub);
+    assert.ok(sentA.some(m => m.type === 'task_declined' && m.reason === 'forgejo_remote_tasks'),
+      'a Forgejo assignment must be declined: the task pod speaks GitHub only');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally { teardown(relay); }
+
+  const evalRelay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(evalRelay);
+    evalRelay.handleMessage(JSON.stringify({ type: 'eval_assign', task_id: 'ev-1', task_gen: 1, repo: 'foo/bar', number: 3 }), hub);
+    assert.ok(sentA.some(m => m.type === 'task_declined' && m.reason === 'eval_remote_tasks'),
+      'an eval assignment must be declined, not run in a local sandbox');
+    assert.strictEqual(evalRelay.getCurrentTask(), null);
+  } finally { teardown(evalRelay); }
+});
+
+test('remote-task mode: the write scope is the task\'s repositories, its fork and its fix-pr heads', () => {
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_CONTRIBUTOR_USERNAME: 'test-login' } });
+  try {
+    assert.deepStrictEqual(relay.remoteTaskWriteRepos({ repo: 'Org/Widget' }), ['org/widget']);
+    assert.deepStrictEqual(
+      relay.remoteTaskWriteRepos({ repo: 'org/widget', push_to_fork: true }),
+      ['org/widget', 'test-login/widget'],
+      'a push-to-fork task writes the fork too');
+    assert.deepStrictEqual(
+      relay.remoteTaskWriteRepos({ repo: 'org/widget', fix_prs: [{ repo: 'org/widget', head_repo: 'Fork/widget' }] }),
+      ['org/widget', 'fork/widget']);
+    assert.deepStrictEqual(relay.remoteTaskWriteRepos({ repo: '../climb' }), [], 'a malformed repo names no writable repository');
+  } finally { teardown(relay); }
+});
+
+test('remote-task mode: a task is declared to the broker, claimed by a task pod, and its report completes it', async () => {
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-1', task_gen: 4, kind: 'issue',
+      repo: 'org/repo', number: 9, title: 'remote work', prompt: 'fix the thing', github_token: 'ghs_testremote' }), hub);
+    assert.ok(sentA.some(m => m.type === 'task_accepted' && m.task_id === 'rm-1'), 'the task was not accepted');
+
+    // The declaration reaches the broker before any pod can claim: no
+    // declaration, no credential and no write route.
+    const declared = await splitWaitFor(() => broker.seen.find(s => s.method === 'POST' && s.path === '/internal/task'), 'the task declaration');
+    assert.strictEqual(declared.body.task_id, 'rm-1');
+    assert.deepStrictEqual(declared.body.repos, ['org/repo']);
+    assert.strictEqual(declared.body.github_token, 'ghs_testremote');
+
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    // A second claim while the first is running gets nothing: one task at a time.
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+    const bundle = JSON.parse(claim.body);
+    assert.strictEqual(bundle.task_id, 'rm-1');
+    assert.strictEqual(bundle.task_gen, 4);
+    assert.strictEqual(bundle.command.bin, 'fake-claude');
+    // Array.includes is an exact-element match, and the prompt arg now ends
+    // with the appended broker note — match it as a prefix of one argv entry.
+    assert.ok(bundle.command.args.some((a) => String(a).startsWith('fix the thing')), 'the prompt the relay built is in the command');
+    // The broker note must reach the CLI the pod actually executes: the
+    // runner runs bundle.command and pipes bundle.stdin and never reads
+    // bundle.prompt, so the note has to travel in the argv itself
+    // (hivecommons/hive#26382 review).
+    assert.ok(bundle.command.args.some((a) => String(a).includes('Credential broker mode') && String(a).includes('$HIVE_CLANKER_GITHUB_API')),
+      'the broker note must be appended to the prompt inside the command argv');
+    assert.ok(bundle.prompt.includes('fix the thing'));
+    assert.ok(bundle.prompt.includes('Credential broker mode'), 'the bundle prompt documents the same text the CLI was invoked with');
+    assert.strictEqual(bundle.timeout_ms > 0, true);
+    // The one property the whole split exists for: no token in the bundle.
+    const bundleText = JSON.stringify(bundle);
+    assert.ok(!bundleText.includes('ghs_testremote'), 'the task token reached the task pod');
+    assert.ok(!bundleText.includes('test-token'), 'the registration token reached the task pod');
+
+    const again = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test-2' });
+    assert.strictEqual(again.status, 204, 'a second pod must not receive the running task');
+
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-1', task_gen: 4, code: 0, signal: null, timed_out: false,
+      output: 'did the work\nHIVE_VERDICT: complete — did the thing\n',
+    });
+    assert.strictEqual(result.status, 200);
+    await splitWaitFor(() => sentA.some(m => m.type === 'task_complete' && m.task_id === 'rm-1'), 'task_complete');
+    const complete = sentA.find(m => m.type === 'task_complete' && m.task_id === 'rm-1');
+    assert.ok(complete.summary.includes('exited 0'), `unexpected completion summary: ${complete.summary}`);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the task is no longer current');
+
+    // A result for a task that is already gone is refused, not applied.
+    const stale = await splitPostJson(port, '/task/result', { task_id: 'rm-1', task_gen: 4, code: 0, output: 'late' });
+    assert.strictEqual(stale.status, 409);
+
+    // The scope died with the task: the broker's write allowlist and the
+    // credential it injects never outlive the assignment.
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'), 'the scope clearing');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: an oversize result is answered 413 the pod can act on, not a cut connection', async () => {
+  // The 413 is the pod's instruction to refit its body and resend smaller.
+  // It only works if the refusal actually arrives: readJsonBody used to
+  // destroy the request the moment the limit tripped, so the route's 413 was
+  // written to a dead socket — the broker turned the reset into a 502, the
+  // pod treated it like any other failure and re-POSTed the identical
+  // oversize body until the watchdog killed the task
+  // (hivecommons/hive#26382 review). The body must be drained and the 413
+  // delivered on the same connection, and the task must stay claimable so
+  // the refit resend can be accepted.
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv(broker.url), HIVE_RELAY_MAX_OUTPUT_BYTES: String(1024) } });
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-413', task_gen: 2, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'big output', prompt: 'fix the thing', github_token: 'ghs_413' }), hub);
+    assert.ok(sentA.some(m => m.type === 'task_accepted' && m.task_id === 'rm-413'), 'the task was not accepted');
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+
+    // Over the read limit (cap + 1 MiB overhead) but well under the broker's
+    // 32 MiB hand-off ceiling: the shape a pod fits under a cap that shrank
+    // after its claim.
+    const limit = 1024 + 1024 * 1024;
+    const oversize = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-413', task_gen: 2, code: 0, signal: null, timed_out: false,
+      output: 'x'.repeat(2 * 1024 * 1024),
+    });
+    assert.strictEqual(oversize.status, 413,
+      `the oversize result must be answered 413, not a reset (got ${oversize.status})`);
+    const named = JSON.parse(oversize.body);
+    assert.strictEqual(named.limit_bytes, limit, 'the 413 names the read limit to fit under');
+
+    // The refusal ended nothing: the run is still claimed, so the pod's
+    // refit-and-resend can be accepted and the task can complete.
+    const again = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test-2' });
+    assert.strictEqual(again.status, 204, 'the refused result must not end or re-offer the run');
+    const refit = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-413', task_gen: 2, code: 0, signal: null, timed_out: false,
+      output: 'did the work\nHIVE_VERDICT: complete — did the thing\n',
+    });
+    assert.strictEqual(refit.status, 200, `the refit resend must be accepted (got ${refit.status})`);
+    await splitWaitFor(() => sentA.some(m => m.type === 'task_complete' && m.task_id === 'rm-413'), 'task_complete');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: a task with no GitHub credential anywhere is failed, not run credentialless', async () => {
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  const saved = { GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
+  delete process.env.GH_TOKEN;
+  delete process.env.GITHUB_TOKEN;
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-2', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 10, title: 'tokenless', prompt: 'fix the thing' }), hub);
+    await splitWaitFor(() => sentA.some(m => m.type === 'task_failed' && m.task_id === 'rm-2'), 'the task failure');
+    const failed = sentA.find(m => m.type === 'task_failed' && m.task_id === 'rm-2');
+    assert.ok(failed.reason.includes('no GitHub token'), `unexpected failure reason: ${failed.reason}`);
+    assert.strictEqual(relay.getCurrentTask(), null);
+    assert.strictEqual(relay.__remoteTaskApiPort(), null, 'no task API was started for a task that cannot run');
+  } finally {
+    if (saved.GH_TOKEN !== undefined) process.env.GH_TOKEN = saved.GH_TOKEN; else delete process.env.GH_TOKEN;
+    if (saved.GITHUB_TOKEN !== undefined) process.env.GITHUB_TOKEN = saved.GITHUB_TOKEN; else delete process.env.GITHUB_TOKEN;
+    teardown(relay); await broker.close();
+  }
+});
+
+test('remote-task mode: a revoke cancels the hand-off so a task pod stops its CLI', async () => {
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-3', task_gen: 2, kind: 'issue',
+      repo: 'org/repo', number: 11, title: 'to be revoked', prompt: 'fix the thing', github_token: 'ghs_testremote3' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'rm-3', reason: 'operator stop' }), hub);
+    // The task pod's only channel is the status route: the relay must answer
+    // "cancelled" the moment the assignment is fenced, and the scope must be
+    // cleared with it.
+    const status = await splitGet(port, '/task/status?task_id=rm-3');
+    assert.strictEqual(status.status, 200);
+    assert.strictEqual(JSON.parse(status.body).cancelled, true, 'a revoked task must read as cancelled');
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'), 'the scope clearing');
+    // A late result cannot complete revoked work.
+    const late = await splitPostJson(port, '/task/result', { task_id: 'rm-3', task_gen: 2, code: 0, output: 'too late' });
+    assert.ok(late.status === 409 || !sentA.some(m => m.type === 'task_complete' && m.task_id === 'rm-3'),
+      'a late result completed revoked work');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: a re-dispatched task_id is cancelled for the pod that runs the old gen', async () => {
+  // The hub can revoke or fail a task and re-dispatch the SAME task_id with
+  // a new gen inside the old pod's 10-second cancel-poll window. Without
+  // comparing gens on the status route the old pod would read the NEW run's
+  // status and never stop its CLI — running to its own deadline, pushing
+  // under the new task's scope for the same repositories, and having its
+  // eventual result 409'd (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-gen', task_gen: 2, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'first try', prompt: 'fix the thing', github_token: 'ghs_testgen1' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-old' });
+    assert.strictEqual(claim.status, 200);
+
+    // Revoke, then the retry: same task_id, gen 3, a fresh hand-off.
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'rm-gen', reason: 'retry with a fresh gen' }), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-gen', task_gen: 3, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'second try', prompt: 'fix the thing again', github_token: 'ghs_testgen2' }), hub);
+    // The successor is a real hand-off: its declaration reaching the broker
+    // proves the new run owns the slot the old pod still polls about.
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-gen' && s.body.github_token === 'ghs_testgen2'),
+      'the successor declaration');
+    const old = await splitGet(port, '/task/status?task_id=rm-gen&task_gen=2');
+    assert.strictEqual(JSON.parse(old.body).cancelled, true,
+      'the old pod must read cancelled against the successor run, not keep its CLI going');
+    const now = await splitGet(port, '/task/status?task_id=rm-gen&task_gen=3');
+    assert.strictEqual(JSON.parse(now.body).cancelled, false, 'the successor run must answer not-cancelled');
+    // A pod that sends no gen (an older build) keeps the legacy answer: the
+    // id alone still matches, so it is not told to stop by the gen rule.
+    const legacy = await splitGet(port, '/task/status?task_id=rm-gen');
+    assert.strictEqual(JSON.parse(legacy.body).cancelled, false, 'a gen-less poll keeps the legacy answer');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: a refreshed task token is re-declared to the broker', async () => {
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-4', task_gen: 3, kind: 'issue',
+      repo: 'org/repo', number: 12, title: 'long work', prompt: 'fix the thing', github_token: 'ghs_before_refresh' }), hub);
+    const declared = await splitWaitFor(() => broker.seen.find(s => s.method === 'POST' && s.path === '/internal/task'), 'the task declaration');
+    assert.strictEqual(declared.body.github_token, 'ghs_before_refresh');
+
+    // A mid-task renewal: the hub re-mints the credential while the task pod
+    // is still working. The re-declaration must carry the NEW token — the
+    // broker injects what the hub just minted, not the expired credential
+    // the task started with.
+    relay.handleMessage(JSON.stringify({ type: 'token_refresh', task_id: 'rm-4', github_token: 'ghs_after_refresh',
+      token_expires_at: new Date(Date.now() + 3600_000).toISOString() }), hub);
+    const redeclared = await splitWaitFor(() => broker.seen.find(s => s.method === 'POST' && s.path === '/internal/task' && s.body.github_token === 'ghs_after_refresh'),
+      'the refreshed task declaration');
+    assert.strictEqual(redeclared.body.task_id, 'rm-4');
+    assert.deepStrictEqual(redeclared.body.repos, ['org/repo']);
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: a long streaming-backend task is not misclassified as a silent startup', async () => {
+  // The startup-deadline timer (#24793) measures the gap between spawn and
+  // first output, which only exists for a LOCAL child: in remote mode the
+  // output arrives with the result POST, so the timer firing must not mark
+  // the run startupTimedOut — a task that ran past the deadline and failed
+  // at its own is reported with its real reason (idle_timeout), not as a
+  // "printed no output" credential failure (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'codex', mode: 'headless',
+    env: { ...remoteSplitEnv(broker.url), HIVE_HEADLESS_STARTUP_DEADLINE_MS: '40' } });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const { hub, sent: sentA } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-5', task_gen: 5, kind: 'issue',
+      repo: 'org/repo', number: 14, title: 'long remote work', prompt: 'fix the thing', github_token: 'ghs_testremote5' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+    // Past the 40ms startup deadline with no output seen: the timer has
+    // fired on the relay side. The run is still live as far as the pod knows.
+    await new Promise(r => setTimeout(r, 150));
+    // The pod's own deadline kill arrives with the CLI's captured output.
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-5', task_gen: 5, code: null, signal: 'SIGKILL', timed_out: true,
+      output: 'worked for a long while\nthen the deadline killed the CLI\n',
+    });
+    assert.strictEqual(result.status, 200);
+    const failed = await splitWaitFor(() => sentA.find(m => m.type === 'task_failed' && m.task_id === 'rm-5'), 'the task failure');
+    assert.ok(/exceeded/.test(failed.reason), `the reason must name the real deadline kill: ${failed.reason}`);
+    assert.ok(!/printed no output/.test(failed.reason), `a long remote task must not be classified as a silent startup: ${failed.reason}`);
+    assert.strictEqual(failed.failure_reason, 'idle_timeout');
+  } finally {
+    console.log = log; console.error = err;
+    teardown(relay); await broker.close();
+  }
+});
+
+test('remote-task mode: a startup-deadline kill reported by the task pod is an environment failure', async () => {
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'codex', mode: 'headless', env: remoteSplitEnv(broker.url) });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    const { hub, sent } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-start', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 16, title: 'silent start', prompt: 'fix the thing', github_token: 'ghs_testremotestart' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    assert.strictEqual((await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' })).status, 200);
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-start', task_gen: 1, code: null, signal: 'SIGKILL', timed_out: true, startup_timed_out: true, output: '',
+    });
+    assert.strictEqual(result.status, 200);
+    const failed = await splitWaitFor(() => sent.find(m => m.type === 'task_failed' && m.task_id === 'rm-start'), 'the task failure');
+    assert.ok(/printed no output/.test(failed.reason), failed.reason);
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.notStrictEqual(failed.failure_reason, 'idle_timeout');
+  } finally {
+    console.log = log; console.error = err;
+    teardown(relay); await broker.close();
+  }
+});
+
+test('remote-task mode: the backstop covers the task pod\'s preparation before its own deadline starts', () => {
+  // After claim the pod may clone for up to CLONE_TIMEOUT_MS and install the
+  // repo toolchain for up to TOOLCHAIN_TIMEOUT_MS (10min + 10min,
+  // bin/clanker-relay-task.js) before the CLI spawns and bundle.timeout_ms
+  // begins. The relay's backstop must cover that preparation plus the pod's
+  // own deadline plus the delivery grace, or it fails a healthy in-deadline
+  // task while the pod is still preparing (hivecommons/hive#26382 review).
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_HEADLESS_TASK_TIMEOUT_MS: String(90 * 60 * 1000) } });
+  try {
+    const task = { task_id: 'rm-wd', task_gen: 1, kind: 'issue', repo: 'org/repo', number: 15, title: 'slow prep', prompt: 'do the thing' };
+    // The bundle is built the way runHeadlessTask builds it: the broker note
+    // is appended to the prompt BEFORE the argv, so command and prompt carry
+    // the same text (hivecommons/hive#26382 review).
+    const noted = `do the thing\n\n${relay.remoteTaskPromptNote(task)}`;
+    const bundle = relay.remoteTaskBundle(task, relay.buildHeadlessArgv(noted), noted);
+    assert.strictEqual(bundle.timeout_ms, 90 * 60 * 1000, 'the bundle carries the deadline the pod enforces from spawn');
+    assert.ok(bundle.prompt.startsWith('do the thing') && bundle.prompt.includes('$HIVE_CLANKER_GITHUB_API'),
+      'the prompt carries the broker note: gh has no login in the task pod');
+    const prepBudget = (10 + 10) * 60 * 1000; // the pod's clone + toolchain ceilings
+    const deliveryGrace = 10 * 60 * 1000;     // REMOTE_RESULT_GRACE_MS
+    assert.ok(relay.remoteWatchdogDelayMs() >= bundle.timeout_ms + prepBudget + deliveryGrace,
+      `the backstop (${relay.remoteWatchdogDelayMs()}ms) must cover preparation (${prepBudget}ms) ` +
+      `plus the pod's deadline (${bundle.timeout_ms}ms) plus the delivery grace (${deliveryGrace}ms)`);
+  } finally { teardown(relay); }
+});
+
+test('remote-task mode: a restarted relay clears the scope a previous process left in the broker', async () => {
+  // The broker is a separate container in the relay's pod, so it survives the
+  // relay process's crash — and every clearing path lives in the process that
+  // declared the scope. A relay that starts up must therefore drop whatever
+  // declaration a previous process left, or the dead task's write scope (and
+  // the credential the broker injects with it) would live on until the next
+  // task overwrote it (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    relay.clearStaleRemoteTaskScope();
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'),
+      'the leftover-scope clearing');
+    assert.strictEqual(relay.__remoteScopeDeclared(), false, 'a clearing alone declares nothing');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: the leftover-scope clearing never wipes a scope this process declared', async () => {
+  // A clearing whose broker was unreachable retries in the background; the
+  // relay may accept its first task while a retry is still pending. The
+  // declaration must win: the retry stops, and no later DELETE may land after
+  // the POST that declared the fresh scope (hivecommons/hive#26382 review).
+  const http = require('http');
+  const seen = [];
+  let refuseDeletes = true;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      seen.push({ method: req.method, path: req.url, body: text ? JSON.parse(text) : null });
+      if (req.method === 'DELETE' && refuseDeletes) {
+        res.writeHead(503, { 'content-length': 0 });
+        res.end();
+        return;
+      }
+      const out = '{"ok":true}';
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+      res.end(out);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const brokerUrl = `http://127.0.0.1:${server.address().port}`;
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(brokerUrl) });
+  try {
+    relay.__setRemoteStaleScopeRetryMs(10);
+    // The broker refuses every clearing, so retries keep being scheduled…
+    relay.clearStaleRemoteTaskScope();
+    await splitWaitFor(() => seen.some(s => s.method === 'DELETE'), 'the refused first clearing');
+    // …and while they are pending, this process declares its own first task.
+    await relay.declareRemoteTaskScope({ task_id: 'rm-stale', task_gen: 1, repo: 'org/repo', github_token: 'ghs_fresh' });
+    const declaredIdx = seen.findIndex(s => s.method === 'POST' && s.path === '/internal/task');
+    assert.ok(declaredIdx >= 0, 'the declaration reached the broker');
+    assert.strictEqual(seen[declaredIdx].body.github_token, 'ghs_fresh');
+    assert.strictEqual(relay.__remoteScopeDeclared(), true, 'the declaration marks the scope as this process\'s own');
+    // Now the broker would accept a clearing — and none may arrive: the
+    // pending retry was cancelled, and a clearing started after the
+    // declaration no-ops.
+    refuseDeletes = false;
+    relay.clearStaleRemoteTaskScope();
+    await new Promise((r) => setTimeout(r, 150));
+    const deletesAfter = seen.filter((s, i) => s.method === 'DELETE' && i > declaredIdx);
+    assert.strictEqual(deletesAfter.length, 0,
+      `no clearing may land after this process declared its own scope, got ${JSON.stringify(seen.map(s => s.method + ' ' + s.path))}`);
+  } finally { teardown(relay); await new Promise((r) => server.close(r)); }
+});
+
+test('remote-task mode: SIGTERM waits for the scope-clearing DELETE to reach the broker before exiting', async () => {
+  // The shutdown path clears the broker scope through the same
+  // dropTaskCredential fence as every other task exit — but the DELETE is
+  // asynchronous, and process.exit does not wait for a socket write still
+  // queued behind it. Without the flush the clear was provably never sent:
+  // the ended task's write scope and credential would live on in the broker
+  // until the relay container restarted (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  const exits = [];
+  relay.__setExitProcess((code) => exits.push(code));
+  const log = console.log; console.log = () => {};
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-sig', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 21, title: 'shutdown mid-task', prompt: 'fix the thing', github_token: 'ghs_sigterm' }), hub);
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'POST' && s.path === '/internal/task'), 'the task declaration');
+
+    relay.handleShutdownSignal('SIGTERM');
+    // The exit must not beat the DELETE: the clearing is in flight when the
+    // synchronous shutdown returns, so the process may not be gone yet.
+    assert.deepStrictEqual(exits, [], 'the exit must wait for the scope-clearing DELETE to reach the broker');
+    // A second Ctrl-C must not beat it either.
+    relay.handleShutdownSignal('SIGINT');
+    assert.deepStrictEqual(exits, [], 'a repeated signal must not drop the queued DELETE');
+    await splitWaitFor(() => broker.seen.some(s => s.method === 'DELETE' && s.path === '/internal/task'), 'the scope clearing');
+    // The real process.exit ends at the first call; the stub records both.
+    await splitWaitFor(() => exits.length === 2, 'the exit after the clearing');
+    assert.deepStrictEqual(exits, [0, 0]);
+  } finally {
+    console.log = log;
+    teardown(relay); await broker.close();
+  }
+});
+
+test('remote-task mode: SIGTERM with no scope declared still exits at once', () => {
+  // Nothing was declared, so nothing is in flight: the flush hook must stay
+  // synchronous and keep the idle shutdown as immediate as it always was.
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv('http://127.0.0.1:1') });
+  const exits = [];
+  relay.__setExitProcess((code) => exits.push(code));
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleShutdownSignal('SIGTERM');
+    assert.deepStrictEqual(exits, [0], 'an idle remote-task shutdown must exit synchronously');
+  } finally {
+    console.log = log;
+    teardown(relay);
+  }
+});
+
+test('remote-task mode: the task pod\'s prompt note names the task\'s real push target and only served reads', () => {
+  // The note overrides the hub prompt's gh workflow for a pod that has no
+  // login. Two of its bullets had to follow the task and the broker's real
+  // route table (hivecommons/hive#26382 review): a push-to-fork task's write
+  // allowlist carries the contributor's fork (remoteTaskWriteRepos), so the
+  // note must send the agent there — not to a push GitHub will refuse — and
+  // the read example must be a path the broker serves (GitHub reads are
+  // /repos/<owner>/<name>/... only; /user is a 403 in every role).
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: { ...remoteSplitEnv('http://127.0.0.1:1'), HIVE_CONTRIBUTOR_USERNAME: 'test-login' } });
+  try {
+    // Built the way runHeadlessTask builds it: the note appended to the
+    // prompt before the argv, so the wording under test is the wording the
+    // task pod's CLI is actually invoked with.
+    const mk = (task) => {
+      const noted = `do the thing\n\n${relay.remoteTaskPromptNote(task)}`;
+      const bundle = relay.remoteTaskBundle(task, relay.buildHeadlessArgv(noted), noted);
+      assert.ok(bundle.command.args.some((a) => String(a).includes('Credential broker mode')),
+        'the note must be inside the argv the pod executes, not only bundle.prompt');
+      return bundle;
+    };
+    const plain = mk({ task_id: 'note-1', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 30, title: 't', prompt: 'do the thing' });
+    assert.ok(/Push your branch to the task repository itself/.test(plain.prompt), 'a plain task is told to push to the repository itself');
+    assert.ok(!/push-to-fork/.test(plain.prompt), 'a plain task must not be told about a fork');
+    const forked = mk({ task_id: 'note-2', task_gen: 1, kind: 'issue', repo: 'org/widget', number: 31, title: 't', prompt: 'do the thing', push_to_fork: true });
+    assert.ok(/push-to-fork/.test(forked.prompt), 'a push-to-fork task must be told it is one');
+    assert.ok(/https:\/\/github\.com\/test-login\/widget/.test(forked.prompt), 'the note must name the fork on the task\'s write allowlist');
+    for (const note of [plain.prompt, forked.prompt]) {
+      assert.ok(!/\$HIVE_CLANKER_GITHUB_API\/user\b/.test(note), 'the read example must not name /user, which the broker refuses');
+      assert.ok(/\$HIVE_CLANKER_GITHUB_API\/repos\//.test(note), 'the read example must be a /repos/<owner>/<name>/... path the broker serves');
+    }
+  } finally { teardown(relay); }
+});
+
+test('remote-task mode: a live hand-off renews the hub progress lease the way a live child does', async () => {
+  // The hub renews a task's lease only on assignment and task_progress, and
+  // reclaimExpiredLeases takes it back at wsTaskTimeout (30min). The local
+  // path's tick renewed it while its child lived (#7778); the remote path has
+  // no child — headlessChild is only ever assigned on the local spawn path —
+  // so the tick returned early and every remote task that legitimately ran
+  // past 30 minutes was reclaimed as wedged, hours inside the
+  // HEADLESS_TASK_TIMEOUT_MS ceiling this mode itself enforces through the
+  // task pod (hivecommons/hive#26382 review).
+  const broker = await startFakeSplitBroker();
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(broker.url) });
+  try {
+    const { hub, sent } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-lease', task_gen: 6, kind: 'issue',
+      repo: 'org/repo', number: 16, title: 'long remote work', prompt: 'fix the thing', github_token: 'ghs_lease' }), hub);
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+    const task = relay.getCurrentTask();
+    const frames = () => sent.filter(m => m.type === 'task_progress' && m.task_id === 'rm-lease' && m.status === 'working');
+    assert.ok(frames().length >= 1, 'the dispatch itself reports one progress frame');
+    relay.headlessProgressTick(task);
+    assert.strictEqual(frames().length, 2,
+      'a live hand-off must renew the hub lease on every tick, with no local child to point at');
+    // The hand-off ends: no lease renewal past its result, exactly as no tick
+    // renews a lease for a child that has exited.
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-lease', task_gen: 6, code: 0, signal: null, timed_out: false,
+      output: 'did the long work\nHIVE_VERDICT: complete — outlived the lease window\n',
+    });
+    assert.strictEqual(result.status, 200);
+    await splitWaitFor(() => sent.some(m => m.type === 'task_complete' && m.task_id === 'rm-lease'), 'task_complete');
+    relay.headlessProgressTick(task);
+    assert.strictEqual(frames().length, 2, 'a tick after the hand-off ended must not renew the lease');
+  } finally { teardown(relay); await broker.close(); }
+});
+
+test('remote-task mode: a late keepalive response cannot wipe the next task\'s scope', async () => {
+  // A keepalive re-declaration whose response returns after the task
+  // transitioned used to fence-clear unconditionally: the DELETE could land
+  // after the NEXT task's declaration and wipe it, 503ing the new task pod's
+  // /github and /git routes until its own 30-second keepalive re-declared
+  // (hivecommons/hive#26382 review). A successor in the slot is re-declared
+  // instead — idempotent when its scope is already live, the heal when the
+  // late landing left the broker holding the dead task's scope — and only an
+  // empty slot is cleared.
+  const http = require('http');
+  const seen = [];
+  const held = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      const body = text ? JSON.parse(text) : null;
+      seen.push({ method: req.method, path: req.url, body });
+      // A re-declaration the test stalls: the broker has processed it, the
+      // relay has not heard back.
+      if (req.method === 'POST' && body && body.github_token === 'ghs_held') {
+        held.push(res);
+        return;
+      }
+      const out = '{"ok":true}';
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+      res.end(out);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const brokerUrl = `http://127.0.0.1:${server.address().port}`;
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(brokerUrl) });
+  const release = () => {
+    for (const res of held.splice(0)) {
+      try { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); } catch (_) {}
+    }
+  };
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  const deletes = () => seen.filter(s => s.method === 'DELETE' && s.path === '/internal/task').length;
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-race-a', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 17, title: 'first task', prompt: 'fix the thing', github_token: 'ghs_race_a' }), hub);
+    await splitWaitFor(() => seen.some(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-race-a'), 'the first declaration');
+    const port = await splitWaitFor(() => relay.__remoteTaskApiPort(), 'the task API');
+    const claim = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claim.status, 200);
+    relay.handleMessage(JSON.stringify({ type: 'token_refresh', task_id: 'rm-race-a', github_token: 'ghs_held',
+      token_expires_at: new Date(Date.now() + 3600_000).toISOString() }), hub);
+    await splitWaitFor(() => held.length === 1, 'the held re-declaration');
+    // The task ends and a successor is declared while that response is out.
+    const result = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-race-a', task_gen: 1, code: 0, signal: null, timed_out: false,
+      output: 'done\nHIVE_VERDICT: complete — first task\n',
+    });
+    assert.strictEqual(result.status, 200);
+    await splitWaitFor(() => deletes() === 1, 'the ended task\'s own scope clearing');
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-race-b', task_gen: 1, kind: 'issue',
+      repo: 'org/other', number: 18, title: 'second task', prompt: 'fix the other thing', github_token: 'ghs_race_b' }), hub);
+    const declaredB = await splitWaitFor(() => seen.find(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-race-b'), 'the successor declaration');
+    const declaredBIdx = seen.indexOf(declaredB);
+    // Now the stalled response returns, past both transitions. The old
+    // unconditional fence clear would DELETE here and wipe rm-race-b's scope.
+    release();
+    await splitWaitFor(() => seen.filter(s => s.method === 'POST' && s.path === '/internal/task' && s.body.task_id === 'rm-race-b').length === 2,
+      'the successor re-declaration instead of a clearing');
+    assert.ok(!seen.some((s, i) => s.method === 'DELETE' && s.path === '/internal/task' && i > declaredBIdx),
+      `no fence-clear DELETE may land after the successor's declaration, got ${JSON.stringify(seen.map(s => `${s.method} ${s.body && s.body.task_id || ''}`))}`);
+    // The successor is a real hand-off, so its pod claims it before the
+    // result below — the result route refuses an unclaimed task with 409,
+    // exactly as it refused the first task's stale result.
+    const claimB = await splitPostJson(port, '/task/claim', { worker: 'task-pod-test' });
+    assert.strictEqual(claimB.status, 200);
+    // The empty-slot half of the fence: the same late response with no
+    // successor in the slot must still clear, or a late landing would leave
+    // the dead task's scope live on the broker.
+    relay.handleMessage(JSON.stringify({ type: 'token_refresh', task_id: 'rm-race-b', github_token: 'ghs_held',
+      token_expires_at: new Date(Date.now() + 3600_000).toISOString() }), hub);
+    await splitWaitFor(() => held.length === 1, 'the second held re-declaration');
+    const resultB = await splitPostJson(port, '/task/result', {
+      task_id: 'rm-race-b', task_gen: 1, code: 0, signal: null, timed_out: false,
+      output: 'done too\nHIVE_VERDICT: complete — second task\n',
+    });
+    assert.strictEqual(resultB.status, 200);
+    await splitWaitFor(() => deletes() === 2, 'the second task\'s own scope clearing');
+    release();
+    await splitWaitFor(() => deletes() === 3, 'the fence-clear for the ended task');
+  } finally {
+    console.log = log; console.error = err;
+    release();
+    teardown(relay); await new Promise((r) => server.close(r));
+  }
+});
+
+test('remote-task mode: a declaration that lands after its task was revoked is cleared', async () => {
+  const http = require('http');
+  const seen = [];
+  const held = [];
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      seen.push(req.method);
+      if (req.method === 'POST') { held.push(res); return; }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv(`http://127.0.0.1:${server.address().port}`) });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  const deletes = () => seen.filter(m => m === 'DELETE').length;
+  try {
+    const { hub } = attachSingleHubSink(relay);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'rm-late', task_gen: 1, kind: 'issue',
+      repo: 'org/repo', number: 22, title: 'revoked early', prompt: 'fix the thing', github_token: 'ghs_late' }), hub);
+    await splitWaitFor(() => held.length === 1, 'the held declaration');
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'rm-late', task_gen: 1, reason: 'test' }), hub);
+    await splitWaitFor(() => deletes() === 1, 'the revoke\'s scope clearing');
+    held[0].writeHead(200, { 'content-type': 'application/json' });
+    held[0].end('{"ok":true}');
+    await splitWaitFor(() => deletes() === 2, 'the fence-clear for the revoked task');
+  } finally {
+    console.log = log; console.error = err;
+    teardown(relay); server.closeAllConnections(); await new Promise((r) => server.close(r));
+  }
+});
+
+test('remote-task mode: the task-API startup promise is returned on the first call', async () => {
+  // startRemoteTaskAPI assigned its startup promise without returning it, so
+  // the FIRST call on a fresh relay answered undefined: the assignment path's
+  // .then threw an unhandled rejection and skipped everything chained behind
+  // it — the never-claimed watchdog and the listen-failure handler — for the
+  // first task after startup. The server itself still listened (the promise
+  // executor runs synchronously), which is why the defect surfaced only as
+  // rejection noise until a test failed on the path (hivecommons/hive#26382).
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: remoteSplitEnv('http://127.0.0.1:1') });
+  try {
+    const started = relay.startRemoteTaskAPI();
+    assert.ok(started && typeof started.then === 'function',
+      'the first call must answer the startup promise, not undefined');
+    await started;
+    assert.ok(relay.__remoteTaskApiPort() > 0, 'the server is listening once the promise resolves');
+  } finally { teardown(relay); }
+});
 // ── Pull-request open permission asks (hivecommons/hive#26375) ───────────────
 //
 // A relay worker's `gh pr create` asks the hive for permission first: the

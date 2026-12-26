@@ -21,6 +21,7 @@ K8S_ISO_PRIVATE_V4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.6
 K8S_ISO_PRIVATE_V6="fc00::/7 fe80::/10"
 # Cluster DNS: 53 on most clusters, 5353 where the DNS pods listen there.
 K8S_ISO_DNS_PORTS="53 5353"
+# shellcheck disable=SC2034 # consumed by the generators that source this library (Justfile, bin/clanker-brokered-k8s.sh, bin/clanker-relay-brokered-k8s.sh), not by this file
 K8S_ISO_DEFAULT_DNS_NAMESPACE="kube-system"
 K8S_ISO_HTTPS_PORT=443
 K8S_ISO_HTTP_PORT=80
@@ -31,6 +32,13 @@ k8s_iso_valid_name() {
   local name="$1"
   (( ${#name} >= 1 && ${#name} <= K8S_ISO_MAX_NAME_LEN )) || return 1
   [[ "$name" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$ ]]
+}
+
+# k8s_iso_valid_url URL - a http(s) base URL with no credentials, query or
+# fragment: the shape the brokered generators accept for an upstream base.
+k8s_iso_valid_url() {
+  local shape='^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
+  [[ "$1" =~ $shape ]]
 }
 
 # k8s_iso_valid_cidrs "a,b,c" - every entry is an IPv4 or IPv6 CIDR. The

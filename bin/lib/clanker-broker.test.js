@@ -23,9 +23,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { test, after } = require('node:test');
 
-const { createBroker, loadConfig, leakGuard } = require('../clanker-broker.js');
+const { createBroker, loadConfig, leakGuard, HIVE_ROUTES, isLoopbackAddress, parsePushCommands } = require('../clanker-broker.js');
 
 const BIN = path.join(__dirname, '..');
+// The task-side library under test (bin/lib/clanker-broker.sh): sourced by
+// the spawned bash below. Named as a constant so the wired-or-declared
+// inventory (bin/test_shell_scripts_wired.sh) sees this suite exercise it.
+const BROKER_LIB = path.join(BIN, 'lib', 'clanker-broker.sh');
 const FAKE_HIVE_TOKEN = 'FAKE-HIVE-TOKEN-not-a-secret-0001';
 const FAKE_GITHUB_TOKEN = 'FAKE-GITHUB-TOKEN-not-a-secret-0002';
 const FAKE_MODEL_KEY = 'FAKE-MODEL-KEY-not-a-secret-0003';
@@ -102,6 +106,12 @@ async function fixture(overrides = {}, respond) {
 function call(base, method, target, { headers = {}, body } = {}) {
   return new Promise((resolve) => {
     const u = new URL(base);
+    // A body is declared with a length, as curl and git declare theirs: an
+    // unframed body would ride the connection as a second, malformed request
+    // and the refusal under test would be cut with the connection.
+    if (body !== undefined && headers['content-length'] === undefined && headers['Content-Length'] === undefined) {
+      headers = { ...headers, 'content-length': Buffer.byteLength(body) };
+    }
     // One connection per request, as curl and git make them.
     const req = http.request({ host: u.hostname, port: u.port, method, path: target, headers, agent: false }, (res) => {
       const chunks = [];
@@ -303,7 +313,7 @@ test('git: fetch of an allowed repository is forwarded; a push is refused', asyn
 test('git: a real git client in the task environment reaches GitHub only through the broker', async () => {
   const f = await fixture();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-git-'));
-  const script = `. "${BIN}/lib/clanker-broker.sh"; clanker_broker_enter test && git ls-remote https://github.com/acme/widget`;
+  const script = `. "${BROKER_LIB}"; clanker_broker_enter test && git ls-remote https://github.com/acme/widget`;
   await run('bash', ['-c', script], { HOME: home, PATH: process.env.PATH, HIVE_CLANKER_BROKER_URL: f.broker.url });
   fs.rmSync(home, { recursive: true, force: true });
   assert.ok(f.git.seen.length >= 1, 'git never reached the broker');
@@ -1049,5 +1059,296 @@ test('fail closed: a brokered scanner worker refuses to start with a credential 
   assert.match(filed.stderr, /scanner-token/);
   assert.ok(!fs.existsSync(ran), 'a refused worker still ran the agent');
   assert.equal(f.hive.seen.length, 0);
-  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------
+// The relay role (hivecommons/hive#26330): the broker of a split contributor
+// relay. The relay process runs beside it in the same pod and declares the
+// task in hand over loopback; task pods claim work, run the CLI the relay
+// built, and reach GitHub and the model only through this broker, with the
+// task token injected here.
+// ---------------------------------------------------------------------------
+
+const FAKE_TASK_TOKEN = 'FAKE-TASK-TOKEN-not-a-secret-0004';
+const FAKE_TASK_BASIC = Buffer.from(`x-access-token:${FAKE_TASK_TOKEN}`).toString('base64');
+
+// A broker in relay role in front of one fake upstream per family. The relay
+// upstream stands in for the relay's task API in this pod.
+async function relayFixture(overrides = {}, respond) {
+  const relayApi = await upstream(respond);
+  const api = await upstream(respond);
+  const git = await upstream(respond);
+  const model = await upstream(respond);
+  const broker = await brokerWith({
+    HIVE_BROKER_ROLE: 'relay',
+    HIVE_BROKER_RELAY_URL: relayApi.url,
+    HIVE_BROKER_REPOS: 'octo/*',
+    HIVE_BROKER_GITHUB_API_URL: api.url,
+    HIVE_BROKER_GITHUB_GIT_URL: git.url,
+    HIVE_BROKER_MODEL_URL: `${model.url}/gateway`,
+    HIVE_BROKER_MODEL_KEY: FAKE_MODEL_KEY,
+    ...overrides,
+  });
+  return { relayApi, api, git, model, broker };
+}
+
+// declareTask posts the relay's declaration of the task in hand. The test
+// client connects from 127.0.0.1, which is exactly the boundary the route
+// checks: the relay runs in this pod.
+async function declareTask(f, task = { task_id: 'task-1', task_gen: 3, repos: ['acme/widget'], github_token: FAKE_TASK_TOKEN }) {
+  const got = await call(f.broker.url, 'POST', '/internal/task', json(task));
+  assert.equal(got.status, 200, `declaring the task answered ${got.status}: ${got.body}`);
+}
+
+test('relay role: configuration refuses a long-lived GitHub token and requires the relay upstream', () => {
+  assert.throws(() => loadConfig({ HIVE_BROKER_ROLE: 'relay', HIVE_BROKER_RELAY_URL: 'http://127.0.0.1:8388', HIVE_BROKER_GITHUB_TOKEN: 'x' }),
+    /HIVE_BROKER_GITHUB_TOKEN is not used in the relay role/);
+  assert.throws(() => loadConfig({ HIVE_BROKER_ROLE: 'relay' }),
+    /HIVE_BROKER_RELAY_URL is required/);
+  // The hive route table for the role is empty: a task pod has no hive routes.
+  assert.deepEqual(HIVE_ROUTES.relay, []);
+});
+
+test('relay role: isLoopbackAddress is the whole internal-route boundary', () => {
+  for (const yes of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) assert.equal(isLoopbackAddress(yes), true, yes);
+  for (const no of ['10.0.1.5', '192.168.1.1', '172.17.0.2', 'fd00::1', '']) assert.equal(isLoopbackAddress(no), false, no);
+});
+
+test('relay role: the task hand-off routes forward to the relay, and nothing else does', async () => {
+  const f = await relayFixture();
+  const claim = await call(f.broker.url, 'POST', '/relay/task/claim', json({ worker: 'task-pod-1' }));
+  assert.equal(claim.status, 200);
+  assert.equal(f.relayApi.seen.length, 1);
+  assert.equal(f.relayApi.seen[0].method, 'POST');
+  assert.equal(f.relayApi.seen[0].url, '/task/claim');
+  assert.equal(JSON.parse(f.relayApi.seen[0].body).worker, 'task-pod-1');
+  // The caller's credential headers never reach the relay upstream.
+  assert.equal(f.relayApi.seen[0].headers.authorization, undefined);
+
+  const result = await call(f.broker.url, 'POST', '/relay/task/result', json({ task_id: 'task-1', code: 0, output: 'done' }));
+  assert.equal(result.status, 200);
+  assert.equal(f.relayApi.seen.length, 2);
+  assert.equal(f.relayApi.seen[1].url, '/task/result');
+
+  const status = await call(f.broker.url, 'GET', '/relay/task/status?task_id=task-1');
+  assert.equal(status.status, 200);
+  assert.equal(f.relayApi.seen.length, 3);
+  assert.equal(f.relayApi.seen[2].url, '/task/status?task_id=task-1');
+
+  for (const [method, target] of [
+    ['POST', '/relay/task/cancel'], ['GET', '/relay/task/claim'], ['POST', '/relay/other'],
+    ['POST', '/relay/task/claim/extra'], ['DELETE', '/relay/task/claim'],
+  ]) {
+    const got = await call(f.broker.url, method, target, { body: 'x' });
+    assert.equal(got.status, 403, `${method} ${target} answered ${got.status}`);
+  }
+  assert.equal(f.relayApi.seen.length, 3, 'the relay upstream must not see a refused route');
+});
+
+test('relay role: the internal task declaration is validated, applied and cleared', async () => {
+  const f = await relayFixture();
+  // Before any declaration, GitHub and git are closed: no task, no credential.
+  // A listed repository (octo/*) passes the allowlist and then fails on the
+  // missing credential with 503; the task's repository fails earlier, 403,
+  // because with no scope it is not readable at all.
+  const closed = await call(f.broker.url, 'GET', '/github/repos/octo/gadget/pulls');
+  assert.equal(closed.status, 503, `an undeclared task answered ${closed.status}`);
+  const closedUnlisted = await call(f.broker.url, 'GET', '/github/repos/acme/widget/pulls');
+  assert.equal(closedUnlisted.status, 403);
+  const closedGit = await call(f.broker.url, 'GET', '/git/octo/gadget/info/refs?service=git-upload-pack');
+  assert.equal(closedGit.status, 503);
+
+  for (const bad of [
+    {}, { task_id: 'x' }, { task_id: 'x', github_token: 't' }, { task_id: 'x', github_token: 't', repos: [] },
+    { task_id: 'x', github_token: 't', repos: ['acme/*'] }, { task_id: 'x', github_token: 't', repos: ['acme/widget/extra'] },
+    { task_id: 'x', github_token: 't', repos: ['../climb'] }, { task_id: 'x', github_token: 't', repos: 'acme/widget' },
+  ]) {
+    const got = await call(f.broker.url, 'POST', '/internal/task', json(bad));
+    assert.equal(got.status, 400, `a malformed declaration was accepted: ${JSON.stringify(bad)}`);
+  }
+  await declareTask(f);
+
+  const read = await call(f.broker.url, 'GET', '/github/repos/acme/widget/pulls?state=open');
+  assert.equal(read.status, 200);
+  assert.equal(f.api.seen[0].headers.authorization, `Bearer ${FAKE_TASK_TOKEN}`);
+  // Reads are wider than writes: the operator's HIVE_BROKER_REPOS list counts.
+  const listed = await call(f.broker.url, 'GET', '/github/repos/octo/gadget/pulls');
+  assert.equal(listed.status, 200);
+  const unlisted = await call(f.broker.url, 'GET', '/github/repos/other/repo/pulls');
+  assert.equal(unlisted.status, 403);
+
+  const clear = await call(f.broker.url, 'DELETE', '/internal/task');
+  assert.equal(clear.status, 200);
+  const after = await call(f.broker.url, 'GET', '/github/repos/octo/gadget/pulls');
+  assert.equal(after.status, 503, 'the write scope and credential outlived the task');
+  // Unknown internal routes and methods are refused, never forwarded.
+  const unknown = await call(f.broker.url, 'POST', '/internal/task/clear', { body: 'x' });
+  assert.equal(unknown.status, 403);
+  assert.equal(f.relayApi.seen.length, 0, 'an internal route must never be forwarded');
+});
+
+test('relay role: GitHub writes are the fixer allowlist, for the task in hand only', async () => {
+  const f = await relayFixture();
+  await declareTask(f);
+  const writes = [
+    ['POST', '/github/repos/acme/widget/pulls', '{"title":"fix","head":"fix/x","base":"main"}'],
+    ['PATCH', '/github/repos/acme/widget/pulls/7', '{"title":"fix v2"}'],
+    ['POST', '/github/repos/acme/widget/issues/7/comments', '{"body":"done"}'],
+  ];
+  for (const [method, target, body] of writes) {
+    const got = await call(f.broker.url, method, target, { headers: { 'content-type': 'application/json' }, body });
+    assert.equal(got.status, 200, `${method} ${target} answered ${got.status}`);
+  }
+  assert.equal(f.api.seen.length, writes.length);
+  for (const got of f.api.seen) assert.equal(got.headers.authorization, `Bearer ${FAKE_TASK_TOKEN}`);
+
+  // A pull create carries only the plain create fields, exactly as the
+  // scanner role enforces (hivecommons/hive#26382 review): `issue` would
+  // convert an arbitrary open issue of the repository into a pull request —
+  // a write the doc table never promised the task pod.
+  for (const body of [
+    '{"title":"x","issue":5}',
+    '{"title":"x","head":"fix/x","base":"main","issue":"https://github.com/acme/widget/issues/9"}',
+  ]) {
+    const got = await call(f.broker.url, 'POST', '/github/repos/acme/widget/pulls', { headers: { 'content-type': 'application/json' }, body });
+    assert.equal(got.status, 403, `a pull create with a smuggled field answered ${got.status}: ${body}`);
+  }
+  assert.equal(f.api.seen.length, writes.length, 'GitHub must not see a refused pull create');
+
+  const refused = [
+    ['POST', '/github/repos/octo/gadget/pulls'], // listed for reads, not the task's write repo
+    ['POST', '/github/repos/acme/widget/issues'],
+    ['PATCH', '/github/repos/acme/widget/pulls/abc'],
+    ['POST', '/github/repos/acme/widget/pulls/7/comments'],
+    ['PUT', '/github/repos/acme/widget/pulls/7'],
+    ['DELETE', '/github/repos/acme/widget/pulls/7'],
+    ['POST', '/github/repos/acme/widget/git/refs'],
+    ['POST', '/github/user'],
+  ];
+  for (const [method, target] of refused) {
+    const got = await call(f.broker.url, method, target, { body: 'x' });
+    assert.equal(got.status, 403, `${method} ${target} answered ${got.status}`);
+  }
+  assert.equal(f.api.seen.length, writes.length, 'GitHub must not see a refused write');
+});
+
+// pkt-line helper: one command, the flush, then packfile bytes. A pkt-line's
+// declared length counts the four length bytes themselves, as git's does.
+function relayPushBody(...commands) {
+  const parts = [];
+  for (const [i, cmd] of commands.entries()) {
+    const payload = i === 0 ? `${cmd}\0side-band-64k report-status` : cmd;
+    parts.push(`${(payload.length + 4).toString(16).padStart(4, '0')}${payload}`);
+  }
+  return parts.join('') + '0000' + 'PACK\x00\x00\x00\x02packdata';
+}
+
+test('relay role: git fetch works for the task in hand and the listed repos; push is the task\'s branches only', async () => {
+  const f = await relayFixture();
+  await declareTask(f);
+
+  const refs = await call(f.broker.url, 'GET', '/git/acme/widget/info/refs?service=git-upload-pack');
+  assert.equal(refs.status, 200);
+  const listed = await call(f.broker.url, 'GET', '/git/octo/gadget/info/refs?service=git-upload-pack');
+  assert.equal(listed.status, 200);
+  const unlisted = await call(f.broker.url, 'GET', '/git/other/repo/info/refs?service=git-upload-pack');
+  assert.equal(unlisted.status, 403);
+
+  // A push of a branch to the task's repository: advertised, then sent.
+  const pushRefs = await call(f.broker.url, 'GET', '/git/acme/widget/info/refs?service=git-receive-pack');
+  assert.equal(pushRefs.status, 200);
+  const newBranch = `${'0'.repeat(40)} ${'a'.repeat(40)} refs/heads/hive/fix-1`;
+  const pushBodyBytes = relayPushBody(newBranch);
+  // A real git client sends its whole push (commands, flush, pack) with a
+  // declared content-length; pin that shape so the forwarded length is the
+  // one the broker preserved, not one Node invented.
+  const push = await call(f.broker.url, 'POST', '/git/acme/widget/git-receive-pack',
+    { headers: { 'content-length': Buffer.byteLength(pushBodyBytes) }, body: pushBodyBytes });
+  assert.equal(push.status, 200, push.body);
+  assert.equal(f.git.seen.length, 4);
+  const sent = f.git.seen[3];
+  assert.equal(sent.url, '/acme/widget.git/git-receive-pack');
+  assert.equal(sent.headers.authorization, `Basic ${FAKE_TASK_BASIC}`);
+  assert.ok(sent.body.includes('refs/heads/hive/fix-1'), 'the push body must arrive intact');
+  assert.ok(sent.body.endsWith('PACK\x00\x00\x00\x02packdata'), 'the packfile must arrive intact');
+  // The declared content-length still covers exactly the bytes forwarded.
+  assert.equal(Number(sent.headers['content-length']), Buffer.byteLength(pushBodyBytes));
+
+  // A push updating two branches at once is one request, both commands legal.
+  const update = `${'b'.repeat(40)} ${'c'.repeat(40)} refs/heads/hive/fix-1`;
+  const twoBody = relayPushBody(newBranch, update);
+  const two = await call(f.broker.url, 'POST', '/git/acme/widget/git-receive-pack',
+    { headers: { 'content-length': Buffer.byteLength(twoBody) }, body: twoBody });
+  assert.equal(two.status, 200);
+
+  // Every other push shape is refused before GitHub sees a byte.
+  const refused = [
+    ['POST', '/git/octo/gadget/git-receive-pack', relayPushBody(newBranch)], // read-listed, not the task's write repo
+    ['POST', '/git/acme/widget/git-receive-pack', relayPushBody(`${'a'.repeat(40)} ${'0'.repeat(40)} refs/heads/hive/fix-1`)], // delete
+    ['POST', '/git/acme/widget/git-receive-pack', relayPushBody(`${'0'.repeat(40)} ${'a'.repeat(40)} refs/tags/v1`)], // tag
+    ['POST', '/git/acme/widget/git-receive-pack', relayPushBody(`${'0'.repeat(40)} ${'a'.repeat(40)} refs/pull/9/head`)], // not a branch
+    ['POST', '/git/acme/widget/git-receive-pack', 'not a pkt-line stream at all'],
+    // The relay role enforces the same identity check the scanner role does:
+    // a body the broker cannot read as plain bytes cannot have its ref
+    // commands inspected, so it is refused rather than passed on unchecked
+    // (hivecommons/hive#26382 review).
+    ['POST', '/git/acme/widget/git-receive-pack', relayPushBody(newBranch), { 'content-encoding': 'gzip' }],
+  ];
+  const seenBefore = f.git.seen.length;
+  for (const [method, target, body, headers] of refused) {
+    const got = await call(f.broker.url, method, target, headers ? { headers, body } : { body });
+    assert.equal(got.status, 403, `${method} ${target} answered ${got.status}`);
+  }
+  assert.equal(f.git.seen.length, seenBefore, 'GitHub must not see a refused push');
+});
+
+test('relay role: push command parsing refuses malformed and oversized command lists', () => {
+  const ok = parsePushCommands(Buffer.from(relayPushBody(`${'0'.repeat(40)} ${'a'.repeat(40)} refs/heads/x`)));
+  assert.equal(ok.ok, true);
+  assert.equal(ok.commands, 1);
+  // A command stream whose flush never arrives is incomplete, not wrong.
+  const incomplete = parsePushCommands(Buffer.from('00a4' + 'x'.repeat(90)));
+  assert.equal(incomplete.incomplete, true);
+  assert.equal(parsePushCommands(Buffer.from('zzzz')).ok, false);
+  // A shallow checkout's grafts precede the ref updates.
+  const pkt = (line) => `${(line.length + 4).toString(16).padStart(4, '0')}${line}`;
+  const update = `${'0'.repeat(40)} ${'a'.repeat(40)} refs/heads/x\0report-status`;
+  const shallow = parsePushCommands(Buffer.from(`${pkt(`shallow ${'b'.repeat(40)}\n`)}${pkt(update)}0000`));
+  assert.equal(shallow.ok, true);
+  assert.equal(shallow.commands, 1);
+  assert.equal(parsePushCommands(Buffer.from(`${pkt('shallow nope\n')}0000`)).ok, false);
+});
+
+test('relay role: no answer to a task pod contains the task token, even when an upstream reflects it', async () => {
+  const f = await relayFixture({}, (req, res) => {
+    if (req.url === '/task/claim') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ type: 'task', task_id: 'task-1', command: { bin: 'x', args: [] }, token: FAKE_TASK_TOKEN }));
+      return true;
+    }
+    if (req.url.startsWith('/repos/')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ echo: FAKE_TASK_TOKEN, basic: FAKE_TASK_BASIC }));
+      return true;
+    }
+    return false;
+  });
+  await declareTask(f);
+  const read = await call(f.broker.url, 'GET', '/github/repos/acme/widget/pulls');
+  // A reflected credential is cut with the connection, as in the reviewer
+  // role: whatever reached the pod holds no token, head or body.
+  assert.ok(read.cut || read.status === 200, `the GitHub read answered ${read.status}`);
+  assert.ok(!read.body.includes(FAKE_TASK_TOKEN), 'a GitHub answer leaked the task token');
+  assert.ok(!read.body.includes(FAKE_TASK_BASIC), 'a GitHub answer leaked the task token basic form');
+  const claim = await call(f.broker.url, 'POST', '/relay/task/claim', json({ worker: 'w' }));
+  assert.ok(claim.cut || !claim.body.includes(FAKE_TASK_TOKEN), 'a claim bundle leaked the task token');
+});
+
+test('relay role: the model routes are unchanged from the reviewer role', async () => {
+  const f = await relayFixture();
+  const msg = await call(f.broker.url, 'POST', '/model/v1/messages', { body: '{}' });
+  assert.equal(msg.status, 200);
+  assert.equal(f.model.seen[0].headers.authorization, `Bearer ${FAKE_MODEL_KEY}`);
+  const refused = await call(f.broker.url, 'POST', '/model/admin/keys', { body: '{}' });
+  assert.equal(refused.status, 403);
 });
