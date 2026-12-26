@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.423.2)
+
+### Changed
+
+- An issue that a scheduled workflow opened and closes itself (`<!-- hive:closes-on-next-run -->`) now waits for that workflow's next run after a pull request that only says `Refs #N` merges, instead of asking the owner what is left; when the next run fails, the issue goes back to agents ([#26985](https://github.com/hivecommons/hive/issues/26985))
+
+## 2026-12-26 (v6.423.1)
+
+### Fixed
+
+- The simple-workflow offer view now copies the config under the repo-pause lock, so a dashboard repo pause or repo-policy write no longer races the stall-fallback sweep that reads it; the flaky dashboard test that exposed it now sets its pause before the sweep starts ([#27036](https://github.com/hivecommons/hive/issues/27036)).
+
 ## 2026-12-25 (v6.423.0)
 
 ### Added

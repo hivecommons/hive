@@ -1784,7 +1784,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				filtered[filterExcluded]++
 				return
 			}
-			if _, refused := h.partialRemainderRefusal(repo.Full, number, stringSliceFromAny(issue["labels"])); refused {
+			if _, _, held := h.partialRemainderHold(repo.Full, number, issue); held {
 				filtered[filterExcluded]++
 				return
 			}
