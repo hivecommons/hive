@@ -93,3 +93,46 @@ func TestFixTaskEndsWhenThePendingCheckFinished(t *testing.T) {
 		t.Error("the push key was not revoked after the PR left review-pending")
 	}
 }
+
+// The task a pending check kept also ends when the check finished green and
+// the PR stays at 050 waiting only on review: the reason flips to
+// review-gate:… at the same stage, which appends no hop, so the sink must
+// read the record's current reason and not just the hop (review of
+// hivecommons/hive#27141).
+func TestFixTaskEndsWhenAPendingCheckWentGreenAtReviewPending(t *testing.T) {
+	lp, task := runningLentFix(t)
+	lp.leaveRework("abc", stagelabels.ReviewPending, "check-pending")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Fatal("setup: the pending check dropped the running fix task")
+	}
+	lp.leaveRework("abc", stagelabels.ReviewPending, "review-gate:awaiting-review-approval")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); live {
+		t.Error("the fix task still runs after the check finished green and only review is owed")
+	}
+	if lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 1 {
+		t.Error("the push key was not revoked after the check finished green and only review is owed")
+	}
+}
+
+// The task a pending check kept ends when the PR moved to a newer head: the
+// dispatch works on the head the keep was granted for, and a check running
+// on another head says nothing about it (review of hivecommons/hive#27141).
+func TestFixTaskEndsWhenTheHeadMovedUnderAPendingCheck(t *testing.T) {
+	lp, task := runningLentFix(t)
+	lp.leaveRework("abc", stagelabels.ReviewPending, "check-pending")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Fatal("setup: the pending check dropped the running fix task")
+	}
+	// A later pass sees the new head with its own check pending: same stage,
+	// so no hop is appended, and the activity note records the PR's head.
+	lp.store.ObserveHead(stagelabels.Key("org/r", 7), "def", stagelabels.ReviewPending, "check-pending")
+	lp.store.NoteActivity(stagelabels.Key("org/r", 7), stagelabels.Activity{Head: "def"})
+	lp.hub.Resolve(context.Background(), "org", "r", 7)
+	lp.hub.endStaleFixPushKeys(lp.hub.fixQueue())
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); live {
+		t.Error("the fix task still runs after the PR moved to a newer head")
+	}
+	if lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 1 {
+		t.Error("the push key was not revoked after the PR moved to a newer head")
+	}
+}

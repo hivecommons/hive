@@ -632,9 +632,11 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 // fixRunsWhileChecksPending reports that repo#number left stage 072 only
 // because a check is running again on the head a live fix dispatch works on.
 // The head is as red as it was, so the worker keeps its task and push key
-// until it finishes; a new head, a green head or an ended dispatch does not
-// count. The stage pass writes the record before it calls Resolve, so the
-// last hop is the move being reported.
+// until it finishes; a new head, a head no longer waiting on a check (one
+// that stays review-pending only for review has finished its checks) or an
+// ended dispatch does not count. The stage pass writes the record before it
+// calls Resolve, so the last hop is the move being reported and the record's
+// reason is the one that pass classified the PR at.
 func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now time.Time) bool {
 	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
 	if !ok || rec.Stage != stagelabels.ReviewPending || len(rec.History) == 0 {
@@ -644,8 +646,11 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 	if hop.From != stagelabels.ReturnedToContributor || hop.Head == "" {
 		return false
 	}
-	if hop.Reason != humanNeedReasonCheckPending && hop.Reason != humanNeedReasonStatusPending &&
-		!strings.HasPrefix(hop.Reason, humanNeedReasonCheckPendingPrefix) {
+	// The hop names the check that earned the keep; the record's own reason
+	// must still be it. A green head waiting only on review stays at
+	// ReviewPending under review-gate:… and a same-stage reason change
+	// appends no hop, so the hop alone would keep naming a finished check.
+	if !pendingCheckStageReason(hop.Reason) || !pendingCheckStageReason(rec.Reason) {
 		return false
 	}
 	d, live := h.liveFixDispatchFor(repo, number, now)
@@ -654,10 +659,24 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 	}
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
-			return strings.EqualFold(it.HeadSHA, hop.Head)
+			// The dispatch's head is the head the keep was granted for, and
+			// the PR's own head (ActivityHead, noted by the pass before this
+			// one) must still be it: a check running on a newer head is not
+			// the check the dispatch works on.
+			return strings.EqualFold(it.HeadSHA, hop.Head) &&
+				(rec.ActivityHead == "" || strings.EqualFold(it.HeadSHA, rec.ActivityHead))
 		}
 	}
 	return false
+}
+
+// pendingCheckStageReason reports that reason is one of the pending-check
+// reasons pkg/github/commit_ci.go writes ("check-pending",
+// "required-check-pending:<name>", "status-pending"): a check was still
+// running on the head the reason was read for.
+func pendingCheckStageReason(reason string) bool {
+	return reason == humanNeedReasonCheckPending || reason == humanNeedReasonStatusPending ||
+		strings.HasPrefix(reason, humanNeedReasonCheckPendingPrefix)
 }
 
 func firstOf(list []string) string {
