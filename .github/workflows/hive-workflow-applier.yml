@@ -149,7 +149,7 @@ jobs:
                   sys.exit(0)
           sys.exit("::error::no /hive approve by %s on the issue after the diff was posted or last edited" % os.environ["APPLY_APPROVER"])
           PY
-          perm=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${APPLY_APPROVER}/permission" --jq '.permission')
+          perm=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${APPLY_APPROVER}/permission" --jq '.role_name')
           case "$perm" in
             admin|maintain) ;;
             *) echo "::error::${APPLY_APPROVER} has '${perm}' on ${GITHUB_REPOSITORY}; approval needs maintain or admin"; exit 1 ;;
