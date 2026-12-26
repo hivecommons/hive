@@ -1,1 +1,0 @@
-- The Live Activity log on the Operations tab is wider by default and can be resized by dragging its left edge; the width is remembered per browser, and a model name no longer breaks over two lines ([#27158](https://github.com/hivecommons/hive/issues/27158)).
