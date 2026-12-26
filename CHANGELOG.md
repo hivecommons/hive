@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.437.2)
+
+### Fixed
+
+- The PR-overlap trial-merge sweep now stops for the pass when the host cannot start git (fork/exec failing with EAGAIN or ENOMEM) and logs one WARN per episode instead of a WARN per repository per pass, so host process exhaustion no longer self-reports as `unclassified_error_repeated` ([#27260](https://github.com/hivecommons/hive/issues/27260)).
+
+## 2026-12-26 (v6.437.1)
+
+### Fixed
+
+- An issue a relay reports as waiting on an open issue or pull request of a managed repository waits for that item, as a lane worker's report already does, instead of asking the owner what to do next; "Let hive decide" no longer unblocks it while the item is open ([#27028](https://github.com/hivecommons/hive/issues/27028)).
+
 ## 2026-12-26 (v6.437.0)
 
 ### Added
