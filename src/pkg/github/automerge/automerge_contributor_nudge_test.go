@@ -617,10 +617,11 @@ func TestNudgeDiagnosisHumanAsksTellContributorToPush(t *testing.T) {
 // A PR whose running fix task the sink kept because a check started again
 // on the same head — the trailing 072 → 050 hop carries a check-pending
 // reason — is reported again once it stops waiting on that check: it leaves
-// 050 for anywhere but a return to 072, or it stays at 050 for a reason
-// that is no longer a running check (a green head waiting only on review
-// reads review-gate:…, and a same-stage reason change appends no hop), or
-// the check it waits on runs on a newer head. The checks finished, so the
+// 050 for anywhere but a return to 072 (071 included: the check finished
+// and the author owes work), or it stays at 050 for a reason that is no
+// longer a running check (a green head waiting only on review reads
+// review-gate:…, and a same-stage reason change appends no hop), or the
+// check it waits on runs on a newer head. The checks finished, so the
 // task ends and its push key is revoked instead of waiting out the
 // worker's lease, which let a worker push a new head over a green or
 // reviewed one (review of hivecommons/hive#27141).
@@ -647,6 +648,7 @@ func TestResolveNudgeReportsReviewPendingLeftAfterPendingCheck(t *testing.T) {
 		{"left 072 for a pending check", stagelabels.Record{Stage: stagelabels.ReturnedToContributor}, true, stagelabels.ReviewPending, at("", ""), true},
 		{"left 072 for reviewed", stagelabels.Record{Stage: stagelabels.ReturnedToContributor}, true, stagelabels.Reviewed, at("", ""), true},
 		{"pending check then reviewed", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.Reviewed, at("", ""), true},
+		{"pending check then needs-author", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.NeedsAuthor, at("", ""), true},
 		{"required check pending then merge admission", reviewPending(stagelabels.ReturnedToContributor, "required-check-pending:build"), true, stagelabels.AwaitingMergeAdmission, at("", ""), true},
 		{"status pending then closed", reviewPending(stagelabels.ReturnedToContributor, "status-pending"), true, stagelabels.None, at("", ""), true},
 		{"still waiting on the check", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, at("check-pending", "abc"), false},
@@ -668,4 +670,99 @@ func TestResolveNudgeReportsReviewPendingLeftAfterPendingCheck(t *testing.T) {
 	}
 	// No sink configured: nothing to report, nothing to panic on.
 	(&Engine{}).resolveNudge(context.Background(), reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.Reviewed, stageObservation{})
+}
+
+// contributorStagePass observes acme/widget#7 once through the contributor
+// lane and runs the stage pass, the way a sweep does.
+func contributorStagePass(t *testing.T, e *Engine, api *stageAPI, pr *gh.PullRequest, reason string) {
+	t.Helper()
+	api.reset()
+	e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, reason, false, nil)
+	e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The flap dampener (#16974) refuses the fourth 072↔050 move on one head
+// inside 30 minutes and leaves the record at 072 — but the pass still
+// classified the PR at 050 for a check running again on that head, so the
+// leave resolveNudge would report ("the PR left 072") never happened: the
+// hub would drop the running fix task and revoke its push key while the
+// check merely re-ran, the exact drop hivecommons/hive#27136 stops. The
+// refused move is therefore not reported, and the next real move still is
+// (review of hivecommons/hive#27141).
+func TestSuppressedFlapKeepsTheFixTaskForTheNextRealMove(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	// The label flapped 072↔050 four times on head aaa inside the window.
+	// Moves into 072 are exempt from refusal, so all four land; the record
+	// ends at 072 with the dampener counting four moves between the pair.
+	store.ObserveHead(key, "aaa", stagelabels.ReturnedToContributor, "check-failing:unit")
+	for _, hop := range []struct {
+		stage  stagelabels.Stage
+		reason string
+	}{
+		{stagelabels.ReviewPending, "check-pending"},
+		{stagelabels.ReturnedToContributor, "check-failing:unit"},
+		{stagelabels.ReviewPending, "check-pending"},
+		{stagelabels.ReturnedToContributor, "check-failing:unit"},
+	} {
+		if tr := store.ObserveHead(key, "aaa", hop.stage, hop.reason); tr.Suppressed {
+			t.Fatalf("setup: the %s flap was already suppressed", hop.reason)
+		}
+	}
+	// The pass meets the dampener: the check started again on the same
+	// head, the store refuses the fifth move, and the record stays 072 —
+	// so no leave is reported.
+	contributorStagePass(t, e, api, nudgePR(7, "aaa"), "check-pending")
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.ReturnedToContributor {
+		t.Fatalf("record = %s, want the dampener to keep it at 072", rec.Stage)
+	}
+	if len(sink.resolved) != 0 {
+		t.Fatalf("the suppressed flap reported the leave: resolved=%v", sink.resolved)
+	}
+	// Past the 30-minute window the same move is real again and reports.
+	clock.advance(31 * time.Minute)
+	contributorStagePass(t, e, api, nudgePR(7, "aaa"), "check-pending")
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.ReviewPending {
+		t.Fatalf("record = %s, want the real move past the window", rec.Stage)
+	}
+	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
+		t.Fatalf("the later real move did not report: resolved=%v", sink.resolved)
+	}
+}
+
+// A kept task whose PR moved on to 071 ends too: the check finished and
+// the author owes work, so the queue hears the leave instead of waiting
+// out the worker's lease. A move straight from 072 to 071 reports nothing
+// — the nudge stays with the author (review of hivecommons/hive#27141).
+func TestKeptTaskEndsWhenThePullRequestMovedToNeedsAuthor(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	// 072 for a red check, then 050 for the re-run: the trailing hop is
+	// the keep's own move.
+	store.ObserveHead(key, "aaa", stagelabels.ReturnedToContributor, "check-failing:unit")
+	store.ObserveHead(key, "aaa", stagelabels.ReviewPending, "check-pending")
+	// someone writes by hand, so the red check sends the PR to 071.
+	pr := stagePR(7, "author/human")
+	pr.Head.SHA = gh.Ptr("aaa")
+	pr.User = &gh.User{Login: gh.Ptr("someone")}
+	contributorStagePass(t, e, api, pr, "check-failing:unit")
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.NeedsAuthor {
+		t.Fatalf("record = %s, want 071 for a person's red head", rec.Stage)
+	}
+	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
+		t.Fatalf("the move to 071 did not report the leave: resolved=%v", sink.resolved)
+	}
 }

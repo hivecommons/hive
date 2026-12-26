@@ -2467,9 +2467,27 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
+			// A transition the flap dampener refused leaves the record at
+			// 072 (tr.Suppressed): the PR did not really leave, so the
+			// leave resolveNudge reports never happened. The refused move
+			// is a check running again on the head the flaps were counted
+			// on — the keep's own case, and the only reason gated here —
+			// while a refused move for any other reason is a real leave
+			// the store only delayed and still reports. A later real move
+			// reports the gated one too: the dampener window is 30 minutes
+			// and a new head resets it (review of
+			// hivecommons/hive#27141).
 			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
-				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
+				if !tr.Suppressed || !pendingCheckStageReason(obs.Reason) {
+					c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
+				}
 				c.withdrawNudge(ctx, store, key, obs)
+			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && prevRec.Stage == stagelabels.ReviewPending {
+				// A kept task whose PR moved on to 071 ends too: the check
+				// finished and the author owes work. A move straight from
+				// 072 to 071 still reports nothing — the author owes the
+				// work and the nudge stays.
+				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 			}
 			act := stageActivity(obs, verdict.Stage)
 			if !act.WaitingOnHive && verdict.Stage == stagelabels.ReviewPending && pass.Route != nil && pass.Route.Checks.Known && pass.Route.Checks.Pending > 0 {
