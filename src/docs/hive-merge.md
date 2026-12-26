@@ -3331,7 +3331,10 @@ A PR merges through this tier only when all of the following hold:
   contradiction, so the hive reports it on its own dashboard as a config
   error (alert `config-review-verdict-without-dispatch`) at boot, after
   every `hive.yaml` reload and after every config save, naming both
-  settings and the fix; the held rows read "waiting for a review that is
+  settings and the fix, but only while the lane evaluates some repository
+  (auto-merge on for it, or switched off at L6 and staged observe-only):
+  below ACMM level 6 the lane skips every repository and holds nothing, so
+  the alert stays down there (hivecommons/hive#27108); the held rows read "waiting for a review that is
   switched off" with the same fix, and the review-stall fleet report keeps
   firing until the pair is resolved. Neither setting is changed for the
   owner (hivecommons/hive#25484). A `requires_human` verdict a
