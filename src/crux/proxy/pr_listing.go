@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -164,26 +163,7 @@ func parseSearchShape(q string) searchShape {
 // allowed lookups. A body or document that cannot be read is reported as a
 // listing (fail closed).
 func graphQLListsPRs(body []byte) bool {
-	var req graphQLRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		return true
-	}
-	listing := false
-	readable := scanGraphQLTokensAt(req.Query, func(name string, depth, off int) bool {
-		if depth == 0 || (name != "pullRequests" && name != "search") {
-			return true
-		}
-		if off > 0 && req.Query[off-1] == '$' {
-			return true // a variable
-		}
-		next := skipGraphQLSpace(req.Query, off+len(name))
-		if next < len(req.Query) && req.Query[next] == ':' {
-			return true // an alias or an argument name; the real field follows
-		}
-		listing = true
-		return false
-	})
-	return listing || !readable
+	return graphQLListsConnection(body, "pullRequests")
 }
 
 // prListingRefusal reports whether agent's lane may not enumerate open pull

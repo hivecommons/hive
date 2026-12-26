@@ -116,13 +116,22 @@ func splitSearchQuery(q string) []string {
 // variables, and REST covers the allowed lookups. A body or document that
 // cannot be read is reported as a listing (fail closed).
 func graphQLListsIssues(body []byte) bool {
+	return graphQLListsConnection(body, "issues")
+}
+
+// graphQLListsConnection reports whether a GraphQL body selects the named
+// connection or `search`, the two fields the issue and pull request listing
+// gates refuse (#26696, #27104). It does not read arguments: they can arrive
+// through variables, and REST covers the allowed lookups. A body or document
+// that cannot be read is reported as a listing (fail closed).
+func graphQLListsConnection(body []byte, connection string) bool {
 	var req graphQLRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return true
 	}
 	listing := false
 	readable := scanGraphQLTokensAt(req.Query, func(name string, depth, off int) bool {
-		if depth == 0 || (name != "issues" && name != "search") {
+		if depth == 0 || (name != connection && name != "search") {
 			return true
 		}
 		if off > 0 && req.Query[off-1] == '$' {
