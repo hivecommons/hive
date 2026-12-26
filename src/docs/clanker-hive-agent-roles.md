@@ -51,8 +51,8 @@ To run several relays at once under one login, each in a different role, see
 Every runnable role shares one contract
 ([#26319](https://github.com/hivecommons/hive/issues/26319)): one command
 starts it (`bin/clanker-run.sh --role <role> [--count N]` on a laptop, the
-same role-generic lane worker as a pod entry point), one transport delivers
-its work (the REST lane, `GET /api/contribute/role-work?role=<role>`), one
+role-generic lane worker as a pod entry point), one lane lists its work
+(`GET /api/contribute/role-work?role=<role>`), one
 claim protocol holds it (`role-work` claim, renew, release), one presence
 call reports it (`POST /api/contribute/worker-presence`), one scaling signal
 sizes it (the lane's `offerable_total`), and one authorisation model admits
@@ -77,9 +77,11 @@ role-specific extras. Nothing else differs.
 A relay that asks for a role is authorised by the same grant gate
 (#26319) and is handed work from the same lanes by the websocket selector;
 for the ci, adjudication and cadence lanes it is refused outright
-(`agent_role_no_work_lane`) and the lane worker is the only entry point. An
-operator may still run a mixed fleet — relays and lane workers share one
-queue, and the hub's one-issue and one-fixer rules keep the two consumers
+(`agent_role_no_work_lane`) and the lane worker is the only entry point.
+Locally the launcher starts the issue roles (`issue_lane`) as relays, whose
+local mode sandboxes the turn; the lane worker does not yet. An operator may
+still run a mixed fleet — relays and lane workers share one queue, and the
+hub's one-issue and one-fixer rules keep the two consumers
 off the same item.
 
 ## Enable the role (default deny)
@@ -347,21 +349,13 @@ HIVE_SESSION=scan   HIVE_AGENT_ROLE=scanner  just contribute-hive claude   # ter
 HIVE_SESSION=review HIVE_AGENT_ROLE=reviewer just contribute-hive claude   # terminal 2
 ```
 
-`bin/clanker-run.sh --role scanner --count 2` starts several local
-[lane workers](#run-a-scanner-worker) of one role and names each one
-`<role>-<n>` for you. For `--role reviewer` it starts
-[reviewer farm](#run-a-reviewer-farm) workers instead, and for a role whose
-lane the relay is refused (`ci-maintainer`, `adjudicator`) it starts the
-lane worker as well: the launcher asks the hive for the role's lane and
-picks the entry point, so the same command runs every role. The lane worker
-authenticates with the scanner token settings (`HIVE_SCANNER_TOKEN` or
-`HIVE_SCANNER_TOKEN_FILE`, default `~/.config/hive/scanner-token`; the
-launcher bridges `HIVE_REVIEWER_TOKEN` when that is what you set), not the
-relay's contributor config. A relay remains
-a valid way to run a role — start one with `HIVE_AGENT_ROLE=<role> just
-contribute-hive <backend> local` — but it is no longer what the launcher
-starts for an issue role: the lane pull is the one transport every role
-shares.
+`bin/clanker-run.sh --role scanner --count 2` starts several local relays of
+one role and names each one `<role>-<n>` for you. For `--role reviewer` it
+starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays, and
+for a role whose lane the relay is refused (`ci-maintainer`, `adjudicator`)
+it starts the [lane worker](#point-clankers-at-ci-work): the launcher asks
+the hive for the role's lane and picks the entry point, so the same command
+runs every role.
 
 #### In Kubernetes
 

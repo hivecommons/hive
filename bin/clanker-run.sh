@@ -14,19 +14,16 @@
 #
 #   reviewer   bin/reviewer-farm.sh worker <id>, the farm's own loop, which
 #              re-checks the hive gate every cycle and claims one PR at a time.
-#   <lane>     bin/scanner-worker.sh run, the role-generic lane worker, for
-#              every role whose hive lane the role-work REST surface serves:
-#              issue_lane (scanner and every other issue role), ci_queue
-#              (ci-maintainer), adjudication_queue (adjudicator) and cadence
-#              (a producer with no item lane, such as strategist). The relay
-#              is REFUSED work for the ci, adjudication and cadence lanes
-#              (agent_role_no_work_lane), and for the issue roles the lane
-#              pull is the one transport every role shares
-#              (hivecommons/hive#26319): one command, the role the only
-#              parameter.
+#   ci_queue   bin/scanner-worker.sh run, the role-generic lane worker, for a
+#   adjudica-  role whose hive lane is ci_queue (ci-maintainer) or
+#   tion_queue adjudication_queue (adjudicator): the relay is REFUSED work for
+#              those lanes (agent_role_no_work_lane), so the lane worker is
+#              their only runnable entry point.
 #   <other>    the relay, through `just contribute-hive <backend> local`, with
-#              HIVE_AGENT_ROLE=<role> and HIVE_CONTRIBUTOR_INSTANCE=<role>-<n>:
-#              the fallback for a role whose lane could not be read.
+#              HIVE_AGENT_ROLE=<role> and HIVE_CONTRIBUTOR_INSTANCE=<role>-<n>.
+#              The issue roles (issue_lane: scanner and the rest) stay here:
+#              the relay's local mode sandboxes turns on public issue text and
+#              the lane worker does not yet (hivecommons/hive#26319).
 #
 # The lane is read once per role, best-effort (GET /api/contribute/role-work
 # ?role=<role>&limit=1, `.lane`), with any of the Clanker worker tokens; a
@@ -91,14 +88,12 @@ HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
 HIVE_URL="${HIVE_URL%/}"
 RECORD_DIR="$STATE/instances"
 LOG_DIR="$STATE/logs"
-# The lane kinds the role-generic lane worker serves: the ci, adjudication
-# and cadence lanes are refused to the relay outright (agent_role_no_work_lane
-# or, for cadence, a lane whose one item is the role's due turn, which a lane
-# worker claims and the relay is handed no turn of), and since
-# hivecommons/hive#26319 step 7 the issue lane joins them: the lane pull is
-# the one transport every role shares, so a scanner (or any issue role)
-# starts the lane worker too, never a relay pool the websocket has to feed.
-LANE_WORKER_KINDS="issue_lane ci_queue adjudication_queue cadence"
+# The lane kinds whose work only the role-work REST surface serves: the relay
+# is refused these lanes outright, so the lane worker is the entry point. The
+# cadence lane joins them: its one item is the role's due turn, which a lane
+# worker claims (the relay is handed no turn), so a producer role with no
+# item lane (strategist, redteam) starts the lane worker too.
+LANE_WORKER_KINDS="ci_queue adjudication_queue cadence"
 # role_lane's per-run cache, one "role:lane" line per role asked (the lane is
 # empty on the line once asked and unanswered). bash 3.2 — what macOS still
 # ships — has no associative arrays, and `declare -A` under set -e would exit
@@ -269,10 +264,9 @@ $role:$lane"
 
 # mechanism_for ROLE prints the entry point a start uses: farm, lane or relay.
 # reviewer keeps the farm (its lane is the review queue the farm serves). A
-# role whose hive lane the role-work REST surface serves — every lane kind but
-# the review queue — gets the role-generic lane worker, the one transport
-# every role shares (hivecommons/hive#26319). A role whose lane could not be
-# read keeps the relay.
+# role whose hive lane only the role-work REST surface serves gets the
+# role-generic lane worker. Everything else, and any role whose lane could not
+# be read, keeps the relay.
 mechanism_for() {
   local role="$1" lane
   if [[ "$role" == "reviewer" ]]; then
@@ -408,12 +402,10 @@ start_instance() {
       ;;
     lane)
       # The role-generic lane worker (bin/scanner-worker.sh run): the role's
-      # work is served by the role-work REST surface — for the ci, adjudication
-      # and cadence lanes the relay is refused it outright, and for the issue
-      # roles the lane pull is the one transport every role shares
-      # (hivecommons/hive#26319), so this is the role's entry point. The
-      # worker writes its own pid record in its own state directory and
-      # re-checks the gate on every cycle.
+      # lane is served only by the role-work REST surface, which the relay is
+      # refused, so this is the role's runnable entry point. The worker writes
+      # its own pid record in its own state directory and re-checks the gate
+      # on every cycle.
       log_file="$LOG_DIR/$instance.log"
       mkdir -p "$(lane_state_dir "$instance")"
       cmd=(env "HIVE_SCANNER_ROLE=$role" "HIVE_SCANNER_WORKER_ID=$instance" "HIVE_SCANNER_WORKER_STATE=$(lane_state_dir "$instance")" "HIVE_SCANNER_LEDGER=$STATE/lane-ledger")
@@ -429,7 +421,12 @@ start_instance() {
           ( umask 077 && printf '%s' "$HIVE_REVIEWER_TOKEN" >"$token_file" )
           cmd+=("HIVE_SCANNER_TOKEN_FILE=$token_file")
         else
-          cmd+=("HIVE_SCANNER_TOKEN_FILE=${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}")
+          # Only when there is no scanner token file: overriding it would hand
+          # the worker another credential, or none.
+          token_file="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+          if [[ -r "$token_file" && ! -r "$HOME/.config/hive/scanner-token" ]]; then
+            cmd+=("HIVE_SCANNER_TOKEN_FILE=$token_file")
+          fi
         fi
       fi
       cmd+=("$LANE_WORKER" run)
