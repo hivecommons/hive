@@ -113,7 +113,7 @@ The prose may be reworded; the codes are stable identifiers:
 | `repo_paused` | proxy | repo paused by the operator (#6203) |
 | `agent_repo_scope` | proxy | agent not scoped to the repo (#6204) |
 | `repo_auto_merge_disabled` | proxy | `repo_policies[].auto_merge=false` |
-| `review_thread`, `review_thread_retry` | proxy | review-thread reply, PR review comment or comment delete refused outside the [review-thread gate](github-write-surface.md#review-thread-replies-on-the-hives-own-prs) (#19096); `review_thread_retry` is a `503` with `Retry-After` when the gate's own GitHub lookup hit a rate limit or an outage: retry then |
+| `review_thread`, `review_thread_retry` | proxy | review-thread reply, PR review comment or comment delete refused outside the [review-thread gate](github-write-surface.md#review-thread-replies-on-the-hives-own-prs) (#19096), or that agent's other write to the same PR inside the post-refusal quarantine (#27102); `review_thread_retry` is a `503` with `Retry-After` when the gate's own GitHub lookup hit a rate limit or an outage: retry then |
 | `issue_listing` | proxy | open-issue enumeration from a lane under [`read_surface.block_issue_listing`](policy-enforcement.md#blocking-issue-listing-for-a-lane) (#26696) |
 | `linear_policy` | proxy | Linear GraphQL policy |
 | `graphql_mutation`, `graphql_denied` | proxy | GraphQL refused by mode/capability; `graphql_denied` also when the body has a case-variant or duplicate `query`/`variables`/`operationName` key, non-object `variables`, or the URL carries a query string (#19545) |
