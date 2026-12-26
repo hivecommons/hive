@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.428.1)
+
+### Fixed
+
+- A review submission left Unknown by an ambiguous GitHub response is no longer reported as a stuck effect-ledger operation after 30 minutes while the queue keeps refusing retries: `review_submit` now shares the one-hour unresolved TTL the review callers already pass to the reconciling boundary, so the stuck report is held inside that window and the operation is expired to not-applied past it, letting the caller's next attempt settle it — the PR's reviews are re-observed first, so an approval that actually landed replays as idempotent success instead of a duplicate ([#27122](https://github.com/hivecommons/hive/issues/27122)).
+
+## 2026-12-26 (v6.428.0)
+
+### Added
+
+- Digest-verifiable deployment: spokes report the registry digest their pod actually runs (pod status `imageID`) on the heartbeat as `image_digest`, the hub compares it against the digest the spoke's tracked release channel currently resolves to, and the My Hives version pill and the spoke's own version badge and release-status panel show `verified` or `drifted` with the reason in the hover; every unknown state (old spoke, missing `get pods` RBAC, unresolved channel, digest pin) shows nothing rather than drift. A release-channel switch that has been sent to the spoke also settles on a digest match, and newly provisioned spokes' `hive-self-upgrade` Role gains `get` on `pods` in their own namespace to read the pod status, while existing spokes keep today's behaviour until re-provisioned (#26127).
+
 ## 2026-12-26 (v6.427.2)
 
 ### Fixed

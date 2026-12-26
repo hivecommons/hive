@@ -46,6 +46,12 @@ import (
 // cannot be resolved stays refused. A lookup that fails refuses (fail
 // closed) and says so; one GitHub refused for a rate limit or failed with an
 // outage is answered with a retryable 503 instead (review_thread_transient.go).
+//
+// A refusal is also enforced, not just stated: the agent it names may not
+// write to that same PR again for a window that outlasts the rest of the kick
+// (review_thread_quarantine.go, #27102). The refusal text always told the
+// agent not to take the PR's other routes; a model that ignored it left a
+// "test" comment on a person's PR that nothing could remove.
 
 // DenyReasonReviewThread is the 403 reason code for a refused review-thread
 // reply, PR review comment or comment delete (see denial_message.go).
@@ -253,11 +259,18 @@ func (g ReviewThreadGuard) now() time.Time {
 	return time.Now()
 }
 
+// reviewRefusalDirectiveTail is the directive prose every review-thread
+// refusal ends with — the gate's own (below) and the post-refusal
+// quarantine's (review_thread_quarantine.go) — as one constant so an agent
+// policy keying on the directives reads the same instruction from either
+// refusal without the two builders hand-syncing the prose.
+const reviewRefusalDirectiveTail = ", and NEVER post a test or probe comment. Stop here: the hive's review-feedback sweep hands your drafted reply to a person."
+
 // reviewThreadRefusalText is the agent-facing 403 body. It tells the agent to
 // stop instead of probing other routes: a probe comment on a person's review
 // is worse than an unanswered thread.
 func reviewThreadRefusalText(why string) string {
-	return "review-thread write refused: " + why + ". Replies inside review threads and PR review comments are allowed only on a PR the hive's own agent opened, and only for the agent that opened it; deleting a comment is allowed only for the hive's own comment within " + OwnCommentDeleteWindow.String() + " of posting, and only on a PR the calling agent opened. Do NOT retry, do NOT post the reply as an issue comment instead, and NEVER post a test or probe comment. Stop here: the hive's review-feedback sweep hands your drafted reply to a person."
+	return "review-thread write refused: " + why + ". Replies inside review threads and PR review comments are allowed only on a PR the hive's own agent opened, and only for the agent that opened it; deleting a comment is allowed only for the hive's own comment within " + OwnCommentDeleteWindow.String() + " of posting, and only on a PR the calling agent opened. Do NOT retry, do NOT post the reply as an issue comment instead" + reviewRefusalDirectiveTail
 }
 
 // reviewThreadVerdict is the gate's answer for one request.
@@ -280,13 +293,21 @@ func (p *GitHubProxy) reviewThreadRefusal(req *http.Request, agentName string) (
 // reviewThreadGate is the per-request gate the MITM loop calls for
 // non-internal callers. refused is true when the request must be blocked; a
 // request that is not a guarded route is not refused and is left to the rest
-// of the chain (mode table, repo filter).
+// of the chain (mode table, repo filter) — unless the post-refusal quarantine
+// holds for this agent on this PR (#27102), in which case its writes to that
+// PR are refused here too.
 func (p *GitHubProxy) reviewThreadGate(req *http.Request, agentName string) reviewThreadVerdict {
 	var failed bool
 	var retry time.Duration
 	reason, refused := p.reviewThreadDecision(req, agentName, &failed, &retry)
 	if failed {
 		return reviewThreadVerdict{reason: policyCallbackFailedReason(reviewOwnershipGate), refused: true}
+	}
+	if refused {
+		return reviewThreadVerdict{reason: reason, refused: refused, retryAfter: retry}
+	}
+	if v := p.quarantinedPRWriteRefusal(req, agentName); v.refused {
+		return v
 	}
 	return reviewThreadVerdict{reason: reason, refused: refused, retryAfter: retry}
 }
@@ -314,7 +335,30 @@ func (p *GitHubProxy) reviewThreadDecision(req *http.Request, agentName string, 
 		}
 		number = n
 	}
-	return reviewCallerRefusal(g, w.repo, number, agentName, true)
+	reason, refused := reviewCallerRefusal(g, w.repo, number, agentName, true)
+	if *failed {
+		// An OwnPR or RoutedPR seam that panicked or timed out fail-closed
+		// inside reviewCallerRefusal: this refusal asserts no ownership fact
+		// — the caller may be the opener, or the agent the sweep routed the
+		// review to, and the seam could not say — and reviewThreadGate
+		// answers it with policyCallbackFailedReason, which tells the agent
+		// to retry. Recording it would hold the real opener off its own PR
+		// for the window, and clearing on it would let a hive fault lift a
+		// real refusal, so the quarantine is left exactly as it was.
+		return reason, refused
+	}
+	if refused {
+		// The refusal must hold on the PR's other write routes too, or a
+		// model that ignores the text posts its probe through them (#27102).
+		// A lookup the gate could not resolve returns above, before this, so
+		// only a real refusal is recorded.
+		p.reviewQuarantine.record(agentName, w.repo, number)
+	} else {
+		// The gate's latest verdict wins: the opener or the routed agent is
+		// allowed again, so the PR reopens for them at once.
+		p.reviewQuarantine.clear(agentName, w.repo, number)
+	}
+	return reason, refused
 }
 
 // ownPRCallerRefusal refuses unless repo#number is a PR the hive's own agent
