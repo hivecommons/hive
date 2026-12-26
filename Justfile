@@ -3712,6 +3712,11 @@ contribute-relays profile count="1":
 contribute-logs profile tail="20":
     @./bin/hivectl-bootstrap.sh relay logs "{{profile}}" --tail "{{tail}}"
 
+# List every relay running on this machine, copies included, with its state and
+# current task.
+contribute-list:
+    @./bin/hivectl-bootstrap.sh relay list
+
 # Check hub status and your contributor profile
 contribute-status instance="":
     #!/usr/bin/env bash
