@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.428.2)
+
+### Fixed
+
+- The egress proxy now enforces a refused review-thread write: the agent it refused may not write to that PR again for one hour (a fixed window that covers the rest of the kick that was refused), so a model that ignores the refusal's "do NOT post the reply as an issue comment instead" can no longer leave a `test` comment on a person's PR that only a maintainer can delete (hivecommons/hive#27102). Only a real refusal quarantines: one the gate reached because its own ownership seam panicked or timed out (fail-closed, "retry shortly") records nothing, so a hive fault cannot hold the PR's opener or routed agent off the PR. The quarantine map is bounded like the violation log (a thousand entries, and repo slugs longer than any real GitHub full name are not recorded), so an agent spamming refused writes cannot grow the proxy's memory without limit.
+- Meetings now log a warning when a meeting record cannot be saved after a failed join, a state change or a transcript line, so a full or read-only data volume is no longer silent ([#27123](https://github.com/hivecommons/hive/issues/27123)).
+
 ## 2026-12-26 (v6.428.1)
 
 ### Fixed
