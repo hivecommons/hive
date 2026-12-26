@@ -204,18 +204,24 @@ A layout that works: one Deployment per role, one worker per pod.
   HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh scanner >scanner.yaml
   HIVE_CLANKER_WORKER_REPLICAS=2 HIVE_URL=https://<your-hive-url> \
     bin/clanker-worker-k8s.sh reviewer >reviewer.yaml
+  # Before applying, add HIVE_CONTRIBUTOR_USERNAME to each generated
+  # ConfigMap (see below): the agent turns commit and push as that login.
   kubectl apply -f scanner.yaml -f reviewer.yaml
   ```
 
   The GitHub token comes from a Secret `clanker-secrets` (keys
   `scanner-token` and `reviewer-token`; the command to create it is printed
   on stderr — no credential passes through the generator). Each pod mounts
-  only its own role's key, runs `bin/clanker-worker-entrypoint.sh` in front
-  of the worker loop to stage the agent turn's GitHub credential (the gh
-  token cache, the git identity and credential helper), and sets
-  `HIVE_CONTRIBUTOR_USERNAME` in the ConfigMap to the login the token
-  belongs to — that is the identity the agent's commits and pushes carry.
-  The ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
+  only its own role's key and runs `bin/clanker-worker-entrypoint.sh` in
+  front of the worker loop to stage the agent turn's GitHub credential (the
+  gh token cache, the git identity and credential helper). That staging
+  needs the login the token belongs to, and the generator does not set it:
+  its ConfigMap `data` carries only `HIVE_URL`, so add
+  `HIVE_CONTRIBUTOR_USERNAME` to the ConfigMap yourself — that is the
+  identity the agent's commits and pushes carry, and a fix-turn role
+  (ci-maintainer, scanner) whose ConfigMap lacks it deploys workers whose
+  agent turns have no git identity and cannot push or open their PR. The
+  ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
   `AGENT_MODEL`, `HIVE_CONTRIBUTOR_USERNAME`); a model API key is a secret,
   so give the container an `env[].valueFrom.secretKeyRef` (or an `envFrom`
   `secretRef`) entry instead of a ConfigMap key. The Deployment is named

@@ -336,8 +336,13 @@ The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the
 `clanker-producer-config` ConfigMap, so issue production follows the merge
 rate. Only producer CronJobs that read that ConfigMap follow the republished
 cap: the CronJobs `bin/clanker-worker-k8s.sh` emits `envFrom` their own
-`clanker-<role>-config` ConfigMap, so point such a CronJob's `envFrom` at
-`clanker-producer-config` if the autoscaler should pace it.
+`clanker-<role>-config` ConfigMap, which carries the role's required
+`HIVE_URL`, `HIVE_PRODUCER_ROLE` and `HIVE_PRODUCER_REPOS` — do not replace
+that reference (the producer entry point exits without those settings). To
+let the autoscaler pace such a CronJob, add `clanker-producer-config` as a
+second `envFrom` entry after the role's own: the later source wins, so only
+`HIVE_PRODUCER_MAX_ISSUES` is overridden. Create that ConfigMap yourself (or
+mark the added reference `optional: true`); the generator does not emit it.
 
 | Knob | Default | Meaning |
 |---|---|---|

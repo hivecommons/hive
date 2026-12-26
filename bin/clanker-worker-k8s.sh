@@ -182,7 +182,9 @@ case "$KIND" in
 esac
 [[ "$HIVE_BASE" =~ $URL_RE ]] ||
   die "HIVE_URL is required: the hive base URL the workers call (http or https, no credentials, no query)"
-[[ "$REPLICAS" =~ ^[0-9]+$ ]] || die "HIVE_CLANKER_WORKER_REPLICAS must be a number, not $REPLICAS"
+# No leading zeros: bash's (( )) would read 010 as octal and Kubernetes'
+# YAML 1.1 parser would silently turn a quoted-back 010 into 8, not 10.
+[[ "$REPLICAS" =~ ^(0|[1-9][0-9]*)$ ]] || die "HIVE_CLANKER_WORKER_REPLICAS must be a number, not $REPLICAS"
 (( REPLICAS <= MAX_REPLICAS )) || die "HIVE_CLANKER_WORKER_REPLICAS is capped at $MAX_REPLICAS"
 k8s_iso_valid_name "$NS" || die "namespace '$NS' is not a valid name"
 [[ "$IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] ||
@@ -290,7 +292,9 @@ $(labels "        ")
       # TERM must reach the worker so it aborts its turn, releases its claim
       # and signs off its presence row before the pod goes.
       terminationGracePeriodSeconds: ${WORKER_GRACE_SECONDS}
-      # These workers call the hive over HTTPS and nothing else: the same
+      # These pods need no Kubernetes API and no in-cluster service
+      # discovery (the workers call the hive, the forges and the model
+      # endpoints from outside the cluster): the same
       # pod-level hardening bin/clanker-brokered-k8s.sh applies (no
       # service-account token, no service environment variables, non-root,
       # the runtime's default seccomp - k8s_iso_pod_security,

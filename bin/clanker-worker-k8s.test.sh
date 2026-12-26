@@ -6,8 +6,8 @@
 # every fleet wrote itself. These tests pin the contract the rest of the
 # repository already assumes: the role is the only required parameter, the
 # ROLE picks the entry point (the reviewer farm for reviewer, the
-# role-generic lane worker for everything else, the producer entry point for
-# --producer), the objects are named and labelled the way the Clanker
+# role-generic lane worker for everything else, the producer entry point
+# for HIVE_CLANKER_WORKER_KIND=producer), the objects are named and labelled the way the Clanker
 # autoscaler expects, no credential passes through the script, and the
 # manifest never ships a second scaler. Each lane/farm pod must project only
 # its own role's key from the fleet Secret, disable the service-account
@@ -173,6 +173,10 @@ ARGS=(scanner)
 HIVE_CLANKER_WORKER_KIND=bogus refuses "an unknown kind"
 ARGS=(scanner)
 HIVE_CLANKER_WORKER_REPLICAS=many refuses "a non-numeric replica count"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_REPLICAS=010 refuses "a replica count with a leading zero (bash (( )) and YAML 1.1 would both read 010 as 8)"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_REPLICAS=09 refuses "a replica count of 09 (not a decimal number)"
 ARGS=(scanner "not a namespace")
 refuses "a namespace outside the object-name alphabet"
 ARGS=(scanner)
