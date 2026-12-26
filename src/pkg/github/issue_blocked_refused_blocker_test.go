@@ -82,6 +82,10 @@ func TestBlockedSweepRecordsTheBlockerAWorkerNamed(t *testing.T) {
 			gate.ObserveRepo(blockedRepairTestRepo)
 			c.SetWritebackGate(gate)
 			t.Cleanup(func() { forgetBlockedOnSeen(blockedRepairTestRepo, blockedRepairIssue) })
+			// The setup below notes a refused blocker for this issue; a case
+			// whose sweep never consumes it (a person's label) would leave it
+			// in the package-global map for whichever test runs next.
+			t.Cleanup(func() { forgetRefusedVerdictBlocker(blockedRepairTestRepo, blockedRepairIssue) })
 
 			_, err := c.RecordVerdictBlocker(context.Background(), blockedRepairTestRepo, blockedRepairIssue, VerdictBlocker{Repo: "acme/speech", Number: 371})
 			if !errors.Is(err, writeback.ErrSuppressed) || len(f.wrote()) != 0 {
