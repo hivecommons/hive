@@ -220,12 +220,17 @@ bin/clanker-run.sh --stop --all
 ```
 
 Each group runs the existing entry point rather than a second worker loop: the
-reviewer role runs `bin/reviewer-farm.sh worker <id>`, and every other role
-runs the relay through `just contribute-hive <backend> local` with
-`HIVE_AGENT_ROLE` and `HIVE_CONTRIBUTOR_INSTANCE` set to `<role>-<n>`. A start
+reviewer role runs `bin/reviewer-farm.sh worker <id>`, a role whose hive lane is
+`ci_queue` (ci-maintainer) or `adjudication_queue` (adjudicator) runs the
+role-generic lane worker `bin/scanner-worker.sh run`, and every other role runs
+the relay through `just contribute-hive <backend> local` with `HIVE_AGENT_ROLE`
+and `HIVE_CONTRIBUTOR_INSTANCE` set to `<role>-<n>`. The launcher reads each
+role's lane from the hive once per role, best-effort; when the lane cannot be
+read the role falls back to the relay (the reviewer keeps the farm). A start
 refuses to double-start an instance whose own pid record is live (the relay's
-`contributor-relay.<role>-<n>.pid`, or the farm's `pids/worker-<role>-<n>.pid`),
-never a stale tmux session, and reports each instance it started.
+`contributor-relay.<role>-<n>.pid`, the farm's `pids/worker-<role>-<n>.pid`, or
+the lane worker's `<clanker-state>/lane-workers/<role>-<n>/worker.pid`), never a
+stale tmux session, and reports each instance it started.
 
 ### What a contributor receives in a role
 

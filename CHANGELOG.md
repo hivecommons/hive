@@ -11,6 +11,158 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.426.0)
+
+### Added
+
+- A producer agent role with no item lane (`strategist`, `redteam`) now resolves to a **cadence lane**: `GET /api/contribute/role-work?role=<role>` offers exactly one "turn due" item while the governor's cadence for the role allows a turn to start and zero while it holds the role, claiming that item starts the turn (restarting the cadence clock) and releasing it ends the turn with the issues filed, so such roles use the same lane worker (`bin/scanner-worker.sh`), presence and `offerable_total` scaling signal as every other role — and `bin/clanker-run.sh --role <role>` starts that worker for them; the scheduled one-shot entry point still works and is refused `turn_claimed` while a lane worker holds the turn. `POST /api/contribute/worker-presence` accepts the turn item's reserved `cadence:turn` repo spelling (and no other colon-bearing repo), so a running turn keeps its roster row and the heartbeat-renews-the-claim backstop. A role the governor's cadence paces with nothing (no cadence set, an on-demand agent, a `continuous` cadence, a class off `governor.clanker_cadence_classes`) is spaced by the lane's own one-hour minimum, measured from the last turn's start, so an unpaced lane worker cannot run turns back to back; a governor cadence that does pace the role always wins over that floor (#26319).
+
+## 2026-12-26 (v6.425.4)
+
+### Fixed
+
+- A contributor relay that cannot write its own per-task setting, for example because its disk is full, is now held out of work for a while, and its failed tasks no longer count as worker turns that send healthy issues to Needs decision (hivecommons/hive#27085).
+
+## 2026-12-26 (v6.425.3)
+
+### Changed
+
+- The v5 feature freeze now covers the dispatch lanes, not only the PR gate: while the freeze is declared, a task routed to this repository's `v5` without a `security`, `agent/security`, `priority/critical-urgent` or `v5-freeze-exempt` label is dispatched against the hive's development line instead, its prompt explains why the issue's own routing was superseded, and a `wrong_base` verdict proposing `v5` parks for a maintainer — so agent lanes stop generating the non-critical `v5` PRs the freeze gate would fail and park `needs-human` (#26399).
+
+### Fixed
+
+- An issue a maintainer has just answered is no longer sent back to Needs decision by a stage pass that read its labels before the answer, so the decision is kept and workers are offered the issue (hivecommons/hive#27086).
+
+## 2026-12-26 (v6.425.2)
+
+### Fixed
+
+- The duplicate-PR sweep counts a suggestion as a comment only when it writes one, so suggestions that are already in place no longer use up `duplicate_sweep.max_comments` or show up in the audit log as new comments every hour ([#27042](https://github.com/hivecommons/hive/issues/27042)).
+- The serialized merge lane now waits when two workflows report the same required check and one of them is still running. It used to read the finished run alone, take GitHub's "blocked" as final, and send a healthy pull request to the back of the line ([#27078](https://github.com/hivecommons/hive/issues/27078)).
+
+## 2026-12-26 (v6.425.1)
+
+### Fixed
+
+- The Basic View skin now shows the Customers section and its sidebar entry to beginner viewers: a skin layout can pin a section past the experience layer's level and tier matrix, and `hive/basic-view` pins `customers-section`, which it leads with, so the section is no longer hidden at every tier below L5 Intermediate; the customers role and feature gates are unchanged ([#27061](https://github.com/hivecommons/hive/issues/27061)).
+- "Let hive decide" now asks for the reviewer's re-review when every change they requested is already answered, instead of sending workers to a pull request with nothing left to fix (hivecommons/hive#27083).
+
+## 2026-12-26 (v6.425.0)
+
+### Added
+
+- Deploying a ClankeR fleet no longer means writing your own worker entrypoints: `bin/clanker-worker-k8s.sh <role>` (or `just clanker-worker-k8s <role>`) prints one Kubernetes worker manifest parametrised by the role alone — a `clanker-<role>` Deployment, one worker per pod, whose turn adapter the role picks (the reviewer farm's worker loop for `reviewer`, the role-generic lane worker for every other role; a pod runs no relay, so every role works the lane pull directly), or with `HIVE_CLANKER_WORKER_KIND=producer` the one-shot producer turn as a CronJob with the role's prompt ConfigMap to fill in; the names, labels and `clanker-secrets` Secret mounts are the ones the Clanker autoscaler already expects, no credential passes through the generator (the Secret-creation command is printed on stderr), every value it interpolates into the YAML (namespace, `HIVE_URL`, image, Secret names, schedule, repositories, and a replica count that must be decimal with no leading zeros) is shape-checked and refused rather than emitted, both pod specs carry `fsGroup: 1000` so the root-owned `0440` Secret files are readable by the `runAsUser: 1000` workers and disable the service-account token and service environment variables, each lane/farm pod projects only its own role's key from the Secret, and the contributor image now ships `bin/producer-entrypoint.sh` plus `bin/clanker-worker-entrypoint.sh` — the entry wrapper every lane/farm pod runs in front of its worker loop to stage the agent turn's GitHub credential (the gh wrapper's token cache from the role's own token, the git identity from `HIVE_CONTRIBUTOR_USERNAME` and a github.com-scoped git credential helper), so a fresh pod's turn can push and open the PR its policy asks for (#26319).
+
+### Fixed
+
+- On a `hive-serialized` repository the merge train now puts the serialized lane's front pull request first. The two used to pick different pull requests, and each waited for the other until the 60-minute front timeout ([#27079](https://github.com/hivecommons/hive/issues/27079)).
+
+## 2026-12-26 (v6.424.0)
+
+### Added
+
+- `hivectl relay stop <name> --only` stops the relay itself and leaves its copies `<name>.2`, `<name>.3` running, and `hivectl capabilities` lists `relay.copies`, so an app can tell that this hivectl has both `relay start --count` and `relay stop --only` before it offers copies ([#27046](https://github.com/hivecommons/hive/issues/27046)).
+
+## 2026-12-26 (v6.423.2)
+
+### Changed
+
+- An issue that a scheduled workflow opened and closes itself (`<!-- hive:closes-on-next-run -->`) now waits for that workflow's next run after a pull request that only says `Refs #N` merges, instead of asking the owner what is left; when the next run fails, the issue goes back to agents ([#26985](https://github.com/hivecommons/hive/issues/26985))
+
+## 2026-12-26 (v6.423.1)
+
+### Fixed
+
+- The simple-workflow offer view now copies the config under the repo-pause lock, so a dashboard repo pause or repo-policy write no longer races the stall-fallback sweep that reads it; the flaky dashboard test that exposed it now sets its pause before the sweep starts ([#27036](https://github.com/hivecommons/hive/issues/27036)).
+
+## 2026-12-25 (v6.423.0)
+
+### Added
+
+- Live activity no longer cuts a run's reason at 120 characters: a long reason has a "show all" link that opens the whole text, for runs that opened no pull request and for failed runs, and "found nothing to do on" is shown in purple so those runs stand out ([#27055](https://github.com/hivecommons/hive/issues/27055)).
+
+### Changed
+
+- The hive image now installs `@hivecommons/pluk` 0.13.0 instead of 0.8.0 from the superseded `@kubestellar` scope (five releases behind, missing the rotation-stall and wedged-tmux-timeout fixes), a bad `PLUK_VERSION` pin now fails the build instead of silently installing the old package, and the automated CLI pin bump keeps the pin current ([#27031](https://github.com/hivecommons/hive/issues/27031)). The pluk publisher keeps the session log's shared group-read mode: the pipe-pane command no longer exports `PLUK_RUN_DIR`, because pluk 0.13.0's log trim would reset the mode to 0600 and lock peer readers out.
+
+### Fixed
+
+- In the simple workflow, a worker that vanishes or shows no work is counted even while its issue is still listed as claimed, so an issue that two workers in a row left without a pull request goes to its owner instead of being handed out again and again; a relay that drops and resumes its lease counts once, not once per drop ([#27027](https://github.com/hivecommons/hive/issues/27027)).
+- A fork pull request that waits on a maintainer-run check now gets the base merged in before the run instead of after it, once the merge queue has rejected it, so a maintainer no longer runs the check on a commit the queue will refuse ([#27041](https://github.com/hivecommons/hive/issues/27041)).
+
+## 2026-12-25 (v6.422.0)
+
+### Added
+
+- Live activity shows the model name in bold yellow, so which model did a run stands out from the grey text around it ([#27056](https://github.com/hivecommons/hive/issues/27056)).
+
+### Fixed
+
+- In the simple workflow, an issue is no longer sent to its owner for turns from before an agent finished the change: when the hive makes that agent's pull request wait for an open one that edits the same files, the count of turns starts over, so `needs-human` does not block the finished work ([#27029](https://github.com/hivecommons/hive/issues/27029)).
+
+## 2026-12-25 (v6.421.1)
+
+### Fixed
+
+- A model's or a coding tool's `Signed-off-by` no longer reaches a pull request branch beside the real one: every worker launch path (local workers, contributor containers, local mode) now gives the agent git hooks that remove it at commit time and refuse a push that still carries it, the relay's lent fix push and the "Sign-off survives the squash" check refuse it too, and the squash message the hive composes drops it, logging the commit and the line. Agent `Co-authored-by` and `Assisted-by` trailers stay welcome by default; `HIVE_AGENT_STRIP_AI_COAUTHORS=true` in a worker's environment makes the same steps remove and refuse them as well ([#26730](https://github.com/hivecommons/hive/issues/26730)).
+
+## 2026-12-25 (v6.421.0)
+
+### Added
+
+- A ClankeR running the `ci-maintainer` role now has a worker: `bin/clanker-run.sh --role ci-maintainer` (and `HIVE_SCANNER_ROLE=ci-maintainer bin/scanner-worker.sh run`) polls the CI lane and pushes the fix to the claimed pull request's own head with the worker's own login, and the hive settles the item at that head while its checks re-run; a turn that ends without a push reports `not_writable`/`no_work_needed`/`blocked`/`superseded` with the head it was handed, and the hive withholds that head from the CI lane — named, with the worker's reason — until it moves (a `no_work_needed` head also when its checks end differently), and answers a claim of it with that `withheld_reason`, instead of silently settling it or handing the same red pull request to the next worker every claim window (#26319).
+
+### Fixed
+
+- A contributor's pull request on `hold` that has a conflict, a failing check or requested changes now shows as returned to its author instead of `stage/070-fixing`, the hive's own rework stage, and a held draft no longer gets a stage; both also stop changing stage after every restart ([#26969](https://github.com/hivecommons/hive/issues/26969)).
+
+## 2026-12-25 (v6.420.3)
+
+### Fixed
+
+- A pull request by the agent that filed its issue for outside help is no longer parked at `stage/085-needs-decision` waiting for the owner when nobody else ever took the issue: the merge gates now release it on their own, and park it only while someone else holds a claim on the issue, is assigned to it, or has another open pull request (a draft included) for it; when GitHub cannot be read, nothing merges on that pass. When the pull request names several issues its agent filed for help, every one of them must be untaken before it is released, and a hold or blocked label on a marked issue still parks the pull request; while a park stands, the Activity Monitor's Simple-view chevron names it (*Review · filed for help*) instead of reading only "Review" with Needs decision ([#26992](https://github.com/hivecommons/hive/issues/26992)).
+
+## 2026-12-25 (v6.420.2)
+
+### Fixed
+
+- A hive no longer self-reports `unclassified_error_repeated` when a relay whose role serves no issues from the contribute websocket (a CI-maintainer role whose work is pull requests, or a producer role) keeps polling for tasks: the "refusing task: agent role has no work lane" warning is the lane policy working as designed and is now treated as benign by the fleet report, while a role that is not permitted at all stays reportable ([#27026](https://github.com/hivecommons/hive/issues/27026)).
+- In the Activity Monitor's Simple view the lit chevron now always shows its whole label on one line ("PR in progress", "Open · blocked", "Actionable · hold", "Review · passed") instead of a cut or shortened one, and no longer draws a stage icon before it. The lit column grows to fit its words and the worker's avatar while the icon-only columns give up the room, at desktop, tablet and phone widths; the Detailed view is unchanged ([#27047](https://github.com/hivecommons/hive/issues/27047)).
+
+## 2026-12-25 (v6.420.1)
+
+### Fixed
+
+- The dashboard keeps your place in the sections that have no tracker rows or agent cards (throughput, repos, overview) when something above you in the same section changes height, the evidence card no longer moves the page by a line on every poll, and after a row action the Activity Monitor no longer ends one row lower than where you pressed ([#27030](https://github.com/hivecommons/hive/issues/27030)).
+
+## 2026-12-25 (v6.420.0)
+
+### Added
+
+- Tagged releases now attach prebuilt `hivectl` binaries for linux/amd64 and linux/arm64, extracted from the released image, each beside a SHA-256 checksum and a keyless cosign bundle, so contributors who run no local image (and Forager's terminal-free setup) can download and verify the client instead of extracting it from a container image ([#26889](https://github.com/hivecommons/hive/issues/26889)).
+
+### Changed
+
+- The Activity Monitor's Simple row chevrons now read the stage and at most one short qualifier, and say who is working with the fill instead of a dot or pause icon. A solid chevron followed by the worker's or reviewer's avatar means somebody is on it; a dimmed chevron reading "PR waiting" or "Review waiting" means nobody is. Facts such as draft, red, conflicts and fix owed moved from the chevron to its hover, a held Actionable row reads "Actionable · hold", and a pull request waiting for a merge train slot now sits at Merge queue ("Merge queue · 2nd", `simple.stage` `Merge queue`) instead of Review, so the Merge queue filter and the progress sort place it there ([#26993](https://github.com/hivecommons/hive/issues/26993)).
+
+### Fixed
+
+- **Merge train stack: a member no longer merges past a green front** ([#26315](https://github.com/hivecommons/hive/issues/26315)). On a repository opted into `auto_merge.merge_train.stack`, a member proven in the stack could merge past a green, reviewed front that was refreshing the base on the one-at-a-time path (a fork or rebase-merge pull request), sending that front back for another refresh and CI run, and `auto_merge.merge_train.front_max_passes` never bounded it. The base refresh's front order now holds the stack's members too, bounded by the same window and pass limit as without the setting, and the merger-queue lane, which has its own path to the stack, keeps the same order and counts its merges toward that limit.
+- The checked-in self-hosted CI runner image now pins actions/runner v2.339.1 (`ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3`) instead of v2.337.0, which GitHub began rejecting as deprecated on 2026-12-25 and which took every self-hosted job down for about three hours, so applying the files under `src/deploy/ci-runners/` no longer breaks CI again. A daily `ci-runner-version.yml` check opens one issue with the upgrade steps when the pin falls behind upstream, and the runner README has a "CI queue grows and no self-hosted job starts" runbook ([#27017](https://github.com/hivecommons/hive/issues/27017)).
+
+## 2026-12-25 (v6.419.0)
+
+### Added
+
+- `just contribute-stop <name>` now names the copies of that relay that are still running and prints the command that stops them all, so a relay started with several copies is not left half stopped by mistake ([#26878](https://github.com/hivecommons/hive/issues/26878)).
+- Golden-test the skin marketplace API shapes so the docs storefront can vendor them (#27003)
+
+### Fixed
+
+- An issue a lane worker parks on a named blocker no longer waits forever: after 14 days the owner is asked, naming the item it waited for, and a report whose blocker already waits on the issue (directly or through a chain) asks the owner instead of parking both ([#26991](https://github.com/hivecommons/hive/issues/26991)). The overdue question escapes the worker's words the way the blocked-on marker comment does, so a report cannot smuggle a second `hive:blocked-on` marker into a hive-authored comment.
+- Approving a pull request parked at `stage/085-needs-decision` on a `filed-for-help:` reason (its agent filed the issue for outside help and someone else took it) now lifts the park for that PR: an approve bound to the current head — a GitHub Approve, the dashboard's Approve, `/hive decision approve` — releases it exactly as it already released a linked issue's needs-decision park, so the row leaves Needs decision and the review starts instead of waiting for someone to remove the marker from the issue body by hand; the marker itself stays on the issue for the claim gates, and a hold on the issue is still never released by an approval ([#27010](https://github.com/hivecommons/hive/issues/27010)).
+- A pull request whose head on GitHub stopped following its branch now goes to a person after 10 minutes, with what to do, instead of the hive retrying the base update every minute while the dashboard says it waits for a review (hivecommons/hive#27015).
+
 ## 2026-12-25 (v6.418.0)
 
 ### Added

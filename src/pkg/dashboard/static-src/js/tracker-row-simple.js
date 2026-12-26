@@ -121,6 +121,9 @@
     };
     const STAGE_TRACKER_SIMPLE_STILL_HELD = 'decided, still held';
     const STAGE_TRACKER_SIMPLE_PASSED = 'passed';
+    // A PR parked at 085 on the filed-for-help issue its own agent filed
+    // names the park on the chevron (hivecommons/hive#26992).
+    const STAGE_TRACKER_SIMPLE_FILED_FOR_HELP = 'filed for help';
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
     // What a chevron nobody is on reads in place of its stage name. The stage
     // itself (simple.stage, the filters, the counts) keeps its name.
@@ -143,6 +146,7 @@
     //   Review · 2/5          somebody is reviewing, or the server does not say
     //   Review waiting        nobody is, and the review is not finished
     //   Review · passed
+    //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
     // work ('working' / 'waiting' / ''), finished (the review is). parked is
@@ -167,7 +171,7 @@
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
       else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
-      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && fact === STAGE_TRACKER_SIMPLE_PASSED) said = fact;
+      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && (fact === STAGE_TRACKER_SIMPLE_PASSED || fact === STAGE_TRACKER_SIMPLE_FILED_FOR_HELP)) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
@@ -236,9 +240,11 @@
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
       const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
-        const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
-        if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${icon}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${stageTrackerChevronFitHtml(words, esc(words), work.parked)}</span></span>${work.face || ''}</li>`;
+        // Only the lit chevron has words, all of them (stageTrackerSimpleLabel)
+        // and no icon: it is as wide as they are (.ham-simple, tracker.css),
+        // so it takes no short form. The other columns are their icon.
+        if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;

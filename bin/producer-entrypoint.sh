@@ -8,7 +8,8 @@
 #   0  turn completed (issues filed, or a clean nothing-to-file), OR the hive
 #      is in Drain mode and no turn was run (status=drained), OR the
 #      governor's cadence says it is not time (status=cadence_wait) or pauses
-#      the role in the current mode (status=governor_paused)
+#      the role in the current mode (status=governor_paused), OR a lane
+#      worker already holds the role's due turn (status=turn_claimed)
 #   2  the hive refused the role for this identity (role-trust gate), or its
 #      producer check could not be read
 #   3  the agent turn failed or hit the turn deadline
@@ -185,6 +186,11 @@ echo "[producer] role gate passed: $ROLE (identity $(python3 -c 'import json,sys
 #   allowed=false, governor_cadence   -> exit 0, status=cadence_wait, no turn
 #   allowed=false, governor_paused    -> exit 0, status=governor_paused, no
 #                                        turn (governor_cadence_invalid too)
+#   allowed=false, turn_claimed       -> exit 0, status=turn_claimed, no
+#                                        turn: a lane worker holds the role's
+#                                        due turn (hivecommons/hive#26319),
+#                                        so this run skips it and asks again
+#                                        on the next tick
 #   allowed=false, anything else      -> exit 2, the hive's own reason
 #   404                               -> a hive older than the check: it has
 #                                        no Drain answer to give, so the turn
@@ -216,6 +222,13 @@ else
       DRAIN_UNTIL="$(drain_field drain.until)"
       echo "[producer] Drain mode is on: not starting a $ROLE turn. ${DRAIN_REASON:-the hive gave no reason}"
       result drained 0 "until=${DRAIN_UNTIL:-none}"
+    fi
+    # A lane worker holds the role's due turn (hivecommons/hive#26319 step
+    # 5): the turn is that worker's claim, so this run is a skip, not a
+    # failure, and the next tick asks again once the claim is released.
+    if [ "$DRAIN_REFUSAL" = "turn_claimed" ]; then
+      echo "[producer] a lane worker already holds the $ROLE due turn: not starting it here. ${DRAIN_REASON:-the hive gave no reason}"
+      result turn_claimed 0 "reason=${DRAIN_REASON:-lane-worker-holds-the-turn}"
     fi
     # hivecommons/hive#26195: the governor's cadence. Not a failure and not
     # a retry: the next scheduled tick asks again.

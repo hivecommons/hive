@@ -1323,6 +1323,12 @@ type WSTaskAssign struct {
 	Forge      string `json:"forge,omitempty"`
 	Host       string `json:"host,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
+	// Labels are the assigned issue's labels as of dispatch. The wrong-base
+	// verdict resolver reads them to refuse re-routing a task onto a frozen
+	// release line it is not exempt for (hivecommons/hive#26399); the
+	// task_assign WSMessage's own Labels field is the wire copy.
+	Labels []string `json:"labels,omitempty"`
+
 	// ForgeLogin is the Forgejo user the task credential acts as, carried so a
 	// resumed task keeps the per-contributor attribution of its task_assign.
 	ForgeLogin string `json:"forge_login,omitempty"`
@@ -1497,11 +1503,11 @@ func activityPRLink(prURL string) (string, string) {
 	return "https://" + u.Host + "/" + repo + "/pull/" + strconv.Itoa(n), repo + "#" + strconv.Itoa(n)
 }
 
-// activityFailureReason scrubs (emails, links, tokens, repo refs) and bounds
-// (scrubBattleLogText caps at 120 runes) a relay-reported failure reason for
-// the public activity feed.
+// activityFailureReason scrubs a relay-reported reason for the public activity
+// feed and bounds it at maxFailureReasonLen, like the run log. The page
+// shortens a long one and shows the rest on request.
 func activityFailureReason(reason string) string {
-	return scrubBattleLogText(reason)
+	return truncateFailureReason(scrubPublicText(redactTokens(reason)))
 }
 
 // advisorInfo is the optional trailing argument to addActivity: the advisor
@@ -6169,6 +6175,14 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			if lease.number > 0 && !forgejoResume {
 				h.claimIssueForContributor(s.contributor, lease.repo, lease.number)
 			}
+
+			// The review of hivecommons/hive#27027: the disconnect that
+			// preceded this resume booked a vanished-worker turn on the
+			// issue. The relay is back on its lease, so that flap was not a
+			// vanished worker: return the turn, or one relay that drops,
+			// resumes and drops again spends the issue's whole turn budget
+			// alone.
+			h.simpleReturnDisconnectTurn(identity, lease.taskID)
 
 			h.logger.Info("[contribute-ws] task resumed from server-issued lease",
 				"username", s.contributor.profile.GitHubUsername,

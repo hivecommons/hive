@@ -225,8 +225,9 @@ func isProviderQuotaExhaustion(reason string) bool {
 
 // contributorEnvironmentFailureRE is a CLI diagnostic that says this
 // contributor's agent CLI cannot run any task: the configured model does not
-// exist or is not accessible, the CLI is not installed, or it is not
-// authenticated. Like the quota wordings it is matched only at the start of
+// exist or is not accessible, the CLI is not installed, it is not
+// authenticated, or the relay cannot write its own per-task setting (a full
+// disk). Like the quota wordings it is matched only at the start of
 // the diagnostic (after the headless-exit prefix and the agent loop's own
 // "agent loop failed: model failed: " framing), never inside a sentence an
 // agent wrote about the issue. \x60 is a backtick.
@@ -234,11 +235,13 @@ var contributorEnvironmentFailureRE = regexp.MustCompile(`(?i)^(?:(?:agent loop|
 	`(?:the )?model [\x60'"]?[\w./:@-]+[\x60'"]? (?:does not exist|not found)|` +
 	`\S+: command not found|` +
 	`exec: ["'][^"']+["']: executable file not found|` +
+	`cannot (?:update|restore) contributor footer setting\b|` +
 	`authentication (?:failed|required)|not logged in|invalid api key|API Error: 401\b)`)
 
 // isContributorEnvironmentFailure reports whether a task_failed reason says
 // the sender's agent CLI cannot run at all (unknown model, missing CLI,
-// failed authentication). Such a failure says nothing about the issue and is
+// failed authentication, or the relay cannot write its own per-task setting
+// because the disk is full). Such a failure says nothing about the issue and is
 // handled like quota exhaustion: the contributor is held out of work and the
 // issue gets only the release cooldown. Acting on it can only cost the relay
 // that sent the reason.

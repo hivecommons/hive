@@ -115,7 +115,8 @@ agents this hive has configured at the moment the settings are opened
 
 `hub.clanker_agent_role_lanes` says, for every role on the list, what a ClankeR
 holding it can be handed: `review_queue`, `ci_queue`, `adjudication_queue`,
-`issue_lane`, or `none` with the reason (for example a cadence-kicked role with no separable work). A
+`issue_lane`, `cadence`, or `none` with the reason (for example a
+cadence-kicked role with no separable work). A
 role with no lane is still listable and grantable. An agent the built-in lane
 table does not name (any agent you add) defaults to `issue_lane`: issues
 labelled with its lane name, or matching its `lane_keywords` and
@@ -312,7 +313,11 @@ HIVE_SESSION=review HIVE_AGENT_ROLE=reviewer just contribute-hive claude   # ter
 
 `bin/clanker-run.sh --role scanner --count 2` starts several local relays of
 one role and names each one `<role>-<n>` for you. For `--role reviewer` it
-starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays.
+starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays, and
+for a role whose lane the relay is refused (`ci-maintainer`, `adjudicator`)
+it starts the [lane worker](#point-clankers-at-ci-work): the launcher asks
+the hive for the role's lane and picks the entry point, so the same command
+runs every role.
 
 #### In Kubernetes
 
@@ -769,9 +774,9 @@ the grant check above still applies.
 | `sec-check` | issue lane | actionable issues in the sec-check lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `experimenter` | issue lane | actionable issues in the experimenter lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `supervisor` | none | the supervisor manages the fleet and is never runnable by a Clanker |
-| `strategist` | none | advisory, cadence-kicked work with no separable work stream |
+| `strategist` | cadence | the role's due turns: the lane offers ONE turn item while the governor's cadence for the role allows a turn to start and nothing while it holds the role (see [Producer turns and the governor's cadence](#producer-turns-and-the-governors-cadence)) |
 | `dedupe` | none | a scheduled repository-wide duplicate consolidation, not a per-item stream |
-| `redteam` | none | an operator-triggered drill against its own scoped repository, not queued work |
+| `redteam` | cadence | the role's due turns: the lane offers ONE turn item while the governor's cadence for the role allows a turn to start and nothing while it holds the role (see [Producer turns and the governor's cadence](#producer-turns-and-the-governors-cadence)) |
 | `brainstorm` | none | advisory and cadence-kicked, with no separable work stream |
 | `hive-doctor` | none | a diagnostic wrapper, not an agent role with queued work |
 
@@ -782,7 +787,10 @@ a role that is not configured on this hive, has no lane.
 
 A role with no lane answers `409` with the table's `reason` instead of an empty
 `200`, which would read as "nothing right now". A role with no lane has nothing
-ever.
+ever. A `cadence` lane answers `200` always: one offerable item while a turn is
+due, zero while the cadence holds the role, with the `cadence` block saying
+when the next turn is — the same shape every other lane's "empty because
+withheld" answer takes.
 
 ## Priority items: what is handed out first
 
@@ -1025,9 +1033,11 @@ status is one of:
   `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
   own when its head or stage changes. On an issue lane, a pull request a fixer
-  already released as `superseded` or `no_work_needed` answers the same way,
+  already released as `superseded` or `no_work_needed` answers the same way
+  (and so does one on the CI lane, released as either of those, `not_writable`
+  or `blocked`),
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
-  head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
+  head moves. A withhold from a `no_work_needed` release also lifts on the same head when a
   newer review asks for changes, the pull request starts to conflict with its
   base, or its checks settle with a different result, and it ends on its own
   while the pull request still needs work (see the `no_work_needed` outcome).
@@ -1392,7 +1402,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
-| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
+| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` or `ci_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator), [Point Clankers at CI work](#point-clankers-at-ci-work)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
 | `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
 | `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
@@ -2499,8 +2509,23 @@ Nothing about the CI lane widens the gate, and there is no second queue to
 wire: the lane is built on every read from the actionable snapshot the hive's
 last evaluation cycle stored, so a PR that went green since that cycle is
 still listed until the next enumeration lands and the claimant must re-check
-`head_sha` and the checks before pushing. The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer`
-and reads the lane with:
+`head_sha` and the checks before pushing. The role's worker is the lane
+worker, not a relay: the contribute websocket refuses a `ci-maintainer` relay
+issue work with `agent_role_no_work_lane` (this lane's items are pull
+requests, never issues), so a CI Clanker runs as
+
+```bash
+bin/clanker-run.sh --role ci-maintainer [--count N]   # the launcher reads the
+                                                     # role's lane and starts
+                                                     # the lane worker
+HIVE_SCANNER_ROLE=ci-maintainer bin/scanner-worker.sh run   # the same worker,
+                                                            # started directly
+```
+
+A reviewer farm started with `HIVE_REVIEWER_FARM_ROLE=ci-maintainer` hands
+its workers over to that lane worker on its own, exactly as it does for the
+adjudicator. The lane the worker polls — and what an operator can read by
+hand — is
 
 ```bash
 curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
@@ -2541,9 +2566,12 @@ branch with its own login; the claim issues no task credential and the hive
 lends no key on this path (the lent key of the `fix-pr` task path is
 websocket-task based and does not apply here). So a `ci-maintainer` grant
 should go to a login with `write` or `admin` on the repository, or the PR's
-author; a grantee without push rights ends every session with a refused push,
-and the lane cannot see that, so the same red PR comes back when the claim
-lapses. The push-rights table in [the contributor
+author. A grantee without push rights ends the turn with a `not_writable`
+report that names the head and what it still owes, and the hive withholds
+that head from the lane until it moves, so the
+same red PR does not come back every claim window (the report is recorded
+against the head, exactly as a fix lane's nothing-to-push report is). The
+push-rights table in [the contributor
 relay](contributor-relay.md#rework-queue) says who can push to
 which head branch. For the same reason a fork PR whose author did not allow
 maintainer edits is not listed at all: only its author and the fork's owner
@@ -2558,6 +2586,21 @@ Held PRs are offered on purpose and mirror what the hive's own fixer sees:
 the hold (a reporter-trust gate, a dashboard pause) is a person's decision
 about merging, not about repairing the red, and the worker must leave it in
 place.
+
+**The turn's contract.** One turn works one claimed pull request: check out
+its head (`gh pr checkout <number>`), diagnose the failing checks, and push
+the fix to that same head branch with `git commit -s` — never a second pull
+request, never a force-push, and no waiting on CI after the push. The worker
+ends the turn by writing ONE line to its outcome file, and the release
+carries it to the hive:
+
+| Outcome line | What the hive does with the release |
+| --- | --- |
+| `pushed <what changed>` | Settles the item at the head the worker was handed: the lane does not offer it again while the checks re-run, and offers it again once the head moves. |
+| `not_writable <what is owed>` | Withholds the head from the lane until it moves, so an unpushable head is not re-offered. |
+| `no_work_needed <why>` | Withholds the head too: the red needed no push (already green, external, transient, or the base branch's own). Besides a moved head, this one also lifts when the checks end differently, a reviewer asks for changes, the pull request conflicts with its base, or its window lapses while it still needs work. |
+| `blocked <owner/repo>#<n> <why>` | Withholds the head from the lane until it moves, with the item you named recorded as the reason, so a blocked red is not re-offered to the next worker every cycle. |
+| `superseded <owner/repo>#<n>` | Verifies the report against the forge before acting on it, as on the fix lanes. |
 
 The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
 `ci-failure`, `nightly` and the like) stay on the hive's own `ci-maintainer`
@@ -2735,6 +2778,7 @@ starting a turn (a dashboard, an autoscaler), add `peek=true`.
 | `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status and the issues filed, to `POST /api/contribute/role-turn`. |
 | `allowed: false`, `refusal: "governor_cadence"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=cadence_wait next=<time> mode=<mode> cadence=<cadence> refusal=governor_cadence` and exits `0`. |
 | `allowed: false`, `refusal: "governor_paused"` (or `governor_cadence_invalid`) | The same, with `status=governor_paused next=none`. |
+| `allowed: false`, `refusal: "turn_claimed"` | A lane worker already holds the role's due turn: runs nothing, logs `PRODUCER_RESULT role=<role> status=turn_claimed` and exits `0`; the next tick asks again once the worker releases the turn (see the cadence lane below). |
 | `allowed: true` with no `turn_id` | A hive older than the cadence fields: the turn runs as it always did and nothing is reported. |
 
 Drain mode is decided first: a drained producer is answered `producer_drain`,
@@ -2761,16 +2805,102 @@ thresholds is a second opinion about the same question and is not needed once
 producers follow the governor: slow producers down by setting the cadence of
 the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
 
+### The cadence lane: a producer turn as one lane item
+
+A producer role the lane table gives no item lane (`strategist`, `redteam` —
+a `produces`-class role with no separable work stream) resolves to the
+**cadence lane** ([#26319](https://github.com/hivecommons/hive/issues/26319)
+step 5): its one unit of work is "a turn is due", and that unit is served by
+the same role-work surface every other role uses, so the role needs no
+scheduler-only entry point:
+
+```bash
+# One command, the role the only parameter, like every other runnable role:
+bin/clanker-run.sh --role strategist --count 1
+# ...or the role-generic lane worker directly:
+HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
+```
+
+- **The listing** (`GET /api/contribute/role-work?role=strategist`) answers
+  `lane: "cadence"` with exactly ONE item (`source: "cadence"`, the reserved
+  repo spelling `cadence:turn`) while the governor's cadence for the role
+  allows a turn to start, and ZERO items while it holds the role — with
+  `refusal: "governor_cadence"` (or `governor_paused`), the cadence block
+  (`cadence.next_allowed_at`) and the same sentence the producer check
+  gives. `offerable_total` is therefore the queue-depth signal an autoscaler
+  scales the role on: 1 when a turn is due, 0 when it is not — Drain mode
+  answers `producer_drain` with zero items, exactly as it does for every
+  other lane.
+- **The claim IS the turn.** `POST /api/contribute/role-work/claim` on the
+  turn item starts the role's turn record (the answer carries its
+  `turn_id`) and restarts the cadence clock, exactly as an allowed
+  `producer-allowed` answer does; a claim inside the interval is refused
+  with the cadence's own reason. A second worker's claim is answered `held`,
+  by name, and the claim renews and lapses like every lane claim.
+- **Unpaced roles get the lane's own minimum.** A role the governor's
+  cadence paces with nothing — no cadence set, an on-demand hive agent, a
+  `continuous` cadence, or a class off `governor.clanker_cadence_classes` —
+  is "due" on every ask, so without a floor the lane would offer the turn
+  again on the next poll the moment a turn is released. The lane therefore
+  spaces such a role's turns at least one hour apart, measured from the last
+  turn's start (whichever entry point took the turn): the listing answers
+  zero items with `refusal: "cadence_lane_min_interval"` and
+  `cadence.next_allowed_at`, and a claim inside the hour is refused with the
+  same sentence. A governor cadence that does pace the role (interval, times
+  or cron) always wins — the floor never holds a turn the operator's own
+  cadence has made due, so set a cadence to pace a role differently.
+- **The release ends the turn**: the outcome becomes the turn's status and
+  the optional `issues_filed` / `issues_verified` the release carries are
+  recorded on the turn record, so the roster's cadence block shows the last
+  turn with its issue counts.
+- **Presence**: the lane worker announces the turn with kind `turn`, so a
+  producer running turns shows on the roster the way a scanner or CI worker
+  does.
+- **The two entry points serialize.** While a lane worker holds the turn
+  item, `GET /api/contribute/producer-allowed` answers
+  `refusal: "turn_claimed"` and the scheduled entry point
+  (`bin/producer-entrypoint.sh`) exits `0` with `status=turn_claimed`, so a
+  CronJob and a lane worker of the same role cannot both run one due turn.
+  Whichever claims first runs it; the other asks again on its next tick.
+
+The lane worker's produce adapter renders the role's producer prompt
+(`HIVE_SCANNER_PRODUCER_PROMPTS_DIR/<role>.md`, default `/opt/clanker-prompts`
+— the same template and `@@ROLE@@`/`@@REPOS@@`/`@@REPO_OF_RUN@@`/
+`@@MAX_ISSUES@@`/`@@USERNAME@@`/`@@HIVE_URL@@` substitutions
+`bin/producer-entrypoint.sh` defines) and asks the agent to end the turn with
+one outcome line (`filed <owner/repo#n> ...` or `none`); the worker verifies
+the refs and releases the claim with the counts. `HIVE_PRODUCER_REPOS` (the
+rotation) and `HIVE_PRODUCER_MAX_ISSUES` (the per-turn cap) keep their
+meanings. On Kubernetes either form works: the CronJob
+(`HIVE_CLANKER_WORKER_KIND=producer`, see [Deploying and
+scaling](clanker-deploy-and-scale.md)) or a lane-worker Deployment whose
+replica count the autoscaler owns through the lane's `offerable_total`; mount
+the role's prompt ConfigMap at `/opt/clanker-prompts` for the Deployment
+form.
+
+A role the governor does not hold to a cadence
+(`governor.clanker_cadence_classes` without its class) is always due, so its
+cadence lane paces it with its own one-hour minimum instead of offering the
+turn on every poll — set a governor cadence for the role to pace it
+differently. `brainstorm` (no queue-effect class) and `dedupe` (`resolves`)
+keep their `none` lane for a different reason: their scheduled turns are not
+governor-paced Clanker work, so there is no due-turn item for a cadence lane
+to serve.
+
 ### Relays
 
 A relay holding a producer role is paced by the same decision. When the role
 is not due, a request for work is answered `task_unavailable` with reason
 `governor_cadence` or `governor_paused` and the same sentence the producer
-check gives; a fix is not pushed to it either. A producer role with no work
-lane (`redteam`, `strategist`) never reaches the cadence gate: since
+check gives; a fix is not pushed to it either. A producer role whose lane
+offers a relay nothing (`redteam`, `strategist`, whose lane is the cadence
+lane) never reaches the cadence gate: since
 [#26207](https://github.com/hivecommons/hive/issues/26207) such a relay is
 answered `task_unavailable` with reason `agent_role_no_work_lane` ("nothing
-due") on every `ready`, before selection, and is handed no fix either — see
+due") on every `ready`, before selection, and is handed no fix either — the
+role's turn is the one item its cadence lane offers on
+`GET /api/contribute/role-work?role=<role>`, which a lane worker claims,
+never the websocket selector. See
 [Queue categories and mode policies](agent-configuration.md#queue-categories-and-mode-policies)
 for the class and its `queue_effect: resolves` opt-out. One task handed
 to the relay is one turn: the role's cadence clock restarts when a task
@@ -2812,6 +2942,10 @@ resolved, its turns are recorded and its row shows them; only the classes in
   any class: a lane worker claims items, and a claim is not a turn. Holding
   drainers to a cadence would need a decision about what a turn is for a lane
   worker (one claim, or one polling pass) before the lane can refuse on it.
+  The one exception is the cadence lane: for a producer role with no item
+  lane there is no item to claim but the turn itself, so the claim IS the
+  turn (it starts the role's turn record and restarts the cadence clock) and
+  the release ends it — see the cadence lane above.
 - **Scheduled turns.** A scheduled drainer turn (`dedupe`, through the same
   entry point) is paced exactly like a producer turn as soon as its class is
   listed; nothing else changes.

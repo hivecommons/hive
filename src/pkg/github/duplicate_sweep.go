@@ -175,7 +175,8 @@ func (c *Client) SweepDuplicatePRs(ctx context.Context, opts DuplicateSweepOptio
 					break
 				}
 				body := dupsweep.Render(cluster, target)
-				if err := c.ensureDuplicateSweepComment(ctx, cluster, target, body); err != nil {
+				wrote, err := c.ensureDuplicateSweepComment(ctx, cluster, target, body)
+				if err != nil {
 					if firstErr == nil {
 						firstErr = err
 					}
@@ -184,6 +185,11 @@ func (c *Client) SweepDuplicatePRs(ctx context.Context, opts DuplicateSweepOptio
 							slog.String("repo", target.Repo), slog.Int("number", target.Number),
 							slog.String("error", err.Error()))
 					}
+					continue
+				}
+				if !wrote {
+					// The suggestion is already there, word for word: no
+					// comment, and nothing spent from the cap.
 					continue
 				}
 				result.Commented++
@@ -454,6 +460,8 @@ func (c *Client) prChangedFiles(ctx context.Context, owner, repo string, pr *gh.
 
 // ensureDuplicateSweepComment posts body on target, or edits the sweep's prior
 // comment for the same cluster in place. Never posts twice for one cluster.
+// It reports whether it wrote anything: false when the comment is already
+// there with the same text.
 //
 // The body passes through the same three filters every hive-authored write
 // does, and the order matters:
@@ -470,11 +478,11 @@ func (c *Client) prChangedFiles(ctx context.Context, owner, repo string, pr *gh.
 //
 // Then the shared line-boundary, UTF-8-safe truncation, so a huge cluster
 // cannot exceed GitHub's comment limit.
-func (c *Client) ensureDuplicateSweepComment(ctx context.Context, cluster dupsweep.Cluster, target dupsweep.PR, body string) error {
+func (c *Client) ensureDuplicateSweepComment(ctx context.Context, cluster dupsweep.Cluster, target dupsweep.PR, body string) (bool, error) {
 	body = advisory.NeutralizeMentions(body)
 	if leak, ok := c.scanCanaryText(body, "hive-duplicate-sweep:"+target.Repo); ok {
 		if c.canaryFailClosed {
-			return fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
+			return false, fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
 		}
 	}
 	body = truncateDigest(logscrub.ScrubString(body))
@@ -483,22 +491,22 @@ func (c *Client) ensureDuplicateSweepComment(ctx context.Context, cluster dupswe
 	marker := dupsweep.MarkerFor(cluster)
 	comments, err := c.listIssueComments(ctx, owner, repoName, target.Number)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, cm := range comments {
 		if cm == nil || !strings.Contains(cm.GetBody(), marker) {
 			continue
 		}
 		if cm.GetBody() == body {
-			return nil
+			return false, nil
 		}
 		if _, _, err := c.client.Issues.EditComment(ctx, owner, repoName, cm.GetID(), &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
-			return fmt.Errorf("editing duplicate-sweep comment on %s#%d: %w", target.Repo, target.Number, err)
+			return false, fmt.Errorf("editing duplicate-sweep comment on %s#%d: %w", target.Repo, target.Number, err)
 		}
-		return nil
+		return true, nil
 	}
 	if _, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, target.Number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
-		return fmt.Errorf("creating duplicate-sweep comment on %s#%d: %w", target.Repo, target.Number, err)
+		return false, fmt.Errorf("creating duplicate-sweep comment on %s#%d: %w", target.Repo, target.Number, err)
 	}
-	return nil
+	return true, nil
 }

@@ -183,7 +183,7 @@ func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]a
 //
 //  0. operator hold (#queue-hold) — parked, surfaced, never offered;
 //  1. umbrella / owner-only exclusion (#19078), then the tracker hold, then
-//     the rest of a partly done issue (partialRemainderRefusal);
+//     the rest of a partly done issue (partialRemainderHold);
 //  2. remembered live-gate refusal (#23488);
 //  3. completion cooldown, live no_work_needed verdict, failure cooldown;
 //  4. live issue hold (#23609) — a contributor is on it right now;
@@ -233,9 +233,11 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		return admissionOutcome{withheld: &w}
 	}
 	labels := stringSliceFromAny(issue["labels"])
-	if detail, refused := h.partialRemainderRefusal(repo.Full, ref.Number, labels); refused {
-		w := newWithheldItem(cand, withheldReasonPartiallyAddressed)
-		w.Detail = detail
+	if reason, detail, held := h.partialRemainderHold(repo.Full, ref.Number, issue); held {
+		w := newWithheldItem(cand, reason)
+		if detail != "" {
+			w.Detail = detail
+		}
 		return admissionOutcome{withheld: &w}
 	}
 	// The live assign gate refused this item on a recent read and the

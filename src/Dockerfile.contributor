@@ -376,9 +376,9 @@ RUN curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefu
 # build time (sec-check issue #2919). Pin to a specific release tag and verify
 # the tarball before extraction. Download failures are tolerated because Goose
 # is an optional contributor backend; checksum mismatches are not tolerated.
-ARG GOOSE_VERSION=1.62.0
-ARG GOOSE_SHA256_AMD64=816785d30921e8aa116e4492461f53af9d4e5719e769ffeb6e031c8bb78148e2
-ARG GOOSE_SHA256_ARM64=8e6a7b25c2ab982db8d6fde91f31f1e2d76ae80fb43ce3cb98f4ee9ecd8fbcd0
+ARG GOOSE_VERSION=1.64.0
+ARG GOOSE_SHA256_AMD64=a0a1f491f9adf74ed78ba81c0b75465aac3d7ff41dade4ff38c818336ad36b00
+ARG GOOSE_SHA256_ARM64=a07eded07570c758fa02942dadbdb86a2496c9361fad800a51eeae352fe657e3
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64) GOOSE_ARCH=x86_64; GOOSE_SHA256="$GOOSE_SHA256_AMD64" ;; \
@@ -721,6 +721,16 @@ COPY src/policies/reviewer-queue.md /usr/local/share/hive/policies/
 # image; hive-pr-cover-gh.sh is what it puts in front of gh outside broker mode.
 COPY bin/scanner-worker.sh bin/hive-pr-cover-gh.sh /usr/local/bin/
 COPY src/policies/scanner.md /usr/local/share/hive/policies/
+# The one-shot producer turn (hivecommons/hive#26319 step 8): a scheduled
+# Clanker producer role runs bin/producer-entrypoint.sh as its pod command
+# (the CronJob bin/clanker-worker-k8s.sh emits). Nothing here runs unless a
+# manifest's command names it; the default ENTRYPOINT below is unchanged.
+COPY bin/producer-entrypoint.sh /usr/local/bin/
+# The lane and farm worker pods the same generator emits run this in front of
+# their worker loop: it stages the agent turn's GitHub credential (gh token
+# cache, git identity, git credential helper) from the role's own Secret key.
+# Nothing here runs unless a manifest's command names it.
+COPY bin/clanker-worker-entrypoint.sh /usr/local/bin/
 COPY bin/gh-wrapper.sh /usr/local/bin/gh
 COPY bin/hive-config.sh /usr/local/bin/
 # hivecommons/hive#10299: the contributor's own quota reading publisher. The

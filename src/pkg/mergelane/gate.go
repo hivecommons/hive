@@ -40,6 +40,9 @@ func (l *Lane) Merge(ctx context.Context, req ghub.LaneMergeRequest) (ghub.LaneM
 	if req.ReleaseGoneFronts {
 		return l.releaseGoneFronts(ctx, req.Repo)
 	}
+	if req.ReadFront {
+		return l.readFront(req.Repo, req.Branch)
+	}
 	branch := strings.TrimSpace(req.Branch)
 	if branch == "" {
 		p, err := l.opts.GitHub.PullRequest(ctx, req.Repo, req.Number)
@@ -79,6 +82,20 @@ func (l *Lane) Merge(ctx context.Context, req ghub.LaneMergeRequest) (ghub.LaneM
 		res.Method = method.used
 	}
 	return res, err
+}
+
+// readFront reports the pull request at the front of repo/branch, 0 when the
+// lane is empty. It reads the durable record only: no GitHub call, no write.
+func (l *Lane) readFront(repo, branch string) (ghub.LaneMergeResult, error) {
+	rec, _, err := l.Snapshot(repo, branch)
+	if err != nil {
+		return ghub.LaneMergeResult{Outcome: ghub.LaneOutcomeWaiting, Reason: "reading the lane failed: " + err.Error()}, err
+	}
+	res := ghub.LaneMergeResult{Outcome: ghub.LaneOutcomeWaiting}
+	if rec.Front != nil {
+		res.FrontPR = rec.Front.PR
+	}
+	return res, nil
 }
 
 // PathWriteChecker is an optional GitHub capability: it reports, without
@@ -324,8 +341,10 @@ func (g *RESTGitHub) RequiredChecks(ctx context.Context, repo, branch string) gh
 	return ghub.ReadBranchRules(ctx, api, owner, name, branch, set, known)
 }
 
-// CheckRuns returns the latest check run per name on head, plus commit
-// statuses for contexts no check run reports.
+// CheckRuns returns one check run per name on head, plus commit statuses for
+// contexts no check run reports. GitHub lists one run per check suite, so two
+// workflows can report the same name: the first run listed counts, except that
+// a run still queued or in progress replaces a passed one.
 func (g *RESTGitHub) CheckRuns(ctx context.Context, repo, head string) (map[string]CheckRun, error) {
 	_, api, owner, name, err := g.rest(repo)
 	if err != nil {
@@ -339,8 +358,12 @@ func (g *RESTGitHub) CheckRuns(ctx context.Context, repo, head string) (map[stri
 			return nil, err
 		}
 		for _, run := range runs.CheckRuns {
-			if _, seen := out[run.GetName()]; !seen && run.GetName() != "" {
-				out[run.GetName()] = CheckRun{Status: run.GetStatus(), Conclusion: run.GetConclusion()}
+			if run.GetName() == "" {
+				continue
+			}
+			next := CheckRun{Status: run.GetStatus(), Conclusion: run.GetConclusion()}
+			if prev, seen := out[run.GetName()]; !seen || unfinishedOutranksPassed(prev, next) {
+				out[run.GetName()] = next
 			}
 		}
 		if resp == nil || resp.NextPage == 0 {
@@ -366,6 +389,13 @@ func (g *RESTGitHub) CheckRuns(ctx context.Context, repo, head string) (map[stri
 		}
 	}
 	return out, nil
+}
+
+// unfinishedOutranksPassed reports whether next, another run of the same check
+// on the same head, replaces prev: GitHub blocks the merge until every run of a
+// required check has finished, so a passed run must not hide one still going.
+func unfinishedOutranksPassed(prev, next CheckRun) bool {
+	return ghub.ClassifyRequiredCheck(prev.Status, prev.Conclusion) == ghub.CheckPassed && !strings.EqualFold(next.Status, "completed")
 }
 
 // UpdateBranch merges the target branch into the PR branch, pinned to

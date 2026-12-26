@@ -190,16 +190,63 @@ A layout that works: one Deployment per role, one worker per pod.
 - **Relay roles:** `just contribute-k8s <namespace> relay.yaml` writes a
   Namespace, ConfigMap, Secret and Deployment for a relay. See
   [Kubernetes contributor workload](contributor-relay.md#kubernetes-contributor-workload).
-- **Farm workers:** a pod whose entrypoint ends in
-  `exec bin/reviewer-farm.sh worker <id>` (or `bin/scanner-worker.sh run`),
-  with the settings above as environment variables and the token mounted from
-  a Secret. Use `exec` so the stop signal reaches the worker, and set
-  `terminationGracePeriodSeconds` to 13 or more (the reviewer farm's default
-  stop bounds) so it can release its claim.
-- **Scale:** `kubectl scale deployment/<name> -n <namespace> --replicas=<n>`.
+- **Worker roles:** `bin/clanker-worker-k8s.sh` (or
+  `just clanker-worker-k8s`) prints the manifest for any role, parametrised
+  by the role alone ([#26319](https://github.com/hivecommons/hive/issues/26319)
+  step 8): a Namespace, a ConfigMap and a `clanker-<role>` Deployment whose
+  pod runs one worker. The role picks the turn adapter — `reviewer` runs the
+  reviewer farm's worker loop, every other role the role-generic lane worker
+  (`bin/scanner-worker.sh run`; a pod runs no relay, so every role works the
+  lane pull directly — locally `bin/clanker-run.sh` starts a relay for the
+  issue roles instead) — so the same command covers the whole fleet:
 
-The hive repository does not publish manifests for farm workers or producers
-on `v6`; write your own from the bullets above.
+  ```bash
+  HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh scanner >scanner.yaml
+  HIVE_CLANKER_WORKER_REPLICAS=2 HIVE_URL=https://<your-hive-url> \
+    bin/clanker-worker-k8s.sh reviewer >reviewer.yaml
+  # Before applying, add HIVE_CONTRIBUTOR_USERNAME to each generated
+  # ConfigMap (see below): the agent turns commit and push as that login.
+  kubectl apply -f scanner.yaml -f reviewer.yaml
+  ```
+
+  The GitHub token comes from a Secret `clanker-secrets` (keys
+  `scanner-token` and `reviewer-token`; the command to create it is printed
+  on stderr — no credential passes through the generator). Each pod mounts
+  only its own role's key and runs `bin/clanker-worker-entrypoint.sh` in
+  front of the worker loop to stage the agent turn's GitHub credential (the
+  gh token cache, the git identity and credential helper). That staging
+  needs the login the token belongs to, and the generator does not set it:
+  its ConfigMap `data` carries only `HIVE_URL`, so add
+  `HIVE_CONTRIBUTOR_USERNAME` to the ConfigMap yourself — that is the
+  identity the agent's commits and pushes carry, and a fix-turn role
+  (ci-maintainer, scanner) whose ConfigMap lacks it deploys workers whose
+  agent turns have no git identity and cannot push or open their PR. The
+  ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
+  `AGENT_MODEL`, `HIVE_CONTRIBUTOR_USERNAME`); a model API key is a secret,
+  so give the container an `env[].valueFrom.secretKeyRef` (or an `envFrom`
+  `secretRef`) entry instead of a ConfigMap key. The Deployment is named
+  and labelled the way the
+  [Clanker autoscaler](clanker-autoscaler.md) expects, so the autoscaler can
+  own its replica count; then it is the one scaler — no KEDA `ScaledObject`,
+  no HPA.
+- **Producers:** the same generator with
+  `HIVE_CLANKER_WORKER_KIND=producer` prints the one-shot turn as a CronJob
+  (`bin/producer-entrypoint.sh`, one per role) instead of a Deployment, with
+  the prompt ConfigMap to fill in and the Secret layout the entry point
+  reads (`reviewer-token`, `contributor.env`, `litellm.env`). A producer
+  also needs `HIVE_CLANKER_PRODUCER_REPOS` — the comma-separated
+  `owner/name` repositories, one of which is the focus of each run; the
+  generator refuses to print anything without it:
+
+  ```bash
+  HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one,org/two \
+    HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh quality >quality.yaml
+  ```
+
+  See
+  [Producer turns and Drain mode](clanker-hive-agent-roles.md#producer-turns-and-drain-mode)
+  for what the schedule does and does not decide.
+- **Scale:** `kubectl scale deployment/<name> -n <namespace> --replicas=<n>`.
 
 ### Autoscaling
 
@@ -230,6 +277,23 @@ Producer roles file new issues instead of closing them. If you run them on a
 schedule (for example one Kubernetes CronJob per role), their throughput is the
 schedule times the number of issues each run may file. Keep both low: every
 issue filed is work for the scanners and reviewers.
+`HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one,org/two
+bin/clanker-worker-k8s.sh <role>` prints that CronJob from the same worker
+template as the lane Deployments, with the prompt ConfigMap to fill in. The
+repositories setting is required — the comma-separated `owner/name` list, one
+of which is the focus of each run — and the governor's cadence, not the
+schedule, decides how often a turn really runs.
+
+A producer role with no item lane (`strategist`, `redteam`) can also run as a
+lane worker: its cadence lane offers exactly one turn item while the
+governor's cadence allows a turn to start and nothing while it holds the role
+([details](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item)),
+so `bin/clanker-worker-k8s.sh <role>` without the producer kind emits a
+lane-worker Deployment whose replica count the autoscaler owns through that
+lane's `offerable_total` — mount the role's prompt ConfigMap at
+`/opt/clanker-prompts` for this form. The two forms serialize: while a lane
+worker holds the turn, the CronJob's producer check answers
+`turn_claimed` and the job skips the tick.
 
 ## Operate
 

@@ -1226,6 +1226,24 @@ func (l *Ledger) NotePRBlocked(repo string, issue int, holder string, blockingPR
 	return false
 }
 
+// LastPRBlocked is when the newest agent claim began whose pull request the
+// hive refused because an open one edits the same files (NotePRBlocked). It is
+// zero when the ledger has none.
+func (l *Ledger) LastPRBlocked(repo string, issue int) time.Time {
+	if l == nil {
+		return time.Time{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list := l.attempts[Key(strings.TrimSpace(repo), issue)]
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].BlockedByPR > 0 {
+			return list[i].ClaimedAt
+		}
+	}
+	return time.Time{}
+}
+
 // pruneLocked forgets attempts and escalations older than AttemptRetention.
 func (l *Ledger) pruneLocked(now time.Time) {
 	cutoff := now.Add(-AttemptRetention)

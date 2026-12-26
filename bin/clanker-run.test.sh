@@ -25,6 +25,11 @@ export HIVE_CLANKER_CONFIG_DIR="$tmp/config"
 export HIVE_CLANKER_STATE="$tmp/state"
 export HIVE_REVIEWER_FARM_STATE="$tmp/farm-state"
 export HIVE_CLANKER_NO_TMUX=1
+# No worker token within reach, so the launcher's best-effort lane read cannot
+# ask anything and every role keeps the relay fallback unless a case says
+# otherwise: the cases that DO ask point these at their own stub.
+export HIVE_REVIEWER_TOKEN_FILE="$tmp/no-token"
+export HIVE_SCANNER_TOKEN_FILE="$tmp/no-token"
 mkdir -p "$HIVE_CLANKER_CONFIG_DIR" "$HIVE_CLANKER_STATE" "$HIVE_REVIEWER_FARM_STATE/pids"
 
 pass=0
@@ -119,7 +124,7 @@ fi
 
 # ── 3. status reports the set ──────────────────────────────────────────────
 out3="$("$LAUNCHER" --status --role scanner --count 2 2>&1)"
-if [[ "$out3" == *"scanner-1 (scanner): running"* && "$out3" == *"scanner-2 (scanner): running"* ]]; then
+if [[ "$out3" == *"scanner-1 (scanner, relay): running"* && "$out3" == *"scanner-2 (scanner, relay): running"* ]]; then
   ok "status reports both runners as running"
 else
   bad "status did not report both runners: $out3"
@@ -201,6 +206,344 @@ if [[ "$rc" == "2" && ! -e "$tmp/pwned" ]]; then ok "a backend that is not a pla
 rc=0
 HIVE_CLANKER_BACKEND='bad backend' "$LAUNCHER" --role scanner >/dev/null 2>&1 || rc=$?
 if [[ "$rc" == "2" ]]; then ok "an invalid HIVE_CLANKER_BACKEND is refused"; else bad "invalid HIVE_CLANKER_BACKEND exited $rc, want 2"; fi
+
+# ── 8. a role whose lane the relay is refused starts the lane worker ───────
+# ci-maintainer's lane (ci_queue) is served only by the role-work REST
+# surface: the launcher must ask the hive for the role's lane and start
+# scanner-worker.sh, never a relay that would sit refused. A stub hive answers
+# the lane read; the lane worker stub writes the same pid record the real
+# worker writes and is named so the launcher's process-identity check accepts
+# it.
+ci_dir="$tmp/ci-lane"
+mkdir -p "$ci_dir"
+cat >"$ci_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-work":
+            data = json.dumps({"role": "ci-maintainer", "lane": "ci_queue", "total": 0, "items": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$ci_dir/paths"
+python3 -I "$ci_dir/stub.py" "$ci_dir/port" "$ci_dir/paths" &
+ci_stub_pid=$!
+pids+=("$ci_stub_pid")
+for _ in $(seq 1 50); do [[ -s "$ci_dir/port" ]] && break; sleep 0.1; done
+
+lane_stub="$tmp/scanner-worker-stub.sh"
+cat >"$lane_stub" <<'STUB'
+#!/bin/bash
+# args: run
+mkdir -p "$HIVE_SCANNER_WORKER_STATE"
+printf '%s\n' "$$" > "$HIVE_SCANNER_WORKER_STATE/worker.pid"
+sleep 300
+STUB
+chmod +x "$lane_stub"
+
+lane_record() { printf '%s/lane-workers/%s/worker.pid\n' "$HIVE_CLANKER_STATE" "$1"; }
+if [[ ! -s "$ci_dir/port" ]]; then
+  bad "the lane-kind stub hive did not start"
+else
+  out8="$(HIVE_URL="http://127.0.0.1:$(cat "$ci_dir/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role ci-maintainer --count 2 2>&1)"
+  started=0
+  for instance in ci-maintainer-1 ci-maintainer-2; do
+    if wait_for "$(lane_record "$instance")"; then
+      started=$((started + 1))
+      pids+=("$(cat "$(lane_record "$instance")")")
+    fi
+  done
+  if [[ "$started" == "2" ]]; then
+    ok "two ci-maintainer runners started as lane workers on distinct records"
+  else
+    bad "started $started of 2 lane workers; output: $out8"
+  fi
+  # The relay record must NOT exist: the relay is refused this lane's work.
+  if [[ ! -e "$(relay_record ci-maintainer-1)" ]]; then
+    ok "a ci_queue role starts no relay"
+  else
+    bad "a ci_queue role started a relay: $(relay_record ci-maintainer-1)"
+  fi
+  # The lane read happened, once per role, with the launcher's token.
+  if [[ "$(grep -c '^GET /api/contribute/role-work?role=ci-maintainer' "$ci_dir/paths")" -eq 1 ]]; then
+    ok "the lane kind was read once for the role group"
+  else
+    bad "the lane kind was read $(grep -c '^GET /api/contribute/role-work?role=ci-maintainer' "$ci_dir/paths") times, want 1"
+  fi
+  # The instance record names the mechanism, so stop and status need no ask.
+  if grep -q '^mechanism=lane$' "$HIVE_CLANKER_STATE/instances/ci-maintainer-1" 2>/dev/null; then
+    ok "the instance record names the lane mechanism"
+  else
+    bad "the instance record does not name the mechanism: $(cat "$HIVE_CLANKER_STATE/instances/ci-maintainer-1" 2>/dev/null)"
+  fi
+  # Status reads the record, not the hive: it reports the lane mechanism even
+  # with the stub hive gone from the environment.
+  out8s="$("$LAUNCHER" --status --role ci-maintainer --count 2 2>&1)"
+  if [[ "$out8s" == *"ci-maintainer-1 (ci-maintainer, lane): running"* ]]; then
+    ok "status reports the lane worker from its record"
+  else
+    bad "status did not report the lane worker: $out8s"
+  fi
+  # Stop ends the workers and clears the records.
+  stop_pids=()
+  for instance in ci-maintainer-1 ci-maintainer-2; do
+    stop_pids+=("$(cat "$(lane_record "$instance")" 2>/dev/null || true)")
+  done
+  "$LAUNCHER" --stop --role ci-maintainer --count 2 >/dev/null 2>&1
+  alive=0
+  for pid in "${stop_pids[@]}"; do
+    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && alive=$((alive + 1))
+  done
+  if [[ "$alive" == "0" && ! -e "$(lane_record ci-maintainer-1)" ]]; then
+    ok "stop ended both lane workers and removed their records"
+  else
+    bad "stop left $alive lane worker(s) running or the pid record behind"
+  fi
+fi
+kill "$ci_stub_pid" 2>/dev/null || true
+wait "$ci_stub_pid" 2>/dev/null || true
+
+# ── 9. a lane the hive cannot name keeps the relay fallback ────────────────
+# The lane read is best-effort: an unreachable hive (or no token) must not
+# block a start, and the role then runs the relay exactly as before.
+out9="$(HIVE_URL="http://127.0.0.1:1" HIVE_CLANKER_TOKEN=test-token \
+  "$LAUNCHER" --role quality --count 1 2>&1)"
+if wait_for "$(relay_record quality-1)" && [[ "$out9" == *"mechanism relay"* ]]; then
+  ok "an unreadable lane starts the relay as before"
+  pids+=("$(record_pid "$(relay_record quality-1)")")
+else
+  bad "an unreadable lane did not fall back to the relay: $out9"
+fi
+"$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+
+# ── 10. a start of a dead instance re-resolves the mechanism ────────────────
+# The record's mechanism is for stop and status of a LIVE instance; a start
+# that finds the instance dead must ask again. Otherwise one start while the
+# hive was unreachable records the relay fallback and every later start
+# relaunches the refused relay until a stop clears the record.
+# Step 1: start with the hive unreachable, so the record says relay.
+out10="$(HIVE_URL="http://127.0.0.1:1" HIVE_CLANKER_TOKEN=test-token \
+  "$LAUNCHER" --role quality --count 1 2>&1)"
+if wait_for "$(relay_record quality-1)" && [[ "$out10" == *"mechanism relay"* ]]; then
+  ok "step 1: an unreachable hive starts the relay and records it"
+  relay_pid="$(record_pid "$(relay_record quality-1)")"
+  pids+=("$relay_pid")
+else
+  bad "step 1 did not start the relay: $out10"
+  relay_pid=""
+fi
+# Step 2: the relay dies without a stop, so its record (mechanism=relay) is
+# what a later start finds.
+if [[ -n "$relay_pid" ]]; then
+  kill "$relay_pid" 2>/dev/null || true
+  wait "$relay_pid" 2>/dev/null || true
+fi
+# Step 3: the hive now answers ci_queue for the role; the start must pick the
+# lane worker, not replay the recorded relay.
+ci_dir2="$tmp/ci-lane-2"
+mkdir -p "$ci_dir2"
+cat >"$ci_dir2/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file = sys.argv[1]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if urlparse(self.path).path == "/api/contribute/role-work":
+            data = json.dumps({"role": "quality", "lane": "ci_queue", "total": 0, "items": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$ci_dir2/port"
+python3 -I "$ci_dir2/stub.py" "$ci_dir2/port" &
+ci_stub2_pid=$!
+pids+=("$ci_stub2_pid")
+for _ in $(seq 1 50); do [[ -s "$ci_dir2/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$ci_dir2/port" ]]; then
+  bad "the step-3 stub hive did not start"
+else
+  out10b="$(HIVE_URL="http://127.0.0.1:$(cat "$ci_dir2/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role quality --count 1 2>&1)"
+  if wait_for "$(lane_record quality-1)" && [[ "$out10b" == *"mechanism lane"* ]]; then
+    ok "a start of a dead instance re-asks and starts the lane worker"
+    pids+=("$(cat "$(lane_record quality-1)")")
+  else
+    bad "the dead instance's recorded relay was replayed: $out10b"
+  fi
+  if grep -q '^mechanism=lane$' "$HIVE_CLANKER_STATE/instances/quality-1" 2>/dev/null; then
+    ok "the re-resolved start records the lane mechanism"
+  else
+    bad "the record still names the old mechanism: $(cat "$HIVE_CLANKER_STATE/instances/quality-1" 2>/dev/null)"
+  fi
+fi
+kill "$ci_stub2_pid" 2>/dev/null || true
+wait "$ci_stub2_pid" 2>/dev/null || true
+"$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+
+# ── 11. the bridged token never rides the command line ──────────────────────
+# The lane worker is handed the farm's token through a file it reads
+# (HIVE_SCANNER_TOKEN_FILE), never as a value on the argv of the spawned
+# command: process listings and the tmux pane start command would both show
+# an argv token. The worker stub records whether a token VALUE reached its
+# environment and whether the file it was pointed at holds the token.
+secret_stub="$tmp/scanner-worker-token-stub.sh"
+cat >"$secret_stub" <<'STUB'
+#!/bin/bash
+# args: run
+mkdir -p "$HIVE_SCANNER_WORKER_STATE"
+if [[ -n "${HIVE_SCANNER_TOKEN:-}" ]]; then
+  printf 'value\n' > "$HIVE_SCANNER_WORKER_STATE/token-shape"
+elif [[ -n "${HIVE_SCANNER_TOKEN_FILE:-}" && "$(cat "$HIVE_SCANNER_TOKEN_FILE" 2>/dev/null)" == "super-secret-token-value" ]]; then
+  printf 'file\n' > "$HIVE_SCANNER_WORKER_STATE/token-shape"
+else
+  printf 'none\n' > "$HIVE_SCANNER_WORKER_STATE/token-shape"
+fi
+printf '%s\n' "$$" > "$HIVE_SCANNER_WORKER_STATE/worker.pid"
+sleep 300
+STUB
+chmod +x "$secret_stub"
+: >"$ci_dir2/port"
+python3 -I "$ci_dir2/stub.py" "$ci_dir2/port" &
+ci_stub3_pid=$!
+pids+=("$ci_stub3_pid")
+for _ in $(seq 1 50); do [[ -s "$ci_dir2/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$ci_dir2/port" ]]; then
+  bad "the token-case stub hive did not start"
+else
+  HIVE_URL="http://127.0.0.1:$(cat "$ci_dir2/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_REVIEWER_TOKEN=super-secret-token-value HIVE_SCANNER_TOKEN_FILE='' \
+    HIVE_CLANKER_LANE_WORKER="$secret_stub" \
+    "$LAUNCHER" --role quality --count 1 >/dev/null 2>&1
+  shape=""
+  for _ in $(seq 1 50); do
+    [[ -s "$HIVE_CLANKER_STATE/lane-workers/quality-1/token-shape" ]] && break
+    sleep 0.1
+  done
+  shape="$(cat "$HIVE_CLANKER_STATE/lane-workers/quality-1/token-shape" 2>/dev/null || true)"
+  if [[ "$shape" == "file" ]]; then
+    ok "the lane worker reads the bridged token from its file, not its environment or argv"
+    pids+=("$(cat "$(lane_record quality-1)" 2>/dev/null || true)")
+  else
+    bad "the bridged token reached the worker as: ${shape:-nothing}"
+  fi
+  token_file="$HIVE_CLANKER_STATE/lane-workers/quality-1/token"
+  perms="$(stat -c %a "$token_file" 2>/dev/null || true)"
+  if [[ "$perms" == "600" ]]; then
+    ok "the bridged token file is owner-only"
+  else
+    bad "the bridged token file perms are ${perms:-missing}, want 600"
+  fi
+  "$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+  if [[ ! -e "$token_file" ]]; then
+    ok "stop removes the bridged token file"
+  else
+    bad "stop left the bridged token file behind"
+  fi
+  # The leftover case: the lane start that wrote the token is gone and a later
+  # start re-resolved to the relay (the hive was unreachable, say), re-recording
+  # the instance under that mechanism. The stop that follows must still remove
+  # the bridged token — removal must not depend on the recorded mechanism.
+  mkdir -p "$(dirname "$token_file")"
+  ( umask 077 && printf 'super-secret-token-value' >"$token_file" )
+  printf 'role=quality\nsession=stub\nmechanism=relay\n' \
+    >"$HIVE_CLANKER_STATE/instances/quality-1"
+  "$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+  if [[ ! -e "$token_file" ]]; then
+    ok "stop removes the bridged token file under a relay-mechanism record too"
+  else
+    bad "a relay-mechanism stop left the bridged token file behind"
+  fi
+fi
+kill "$ci_stub3_pid" 2>/dev/null || true
+wait "$ci_stub3_pid" 2>/dev/null || true
+
+# ── 12. a cadence-lane role starts the lane worker ─────────────────────────
+# hivecommons/hive#26319 step 5: a producer role with no item lane
+# (strategist, redteam) resolves to the cadence lane, whose one item is the
+# role's due turn - work only the role-work REST surface serves, so the
+# launcher must start the lane worker for it exactly as it does for
+# ci_queue, never a relay that would sit refused.
+cad_dir="$tmp/cadence-lane"
+mkdir -p "$cad_dir"
+cat >"$cad_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-work":
+            data = json.dumps({"role": "strategist", "lane": "cadence", "total": 0, "items": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$cad_dir/paths"
+python3 -I "$cad_dir/stub.py" "$cad_dir/port" "$cad_dir/paths" &
+cad_stub_pid=$!
+pids+=("$cad_stub_pid")
+for _ in $(seq 1 50); do [[ -s "$cad_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$cad_dir/port" ]]; then
+  bad "the cadence-lane stub hive did not start"
+else
+  out12="$(HIVE_URL="http://127.0.0.1:$(cat "$cad_dir/port")" HIVE_CLANKER_TOKEN=test-token     HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role strategist --count 1 2>&1)"
+  if wait_for "$(lane_record strategist-1)"; then
+    ok "a cadence-lane role (strategist) starts the lane worker"
+    pids+=("$(cat "$(lane_record strategist-1)")")
+  else
+    bad "a cadence-lane role did not start the lane worker: $out12"
+  fi
+  if [[ ! -e "$(relay_record strategist-1)" ]]; then
+    ok "a cadence-lane role starts no relay"
+  else
+    bad "a cadence-lane role started a relay: $(relay_record strategist-1)"
+  fi
+  if grep -q '^mechanism=lane$' "$HIVE_CLANKER_STATE/instances/strategist-1" 2>/dev/null; then
+    ok "the cadence instance record names the lane mechanism"
+  else
+    bad "the cadence instance record does not name the mechanism: $(cat "$HIVE_CLANKER_STATE/instances/strategist-1" 2>/dev/null)"
+  fi
+  "$LAUNCHER" --stop --role strategist --count 1 >/dev/null 2>&1
+fi
+kill "$cad_stub_pid" 2>/dev/null || true
+wait "$cad_stub_pid" 2>/dev/null || true
 
 # -- Producer entry point and Drain mode (hivecommons/hive#26131) --------------
 # bin/producer-entrypoint.sh is the one-shot producer turn a scheduler runs per
@@ -376,6 +719,19 @@ if grep -q 'governor cadence: not starting a quality turn. the governor cadence 
 if [[ ! -e "$tmp/producer-turn-ran" ]]; then ok "cadence: the agent turn is not started"; else bad "cadence: the agent turn ran before its cadence elapsed"; fi
 if [[ ! -e "$phome/.config/hive/producer-gh-token.cache" ]]; then ok "cadence: no GitHub credential is staged for a waiting run"; else bad "cadence: a GitHub token cache was staged for a waiting run"; fi
 if [[ ! -e "$pturns" ]]; then ok "cadence: a waiting run reports no turn"; else bad "cadence: a waiting run reported a turn: $(cat "$pturns")"; fi
+
+# A lane worker holds the role's due turn (hivecommons/hive#26319 step 5):
+# exit 0, status=turn_claimed, no turn - the turn is that worker's claim, so
+# this run is a skip, not a failure, and the next tick asks again.
+cat >"$panswer" <<'JSON'
+{"role":"quality","allowed":false,"refusal":"turn_claimed",
+ "reason":"a lane worker already holds this role's due turn (alice#host-worker-1 until 2026-12-22T15:30:00Z); the turn is that claim, so this entry point skips it and asks again on its next tick",
+ "queue_effect":"produces"}
+JSON
+run_producer quality
+if [[ "$prc" == "0" && ! -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=turn_claimed ' <<<"$pout"; then ok "turn_claimed: a lane worker holding the turn is a quiet skip that runs nothing"; else bad "turn_claimed: exit $prc: $pout"; fi
+if grep -q 'a lane worker already holds the quality due turn' <<<"$pout"; then ok "turn_claimed: the log says who holds the turn"; else bad "turn_claimed: the holder is not named: $pout"; fi
+if [[ ! -e "$pturns" ]]; then ok "turn_claimed: a skipped run reports no turn"; else bad "turn_claimed: a skipped run reported a turn: $(cat "$pturns")"; fi
 
 # Paused by the governor in this mode: exit 0, status=governor_paused, no time.
 cat >"$panswer" <<'JSON'

@@ -996,6 +996,15 @@ jobs:
         working-directory: .
         run: bash bin/test_git_credential_hive.sh
 
+      # #26730: a worker's commits carry only the committer's own sign-off.
+      # This runs real commits and pushes in scratch repositories with the
+      # hook environment the launch paths export, and asserts that AI tool
+      # trailers are removed, a person's are kept, and the repository's own
+      # hooks still run.
+      - name: worker git hook tests (#26730)
+        working-directory: .
+        run: bash bin/test_agent_git_hook.sh
+
       # N14 (#3842): kick-agents.sh (the native/systemd-install path — no Go
       # AgentManager, no per-agent scoped token) used to instruct every kicked
       # agent to `cat` the shared, fleet-wide, full-privilege App token cache
@@ -1181,6 +1190,9 @@ jobs:
       - name: multi-role local Clanker launcher tests
         working-directory: .
         run: bash bin/clanker-run.test.sh
+      - name: Clanker worker manifest template tests
+        working-directory: .
+        run: bash bin/clanker-worker-k8s.test.sh
 
       - name: hive-setup secret-ingestion tests (#26058)
         working-directory: .

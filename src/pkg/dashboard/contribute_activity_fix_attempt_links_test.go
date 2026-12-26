@@ -78,7 +78,7 @@ func TestCCNarrateFixAttemptLinksOnePR(t *testing.T) {
 	if !strings.Contains(row, `</svg></a> <span class="ref">(task fix-9b4e53d0-3)</span>`) {
 		t.Errorf("the task id does not follow the link as plain text:\n%s", row)
 	}
-	if !strings.Contains(row, "via claude CLI with claude-opus-5-5") {
+	if !strings.Contains(row, `via claude CLI with <span class="cc-loadout-model">claude-opus-5-5</span>`) {
 		t.Errorf("the loadout is missing:\n%s", row)
 	}
 }
