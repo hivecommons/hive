@@ -2091,8 +2091,9 @@ evaluation recorded for that exact head to the verdict (`ci_reporting_stall`),
 and the dashboard puts the ask in the your-turn inbox (`ci_reporting_stalled`),
 on the Overview card's Other reason row and in the Activity monitor's Waiting
 on you list, naming the check, run and attempt and the `gh run rerun` command
-for the job. It reads only that observation, never reason text. Hive-authored,
-trusted-bot and trusted-author PRs do not take this path. That is display only:
+for the job. It reads only that observation, never reason text. A
+hive-authored, trusted-bot or trusted-author PR whose verdict is eligible
+gets the same ask while its CI reads pending. That is display only:
 the stage, the gates and the verdict's bucket, state and reason are unchanged,
 and the hive still re-runs nothing. Do not rerun all CI or rebase to hide reporting failure.
 The existing filesystem mutation ledger only serializes users sharing that
