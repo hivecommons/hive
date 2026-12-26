@@ -61,6 +61,17 @@ attempted:
 Both the agent/UID/`CanMerge` check and this target-binding check must pass
 before the merge is attempted.
 
+**A pull request parked on a person is refused.** The watcher reads the PR's
+live labels and refuses the request while it wears `needs-human`,
+`stage/085-needs-decision` or `stage/045-needs-decision`, whoever authored it
+and however green it is. The refusal is terminal: nothing is retried and no
+branch update is pushed. A person releases the park by lifting the label,
+directly or through the [maintainer commands](maintainer-commands.md), and a
+new request is then judged as usual. A `needs-human` PR is also left out of
+the merge-eligible list; a red or conflicting one is still reported as such,
+so that its author can repair it
+([#27116](https://github.com/hivecommons/hive/issues/27116)).
+
 **The hive does not force-merge.** GitHub still enforces whatever write
 permissions, branch protection, rulesets, required reviews, allowed merge
 methods, and required checks apply to the App token. A PR GitHub refuses fails
