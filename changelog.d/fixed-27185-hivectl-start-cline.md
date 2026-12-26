@@ -1,0 +1,1 @@
+- `hivectl relay start` now runs a Cline relay in the contributor container, without a hive checkout: it stages only the selected provider of your `cline auth` sign-in, and says so when there is none (hivecommons/hive#27185).
