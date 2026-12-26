@@ -3,12 +3,14 @@ package adminmcp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The Activity monitor over admin MCP: stage_tracker_read reads the board the
@@ -52,6 +54,7 @@ var stageTrackerSummaryKeys = []string{
 	"lane", "actor", "finisher", "finisher_reason", "claimant", "last_idle", "modifiers", "labels",
 	"needs_human", "on_hold", "hold", "waiting_on_you", "wait_kind", "human_attention",
 	"blocked_on", "blocked_on_pr", "blocker", "decision_needed",
+	"created_at", "first_commit_at", "stage_chip",
 	"linked_prs", "linked_issues", "nested_under", "superseded_by",
 	"sentinel_alert", "sentinel_notice", "sentinel_reason", "merge_gate", "soak_remaining_seconds",
 	"regressed_from", "regressed_to", "regressed_reason",
@@ -71,18 +74,29 @@ var stageTrackerMergeDecisions = []string{"merge-now", "queue-merge"}
 
 func stageTrackerReadSchema() map[string]any {
 	return map[string]any{
-		"limit":          limitSchema(),
-		"offset":         map[string]any{"type": "integer", "minimum": 0, "description": "Items to skip; pass the previous answer's next_offset to read the next page."},
-		"repo":           map[string]any{"type": "string", "description": "owner/name; unset reads every repo on the board."},
-		"kind":           map[string]any{"type": "string", "enum": []string{"issue", "pr"}},
-		"number":         map[string]any{"type": "integer", "minimum": 1, "description": "Only the item with this number (pair with repo when several repos share it)."},
-		"q":              map[string]any{"type": "string", "description": "The Activity monitor's search box: a number (\"488\" or \"#488\") matches the item or a linked PR or issue with that number; other text matches titles."},
-		"stage":          map[string]any{"type": "integer", "minimum": 0, "description": "Only items at this stage number (stages[] lists them)."},
-		"needs_human":    map[string]any{"type": "boolean"},
-		"on_hold":        map[string]any{"type": "boolean"},
-		"waiting_on_you": map[string]any{"type": "boolean", "description": "Items parked on the operator or maintainers (a decision, a human merge, an approval), as in the monitor's Your turn view; wait_kind says which."},
-		"view":           map[string]any{"type": "string", "enum": []string{stageTrackerViewSummary, stageTrackerViewFull}, "description": "summary (default) keeps the row's fields; full keeps every field, history and activity included."},
-		"recent":         map[string]any{"type": "boolean", "description": "Also return recently_merged and recently_closed: the PRs merged or closed in the last 30 minutes, capped by limit. For merges over a longer window use merged_prs_read."},
+		"limit":           limitSchema(),
+		"offset":          map[string]any{"type": "integer", "minimum": 0, "description": "Items to skip; pass the previous answer's next_offset to read the next page."},
+		"repo":            map[string]any{"type": "string", "description": "owner/name; unset reads every repo on the board."},
+		"kind":            map[string]any{"type": "string", "enum": []string{"issue", "pr"}},
+		"number":          map[string]any{"type": "integer", "minimum": 1, "description": "Only the item with this number (pair with repo when several repos share it)."},
+		"q":               map[string]any{"type": "string", "description": "The Activity monitor's search box: a number (\"488\" or \"#488\") matches the item or a linked PR or issue with that number; other text matches titles."},
+		"stage":           map[string]any{"type": "integer", "minimum": 0, "description": "Only items at this stage number (stages[] lists them)."},
+		"needs_human":     map[string]any{"type": "boolean"},
+		"on_hold":         map[string]any{"type": "boolean"},
+		"waiting_on_you":  map[string]any{"type": "boolean", "description": "Items parked on the operator or maintainers (a decision, a human merge, an approval), as in the monitor's Your turn view; wait_kind says which."},
+		"stages":          map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": stageTrackerChips}, "description": "The monitor's stage chips: items in any of these. Every item is in exactly one, returned as stage_chip."},
+		"labels":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "GitHub labels, as the monitor's label chips: labels of one family (needs-, author/, role/, ...) match any, different families must all match."},
+		"author_kind":     map[string]any{"type": "string", "enum": stageTrackerAuthorKinds, "description": "The monitor's Author type: a person, a contributor's clanker or the hive."},
+		"filed_by":        map[string]any{"type": "string", "description": "The monitor's Filed by: the login that opened the item."},
+		"needs_attention": map[string]any{"type": "boolean", "description": "The monitor's Needs attention: asks for a decision, stalled, held, draft, needs-human or at a human-gated stage."},
+		"your_turn":       map[string]any{"type": "string", "enum": stageTrackerYourTurnArgs, "description": "The monitor's Your turn sub-filter; waiting_on_you=true is its All."},
+		"decisions":       map[string]any{"type": "string", "enum": stageTrackerDecisionArgs, "description": "The monitor's Decisions: awaiting (asks for a decision nobody has answered), acted (a person acted on it) or stuck (an answer that was not carried out)."},
+		"age":             map[string]any{"type": "string", "enum": stageTrackerAges, "description": "The monitor's Since: older than 1h, 1d or 1w (an issue from when it was opened, a pull request from its first commit), in its stage over stage-1h or stage-1d, or stale (past the stage dwell, or stalled)."},
+		"opened_since":    map[string]any{"type": "string", "description": "Only items opened at or after this RFC3339 time, or within a duration back from now such as 90m, 24h or 7d. With sort=newest it lists what is new."},
+		"sort":            map[string]any{"type": "string", "enum": stageTrackerSortArgs, "description": "newest (most recently opened first), waiting (longest wait first, items that need attention ahead) or number (repo and number, highest first). Unset keeps the board order, furthest along first."},
+		"dir":             map[string]any{"type": "string", "enum": stageTrackerDirArgs, "description": "Direction of sort; asc reverses it. Default desc."},
+		"view":            map[string]any{"type": "string", "enum": []string{stageTrackerViewSummary, stageTrackerViewFull}, "description": "summary (default) keeps the row's fields; full keeps every field, history and activity included."},
+		"recent":          map[string]any{"type": "boolean", "description": "Also return recently_merged and recently_closed: the PRs merged or closed in the last 30 minutes, capped by limit. For merges over a longer window use merged_prs_read."},
 	}
 }
 
@@ -107,6 +121,12 @@ func DelegatedDecisionStatusPath(args map[string]any) (string, error) {
 // StageTrackerReadResult filters, trims and pages a decoded GET
 // /api/stage-tracker answer for stage_tracker_read.
 func StageTrackerReadResult(data any, args map[string]any) (any, error) {
+	return stageTrackerReadResultAt(data, args, time.Now().UTC())
+}
+
+// stageTrackerReadResultAt is StageTrackerReadResult at a given time, which
+// the age, opened_since and decisions filters are measured against.
+func stageTrackerReadResultAt(data any, args map[string]any, now time.Time) (any, error) {
 	refuse := func(reason string) (any, error) {
 		return RefusalData{Type: "refusal", Operation: ToolStageTrackerRead, Kind: RefusalKindInvalidArgument, Reason: reason}, nil
 	}
@@ -146,10 +166,15 @@ func StageTrackerReadResult(data any, args map[string]any) (any, error) {
 	if err != nil {
 		return refuse(err.Error())
 	}
+	filter, err := parseStageTrackerFilter(args, now)
+	if err != nil {
+		return refuse(err.Error())
+	}
 	repo := stringArg(args, "repo")
 	q := strings.ToLower(stringArg(args, "q"))
 	items, _ := body["items"].([]any)
-	matched := make([]any, 0, len(items))
+	dwell := stageTrackerDwells(body["stages"])
+	rows := make([]map[string]any, 0, len(items))
 	for _, raw := range items {
 		item, ok := raw.(map[string]any)
 		if !ok {
@@ -173,10 +198,21 @@ func StageTrackerReadResult(data any, args map[string]any) (any, error) {
 		if !boolFilterMatches(args, item, "needs_human") || !boolFilterMatches(args, item, "on_hold") || !boolFilterMatches(args, item, "waiting_on_you") {
 			continue
 		}
-		if view == stageTrackerViewSummary {
-			item = pickKeys(item, stageTrackerSummaryKeys)
+		if !filter.matches(item, items, dwell, now) {
+			continue
 		}
-		matched = append(matched, item)
+		rows = append(rows, item)
+	}
+	filter.order(rows)
+	matched := make([]any, 0, len(rows))
+	for _, item := range rows {
+		// A copy: stage_chip must not be written into the caller's board.
+		row := maps.Clone(item)
+		row["stage_chip"] = stageTrackerChipOf(item)
+		if view == stageTrackerViewSummary {
+			row = pickKeys(row, stageTrackerSummaryKeys)
+		}
+		matched = append(matched, row)
 	}
 	limit := LimitFromArgs(args)
 	total := len(matched)

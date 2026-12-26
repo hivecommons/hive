@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.432.2)
+
+### Fixed
+
+- The contributor image now ships the OpenHands CLI, so `hivectl relay start` and `just contribute-hive openhands` can run it in a container instead of stopping with "openhands CLI not found"; it always runs headless there (hivecommons/hive#27186).
+- The contribute page's watsonx.ai option now says it needs your own proxy and gives a proxy address for `HIVE_LITELLM_ENDPOINT`, instead of the watsonx gateway address, which Claude Code cannot use directly (hivecommons/hive#27202).
+
 ## 2026-12-26 (v6.432.1)
 
 ### Fixed
