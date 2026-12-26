@@ -97,11 +97,16 @@ func (s *Server) cadenceLaneOfferable(role string, now time.Time) int {
 }
 
 // cadenceLaneItems builds the cadence lane's page: the one turn item while a
-// turn is due, nothing while the cadence holds the role, with the decision
-// carried either way so a caller reads why an empty lane is empty.
+// turn is due, nothing while the cadence holds the role with no live claim on
+// it, with the decision carried either way so a caller reads why an empty lane
+// is empty. A live claim IS the turn (its claim started the turn record, which
+// restarted the cadence clock), so while one holds the item it stays listed
+// with its holder named — the same way every lane lists a claimed row — and a
+// renewal reading the lane does not see its own turn as gone.
 func (s *Server) cadenceLaneItems(role string, now time.Time) (items []clankerRoleWorkItem, cadence roleCadenceInfo) {
 	cadence = s.roleCadenceFor(role, now)
-	if !cadenceLaneTurnDue(cadence) {
+	_, held := s.clankerLaneClaims().liveClaim(role, clankerCadenceTurnRepo, clankerCadenceTurnNumber)
+	if !cadenceLaneTurnDue(cadence) && !held {
 		return nil, cadence
 	}
 	item := clankerRoleWorkItem{
@@ -211,7 +216,12 @@ func (s *Server) serveCadenceLane(w http.ResponseWriter, resp *clankerRoleWorkRe
 	}
 	resp.Items = items
 	resp.Withheld = []clankerRoleWorkWithheld{}
-	resp.OfferableTotal = 1
+	// The offerable count is the demand signal (cadenceLaneOfferable, the
+	// number clankerRoleLaneDemand reads): one while a turn may start, zero
+	// while the cadence holds the role. A held row is listed for its holder
+	// but is not work a second worker can take, so a live claim on an
+	// otherwise-held lane does not make the lane offerable.
+	resp.OfferableTotal = s.cadenceLaneOfferable(resp.Role, resp.GeneratedAt)
 	resp.LaneTotal = 1
 	resp.Total = 1
 	resp.ActionableTotal = 1
