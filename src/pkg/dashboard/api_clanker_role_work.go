@@ -2858,7 +2858,56 @@ func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number
 	// An author-owned rework PR is in the lane without being an actionable
 	// issue: the fix list carries it (contribute_author_owned_lane.go), so the
 	// claim must be accepted here too instead of answering not_in_lane.
-	return s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
+	canonical, admitted, known := s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
+	if admitted {
+		return canonical, true, true
+	}
+	// The fix queue's own rows (fix_ci/fix_review with no stage) are listed
+	// to this lane like every other source, so a claim of one must land too:
+	// without this rung a lane worker that listed the row was answered
+	// not_in_lane on every poll and never took it, while only the relay's
+	// selectFixTask served it (hivecommons/hive#27099).
+	if canonical, ok := s.claimInFixQueueLane(ctx, role, repo, number); ok {
+		return canonical, true, true
+	}
+	if !known {
+		// The rework tracker could not be read: the lane's answer is unknown
+		// rather than empty, exactly as the author-owned rung reported it.
+		return "", false, false
+	}
+	return "", false, true
+}
+
+// claimInFixQueueLane re-reads the fix queue's own half of the issue lane at
+// CLAIM time and reports whether repo#number is a row the lane lists from the
+// fix queue itself (a fix_ci/fix_review row with no stage, the half the
+// websocket's selectFixTask also serves to relays). The board's 070 rows keep
+// their own admission above (claimInFixingLane), and a pull request the board
+// already offers or withholds is excluded here by the same key
+// clankerIssueLaneItems excludes it with, so the listing and the claim agree
+// on every row. It returns the canonical repository spelling the fix queue
+// carries.
+func (s *Server) claimInFixQueueLane(ctx context.Context, role, repo string, number int) (string, bool) {
+	hub := s.contributeHub
+	if hub == nil {
+		return "", false
+	}
+	want := normalizeClankerLaneRepo(repo)
+	fixingItems, fixingWithheld := s.clankerFixingLaneItems(ctx, role)
+	queued := make(map[string]bool, len(fixingItems)+len(fixingWithheld))
+	for _, it := range fixingItems {
+		queued[clankerLaneClaimKey(role, it.Repo, it.Number)] = true
+	}
+	for _, w := range fixingWithheld {
+		queued[clankerLaneClaimKey(role, w.Repo, w.Number)] = true
+	}
+	items, _ := s.clankerFixLaneItems(ctx, role)
+	for _, it := range clankerFixQueueItemsExcluding(items, queued) {
+		if it.Number == number && laneRepoMatches(it.Repo, want) {
+			return it.Repo, true
+		}
+	}
+	return "", false
 }
 
 // canonicalLaneRepo resolves a caller's repo spelling to the status snapshot's

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 )
 
 // shippedRoles are the agent roles the repository ships: the ACMM packs plus
@@ -487,6 +489,60 @@ func TestRoleWorkSurfaceOffersOnlyLaneWork(t *testing.T) {
 		map[string]any{"role": "scanner", "repo": "repo1", "number": 1})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("short-name claim of a held item = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+// TestRoleWorkClaimAdmitsListedFixQueueRow pins the fix-queue half of the
+// issue lane's claim answer (hivecommons/hive#27099 review): the lane lists
+// the fix queue's own rows (fix_ci/fix_review with no stage — the half the
+// websocket's selectFixTask serves to relays), so a claim of one from a lane
+// worker must land instead of answering not_in_lane on every poll. The
+// one-PR-one-fixer rule still governs the claimed row: a second worker is
+// refused as held, by name.
+func TestRoleWorkClaimAdmitsListedFixQueueRow(t *testing.T) {
+	s := roleWorkTestServer(t)
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 9, HeadSHA: "dead00beef", Title: "checks failing",
+		Cause: fixqueue.Cause{Signature: "check-failing:9"},
+	})
+	// The row is listed on the scanner lane as the fix queue's own (no
+	// stage: a board 070 row would carry one).
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	var listed *clankerRoleWorkItem
+	for i := range items {
+		if items[i].Number == 9 {
+			listed = &items[i]
+		}
+	}
+	if listed == nil {
+		t.Fatalf("#9 not offered on the scanner lane; items = %+v", items)
+	}
+	if listed.Source != clankerLaneSourceFixCI {
+		t.Fatalf("#9 source = %q, want the fix queue's %q", listed.Source, clankerLaneSourceFixCI)
+	}
+	// The claim lands: the lane must not refuse a row it listed.
+	claimRec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 9, "instance": "worker-1"})
+	if claimRec.Code != http.StatusOK {
+		t.Fatalf("claim of a listed fix-queue row = %d %s, want 200", claimRec.Code, claimRec.Body.String())
+	}
+	var claimBody map[string]any
+	if err := json.Unmarshal(claimRec.Body.Bytes(), &claimBody); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if claimBody["status"] != "claimed" {
+		t.Fatalf("claim status = %v (%s)", claimBody["status"], claimRec.Body.String())
+	}
+	// A second worker is refused as held by name, exactly as on every lane.
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "trusted",
+	})
+	s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "bob", Role: "scanner"})
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "bob",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 9, "instance": "worker-2"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "alice") {
+		t.Fatalf("second claim of the fix-queue row = %d %s, want 409 naming alice", rec.Code, rec.Body.String())
 	}
 }
 

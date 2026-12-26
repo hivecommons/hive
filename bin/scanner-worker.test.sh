@@ -1453,6 +1453,10 @@ fi
 # the websocket (issue_lane, and a fix-queue row's fix_* tag with no stage)
 # are candidates like every other: the hub's one-issue and one-fixer rules,
 # not this allowlist, are what keeps a relay and a worker apart on one item.
+# The head row here is a fix-queue row (fix_ci with no stage): the hub admits
+# a claim on a listed one (claimInFixQueueLane, pinned by
+# TestRoleWorkClaimAdmitsListedFixQueueRow in src/pkg/dashboard), so the
+# stub's accepted claim answers what production now does.
 state="$(instance case20)"
 : >"$INVOCATIONS"
 reset_requests
