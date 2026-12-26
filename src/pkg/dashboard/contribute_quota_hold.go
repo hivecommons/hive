@@ -240,7 +240,8 @@ var contributorEnvironmentFailureRE = regexp.MustCompile(`(?i)^(?:(?:agent loop|
 
 // isContributorEnvironmentFailure reports whether a task_failed reason says
 // the sender's agent CLI cannot run at all (unknown model, missing CLI,
-// failed authentication). Such a failure says nothing about the issue and is
+// failed authentication, or the relay cannot write its own per-task setting
+// because the disk is full). Such a failure says nothing about the issue and is
 // handled like quota exhaustion: the contributor is held out of work and the
 // issue gets only the release cooldown. Acting on it can only cost the relay
 // that sent the reason.
