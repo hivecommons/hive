@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.437.3)
+
+### Fixed
+
+- A pull request that starts to conflict after another one merges is now reported as `conflicting` when the merge train finds the conflict, instead of as a changed head; the stage no longer flips between the two reasons, so the author keeps the full time to fix it and the pull request is not parked for a person as a loop (#27210)
+
 ## 2026-12-26 (v6.437.2)
 
 ### Fixed
