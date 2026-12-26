@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux/agentmode"
 	"github.com/hivecommons/hive/crux/pushbroker"
 )
 
@@ -132,7 +133,11 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 // (the opt-in, who may ask, that repo is the session's own) is the caller's:
 // the dashboard's authorizeSessionPublish. Without a token minter it fails
 // before anything runs.
-func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string) (string, error) {
+//
+// workflows lets the push carry changes under .github/workflows/: it mints a
+// trusted-tier token instead of a contributor one. The caller passes true only
+// for a hive owner publishing a session that was never shared.
+func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", err
 	}
@@ -211,6 +216,11 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 
 	// 3. Only now the token: minted, stored in the private directory, used
 	//    by one push of one fixed non-force refspec, removed.
+	if workflows {
+		// The trusted tier asks GitHub for `workflows: write`. The mint falls
+		// back to a token without it when the App lacks the permission.
+		minter = pushbroker.WithTier(minter, agentmode.TokenTierTrusted)
+	}
 	token, err := minter.MintPushToken(ctx, repo)
 	if err == nil && strings.TrimSpace(token) == "" {
 		err = errors.New("empty token")
@@ -231,7 +241,11 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 		"push", "-q", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--", url, refspec)
 	_ = os.Remove(cred)
 	if err != nil {
-		return "", outputErr("git push "+branch+" to "+repo, err, out)
+		err = outputErr("git push "+branch+" to "+repo, err, out)
+		if strings.Contains(string(out), "without `workflows` permission") {
+			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared and its GitHub App has the Workflows: write permission. Otherwise push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
+		}
+		return "", err
 	}
 	r.logger.Info("session branch pushed by the hive", "id", id, "repo", repo, "branch", branch, "commit", commit)
 	return commit, nil

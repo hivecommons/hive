@@ -154,7 +154,7 @@ func TestUserSessionPushSessionBranchPushesOneFixedRefspec(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	commit, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo)
+	commit, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestUserSessionPushSessionBranchPushesOneFixedRefspec(t *testing.T) {
 func TestUserSessionPushSessionBranchRemovesCredentialOnFailure(t *testing.T) {
 	f := newPushFixture(t)
 	f.failPush = true
-	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo); err == nil || !strings.Contains(err.Error(), "rejected") {
+	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, false); err == nil || !strings.Contains(err.Error(), "rejected") {
 		t.Fatalf("err = %v, want the push failure", err)
 	}
 	if f.credSeen == "" {
@@ -251,7 +251,7 @@ func TestUserSessionPushSessionBranchRemovesCredentialOnFailure(t *testing.T) {
 func TestUserSessionPushSessionBranchFailedBundleMintsNothing(t *testing.T) {
 	f := newPushFixture(t)
 	f.failBundle = true
-	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo); err == nil {
+	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, false); err == nil {
 		t.Fatal("a failed bundle step still pushed")
 	}
 	if len(f.minter.repos) != 0 {
@@ -275,7 +275,7 @@ func TestUserSessionPushSessionBranchRefusesBadInput(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPushFixture(t)
-			if _, err := f.r.PushSessionBranch(context.Background(), tc.id, tc.repo); err == nil {
+			if _, err := f.r.PushSessionBranch(context.Background(), tc.id, tc.repo, false); err == nil {
 				t.Fatal("refused nothing")
 			}
 			if len(f.streams) != 0 || len(f.gitCalls) != 0 || len(f.minter.repos) != 0 {
@@ -288,7 +288,7 @@ func TestUserSessionPushSessionBranchRefusesBadInput(t *testing.T) {
 func TestUserSessionPushSessionBranchWithoutMinterIsRefused(t *testing.T) {
 	f := newPushFixture(t)
 	f.r.cloneMinter = nil
-	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo); err == nil {
+	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, false); err == nil {
 		t.Fatal("pushed without a minter")
 	}
 	if len(f.streams) != 0 || len(f.gitCalls) != 0 {
@@ -299,7 +299,7 @@ func TestUserSessionPushSessionBranchWithoutMinterIsRefused(t *testing.T) {
 func TestUserSessionPushSessionBranchRefusesForeignHomeOwner(t *testing.T) {
 	f := newPushFixture(t)
 	f.r.statUID = func(string) (int, error) { return 0, nil }
-	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo); err == nil {
+	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, false); err == nil {
 		t.Fatal("bundled as a uid outside the session range")
 	}
 	if len(f.streams) != 0 {

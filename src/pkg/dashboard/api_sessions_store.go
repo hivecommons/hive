@@ -69,6 +69,12 @@ type sessionRecord struct {
 	// Shared opens the session to every read-write user (and the scrollback to
 	// every role). The default, false, is creator + owners only.
 	Shared bool `json:"shared"`
+	// EverShared is true once the session has ever been shared, even if it was
+	// unshared again: while it was, every read-write user could type into it,
+	// so its branch is not the creator's alone. A publish from it never gets
+	// the Workflows token tier (hivecommons/hive#26983). Internal: never sent
+	// to the browser.
+	EverShared bool `json:"ever_shared,omitempty"`
 	// WorkspaceRepo ("org/repo") and Workspace (its path) name the session's
 	// own worktree of the hive's shared clone it opened in (records from before
 	// per-session worktrees name the shared clone itself until resumed). Empty
