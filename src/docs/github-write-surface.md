@@ -636,7 +636,9 @@ makes the same decision one layer earlier, before the write is sent:
   did not open, and a description touch-up on a contributor's PR is a direct
   write such a lane may make.
 - **every read still works**, including `gh issue view`, `gh pr list` and
-  `gh api` GETs.
+  `gh api` GETs — apart from the open listings the lane's own
+  [`read_surface`](policy-enforcement.md) opt-ins (`block_issue_listing`,
+  `block_pr_listing`) refuse, a combination that section recommends.
 
 The file is written by the hive into a directory no agent UID may write, and
 the path is a constant in the wrapper for the same reason the contributor-mode

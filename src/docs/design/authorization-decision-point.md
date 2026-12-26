@@ -98,7 +98,10 @@ table is that order at `122f546`. Reason codes are in
 Added after that commit (#26696): the opt-in issue-listing gate,
 `issueListingRefusal` in `src/crux/proxy/issue_listing.go`, reason code
 `issue_listing`. It runs right after write-surface enforcement, in step 5 for
-REST and in step 7 (before the mode classifier) for GraphQL.
+REST and in step 7 (before the mode classifier) for GraphQL. Added after that
+(#27104): the opt-in pull-request-listing gate, `prListingRefusal` in
+`src/crux/proxy/pr_listing.go`, reason code `pr_listing`, right after the
+issue-listing gate in the same two steps.
 
 The inputs the mode gates read:
 

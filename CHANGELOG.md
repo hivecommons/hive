@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.426.3)
+
+### Fixed
+
+- The CI-cost report no longer re-reads a failed merged-PR listing on every dashboard request while its cache entry is fresh; the retry now waits out a five-minute backoff, so a persistently failing listing (a slow repository timing out) no longer logs a WARN per poll that piled up into an `unclassified_error_repeated` self-report and spent its API budget per read ([#27103](https://github.com/hivecommons/hive/issues/27103)). The report still omits PR latency until a retry succeeds.
+
 ## 2026-12-26 (v6.426.2)
 
 ### Fixed
