@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.428.3)
+
+### Fixed
+
+- The issue-request relay no longer retries a `--needs-decision comment` forever when the stage engine answers a park with `stage/005-excluded` instead of `stage/045-needs-decision` — an issue a person already decided (needs-human next to approved-direction), one that is held or blocked, or one parked through an operator-renamed label. The park verification now accepts the deriver's own answer (the successor of the stageless state it always accepted), so the comment is posted and the request completes instead of looping until the stuck self-report fires; and a comment that re-parks an issue whose decision Hive itself recorded is now refused with the label path's guidance ("a maintainer already decided — follow the decision") rather than silently never landing (hivecommons/hive#27125).
+
+## 2026-12-26 (v6.428.2)
+
+### Fixed
+
+- The egress proxy now enforces a refused review-thread write: the agent it refused may not write to that PR again for one hour (a fixed window that covers the rest of the kick that was refused), so a model that ignores the refusal's "do NOT post the reply as an issue comment instead" can no longer leave a `test` comment on a person's PR that only a maintainer can delete (hivecommons/hive#27102). Only a real refusal quarantines: one the gate reached because its own ownership seam panicked or timed out (fail-closed, "retry shortly") records nothing, so a hive fault cannot hold the PR's opener or routed agent off the PR. The quarantine map is bounded like the violation log (a thousand entries, and repo slugs longer than any real GitHub full name are not recorded), so an agent spamming refused writes cannot grow the proxy's memory without limit.
+- Meetings now log a warning when a meeting record cannot be saved after a failed join, a state change or a transcript line, so a full or read-only data volume is no longer silent ([#27123](https://github.com/hivecommons/hive/issues/27123)).
+
 ## 2026-12-26 (v6.428.1)
 
 ### Fixed
