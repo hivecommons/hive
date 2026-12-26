@@ -28,8 +28,12 @@ type reviewOffVerdictConfigSink interface {
 // one the contributor-lane gate holds heads on (contributorLaneVerdictFunc's
 // ReviewOff) and the one the review-stall self-report fires on
 // (reviewVerdictEnforcers): the lane is on, it requires a verdict, a reviewer
-// is configured, and review dispatch is off. Nothing here changes either
-// setting; the owner decides which one is wrong.
+// is configured, and review dispatch is off. It also requires that the lane
+// evaluates at least one repository (contributorLaneEvaluatesSomeRepo): below
+// ACMM level 6 RepoAutoMergeEnabled refuses every repository, the sweep skips
+// them all and holds nothing, so there is no contradiction for the owner to
+// act on (hivecommons/hive#27108). Nothing here changes either setting; the
+// owner decides which one is wrong.
 func reviewOffVerdictConfigError(cfg *config.Config) string {
 	if cfg == nil || cfg.Review.ReviewDispatchEnabled() {
 		return ""
@@ -38,7 +42,34 @@ func reviewOffVerdictConfigError(cfg *config.Config) string {
 	if !lane.IsEnabled() || !lane.EffectiveRequireReviewerVerdict() || !contributorLaneReviewerConfigured(cfg) {
 		return ""
 	}
+	if !contributorLaneEvaluatesSomeRepo(cfg) {
+		return ""
+	}
 	return "Configuration error: auto_merge.contributor_lane.require_reviewer_verdict is true but review.require_approval is false, so this hive never dispatches a reviewer and green contributor-lane PRs wait for a review that is switched off. Fix: " + reviewOffVerdictConfigFix + "."
+}
+
+// contributorLaneEvaluatesSomeRepo reports whether the contributor-lane sweep
+// evaluates any of the hive's repositories, and so can hold a head on the
+// review-off contradiction. It is the predicate the lanes use to decide
+// whether a repository's pull requests are evaluated at all
+// (repoLanesEvaluateFunc): auto-merge is on for the repository
+// (config.RepoAutoMergeEnabled), or an owner switched it off at L6 and the
+// lanes still stage it observe-only (config.RepoAutoMergeSwitchedOff). Both
+// are false for every repository below ACMM level 6. A config that lists no
+// repositories is judged by the hive-wide rule alone (an empty name resolves
+// no repo policy), so the alert is not lost on a hive whose repositories are
+// discovered rather than listed.
+func contributorLaneEvaluatesSomeRepo(cfg *config.Config) bool {
+	repos := cfg.Project.Repos
+	if len(repos) == 0 {
+		repos = []string{""}
+	}
+	for _, repo := range repos {
+		if cfg.RepoAutoMergeEnabled(repo) || cfg.RepoAutoMergeSwitchedOff(repo) {
+			return true
+		}
+	}
+	return false
 }
 
 // syncReviewOffVerdictConfigAlert raises or clears the alert from the current

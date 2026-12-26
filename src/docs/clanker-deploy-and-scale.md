@@ -284,6 +284,17 @@ repositories setting is required — the comma-separated `owner/name` list, one
 of which is the focus of each run — and the governor's cadence, not the
 schedule, decides how often a turn really runs.
 
+A producer role with no item lane (`strategist`, `redteam`) can also run as a
+lane worker: its cadence lane offers exactly one turn item while the
+governor's cadence allows a turn to start and nothing while it holds the role
+([details](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item)),
+so `bin/clanker-worker-k8s.sh <role>` without the producer kind emits a
+lane-worker Deployment whose replica count the autoscaler owns through that
+lane's `offerable_total` — mount the role's prompt ConfigMap at
+`/opt/clanker-prompts` for this form. The two forms serialize: while a lane
+worker holds the turn, the CronJob's producer check answers
+`turn_claimed` and the job skips the tick.
+
 ## Operate
 
 **Is it healthy?**

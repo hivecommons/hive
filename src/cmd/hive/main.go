@@ -5099,6 +5099,10 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// Per-lane read_surface.block_issue_listing (#26696, default off): a
 		// listed lane cannot enumerate open issues, whichever client it uses.
 		b.githubProxy.SetIssueListingBlockedFunc(b.cfg.IssueListingBlocked)
+		// Per-lane read_surface.block_pr_listing (#27104, default off): a
+		// listed lane cannot enumerate open pull requests either, except the
+		// exact hive-baseline-check.sh lookup.
+		b.githubProxy.SetPRListingBlockedFunc(b.cfg.PRListingBlocked)
 		// Uninspected-egress audit (#21080), observation only: one metadata
 		// row per tunnelled CONNECT and per plain-HTTP forward, written through
 		// the same hash-chained audit log. It never refuses or delays a

@@ -39,7 +39,7 @@ func TestRoleLaneMappingIsExhaustiveOverConfiguredRoles(t *testing.T) {
 	for _, role := range shippedRoles {
 		lane := resolveClankerLane(cfg, role)
 		switch lane.Kind {
-		case clankerLaneReviewQueue, clankerLaneCIQueue, clankerLaneIssues:
+		case clankerLaneReviewQueue, clankerLaneCIQueue, clankerLaneIssues, clankerLaneCadence:
 			if strings.TrimSpace(lane.Source) == "" {
 				t.Errorf("%s: supported lane has no source: %+v", role, lane)
 			}
@@ -212,16 +212,19 @@ func TestScannerClankerWithDisabledOrFilterlessLaneReceivesNothing(t *testing.T)
 
 // TestNoLaneRoleRefusedWithReason pins that a granted role with no work stream
 // gets a refusal naming the reason rather than an idle connection.
+// brainstorm keeps its none lane (it has no queue-effect class, so its turns
+// are not governor-paced Clanker work); a cadence-lane producer such as
+// strategist is covered by the cadence lane's own tests.
 func TestNoLaneRoleRefusedWithReason(t *testing.T) {
 	hub, s := clankerTestHub(t)
 	cfg := s.deps.Config
-	cfg.Agents["strategist"] = config.AgentConfig{Role: "strategist", Enabled: true}
-	cfg.Hub.ClankerAgentRoles = []string{"strategist"}
-	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "strategist"}}
+	cfg.Agents["brainstorm"] = config.AgentConfig{Role: "brainstorm", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = []string{"brainstorm"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "brainstorm"}}
 	setStatusIssues(s, map[string]any{"number": float64(1), "title": "anything at all", "author": "bob"})
 	conn := &ContributorConnection{
 		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
-		role:         "strategist",
+		role:         "brainstorm",
 		clankerAgent: true,
 		lastPong:     time.Now(),
 	}
@@ -708,8 +711,14 @@ func TestRoleWorkRefusesUngrantedAndNoLaneRoles(t *testing.T) {
 		t.Fatal("junk role refusal did not audit role=invalid")
 	}
 
-	// Granted role with no lane: refused with the reason.
-	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=strategist", "alice")
+	// Granted role with no lane: refused with the reason. brainstorm keeps
+	// its none lane (no queue-effect class); strategist answers a cadence
+	// lane now (clanker_cadence_lane_test.go).
+	s.deps.Config.Agents["brainstorm"] = config.AgentConfig{Role: "brainstorm", Enabled: true}
+	s.deps.Config.Hub.ClankerAgentRoles = append(s.deps.Config.Hub.ClankerAgentRoles, "brainstorm")
+	s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "alice", Role: "brainstorm"})
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=brainstorm", "alice")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("no-lane role = %d, want 409: %s", rec.Code, rec.Body.String())
 	}

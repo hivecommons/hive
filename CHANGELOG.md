@@ -11,6 +11,59 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.427.0)
+
+### Added
+
+- Added `read_surface.block_pr_listing`, an opt-in list of agent lanes whose open-pull-request enumeration the GitHub proxy refuses whether it comes from `gh pr list`, `gh search prs`, `gh api`, GraphQL or `curl`, including through the REST issues collections, which return pull requests too; one pull request by number, closed and merged pull requests over REST, searches with terms and the exact `hive-baseline-check.sh` sibling lookup keep working (hivecommons/hive#27104).
+
+## 2026-12-26 (v6.426.3)
+
+### Fixed
+
+- The CI-cost report no longer re-reads a failed merged-PR listing on every dashboard request while its cache entry is fresh; the retry now waits out a five-minute backoff, so a persistently failing listing (a slow repository timing out) no longer logs a WARN per poll that piled up into an `unclassified_error_repeated` self-report and spent its API budget per read ([#27103](https://github.com/hivecommons/hive/issues/27103)). The report still omits PR latency until a retry succeeds.
+
+## 2026-12-26 (v6.426.2)
+
+### Fixed
+
+- The post-kick watchdog no longer nudges a resident inference agent for answering the idle "reply READY and wait" bootstrap prompt with prose, and trajectory review now sees any `continue` or action nudge Hive typed after a kick, so agents are no longer paused for doing what Hive's own nudge told them to do ([#27106](https://github.com/hivecommons/hive/issues/27106)).
+
+## 2026-12-26 (v6.426.1)
+
+### Fixed
+
+- The `config-review-verdict-without-dispatch` dashboard alert no longer fires on a hive below ACMM level 6, where the contributor lane skips every repository and can hold nothing; it is raised only while the lane evaluates at least one repository ([#27108](https://github.com/hivecommons/hive/issues/27108)).
+
+## 2026-12-26 (v6.426.0)
+
+### Added
+
+- A producer agent role with no item lane (`strategist`, `redteam`) now resolves to a **cadence lane**: `GET /api/contribute/role-work?role=<role>` offers exactly one "turn due" item while the governor's cadence for the role allows a turn to start and zero while it holds the role, claiming that item starts the turn (restarting the cadence clock) and releasing it ends the turn with the issues filed, so such roles use the same lane worker (`bin/scanner-worker.sh`), presence and `offerable_total` scaling signal as every other role — and `bin/clanker-run.sh --role <role>` starts that worker for them; the scheduled one-shot entry point still works and is refused `turn_claimed` while a lane worker holds the turn. `POST /api/contribute/worker-presence` accepts the turn item's reserved `cadence:turn` repo spelling (and no other colon-bearing repo), so a running turn keeps its roster row and the heartbeat-renews-the-claim backstop. A role the governor's cadence paces with nothing (no cadence set, an on-demand agent, a `continuous` cadence, a class off `governor.clanker_cadence_classes`) is spaced by the lane's own one-hour minimum, measured from the last turn's start, so an unpaced lane worker cannot run turns back to back; a governor cadence that does pace the role always wins over that floor (#26319).
+
+## 2026-12-26 (v6.425.4)
+
+### Fixed
+
+- A contributor relay that cannot write its own per-task setting, for example because its disk is full, is now held out of work for a while, and its failed tasks no longer count as worker turns that send healthy issues to Needs decision (hivecommons/hive#27085).
+
+## 2026-12-26 (v6.425.3)
+
+### Changed
+
+- The v5 feature freeze now covers the dispatch lanes, not only the PR gate: while the freeze is declared, a task routed to this repository's `v5` without a `security`, `agent/security`, `priority/critical-urgent` or `v5-freeze-exempt` label is dispatched against the hive's development line instead, its prompt explains why the issue's own routing was superseded, and a `wrong_base` verdict proposing `v5` parks for a maintainer — so agent lanes stop generating the non-critical `v5` PRs the freeze gate would fail and park `needs-human` (#26399).
+
+### Fixed
+
+- An issue a maintainer has just answered is no longer sent back to Needs decision by a stage pass that read its labels before the answer, so the decision is kept and workers are offered the issue (hivecommons/hive#27086).
+
+## 2026-12-26 (v6.425.2)
+
+### Fixed
+
+- The duplicate-PR sweep counts a suggestion as a comment only when it writes one, so suggestions that are already in place no longer use up `duplicate_sweep.max_comments` or show up in the audit log as new comments every hour ([#27042](https://github.com/hivecommons/hive/issues/27042)).
+- The serialized merge lane now waits when two workflows report the same required check and one of them is still running. It used to read the finished run alone, take GitHub's "blocked" as final, and send a healthy pull request to the back of the line ([#27078](https://github.com/hivecommons/hive/issues/27078)).
+
 ## 2026-12-26 (v6.425.1)
 
 ### Fixed

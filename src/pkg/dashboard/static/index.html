@@ -96182,6 +96182,7 @@ function burnAreaChart() {
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
                 : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
+                : lane.lane === 'cadence' ? 'cadence lane (the role\'s due turns; a lane worker claims one turn when the governor\'s cadence allows it)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane

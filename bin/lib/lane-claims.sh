@@ -3,7 +3,8 @@
 # Clanker entrypoint (bin/reviewer-farm.sh, bin/scanner-worker.sh, and any
 # future lane worker). SOURCE it; never execute it.
 #
-# THE CONTRACT — one mechanism for every role's lane (issues, review, CI):
+# THE CONTRACT — one mechanism for every role's lane (issues, review, CI,
+# cadence turns):
 #   1. SCALE     a scaler reads a role's OFFERABLE depth (lane items no live
 #                claim holds), never the raw lane size, and a role at zero
 #                replicas loses nothing: a claim is bookkeeping with a TTL,
@@ -85,15 +86,18 @@ lane_claims_claim_body() { # <repo> <number>
     '{role:$role,repo:$repo,number:$number,instance:$instance}'
 }
 
-lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason] [next-step] [head-sha]
+lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason] [next-step] [head-sha] [issues-filed] [issues-verified]
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
     --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
     --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" --arg step "${6:-}" --arg head "${7:-}" \
+    --argjson filed "${8:--1}" --argjson verified "${9:--1}" \
     '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}
      + (if $by != "" then {superseded_by:$by} else {} end)
      + (if $reason != "" then {reason:$reason} else {} end)
      + (if $step != "" then {next_step:$step} else {} end)
-     + (if $head != "" then {head_sha:$head} else {} end)'
+     + (if $head != "" then {head_sha:$head} else {} end)
+     + (if $filed >= 0 then {issues_filed:$filed} else {} end)
+     + (if $verified >= 0 then {issues_verified:$verified} else {} end)'
 }
 
 # lane_claims_claim <repo> <number> — acquire the item through the hub's
@@ -188,9 +192,10 @@ lane_claims_claim() {
 # and settles a `head_pushed` release at it. Best-effort: never fails a turn.
 lane_claims_release() {
   local repo="$1" number="$2" outcome="$3" by="${4:-}" reason="${5:-}" step="${6:-}" head="${7:-}" url body
+  local filed="${8:--1}" verified="${9:--1}"
   LANE_CLAIM_STATUS=""
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/release"
-  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "$by" "$reason" "$step" "$head")"
+  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "$by" "$reason" "$step" "$head" "$filed" "$verified")"
   lane_claims_post "$url" "$body" || true
   LANE_CLAIM_STATUS="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.status // ""' 2>/dev/null || printf '')"
 }

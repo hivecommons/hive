@@ -537,8 +537,19 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 	// A headless_turns pane is a shell between turns: the watchdog's
 	// "continue" and action nudges would be typed into bash, and each turn
 	// already ends on its own when claude -p exits.
+	//
+	// The idle bootstrap prompt only parks the CLI: "READY" with no tool call
+	// is the right answer to it, so the watchdog is disarmed for it instead
+	// of armed. Arming it typed an action nudge that told the agent to act,
+	// and trajectory review then paused the agent for acting after it was
+	// told to wait (#27106).
+	agent.lastWatchdogNudge = ""
 	if backend := effectiveBackend(agent); IsInferenceBackend(backend) && !paneIsClaudeHeadless(agent) {
-		m.recordInferenceKick(agent, now)
+		if message == inferenceIdleBootstrapPrompt {
+			disarmInferenceKickWatchdog(agent)
+		} else {
+			m.recordInferenceKick(agent, now)
+		}
 	}
 	// #4697: a new kick is a new incident, so the transient-API-error budget
 	// starts over. Reset for EVERY backend, not just inference ones — this is

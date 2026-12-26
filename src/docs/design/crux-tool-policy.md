@@ -64,7 +64,9 @@ The only place the order of these gates is written down is the body of
 
 Added after that commit (#26696): the opt-in issue-listing gate,
 `issueListingRefusal` in `issue_listing.go`, deny code `issue_listing`. It runs
-right after the write-surface check, for REST and for GraphQL.
+right after the write-surface check, for REST and for GraphQL. Added after
+that (#27104): the opt-in pull-request-listing gate, `prListingRefusal` in
+`pr_listing.go`, deny code `pr_listing`, right after the issue-listing gate.
 
 Three facts follow, and the decisions below rest on them:
 

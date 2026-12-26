@@ -1853,9 +1853,11 @@ on_worker_signal() {
 
 # The lane kinds the hive reports for roles whose work is never a review turn
 # (role-work `lane`): an adjudicator delivers a verdict, a ci-maintainer pushes
-# a fix to the pull request's own head.
+# a fix to the pull request's own head, and a cadence-lane producer's turn is
+# the lane's one item (hivecommons/hive#26319 step 5).
 ADJUDICATION_LANE_KIND="adjudication_queue"
 CI_LANE_KIND="ci_queue"
+CADENCE_LANE_KIND="cadence"
 FARM_LANE_KIND=""
 
 # farm_lane_kind prints the lane kind the hive resolves for this farm's role,
@@ -1952,14 +1954,15 @@ run_worker() {
       nap "$POLL_SEC"
       continue
     fi
-    # A role whose lane is the adjudication or CI queue does not review: it
-    # is handed to the lane worker, which runs that lane's own turn contract
-    # (an adjudication verdict, a CI fix pushed to the head). Asked once the
-    # hive answers (a refused gate answers nothing, so it is asked again next
-    # cycle); never asked for the reviewer role itself.
+    # A role whose lane is the adjudication or CI queue, or the cadence
+    # lane, does not review: it is handed to the lane worker, which runs that
+    # lane's own turn contract (an adjudication verdict, a CI fix pushed to
+    # the head, a producer turn). Asked once the hive answers (a refused gate
+    # answers nothing, so it is asked again next cycle); never asked for the
+    # reviewer role itself.
     if [[ "$ROLE" != "reviewer" && -z "$FARM_LANE_KIND" ]]; then
       FARM_LANE_KIND="$(farm_lane_kind || true)"
-      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" || "$FARM_LANE_KIND" == "$CI_LANE_KIND" ]]; then
+      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" || "$FARM_LANE_KIND" == "$CI_LANE_KIND" || "$FARM_LANE_KIND" == "$CADENCE_LANE_KIND" ]]; then
         hand_over_to_lane_worker "$id"
       fi
     fi

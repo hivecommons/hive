@@ -86,8 +86,11 @@ HIVE_URL="${HIVE_URL%/}"
 RECORD_DIR="$STATE/instances"
 LOG_DIR="$STATE/logs"
 # The lane kinds whose work only the role-work REST surface serves: the relay
-# is refused these lanes outright, so the lane worker is the entry point.
-LANE_WORKER_KINDS="ci_queue adjudication_queue"
+# is refused these lanes outright, so the lane worker is the entry point. The
+# cadence lane joins them: its one item is the role's due turn, which a lane
+# worker claims (the relay is handed no turn), so a producer role with no
+# item lane (strategist, redteam) starts the lane worker too.
+LANE_WORKER_KINDS="ci_queue adjudication_queue cadence"
 # role_lane's per-run cache, one "role:lane" line per role asked (the lane is
 # empty on the line once asked and unanswered). bash 3.2 — what macOS still
 # ships — has no associative arrays, and `declare -A` under set -e would exit

@@ -483,6 +483,68 @@ fi
 kill "$ci_stub3_pid" 2>/dev/null || true
 wait "$ci_stub3_pid" 2>/dev/null || true
 
+# ── 12. a cadence-lane role starts the lane worker ─────────────────────────
+# hivecommons/hive#26319 step 5: a producer role with no item lane
+# (strategist, redteam) resolves to the cadence lane, whose one item is the
+# role's due turn - work only the role-work REST surface serves, so the
+# launcher must start the lane worker for it exactly as it does for
+# ci_queue, never a relay that would sit refused.
+cad_dir="$tmp/cadence-lane"
+mkdir -p "$cad_dir"
+cat >"$cad_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-work":
+            data = json.dumps({"role": "strategist", "lane": "cadence", "total": 0, "items": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$cad_dir/paths"
+python3 -I "$cad_dir/stub.py" "$cad_dir/port" "$cad_dir/paths" &
+cad_stub_pid=$!
+pids+=("$cad_stub_pid")
+for _ in $(seq 1 50); do [[ -s "$cad_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$cad_dir/port" ]]; then
+  bad "the cadence-lane stub hive did not start"
+else
+  out12="$(HIVE_URL="http://127.0.0.1:$(cat "$cad_dir/port")" HIVE_CLANKER_TOKEN=test-token     HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role strategist --count 1 2>&1)"
+  if wait_for "$(lane_record strategist-1)"; then
+    ok "a cadence-lane role (strategist) starts the lane worker"
+    pids+=("$(cat "$(lane_record strategist-1)")")
+  else
+    bad "a cadence-lane role did not start the lane worker: $out12"
+  fi
+  if [[ ! -e "$(relay_record strategist-1)" ]]; then
+    ok "a cadence-lane role starts no relay"
+  else
+    bad "a cadence-lane role started a relay: $(relay_record strategist-1)"
+  fi
+  if grep -q '^mechanism=lane$' "$HIVE_CLANKER_STATE/instances/strategist-1" 2>/dev/null; then
+    ok "the cadence instance record names the lane mechanism"
+  else
+    bad "the cadence instance record does not name the mechanism: $(cat "$HIVE_CLANKER_STATE/instances/strategist-1" 2>/dev/null)"
+  fi
+  "$LAUNCHER" --stop --role strategist --count 1 >/dev/null 2>&1
+fi
+kill "$cad_stub_pid" 2>/dev/null || true
+wait "$cad_stub_pid" 2>/dev/null || true
+
 # -- Producer entry point and Drain mode (hivecommons/hive#26131) --------------
 # bin/producer-entrypoint.sh is the one-shot producer turn a scheduler runs per
 # role. It must ask the hive before a turn and start NOTHING while Drain mode
@@ -657,6 +719,19 @@ if grep -q 'governor cadence: not starting a quality turn. the governor cadence 
 if [[ ! -e "$tmp/producer-turn-ran" ]]; then ok "cadence: the agent turn is not started"; else bad "cadence: the agent turn ran before its cadence elapsed"; fi
 if [[ ! -e "$phome/.config/hive/producer-gh-token.cache" ]]; then ok "cadence: no GitHub credential is staged for a waiting run"; else bad "cadence: a GitHub token cache was staged for a waiting run"; fi
 if [[ ! -e "$pturns" ]]; then ok "cadence: a waiting run reports no turn"; else bad "cadence: a waiting run reported a turn: $(cat "$pturns")"; fi
+
+# A lane worker holds the role's due turn (hivecommons/hive#26319 step 5):
+# exit 0, status=turn_claimed, no turn - the turn is that worker's claim, so
+# this run is a skip, not a failure, and the next tick asks again.
+cat >"$panswer" <<'JSON'
+{"role":"quality","allowed":false,"refusal":"turn_claimed",
+ "reason":"a lane worker already holds this role's due turn (alice#host-worker-1 until 2026-12-22T15:30:00Z); the turn is that claim, so this entry point skips it and asks again on its next tick",
+ "queue_effect":"produces"}
+JSON
+run_producer quality
+if [[ "$prc" == "0" && ! -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=turn_claimed ' <<<"$pout"; then ok "turn_claimed: a lane worker holding the turn is a quiet skip that runs nothing"; else bad "turn_claimed: exit $prc: $pout"; fi
+if grep -q 'a lane worker already holds the quality due turn' <<<"$pout"; then ok "turn_claimed: the log says who holds the turn"; else bad "turn_claimed: the holder is not named: $pout"; fi
+if [[ ! -e "$pturns" ]]; then ok "turn_claimed: a skipped run reports no turn"; else bad "turn_claimed: a skipped run reported a turn: $(cat "$pturns")"; fi
 
 # Paused by the governor in this mode: exit 0, status=governor_paused, no time.
 cat >"$panswer" <<'JSON'

@@ -52,7 +52,11 @@ import (
 // PR latency (open→merge and last-green→merge p50/p90) reads one more capped
 // listing: closed PRs by last update, newest first, at most ciCostPRMaxPages
 // pages of ciCostPRPerPage, stopping at the first PR last updated before the
-// window. Last green comes from the cached runs listing (no extra reads).
+// window. A failed listing omits latency from the report and is retried at
+// most once per ciCostPRRetryBackoff while the cache entry is fresh, so a
+// persistently failing listing costs neither an API read nor a WARN per
+// dashboard read. Last green comes from the cached runs listing (no extra
+// reads).
 // The latency report also splits open→merge percentiles and CI runs per
 // merged PR by stacked cohort (#22849), from the same two listings: cohort
 // from each merged PR's body marker, runs joined by their associated PR
@@ -87,6 +91,14 @@ const (
 	// ciCostPRMaxPages caps the closed-PR listing read per cache fill.
 	ciCostPRPerPage  = 100
 	ciCostPRMaxPages = 2
+
+	// ciCostPRRetryBackoff spaces retries of a failed merged-PR listing
+	// while its cache entry is still fresh. Without it every dashboard
+	// read re-attempts the listing, so one that keeps failing (a slow
+	// repo, a context deadline) warns and spends its API pages per read —
+	// five WARNs in ten minutes tripped unclassified_error_repeated
+	// (hivecommons/hive#27103).
+	ciCostPRRetryBackoff = 5 * time.Minute
 
 	ciCostSource = "github-actions-runs"
 
@@ -1065,8 +1077,10 @@ var ciCostListMergedPRs = func(ctx context.Context, s *Server, owner, repo strin
 }
 
 // ciCostMergedPRs reads the merged PRs for one cache fill. missing is true
-// when the listing failed; the report then omits latency and the next read
-// retries the listing.
+// when the listing failed; the report then omits latency and a later read
+// retries the listing once ciCostPRRetryBackoff has passed, so a
+// persistently failing listing is neither re-attempted nor warned per
+// dashboard read (hivecommons/hive#27103).
 func (s *Server) ciCostMergedPRs(ctx context.Context, owner, repo string, since time.Time) (prs []ciCostPR, truncated, missing bool) {
 	ctx, cancel := context.WithTimeout(ctx, ciCostReadTimeout)
 	defer cancel()
@@ -1093,10 +1107,15 @@ type ciCostCacheEntry struct {
 	parents           map[string]string
 	parentsIncomplete bool
 	// prs are the PRs merged since; prsMissing marks a failed listing,
-	// which the next read retries.
+	// which a later read retries once ciCostPRRetryBackoff has passed
+	// since prsAttemptedAt.
 	prs          []ciCostPR
 	prsTruncated bool
 	prsMissing   bool
+	// prsAttemptedAt is when the merged-PR listing was last attempted for
+	// this entry, successful or not; it spaces the retries of a failed
+	// listing while the entry is fresh (hivecommons/hive#27103).
+	prsAttemptedAt time.Time
 }
 
 var (
@@ -1115,8 +1134,9 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 			return cached, nil
 		}
 		served := cached
-		if cached.prsMissing {
+		if cached.prsMissing && now.Sub(cached.prsAttemptedAt) >= ciCostPRRetryBackoff {
 			served.prs, served.prsTruncated, served.prsMissing = s.ciCostMergedPRs(ctx, owner, name, cached.since)
+			served.prsAttemptedAt = now
 		}
 		if cached.jobsIncomplete {
 			served.jobs, served.jobsIncomplete = s.ciCostSampleJobsDone(ctx, owner, name, cached.runs, cached.since)
@@ -1143,6 +1163,7 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	}
 	entry := ciCostCacheEntry{runs: runs, truncated: truncated, fetchedAt: now, since: since}
 	entry.prs, entry.prsTruncated, entry.prsMissing = s.ciCostMergedPRs(ctx, owner, name, since)
+	entry.prsAttemptedAt = now
 	entry.jobs, entry.jobsIncomplete = s.ciCostSampleJobsDone(ctx, owner, name, runs, since)
 	entry.parents, entry.parentsIncomplete = s.ciCostParentTreesDone(ctx, owner, name, runs, since)
 	stored := entry

@@ -1594,5 +1594,118 @@ else
   bad "the not-writable CI turn did not carry its head: $(release_body | head -1)"
 fi
 
+# ── 24. a producer role takes the cadence lane and its turn item ───────────
+# hivecommons/hive#26319 step 5: a producer role with no item lane
+# (strategist) resolves to the cadence lane, whose one item is the role's due
+# turn. The worker claims that item (the reserved repo spelling), runs the
+# role's producer prompt template (the same substitutions
+# bin/producer-entrypoint.sh renders), announces kind "turn", and releases
+# the turn with the issues it filed. A role with no template releases the
+# turn as failed instead of running a mandateless agent.
+prompts_dir="$tmp/producer-prompts"
+mkdir -p "$prompts_dir"
+cat >"$prompts_dir/strategist.md" <<'TPL'
+You are the @@ROLE@@ producer. Repositories: @@REPOS@@. Focus of this run: @@REPO_OF_RUN@@. Issue cap: @@MAX_ISSUES@@. Hive: @@HIVE_URL@@.
+TPL
+# A failing gh on PATH so the produce turn's verification is hermetic: no
+# network call, and the counts are deterministic (filed, never verified).
+gh_fail_dir="$tmp/gh-fail"
+mkdir -p "$gh_fail_dir"
+printf '#!/bin/bash\nexit 1\n' >"$gh_fail_dir/gh"
+chmod +x "$gh_fail_dir/gh"
+
+cadence_lane() {
+  lane <<'JSON'
+{"role":"strategist","lane":"cadence","total":1,"offerable_total":1,"items":[
+  {"repo":"cadence:turn","number":1,"claim_key":"strat-turn","source":"cadence","title":"turn due: 2h in idle mode"}
+],"cadence":{"role":"strategist","mode":"idle","enforced":true,"cadence":"2h","due":true}}
+JSON
+}
+produce_cycle() { # <case> <outcome line>
+  local name="$1" line="$2"
+  state="$(instance "$name")"
+  : >"$INVOCATIONS"
+  reset_requests
+  cadence_lane
+  env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="$line" STUB_PROMPT_DUMP="$tmp/$name/prompt.txt" \
+    HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+    HIVE_PRODUCER_REPOS="acme/one,acme/two" HIVE_PRODUCER_MAX_ISSUES=2 \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/$name/ledger" \
+    "$WORKER" run --once >"$tmp/$name/out.log" 2>&1 || true
+}
+
+produce_cycle case24a "filed acme/one#7"
+if [[ "$(cat "$INVOCATIONS")" == "cadence:turn#1" ]]; then
+  ok "a strategist worker claims the cadence lane's turn item without a source allowlist"
+else
+  bad "the strategist worker took '$(cat "$INVOCATIONS")', want cadence:turn#1"
+fi
+if grep -q 'You are the hive strategist' "$tmp/case24a/prompt.txt" \
+   && grep -q 'You are the strategist producer. Repositories: acme/one,acme/two.' "$tmp/case24a/prompt.txt" \
+   && grep -Eq 'Focus of this run: acme/(one|two)\.' "$tmp/case24a/prompt.txt" \
+   && grep -q 'Issue cap: 2.' "$tmp/case24a/prompt.txt" \
+   && grep -q 'filed <owner/repo#n>' "$tmp/case24a/prompt.txt" \
+   && ! grep -q 'You are the hive scanner agent' "$tmp/case24a/prompt.txt"; then
+  ok "the produce turn renders the role's template with the producer substitutions"
+else
+  bad "the produce turn did not render the producer contract: $(head -8 "$tmp/case24a/prompt.txt" | tr '\n' ' ')"
+fi
+if jq -e 'select(.method == "POST" and (.path|endswith("/claim"))) | .body | select(.role == "strategist" and .repo == "cadence:turn" and .number == 1)' "$requests" >/dev/null 2>&1; then
+  ok "the turn is claimed under role strategist at the reserved turn item"
+else
+  bad "the turn was not claimed at the reserved turn item"
+fi
+# The roster names the item as a turn, never as a review (the hive reads kind
+# "review" as a review in flight) and not as an issue or a fix.
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body | select(.role == "strategist") | .items[]? | select(.repo == "cadence:turn" and .number == 1 and .kind == "turn" and .state == "working")' "$requests" >/dev/null 2>&1 \
+   && ! jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body.items[]? | select(.kind == "review" or .kind == "issue")' "$requests" >/dev/null 2>&1; then
+  ok "the produce worker's presence names the turn with kind turn"
+else
+  bad "the produce worker's presence did not name the turn"
+fi
+if release_body | jq -e 'select(.role == "strategist" and .repo == "cadence:turn" and .number == 1 and .outcome == "completed" and (.reason|startswith("filed=1")) and .issues_filed == 1)' >/dev/null 2>&1; then
+  ok "a produce turn is released as completed with the issues it filed"
+else
+  bad "the produce turn was not released with its counts: $(release_body | head -1)"
+fi
+# The repo allowlist does not fence the turn item out: it is the role's turn,
+# not one repository's work.
+state="$(instance case24b)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_SCANNER_REPOS="other/org" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24b/ledger" \
+  "$WORKER" run --once >"$tmp/case24b/out.log" 2>&1 || true
+if [[ "$(cat "$INVOCATIONS")" == "cadence:turn#1" ]]; then
+  ok "the turn item is exempt from the worker's repo allowlist"
+else
+  bad "the repo allowlist fenced the turn item out: took '$(cat "$INVOCATIONS")'"
+fi
+if release_body | jq -e 'select(.role == "strategist" and .outcome == "completed" and (has("issues_filed")|not))' >/dev/null 2>&1; then
+  ok "a turn that filed nothing releases as an ordinary completed turn with no counts"
+else
+  bad "a nothing-filed turn did not release plainly: $(release_body | head -1)"
+fi
+# No template: the turn cannot run, so it is released failed with the reason
+# and the agent is never launched. The cadence clock restarted at the claim,
+# so the retry waits for the next interval instead of firing every poll.
+state="$(instance case24c)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$tmp/no-such-prompts" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24c/ledger" \
+  "$WORKER" run --once >"$tmp/case24c/out.log" 2>&1 || true
+if [[ ! -s "$INVOCATIONS" ]] \
+   && release_body | jq -e 'select(.role == "strategist" and .outcome == "failed" and (.reason|contains("no producer prompt")))' >/dev/null 2>&1; then
+  ok "a role with no producer prompt releases the turn as failed and launches no agent"
+else
+  bad "the missing-template turn did not fail plainly: $(release_body | head -1)"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]
