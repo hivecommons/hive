@@ -826,7 +826,11 @@ func TestIssueRequestWatcher_LabelResolveParksUnclassifiedQuestion(t *testing.T)
 // (hivecommons/hive#13069): when the issue still wears stage/010-actionable
 // after the Parked fact, the relay answers ok:false with the reason and
 // keeps the request on the retry path; once the park stage is on the
-// issue the same request succeeds.
+// issue the same request succeeds. stage/005-excluded succeeds too: it is
+// the deriver's own answer for an issue the pipeline holds out on purpose
+// (held, blocked, decided for a person, an operator-renamed park label),
+// so retrying the request can never produce 045
+// (hivecommons/hive#27125).
 func TestIssueRequestWatcher_LabelParkReportsFailureWhenStageDidNotLand(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -835,6 +839,7 @@ func TestIssueRequestWatcher_LabelParkReportsFailureWhenStageDidNotLand(t *testi
 	}{
 		{"still actionable", "stage/010-actionable", false},
 		{"parked", NeedsDecisionStageLabel, true},
+		{"excluded", "stage/005-excluded", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
