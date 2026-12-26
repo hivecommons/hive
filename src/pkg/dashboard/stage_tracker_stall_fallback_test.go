@@ -20,6 +20,10 @@ type stallFallbackGH struct {
 	mu       sync.Mutex
 	calls    []string
 	failNext bool
+	// blocker8State is what GET /repos/myorg/repo1/issues/8 serves: the
+	// blocker a blocked verdict names in the worker-finding tests. "open"
+	// unless a test closes it between two reports.
+	blocker8State string
 }
 
 func (f *stallFallbackGH) server(t *testing.T) *httptest.Server {
@@ -33,6 +37,18 @@ func (f *stallFallbackGH) server(t *testing.T) *httptest.Server {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"name": "adoption/supersede"})
+	})
+	// IssueSummary's read of the blocker a blocked verdict names
+	// (verdictBlockerStillOpen): myorg/repo1#8 in the worker-finding tests.
+	mux.HandleFunc("/repos/myorg/repo1/issues/8", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		state := f.blocker8State
+		f.mu.Unlock()
+		if state == "" {
+			state = "open"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 8, "state": state, "title": "the blocker"})
 	})
 	mux.HandleFunc("/repos/myorg/repo1/issues/7/labels", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

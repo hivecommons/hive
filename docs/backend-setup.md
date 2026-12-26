@@ -53,7 +53,7 @@ differ only in the environment exports placed before that command:
 | /contribute flavor | `HIVE_LITELLM_ENDPOINT` | Extra exports |
 | --- | --- | --- |
 | OpenRouter | `https://openrouter.ai/api` | `ANTHROPIC_API_KEY` (your OpenRouter key); pick any OpenRouter model ID via the Model field (exported as `AGENT_MODEL`) |
-| vLLM (self-hosted) | `http://your-vllm-host:8000` | `ANTHROPIC_API_KEY` only if your server needs one |
+| vLLM (self-hosted) | `http://your-vllm-host:8000` | `ANTHROPIC_AUTH_TOKEN` only if your server was started with `--api-key`: vLLM takes its key only as a bearer token |
 | llm-d (self-hosted) | `http://your-llm-d-host:8000` | `ANTHROPIC_API_KEY` only if your endpoint needs one |
 | watsonx.ai | `http://your-watsonx-proxy:4000` | `ANTHROPIC_API_KEY` only if your proxy needs one. A proxy of your own (LiteLLM, for example) is required: the watsonx gateway (`https://us-south.ml.cloud.ibm.com/ml/gateway/v1`) takes an IAM-minted JWT, not a raw API key, and OpenAI-style requests, not Claude Code's, so its address does not work here. The IBM Cloud API key and `WATSONX_PROJECT_ID` go in the proxy's own settings. |
 

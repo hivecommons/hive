@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -89,6 +90,16 @@ func runGitCommand(ctx context.Context, dir string, env []string, args ...string
 		}
 	}
 	return out.String(), code, err
+}
+
+// IsProcessStartFailure reports whether err is the host refusing to start a
+// git process at all (fork/exec failing with EAGAIN or ENOMEM: the process,
+// thread or memory limit is exhausted). That says nothing about the
+// repository or the mirror and clears when the host's load does, so the
+// caller should stop forking for this pass and retry on the next one
+// (hivecommons/hive#27260).
+func IsProcessStartFailure(err error) bool {
+	return err != nil && (errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOMEM))
 }
 
 // TrialPassStats says what one trial-merge pass did.
@@ -224,7 +235,9 @@ func firstLine(out string) string {
 // not advertised (a pull request listed before GitHub published its ref) is
 // fetched by SHA. A refspec the remote does not have costs the batch its
 // success, so a failed batch is retried one refspec at a time and only the
-// refspecs that still fail are lost.
+// refspecs that still fail are lost. A host that cannot start git at all
+// (IsProcessStartFailure) is not a lost refspec: the fetch fails so the
+// sweep can back off for the pass.
 func (m *TrialMerger) Fetch(ctx context.Context, repo, url string, bases []string, heads map[int]string) error {
 	dir, err := m.Dir(repo)
 	if err != nil {
@@ -237,8 +250,10 @@ func (m *TrialMerger) Fetch(ctx context.Context, repo, url string, bases []strin
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if _, code, err := m.run(ctx, "", nil, "init", "--bare", dir); err != nil || code != 0 {
-		return fmt.Errorf("trial merge: mirror init failed: %v", err)
+	if _, code, err := m.run(ctx, "", nil, "init", "--bare", dir); err != nil {
+		return fmt.Errorf("trial merge: mirror init failed: %w", err)
+	} else if code != 0 {
+		return fmt.Errorf("trial merge: mirror init exited %d", code)
 	}
 	numbers := make([]int, 0, len(heads))
 	for n := range heads {
@@ -270,11 +285,16 @@ func (m *TrialMerger) Fetch(ctx context.Context, repo, url string, bases []strin
 	args := append([]string{"fetch", "--no-tags", url}, specs...)
 	if _, code, err := m.run(ctx, dir, m.env(), args...); err == nil && code == 0 {
 		return nil
+	} else if IsProcessStartFailure(err) {
+		return fmt.Errorf("trial merge: fetch failed: %w", err)
 	}
 	// Salvage the refspecs the batch lost, one fetch each, and fall back to
 	// the known SHA for a pull ref the remote does not advertise.
 	for _, w := range wanteds {
 		if _, code, err := m.run(ctx, dir, m.env(), "fetch", "--no-tags", url, w.spec); err != nil || code != 0 {
+			if IsProcessStartFailure(err) {
+				return fmt.Errorf("trial merge: fetch failed: %w", err)
+			}
 			if w.number == 0 {
 				m.log("trial merge: base branch unavailable in the mirror", "repo", repo, "spec", w.spec)
 				continue
@@ -285,6 +305,9 @@ func (m *TrialMerger) Fetch(ctx context.Context, repo, url string, bases []strin
 				continue
 			}
 			if _, code, err := m.run(ctx, dir, m.env(), "fetch", "--no-tags", url, "+"+sha+":"+pullRef(w.number)); err != nil || code != 0 {
+				if IsProcessStartFailure(err) {
+					return fmt.Errorf("trial merge: fetch failed: %w", err)
+				}
 				m.log("trial merge: head unavailable in the mirror", "repo", repo, "pr", w.number)
 			}
 		}
@@ -344,6 +367,9 @@ func (m *TrialMerger) Pass(ctx context.Context, repo, url string, store *Store, 
 	tipOf := map[string]string{}
 	for _, base := range bases {
 		out, code, err := m.run(ctx, dir, m.env(), "rev-parse", "--verify", baseRef(base))
+		if IsProcessStartFailure(err) {
+			return stats, err
+		}
 		if err != nil || code != 0 {
 			m.log("trial merge: base branch not in the mirror", "repo", repo, "base", base)
 			continue
@@ -409,6 +435,9 @@ func (m *TrialMerger) Pass(ctx context.Context, repo, url string, store *Store, 
 			continue
 		}
 		out, code, err := m.run(ctx, dir, m.env(), "rev-parse", "--verify", pullRef(n))
+		if IsProcessStartFailure(err) {
+			return stats, err
+		}
 		if err != nil || code != 0 || firstLine(out) != h.SHA {
 			// The pull request moved between the listing and the fetch;
 			// its file list is being re-read, and the next pass measures
@@ -416,6 +445,9 @@ func (m *TrialMerger) Pass(ctx context.Context, repo, url string, store *Store, 
 			continue
 		}
 		out, code, err = m.run(ctx, dir, m.env(), "merge-tree", "--write-tree", baseRef(h.Base), pullRef(n))
+		if IsProcessStartFailure(err) {
+			return stats, err
+		}
 		if err != nil {
 			m.log("trial merge: head-on-base merge failed", "repo", repo, "pr", n, "error", err)
 			continue
@@ -432,6 +464,9 @@ func (m *TrialMerger) Pass(ctx context.Context, repo, url string, store *Store, 
 			continue
 		}
 		commit, err := m.commitTree(ctx, dir, firstLine(out), tip, h.SHA)
+		if IsProcessStartFailure(err) {
+			return stats, err
+		}
 		if err != nil {
 			m.log("trial merge: head-on-base commit failed", "repo", repo, "pr", n, "error", err)
 			continue
@@ -469,6 +504,9 @@ func (m *TrialMerger) Pass(ctx context.Context, repo, url string, store *Store, 
 			continue
 		}
 		conflict, err := m.mergePair(ctx, dir, onBase[c.lo], onBase[c.hi])
+		if IsProcessStartFailure(err) {
+			return stats, err
+		}
 		if err != nil {
 			m.log("trial merge: pair merge failed", "repo", repo, "pr", c.lo, "other", c.hi, "error", err)
 			continue
@@ -504,6 +542,9 @@ func (m *TrialMerger) Pass(ctx context.Context, repo, url string, store *Store, 
 		}
 		conflict, ran, complete, err := m.fold(ctx, dir, commits, budget-stats.Runs)
 		stats.Runs += ran
+		if IsProcessStartFailure(err) {
+			return stats, err
+		}
 		if err != nil {
 			m.log("trial merge: train trial failed", "repo", repo, "train", train.ID, "error", err)
 			continue
@@ -574,7 +615,7 @@ func (m *TrialMerger) commitTree(ctx context.Context, dir, tree string, parents 
 	args = append(args, "-m", "pr-overlap trial merge")
 	out, code, err := m.run(ctx, dir, m.env(trialMergeAuthorEnv...), args...)
 	if err != nil || code != 0 {
-		return "", fmt.Errorf("commit-tree exited %d: %v", code, err)
+		return "", fmt.Errorf("commit-tree exited %d: %w", code, err)
 	}
 	return firstLine(out), nil
 }

@@ -1761,7 +1761,7 @@ function readContributorQuotaReading({ quiet = false } = {}) {
       return contributorQuotaReadingWithFreshness(reading);
     } catch (e) {
       if (!quiet) console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
-      return { state: 'unknown', limits: [] };
+      return { state: 'unknown', cause: 'unreadable', limits: [] };
     }
   };
   if (QUOTA_READING_JSON) {
@@ -1822,7 +1822,7 @@ function readContributorQuotaReading({ quiet = false } = {}) {
     // write here, and the non-stranding `unprovisioned` admit below stands.
     if (defaultFile && quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
       warnQuotaGuardAwaitingPublisherOnce();
-      return { state: 'unknown', limits: [] };
+      return { state: 'unknown', cause: 'awaiting_first_reading', limits: [] };
     }
   }
   // "No reading source configured" is NOT the same as "a configured source we
@@ -3623,25 +3623,24 @@ function checkRelayControl() {
   }
 }
 
-// The quota reading the guard decides on, for the status file (#24846 H6):
-// source is `file` for an explicit reading, `automatic` for the published one
-// and `unprovisioned` when there is none; left_percent is the lowest remaining
-// window that applies to this model and reserve_percent that window's reserve,
-// both null unless the reading is fresh. Cached so status writes stay cheap.
+// The quota reading the guard decides on, for the status file (#24846 H6).
+// bin/lib/quota-status.js describes the fields. The percentages are null unless
+// the reading is fresh. Cached so status writes stay cheap.
 function relayQuotaStatus() {
   const now = Date.now();
   if (relayQuotaStatusCache && now - relayQuotaStatusCache.at < RELAY_QUOTA_STATUS_CACHE_MS) return relayQuotaStatusCache.value;
   const value = { source: 'unprovisioned', left_percent: null, reserve_percent: null };
+  let reading = null;
   try {
     if (QUOTA_GUARD_MODE !== 'off') {
-      const reading = readContributorQuotaReading({ quiet: true });
+      reading = readContributorQuotaReading({ quiet: true });
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
           for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
             if (!quotaWindowAppliesToModel(window)) continue;
             const remaining = Number(window.pct_remaining ?? window.remaining_pct);
-            if (!Number.isFinite(remaining)) continue;
+            if (!Number.isFinite(remaining)) { reading = { ...reading, cause: 'unreadable' }; continue; }
             if (value.left_percent === null || remaining < value.left_percent) {
               value.left_percent = remaining;
               value.reserve_percent = quotaWindowReserve((window.kind || '').toString());
@@ -3651,6 +3650,7 @@ function relayQuotaStatus() {
       }
     }
   } catch (_) { /* a status write must never fail on the reading */ }
+  Object.assign(value, require('./lib/quota-status.js').quotaStateAndCause(reading, value.left_percent));
   relayQuotaStatusCache = { at: now, value };
   return value;
 }
@@ -8783,16 +8783,39 @@ function forEachRecordSince(file, sinceMs, visit) {
   }
 }
 
+// recordMessageId reads a transcript record's message id: claude (and the
+// litellm transcripts that share its shape) stamps one on every assistant
+// message; omp records carry none. Claude Code can write several JSONL lines
+// for one assistant message — a partial turn followed by its completed
+// record — each repeating the same id and usage block (#27203), so the usage
+// sum deduplicates on it and one message counts once. Null when the record
+// carries none, in which case the record always counts.
+function recordMessageId(obj) {
+  const id = obj && obj.message && typeof obj.message === 'object' ? obj.message.id : null;
+  return typeof id === 'string' && id ? id : null;
+}
+
 // sumUsageSince sums the token-count fields of the records that belong to
 // this task (#22331): classify names the role a record belongs to
 // ('executor' | 'prewalk' | 'advisor', '' to skip it); usageOf extracts the
-// record's token block. Returns per-role sums keyed by role, only for roles
-// that saw at least one count, or null when the file holds nothing usable.
+// record's token block. A message id repeated across lines counts once, its
+// newest line winning (#27203). Returns per-role sums keyed by role, only
+// for roles that saw at least one count, or null when the file holds
+// nothing usable.
 function sumUsageSince(file, sinceMs, classify, usageOf) {
   const totals = {};
+  const countedMessageIds = new Set();
   forEachRecordSince(file, sinceMs, (obj) => {
     const block = usageOf(obj);
     if (!block) return;
+    // forEachRecordSince visits newest lines first, so the first line seen
+    // for a message id is its most recent write: count that one and skip the
+    // older repeats of the same message (#27203).
+    const messageId = recordMessageId(obj);
+    if (messageId) {
+      if (countedMessageIds.has(messageId)) return;
+      countedMessageIds.add(messageId);
+    }
     const role = classify(obj);
     if (!role) return;
     const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });

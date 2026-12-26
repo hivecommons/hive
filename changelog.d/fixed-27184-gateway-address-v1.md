@@ -1,1 +1,0 @@
-- The contribute page now gives the OpenRouter, vLLM and llm-d addresses without `/v1`, because Claude Code adds it itself and the doubled path is not found; if you copied one of them before, remove `/v1` from `HIVE_LITELLM_ENDPOINT` (hivecommons/hive#27184).

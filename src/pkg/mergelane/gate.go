@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -445,7 +446,20 @@ func (g *RESTGitHub) UpdateBranch(ctx context.Context, repo string, number int, 
 	if githubStatus(apiErr, http.StatusUnprocessableEntity, http.StatusConflict) {
 		return ErrHeadMoved
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// A clean merge of the base does not change the PR's patch: carry a valid
+	// approving verdict onto the new head, like every other update-branch path,
+	// instead of making the lane's front wait for a new review
+	// (hivecommons/hive#27233). A failed carry only means a new review.
+	fullRepo := owner + "/" + name
+	if newHead, carried, cerr := ghub.CarryApprovalAfterBranchUpdate(ctx, api, owner, name, number, expectedHead, "hive:mergelane_review_carry", ""); cerr != nil {
+		slog.Default().Warn("merge lane: could not carry the approving verdict across the base update", "repo", fullRepo, "pr", number, "from", expectedHead, "to", newHead, "error", cerr)
+	} else if carried {
+		slog.Default().Info("merge lane: approving verdict carried across a clean base merge", "repo", fullRepo, "pr", number, "from", expectedHead, "to", newHead)
+	}
+	return nil
 }
 
 func (g *RESTGitHub) ViewerCanUpdateBranch(ctx context.Context, repo string, number int) (bool, error) {

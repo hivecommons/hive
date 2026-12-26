@@ -261,8 +261,8 @@ contribute-check-backend backend="claude":
           echo "  export ANTHROPIC_API_KEY=sk-...   # inference key, if required"
           exit 1
         fi
-        if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
-          echo "NOTE: ANTHROPIC_API_KEY not set — assuming your proxy accepts unauthenticated inference."
+        if [[ -z "${ANTHROPIC_API_KEY:-}" && -z "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
+          echo "NOTE: ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN not set — assuming your proxy accepts unauthenticated inference."
         fi
         echo "LiteLLM endpoint: ${HIVE_LITELLM_ENDPOINT}"
         echo "  Claude Code will run with ANTHROPIC_BASE_URL=${HIVE_LITELLM_ENDPOINT}"
@@ -1832,6 +1832,9 @@ contribute-hive backend="" mode="docker": check-version
         if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
           LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_API_KEY=$(printf %q "$ANTHROPIC_API_KEY")"
         fi
+        if [[ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
+          LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_AUTH_TOKEN=$(printf %q "$ANTHROPIC_AUTH_TOKEN")"
+        fi
         if [[ -n "${AGENT_MODEL:-}" ]]; then
           PERM_FLAG="${PERM_FLAG} --model ${AGENT_MODEL}"
         fi
@@ -2904,6 +2907,9 @@ contribute-hive backend="" mode="docker": check-version
         for name in ANTHROPIC_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY OPENAI_HOST OPENAI_BASE_PATH GOOGLE_API_KEY GEMINI_API_KEY OLLAMA_API_KEY DATABRICKS_TOKEN OMNIGENT_API_KEY GOOSE_API_KEY GOOSE_PROVIDER GOOSE_MODEL KIRO_API_KEY BOB_API_KEY BOBSHELL_API_KEY HIVE_LITELLM_ENDPOINT HIVE_LITELLM_API_KEY KILO_AUTH_CONTENT KILO_CONFIG_CONTENT KILO_API_KEY KILO_ORG_ID META_API_KEY LLM_API_KEY LLM_BASE_URL LLM_MODEL; do
           add_provider_env "$name"
         done
+        # For a server that takes a bearer token only (vLLM --api-key). Not for
+        # claude: there it would replace the contributor's own sign-in.
+        if [[ "$BACKEND" == "litellm" ]]; then add_provider_env ANTHROPIC_AUTH_TOKEN; fi
       fi
       # contributor.env has already been sourced with export enabled, so
       # projected reserves take precedence and absent keys keep shell values.
@@ -4290,14 +4296,19 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
           fi
           ;;
         litellm)
-          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${ANTHROPIC_API_KEY:-}" ]]; then
+          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
             add_cred "HIVE_LITELLM_ENDPOINT" "$(b64 "${HIVE_LITELLM_ENDPOINT}")"
-            add_cred "ANTHROPIC_API_KEY" "$(b64 "${ANTHROPIC_API_KEY}")"
+            if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
+              add_cred "ANTHROPIC_API_KEY" "$(b64 "${ANTHROPIC_API_KEY}")"
+            fi
+            if [[ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
+              add_cred "ANTHROPIC_AUTH_TOKEN" "$(b64 "${ANTHROPIC_AUTH_TOKEN}")"
+            fi
             if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
               add_cred "HIVE_LITELLM_API_KEY" "$(b64 "${HIVE_LITELLM_API_KEY}")"
             fi
           else
-            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and an ANTHROPIC_API_KEY for inference set in this shell when generating."
+            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and an ANTHROPIC_API_KEY (or an ANTHROPIC_AUTH_TOKEN, for a server that takes a bearer token) for inference set in this shell when generating."
           fi
           ;;
         goose)

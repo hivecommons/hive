@@ -16,7 +16,8 @@ const BackendCheckSchemaV1 = "hive.backend-check/v1"
 // backendBinaries maps each backend in config/backends.conf to the executable
 // it runs. A backend not listed here runs an executable of its own name.
 var backendBinaries = map[string]string{
-	"kiro": "kiro-cli",
+	"kiro":    "kiro-cli",
+	"litellm": "claude", // Claude Code pointed at a LiteLLM proxy
 }
 
 // KnownBackends mirrors KNOWN_BACKENDS in config/backends.conf, so a machine

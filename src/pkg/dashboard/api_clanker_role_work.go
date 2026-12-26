@@ -435,7 +435,11 @@ type clankerRoleClaimRequest struct {
 	// capacity bounds one instance. Optional: a caller that sends none keeps
 	// today's one-holder-per-login behaviour.
 	Instance string `json:"instance,omitempty"`
-	Outcome  string `json:"outcome,omitempty"`
+	// Model is the model the worker runs, on a claim: its place in
+	// hub.contribute_model_preference. Optional; without it the worker comes
+	// after every listed model. It admits and rejects nobody.
+	Model   string `json:"model,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
 	// Reason is the releasing relay's own account of how the task ended, on a
 	// release: "head_pushed" when the agent pushed a head, "no_head" when it
 	// finished without one, or any short free-form note. It is recorded, and
@@ -1890,7 +1894,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// what makes its contributor count in the round-robin. `sources`
 		// names the lane sources it takes (default: all of them).
 		q := r.URL.Query()
-		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), time.Now())
+		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), q.Get("model"), time.Now())
 	}
 	jsonResponse(w, resp)
 }
@@ -3099,7 +3103,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			} else {
 				turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
 			}
-			turn = s.laneRotationVerdict(role, username, turnItem, time.Now())
+			turn = s.laneRotationVerdict(role, username, req.Model, turnItem, time.Now())
 		}
 	}
 	if turn.Withheld {
@@ -3121,7 +3125,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// rotation above decides whose turn it is (upstream #26265).
 	claim, status, blocked, running, fleetCapped := s.takeLaneClaim(r.Context(), claims, lane, role, canonicalRepo, req.Number, holder, limit, username, fleetLimit)
 	if rotated && status == "claimed" {
-		s.laneRotationGranted(role, username, holder, turnItem, turn.Continuity, time.Now())
+		s.laneRotationGranted(role, username, holder, req.Model, req.Number, turnItem, turn.Continuity, time.Now())
 		if s.simpleWorkflow() {
 			// Booked outside the exclusion lock: it reads the tracker.
 			unlockFixers()

@@ -432,7 +432,21 @@ capped at 256 KiB.
    informational notice for a trusted author (no alert label, not a merge
    gate), so a blocking alert and a notice can be told apart in both views.
    - Filters (all optional): `repo`, `kind`, `number`, `q` (the monitor's search
-     box), `stage`, `needs_human`, `on_hold`, `waiting_on_you`.
+     box), `stage`, `needs_human`, `on_hold`, `waiting_on_you`, and the rest of
+     the monitor's toolbar: `stages` (stage chips), `labels`, `author_kind`,
+     `filed_by`, `needs_attention`, `starred` (your own stars), `your_turn`,
+     `decisions` and `age` (Since).
+     They test one item at a time: a pull request the monitor draws on its
+     issue's row is an item of its own here.
+   - `opened_since` keeps items opened since an RFC 3339 time or within a
+     duration (`24h`, `7d`). `sort` is `furthest` (the default), `progress`,
+     `waiting`, `newest`, `number`, `finisher` or `column` (with `column`), and
+     `dir` reverses it. `sort: newest` with `opened_since: 24h` lists what is new.
+   - `group` (`repo` or `contributor`) keeps each group's items together,
+     largest group first, and adds `groups[]` with the count and the
+     needs-attention count of each.
+   - Each item has `created_at`, `first_commit_at` (pull requests) and
+     `stage_chip`, the one stage chip it is in.
    - `view` is `summary` or `full`; `recent` adds the items merged or closed in
      the last 30 minutes (for a longer window, `merged_prs_read`); `offset`
      pages.
