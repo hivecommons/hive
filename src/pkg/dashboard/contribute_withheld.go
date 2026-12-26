@@ -140,6 +140,12 @@ const (
 	// withheldReasonPRNoWorkNeeded: a fixer reported that the pull request
 	// needs no change at this head.
 	withheldReasonPRNoWorkNeeded = "pr_no_work_needed"
+	// withheldReasonAuthorDirection: a fix-queue row that carries the
+	// author's recorded direction (contribute_author_direction.go). The
+	// relay dispatch path refuses it to every login but the author's own
+	// (takeableFixes), so the lane withholds it from workers the same way;
+	// the author's own claim still lands (claimInFixQueueLane).
+	withheldReasonAuthorDirection = "author_direction"
 
 	// The four standing-label refusals below were the silent half of the
 	// 2026-12-21 "board says actionable, lane says nothing" disagreement: an
@@ -244,6 +250,7 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	fixingWithheldNoFixableSignal:               "Fixing: the pull request is parked on a reason that names no red a fixer can act on",
 	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
 	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
+	withheldReasonAuthorDirection:               "The author's recorded direction waits for the author's own relay or worker, so it is not offered to anyone else's",
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
 	withheldReasonAdjudicated:                   "An adjudicator already ruled on this head, so no other adjudicator is offered it until the head changes or the hive escalates it afresh",
 	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
@@ -321,6 +328,7 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	fixingWithheldNoFixableSignal:               "Nothing to fix yet",
 	withheldReasonPRSuperseded:                  "Reported superseded",
 	withheldReasonPRNoWorkNeeded:                "Nothing to push",
+	withheldReasonAuthorDirection:               "Author's own direction",
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
 	withheldReasonAdjudicated:                   "Already adjudicated",
 	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",

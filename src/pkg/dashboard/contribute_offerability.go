@@ -368,6 +368,10 @@ func withheldFilteredKey(reason string) string {
 		return filterExcluded
 	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim, withheldReasonInPodAdjudicator:
 		return filterInFlight
+	case withheldReasonAuthorDirection:
+		// The row waits for one named contributor's own machinery, the
+		// same class of hold an owner_working row is.
+		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
 	case withheldReasonNoWorkNeeded, withheldReasonPRSuperseded, withheldReasonPRNoWorkNeeded:
@@ -492,6 +496,11 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "reported superseded"
 	case withheldReasonPRNoWorkNeeded:
 		return "nothing to push at this head"
+	case withheldReasonAuthorDirection:
+		if w.ClaimedBy != "" {
+			return "direction for @" + strings.TrimPrefix(w.ClaimedBy, "@")
+		}
+		return "author's recorded direction"
 	case withheldReasonMergeTrainWaits:
 		return "waiting member of a merge train"
 	case withheldReasonAdjudicated:

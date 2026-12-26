@@ -983,6 +983,10 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandDecide, code, "A fixer reported it as superseded by a merged pull request; close it or say what is left.")
 	case withheldReasonPRNoWorkNeeded:
 		return cardBand(cardBandToClose, code, "A fixer found nothing to change at this head; close it or say what is left.")
+	case withheldReasonAuthorDirection:
+		// The same class of hold an owner_working row is
+		// (withheldFilteredKey): the author's own machinery has it.
+		return cardBand(cardBandWorking, code, "The author's recorded direction holds it; it waits for the author's own relay or worker.")
 	case withheldReasonMergeTrainWaits:
 		return cardBand(cardBandQueued, code, "It is a waiting member of a merge train; the hive rebases it when it reaches the front.")
 	case withheldReasonAdjudicated:

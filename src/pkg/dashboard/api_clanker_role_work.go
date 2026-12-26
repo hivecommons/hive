@@ -2060,6 +2060,20 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 			continue
 		}
 		queued[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)] = true
+		if it.Cause.Signature == authorDirectionReason {
+			// The author's recorded direction waits for the author's own
+			// relay or worker (contribute_author_direction.go): the relay
+			// dispatch path refuses it to every other login
+			// (takeableFixes), so the lane withholds it from workers the
+			// same way instead of offering a row the claim refuses. The
+			// author's own claim still lands (claimInFixQueueLane).
+			withheld = append(withheld, clankerWithheldRow(AdmissionWithheldItem{
+				Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL,
+				Reason:    withheldReasonAuthorDirection,
+				ClaimedBy: it.Owner,
+			}))
+			continue
+		}
 		if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.HeadSHA, it.Title, it.URL); held {
 			// A fixer already found nothing to push on this head
 			// (hivecommons/hive#25979): named, not offered again.
@@ -2588,7 +2602,7 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		canonicalRepo, inLane, known = s.claimInCadenceLane(role, repo, number)
 		return canonicalRepo, "", inLane, known, nil
 	}
-	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, role, repo, number)
+	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, login, role, repo, number)
 	if !inLane {
 		// An author-owned rework row the lane withholds answers with the
 		// code its withheld row carries, as the reviewer lane does, so a
@@ -2814,10 +2828,13 @@ func (s *Server) claimInCIQueueLane(repo string, number int) (canonicalRepo, wit
 	return "", "", false
 }
 
-// claimInIssueLane is the issue lane's half of claimInLane. known is false
-// when the lane could not be read: there is no status snapshot yet, or the
-// rework tracker the author-owned half reads could not be built.
-func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number int) (string, bool, bool) {
+// claimInIssueLane is the issue lane's half of claimInLane. login is the
+// claiming worker's verified identity: the fix queue's own rows re-read, for
+// that login alone, the dispatch restrictions the relay path enforces on
+// them. known is false when the lane could not be read: there is no status
+// snapshot yet, or the rework tracker the author-owned half reads could not
+// be built.
+func (s *Server) claimInIssueLane(ctx context.Context, login, role, repo string, number int) (string, bool, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -2858,7 +2875,95 @@ func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number
 	// An author-owned rework PR is in the lane without being an actionable
 	// issue: the fix list carries it (contribute_author_owned_lane.go), so the
 	// claim must be accepted here too instead of answering not_in_lane.
-	return s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
+	canonical, admitted, known := s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
+	if admitted {
+		return canonical, true, true
+	}
+	// The fix queue's own rows (fix_ci/fix_review with no stage) are listed
+	// to this lane like every other source, so a claim of one must land too:
+	// without this rung a lane worker that listed the row was answered
+	// not_in_lane on every poll and never took it, while only the relay's
+	// selectFixTask served it (hivecommons/hive#27099).
+	if canonical, ok := s.claimInFixQueueLane(ctx, login, role, repo, number); ok {
+		return canonical, true, true
+	}
+	if !known {
+		// The rework tracker could not be read: the lane's answer is unknown
+		// rather than empty, exactly as the author-owned rung reported it.
+		return "", false, false
+	}
+	return "", false, true
+}
+
+// claimInFixQueueLane re-reads the fix queue's own half of the issue lane at
+// CLAIM time and reports whether repo#number is a row the lane lists from the
+// fix queue itself (a fix_ci/fix_review row with no stage, the half the
+// websocket's selectFixTask also serves to relays). The board's 070 rows keep
+// their own admission above (claimInFixingLane), and a pull request the board
+// already offers or withholds is excluded here by the same key
+// clankerIssueLaneItems excludes it with, so the listing and the claim agree
+// on every row. login is the claiming worker: the rung also re-reads, for
+// that login alone, the dispatch restrictions the relay path enforces on the
+// same rows (takeableFixes) — a row the login is push-held from or cannot
+// push with its own credential is not admitted, because the claim lends no
+// key, and a row carrying the author's recorded direction is admitted to its
+// author alone — unless a fixer already reported nothing to push on its head,
+// which the relay path refuses the author too (takeableFixes). It returns the
+// canonical repository spelling the fix queue carries.
+func (s *Server) claimInFixQueueLane(ctx context.Context, login, role, repo string, number int) (string, bool) {
+	hub := s.contributeHub
+	if hub == nil {
+		return "", false
+	}
+	want := normalizeClankerLaneRepo(repo)
+	fixingItems, fixingWithheld := s.clankerFixingLaneItems(ctx, role)
+	queued := make(map[string]bool, len(fixingItems)+len(fixingWithheld))
+	for _, it := range fixingItems {
+		queued[clankerLaneClaimKey(role, it.Repo, it.Number)] = true
+	}
+	for _, w := range fixingWithheld {
+		queued[clankerLaneClaimKey(role, w.Repo, w.Number)] = true
+	}
+	items, fixWithheld := s.clankerFixLaneItems(ctx, role)
+	for _, it := range clankerFixQueueItemsExcluding(items, queued) {
+		if it.Number == number && laneRepoMatches(it.Repo, want) {
+			if !hub.fixQueueRowClaimableBy(ctx, login, it.Repo, it.Number) {
+				return "", false
+			}
+			return it.Repo, true
+		}
+	}
+	// A directed row the listing withholds from workers generally
+	// (withheldReasonAuthorDirection) is still the author's own to claim: the
+	// relay path offers it to the author's relay alone
+	// (contribute_fix_push_access.go), so the claim admits the author and
+	// nobody else, under the same push rule as every other row.
+	for _, w := range fixWithheld {
+		if w.Reason != withheldReasonAuthorDirection || w.Number != number || !laneRepoMatches(w.Repo, want) {
+			continue
+		}
+		if queued[clankerLaneClaimKey(role, w.Repo, w.Number)] {
+			continue
+		}
+		if !strings.EqualFold(w.ClaimedBy, login) {
+			return "", false
+		}
+		// The listing withholds a directed row before its nothing-to-push
+		// check runs (clankerFixLaneItems names the direction first), but
+		// the relay path applies that check to the author's own row too
+		// (takeableFixes → laneNoWorkWithheld), so the claim re-reads it
+		// here: a head a fixer already reported nothing to push on
+		// (hivecommons/hive#25979) is not the author's to take back through
+		// the lane either (hivecommons/hive#27099 review).
+		if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), w.Repo, w.Number, s.lanePRHead(ctx, w.Repo, w.Number), "", ""); held {
+			return "", false
+		}
+		if !hub.fixQueueRowClaimableBy(ctx, login, w.Repo, w.Number) {
+			return "", false
+		}
+		return w.Repo, true
+	}
+	return "", false
 }
 
 // canonicalLaneRepo resolves a caller's repo spelling to the status snapshot's

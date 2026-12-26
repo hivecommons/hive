@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 )
 
 // shippedRoles are the agent roles the repository ships: the ACMM packs plus
@@ -487,6 +489,233 @@ func TestRoleWorkSurfaceOffersOnlyLaneWork(t *testing.T) {
 		map[string]any{"role": "scanner", "repo": "repo1", "number": 1})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("short-name claim of a held item = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+// TestRoleWorkClaimAdmitsListedFixQueueRow pins the fix-queue half of the
+// issue lane's claim answer (hivecommons/hive#27099 review): the lane lists
+// the fix queue's own rows (fix_ci/fix_review with no stage — the half the
+// websocket's selectFixTask serves to relays), so a claim of one from a lane
+// worker must land instead of answering not_in_lane on every poll. The
+// one-PR-one-fixer rule still governs the claimed row: a second worker is
+// refused as held, by name.
+func TestRoleWorkClaimAdmitsListedFixQueueRow(t *testing.T) {
+	s := roleWorkTestServer(t)
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 9, HeadSHA: "dead00beef", Title: "checks failing",
+		Cause: fixqueue.Cause{Signature: "check-failing:9"},
+	})
+	// The row is listed on the scanner lane as the fix queue's own (no
+	// stage: a board 070 row would carry one).
+	items, _, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	var listed *clankerRoleWorkItem
+	for i := range items {
+		if items[i].Number == 9 {
+			listed = &items[i]
+		}
+	}
+	if listed == nil {
+		t.Fatalf("#9 not offered on the scanner lane; items = %+v", items)
+	}
+	if listed.Source != clankerLaneSourceFixCI {
+		t.Fatalf("#9 source = %q, want the fix queue's %q", listed.Source, clankerLaneSourceFixCI)
+	}
+	// The claim lands: the lane must not refuse a row it listed.
+	claimRec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 9, "instance": "worker-1"})
+	if claimRec.Code != http.StatusOK {
+		t.Fatalf("claim of a listed fix-queue row = %d %s, want 200", claimRec.Code, claimRec.Body.String())
+	}
+	var claimBody map[string]any
+	if err := json.Unmarshal(claimRec.Body.Bytes(), &claimBody); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if claimBody["status"] != "claimed" {
+		t.Fatalf("claim status = %v (%s)", claimBody["status"], claimRec.Body.String())
+	}
+	// A second worker is refused as held by name, exactly as on every lane.
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "trusted",
+	})
+	s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "bob", Role: "scanner"})
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "bob",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 9, "instance": "worker-2"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "alice") {
+		t.Fatalf("second claim of the fix-queue row = %d %s, want 409 naming alice", rec.Code, rec.Body.String())
+	}
+}
+
+// TestRoleWorkClaimAppliesFixQueueDispatchRestrictions pins the claim-side
+// restrictions of the fix-queue rung (hivecommons/hive#27099 review): the
+// relay dispatch path refuses a directed row to every login but its author
+// and skips rows the asking login cannot push (takeableFixes), so the lane
+// must not admit them either. A row carrying the author's recorded direction
+// is withheld from the lane's offer and refused to another worker's claim
+// while the author's own claim lands, and a row the claiming login cannot
+// push with its own credential is not admitted, because the claim lends no
+// key.
+func TestRoleWorkClaimAppliesFixQueueDispatchRestrictions(t *testing.T) {
+	s := roleWorkTestServer(t)
+	// A directed row: the fix queue bound it to its author (bob) by a
+	// recorded direction (contribute_author_direction.go).
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 21, HeadSHA: "dead21beef", Title: "direction recorded",
+		Cause: fixqueue.Cause{Signature: authorDirectionReason}, Owner: "bob",
+	})
+	// An ordinary fix-queue row, claimable by whoever can push it.
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 22, HeadSHA: "dead22beef", Title: "checks failing",
+		Cause: fixqueue.Cause{Signature: "check-failing:22"},
+	})
+	// The directed row is withheld, not offered; the ordinary row is offered.
+	items, withheldRows, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	offered := map[int]bool{}
+	for _, it := range items {
+		offered[it.Number] = true
+	}
+	if offered[21] {
+		t.Fatalf("#21 offered on the scanner lane; items = %+v", items)
+	}
+	if !offered[22] {
+		t.Fatalf("#22 not offered on the scanner lane; items = %+v", items)
+	}
+	var directed *clankerRoleWorkWithheld
+	for i := range withheldRows {
+		if withheldRows[i].Number == 21 {
+			directed = &withheldRows[i]
+		}
+	}
+	if directed == nil {
+		t.Fatalf("#21 not withheld on the scanner lane; withheld = %+v", withheldRows)
+	}
+	if directed.Reason != withheldReasonAuthorDirection || !strings.EqualFold(directed.ClaimedBy, "bob") {
+		t.Fatalf("#21 withheld row = %+v, want %q for bob", directed, withheldReasonAuthorDirection)
+	}
+	// Another worker's claim of the directed row is refused: the row is not
+	// in the lane for alice.
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 21, "instance": "worker-1"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("foreign claim of a directed row = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode refusal: %v", err)
+	}
+	if body["status"] != "not_in_lane" {
+		t.Fatalf("foreign claim of a directed row status = %v (%s)", body["status"], rec.Body.String())
+	}
+	// The author's own claim of the directed row lands.
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "trusted",
+	})
+	s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "bob", Role: "scanner"})
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "bob",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 21, "instance": "worker-2"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("author's claim of a directed row = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	body = map[string]any{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if body["status"] != "claimed" {
+		t.Fatalf("author's claim of a directed row status = %v (%s)", body["status"], rec.Body.String())
+	}
+	// A row the claiming login cannot push with its own credential is not
+	// admitted: the claim lends no key, so a denied access answer refuses
+	// the row rather than handing out work the turn can only fail at.
+	s.contributeHub.fixPushAccessHook = fixAccessByLogin(map[string]fixAccess{"alice": fixAccessDenied}, fixAccessAllowed)
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 22, "instance": "worker-3"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("claim of an unpushable row = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	body = map[string]any{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode refusal: %v", err)
+	}
+	if body["status"] != "not_in_lane" {
+		t.Fatalf("claim of an unpushable row status = %v (%s)", body["status"], rec.Body.String())
+	}
+}
+
+// TestRoleWorkClaimRefusesDirectedRowWithStandingNoWork pins the low leftover
+// of the fix-queue rung's dispatch restrictions (hivecommons/hive#27099
+// review): the listing withholds a directed row as the author's direction
+// before its nothing-to-push check runs (clankerFixLaneItems), so the author's
+// branch of the claim must re-read that record itself — the relay path
+// (takeableFixes) skips a head a fixer reported nothing to push on for the
+// author's own relay too (hivecommons/hive#25979), so the author's claim must
+// not take back a head the lane has already answered.
+func TestRoleWorkClaimRefusesDirectedRowWithStandingNoWork(t *testing.T) {
+	s := roleWorkTestServer(t)
+	// A directed row: the fix queue bound it to its author (bob) by a
+	// recorded direction, and a fixer already judged its head nothing to
+	// push.
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 31, HeadSHA: "dead31beef", Title: "direction recorded",
+		Cause: fixqueue.Cause{Signature: authorDirectionReason}, Owner: "bob",
+	})
+	if !s.clankerLaneClaims().recordNoWork("myorg/repo1", 31, clankerLaneNoWork{HeadSHA: "dead31beef", Outcome: clankerLaneOutcomeNoWorkNeeded}) {
+		t.Fatal("recording the outcome must succeed")
+	}
+	// The row is withheld from the lane's offer as the author's direction
+	// (the listing names the direction first, so the no-work record does not
+	// get its own row here) and never offered to workers generally.
+	items, withheldRows, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	for _, it := range items {
+		if it.Number == 31 {
+			t.Fatalf("#31 offered on the scanner lane; items = %+v", items)
+		}
+	}
+	var directed *clankerRoleWorkWithheld
+	for i := range withheldRows {
+		if withheldRows[i].Number == 31 {
+			directed = &withheldRows[i]
+		}
+	}
+	if directed == nil || directed.Reason != withheldReasonAuthorDirection {
+		t.Fatalf("#31 withheld row = %+v, want %q", directed, withheldReasonAuthorDirection)
+	}
+	// The author's own claim is refused all the same: the head carries a
+	// standing nothing-to-push record, exactly the row the relay path skips.
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "trusted",
+	})
+	s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "bob", Role: "scanner"})
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "bob",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 31, "instance": "worker-1"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("author's claim of a directed no-work row = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode refusal: %v", err)
+	}
+	if body["status"] != "not_in_lane" {
+		t.Fatalf("author's claim of a directed no-work row status = %v (%s)", body["status"], rec.Body.String())
+	}
+	// Once the head moves the record lifts with it and the author's claim
+	// lands again: the refusal follows the record, not the row.
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 31, HeadSHA: "dead31feed", Title: "direction recorded",
+		Cause: fixqueue.Cause{Signature: authorDirectionReason}, Owner: "bob",
+	})
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "bob",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 31, "instance": "worker-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("author's claim after the head moved = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	body = map[string]any{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if body["status"] != "claimed" {
+		t.Fatalf("author's claim after the head moved status = %v (%s)", body["status"], rec.Body.String())
 	}
 }
 
