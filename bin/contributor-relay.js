@@ -8783,16 +8783,39 @@ function forEachRecordSince(file, sinceMs, visit) {
   }
 }
 
+// recordMessageId reads a transcript record's message id: claude (and the
+// litellm transcripts that share its shape) stamps one on every assistant
+// message; omp records carry none. Claude Code can write several JSONL lines
+// for one assistant message — a partial turn followed by its completed
+// record — each repeating the same id and usage block (#27203), so the usage
+// sum deduplicates on it and one message counts once. Null when the record
+// carries none, in which case the record always counts.
+function recordMessageId(obj) {
+  const id = obj && obj.message && typeof obj.message === 'object' ? obj.message.id : null;
+  return typeof id === 'string' && id ? id : null;
+}
+
 // sumUsageSince sums the token-count fields of the records that belong to
 // this task (#22331): classify names the role a record belongs to
 // ('executor' | 'prewalk' | 'advisor', '' to skip it); usageOf extracts the
-// record's token block. Returns per-role sums keyed by role, only for roles
-// that saw at least one count, or null when the file holds nothing usable.
+// record's token block. A message id repeated across lines counts once, its
+// newest line winning (#27203). Returns per-role sums keyed by role, only
+// for roles that saw at least one count, or null when the file holds
+// nothing usable.
 function sumUsageSince(file, sinceMs, classify, usageOf) {
   const totals = {};
+  const countedMessageIds = new Set();
   forEachRecordSince(file, sinceMs, (obj) => {
     const block = usageOf(obj);
     if (!block) return;
+    // forEachRecordSince visits newest lines first, so the first line seen
+    // for a message id is its most recent write: count that one and skip the
+    // older repeats of the same message (#27203).
+    const messageId = recordMessageId(obj);
+    if (messageId) {
+      if (countedMessageIds.has(messageId)) return;
+      countedMessageIds.add(messageId);
+    }
     const role = classify(obj);
     if (!role) return;
     const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });

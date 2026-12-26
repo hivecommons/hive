@@ -9700,6 +9700,48 @@ test('#22331: claude terminal usage sums only the turns written since the task b
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+// #27203: Claude Code can write several JSONL lines for one assistant
+// message, each repeating the same message.id and usage block. A claude
+// assistant turn carrying a message id the test controls.
+function claudeUsageTurnWithId(id, usage, timestamp) {
+  const turn = claudeUsageTurn('claude-opus-5-20260101', usage, timestamp);
+  turn.message.id = id;
+  return turn;
+}
+
+test('#27203: one assistant message repeated across transcript lines counts once', () => {
+  const repeated = claudeUsageTurnWithId('msg_01 repeat-me', { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 25 }, '2026-12-08T10:05:00Z');
+  const fx = makeClaudeFixture([
+    claudeUsageTurnWithId('msg_01 earlier-turn', { input_tokens: 500, output_tokens: 50 }, '2026-12-08T10:03:00Z'),
+    repeated,
+    JSON.parse(JSON.stringify(repeated)), // the same message written a second time
+    claudeUsageTurnWithId('msg_01 later-turn', { input_tokens: 2000, output_tokens: 200 }, '2026-12-08T10:10:00Z'),
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {
+      usage: {
+        executor: { input_tokens: 3500, output_tokens: 350, cache_read_tokens: 50, cache_write_tokens: 25 },
+      },
+    }, 'the repeated message must be summed once, not once per line');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#27203: a message id repeated with a partial and a completed line counts the completed one', () => {
+  const fx = makeClaudeFixture([
+    claudeUsageTurnWithId('msg_01 partial', { input_tokens: 100, output_tokens: 10 }, '2026-12-08T10:05:00Z'),
+    claudeUsageTurnWithId('msg_01 partial', { input_tokens: 1000, output_tokens: 100 }, '2026-12-08T10:05:01Z'),
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(),
+      { usage: { executor: { input_tokens: 1000, output_tokens: 100 } } },
+      'the newest line for a message id is its completed record and wins');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
 test('#22331: a backend whose transcript exposes no token counts sends no usage at all', () => {
   const relay = loadRelay({ backend: 'codex', model: '' });
   try {
