@@ -1423,10 +1423,11 @@ farm that takes pull requests before issues but still takes issues sets
 The lists are read the way `bin/scanner-worker.sh` reads
 `HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
 matched exactly, `*` for every source. Two things differ. An empty farm
-allowlist means every source, which is also the scanner worker's default
-since [#26319](https://github.com/hivecommons/hive/issues/26319) retired the
-source split (narrow the worker with the lane-only list if a relay pool
-beside it should keep the issues). And a LISTED scanner-worker allowlist
+allowlist means every source, where the scanner worker's default is the
+lane-only list (the relay's local mode sandboxes public issue text and the
+lane worker does not yet, so issue work stays with a relay pool; widen the
+worker to `*` only for a pool with no relay beside it). And a LISTED
+scanner-worker allowlist
 never takes a row with no `source`, where the farm counts
 such a row as its role's default source: `review_queue` for the reviewer role
 (a row in the review-queue shape carries none) and `issue_lane` for any other
@@ -1744,16 +1745,18 @@ The lane carries the same sources the websocket relay serves
 (`rework_author_owned`), the board's stage-070 fixing rows
 (`fix_review`/`fix_conflict`/`fix_ci`) and the scanner's stale-claim
 takeovers (`stale_claim`); the fixing and stale-claim rows are never served
-by `selectTask`/`selectFixTask`. The worker's REST poll takes **every**
-source by default
-([#26319](https://github.com/hivecommons/hive/issues/26319) step 7 retired
-the old source split), so one pool of these workers is a whole scanner
-fleet: the hub's one-issue and one-fixer rules, not a client-side allowlist,
-keep a relay and a worker off the same item.
-`HIVE_SCANNER_REST_SOURCES` narrows the poll to named sources for an
-operator who keeps issue work on a websocket relay pool beside the worker —
-set it to `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`
-to restore the old lane-only split.
+by `selectTask`/`selectFixTask`. The worker's REST poll keeps the lane-only
+sources as its default for the scanner
+(`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`): the
+relay's local mode sandboxes a turn on public issue text and the lane worker
+does not yet, so issue work stays on a relay pool beside the worker — the
+same reason the local launcher starts the issue roles as relays.
+`HIVE_SCANNER_REST_SOURCES` widens the poll: `*` is every source, for a
+scanner pool with no relay beside it (the k8s template pins it, because a
+pod runs no relay — one pool is then the whole scanner fleet). The hub's
+one-issue and one-fixer rules, not a client-side allowlist, are what keep a
+relay and a worker off the same item, so a widened pool costs a relay a
+pass-over, never double work.
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
 claim admits under the fix queue's own dispatch restrictions, applied to the
@@ -1804,9 +1807,9 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 `rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
 `rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
-`no_matching_work`, not `queue_empty`. The REST poll takes every source by
-default (see above); a narrowed `HIVE_SCANNER_REST_SOURCES` is the only
-thing that leaves a source to the relay alone.
+`no_matching_work`, not `queue_empty`. The REST poll's default already
+leaves the relay's sources to the relay (see above); a widened
+`HIVE_SCANNER_REST_SOURCES` is the only thing that takes them from it.
 `bin/reviewer-farm.sh` reads its own source lists the same way
 (`HIVE_REVIEWER_FARM_SOURCES`, `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` and
 `HIVE_REVIEWER_FARM_PREFER_SOURCES`, described with the reviewer farm above). The lane's own `withheld` rows are never in `items`, and an item

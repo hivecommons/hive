@@ -27,10 +27,10 @@ export HIVE_SCANNER_POLL_SEC=1
 export HIVE_SCANNER_CLAIM_TTL=1800
 export HIVE_SCANNER_TOKEN=test-token
 # The claim-mechanics cases below use generic lane rows without a `source`, so
-# they opt into "every source" — which is also the real default since
-# hivecommons/hive#26319 step 7 retired the source split. The narrowing cases
-# (13, 19g) set the lane-only list explicitly to exercise the knob that kept
-# the old split.
+# they opt into "every source" (an item with no source is never assumed ours,
+# so the lane-only default would drop those rows). The scanner's real default
+# is the lane-only list (cases 11 and 20, unset here); the narrowing cases
+# (13, 19g) set the list explicitly to exercise the knob.
 export HIVE_SCANNER_REST_SOURCES="*"
 # The cases below pin WHICH item a worker takes, so they walk the lane exactly
 # as it is listed. The DEFAULT (each worker walks a priority tier in its own
@@ -878,12 +878,14 @@ else
 fi
 rm -f "$claim_answers"
 
-# ── 11. one queue: the default takes issue_lane and rework alike ────────────
-# hivecommons/hive#26319 step 7 retired the source split: the default is every
-# lane source, so a pool of these workers alone is a whole scanner fleet. The
-# hub's one-issue and one-fixer rules (not this allowlist) keep a relay and a
-# worker from double-pulling one item, so nothing here leaves issue_lane to a
-# websocket any more.
+# ── 11. the scanner default leaves issue_lane to the relay ──────────────────
+# hivecommons/hive#27099 review: the lane worker's agent turn has no sandbox
+# for public issue text (the relay's local mode does — the same reason
+# bin/clanker-run.sh starts the issue roles as relays), so with no
+# HIVE_SCANNER_REST_SOURCES set the scanner's default is the lane-only list:
+# the issue_lane row is left for a relay pool and the rework row is taken.
+# The hub's one-issue and one-fixer rules (not this allowlist) keep a relay
+# and a worker from double-pulling one item once an operator widens to `*`.
 state="$(instance case11)"
 : >"$INVOCATIONS"
 reset_requests
@@ -896,15 +898,20 @@ JSON
 env -u HIVE_SCANNER_REST_SOURCES \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case11/ledger" \
   "$WORKER" run --once >"$tmp/case11/out.log" 2>&1
-if [[ "$(cat "$INVOCATIONS")" == "acme/widget#61" ]]; then
-  ok "the default REST poll claims an issue_lane row (the split is retired)"
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#62" ]]; then
+  ok "the default REST poll leaves the issue_lane row and takes the rework row"
 else
-  bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#61 (the head row, any source)"
+  bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#62 (the lane-only row)"
 fi
-if [[ "$(count_requests POST 'acme/widget.*62')" == "0" ]]; then
-  ok "one turn takes one item and leaves the rest of the queue"
+if [[ "$(count_requests POST 'acme/widget.*61')" == "0" ]]; then
+  ok "the issue_lane row is not claimed under the lane-only default"
 else
-  bad "the worker claimed a second row in one turn"
+  bad "the default poll claimed an issue_lane row"
+fi
+if [[ "$(count_requests POST 'role-work/claim')" == "1" ]]; then
+  ok "one turn claims one item and leaves the rest of the queue"
+else
+  bad "the default REST poll made $(count_requests POST 'role-work/claim') claim(s), want 1"
 fi
 if grep -q 'source' "$tmp/case11/state/logs/worker.log"; then
   ok "the claim log names the lane source it took"
@@ -939,12 +946,12 @@ else
   bad "the worker touched a withheld row or missed the offerable one"
 fi
 
-# ── 13. a narrowed allowlist still leaves foreign sources alone ─────────────
-# HIVE_SCANNER_REST_SOURCES remains the operator's narrowing knob: set to the
-# lane-only list it keeps issue work off this poll for a relay pool beside it,
-# and a source the list does not name (here the adjudication lane's) is left
-# untouched, with the log naming the allowlist instead of calling the lane
-# empty.
+# ── 13. a named allowlist still leaves foreign sources alone ────────────────
+# HIVE_SCANNER_REST_SOURCES is the operator's narrowing and widening knob
+# (the lane-only list is the scanner's default again): set to it, issue work
+# stays off this poll for a relay pool beside it, and a source the list does
+# not name (here the adjudication lane's) is left untouched, with the log
+# naming the allowlist instead of calling the lane empty.
 state="$(instance case13)"
 : >"$INVOCATIONS"
 reset_requests
@@ -1429,9 +1436,9 @@ else
   bad "an item of a listed repo was not claimed"
 fi
 
-# The scanner role still leaves a source outside a narrowed allowlist alone,
-# including the adjudication lane's: the default takes every source now
-# (case 11), so an operator keeping the old lane-only split sets the list.
+# The scanner role still leaves a source outside a named allowlist alone,
+# including the adjudication lane's: the lane-only list is the default again
+# (case 11), and a source the list does not name is never this poll's.
 state="$(instance case19g)"
 : >"$INVOCATIONS"
 reset_requests
@@ -1445,18 +1452,20 @@ else
   bad "a scanner worker took adjudication work outside its allowlist"
 fi
 
-# ── 20. the default takes every lane source, issue_lane included ───────────
-# hivecommons/hive#26319 step 7 retired the source split: with no
-# HIVE_SCANNER_REST_SOURCES set the default is `*`, so the one pick this run
-# makes is the lane's head row whatever its source, and a pool of these
-# workers alone is a whole scanner fleet. The rows the old default kept for
-# the websocket (issue_lane, and a fix-queue row's fix_* tag with no stage)
-# are candidates like every other: the hub's one-issue and one-fixer rules,
-# not this allowlist, are what keeps a relay and a worker apart on one item.
-# The head row here is a fix-queue row (fix_ci with no stage): the hub admits
-# a claim on a listed one (claimInFixQueueLane, pinned by
+# ── 20. the scanner default is lane-only; `*` takes the head row, fix queue
+# included ────────────────────────────────────────────────────────────────────
+# hivecommons/hive#27099 review: with no HIVE_SCANNER_REST_SOURCES set the
+# scanner's default is the lane-only list, so of this lane the worker takes
+# the first row that list serves (#81, a board fix_review row) and leaves the
+# fix-queue head row (#79, fix_ci with no stage) and the issue_lane row (#80)
+# to the relay. An operator widening to `*` (the k8s template's pin, a pool
+# with no relay beside it) makes every row a candidate: the one pick that run
+# makes is the lane's head row whatever its source — and the hub now admits
+# a claim on a listed fix-queue row (claimInFixQueueLane, pinned by
 # TestRoleWorkClaimAdmitsListedFixQueueRow in src/pkg/dashboard), so the
-# stub's accepted claim answers what production now does.
+# stub's accepted claim answers what production does. The hub's one-issue and
+# one-fixer rules, not this allowlist, are what keeps a relay and a worker
+# apart on one item.
 state="$(instance case20)"
 : >"$INVOCATIONS"
 reset_requests
@@ -1474,15 +1483,42 @@ JSON
 env -u HIVE_SCANNER_REST_SOURCES \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case20/ledger" \
   "$WORKER" run --once >"$tmp/case20/out.log" 2>&1
-if [[ "$(cat "$INVOCATIONS")" == "acme/widget#79" ]]; then
-  ok "the default claims the lane's head row, whatever its source"
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#81" ]]; then
+  ok "the lane-only default takes the first row it serves, not the head row"
 else
-  bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#79 (the head row)"
+  bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#81 (the first lane-only row)"
+fi
+if [[ "$(count_requests POST 'acme/widget.*79')" == "0" && "$(count_requests POST 'acme/widget.*80')" == "0" ]]; then
+  ok "the default leaves the fix-queue row and the issue_lane row to the relay"
+else
+  bad "the lane-only default claimed a fix-queue or issue_lane row"
+fi
+state="$(instance case20b)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":7,"offerable_total":7,"items":[
+  {"repo":"acme/widget","number":79,"claim_key":"k79","source":"fix_ci"},
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane"},
+  {"repo":"acme/widget","number":81,"claim_key":"k81","source":"fix_review","stage":"070-fixing"},
+  {"repo":"acme/widget","number":82,"claim_key":"k82","source":"fix_conflict","stage":"070-fixing"},
+  {"repo":"acme/widget","number":83,"claim_key":"k83","source":"fix_ci","stage":"070-fixing"},
+  {"repo":"acme/widget","number":84,"claim_key":"k84","source":"stale_claim"},
+  {"repo":"acme/widget","number":85,"claim_key":"k85","source":"rework_author_owned"}
+]}
+JSON
+env HIVE_SCANNER_REST_SOURCES="*" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case20b/ledger" \
+  "$WORKER" run --once >"$tmp/case20b/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#79" ]]; then
+  ok "a widened `*` poll claims the lane's head row, a fix-queue row included"
+else
+  bad "widened worker took '$(cat "$INVOCATIONS")', want acme/widget#79 (the head row)"
 fi
 if [[ "$(count_requests POST 'role-work/claim')" == "1" ]]; then
   ok "one turn claims one item and leaves the rest of the lane"
 else
-  bad "the default REST poll made $(count_requests POST 'role-work/claim') claim(s), want 1"
+  bad "the widened REST poll made $(count_requests POST 'role-work/claim') claim(s), want 1"
 fi
 
 # ── 21. a turn that may not push says so, and the release carries it ────────

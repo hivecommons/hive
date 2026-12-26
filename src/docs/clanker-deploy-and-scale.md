@@ -11,8 +11,10 @@ item at a time and releases it when done. Since
 [#26319](https://github.com/hivecommons/hive/issues/26319) the reviewer and
 the issue roles run either way; the ci, adjudication and cadence lanes are
 served by the lane worker alone (a relay asking for one is refused). The
-lane worker is the one this page starts, because one pool of them is a whole
-fleet.
+lane worker is the one this page starts; a scanner worker pool is the whole
+scanner fleet once widened to every source (below — its default leaves issue
+work to a relay, whose local mode sandboxes the turn, because the lane
+worker's turn is not sandboxed yet).
 
 This page is the short path: get one reviewer and one scanner working, then
 scale. Every setting is explained in full in
@@ -71,15 +73,19 @@ read -rs token   # paste the GitHub token for <login>, then press Enter
 (umask 077; printf '%s\n' "$token" > ~/.config/hive/scanner-token)
 unset token
 echo 'HIVE_URL=https://<your-hive-url>' > ~/.config/hive/reviewer-farm.env
-echo 'HIVE_URL=https://<your-hive-url>' > ~/.config/hive/scanner-worker.env
+printf '%s\n' 'HIVE_URL=https://<your-hive-url>' 'HIVE_SCANNER_REST_SOURCES=*' \
+  > ~/.config/hive/scanner-worker.env
 ```
 
 `read -rs` takes the token from the keyboard, not the command line, so it never
-lands in the shell history. The scanner worker takes every kind of scanner
-work by default (`HIVE_SCANNER_REST_SOURCES` defaults to `*` since
-[#26319](https://github.com/hivecommons/hive/issues/26319) retired the source
-split); narrow it only if you also run scanner relays
-(see [Relays](#relays-instead-of-lane-workers)).
+lands in the shell history. `HIVE_SCANNER_REST_SOURCES=*` lets this lone
+scanner worker take every kind of scanner work, issues included. The
+scanner's default without it is the lane-only list (rework, the board's
+fixing rows, stale-claim takeovers), because the lane worker's turn is not
+sandboxed for public issue text while a relay's local mode is — leave the
+default when a scanner relay pool runs beside the worker
+(see [Relays](#relays-instead-of-lane-workers)); the hub's one-issue and
+one-fixer rules keep the two from double-pulling either way.
 
 **4. Check that the hive admits you, then start one worker of each.**
 
@@ -130,10 +136,13 @@ bin/clanker-run.sh --stop --all
 ```
 
 A scanner relay is handed issues and pull request fixes; the lane worker's
-poll takes every source by default, so relays and workers share one queue and
-the hub's one-issue and one-fixer rules keep them off the same item. An
-operator who wants the old split back (issue work on the relays only) sets
-`HIVE_SCANNER_REST_SOURCES` to the lane-only list on the workers.
+poll keeps the lane-only sources as its default, so a mixed fleet shares one
+queue — the relay takes the issues (its local mode sandboxes the turn on
+public issue text; the lane worker does not yet) and the worker takes rework,
+the board's fixing rows and stale-claim takeovers, while the hub's one-issue
+and one-fixer rules keep them off the same item. A worker pool with no relay
+beside it sets `HIVE_SCANNER_REST_SOURCES=*` to take every source (the k8s
+template pins it, because a pod runs no relay).
 
 ### Different roles under one login
 

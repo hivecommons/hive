@@ -11,22 +11,27 @@
 # hive's (GET /api/contribute/role-work and POST /api/contribute/role-work/
 # {claim,renew,release}), not a local review queue.
 #
-# ONE QUEUE, TWO CONSUMERS. A scanner pod may run the contribution relay too,
+# ONE BOOK, TWO CONSUMERS. A scanner pod may run the contribution relay too,
 # and that websocket serves issues (selectTask) and the fix queue
 # (selectFixTask). The REST lane carries those SAME sources as well as the
 # ones ContributeWSHub.selectFixTask never serves: author-owned rework at
 # stage/072 (source `rework_author_owned`), the board's stage-070 fixing rows
 # (sources `fix_review`, `fix_conflict`, `fix_ci`) and the scanner's
-# stale-claim takeovers (source `stale_claim`) are reachable ONLY here. This
-# poll takes every lane source by default, so a fleet can be relays, workers
-# or both: the hub's one-issue and one-PR-one-fixer rules decide a race on one
-# item under one lock, whichever channel the contenders came through (a claim
-# on an item a relay is working answers `held` by name, and a relay is never
-# handed an item a lane worker holds), so a second consumer on the same queue
-# costs a pass-over, never double work. HIVE_SCANNER_REST_SOURCES narrows the
-# poll to named lane `source` values for an operator who wants the old split
-# (issue work on the websocket, everything else here); `*`, the default, is
-# every source (hivecommons/hive#26319 step 7).
+# stale-claim takeovers (source `stale_claim`) are reachable ONLY here. The
+# hub's one-issue and one-PR-one-fixer rules decide a race on one item under
+# one lock, whichever channel the contenders came through (a claim on an item
+# a relay is working answers `held` by name, and a relay is never handed an
+# item a lane worker holds), so a fleet can be relays, workers or both and a
+# second consumer on the same queue costs a pass-over, never double work.
+# What still differs per channel is the sandbox: the relay's local mode
+# sandboxes a turn on public issue text and this worker does not yet (the
+# same reason bin/clanker-run.sh starts the issue roles as relays,
+# hivecommons/hive#27099 review), so for ROLE=scanner this poll defaults to
+# the lane-only sources below and leaves issue_lane to a relay pool.
+# HIVE_SCANNER_REST_SOURCES widens it: `*` is every source, for a scanner
+# pool with no relay beside it (bin/clanker-worker-k8s.sh pins it, because a
+# pod runs no relay). Every other role's lane
+# is served by this poll alone, so those roles default to `*`.
 #
 # Priority is the hive's. The lane arrives already ranked, and this worker
 # keeps the hive's priority tiers (end_user, priority_tier) in ARRAY ORDER. It
@@ -85,14 +90,21 @@
 #                                never slower than a third of the hub lease
 #   HIVE_SCANNER_LANE_LIMIT      lane page size (default 50)
 #   HIVE_SCANNER_REST_SOURCES    comma-separated lane `source` values this REST
-#                                poll may claim. Default `*`: every source, so
-#                                one pool of these workers is a whole scanner
-#                                fleet (the hub's one-issue and one-fixer rules
-#                                keep it from double-pulling against a relay).
-#                                Set the lane-only list
+#                                poll may claim. Default for ROLE=scanner:
 #                                `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`
-#                                to keep issue work on a websocket relay pool
-#                                beside this worker.
+#                                (rework, the board's stage-070 fixing rows
+#                                and the scanner's stale-claim takeovers —
+#                                the sources the websocket cannot serve),
+#                                because the lane worker has no sandbox for
+#                                public issue text while the relay's local
+#                                mode does, so issue work stays on a relay
+#                                pool beside this worker. `*` means every
+#                                source: set it for a scanner pool with no
+#                                relay beside it (a lone worker pool is then
+#                                the whole scanner fleet; the k8s template
+#                                pins it). Every role other than scanner
+#                                defaults to `*` (no websocket shares its
+#                                lane).
 #   HIVE_SCANNER_REPOS           optional comma-separated allowlist of repos
 #                                (owner/name, or owner/* for every repository
 #                                of an owner, the spelling the credential
@@ -298,15 +310,21 @@ else
 fi
 LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
 POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
-# Every lane source by default, for every role (hivecommons/hive#26319
-# step 7): the contribution websocket serves issues (selectTask) and the fix
-# queue (selectFixTask) to relays, but the hub's one-issue and one-fixer
-# rules already serialize the two consumers on one item, so this poll takes
-# the whole lane — a fleet of these workers alone is a complete scanner
-# fleet, and one mixed with relays costs a pass-over, never double work.
-# HIVE_SCANNER_REST_SOURCES narrows the poll to the lane-only sources for an
-# operator who keeps issue work on a websocket relay pool beside it.
-REST_SOURCES_DEFAULT="*"
+# Lane-only by default for the scanner: the contribution websocket serves
+# issues (selectTask) and the fix queue (selectFixTask) to relays, whose
+# local mode sandboxes the turn; this worker's agent turn is not sandboxed
+# yet, so issue_lane stays off its default poll (hivecommons/hive#27099
+# review — the same reason bin/clanker-run.sh starts the issue roles as
+# relays). An operator running this worker with no relay beside it widens to
+# `*` (all lane sources, the k8s template's pin) and the two channels
+# collapse into this one; the hub's one-issue and one-fixer rules keep a
+# relay and this worker from double-pulling either way.
+REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim"
+# Only the scanner shares its lane with a websocket relay. Every other role's
+# lane is served by this poll alone, so nothing is left out of it.
+if [[ "$ROLE" != "scanner" ]]; then
+  REST_SOURCES_DEFAULT="*"
+fi
 REST_SOURCES="${HIVE_SCANNER_REST_SOURCES:-$REST_SOURCES_DEFAULT}"
 # Optional comma-separated allowlist of owner/name repos (lane_rows).
 REPOS="${HIVE_SCANNER_REPOS:-}"
@@ -577,10 +595,11 @@ lane_json() {
 # source is NOT assumed ours: the lane always tags its rows, and treating
 # an untagged row as ours would claim rows the allowlist never named.
 # A `fix_*` row with no `.stage` is the fix queue's, not a board stage-070
-# row: a listed allowlist leaves it alone (the websocket serves it, and the
-# issue-lane claim has no admission for it — it answers not_in_lane), so only
-# `*` takes it, and the claim endpoint then says so. The board-derived
-# fixing rows always carry their stage slug.
+# row: a listed allowlist names the board's fixing rows (which carry their
+# stage slug), so it leaves the fix queue's own rows to the websocket relay
+# that serves them; `*` takes them too, and the lane's claim admits them
+# under the fix queue's own dispatch restrictions
+# (claimInFixQueueLane, hivecommons/hive#27099).
 # shellcheck disable=SC2016 # the jq program must not expand in the shell
 REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allowed
   | .items[]?
@@ -1384,10 +1403,10 @@ one_cycle() {
     return 0
   fi
   # The lane may carry sources this poll's allowlist
-  # (HIVE_SCANNER_REST_SOURCES) narrows out — an operator keeping issue work
-  # on a websocket relay pool beside this worker. The default takes every
-  # source: the hub's one-issue and one-fixer rules keep the two channels
-  # from double-pulling.
+  # (HIVE_SCANNER_REST_SOURCES, lane-only by default for the scanner) narrows
+  # out — issue work left to a websocket relay pool beside this worker. The
+  # hub's one-issue and one-fixer rules keep the two channels from
+  # double-pulling whatever the allowlist says.
   rows="$(lane_rows "$(lane_claims_order <<<"$lane")")"
   candidates="$(printf '%s' "$rows" | grep -c . 2>/dev/null || true)"
   [[ -n "$candidates" ]] || candidates=0

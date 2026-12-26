@@ -379,6 +379,17 @@ YAML
             - name: HIVE_SCANNER_POLICY
               value: ${IMAGE_POLICY_DIR}/scanner.md
 YAML
+    if [[ "$ROLE" == "scanner" ]]; then
+      cat <<YAML
+            # A pod runs no relay beside this worker, so every lane source is
+            # served by this poll: the scanner worker's own default is
+            # lane-only (it leaves issue work to a relay whose local mode
+            # sandboxes it, because the lane worker does not yet), and this
+            # pod has no relay to leave it to.
+            - name: HIVE_SCANNER_REST_SOURCES
+              value: "*"
+YAML
+    fi
   fi
   cat <<YAML
           envFrom:
