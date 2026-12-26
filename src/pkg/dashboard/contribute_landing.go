@@ -6725,9 +6725,14 @@ function workIsRework(w){
   if(w.who==='hive'&&(w.activity==='rework'||w.activity==='ci_repair'))return true;
   return w.work_kind==='rework'||w.kind==='fix-pr';
 }
-// workIsNew selects fresh work for the New work filter.
+// workIsNew selects fresh work running now for the New work filter: a
+// contributor's issue task or a hive agent fixing an item, unless it is a
+// repair. It checks the kind too, because the hub marks every task that is not
+// a repair work_kind=new. A task resumed after a reconnect can have no kind.
 function workIsNew(w){
-  return false;
+  if(!w||w.status!=='in-progress'||workIsRework(w))return false;
+  if(w.who==='hive')return w.activity==='fixing';
+  return !w.kind||w.kind==='issue';
 }
 // workMatchesScope is the identity half of the Fleet work filter (#6945). The
 // comparison is the SAME one lbRow makes to highlight the viewer's own row in
