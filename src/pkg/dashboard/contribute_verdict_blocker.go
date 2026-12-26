@@ -91,16 +91,24 @@ func (h *ContributeWSHub) recordVerdictBlockerOnForge(ctx context.Context, repo 
 
 // verdictBlockerStillOpen reports that blocker names an open item, read the
 // same way a lane worker's report reads its own (parkLaneIssueOnBlocker):
-// unreadable, missing or closed is not open, and the owner is asked. Used on
-// the dedupe-cache hit, whose "recorded" can outlive the blocker it recorded.
+// unreadable, missing or closed is not open, and the owner is asked. An item
+// in a repository this hive does not manage is never waited on, so it is not
+// read either. Used on the dedupe-cache hit, whose "recorded" can outlive the
+// blocker it recorded.
 func (h *ContributeWSHub) verdictBlockerStillOpen(blocker ghpkg.VerdictBlocker) bool {
-	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil ||
+		h.server.deps.Config == nil || !h.server.deps.Config.IsManagedRepo(blocker.Repo) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), verdictBlockerRecordTimeout)
 	defer cancel()
 	summary, found, err := h.server.deps.GHClient.IssueSummary(ctx, blocker.Repo, blocker.Number)
-	return err == nil && found && summary.State == "open"
+	if err != nil || !found || summary.State != "open" {
+		h.logger.Info("[contribute-ws] blocked verdict: named blocker unreadable, missing or closed; the owner is asked instead",
+			"blocker", blocker.String(), "found", found, "state", summary.State, "error", err)
+		return false
+	}
+	return true
 }
 
 // noteWaitsOnBlocker marks the report on record as waiting for blocker, so the

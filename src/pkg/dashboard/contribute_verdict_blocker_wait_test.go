@@ -2,6 +2,10 @@ package dashboard
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,5 +89,42 @@ func TestARepeatedReportDoesNotWaitOnAClosedBlocker(t *testing.T) {
 	hub.recordVerdictBlocker(task, reason)
 	if !asks() {
 		t.Fatal("report 2: the row waits on a blocker that has closed, want the owner asked")
+	}
+}
+
+// Only an item in a managed repository is read again, and anything but a
+// readable open item asks the owner.
+func TestVerdictBlockerStillOpenReadsOnlyManagedRepos(t *testing.T) {
+	for _, tc := range []struct {
+		name, repo, body string
+		status           int
+		reads            bool
+		want             bool
+	}{
+		{"open", "myorg/repo1", `{"number":8,"state":"open"}`, http.StatusOK, true, true},
+		{"closed", "myorg/repo1", `{"number":8,"state":"closed"}`, http.StatusOK, true, false},
+		{"missing", "myorg/repo1", `{"message":"Not Found"}`, http.StatusNotFound, true, false},
+		{"unreadable", "myorg/repo1", `{"message":"Resource not accessible by integration"}`, http.StatusForbidden, true, false},
+		{"repository this hive does not manage", "elsewhere/tool", `{"number":8,"state":"open"}`, http.StatusOK, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				reads.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer ts.Close()
+			deps := testDeps(t)
+			deps.GHClient = ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, covBLogger())
+			hub := &ContributeWSHub{server: &Server{deps: deps}, logger: covBLogger()}
+			if got := hub.verdictBlockerStillOpen(ghpkg.VerdictBlocker{Repo: tc.repo, Number: 8}); got != tc.want {
+				t.Errorf("still open = %v, want %v", got, tc.want)
+			}
+			if got := reads.Load() > 0; got != tc.reads {
+				t.Errorf("read the blocker = %v, want %v", got, tc.reads)
+			}
+		})
 	}
 }
