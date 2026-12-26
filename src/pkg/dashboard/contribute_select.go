@@ -968,6 +968,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			if lane.Kind == clankerLaneCIQueue || lane.Kind == clankerLaneAdjudication {
 				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
 			}
+			// A cadence role's work is one due turn, served by the same
+			// role-work claim a lane worker makes, never the selector. The
+			// producer gate above usually answers first; this keeps the
+			// refusal true even where that gate does not apply.
+			if lane.Kind == clankerLaneCadence {
+				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is the one turn its cadence lane offers on GET /api/contribute/role-work?role=" + requestedRole + ", never issues from this selector"}
+			}
 			if lane.Kind == clankerLaneNone {
 				h.logger.Warn("[contribute-ws] refusing task: agent role has no work lane",
 					"username", identityOf(c), "role", requestedRole, "reason", lane.Reason)

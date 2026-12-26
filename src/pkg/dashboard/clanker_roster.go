@@ -41,15 +41,18 @@ import (
 // external worker's from its heartbeat phase and the items the ledger pass
 // left on the row.
 const (
-	clankerStateIdle        = "idle"
-	clankerStateWorking     = "working"
-	clankerStateReviewing   = "reviewing"
-	clankerStateClaiming    = "claiming"
-	clankerStateDelivering  = "delivering"
-	clankerStateConnecting  = "connecting"
-	clankerPhaseStarting    = "starting"
-	clankerItemKindReview   = "review"
-	clankerItemKindIssue    = "issue"
+	clankerStateIdle       = "idle"
+	clankerStateWorking    = "working"
+	clankerStateReviewing  = "reviewing"
+	clankerStateClaiming   = "claiming"
+	clankerStateDelivering = "delivering"
+	clankerStateConnecting = "connecting"
+	clankerPhaseStarting   = "starting"
+	clankerItemKindReview  = "review"
+	clankerItemKindIssue   = "issue"
+	// clankerItemKindTurn is a cadence-lane claim (clanker_cadence_lane.go):
+	// the item is the role's due turn, not a pull request or an issue.
+	clankerItemKindTurn     = "turn"
 	clankerClaimStateLive   = "live"
 	clankerClaimStateNone   = "none"
 	clankerTransportExtName = "external"
@@ -158,6 +161,8 @@ func clankerClaimKindForSource(source string) string {
 		return clankerItemKindReview
 	case clankerLaneSourceIssue:
 		return clankerItemKindIssue
+	case string(clankerLaneCadence):
+		return clankerItemKindTurn
 	}
 	return taskKindFixPR
 }

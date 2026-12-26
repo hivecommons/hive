@@ -50,6 +50,15 @@ const (
 	// queue ranks. CI work is per-PR (a failing check on a specific head),
 	// not per-issue, so it cannot be served by the issue lane.
 	clankerLaneCIQueue clankerLaneKind = "ci_queue"
+	// clankerLaneCadence is the cadence lane: the role's unit of work is "a
+	// turn is due", decided by the governor's cadence for the role
+	// (role_cadence.go), so the lane offers exactly one turn item while a
+	// turn may start and nothing while it may not (clanker_cadence_lane.go).
+	// A role whose queue effect is `produces` and whose lane would otherwise
+	// be none (strategist, redteam) resolves here: its turns are the only
+	// work it has, and the lane, claim, presence and scaling surfaces are
+	// the ones every other role already uses.
+	clankerLaneCadence clankerLaneKind = "cadence"
 	// clankerLaneNone means the role has no separable work stream a Clanker
 	// can be handed. Items are never offered for it and the refusal names
 	// Reason.
@@ -201,6 +210,19 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 	case named && spec.Kind == clankerLaneReviewQueue:
 		return spec
 	case named && spec.Kind == clankerLaneNone:
+		// A producer the table marks "none" has one separable unit of work
+		// after all: a turn, when the governor's cadence for the role says
+		// one is due. Its lane is the cadence lane
+		// (hivecommons/hive#26319 step 5), so the role is served by the same
+		// role-work listing, claim protocol, presence call and scaling
+		// signal as every other role instead of a scheduler-only entry
+		// point. A role of any other class (dedupe resolves, brainstorm is
+		// unclassified, supervisor never runs) keeps its none lane: its
+		// turns are not paced by the governor's Clanker cadence, so a
+		// cadence lane would offer a turn on every poll.
+		if cfg.AgentQueueEffect(role) == config.QueueEffectProduces {
+			return clankerLane{Kind: clankerLaneCadence, Source: cadenceLaneSource}
+		}
 		return spec
 	case len(trimNonEmpty(clankerLaneFiltersFor(agent))) > 0:
 		if named {
@@ -273,7 +295,7 @@ func (h *ContributeWSHub) issueMatchesAgentRole(role, repoFull string, issue map
 		// A real hive answers from the table. A legacy or unit-test hub with
 		// no config keeps the historical keyword behaviour below (its role
 		// name is still only a keyword, never a wildcard).
-		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue || kind == clankerLaneAdjudication {
+		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue || kind == clankerLaneAdjudication || kind == clankerLaneCadence {
 			return false
 		}
 	}

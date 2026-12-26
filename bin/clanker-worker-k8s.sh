@@ -467,7 +467,11 @@ data:
 
     File at most @@MAX_ISSUES@@ new issues for work this hive should do, in
     the repositories above. End the turn with one FILED: owner/name#number
-    line per issue filed, or FILED: none.
+    line per issue filed, or FILED: none. When this template runs as a LANE
+    WORKER turn (the Deployment this script emits for the role, whose cadence
+    lane offers the turn), also write the outcome line the worker's prompt
+    names to its Outcome file: "filed <owner/repo#n> ..." or "none" - that
+    line is what the lane worker releases the turn's claim with.
 YAML
 }
 
