@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"time"
 )
@@ -35,6 +36,12 @@ const (
 	// It holds no secret: the cap already travels to the container by env,
 	// and the spend is a month total.
 	budgetStateEnv = "HIVE_BUDGET_STATE"
+
+	// stagedActivityMaxBytes caps one host-side read of the staged copy's
+	// relay-activity.jsonl: the relay prunes the store to the newest 1000
+	// terminal and 10000 lifecycle rows (#13293 defaults), so anything past
+	// this bound is not the relay's store but something planted in its place.
+	stagedActivityMaxBytes int64 = 64 << 20
 )
 
 // budgetStageWriteScript builds the shell the write helper runs: an atomic
@@ -120,15 +127,18 @@ func (p *relayLaunchPlan) refreshStagedBudget(ctx context.Context, st *relayLaun
 // wholesale, in RefreshBudgetState's atomic 0600 shape. It runs after the
 // rootless chown-back, which is what makes the staged tree host-readable; a
 // copy that cannot be made is warned about, never fatal — the rows are lost,
-// as they were before, but the launch still cleans up.
+// as they were before, but the launch still cleans up. The staged dir is the
+// container's config dir, so the file is read through readStagedFile: a link
+// planted there to a host path is refused on the open, never followed into
+// the instance dir (#27216).
 func (p *relayLaunchPlan) syncStagedActivityBack(st *relayLaunchStaging) {
 	staged := filepath.Join(st.configStage, relayActivityFileName)
-	if !relayFileExists(staged) {
+	data, err := readStagedFile(staged, stagedActivityMaxBytes)
+	if errors.Is(err, fs.ErrNotExist) {
 		return
 	}
-	data, err := os.ReadFile(staged) // #nosec G304 -- the launch's own staged copy of the contributor's config
 	if err != nil {
-		fmt.Fprintf(p.stderr, "⚠  could not read the relay's staged activity rows; the next launch prices the month without them (#27199)\n")
+		fmt.Fprintf(p.stderr, "⚠  could not read the relay's staged activity rows (%v); the next launch prices the month without them (#27199)\n", err)
 		return
 	}
 	dst := p.cfg.Instance.RelayActivityPath()
