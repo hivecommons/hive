@@ -1511,7 +1511,7 @@ env HIVE_SCANNER_REST_SOURCES="*" \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case20b/ledger" \
   "$WORKER" run --once >"$tmp/case20b/out.log" 2>&1
 if [[ "$(cat "$INVOCATIONS")" == "acme/widget#79" ]]; then
-  ok "a widened `*` poll claims the lane's head row, a fix-queue row included"
+  ok "a widened every-source poll claims the lane's head row, a fix-queue row included"
 else
   bad "widened worker took '$(cat "$INVOCATIONS")', want acme/widget#79 (the head row)"
 fi
