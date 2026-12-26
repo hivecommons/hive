@@ -115,6 +115,50 @@ function readResult(dir, taskID) {
   return {};
 }
 
+// A lent push is the hive pushing for the worker, so it is also the last place
+// to stop a commit a tool or a model signed off (hivecommons/hive#26730): a
+// Signed-off-by certifies origin under the DCO and only the committer gives
+// it. A Co-authored-by or Assisted-by naming a tool is welcome and passes,
+// unless the operator set HIVE_AGENT_STRIP_AI_COAUTHORS. The match list and
+// that switch are ai-trailers.sh, the one shell copy.
+const AI_TRAILERS = path.join(__dirname, 'ai-trailers.sh');
+const AI_TRAILER_FILTER_OFF = new Set(['false', '0', 'off', 'no']);
+// How many of the worker's commits on top of the PR head one push reads.
+const TRAILER_SCAN_MAX_COMMITS = 200;
+const TRAILER_SCAN_TIMEOUT_MS = 10000;
+const SHORT_SHA_LEN = 12;
+const COMMIT_END = '\x01';
+
+function aiTrailerLines(message) {
+  const result = spawnSync('bash', [AI_TRAILERS, 'lines'], {
+    input: message, encoding: 'utf8', timeout: TRAILER_SCAN_TIMEOUT_MS, stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  return result.status === 0 ? result.stdout.split('\n').filter(Boolean) : [];
+}
+
+// aiTrailerCommits lists the worker's own commits in base..head whose message
+// carries a line ai-trailers.sh matches, oldest last, as { sha, lines }:
+// --first-parent keeps the scan off the base-branch history a merge brought
+// in (the worker cannot amend commits that already landed), and a commit
+// whose author is not its committer (cherry-picked, rebased from somebody
+// else's work) passes, as it does through the commit-msg hook. A git or bash
+// failure lists nothing: this check never blocks a push by breaking.
+function aiTrailerCommits(runGit, base, head) {
+  if (AI_TRAILER_FILTER_OFF.has(String(process.env.HIVE_AGENT_AI_ATTRIBUTION_FILTER || '').trim().toLowerCase())) return [];
+  const log = runGit(['log', '--no-merges', '--first-parent', `--max-count=${TRAILER_SCAN_MAX_COMMITS}`, `--format=%H%n%ce%n%ae%n%B${COMMIT_END}`, `${base}..${head}`]);
+  if (log.status !== 0 || !log.stdout) return [];
+  const found = [];
+  for (const entry of log.stdout.split(COMMIT_END)) {
+    const parts = entry.replace(/^\n+/, '').split('\n');
+    const [sha, committer, author] = parts;
+    if (!SHA.test(sha)) continue;
+    if (committer && author && committer.toLowerCase() !== author.toLowerCase()) continue;
+    const lines = aiTrailerLines(parts.slice(3).join('\n'));
+    if (lines.length) found.push({ sha, lines });
+  }
+  return found;
+}
+
 function git(args, env, cwd) {
   return spawnSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
 }
@@ -180,6 +224,15 @@ function run(dir, taskID, pr) {
     if (diff.stdout) {
       writeResult('refused', 'workflow-files');
       return fail(6, 'Lent push refused: workflow-files.');
+    }
+    const credited = aiTrailerCommits(runGit, record.head_sha, head);
+    if (credited.length) {
+      // No result is written: the hub keeps lending this head, and the worker
+      // pushes again once the lines are gone.
+      for (const { sha, lines } of credited) {
+        for (const line of lines) console.error(`Lent push refused: commit ${sha.slice(0, SHORT_SHA_LEN)} carries: ${line}`);
+      }
+      return fail(10, 'A tool or a model does not sign off a commit; only the committer does (hivecommons/hive#26730). Remove the line (git commit --amend for the last commit, git rebase for an earlier one) and run the same command again.');
     }
     const ref = `refs/heads/${record.head_ref}`;
     if (runGit(['check-ref-format', ref]).status !== 0 ||

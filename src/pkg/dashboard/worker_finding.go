@@ -125,9 +125,11 @@ func (s *Server) itemDecidedAt(repo string, number int) time.Time {
 }
 
 // simpleDecidedAtKey is when the state workers report on last changed, for a
-// stage-record or work-item key: a person's decision, or the merge of a pull
-// request that did part of the issue. What workers reported before it no longer
-// counts, so each partial merge puts the rest on offer once.
+// stage-record or work-item key: a person's decision, the merge of a pull
+// request that did part of the issue, or an agent's finished change whose pull
+// request has to wait for an open one (hivecommons/forager#441). What workers
+// reported before it no longer counts, so each partial merge puts the rest on
+// offer once.
 func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
 	ref, ok := worksource.ParseKey(key)
 	if !ok || !ref.IsGitHubIssue() {
@@ -136,6 +138,9 @@ func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
 	at := h.server.itemDecidedAt(ref.Repo, ref.Number)
 	if merged := h.partialMergedAt(ref); merged.After(at) {
 		at = merged
+	}
+	if finished := h.claimsLedger().LastPRBlocked(ref.Repo, ref.Number); finished.After(at) {
+		at = finished
 	}
 	return at
 }
@@ -181,10 +186,14 @@ func (h *ContributeWSHub) simpleDropDecidedTurns(itemKey string) {
 // left nothing: a dropped connection or a lease nobody renewed. Only the turn
 // that still held the claim counts, so one vanished worker is one turn. Without
 // it hivecommons/forager#335 was taken and dropped for hours and nothing said so.
-func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) {
+// It returns when the turn was booked, zero when nothing was counted, so a
+// lease-bound resume can return exactly that turn (the review of
+// hivecommons/hive#27027).
+func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) time.Time {
 	if h.simpleWorkflow() {
-		h.simpleBookIssueTurn(itemKey, now)
+		return h.simpleBookIssueTurn(itemKey, now)
 	}
+	return time.Time{}
 }
 
 // simpleIssueFinding is the last worker's conclusion on an issue, while it

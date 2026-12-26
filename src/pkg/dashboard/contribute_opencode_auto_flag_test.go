@@ -49,7 +49,7 @@ func TestOpencodeAutoFlagKeptWhenSupported(t *testing.T) {
 // A failed run's feed entry carries a scrubbed, bounded reason.
 func TestActivityFailureReasonOnFailedEntry(t *testing.T) {
 	_, s := covK2Hub(t)
-	long := "headless CLI exited with error: code 1: Unrecognized flag: --auto " + strings.Repeat("x", 400)
+	long := "headless CLI exited with error: code 1: Unrecognized flag: --auto " + strings.Repeat("x", 600)
 	s.contributeHub.addActivityWithReason(long, "alice", "failed", "", "opencode", "", "", "", "issue org/repo#1: t")
 	s.contributeHub.addActivity("alice", "picked up", "", "opencode", "", "", "", "issue org/repo#1: t")
 	got, _, _ := activityRequest(t, s, "")
@@ -68,7 +68,7 @@ func TestActivityFailureReasonOnFailedEntry(t *testing.T) {
 	if !strings.Contains(failed.Reason, "Unrecognized flag: --auto") {
 		t.Fatalf("reason lost: %q", failed.Reason)
 	}
-	if n := len([]rune(failed.Reason)); n > 121 {
+	if n := len([]rune(failed.Reason)); n > maxFailureReasonLen+len([]rune("… (truncated)")) {
 		t.Fatalf("reason not bounded: %d runes", n)
 	}
 	if picked.Reason != "" {
