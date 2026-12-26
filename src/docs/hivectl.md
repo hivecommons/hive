@@ -1593,7 +1593,10 @@ Profile and relay names share one case-insensitive namespace; directory names
 are lowercased. A named relay uses its hive's credentials and repository
 selection, with the relay's own backend, model, effort and session name.
 Instances also inherit the base LiteLLM endpoint and optional
-`claude-config.json` saved by setup. Stop the instance before regenerating its
+`claude-config.json` saved by setup. A `HIVE_LITELLM_ENDPOINT` in the environment
+of `hivectl hives instance`, `hivectl relay start` or
+`just contribute-hive-instance` is used for that run instead of the saved
+endpoint, and a `litellm` instance's launch output names the server. Stop the instance before regenerating its
 configuration.
 `just contribute-hive-instance <name>` also copies the base GitHub auth file
 and launches the relay. Management commands honor `HIVE_CONTRIBUTOR_CONFIG_DIR`
