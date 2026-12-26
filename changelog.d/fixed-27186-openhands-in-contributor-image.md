@@ -1,0 +1,1 @@
+- The contributor image now ships the OpenHands CLI, so `hivectl relay start` and `just contribute-hive openhands` can run it in a container instead of stopping with "openhands CLI not found"; it always runs headless there (hivecommons/hive#27186).

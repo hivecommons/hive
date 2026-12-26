@@ -1,1 +1,0 @@
-- `hivectl relay start` now passes a relay's budget, monthly spending cap, Copilot allowance and `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED` to its container, so a cap is applied and a pay-per-use relay is no longer held for a missing usage reading (hivecommons/hive#27182).
