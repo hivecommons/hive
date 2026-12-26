@@ -647,3 +647,30 @@ test('an explicit click reveals a section the layer hides, for the session', () 
   // A section the layer already shows is a no-op.
   assert.equal(h.ctx.hiveExperienceRevealSection('overview-section'), false);
 });
+
+// Regression (#27061): a skin that leads with a section (basic-view leads
+// with customers) pins it past this layer, so the level and tier matrix
+// cannot hide the section or its sidebar entry from a beginner. The pin is
+// presentation only: the role and feature gates are untouched.
+test('a section pinned by the current skin stays visible under the layer', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  // js/skins.js exposes the pin through window.hiveSkinPinnedSection once
+  // its layout applies; simulate that for a section the layer hides.
+  h.window.hiveSkinPinnedSection = (id) => id === 'repos-section';
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  const repos = h.sections.find((s) => s.getAttribute('data-dashboard-section') === 'repos-section');
+  assert.equal(repos.classList.contains('xp-section-hidden'), false, 'a pinned section must not be hidden by the layer');
+  const navRepos = h.navItems.find((n) => n.getAttribute('data-section') === 'repos-section');
+  assert.equal(navRepos.classList.contains('xp-nav-hidden'), false, 'a pinned section keeps its sidebar entry');
+
+  // An unpinned section the same layer hides stays hidden.
+  const agents = h.sections.find((s) => s.getAttribute('data-dashboard-section') === 'agents-section');
+  assert.equal(agents.classList.contains('xp-section-hidden'), true);
+
+  // A skin that goes away (a layout without the pin) drops the promise, and
+  // the next apply returns the section to the layer's default.
+  delete h.window.hiveSkinPinnedSection;
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  assert.equal(repos.classList.contains('xp-section-hidden'), true, 'without the pin the layer hides the section again');
+});

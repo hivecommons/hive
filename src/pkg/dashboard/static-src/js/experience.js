@@ -100,6 +100,13 @@
       if (!layer || !Array.isArray(layer.visibleSections)) return true;
       return layer.visibleSections.indexOf(sectionID) >= 0;
     }
+    // hiveExperienceSectionPinned reports whether the current skin pins the
+    // section past this layer (js/skins.js window.hiveSkinPinnedSection): a
+    // skin that leads with a section shows it on every tier. The pin never
+    // touches controls or permissions, only this section-visibility pass.
+    function hiveExperienceSectionPinned(id) {
+      return typeof window.hiveSkinPinnedSection === 'function' && window.hiveSkinPinnedSection(id);
+    }
     function hiveExperienceControlAllowed(level, tier, minLevel, requiredTier) {
       if (minLevel && hiveExperienceClampLevel(level) < parseInt(minLevel, 10)) return false;
       if (requiredTier && hiveExperienceTierRank(tier) < hiveExperienceTierRank(requiredTier)) return false;
@@ -142,13 +149,13 @@
       Object.keys(known).forEach(function (id) {
         var section = document.getElementById(id) || document.querySelector('[data-dashboard-section="' + id + '"]');
         if (!section) return;
-        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0 && !_experienceRevealed[id]);
+        section.classList.toggle('xp-section-hidden', visible.indexOf(id) < 0 && !_experienceRevealed[id] && !hiveExperienceSectionPinned(id));
       });
       var navItems = document.querySelectorAll('.oc-nav-item[data-section]');
       for (var j = 0; j < navItems.length; j++) {
         var item = navItems[j];
         var navID = item.getAttribute('data-section');
-        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID]);
+        item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID] && !hiveExperienceSectionPinned(navID));
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
       if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {

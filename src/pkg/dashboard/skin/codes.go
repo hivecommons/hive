@@ -33,6 +33,8 @@ const (
 	CodeLayoutSpan       = "SKIN-LAYOUT-005"
 	CodeLayoutOrderDup   = "SKIN-LAYOUT-006"
 	CodeLayoutRegion     = "SKIN-LAYOUT-007"
+	CodeLayoutPinDup     = "SKIN-LAYOUT-008"
+	CodeLayoutPinHide    = "SKIN-LAYOUT-009"
 	CodeWidget           = "SKIN-WIDGET-001"
 	CodeWidgetChoice     = "SKIN-WIDGET-002"
 	CodeChart            = "SKIN-CHART-001"
@@ -81,6 +83,8 @@ var catalogue = []Rule{
 	{CodeLayoutSpan, "spec.layouts", "A span is " + list(spans, "or") + "."},
 	{CodeLayoutOrderDup, "spec.layouts", "A section appears in order at most once."},
 	{CodeLayoutRegion, "spec.layouts", "Regions are " + list(regions, "or") + "."},
+	{CodeLayoutPinDup, "spec.layouts", "A section appears in pin at most once."},
+	{CodeLayoutPinHide, "spec.layouts", "A section cannot be both pinned and hidden in one layout."},
 	{CodeWidget, "spec.layouts", "Widget choices name a widget key and at most " + fmt.Sprint(MaxWidgetsPerLayout) + " widgets."},
 	{CodeWidgetChoice, "spec.layouts", "Widget charts and ranges use the listed choices."},
 	{CodeChart, "spec.charts", "Chart defaults, gridlines and curve use the listed choices."},
