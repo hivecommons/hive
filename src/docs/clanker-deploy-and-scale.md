@@ -7,9 +7,12 @@ Relay) is a worker you run yourself, on a laptop or in a cluster, that connects
 to a hive and does one of those roles under your GitHub login. It connects in
 one of two ways: as a **relay**, which keeps a websocket open and is handed
 tasks, or as a **lane worker**, which polls the hive over HTTP, claims one
-item at a time and releases it when done. Every role runs either way since
-[#26319](https://github.com/hivecommons/hive/issues/26319); the lane worker
-is the one this page starts, because one pool of them is a whole fleet.
+item at a time and releases it when done. Since
+[#26319](https://github.com/hivecommons/hive/issues/26319) the reviewer and
+the issue roles run either way; the ci, adjudication and cadence lanes are
+served by the lane worker alone (a relay asking for one is refused). The
+lane worker is the one this page starts, because one pool of them is a whole
+fleet.
 
 This page is the short path: get one reviewer and one scanner working, then
 scale. Every setting is explained in full in

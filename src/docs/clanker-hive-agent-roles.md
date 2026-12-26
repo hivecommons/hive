@@ -49,17 +49,21 @@ To run several relays at once under one login, each in a different role, see
 ## One launch contract: what differs per role
 
 Every runnable role shares one contract
-([#26319](https://github.com/hivecommons/hive/issues/26319)): one command
-starts it (`bin/clanker-run.sh --role <role> [--count N]` on a laptop, the
-role-generic lane worker as a pod entry point), one lane lists its work
-(`GET /api/contribute/role-work?role=<role>`), one
-claim protocol holds it (`role-work` claim, renew, release), one presence
+([#26319](https://github.com/hivecommons/hive/issues/26319)) on the lane
+worker's side: one command starts it (`bin/clanker-run.sh --role <role>
+[--count N]` on a laptop, the role-generic lane worker as a pod entry
+point), one lane lists its work (`GET /api/contribute/role-work?role=<role>`),
+one claim protocol holds it (`role-work` claim, renew, release), one presence
 call reports it (`POST /api/contribute/worker-presence`), one scaling signal
 sizes it (the lane's `offerable_total`), and one authorisation model admits
 it (`hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry with
-`max_runners`). The table below is the whole difference between the roles:
-the lane each one reads, the turn adapter one claimed item runs, and the
-role-specific extras. Nothing else differs.
+`max_runners`). Two kinds of work run outside that claim protocol: locally,
+the launcher starts the issue roles as websocket relays, which the selector
+hands work to instead of the claim endpoint (the paragraph below the table),
+and the scheduled producer turns (`dedupe`'s repository-wide turn) run per
+schedule with no item to claim. The table below is the whole difference
+between the roles: the lane each one reads, the turn adapter one claimed
+item runs, and the role-specific extras. Nothing else differs.
 
 | Role | Lane | Turn adapter | Role-specific extras |
 | --- | --- | --- | --- |
