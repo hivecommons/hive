@@ -2261,6 +2261,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Repo:         chosen.repoFull,
 		Number:       chosen.number,
 		Title:        chosen.title,
+		Labels:       chosen.labels,
 		Key:          chosen.ref.Key(),
 		SourceType:   chosen.ref.SourceType,
 		ExternalID:   chosen.ref.ExternalID,
@@ -2460,7 +2461,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		hints.UnparkDecision = chosen.unparkDecision
 		hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
-			chosen.targetBranch, false, h.writingGuideSection(), hints)
+			chosen.targetBranch, chosen.labels, false, h.writingGuideSection(), hints)
 		if chosen.stage != "" {
 			prompt += runStageWorktreePrompt(chosen.repoFull, chosen.ref.Key(), chosen.stage, gen)
 		}
@@ -2612,7 +2613,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	hints.UnparkDecision = chosen.unparkDecision
 	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
-		chosen.targetBranch, canPush, guide, hints)
+		chosen.targetBranch, chosen.labels, canPush, guide, hints)
 	if chosenDraft != nil {
 		prompt += unfinishedDraftPromptSection(chosen.repoFull, *chosenDraft)
 	}
@@ -2691,7 +2692,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
 		// #23930: a contributor without push access works from a fork whose
 		// base branch the relay brings up to date before the agent starts.
-		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch()),
+		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch(), chosen.labels),
 		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
