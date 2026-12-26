@@ -816,6 +816,9 @@ func prepareRelayLaunch(ctx context.Context, cfg RelayLaunchConfig) (*relayLaunc
 	if plan.backend == "litellm" && env.value("HIVE_LITELLM_ENDPOINT") == "" {
 		return nil, errors.New("HIVE_LITELLM_ENDPOINT not set; run 'just contribute-setup litellm' from a hive checkout or set it in contributor.env")
 	}
+	if notice := cfg.Instance.LiteLLMEndpointNotice(); notice != "" {
+		fmt.Fprintln(plan.stderr, notice)
+	}
 	// opencode and openhands run headless only: the relay has no pane classifier for them.
 	if (plan.backend == "opencode" || plan.backend == "openhands") && env.value("CONTRIBUTOR_MODE") == "" {
 		env.set("CONTRIBUTOR_MODE", "headless")
