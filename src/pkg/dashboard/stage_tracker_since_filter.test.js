@@ -115,6 +115,17 @@ test('Past the stage dwell is unchanged', () => {
   assert.deepStrictEqual(nums({ age: 'stale' }), [5, 7], '#5 is past its stage dwell and #7 is stalled');
 });
 
+test('an "Opened in the last" window keeps what was opened inside it', () => {
+  assert.deepStrictEqual(nums({ age: 'new-1h' }), [2, 4], '#2 opened 10m ago and #4 45m ago');
+  assert.deepStrictEqual(nums({ age: 'new-1d' }), [2, 4, 6, 7], '#6 opened 20h ago and #7 2h ago');
+  assert.deepStrictEqual(nums({ age: 'new-1w' }), [1, 2, 4, 6, 7], '#5 opened 8d ago and #3 has no created_at');
+  const pr = { kind: 'pr', repo: 'a/b', number: 21, created_at: ago(2 * H), first_commit_at: ago(3 * D), nested_under: 20 };
+  const issue = { kind: 'issue', repo: 'a/b', number: 20, created_at: ago(9 * D), simple: { stage: 'CI', pr: 21 } };
+  const shown = over => api.stageTrackerVisible([issue, pr], F(over), Object.assign({ items: [issue, pr] }, ctx)).map(it => it.number);
+  assert.deepStrictEqual(shown({ age: 'new-1d' }), [20], 'a pull request opened 2h ago brings its old issue\'s row in');
+  assert.deepStrictEqual(shown({ age: 'new-1h' }), []);
+});
+
 test('Since composes with kind, repo, search and author filters', () => {
   assert.deepStrictEqual(nums({ age: '1h', kind: 'pr' }), [5], 'kind applies with the window');
   assert.deepStrictEqual(nums({ age: '1h', repo: 'a/b' }), [1, 6, 7]);
