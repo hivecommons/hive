@@ -465,7 +465,7 @@
           '\'s current digest, as resolved by the hub — matches the digest this spoke reports running; self-reported, not independently attested (#26127)';
       }
       return (ch.digestReason || 'The digest this pod runs does not match the tracked channel\'s current digest, as resolved by the hub') +
-        ' — the pod may be stale, mid-rollout, or the channel was retagged';
+        ' — the pod may be stale, mid-rollout, the channel was retagged, or the channel has advanced and this hive has not upgraded yet';
     }
 
     // Label for the commit the "N behind" readout is measured against (#7262):
