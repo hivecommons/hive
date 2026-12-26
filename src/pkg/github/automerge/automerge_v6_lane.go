@@ -3,6 +3,7 @@ package automerge
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,40 @@ func (c *Engine) serializedLane(repo string) (bool, hgithub.SerializedLaneGate) 
 	}
 	strategy, gate := provider.SerializedLane()
 	return hgithub.SerializedStrategy(strategy, repo), gate
+}
+
+// leadTrainsWithLaneFront puts the serialized lane's front first in its merge
+// train. On a hive-serialized repository only that pull request can merge, so a
+// train that parks it behind another member stops both until the front timeout:
+// the parked one is never handed to the lane, and the train's own front is
+// deferred by it. A conflicting front keeps its place in the train's order. A
+// lane that cannot be read leaves the order as it is.
+func (c *Engine) leadTrainsWithLaneFront(ctx context.Context, displayRepo, owner, repo string, groups []mergeTrainGroup) {
+	serialized, gate := c.serializedLane(displayRepo)
+	if !serialized || gate == nil {
+		return
+	}
+	for i := range groups {
+		g := &groups[i]
+		if len(g.Order) < 2 {
+			continue
+		}
+		res, err := hgithub.RunSerializedLane(ctx, gate, hgithub.LaneMergeRequest{
+			Repo:      owner + "/" + repo,
+			Branch:    g.Base,
+			Path:      hgithub.PRAuditPathSweep,
+			ReadFront: true,
+		})
+		if err != nil {
+			c.warn("merge train: could not read the serialized lane's front; the train keeps its own order", "repo", displayRepo, "base", g.Base, "error", err)
+			continue
+		}
+		at := slices.Index(g.Order, res.FrontPR)
+		if at <= 0 || mergeTrainDirty(g.members[res.FrontPR].MergeableState) {
+			continue
+		}
+		g.Order = append([]int{res.FrontPR}, slices.Delete(slices.Clone(g.Order), at, at+1)...)
+	}
 }
 
 // rejectPrefilteredBeforeLane keeps cheap sweep rejections cheap for direct
