@@ -262,6 +262,21 @@ func (c *checker) layout(path string, l Layout) {
 				fmt.Sprintf("Remove %q from the hide list.", id))
 		}
 	}
+	seenPin := map[string]bool{}
+	for i, id := range l.Pin {
+		field := fmt.Sprintf("%s.pin[%d]", path, i)
+		switch {
+		case seenPin[id]:
+			c.add(CodeLayoutPinDup, field,
+				fmt.Sprintf("The section %q is listed more than once in %s.pin.", id, path),
+				"Keep only the first mention of each section.")
+		case slices.Contains(l.Hide, id):
+			c.add(CodeLayoutPinHide, field,
+				fmt.Sprintf("%s both pins and hides %q, and one layout cannot do both.", path, id),
+				fmt.Sprintf("Remove %q from the hide list, or from the pin list.", id))
+		}
+		seenPin[id] = true
+	}
 	for _, id := range sortedKeys(l.Spans) {
 		if v := l.Spans[id]; !slices.Contains(spans, v) {
 			c.add(CodeLayoutSpan, path+".spans."+id,

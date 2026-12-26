@@ -35,12 +35,14 @@ func TestResolveLayoutMergesEveryField(t *testing.T) {
 			Order:    []string{"overview-section"},
 			Hide:     []string{"cost-panel"},
 			Collapse: []string{"faq-section"},
+			Pin:      []string{"faq-section"},
 			Regions:  map[string][]string{"aside": {"token-panel"}},
 			Widgets:  map[string]Widget{"overview.kpis": {Chart: "bars"}},
 		},
 		"tablet": {
 			Hide:    []string{"cost-panel", "debug-section"},
 			Only:    true,
+			Pin:     []string{"faq-section", "search-section"},
 			Regions: map[string][]string{"main": {"governor"}},
 			Widgets: map[string]Widget{"throughput.trend": {Tiles: []string{"merged-24h"}}},
 			Spans:   map[string]string{"activity-monitor-section": "full"},
@@ -50,12 +52,18 @@ func TestResolveLayoutMergesEveryField(t *testing.T) {
 	if base.Only || len(base.Order) != 1 || base.Order[0] != "overview-section" {
 		t.Fatalf("base = %+v", base)
 	}
+	if len(base.Pin) != 1 || base.Pin[0] != "faq-section" {
+		t.Fatalf("base pin = %v, want [faq-section]", base.Pin)
+	}
 	got := ResolveLayout(ffs, "tablet")
 	if !got.Only || len(got.Order) != 1 || got.Order[0] != "overview-section" {
 		t.Fatalf("tablet order/only = %+v", got)
 	}
 	if len(got.Hide) != 2 || len(got.Regions["aside"]) != 1 || len(got.Regions["main"]) != 1 {
 		t.Fatalf("tablet merged hide/regions = %+v", got)
+	}
+	if len(got.Pin) != 2 {
+		t.Fatalf("tablet merged pin = %v, want the union of base and tablet pins", got.Pin)
 	}
 	if got.Spans["activity-monitor-section"] != "full" {
 		t.Fatalf("tablet spans = %+v", got.Spans)
