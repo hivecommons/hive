@@ -1864,7 +1864,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// it holds the role, and the decision carried either way. Drain
 		// mode was decided before this switch and wins, exactly as for
 		// every other lane.
-		s.serveCadenceLane(w, resp)
+		s.serveCadenceLane(w, &resp)
 		return
 	case clankerLaneIssues:
 		// Served from the role's shared snapshot (clanker_lane_snapshot.go):

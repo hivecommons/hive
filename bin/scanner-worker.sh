@@ -846,10 +846,9 @@ PROMPT
 # outcome line naming them.
 build_producer_prompt() { # <repo> <number> <title> <item-json> <lane-json>
   local repo="$1" number="$2" title="$3" item="$4" lane_json="$5"
-  local cadence mode next template focus
+  local cadence mode template focus
   cadence="$(printf '%s' "$lane_json" | jq -r '.cadence.cadence // "unknown"' 2>/dev/null || true)"
   mode="$(printf '%s' "$lane_json" | jq -r '.cadence.mode // "unknown"' 2>/dev/null || true)"
-  next="$(printf '%s' "$lane_json" | jq -r '.cadence.next_allowed_at // ""' 2>/dev/null || true)"
   template="$PRODUCER_PROMPTS_DIR/$ROLE.md"
   focus="${PRODUCER_REPOS%%,*}"
   # One repository per turn, even coverage across runs: indexed by epoch
@@ -868,7 +867,8 @@ ${ROLE} (${cadence:-unknown} in ${mode:-unknown} mode) allows a turn to start
 now, and the claim this worker holds IS that turn. Work the turn's mandate
 and nothing else.
 
-Turn item: ${repo}#${number} (${title:-turn due})
+Item: ${repo}#${number}
+Title: ${title:-turn due}
 Focus repository: ${focus:-none configured}
 Issue cap: ${PRODUCER_MAX_ISSUES}
 Outcome file: ${OUTCOME_FILE}
