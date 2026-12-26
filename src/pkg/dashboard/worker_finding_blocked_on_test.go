@@ -75,8 +75,19 @@ func (f *blockedOnForge) all() []string {
 }
 
 func blockedOnServer(t *testing.T) (*Server, *blockedOnForge, StageTrackerItem) {
+	return blockedOnServerWith(t, nil)
+}
+
+// blockedOnServerWith is blockedOnServer with the config changed before the
+// status update. The update starts background sweeps (auto-decide, stall
+// fallback) that read the config, so a live server's config must not be
+// written underneath them: change it here, while nothing runs yet.
+func blockedOnServerWith(t *testing.T, configure func(*config.Config)) (*Server, *blockedOnForge, StageTrackerItem) {
 	t.Helper()
 	s, _, it := issueFindingServer(t, &stallFallbackGH{})
+	if configure != nil {
+		configure(s.deps.Config)
+	}
 	forge := &blockedOnForge{}
 	ts := httptest.NewServer(forge)
 	t.Cleanup(ts.Close)
@@ -352,8 +363,9 @@ func TestABlockerChainTooLongToWalkCountsAsACycle(t *testing.T) {
 // Nothing is written while the repository's writes are paused, and the
 // report is not booked as waiting: the owner is asked as for any other report.
 func TestALaneBlockedReportIsNotParkedWhileWritesArePaused(t *testing.T) {
-	s, forge, it := blockedOnServer(t)
-	s.deps.Config.Project.PausedRepos = []config.RepoPause{{Repo: "myorg/repo1", Reason: "release freeze"}}
+	s, forge, it := blockedOnServerWith(t, func(c *config.Config) {
+		c.Project.PausedRepos = []config.RepoPause{{Repo: "myorg/repo1", Reason: "release freeze"}}
+	})
 	s.recordLaneIssueOutcome(it.Repo, blockedOnReport, "bob#1")
 	if writes := forge.all(); len(writes) != 0 {
 		t.Fatalf("writes = %v, want none while writes are paused", writes)
