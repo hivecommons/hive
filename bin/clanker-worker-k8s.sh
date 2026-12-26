@@ -17,8 +17,9 @@
 #               through the lane ledger. ci-maintainer gets the CI fix-turn
 #               contract and the adjudicator the adjudication contract from
 #               the same loop; an issue role runs scanner turns.
-#   --producer  HIVE_CLANKER_WORKER_KIND=producer emits the one-shot producer
-#               turn (bin/producer-entrypoint.sh) as a CronJob instead: no
+#   producer    HIVE_CLANKER_WORKER_KIND=producer (an environment setting,
+#               not a command-line flag) emits the one-shot producer turn
+#               (bin/producer-entrypoint.sh) as a CronJob instead: no
 #               lane, no claim, one bounded turn per run that files issues,
 #               paced by the governor's cadence (the schedule is only a
 #               polling tick).
@@ -194,7 +195,7 @@ k8s_iso_valid_name "$PRODUCER_SECRET" ||
 # controller takes no macros and no time zone). The value lands inside a
 # quoted YAML scalar, so the fields cannot carry anything else.
 [[ "$SCHEDULE" =~ ^[0-9A-Za-z*,/?-]+( [0-9A-Za-z*,/?-]+){4}$ ]] ||
-  die "HIVE_CLANKER_WORKER_SCHEDULE is not a five-field cron schedule, not '$SCHEDULE'"
+  die "HIVE_CLANKER_WORKER_SCHEDULE must be a five-field cron schedule, not '$SCHEDULE'"
 if [[ "$KIND" == "producer" ]]; then
   if [[ -z "$PRODUCER_REPOS" ]]; then
     die "HIVE_CLANKER_PRODUCER_REPOS is required for a producer (comma-separated owner/name)"

@@ -332,8 +332,12 @@ and stops well short of the busy workers.
 
 ### Producer gating
 
-The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the ConfigMap the
-producer CronJobs read, so issue production follows the merge rate.
+The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the
+`clanker-producer-config` ConfigMap, so issue production follows the merge
+rate. Only producer CronJobs that read that ConfigMap follow the republished
+cap: the CronJobs `bin/clanker-worker-k8s.sh` emits `envFrom` their own
+`clanker-<role>-config` ConfigMap, so point such a CronJob's `envFrom` at
+`clanker-producer-config` if the autoscaler should pace it.
 
 | Knob | Default | Meaning |
 |---|---|---|
