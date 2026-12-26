@@ -642,7 +642,9 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 // and a confirmed reporting stall has stopped them without a verdict) or an
 // ended dispatch does not count. The stage pass writes the record before it
 // calls Resolve, so the last hop is the move being reported and the record's
-// reason is the one that pass classified the PR at.
+// reason is the one that pass classified the PR at; the pass also notes its
+// activity — the PR's own head — before the report, so the ActivityHead read
+// here is never a pass behind the head move that ends the keep.
 func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now time.Time) bool {
 	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
 	if !ok || rec.Stage != stagelabels.ReviewPending || len(rec.History) == 0 {
@@ -673,9 +675,9 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
 			// The dispatch's head is the head the keep was granted for, and
-			// the PR's own head (ActivityHead, noted by the pass before this
-			// one) must still be it: a check running on a newer head is not
-			// the check the dispatch works on.
+			// the PR's own head (ActivityHead, noted by the reporting pass
+			// before it reports) must still be it: a check running on a
+			// newer head is not the check the dispatch works on.
 			return strings.EqualFold(it.HeadSHA, hop.Head) &&
 				(rec.ActivityHead == "" || strings.EqualFold(it.HeadSHA, rec.ActivityHead))
 		}

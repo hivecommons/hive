@@ -1074,7 +1074,10 @@ func (c *Engine) withdrawNudge(ctx context.Context, store *stagelabels.Store, ke
 // check, or the check it waits on runs on a newer head. The checks
 // finished, so the task ends and its push key is revoked instead of
 // waiting out the worker's lease, which let a worker push a new head over
-// a green or reviewed one (review of hivecommons/hive#27141).
+// a green or reviewed one (review of hivecommons/hive#27141). The stage
+// pass notes its activity — the PR's own head — before it calls this, so
+// the head-move report is judged against the head the pass just saw, not
+// the one the pass before it did.
 func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had bool, next stagelabels.Stage, obs stageObservation) {
 	if c.contributorNudge == nil || !had {
 		return

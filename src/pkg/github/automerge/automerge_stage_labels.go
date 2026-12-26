@@ -2467,6 +2467,33 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
+			// The pass's activity note goes in before the leave report
+			// below: the sink's keep (fixRunsWhileChecksPending in the
+			// dashboard hub) ends a kept task by reading the record's
+			// ActivityHead against the dispatch's head, so a report that
+			// outran the note would be re-kept for one pass on the stale
+			// head — the author's newer head, over which the worker could
+			// still push its old-head fix (review of
+			// hivecommons/hive#27141).
+			act := stageActivity(obs, verdict.Stage)
+			if !act.WaitingOnHive && verdict.Stage == stagelabels.ReviewPending && pass.Route != nil && pass.Route.Checks.Known && pass.Route.Checks.Pending > 0 {
+				// An admission reason decided before CI was read (no
+				// linked issue) says nothing about the checks; the human
+				// route's digest of the head does, and running checks
+				// wait on the hive.
+				act.WaitingOnHive = true
+			}
+			// The stale contributor PR idle clock (automerge_stage_abandon.go)
+			// runs for contributor PRs only, and keeps its own activity
+			// anchor only while it runs (Activity.TrackIdle).
+			c.noteAbandonTrust(store, key, obs, role, policy)
+			trustRec, _ := store.Get(key)
+			abandonEligible := c.abandonContributor(obs, policy, trustRec)
+			// The person-PR takeover timer (automerge_stage_person_takeover.go)
+			// reads the same anchor for a person's PR in a listed repository.
+			_, personTimed := personTakeoverApplies(obs, policy)
+			act.TrackIdle = abandonThreshold(policy, trustRec, abandonEligible) > 0 || personTimed
+			store.NoteActivity(key, act)
 			// A transition the flap dampener refused leaves the record at
 			// 072 (tr.Suppressed): the PR did not really leave, so the
 			// leave resolveNudge reports never happened. The refused move
@@ -2491,25 +2518,6 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				// work and the nudge stays.
 				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 			}
-			act := stageActivity(obs, verdict.Stage)
-			if !act.WaitingOnHive && verdict.Stage == stagelabels.ReviewPending && pass.Route != nil && pass.Route.Checks.Known && pass.Route.Checks.Pending > 0 {
-				// An admission reason decided before CI was read (no
-				// linked issue) says nothing about the checks; the human
-				// route's digest of the head does, and running checks
-				// wait on the hive.
-				act.WaitingOnHive = true
-			}
-			// The stale contributor PR idle clock (automerge_stage_abandon.go)
-			// runs for contributor PRs only, and keeps its own activity
-			// anchor only while it runs (Activity.TrackIdle).
-			c.noteAbandonTrust(store, key, obs, role, policy)
-			trustRec, _ := store.Get(key)
-			abandonEligible := c.abandonContributor(obs, policy, trustRec)
-			// The person-PR takeover timer (automerge_stage_person_takeover.go)
-			// reads the same anchor for a person's PR in a listed repository.
-			_, personTimed := personTakeoverApplies(obs, policy)
-			act.TrackIdle = abandonThreshold(policy, trustRec, abandonEligible) > 0 || personTimed
-			store.NoteActivity(key, act)
 			// A flag on the record only; the stage written below is unchanged.
 			c.reconcileAbandoned(ctx, store, key, obs, policy, abandonEligible, now)
 			rec, _ := store.Get(key)

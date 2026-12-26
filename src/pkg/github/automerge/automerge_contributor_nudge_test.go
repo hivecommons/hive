@@ -832,3 +832,53 @@ func TestKeptTaskEndsWhenThePullRequestMovedToNeedsAuthor(t *testing.T) {
 		t.Fatalf("the move to 071 did not report the leave: resolved=%v", sink.resolved)
 	}
 }
+
+// activityHeadSink records the record's ActivityHead each time the sink
+// hears a leave, the way the dashboard hub's keep (fixRunsWhileChecksPending)
+// reads it when judging the report.
+type activityHeadSink struct {
+	*fakeNudgeSink
+	store     *stagelabels.Store
+	atResolve []string
+}
+
+func (s *activityHeadSink) Resolve(ctx context.Context, owner, repo string, number int) {
+	if rec, ok := s.store.Get(stageKey(owner, repo, number)); ok {
+		s.atResolve = append(s.atResolve, rec.ActivityHead)
+	}
+	s.fakeNudgeSink.Resolve(ctx, owner, repo, number)
+}
+
+// A head move ends a kept task on the pass that sees it: the sink's keep
+// reads the record's ActivityHead against the dispatch's head, so the
+// leave report must carry the new head already noted. The pass notes its
+// activity before it reports — a report that outran the note was re-kept
+// for one pass on the stale head, during which the worker could push its
+// old-head fix over the author's newer head (review of
+// hivecommons/hive#27141).
+func TestResolveNudgeReportsAHeadMoveWithTheNotedHead(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)}
+	sink := &activityHeadSink{fakeNudgeSink: &fakeNudgeSink{}}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	sink.store = store
+	key := stageKey("acme", "widget", 7)
+	// 072 for a red check, then 050 for the re-run on the same head: the
+	// trailing hop is the keep's own move, and the activity note names the
+	// head a live dispatch works on.
+	store.ObserveHead(key, "aaa", stagelabels.ReturnedToContributor, "check-failing:unit")
+	store.ObserveHead(key, "aaa", stagelabels.ReviewPending, "check-pending")
+	store.NoteActivity(key, stagelabels.Activity{Head: "aaa"})
+	// The author pushes a newer head whose own checks are pending: same
+	// stage, so no hop is appended, and the leave is reported for the head
+	// move alone.
+	contributorStagePass(t, e, api, nudgePR(7, "bbb"), "check-pending")
+	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
+		t.Fatalf("the head move did not report the leave: resolved=%v", sink.resolved)
+	}
+	if len(sink.atResolve) != 1 || !strings.EqualFold(sink.atResolve[0], "bbb") {
+		t.Fatalf("the report read ActivityHead=%v, want the new head bbb noted before it", sink.atResolve)
+	}
+}
