@@ -30,7 +30,12 @@ func newRelayListCommand(env *commandEnv) *cobra.Command {
 		Long: "Print one line for each running relay: every saved hive and named relay, each copy started with " +
 			"'relay start --count' (<name>.2, <name>.3 and so on), and the relay a plain 'just contribute-hive' runs, " +
 			"shown as " + unnamedRelayName + ". Each line is the one 'hivectl relay status' prints. Stopped relays are " +
-			"left out, and so is a relay that is still starting; 'hivectl hives list' shows every saved relay.",
+			"left out, and so is a relay that is still starting; 'hivectl hives list' shows every saved relay. The " +
+			"relays 'bin/clanker-run.sh' starts are the exception: they share the default config directory, one " +
+			"'HIVE_CONTRIBUTOR_INSTANCE=<role>-<n>' apiece, and that directory offers relay list only the first live " +
+			"pid record and the one status file every instance rewrites, so they appear as at most one " +
+			unnamedRelayName + " line, which can read 'error (status_stale)'; 'bin/clanker-run.sh --status' reports " +
+			"each of them.",
 		Example: "  hivectl relay list\n  hivectl relay list -o json",
 		Args:    argsNone(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
