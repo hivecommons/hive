@@ -1348,12 +1348,12 @@ func (p *relayLaunchPlan) stageOmp(ctx context.Context, st *relayLaunchStaging) 
 			relayHelperMount{host: ompDir, container: "/host-omp", readonly: true},
 			relayHelperMount{host: st.cliStage, container: "/stage"},
 		)
-		if _, err := p.runImageHelper(ctx, "node", nil, mounts,
+		if msg, err := p.runImageHelper(ctx, "node", nil, mounts,
 			"/usr/local/bin/omp-backend.js", "--stage", "/host-omp", "/stage/.omp", p.model); err != nil {
 			// Do not leave a copy of the credential store behind: the
 			// cleanup that would remove it is not registered yet.
 			_ = os.RemoveAll(st.cliStage)
-			return nil, fmt.Errorf("could not stage %s for the container: %w", ompDir, err)
+			return nil, fmt.Errorf("could not stage %s for the container: %s: %w", ompDir, strings.TrimPrefix(strings.TrimSpace(msg), "ERROR: "), err)
 		}
 		out.mounts = append(out.mounts, "-v="+filepath.Join(st.cliStage, ".omp")+":/home/dev/.omp"+p.volSuf())
 	} else {
