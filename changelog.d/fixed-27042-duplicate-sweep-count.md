@@ -1,0 +1,1 @@
+- The duplicate-PR sweep counts a suggestion as a comment only when it writes one, so suggestions that are already in place no longer use up `duplicate_sweep.max_comments` or show up in the audit log as new comments every hour ([#27042](https://github.com/hivecommons/hive/issues/27042)).
