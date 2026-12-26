@@ -258,10 +258,11 @@ same way, so both release the issue. The row stops asking as soon as the
 decision is recorded, and asks again only when something newer raises the
 question: a pull request opened after it, a later park, or a later verdict.
 When the pending question is whether to close an issue the hive verified as
-done, both close it as completed. The lit step on the row says what came of
-the click — one of "released to agents", "decided, still held: \<the hold\>",
-"hive is deciding", "decision not applied", "owner must decide", or "owner
-must choose an option".
+done, both close it as completed. The lit step reads its stage (with "· hold"
+where the issue is still held), and its hover says what came of the click —
+one of "Released to agents.", "Decided, still held: \<the hold\>.", "Hive is
+deciding.", "Decision not applied.", "Owner must decide.", or "Owner must
+choose an option.".
 
 The direction is spent once something newer than it covers the issue: a pull
 request opened after the direction (open or merged), or a `no_work_needed`
@@ -377,7 +378,11 @@ answer (a person other than the hive, with write access or above, whom the
 lane trusts to merge) gets one reply naming the exact forms the hive reads
 (`/hive decision …`, or a GitHub **Approve** / **changes requested** review on
 that head), so the person learns the prose was not recorded; the reply is
-posted at most once per comment, nothing is recorded from the prose, and a
+posted at most once per comment and only on the newest such comment — once
+that comment has its reply the sweep stops there instead of walking back
+through older plain comments, though a plain comment posted after it still
+gets its own ([#26899](https://github.com/hivecommons/hive/issues/26899));
+nothing is recorded from the prose, and a
 `/hive decision` (or a review) posted later still wins
 ([#26482](https://github.com/hivecommons/hive/issues/26482)). The gate at 085 is
 the label alone, not the park's cause (at 070 an open question is required, so

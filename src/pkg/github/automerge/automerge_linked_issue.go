@@ -14,7 +14,8 @@ package automerge
 // a GitHub Approve, the dashboard's Approve). That answer, bound to the PR's
 // current head, releases the park for this PR; otherwise the PR-side
 // decision and the issue-side park deadlock until someone removes the
-// issue's label by hand (hivecommons/hive#22569). A hold is never released
+// issue's label by hand (hivecommons/hive#22569). A filed-for-help park
+// answers the same way (hivecommons/hive#27010). A hold is never released
 // this way: it is not a question awaiting an answer.
 
 import (
@@ -22,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,9 +64,50 @@ func (c *Engine) filedForHelpReleased(createdAt time.Time) bool {
 	return hgithub.FiledForHelpReleased(off, after, createdAt, c.clock())
 }
 
+// filedForHelpContested reports whether someone other than the filer has
+// taken mark's filed-for-help issue (owner/repo#N, its body already read): a
+// claim, or another open pull request (hgithub.FiledForHelpTakenBy). When
+// nobody has, the filer's pull request is released on its own — the park
+// exists to hold it for whoever takes the issue, and with no taker that hold
+// is an owner's rubber stamp (hivecommons/hive#26992). A target that does not
+// parse keeps the park: the release is the new behaviour, so on any doubt the
+// gate parks exactly as it did before. A timeline that cannot be read is an
+// error: the caller refuses the merge this tick (hivecommons/hive#27005). The
+// gated pull request is skipped only in its own repository (prFullRepo): a
+// marked target in another repository can carry a competing pull request with
+// the same number, and it is a taker, not the gated PR (hivecommons/hive#27005).
+func (c *Engine) filedForHelpContested(ctx context.Context, mark hgithub.FiledForHelpMark, prFullRepo string, prNumber int) (bool, error) {
+	repoRef, num, ok := strings.Cut(strings.TrimSpace(mark.Target), "#")
+	owner, name, ok2 := strings.Cut(repoRef, "/")
+	n, err := strconv.Atoi(num)
+	if !ok || !ok2 || err != nil || n <= 0 || mark.Issue == nil {
+		return true, nil
+	}
+	skipRepo := ""
+	if strings.EqualFold(owner+"/"+name, prFullRepo) {
+		skipRepo = prFullRepo
+	}
+	who, err := hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, mark.Issue, mark.Filer, c.transport.AppBotLogin(), skipRepo, prNumber, c.logger)
+	return who != "", err
+}
+
 // filedForHelpGate runs before merge admission, not only once CI is green.
-// Neither approval on the PR nor a new head removes the marker on the issue;
-// project.filed_for_help_release_after releases it as the claim gate does.
+// A new head does not remove the marker on the issue. When nobody else has
+// taken the issue, the gate stands down: the filer's PR proceeds to review
+// and merge without an owner's approve (hivecommons/hive#26992). Every
+// marked target must be untaken before it does: the PR can name several
+// issues it filed for help, and one that the PR does not close is no other
+// gate's business, so standing down on the first untaken target would merge
+// over a contested later one (hivecommons/hive#27005). While someone else
+// has taken the issue, a person's decision bound to the PR's current head
+// (a GitHub Approve, the dashboard's Approve, `/hive decision approve` —
+// humanDecisionForHead) lifts the park for that PR alone
+// (hivecommons/hive#27010), and project.filed_for_help_release_after
+// releases it as the claim gate does. A hold or blocked label on a marked
+// target stops the merge on both paths, taken or untaken: this gate resolves
+// targets the linked-issue gate never reads (a title or a plain mention), so
+// their labels are checked here (filedForHelpTargetHold: a hold on it is
+// never released, by a decision or by the untaken release).
 func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	app := c.transport.AppBotLogin()
 	text := pr.GetTitle() + "\n" + pr.GetBody()
@@ -81,12 +124,94 @@ func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *g
 	if meta, _ := hgithub.ParseAttributionTrailer(pr.GetBody()); meta.Agent == "" && agent() == "" {
 		return "", nil
 	}
-	target, filer, err := hgithub.PRFiledForHelpTarget(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent, c.filedForHelpReleased)
+	marks, err := hgithub.PRFiledForHelpMarks(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent, c.filedForHelpReleased)
 	if err != nil {
 		return linkedIssueReasonCheck, err
 	}
-	if filer != "" {
-		return prstage.FiledForHelpReasonPrefix + target + ":" + filer, nil
+	decision := sync.OnceValues(func() (string, bool) {
+		return c.humanDecisionForHead(ctx, owner, repo, pr.GetNumber(), pr.GetHead().GetSHA())
+	})
+	for _, mark := range marks {
+		contested, err := c.filedForHelpContested(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), mark, fullRepo, pr.GetNumber())
+		if err != nil {
+			return linkedIssueReasonCheck, err
+		}
+		if contested {
+			// The owner often answers the park on the PR rather than on the
+			// issue (hivecommons/hive#27010): an approve bound to this head
+			// lifts the filed-for-help park for this PR alone. The marker on
+			// the issue stays, so the claim gates and any other PR still read
+			// it. This gate resolves targets the linked-issue gate never
+			// reads (a title or a plain mention), so the target's own labels
+			// are checked before the lift: a hold or blocked label on it is
+			// a hold, not a question, and no decision releases it.
+			if decidedBy, decided := decision(); decided {
+				reason, err := c.filedForHelpTargetHold(ctx, mark.Target)
+				if err != nil {
+					return linkedIssueReasonCheck, err
+				}
+				if reason != "" {
+					return reason, nil
+				}
+				c.info("automerge: a person's decision on this PR's head lifts the filed-for-help park", "repo", fullRepo, "pr", pr.GetNumber(), "issue", mark.Target, "filer", mark.Filer, "head", pr.GetHead().GetSHA(), "decided_by", decidedBy)
+				continue
+			}
+			return prstage.FiledForHelpReasonPrefix + mark.Target + ":" + mark.Filer, nil
+		}
+		// Nobody took the target, so the park stands down for it — but the
+		// target's own hold or blocked label still stops the merge. This
+		// gate resolves targets the linked-issue gate never reads (a title
+		// or a plain mention), so without this check the untaken release
+		// would merge the filer's PR over a hold the owner put on the issue
+		// (hivecommons/hive#27005).
+		reason, err := c.filedForHelpTargetHold(ctx, mark.Target)
+		if err != nil {
+			return linkedIssueReasonCheck, err
+		}
+		if reason != "" {
+			return reason, nil
+		}
+		c.info("automerge: nobody else took the filed-for-help issue; releasing the filer's pull request",
+			"repo", fullRepo, "pr", pr.GetNumber(), "issue", mark.Target, "filer", mark.Filer)
+	}
+	return "", nil
+}
+
+// filedForHelpTargetHold refuses the merge when the marked target itself is
+// blocked or held: both the decision lift and the untaken release read it.
+// filedForHelpGate resolves targets from the PR's title and
+// plain mentions too (PRFiledForHelpTarget), issues the linked-issue gate
+// never reads, so their labels are checked here before a decision on the PR
+// lifts the park (hivecommons/hive#27010) and before an untaken target
+// releases it (hivecommons/hive#26992): a hold is not a question awaiting
+// an answer, and neither an approve nor the release may merge over it. The
+// target's park labels
+// need no check of their own — the same decision that lifts the
+// filed-for-help park releases them, as it does in the linked-issue gate. A
+// target that vanished or closed since PRFiledForHelpTarget read it lifts
+// (the marker bound an open issue); any other read error fails closed.
+func (c *Engine) filedForHelpTargetHold(ctx context.Context, target string) (string, error) {
+	repo, num, ok := strings.Cut(target, "#")
+	if !ok {
+		return "", nil
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	n, err := strconv.Atoi(num)
+	if err != nil || n <= 0 || owner == "" || name == "" {
+		return "", nil
+	}
+	issue, _, err := c.gh.Issues.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), owner, name, n)
+	if err != nil {
+		if isGitHubStatus(err, http.StatusNotFound) || isGitHubStatus(err, http.StatusGone) {
+			return "", nil
+		}
+		return "", fmt.Errorf("reading filed-for-help target %s: %w", target, err)
+	}
+	if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
+		return "", nil
+	}
+	if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind == linkedIssueReasonHoldPrefix {
+		return prstage.LinkedIssueReason(kind, n, label), nil
 	}
 	return "", nil
 }
@@ -146,7 +271,33 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 		if filer := hgithub.ParseFiledForHelpMarker(issue.GetBody()); filer != "" {
 			agent := hgithub.PROpeningAgent(fullRepo, pr.GetNumber(), pr.GetUser().GetLogin(), pr.GetBody(), c.transport.AppBotLogin())
 			if strings.EqualFold(filer, agent) && !c.filedForHelpReleased(issue.GetCreatedAt().Time) {
-				return fmt.Sprintf("%s%s#%d:%s", prstage.FiledForHelpReasonPrefix, fullRepo, n, filer), nil
+				// The park holds the filer's PR for whoever takes the
+				// issue. With no taker (no claim, no other open PR) there
+				// is nobody to hold it for, so the PR is released on its
+				// own and only the issue's own gates below still apply
+				// (hivecommons/hive#26992).
+				who, err := hgithub.FiledForHelpTakenBy(caller, c.gh, owner, repo, issue, filer, c.transport.AppBotLogin(), fullRepo, pr.GetNumber(), c.logger)
+				if err != nil {
+					return linkedIssueReasonCheck, err
+				}
+				if who != "" {
+					// The same answer the linked-issue park below takes: an
+					// approve bound to this PR's head is the owner answering
+					// on the PR, and lifts the filed-for-help park for this
+					// PR while the issue is taken (hivecommons/hive#27010).
+					// The issue's own gates below still apply, so a hold on
+					// it is never released this way.
+					if decidedBy, decided := decision(); decided {
+						c.info("automerge: a person's decision on this PR's head lifts the filed-for-help park", "repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "filer", filer, "head", pr.GetHead().GetSHA(), "decided_by", decidedBy)
+					} else {
+						c.info("automerge: filed-for-help issue taken by another; holding the filer's pull request",
+							"repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "filer", filer, "taken_by", who)
+						return fmt.Sprintf("%s%s#%d:%s", prstage.FiledForHelpReasonPrefix, fullRepo, n, filer), nil
+					}
+				} else {
+					c.info("automerge: nobody else took the filed-for-help issue; releasing the filer's pull request",
+						"repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "filer", filer)
+				}
 			}
 		}
 		if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind != "" {

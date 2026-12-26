@@ -332,13 +332,13 @@ const ClosesOnNextRunReason = "Its workflow closes it after the next run passes.
 // ClosesOnNextRunWaits reports whether a self-closing workflow issue
 // (Issue.ClosesOnNextRun) waits on its workflow's next run: claim is a
 // merged pull request and the issue's author has not commented since it
-// merged. A reference-only claim (`Refs #N`, `Part of #N`) never waits: it
-// landed part of the work, so the next run has no whole fix to confirm. An
+// merged. A reference-only claim (`Refs #N`, `Part of #N`) waits too: the
+// next run, not the wording, says whether that was the whole fix. An
 // author comment after the merge is the workflow saying the run failed
 // again, so the issue is work again. The merge instant falls back on
 // when the claim was first seen for a claim that does not record it.
 func ClosesOnNextRunWaits(closesOnNextRun bool, authorCommentedAt time.Time, claim IssueClaim) bool {
-	if !closesOnNextRun || !claim.MergedPR || claim.Reference {
+	if !closesOnNextRun || !claim.MergedPR {
 		return false
 	}
 	at := claim.MergedAt
@@ -2826,7 +2826,10 @@ func filterClaimedIssues(result *ActionableResult, ledger *ClaimLedger, redStale
 			// workflow's next run, not on an agent's verification
 			// (hivecommons/hive#21670). An unanswered release owner step is
 			// checked first: the next run may not pass until the owner acts.
-			if ClosesOnNextRunWaits(issue.ClosesOnNextRun, issue.AuthorCommentedAt, claim) {
+			// An owner direction newer than a reference-only pull request says
+			// what is left, so that issue is work now.
+			directed := claim.Reference && issue.UnparkDecision != "" && claim.PredatesDirection(issue.UnparkDecisionAt)
+			if !directed && ClosesOnNextRunWaits(issue.ClosesOnNextRun, issue.AuthorCommentedAt, claim) {
 				suppressed++
 				appendRepoWorkIssueDetail(result, issue, ClosesOnNextRunBucket, ClosesOnNextRunReason)
 				if logger != nil {

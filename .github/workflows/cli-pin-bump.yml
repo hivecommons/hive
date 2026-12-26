@@ -49,7 +49,7 @@ on:
       cli:
         description: 'Which CLI to check (all = every pinned CLI)'
         type: choice
-        options: [all, claude, codex, copilot, pi, goose, agy, omp, muse, bob, gh]
+        options: [all, claude, codex, copilot, pi, goose, agy, omp, muse, bob, gh, pluk]
         default: all
       base:
         description: 'Branch whose pins to bump and to open the PR against'
@@ -130,7 +130,7 @@ jobs:
       # One job per CLI so one vendor's outage or a failing smoke never blocks
       # the others, and so each PR carries exactly one bump.
       matrix:
-        cli: [claude, codex, copilot, pi, goose, agy, omp, muse, bob, gh]
+        cli: [claude, codex, copilot, pi, goose, agy, omp, muse, bob, gh, pluk]
     env:
       CLI: ${{ matrix.cli }}
       HEAD_BRANCH: cli-pin-bump/${{ matrix.cli }}
@@ -217,14 +217,23 @@ jobs:
             gh)  bin=/opt/hive/bin/gh-real ;;   # off-PATH by design (Layer 2b)
             *)   bin="$CLI" ;;
           esac
+          # How the smoke asks for the version. pluk's CLI has no --version
+          # flag, only the `version` subcommand (verified against 0.13.0's
+          # dist/cli.js: `pluk --version` exits 1 with "Unknown command:
+          # --version"), so the default spelling would fail the first real
+          # pluk bump's smoke gate and no pin PR would ever open.
+          case "$CLI" in
+            pluk) ver="version" ;;
+            *)    ver="--version" ;;
+          esac
           name="cli-pin-smoke-${GITHUB_RUN_ID}-${CLI}"
           cleanup() { docker rm -f -v "$name" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           {
-            echo "\$ $bin --version"
+            echo "\$ $bin $ver"
             timeout --signal=TERM --kill-after=10s 120s \
               docker run --rm --name "$name" --network none -e HOME=/tmp \
-                --entrypoint "$bin" hive-pin-smoke:"$CLI" --version
+                --entrypoint "$bin" hive-pin-smoke:"$CLI" "$ver"
             if [ "$CLI" = "claude" ]; then
               # An invocation that needs no credential and exercises the
               # CLI's own startup path, not just the version banner.

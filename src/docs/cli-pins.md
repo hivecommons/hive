@@ -16,6 +16,7 @@ Every agent CLI hive drives is baked into the images at a fixed version:
 | Muse Code | `MUSE_VERSION`, `MUSE_SHA256_*` | `api.meta.ai/muse-code/channels/muse-stable` and its release manifest | SHA-256 per arch, cross-checked with the manifest |
 | bobshell (bob) | `BOBSHELL_VERSION`, `BOBSHELL_SHA256_*` | `bobshell2-version.txt` on IBM COS | SHA-256, cross-checked with the vendor `.tgz.sha256` |
 | gh | `GH_VERSION`, `GH_SHA256_*` (hub only); also `GITHUB_CLI_VERSION` and `GITHUB_CLI_SHA256_{AMD64,ARM64}` in `src/deploy/ci-runners/Dockerfile` | GitHub releases `cli/cli` | SHA-256 per arch, cross-checked with `gh_<v>_checksums.txt` |
+| pluk | `PLUK_VERSION` (hub only; the contributor image installs no pluk) | npm `@hivecommons/pluk` | npm (no download hash) |
 | openspec (optional planning engine) | `OPENSPEC_VERSION` = `2.3.0`, `OPENSPEC_SHA256_{AMD64,ARM64}`; must equal `openspec.PinnedVersion` | GitHub releases `Fission-AI/OpenSpec` | SHA-256 per arch from the release `SHA256SUMS`, checked with `sha256sum -c` before extraction; linux-x64 `2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59`, linux-arm64 `350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551` (the darwin-arm64 digest verified at bump time is `21084a5aa4b82ebc2a828bbebdb9d31272505cdebd96781bdce7c1d3b753ebc9`). Manual bump for now (not yet in `cli-pin-bump.sh`). See [the planning-engine pins](#the-planning-engine-pins) |
 | specify (Spec Kit, optional planning engine) | `SPECIFY_CLI_VERSION` = `1.4.9`, `SPECIFY_CLI_SHA256`, `SPECIFY_CLI_WHEEL_DIR`; must equal `speckit.PinnedVersion` | GitHub releases `github/spec-kit`, CLI published as the `specify-cli` wheel on PyPI | PyPI wheel digest, checked with `sha256sum -c` before install; the `specify_cli-1.4.9-py3-none-any.whl` SHA-256 is `7c55e5672dd696f28517c506c893c096ea95642452bc3008b042c1021c37451b`. Manual bump for now (not yet in `cli-pin-bump.sh`). See [the planning-engine pins](#the-planning-engine-pins) |
 
@@ -134,8 +135,9 @@ For eligible version changes, the job:
    exact `ARG` line.
 3. **Smoke before the PR exists.** The job builds `src/Dockerfile` for
    linux/amd64 with the new pin and runs `<cli> --version` inside the image
-   (for claude also an unauthenticated `claude --help`). A CLI whose install
-   layer or startup path broke never becomes a PR.
+   (for claude also an unauthenticated `claude --help`; for pluk its
+   `version` subcommand, since pluk has no `--version` flag). A CLI whose
+   install layer or startup path broke never becomes a PR.
 4. **Open one PR per CLI** on branch `cli-pin-bump/<cli>` against the base
    branch (the branch the workflow runs from, which is the default branch for
    scheduled runs; the dispatch input `base` picks another). The PR
@@ -232,8 +234,8 @@ A pin change can leave Hive's model lists behind. Two layers cover it:
   (`agyStaticModels` in `cli_models_agy.go`, `ompStaticModels` in
   `cli_models_omp.go`, and the matching `AGY_CLI_MODELS` / `OMP_CLI_MODELS`
   in `backends-tokens.js` and `static/index.html`) are **not** refreshed by CI,
-  because neither subcommand answers without a login. Checked on the pinned
-  binaries (agy 1.5.0, omp 18.22.0) with an empty `HOME` and no credentials:
+  because neither subcommand answers without a login. Checked at agy 1.5.0 and
+  omp 18.22.0 (not re-run on each bump) with an empty `HOME` and no credentials:
   `agy models` prints `Please sign in to view available models` and exits 1,
   and `omp models --json` exits 0 with `{"models":[]}`. A key in the
   environment would make omp list that one provider's catalogue, but that is

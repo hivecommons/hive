@@ -67,6 +67,15 @@ func TestRuntimeTrackerDurationThresholdAndTTL(t *testing.T) {
 	}
 }
 
+// The agent runtime observes caveman_plugin_missing itself when it logs this
+// warning, so the slog feed must not also file it as unclassified (#26800).
+func TestCavemanUnregisteredWarningIsNotUnclassified(t *testing.T) {
+	const msg = "caveman plugin is not registered after install"
+	if !MatchesExplicitClass(msg) {
+		t.Fatalf("%q is left to the unclassified repeated-error feed", msg)
+	}
+}
+
 func TestCavemanPluginMissingIsReportedAndCleared(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
@@ -1545,6 +1554,27 @@ func TestIsBenignMessageContributorFailureStreak(t *testing.T) {
 	for _, m := range []string{
 		"[contribute-ws] refusing task: lease could not be persisted — try again",
 		"[contribute-ws] contributor failure streak store write failed",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("failure %q wrongly benign", m)
+		}
+	}
+}
+
+// TestIsBenignMessageAgentRoleNoWorkLane pins hivecommons/hive#27026: the
+// contribute-ws role-no-lane refusal is lane policy working as designed
+// (the role's work is pull requests on role-work or its own cadence), logged
+// once per poll for as long as the relay keeps asking, so the burst is not a
+// repeated runtime defect. The not-permitted refusal next to it stays
+// reportable: it means a grant was revoked or the relay is misconfigured.
+func TestIsBenignMessageAgentRoleNoWorkLane(t *testing.T) {
+	const msg = "[contribute-ws] refusing task: agent role has no work lane"
+	if !IsBenignMessage(msg) {
+		t.Errorf("role-no-lane refusal %q not benign", msg)
+	}
+	for _, m := range []string{
+		"[contribute-ws] refusing task: agent role not permitted",
+		"[contribute-ws] refusing task: lease could not be persisted — try again",
 	} {
 		if IsBenignMessage(m) {
 			t.Errorf("failure %q wrongly benign", m)

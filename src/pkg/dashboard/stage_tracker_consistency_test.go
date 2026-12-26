@@ -186,12 +186,12 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.Modifiers = []string{modHold}
 				return it
 			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
-		{name: "nor one still waiting for a base-refresh slot",
+		{name: "one still waiting for a base-refresh slot waits in the merge queue",
 			item: func() StageTrackerItem {
 				it := consistencyPR(50, "passing", "approved")
 				it.Reason = baseRefreshSlotsInUse
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactTrainSlot},
+			}(), stage: simpleStageMerge, fact: simpleFactTrainSlot},
 		{name: "a slot wait recorded for an older head says nothing",
 			item: func() StageTrackerItem {
 				it := consistencyPR(80, "passing", "approved")
@@ -212,6 +212,15 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
 				return it
 			}(), stage: simpleStageReview, decision: true},
+		{name: "a PR parked on its own filed-for-help issue names the park on the chevron (hivecommons/hive#26992)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "passing", reviewStateNotStarted)
+				it.FiledForHelp, it.FiledForHelpIssue = "guide", 134
+				it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
+				it.DecisionNeeded = &StageTrackerDecision{Question: "guide, which opened this PR, filed #134 without claiming it, so the hive holds this PR for someone else. Let guide work on #134?",
+					Options: []StageTrackerDecisionOption{decisionOption(decisionActionReleaseFiledForHelp, "Let guide work on this", true, "")}}
+				return it
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactFiledForHelp},
 		{name: "a review that has not started is still owed when nobody is asked",
 			item: consistencyPR(50, "passing", reviewStateNotStarted), stage: simpleStageReview},
 		{name: "blocked on another issue",

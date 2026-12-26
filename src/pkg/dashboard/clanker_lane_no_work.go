@@ -28,6 +28,9 @@ import (
 //     request, or parks it once for the owner. Nothing is closed on the
 //     report alone.
 //   - no_work_needed: the pull request needs no change at this head.
+//   - not_writable, and on the CI lane blocked as well: the worker cannot or
+//     should not push at this head, and its sentence says why (for blocked,
+//     what the head waits on).
 //
 // Either one is recorded against the head it was reported on, and the fix
 // lanes withhold the pull request with a named reason until that head moves,
@@ -44,6 +47,12 @@ const (
 	// needs no change at its current head". It is the completion verdict's
 	// own word, so a relay and a lane worker say the same thing.
 	clankerLaneOutcomeNoWorkNeeded = completionVerdictNoWorkNeeded
+	// clankerLaneOutcomeBlocked is the release outcome "this pull request
+	// waits on another item". On the CI lane it withholds the head like a
+	// nothing-to-push report, with the worker's sentence naming what it waits
+	// on; it is the completion verdict's own word, so a relay and a lane
+	// worker say the same thing.
+	clankerLaneOutcomeBlocked = completionVerdictBlocked
 
 	// clankerLaneNoWorkMax bounds the recorded outcomes. A record lifts when
 	// its head moves, but a pull request that is closed never moves again, so
@@ -108,6 +117,12 @@ func (rec clankerLaneNoWork) detail() string {
 	const lifts = " It is offered again when its head moves."
 	if rec.Outcome == clankerLaneOutcomeNotWritable {
 		return rec.finding(false, "") + lifts
+	}
+	if rec.Outcome == clankerLaneOutcomeBlocked {
+		if rec.Reason != "" {
+			return "A fixer reported this head blocked: " + rec.Reason + lifts
+		}
+		return "A fixer reported this head blocked." + lifts
 	}
 	if rec.Outcome != clankerLaneOutcomeSuperseded {
 		const or = " It is also offered again when a reviewer asks for changes, it conflicts with its base, or a check on this head ends differently. If its CI is red, the hive re-runs it where `auto_merge.ci_rerun` is on; otherwise a person does."
@@ -306,7 +321,7 @@ func (s *Server) lanePRHead(ctx context.Context, repo string, number int) string
 // recordLaneNoWorkOutcome handles a release whose outcome says no push is
 // coming. It returns the fields the release answer adds under "no_work", nil
 // when the outcome is not one it acts on or the role's lane carries no fix
-// work.
+// work: the issue lane's pull-request rows and every row of the CI lane.
 //
 // A superseded report is checked against the forge first, inside this request
 // and bounded by clankerLaneSupersededVerifyTimeout; the check outlives a
@@ -317,17 +332,39 @@ func (s *Server) lanePRHead(ctx context.Context, repo string, number int) string
 func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	claims := s.clankerLaneClaims()
-	if claims == nil || resolveClankerLane(s.laneConfig(), role).Kind != clankerLaneIssues {
+	laneKind := resolveClankerLane(s.laneConfig(), role).Kind
+	// The CI lane's rows are pull requests a worker may also find nothing to
+	// push on (a grantee without push rights, a red no commit can fix), and
+	// its listing withholds a reported head exactly as the issue lane's fix
+	// rows do, so it takes the same reports. Every other lane kind (review,
+	// adjudication, none) carries no fix work this record speaks for.
+	if claims == nil || (laneKind != clankerLaneIssues && laneKind != clankerLaneCIQueue) {
 		return nil
 	}
 	if booked := s.recordLaneIssueOutcome(repo, req, holder); booked != nil {
 		return booked
 	}
-	if outcome != clankerLaneOutcomeSuperseded && outcome != clankerLaneOutcomeNoWorkNeeded && outcome != clankerLaneOutcomeNotWritable {
+	// `blocked` is one of the CI turn's outcome words, and the lane's rows are
+	// never actionable issues (the case recordLaneIssueOutcome books above), so
+	// it is taken here: the worker's sentence names the item the head waits
+	// on, and the record withholds the head — named, with that sentence —
+	// exactly as a not_writable report does, until the head moves. On the
+	// issue lane a blocked report on a fix row keeps the older behaviour of
+	// being offered again, which that lane's turn contract still states.
+	if outcome != clankerLaneOutcomeSuperseded && outcome != clankerLaneOutcomeNoWorkNeeded && outcome != clankerLaneOutcomeNotWritable &&
+		!(laneKind == clankerLaneCIQueue && outcome == clankerLaneOutcomeBlocked) {
 		return nil
 	}
+	// The head the worker was handed, when its release names one, is the head
+	// the report is about: the lanes a CI worker reads may list a head the
+	// fix queue and tracker no longer carry, and a report keyed on no head is
+	// refused below because it could never lift.
+	headSHA := strings.TrimSpace(req.HeadSHA)
+	if headSHA == "" {
+		headSHA = s.lanePRHead(ctx, repo, req.Number)
+	}
 	rec := clankerLaneNoWork{
-		Outcome: outcome, Holder: holder, HeadSHA: s.lanePRHead(ctx, repo, req.Number),
+		Outcome: outcome, Holder: holder, HeadSHA: headSHA,
 		Reason: strings.TrimSpace(req.Reason),
 	}
 	if pr, ok := s.listedPR(repo, req.Number); ok && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) {

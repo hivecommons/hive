@@ -455,6 +455,9 @@ jobs:
     - name: git-credential-hive helper tests (#4289)
       working-directory: .
       run: bash bin/test_git_credential_hive.sh
+    - name: worker git hook tests (#26730)
+      working-directory: .
+      run: bash bin/test_agent_git_hook.sh
     - name: gh-auth native-install guard (#3842)
       working-directory: .
       run: bash bin/test_gh_auth_native_no_cat.sh
@@ -2594,7 +2597,7 @@ jobs:
           fi
         fi
         echo "args=$args" >> "$GITHUB_OUTPUT"
-    - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+    - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6
       with:
         version: v2.16.0
         working-directory: src

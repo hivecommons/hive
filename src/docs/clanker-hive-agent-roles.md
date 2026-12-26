@@ -14,6 +14,25 @@ For the short path to a working reviewer and scanner, and how to scale and
 operate a fleet of them, see
 [Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md).
 
+Since [#26319](https://github.com/hivecommons/hive/issues/26319) this is the
+only path a relay's own role request can take on a configured hub. A relay
+that connects with `HIVE_AGENT_ROLE=<role>` is authorised exactly like a lane
+worker running the same role: `hub.clanker_agent_roles` plus a
+`hub.clanker_agent_grants` entry for the login, with `max_runners` capping
+the fleet. A hub with no role config has no grant list to consult and keeps
+the historical display-label admission instead.
+
+**Migration note.** Before #26319, a relay asking for one of the delegated
+roles (`scanner`, `quality`, `outreach`, or anything an operator had added to
+`hub.contribute_delegatable_roles`) was admitted without a ClanKeR grant, and
+only `reviewer` was routed to the grant gate. Such a relay is now refused at
+connect with a reason naming the missing setting. Operators running role
+relays on the delegated path must add each role to
+`hub.clanker_agent_roles` and grant it to each login before upgrading; the
+role's work and lanes do not change, and `max_runners` (not the tier limits)
+becomes the fleet's bound. Relays that ask for no role are unaffected, and so
+are the owner's "Acting as" assignments.
+
 This page covers the three things a role-running ClankeR does:
 
 - check that the hive permits the role for this identity;
@@ -169,7 +188,11 @@ Two things used to get in the way and no longer do
 [#26279](https://github.com/hivecommons/hive/issues/26279)): a relay that
 asked for `reviewer` was refused even when its login held the grant, and a
 role the owner set on the contributor applied to every relay of that login,
-so both relays ended up with the same role.
+so both relays ended up with the same role. Since
+[#26319](https://github.com/hivecommons/hive/issues/26319) the same rule
+covers every role, not just `reviewer`: a relay that asks for a role with
+`HIVE_AGENT_ROLE` always runs it on the ClanKeR path of this page on a
+configured hub, never on contributor delegation.
 
 Words used below: the **owner** is the person who administers the hive. The
 **contributor** is the person who runs the relays. A **relay** is the program
@@ -177,20 +200,20 @@ on the contributor's machine that connects to the hive and runs the AI tool.
 
 ### What the owner does, once
 
-**1. Allow each role for the contributor.** Which setting does that depends
-on the role, because the hive checks the two kinds of role differently:
+**1. Allow each role for the contributor.** The rule is the same for every
+role the relay asks for, because
+[#26319](https://github.com/hivecommons/hive/issues/26319) unified the two
+formerly different checks into one:
 
 | Role the relay asks for | What must be true on the hive |
 | --- | --- |
-| `reviewer` | `reviewer` is listed in `hub.clanker_agent_roles`, and the contributor's login has a `reviewer` entry in `hub.clanker_agent_grants` ([Enable the role](#enable-the-role-default-deny)). The contributor's trust tier must be `trusted` or higher. To post its reviews the login also needs a `review.external_verdicts` grant ([Deliver an outside review verdict](#deliver-an-outside-review-verdict)). |
-| `scanner`, `quality`, `outreach` | Nothing to add on a default hive: these three are always in `hub.contribute_delegatable_roles`. The contributor's trust tier must be `contributor` or higher. |
-| `ci-maintainer`, `sec-check`, `architect`, `hive-doctor` | The role is listed in `hub.contribute_delegatable_roles`, the contributor holds the matching role grant on their contributor card, and their trust tier is `trusted` or higher. |
-| any other agent on the hive | The role is listed in `hub.contribute_delegatable_roles` and the contributor's trust tier is `trusted` or higher. |
+| any role | The role is listed in `hub.clanker_agent_roles`, and the contributor's login has an entry for that same role in `hub.clanker_agent_grants` ([Enable the role](#enable-the-role-default-deny)). The contributor's trust tier must meet the role's floor (see the table there). |
 
-In every case the agent of that name must exist on the hive and be enabled.
-`supervisor` can never be asked for. The second, third and fourth rows are the
-delegated roles described in
-[Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles).
+In every case the agent of that name must exist on the hive and be enabled,
+and `supervisor` can never be asked for. `hub.contribute_delegatable_roles`
+no longer admits a relay's own role request; that list still governs the
+owner's "Acting as" assignments of delegated roles (see
+[Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#delegated-clanker-agent-roles)).
 
 The `reviewer` grant can be written in three ways, all with the same result:
 
@@ -222,11 +245,14 @@ The change applies to each relay the next time it connects.
 
 **3. Leave room for the number of relays.**
 
-- A `reviewer` grant may carry `max_runners`. It is the most reviewer relays
-  that login may have connected at once; `0` or no value means no limit.
-- Relays in the other roles share the login's trust-tier limits in
-  `hub.tier_limits` (`max_concurrent`, `max_per_hour`, `max_per_day`). A relay
-  over `max_concurrent` is not refused: it stays connected and waits.
+- Any role's grant may carry `max_runners`. It is the most relays of that
+  role that login may have connected at once; `0` or no value means no limit.
+- A relay running a role it asked for is a ClanKeR runner for every role
+  since [#26319](https://github.com/hivecommons/hive/issues/26319), so no
+  role relay is metered by the login's trust-tier limits in
+  `hub.tier_limits` (`max_concurrent`, `max_per_hour`, `max_per_day`): size
+  the fleet with `max_runners` on the grant. Only the login's ordinary
+  relays, without a role, share the tier limits.
 
 ### What the contributor does
 
@@ -286,7 +312,11 @@ HIVE_SESSION=review HIVE_AGENT_ROLE=reviewer just contribute-hive claude   # ter
 
 `bin/clanker-run.sh --role scanner --count 2` starts several local relays of
 one role and names each one `<role>-<n>` for you. For `--role reviewer` it
-starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays.
+starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays, and
+for a role whose lane the relay is refused (`ci-maintainer`, `adjudicator`)
+it starts the [lane worker](#point-clankers-at-ci-work): the launcher asks
+the hive for the role's lane and picks the entry point, so the same command
+runs every role.
 
 #### In Kubernetes
 
@@ -339,8 +369,8 @@ is done, start the second and later relays with `hivectl` as shown above.
 - **On the hive.** The contribute page lists each connected relay on its own
   row. While a relay works a task, its status ends in `as <role>`. The owner
   also sees the **Acting as** control on the row, which should read
-  **relay decides**. A reviewer relay that was admitted through its grant also
-  appears in **All agents** as its own row, naming the role and the person.
+  **relay decides**. A role relay (reviewer, scanner, quality and the rest) admitted
+  through its grant also appears in **All agents** as its own row, naming the role and the person.
 - **In the relay's output.** A relay that was admitted prints
   `Authenticated with <hub> as <contributor id> (tier: <tier>)`. A relay whose
   role was refused prints `Authentication with <hub> failed: <reason>` and
@@ -359,10 +389,11 @@ The `<reason>` after `Authentication with <hub> failed:` is one of these.
 
 | Reason | What it means | Fix |
 | --- | --- | --- |
-| `agent role "reviewer" is not enabled for contributor delegation` | The login did not pass the reviewer check, so the hive tried `reviewer` as an ordinary delegated role, which it is not. The cause is one of: `reviewer` is not in `hub.clanker_agent_roles`, the login has no `reviewer` grant, the trust tier is below `trusted`, or the grant's `max_runners` is already used up. | The contributor asks the hive for the exact cause with the [`role-trust`](#check-the-gate-before-starting-role-trust) check. The owner then adds what is missing (step 1), or raises `max_runners`, or the contributor stops another reviewer relay. |
-| `agent role "<role>" is not enabled for contributor delegation` (any other role) | The role is not in `hub.contribute_delegatable_roles`. | The owner adds it there, or the contributor asks for a role that is listed. |
+| `agent role "<role>" is not permitted to be run by a Clanker; add it to hub.clanker_agent_roles` | The role is not in `hub.clanker_agent_roles`. Since [#26319](https://github.com/hivecommons/hive/issues/26319) this, not `hub.contribute_delegatable_roles`, is what a relay's own role request is checked against, for every role. | The owner ticks the role in **Settings** ([Enable the role](#enable-the-role-default-deny)) and grants it to the login. |
+| `contributor "<login>" has no grant to run agent role "<role>" in a Clanker; add one to hub.clanker_agent_grants` | The role is permitted but this login holds no grant for it. | The owner adds the grant for the login ([Enable the role](#enable-the-role-default-deny)). |
 | `trust tier "<tier>" cannot claim agent role "<role>"` | The contributor's trust tier is below the role's minimum. | The owner raises the contributor's tier. |
-| `agent role "<role>" requires an operator grant` | The role is one of `ci-maintainer`, `sec-check`, `architect` or `hive-doctor`, and the contributor has no grant for it. | The owner adds the role grant on the contributor's card. |
+| `agent role "<role>" is not enabled for contributor delegation` | The role was assigned by the owner ("Acting as") but has since been removed from `hub.contribute_delegatable_roles`, and the relay reconnected. | The owner restores the role in `hub.contribute_delegatable_roles` or clears the assignment. |
+| `agent role "<role>" requires an operator grant` | The role was assigned by the owner ("Acting as") as a delegated privileged role (`ci-maintainer`, `sec-check`, `architect` or `hive-doctor`) and the contributor has no grant for it. | The owner adds the role grant on the contributor's card. |
 | `unknown agent role "<role>"` | No agent of that name or role exists on the hive. Often a typing mistake. | Check the spelling against the roles the owner can tick. |
 | `agent role "<role>" is disabled` | The hive's agent of that role is switched off. | The owner enables the agent, or the contributor picks another role. |
 | `supervisor is not delegatable` | `supervisor` manages the hive's own agents and is never given to a relay. | Pick another role. |
@@ -373,8 +404,10 @@ Three things that look like a refusal and are not:
 - **Both relays show the same role.** The owner's **Acting as** is set to a
   role or to **none**. Set it to **relay decides** (step 2) and restart the
   relays.
-- **A relay is connected and never gets a task.** The login is at its
-  `max_concurrent` tier limit, or there is no work in that role's lane.
+- **A relay is connected and never gets a task.** There is no work in that
+  role's lane (a role relay is not held back by the login's `max_concurrent`
+  tier limit since [#26319](https://github.com/hivecommons/hive/issues/26319);
+  only the login's ordinary, role-less relays are).
 - **A relay still has its old role.** It was already running when the role was
   changed. Stop it and start it again.
 
@@ -688,7 +721,14 @@ booked exactly as a relay's completion verdict is. In the
 [simple workflow](simple-workflow.md) any of these reports also asks the owner,
 and no clock puts the item back on offer. A pull request report asks at once. An
 issue report asks after the 90-second settle window, so the hive can verify and
-close a `no_work_needed` issue itself first.
+close a `no_work_needed` issue itself first. A `blocked` report that starts with
+an open issue or pull request of a repository this hive manages
+(`<owner/repo>#<n> <why>`) does not ask at once: the issue waits for that item
+and is offered again when it closes. Two limits keep that wait from lasting
+forever ([simple-workflow.md](simple-workflow.md)): an issue still waiting after
+14 days is asked about, with the item it waited for named, and a report whose
+named item already waits on this issue, directly or through other issues
+waiting on named blockers, is asked as usual instead of parked.
 
 Either one is recorded against the head it was reported on, in the claim
 ledger, for every role. Until that head moves the pull request is withheld from
@@ -989,9 +1029,11 @@ status is one of:
   `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
   own when its head or stage changes. On an issue lane, a pull request a fixer
-  already released as `superseded` or `no_work_needed` answers the same way,
+  already released as `superseded` or `no_work_needed` answers the same way
+  (and so does one on the CI lane, released as either of those, `not_writable`
+  or `blocked`),
   with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
-  head moves. A `pr_no_work_needed` withhold also lifts on the same head when a
+  head moves. A withhold from a `no_work_needed` release also lifts on the same head when a
   newer review asks for changes, the pull request starts to conflict with its
   base, or its checks settle with a different result, and it ends on its own
   while the pull request still needs work (see the `no_work_needed` outcome).
@@ -1238,7 +1280,8 @@ records: the prompt names a per-turn outcome file, the agent writes one line
 to it (`superseded <owner/repo>#<n>` for a change that already landed through
 that merged pull request, `no_work_needed <one-line why>` when nothing is
 needed at this head, `not_writable <what is owed>` when it still needs a push
-the worker may not make, and on an issue `no_work_needed <why>` or
+the worker may not make, and on an issue `no_work_needed <why>`,
+`blocked <owner/repo>#<n> <why>` when it waits for that open item, or
 `blocked <why>` — the same words `bin/scanner-worker.sh` reports), and the hub
 release carries that
 outcome. The hive verifies a superseded report against the forge and
@@ -1355,7 +1398,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
-| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
+| `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` or `ci_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator), [Point Clankers at CI work](#point-clankers-at-ci-work)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
 | `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
 | `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
@@ -2462,8 +2505,23 @@ Nothing about the CI lane widens the gate, and there is no second queue to
 wire: the lane is built on every read from the actionable snapshot the hive's
 last evaluation cycle stored, so a PR that went green since that cycle is
 still listed until the next enumeration lands and the claimant must re-check
-`head_sha` and the checks before pushing. The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer`
-and reads the lane with:
+`head_sha` and the checks before pushing. The role's worker is the lane
+worker, not a relay: the contribute websocket refuses a `ci-maintainer` relay
+issue work with `agent_role_no_work_lane` (this lane's items are pull
+requests, never issues), so a CI Clanker runs as
+
+```bash
+bin/clanker-run.sh --role ci-maintainer [--count N]   # the launcher reads the
+                                                     # role's lane and starts
+                                                     # the lane worker
+HIVE_SCANNER_ROLE=ci-maintainer bin/scanner-worker.sh run   # the same worker,
+                                                            # started directly
+```
+
+A reviewer farm started with `HIVE_REVIEWER_FARM_ROLE=ci-maintainer` hands
+its workers over to that lane worker on its own, exactly as it does for the
+adjudicator. The lane the worker polls — and what an operator can read by
+hand — is
 
 ```bash
 curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
@@ -2504,9 +2562,12 @@ branch with its own login; the claim issues no task credential and the hive
 lends no key on this path (the lent key of the `fix-pr` task path is
 websocket-task based and does not apply here). So a `ci-maintainer` grant
 should go to a login with `write` or `admin` on the repository, or the PR's
-author; a grantee without push rights ends every session with a refused push,
-and the lane cannot see that, so the same red PR comes back when the claim
-lapses. The push-rights table in [the contributor
+author. A grantee without push rights ends the turn with a `not_writable`
+report that names the head and what it still owes, and the hive withholds
+that head from the lane until it moves, so the
+same red PR does not come back every claim window (the report is recorded
+against the head, exactly as a fix lane's nothing-to-push report is). The
+push-rights table in [the contributor
 relay](contributor-relay.md#rework-queue) says who can push to
 which head branch. For the same reason a fork PR whose author did not allow
 maintainer edits is not listed at all: only its author and the fork's owner
@@ -2521,6 +2582,21 @@ Held PRs are offered on purpose and mirror what the hive's own fixer sees:
 the hold (a reporter-trust gate, a dashboard pause) is a person's decision
 about merging, not about repairing the red, and the worker must leave it in
 place.
+
+**The turn's contract.** One turn works one claimed pull request: check out
+its head (`gh pr checkout <number>`), diagnose the failing checks, and push
+the fix to that same head branch with `git commit -s` — never a second pull
+request, never a force-push, and no waiting on CI after the push. The worker
+ends the turn by writing ONE line to its outcome file, and the release
+carries it to the hive:
+
+| Outcome line | What the hive does with the release |
+| --- | --- |
+| `pushed <what changed>` | Settles the item at the head the worker was handed: the lane does not offer it again while the checks re-run, and offers it again once the head moves. |
+| `not_writable <what is owed>` | Withholds the head from the lane until it moves, so an unpushable head is not re-offered. |
+| `no_work_needed <why>` | Withholds the head too: the red needed no push (already green, external, transient, or the base branch's own). Besides a moved head, this one also lifts when the checks end differently, a reviewer asks for changes, the pull request conflicts with its base, or its window lapses while it still needs work. |
+| `blocked <owner/repo>#<n> <why>` | Withholds the head from the lane until it moves, with the item you named recorded as the reason, so a blocked red is not re-offered to the next worker every cycle. |
+| `superseded <owner/repo>#<n>` | Verifies the report against the forge before acting on it, as on the fix lanes. |
 
 The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
 `ci-failure`, `nightly` and the like) stay on the hive's own `ci-maintainer`
@@ -2786,7 +2862,8 @@ operate, explain the findings, propose fixes, and file actionable reports under
 the contributor's own identity. The role ships in v6 and is disabled until an
 operator grants it.
 
-Enable it on either path:
+Enable it on the path that matches who asks for the role. A relay requesting
+the role itself needs the ClankeR gate:
 
 ```yaml
 hub:
@@ -2797,7 +2874,13 @@ hub:
       role: hive-doctor
 ```
 
-or, for an ordinary relay claim rather than a ClankeR agent role:
+Since [#26319](https://github.com/hivecommons/hive/issues/26319) that is the
+only path for a relay's own `HIVE_AGENT_ROLE=hive-doctor` request: without the
+role in `hub.clanker_agent_roles` and the grant above, the relay is refused at
+connect, exactly like any other role request.
+
+For an owner "Acting as" assignment from the contributor card instead of a
+relay's own request, the delegated list carries the role:
 
 ```yaml
 hub:
@@ -2805,9 +2888,10 @@ hub:
     - hive-doctor
 ```
 
-Both paths also require the matching per-contributor role grant, and the
-`trusted` floor applies. A hive needs no resident `agents.hive-doctor` entry;
-the config loader accepts the role without one.
+The delegated path also needs the matching per-contributor role grant on the
+contributor's card. The `trusted` floor applies to both paths. A hive needs no
+resident `agents.hive-doctor` entry; the config loader accepts the role
+without one.
 
 The dashboard's role list is built from configured agents, and `hive-doctor`
 has no resident agent entry, so the role is not in the Settings dropdown. Set

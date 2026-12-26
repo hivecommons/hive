@@ -2127,21 +2127,21 @@ func experimentAgentEnv(cfg *config.Config, getenv func(string) string) map[stri
 }
 
 // taskMCPURLForAgents is the bare task MCP endpoint handed to hub-launched
-// agents. It deliberately carries no credential: until #8348 it embedded the
-// dashboard auth token, so every agent (and anything it forwarded the URL to)
-// held dashboard-wide authority. The per-launch credential is minted by
-// taskMCPLaunchTokenForAgents and attached by the agent manager at launch.
+// agents, on the local port: they run beside the dashboard, and the hub cannot
+// proxy to every spoke. It carries no credential: until #8348 it embedded the
+// dashboard auth token, giving agents dashboard-wide authority. The per-launch
+// one is minted by taskMCPLaunchTokenForAgents and attached at launch.
 func (b *boot) taskMCPURLForAgents() string {
 	if b == nil || b.cfg == nil || b.dashboardURLForFreshHeartbeat == nil {
 		return ""
 	}
-	return strings.TrimRight(b.dashboardURLForFreshHeartbeat(), "/") + taskmcp.EndpointPath
+	return fmt.Sprintf("http://localhost:%d", b.cfg.Dashboard.Port) + taskmcp.EndpointPath
 }
 
 // resolveSpokeDashboardURL is the single resolver for the URL of THIS spoke's
-// dashboard, shared by both heartbeat paths and the task MCP URL handed to
-// hub-launched agents so they cannot drift (#10282). servedHost reports the
-// host the spoke's own Route/Ingress serves ("" when unknown).
+// dashboard, shared by both heartbeat paths so they cannot drift (#10282).
+// Agents get the local port instead (taskMCPURLForAgents). servedHost reports
+// the host the spoke's own Route/Ingress serves ("" when unknown).
 //
 // The synthesised "<hiveID>.<hub host>" is only correct when this spoke is
 // fronted by the hub's wildcard domain, so it is used only when the hub is
@@ -5096,6 +5096,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			rec := github.DirectWriteRefusedAuditRecord(agentName, kind, method, path, repo)
 			b.dashSrv.AuditLogRecord("system", rec.Action, rec.Detail, rec.Agent, rec.Repo, rec.Target)
 		})
+		// Per-lane read_surface.block_issue_listing (#26696, default off): a
+		// listed lane cannot enumerate open issues, whichever client it uses.
+		b.githubProxy.SetIssueListingBlockedFunc(b.cfg.IssueListingBlocked)
 		// Uninspected-egress audit (#21080), observation only: one metadata
 		// row per tunnelled CONNECT and per plain-HTTP forward, written through
 		// the same hash-chained audit log. It never refuses or delays a

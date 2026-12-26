@@ -77,6 +77,9 @@ type RelayStatusV1 struct {
 	// Supervisor is the `hivectl relay supervise` process of a relay started
 	// with `hivectl relay start` (#24866); absent for any other launch.
 	Supervisor *RelaySupervisorV1 `json:"supervisor,omitempty" yaml:"supervisor,omitempty"`
+	// ImagePull is set while a relay that has not started yet waits for its
+	// contributor image to be pulled.
+	ImagePull *RelayImagePullV1 `json:"image_pull,omitempty" yaml:"image_pull,omitempty"`
 }
 
 // RelayIsolationV1 says how the relay runs: "docker", "podman" or "native",

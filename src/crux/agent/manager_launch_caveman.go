@@ -257,9 +257,13 @@ func (m *Manager) installCavemanForLaunch(agent *AgentProcess, backend string, i
 // launch forever (#23846); with it, the second probe finds no registration
 // and stops.
 func (m *Manager) checkCavemanForLaunch(agent *AgentProcess) (verdict cavemanVerdict, repaired bool) {
+	repairPending := true
 	return probeAndRepairCaveman(
-		func() cavemanVerdict { return m.probeCaveman(agent) },
-		func() { m.repairCavemanForAgent(agent) },
+		func() cavemanVerdict { return m.probeCaveman(agent, repairPending) },
+		func() {
+			m.repairCavemanForAgent(agent)
+			repairPending = false
+		},
 		true,
 	)
 }

@@ -79,6 +79,7 @@ The root [`Justfile`](Justfile) exposes the public contributor relay workflow. R
 | `just contribute-check <backend>` | Runs the same read-only backend CLI preflight used by setup, then reports whether the machine is ready for `contribute-setup`. |
 | `just contribute-setup <backend>` | Checks the Justfile version, verifies the backend CLI, signs in with GitHub, registers with the configured hub, and writes `${HOME}/.config/hive/contributor.env`. |
 | `just contribute-hive [backend] [mode]` | Starts the contributor relay. The default mode is containerized; pass `local` as the mode to run natively when the local tools are installed. |
+| `just contribute-relays <name> <count>` | Keeps that many copies of one saved relay running in the background, each in its own container. Run it again with another number to scale; `0` stops them all. See [Run several copies of one relay](src/docs/contributor-relay.md#run-several-copies-of-one-relay). |
 | `just contribute-status` | Queries the configured hub for status and contributor profile information. |
 | `just contribute-tui` | Opens the Hives overlay in `hivectl tui --hives`, so contributors can list, switch, add, rename and remove profiles. If this checkout has no `hivectl`, the recipe stages `./bin/hivectl` from the checkout's release-tag image when available, otherwise from the branch channel, and records the source digest so later runs refresh or refuse instead of using a stale binary. Use `HIVECTL_BOOTSTRAP_IMAGE=...` to pick a different image, or `HIVECTL=...` to use an explicit binary. |
 | `just contribute-watch` | Watches and steers a running contributor with a read-only session mirror, relay log, interactive attach, quota controls and confirmed Stop. No dashboard credentials required; quitting leaves the contributor running. |
@@ -321,10 +322,12 @@ for the full rules. In short:
 - A commit authored by an agent needs the Signed-off-by of the human who owns
   or dispatched it (the PR author or a listed co-author). An `Assisted-by:` or
   `Co-authored-by:` agent trailer is welcome and is never read as a sign-off.
-- Never add a bot's `Signed-off-by:` in place of a human's, and never sign off
-  for someone else. A sign-off for an account that is not the PR author, a
-  commit author or a `Co-authored-by:` human in the PR fails the
-  "Sign-off survives the squash" check.
+- Never add a `Signed-off-by:` naming a bot, model or AI tool, and never sign
+  off for someone else: a tool's sign-off is never added at all, not in place
+  of a human's and not beside one. A sign-off for an account that is not the
+  PR author, a commit author or a `Co-authored-by:` human in the PR fails the
+  "Sign-off survives the squash" check, and one naming an AI tool or model
+  fails the `tool-signoff` rule.
 
 ## Crediting issue authors
 

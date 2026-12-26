@@ -57,7 +57,7 @@ RUNNER="${HIVE_PIN_RUNNER_DOCKERFILE:-$ROOT/src/deploy/ci-runners/Dockerfile}"
 PI_TEST="${HIVE_PIN_PI_TEST:-$ROOT/src/pkg/config/dockerfile_contributor_test.go}"
 
 # Every CLI this script knows. Order is the order the workflow's matrix uses.
-CLIS="claude codex copilot pi goose agy omp muse bob gh"
+CLIS="claude codex copilot pi goose agy omp muse bob gh pluk"
 
 # CLIs that ship Hive-relevant features in patch releases: Claude Code's 2.1.x
 # line adds models as patches, and Copilot CLI 1.0.104 made managed Fusion
@@ -373,6 +373,7 @@ resolve_cli() {
     muse)    resolve_muse ;;
     bob)     resolve_bob ;;
     gh)      resolve_gh ;;
+    pluk)    resolve_npm '@hivecommons/pluk' ;;
     *) die "unknown CLI '$1' (known: $CLIS)" ;;
   esac
 }
@@ -393,6 +394,7 @@ hub_version_arg() {
     muse)    echo MUSE_VERSION ;;
     bob)     echo BOBSHELL_VERSION ;;
     gh)      echo GH_VERSION ;;
+    pluk)    echo PLUK_VERSION ;;
     *) die "unknown CLI '$1' (known: $CLIS)" ;;
   esac
 }
@@ -462,6 +464,10 @@ apply_cli() {
       # The runner image installs the same release tarball (GITHUB_CLI_*), so
       # its pin and per-arch digests move with this one.
       set_arg "$RUNNER" GITHUB_CLI_VERSION "$v"; apply_sha_pair "$RUNNER" GITHUB_CLI "$kv" 256 ;;
+    pluk)
+      # Hub only: the contributor image installs no pluk (the contributor
+      # relay runs outside the hive's tmux sessions). npm package, no digest.
+      set_arg "$DOCKERFILE" PLUK_VERSION "$v" ;;
     agy)
       # The two images spell the same release differently: the hub image
       # keeps version and build id in separate ARGs and verifies SHA-512, the

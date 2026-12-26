@@ -349,6 +349,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .feed-time{color:var(--text-muted);font-size:var(--fs-sm);white-space:nowrap;flex-shrink:0}
 .feed-role{color:var(--cc-accent);font-weight:500}
 .feed-cli{color:var(--text-muted);font-size:.8rem}
+.cc-loadout-model{color:var(--cc-amber);font-weight:600}
 .cc-model-why{color:var(--cc-red)}
 .cc-model-alias{color:var(--text-muted)}
 .feed-empty{padding:40px 20px;text-align:center;color:var(--text-muted);font-size:.85rem}
@@ -1371,6 +1372,12 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
 .cc-log-body .cc-log-dur{display:block}
 .cc-log-body .ref.cc-log-err{color:var(--cc-red)}
+.cc-log-none{color:var(--acmm-level-5)}
+.cc-log-why>summary{cursor:pointer;list-style:none}
+.cc-log-why>summary::-webkit-details-marker{display:none}
+.cc-log-why-more,.cc-log-why-less{color:var(--cc-accent);text-decoration:underline;text-underline-offset:2px}
+.cc-log-why[open] .cc-log-why-short,.cc-log-why[open] .cc-log-why-more,.cc-log-why:not([open]) .cc-log-why-less{display:none}
+.cc-log-why-full{overflow-wrap:anywhere}
 .cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
@@ -1762,7 +1769,7 @@ select.admin-act{min-width:0;max-width:100%%}
 <label style="font-size:.9rem;color:var(--text-muted)">Choose your CLI / inference engine:</label>
 <!-- Keep this curated contributor list cross-checked with config/backends.conf KNOWN_BACKENDS; not every registered backend is ready for this picker. -->
 <select id="cli-select" style="background:var(--surface-2);color:var(--text);border:1px solid var(--line-strong);border-radius:var(--r);padding:var(--sp-3) var(--sp-5);font-size:.9rem;cursor:pointer">
-<option value="cline" data-install="npm install -g cline@3.0.74" data-host-install="npm install -g cline@3.0.74\ncline auth # configure a dedicated API-key provider; current crux with cline-turn required" data-model-flag="--model" data-default-model="" data-env="# Explicit provider/model required; no implicit provider fallback\nexport AGENT_MODEL=openrouter/anthropic/claude-sonnet-4-6">Cline (bounded CLI worker)</option>
+<option value="cline" data-install="npm install -g cline@3.0.77" data-host-install="npm install -g cline@3.0.77\ncline auth # configure a dedicated API-key provider; current crux with cline-turn required" data-model-flag="--model" data-default-model="" data-env="# Explicit provider/model required; no implicit provider fallback\nexport AGENT_MODEL=openrouter/anthropic/claude-sonnet-4-6">Cline (bounded CLI worker)</option>
 <option value="claude" data-install="npm i -g @anthropic-ai/claude-code" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="">Claude Code</option>
 <option value="codex" data-install="npm i -g @openai/codex" data-host-install="npm i -g @openai/codex\ncodex login --device-auth   # or export CODEX_API_KEY / OPENAI_API_KEY for API-key mode" data-model-flag="--model" data-default-model="" data-env="# Optional: Codex reasoning effort — the relay passes it as -c model_reasoning_effort.\n# export AGENT_REASONING_EFFORT=high">OpenAI Codex</option>
 <option value="copilot" data-install="" data-host-install="npm install -g @github/copilot # uses your existing gh auth" data-model-flag="--model" data-default-model="">GitHub Copilot</option>
@@ -1850,7 +1857,7 @@ Choose <strong>Apple MLX</strong> above for copy-pastable installation, model ve
 brew install just gh
 git clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive
 export HIVE_HUB=%s
-# Optional: export HIVE_AGENT_ROLE=scanner (or a granted privileged role such as ci-maintainer) to claim a spoke-agent lane.
+# Optional: export HIVE_AGENT_ROLE=&lt;role&gt; to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.
 just contribute-setup claude
 just contribute-hive</pre>
 </div>
@@ -1896,7 +1903,7 @@ macos:'brew install just gh',
 linux:'curl --proto \'=https\' --tlsv1.2 -sSf https://just.systems/install.sh | bash -s -- --to ~/.local/bin\n(type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) && sudo mkdir -p -m 755 /etc/apt/keyrings && out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg && cat $out | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && sudo mkdir -p -m 755 /etc/apt/sources.list.d && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null && sudo apt update && sudo apt install gh -y',
 windows:'winget install --id Casey.Just --exact\nwinget install --id GitHub.cli'
 };
-var roleHelp='# Optional: export HIVE_AGENT_ROLE=scanner (or a granted privileged role such as ci-maintainer) to claim a spoke-agent lane.\n';
+var roleHelp='# Optional: export HIVE_AGENT_ROLE=<role> to claim a spoke-agent lane; the hub refuses it unless your login holds a ClankeR grant for that role.\n';
 var containerTpl='PREREQ\ngit clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive\nexport HIVE_HUB='+hubURL+'\nROLEHELPjust contribute-setup CLI\njust contribute-hive CLI';
 var hostTpl='PREREQ\nINSTALL\ngit clone -b {{HIVE_BRANCH}} https://github.com/hivecommons/hive && cd hive\nexport HIVE_HUB='+hubURL+'\nROLEHELPjust contribute-setup CLI\njust contribute-hive CLI local';
 // Kubernetes (#2549): register locally, then generate + apply a headless
@@ -2599,7 +2606,8 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <span class="ops-filters__sep" aria-hidden="true"></span>
 <button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone</button>
 <button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive</button>
-<button class="ops-scope" data-scope="contributor" title="Only contributor agents' work, from every connected contributor">Contributor</button>
+<button class="ops-scope" data-scope="contributor" title="Only contributors doing ordinary contributor work. A relay acting as one of the hive's agent roles is under Acting as agent">Contributor</button>
+<button class="ops-scope" data-scope="acting" title="Only contributor relays acting as one of the hive's agent roles, such as scanner or reviewer">Acting as agent</button>
 <button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine</button>
 </div>
 <div class="work-list" id="work-list"><div class="ops-empty">Loading work&hellip;</div></div>
@@ -2970,6 +2978,7 @@ var ADMIN_COOLDOWN_MIN_HOURS=1;
 var ADMIN_COOLDOWN_MAX_HOURS=8760;
 var ccActivity=[];       // chronological (oldest→newest) activity backlog for the rail
 var ccActivitySeen={};   // dedupe set keyed by ccActivityKey(); shared by poll + SSE
+var ccOpenReasons={};    // Live activity reasons the viewer opened, keyed by ccActivityKey()
 // Operations card layout (#23648): a direct /contribute/operations load runs
 // initOpsCardLayout from the deep-link activateTab call during script eval, so the
 // template and drag state must be assigned here, not beside the layout functions.
@@ -6248,7 +6257,7 @@ function clankerAgentRoleGrantControl(c,cid){
   var granted={};grants.forEach(function(r){granted[r]=true;});
   var addOpts=adminGrantableAgentRoles.filter(function(r){return !granted[r];}).map(function(r){return '<option value="'+esc(r)+'">'+esc(r)+'</option>';}).join('');
   var add=addOpts?('<select class="agent-role-add" title="Grant a privileged agent role" data-cid="'+cid+'" data-role="agent-role-add"><option value="">+ grant</option>'+addOpts+'</select>'):'';
-  var tip='Defaults scanner, quality and outreach need no grant. Privileged roles require trusted+ tier, hive allow-listing and this per-contributor grant. Supervisor is never delegatable.';
+  var tip='These per-contributor grants cover owner Acting as assignments of privileged roles (ci-maintainer, sec-check, architect, hive-doctor), which also require trusted+ tier. A relay that asks for a role itself (HIVE_AGENT_ROLE) is not covered by them: on a configured hub it needs the role in hub.clanker_agent_roles and a hub.clanker_agent_grants entry for its login since #26319. Scanner, quality and outreach need no per-contributor grant; supervisor is never delegatable.';
   return '<div class="agent-role-grants"><span class="agent-role-grants__label">Agent roles</span><span class="info-affordance"><button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="How agent-role grants work" title="'+tip+'">&#9432;</button></span>'+chips+add+'</div>';
 }
 function updateContributorAgentRoleGrants(cid,removeRole,addRole){
@@ -6722,13 +6731,17 @@ function workIsRework(w){
 // An anonymous viewer matches nothing — deliberately, and it is not an error:
 // every row IS somebody else's, and renderWork says so in words rather than
 // leaving an unexplained empty list.
-// 'hive' (#23606) keeps only the hive's own agents' rows; 'contributor'
-// (#23713) keeps every non-hive row, so a row from an older hub without a who field
-// still counts as a contributor's; 'all' (shown as Everyone) keeps both. Hive
-// rows carry no github_username, so Mine never matches one.
+// 'hive' (#23606) keeps only the hive's own agents' rows. A contributor row
+// carries role when its relay is acting as one of the hive's agent roles
+// (scanner, reviewer and so on): 'acting' keeps those rows and 'contributor'
+// keeps the other contributor rows, so a row from an older hub without a who
+// or role field still counts as a contributor's. 'all' (shown as Everyone)
+// keeps every row. Hive rows carry no github_username, so Mine never matches
+// one.
 function workMatchesScope(w){
   if(currentScope==='hive')return !!w&&w.who==='hive';
-  if(currentScope==='contributor')return !!w&&w.who!=='hive';
+  if(currentScope==='acting')return !!w&&w.who!=='hive'&&!!String(w.role||'').trim();
+  if(currentScope==='contributor')return !!w&&w.who!=='hive'&&!String(w.role||'').trim();
   if(currentScope!=='mine')return true;
   if(!ccMeUsername)return false;
   var who=w&&w.github_username;
@@ -6791,6 +6804,10 @@ function renderWork(list){
       msg=(currentFilter==='done')
         ?'Done lists contributor completions only; switch to Everyone.'
         :('No hive agent is holding an issue or PR'+(currentFilter!=='all'?' for this filter.':' right now.'));
+    }else if(currentScope==='acting'){
+      msg=(currentFilter==='done')
+        ?'No completed tasks from a contributor acting as a hive agent yet.'
+        :('No contributor acting as a hive agent has work'+(currentFilter!=='all'?' for this filter.':' in flight right now.'));
     }else if(currentScope==='contributor'){
       msg=(currentFilter==='done')
         ?'No completed contributor tasks yet — finished work will appear here.'
@@ -6820,6 +6837,8 @@ function renderWork(list){
     var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
     var rework=workIsRework(w)?(' &middot; <span class="feed-role">'+workRepairLabel(w)+'</span>'):'';
+    var acting=String(w.role||'').trim();
+    var actingAs=acting?(' &middot; <span class="feed-role" title="This contributor relay is acting as the hive agent role '+esc(acting)+'">acting as '+esc(acting)+'</span>'):'';
     var since=w.started_at?rel(w.started_at):'';
     var started=since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
@@ -6836,7 +6855,7 @@ function renderWork(list){
       :'';
     return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
       '<div class="work-title">'+esc(w.title||'(untitled task)')+'</div>'+
-      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+started+'</div>'+preview+'</div>';
+      '<div class="work-meta">'+statusPill(w.status)+who+actingAs+cli+rework+started+'</div>'+preview+'</div>';
   }).join('');
 }
 // ccModelAllowlistCell renders the "Model allowlist" row of the policy card.
@@ -8708,8 +8727,9 @@ function ccFormatLoadout(e,cls){
   var text='via '+esc(e.cli)+' CLI';
   // #21253: omp prewalk names its planner and executor, each with its effort.
   var pw=ccPrewalkLabel(e);
-  if(pw)text+=' with '+pw;
+  if(pw)text+=' with <span class="cc-loadout-model">'+pw+'</span>';
   else{
+    if(m)m='<span class="cc-loadout-model">'+m+'</span>';
     if(m)text=e.resolved_model_source==='proxy_config'?m:text+' with '+m;
     if(ef)text+=' ('+ef+')';
   }
@@ -8745,11 +8765,27 @@ function ccDurationLine(e){
 function ccCompletedLook(e){
   var v=String((e&&e.verdict)||'');
   if(!v||v==='shipped')return {ic:'✅',verb:'completed',ok:true};
-  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
+  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on','cc-log-none'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
   var l=looks[v]||looks.idle;
-  return {ic:l[0],verb:l[1],ok:false};
+  return {ic:l[0],verb:l[1],cls:l[2]||'',ok:false};
 }
 window.ccCompletedLook=ccCompletedLook;
+// ccLongReason renders a reason too long for one feed line: its first 120
+// characters with "show all", which opens the whole reason. ccOpenReasons
+// keeps it open when the feed is redrawn. ccNarrate calls it only for a reason
+// over 140 characters, so nothing is folded to hide a few words.
+function ccLongReason(e,cls){
+  var full=String(e.reason),k=ccActivityKey(e);
+  return ' <details class="cc-log-why" data-why="'+esc(k)+'"'+(ccOpenReasons[k]?' open':'')+'>'+
+    '<summary data-ux-tier="beginner"><span class="'+cls+' cc-log-why-short">('+esc(Array.from(full).slice(0,120).join('').trim())+'&hellip;)</span> '+
+    '<span class="cc-log-why-more">show all</span><span class="cc-log-why-less">show less</span></summary>'+
+    '<div class="'+cls+' cc-log-why-full">('+esc(full)+')</div></details>';
+}
+// Toggle events do not bubble, so this listens in the capture phase.
+onEl('cc-log','toggle',function(e){
+  var d=e.target,k=d&&d.getAttribute&&d.getAttribute('data-why');if(!k)return;
+  if(d.open)ccOpenReasons[k]=true;else delete ccOpenReasons[k];
+},true);
 
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
@@ -8763,8 +8799,8 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'')+ccDurationLine(e);} break;
-    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref cc-log-err">('+esc(e.reason)+')</span>':'')+ccDurationLine(e); break;
+    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
+    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
     // #25795: each PR a fix attempt names links to that pull request.
     case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
@@ -8772,8 +8808,8 @@ function ccNarrate(e){
     case 'switched model':
       // #21934: the one line booked for a prewalk handoff names both roles.
       if(e.prewalk_phase==='executing'&&ccPrewalkLabel(e)){
-        body=who+' handed off from prewalk planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
-      }else body=who+' switched to <span class="ref">'+(e.model?ccModelWithSource(e):'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
+        body=who+' handed off from prewalk planner <span class="ref"><span class="cc-loadout-model">'+esc(e.prewalk_planner_model)+'</span>'+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref"><span class="cc-loadout-model">'+esc(e.model||e.prewalk_executor_model)+'</span>'+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
+      }else body=who+' switched to <span class="ref">'+(e.model?'<span class="cc-loadout-model">'+ccModelWithSource(e)+'</span>':'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
       loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }
@@ -8783,12 +8819,14 @@ function ccRenderLog(){
   var el=document.getElementById('cc-log');if(!el)return;
   var cnt=document.getElementById('cc-log-count');if(cnt)cnt.textContent=ccLogLines.length+(ccLogLines.length===1?' event':' events');
   if(!ccLogLines.length){el.innerHTML='<div class="ops-empty">Watching the hive&hellip;</div>';return;}
+  // While a reason is open, keep the reader's place; new rows go in above it.
+  var below=el.querySelector('.cc-log-why[open]')?el.scrollHeight-el.scrollTop:-1;
   // Newest at TOP (reads best for a live feed).
   el.innerHTML=ccLogLines.slice().reverse().map(function(l){
     var t='';try{var d=new Date(l.ts);if(!isNaN(d))t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}catch(e){}
     return '<div class="cc-log-line"><span class="cc-log-ic">'+l.ic+'</span><div class="cc-log-body">'+l.body+'</div><span class="cc-log-time">'+esc(t)+'</span></div>';
   }).join('');
-  el.scrollTop=0;
+  el.scrollTop=below<0?0:el.scrollHeight-below;
 }
 function ccPushLog(e){
   ccLogLines.push(ccNarrate(e));
@@ -8900,7 +8938,7 @@ function ccCompletedWorkItems(cap){
     var h=task.lastIndexOf('#');
     if(h>=0){repo=task.slice(0,h);number=task.slice(h+1);}
     out.push({repo:repo,number:number,title:task||'(completed task)',status:'done',
-      github_username:e.username||'',cli_backend:e.cli||'',_ts:e.timestamp});
+      github_username:e.username||'',role:e.role||'',cli_backend:e.cli||'',_ts:e.timestamp});
   }
   return out;
 }
@@ -9527,7 +9565,7 @@ const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
 const icon=look?look.ic:(icons[e.action]||'⚡');
-const verb=look?look.verb:(verbs[e.action]||e.action);
+const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');

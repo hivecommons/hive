@@ -631,6 +631,67 @@ func TestCIStatsAndAdaptiveSoakNote(t *testing.T) {
 	}
 }
 
+// TestCIStatsLeavePostMergeRunsOut: on hivecommons/hive the static security
+// workflow took 2 minutes on a pull request and 35 minutes on a push to v6,
+// where it also runs CodeQL. The pushes set the typical time, so every pull
+// request soaked for 45 minutes.
+func TestCIStatsLeavePostMergeRunsOut(t *testing.T) {
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	var raw []map[string]any
+	for i := int64(0); i < 35; i++ {
+		raw = append(raw, ciRun(100+i, 4, "static-security", "pr", "pull_request", "completed", "success", at, 2*time.Minute))
+	}
+	for i := int64(0); i < 14; i++ {
+		raw = append(raw, ciRun(200+i, 4, "static-security", "merged", "push", "completed", "success", at, 35*time.Minute))
+	}
+	raw = append(raw,
+		// Someone can dispatch a suite on a pull request's branch: it counts.
+		ciRun(300, 5, "e2e", "pr", "pull_request_target", "completed", "success", at, 5*time.Minute),
+		ciRun(301, 5, "e2e", "pr", "workflow_dispatch", "completed", "success", at, 90*time.Minute),
+		ciRun(302, 5, "e2e", "nightly", "schedule", "completed", "success", at, 200*time.Minute),
+		// No pull request run was measured: the push is the only figure.
+		ciRun(400, 6, "docs", "pr", "pull_request", "completed", "cancelled", at, time.Minute),
+		ciRun(401, 6, "docs", "merged", "push", "completed", "success", at, 20*time.Minute),
+	)
+	stats := ciStatsFromRuns(decodeCIRuns(t, raw...), 90)
+	if st := stats[4]; st.Typical != 2*time.Minute || st.Samples != 35 || !st.PR {
+		t.Fatalf("static-security typically takes %v (%d runs), want 2m0s (35 runs): pushes to the base branch are not pull request runs", st.Typical, st.Samples)
+	}
+	if st := stats[5]; st.Typical != 90*time.Minute || st.Samples != 2 || !st.PR {
+		t.Fatalf("e2e typically takes %v (%d runs), want 1h30m0s (2 runs): a dispatched run counts, a scheduled one does not", st.Typical, st.Samples)
+	}
+	if st := stats[6]; st.Typical != 20*time.Minute || st.Samples != 1 || !st.PR {
+		t.Fatalf("docs typically takes %v (%d runs), want 20m0s (1 runs): with no measured pull request run every run counts", st.Typical, st.Samples)
+	}
+}
+
+// TestCIAdaptiveSoakReadsPullRequestRunsNotPushes: the repository's recent runs
+// hold only a push run of a workflow that ran on the pull request's head. That
+// push does not set the soak; the workflow's own pull request runs do.
+func TestCIAdaptiveSoakReadsPullRequestRunsNotPushes(t *testing.T) {
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	fake := &ciRunsFake{}
+	inner := httptest.NewServer(http.NotFoundHandler())
+	defer inner.Close()
+	api := fake.wrap(t, inner)
+	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, api.URL)
+	e := New(client, Options{Now: func() time.Time { return at.Add(10 * time.Hour) }})
+	enableCIAwareness(e, testCIAwarenessPolicy())
+	fake.set(
+		ciRun(1, 4, "static-security", "sha7", "pull_request", "completed", "success", at, 2*time.Minute),
+		ciRun(2, 4, "static-security", "merged", "push", "completed", "success", at, 35*time.Minute),
+	)
+	e.ciAwarenessCache.mu.Lock()
+	e.ciAwarenessCache.stats = map[string]ciStatsEntry{
+		"repo:acme/widget|50|90": {stats: map[int64]ciWorkflowStat{4: {ID: 4, Name: "static-security", Typical: 35 * time.Minute, Samples: 1}}, at: at.Add(10 * time.Hour)},
+	}
+	e.ciAwarenessCache.mu.Unlock()
+	soak := e.ciAdaptiveSoakFor(context.Background(), "acme", "widget", nil, "sha7")
+	if soak.Workflow != "static-security" || soak.Typical != 2*time.Minute || soak.Soak != 12*time.Minute {
+		t.Fatalf("adaptive soak = %v (%s typically takes %v), want 12m0s (static-security typically takes 2m0s)", soak.Soak, soak.Workflow, soak.Typical)
+	}
+}
+
 // TestCIAdaptiveSoakReadsWorkflowOutsideTheRepoWindow: a nightly workflow
 // dispatched on the PR head that is not among the repository's recent runs
 // is read by workflow ID, once, then served from the cache.

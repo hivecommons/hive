@@ -30,27 +30,14 @@ email_of() {
   printf '%s' "${e%%>*}"
 }
 
-# is_coding_tool "<name> <<email>>" mirrors isAICoauthor in
-# src/crux/prosefilter/attribution.go; keep the two lists in step.
-is_coding_tool() {
-  local id="${1,,}" name email login
-  local model_re='^claude[[:space:]]+(opus|sonnet|haiku|fable|instant)([^a-z0-9_]|$)'
-  name="$(trim "${id%%<*}")"
-  email="$(email_of "$id")"
-  [[ "$name" =~ $model_re ]] && return 0
-  case "$name" in
-    "claude code"|anthropic|copilot|"github copilot"|codex|"openai codex"|chatgpt|gemini|"gemini code assist"|"cursor agent"|aider) return 0 ;;
-  esac
-  case "$email" in
-    noreply@anthropic.com|claude@anthropic.com|noreply@openai.com|codex@openai.com|cursoragent@cursor.com|noreply@cursor.com|noreply@aider.chat|aider@aider.chat) return 0 ;;
-    *@users.noreply.github.com)
-      login="${email%@*}"
-      case "${login#*+}" in
-        copilot|copilot-swe-agent|"copilot-swe-agent[bot]"|copilot-pull-request-reviewer|"copilot-pull-request-reviewer[bot]"|"claude[bot]"|"chatgpt-codex-connector[bot]"|"openai-codex[bot]"|"gemini-code-assist[bot]"|"google-labs-jules[bot]"|"devin-ai-integration[bot]"|"cursor[bot]"|cursoragent|"amazon-q-developer[bot]") return 0 ;;
-      esac ;;
-  esac
-  return 1
-}
+# The match list is bin/lib/ai-trailers.sh, the one shell copy;
+# configure_container_commit_hook installs it beside this hook.
+# shellcheck source=bin/lib/ai-trailers.sh
+if ! source "$(dirname "${BASH_SOURCE[0]}")/ai-trailers.sh"; then
+  echo "WARNING: commit-msg hook: ai-trailers.sh is missing beside the hook; commit trailers are not checked (hivecommons/hive#26730)." >&2
+  exit 0
+fi
+is_coding_tool() { ai_trailer_is_tool "$1"; }
 
 committer="$(ident GIT_COMMITTER_IDENT)"
 author="$(ident GIT_AUTHOR_IDENT)"

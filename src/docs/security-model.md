@@ -533,6 +533,8 @@ refuses the request. Each branch below has a test that injects the failure.
 | GraphQL or Linear document that does not parse | Refused by the mutation classifier. |
 | REST method and path with no matching rule | Refused at every mode. |
 | Repo pause, agent repo scope, auto-merge or `write_surface.enforce` predicate panics or hangs | That gate refuses, `403` naming the failed check ([#18994](https://github.com/hivecommons/hive/issues/18994)). |
+| `read_surface.block_issue_listing` predicate panics or hangs | The issue listing is refused, `403` naming the failed check ([#26696](https://github.com/hivecommons/hive/issues/26696)). Other reads do not ask it. |
+| Issue-listing query string or GraphQL document that cannot be read, for a lane under `read_surface.block_issue_listing` | Treated as a listing and refused, `403`. |
 | Review-thread ownership seams (which agent opened a PR, the hive's own logins) panic or hang | Refused, `403` naming the failed check ([#19224](https://github.com/hivecommons/hive/issues/19224)). |
 | GitHub lookup behind the reference-repo and review-thread gates errors, panics or hangs | Refused, naming the lookup failure. |
 | Canary scanner panics or hangs | Refused, also in advisory canary mode ([#19224](https://github.com/hivecommons/hive/issues/19224)). |

@@ -71,7 +71,9 @@ var PushCapableFixerFallbacks = []string{"quality", "ci-maintainer"}
 // every pod restart wiped the reviewer's memory: it re-walked the queue from
 // the top, re-reviewed the same first PRs, and never advanced to the rest of
 // the queue. Once reviewers publish comments, that also re-posts on those same
-// PRs. A var (not const) so tests can point it at a temp dir.
+// PRs. A var (not const) so tests can point it at a temp dir — through
+// SetDispatchStatePathForTest, never a bare assignment (see reviewPathMu in
+// review.go).
 var ReviewDispatchStatePath = filepath.Join(DefaultDispatchStateDir, ReviewDispatchStateFile)
 
 // LegacyReviewDispatchStatePath is the pre-migration location. LoadDispatchState
@@ -979,7 +981,7 @@ func DecisionNoChangeHoldReason(requestID int64) string {
 func LoadDispatchState(path string) (DispatchState, error) {
 	explicit := path != ""
 	if !explicit {
-		path = ReviewDispatchStatePath
+		path = DispatchStatePath()
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -990,10 +992,10 @@ func LoadDispatchState(path string) (DispatchState, error) {
 		// durable path, so this fallback stops firing on its own. Only for the
 		// default path — an explicit path means a caller (or a test) asked for
 		// exactly that file.
-		if explicit || !os.IsNotExist(err) || LegacyReviewDispatchStatePath == path {
+		if explicit || !os.IsNotExist(err) || LegacyDispatchStatePath() == path {
 			return DispatchState{}, err
 		}
-		legacy, legacyErr := os.ReadFile(LegacyReviewDispatchStatePath)
+		legacy, legacyErr := os.ReadFile(LegacyDispatchStatePath())
 		if legacyErr != nil {
 			return DispatchState{}, err
 		}
@@ -1008,7 +1010,7 @@ func LoadDispatchState(path string) (DispatchState, error) {
 
 func WriteDispatchState(path string, state DispatchState) error {
 	if path == "" {
-		path = ReviewDispatchStatePath
+		path = DispatchStatePath()
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err

@@ -136,7 +136,14 @@
 #                                `adjudicator` takes the adjudication lane: one
 #                                escalated pull request per turn, one verdict
 #                                (repair, de-escalate, recommend-close or
-#                                hand-off) delivered with the release. A role
+#                                hand-off) delivered with the release.
+#                                `ci-maintainer` takes the CI lane (ci_queue):
+#                                one red or unstable pull request per turn, one
+#                                fix pushed to its own head branch with the
+#                                worker's own login (the CI fix-turn adapter,
+#                                build_ci_prompt; the relay is never handed
+#                                this lane's work, so this worker is the
+#                                role's only shipped entry point). A role
 #                                other than scanner claims every lane source.
 #
 # The token is sent to curl through --config on stdin, never on the command
@@ -159,6 +166,23 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # take a lower priority tier first).
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
+
+# The agent's own commit attribution (hivecommons/hive#26730). By default it
+# stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
+# an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
+# that turn its commit trailer and pull request footer off on its command
+# line, because a local worker's settings file is not the hive's to write:
+# agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude
+# binary and leaves it empty otherwise.
+# shellcheck source=bin/lib/git-identity.sh
+source "$ROOT_DIR/bin/lib/git-identity.sh"
+AGENT_ATTRIBUTION_ARGS=()
+agent_attribution_args() {
+  AGENT_ATTRIBUTION_ARGS=()
+  [[ "$(basename "$1")" == "claude" ]] || return 0
+  strip_ai_coauthors_enabled || return 0
+  AGENT_ATTRIBUTION_ARGS=(--settings "$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS")
+}
 
 CONFIG_FILE="${HIVE_SCANNER_CONFIG:-$HOME/.config/hive/scanner-worker.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
@@ -188,7 +212,9 @@ export HIVE_URL
 # role with a websocket relay beside it. Any other role with a pull-request
 # lane on role-work runs here too: an adjudicator (lane adjudication_queue)
 # gets the adjudication contract as its prompt and delivers its verdict with
-# the release (see build_adjudication_prompt and read_turn_outcome).
+# the release (see build_adjudication_prompt and read_turn_outcome), and a
+# ci-maintainer (lane ci_queue) gets the CI fix-turn contract and pushes the
+# fix itself (see build_ci_prompt).
 ROLE="${HIVE_SCANNER_ROLE:-scanner}"
 ROLE="$(printf '%s' "$ROLE" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '_')"
 # The broker serves one role's routes, and its GitHub write allowlist is the
@@ -277,6 +303,10 @@ PRESENCE_WARNED=""
 
 CURRENT_REPO=""
 CURRENT_NUMBER=""
+# The claimed item's head, when it carries one (a CI item does): the release
+# keys a nothing-to-push report and a head_pushed settle on the head the
+# worker was handed.
+CURRENT_HEAD=""
 RENEW_PID=""
 AGENT_PID=""
 # http runs inside $(...) for every caller, so a shell variable it sets would
@@ -357,6 +387,9 @@ presence_item_file() { printf '%s/presence-%s.item' "$STATE" "$1"; }
 # The kind an adjudicator's item is announced with.
 PRESENCE_KIND_DEFAULT="issue"
 PRESENCE_KIND_ADJUDICATION="adjudication"
+# The kind a CI repair's item is announced with. Never "review": the hive
+# reads that as a review in flight.
+PRESENCE_KIND_CI="ci"
 
 presence_set_item() { # <instance> <repo> <number> [kind]
   local f
@@ -607,6 +640,10 @@ store_held() {
 # accepts for them on release.
 ADJUDICATION_SOURCE="adjudication_queue"
 
+# The lane source of a CI repair's items: the CI lane's rows carry it, the
+# same word as the lane kind.
+CI_SOURCE="ci_queue"
+
 # build_adjudication_prompt is the adjudication contract
 # (src/pkg/policies/defaults/reviewer-lane.md) for a farm worker. The
 # judgement and any repair are the agent's; the record is not: the agent
@@ -666,10 +703,109 @@ Exit 0 once the verdict line is written.
 PROMPT
 }
 
+# build_ci_prompt is the CI fix-turn adapter for the ci-maintainer role: the
+# hive handed this worker one red or unstable pull request from the CI lane
+# (clanker_ci_queue.go), and the result is the fix itself — a push to the
+# pull request's own head branch, with the worker's own login, whose failing
+# checks go green. The claim lends no credential and the hive records no
+# verdict: the only thing the agent reports is the outcome line (a push, or
+# why no push is coming), which the release carries and the hive acts on
+# (settle the item on a push, withhold the head on a nothing-to-push report).
+build_ci_prompt() { # <repo> <number> <title> <item-json> <lane-json>
+  local repo="$1" number="$2" title="$3" item="$4" lane_json="$5"
+  local head ci_state checks checks_url held stage stale
+  head="$(printf '%s' "$item" | jq -r '.head_sha // ""' 2>/dev/null || true)"
+  ci_state="$(printf '%s' "$item" | jq -r '.ci_state // ""' 2>/dev/null || true)"
+  checks="$(printf '%s' "$item" | jq -r '(.failing_checks // []) | join(", ")' 2>/dev/null || true)"
+  checks_url="$(printf '%s' "$item" | jq -r '.checks_url // ""' 2>/dev/null || true)"
+  held="$(printf '%s' "$item" | jq -r 'if .held == true then "yes" else "no" end' 2>/dev/null || true)"
+  stage="$(printf '%s' "$item" | jq -r '.stage // ""' 2>/dev/null || true)"
+  stale="$(printf '%s' "$lane_json" | jq -r 'if .snapshot_stale == true then "yes" else "no" end' 2>/dev/null || true)"
+  cat <<PROMPT
+You are the hive ci-maintainer running as a local Clanker worker.
+
+The hive handed you exactly one pull request whose checks are failing on its
+current head. Work this pull request and nothing else; the claim is held by
+this worker and released when your turn ends.
+
+Item: ${repo}#${number}
+Title: ${title:-unknown}
+Head: ${head:-unknown}
+CI state: ${ci_state:-unknown} (red = a required check failed; unstable = a check failed but none that the base branch requires)
+Failing checks: ${checks:-unknown}
+Checks: ${checks_url:-unknown}
+Held: ${held} (a person's merge gate: repair the red, never lift the hold)
+Stage: ${stage:-none}
+Outcome file: ${OUTCOME_FILE}
+
+The lane is built from the hive's last enumeration and may be behind (this
+page said snapshot_stale: ${stale}): re-check this pull request's head and its
+checks on the forge before you push, because the red you were handed may
+already be green or the head may have moved.
+
+Deliver the fix by pushing to the pull request's OWN head branch with your own
+login; the claim issues no credential and the hive lends no key:
+
+  gh pr checkout ${number}
+  ...diagnose from the failing checks' logs, fix, test...
+  git commit -s
+  git push
+
+Add commits on top of the branch; never force-push it, never open a second
+pull request for the same work, and never push to a branch this hive did not
+author.
+
+When you pushed, write ONE line to the Outcome file and stop:
+
+  pushed <one line: what you changed and why it turns the checks green>
+
+Do not wait for or poll CI after the push: the hive settles the item itself
+and the checks re-run on the forge.
+
+When no push is coming, write ONE line to the Outcome file instead and stop:
+
+  not_writable <what is owed>     you cannot push to this head (no write
+                                  right, a protected branch, a fork you
+                                  cannot write): say what it still needs
+  no_work_needed <one-line why>   the red needs no push: the head is already
+                                  green, or the failure is external,
+                                  transient, or the base branch's own
+  blocked <owner/repo>#<n> <why>  it waits on that open issue or pull request
+  superseded <owner/repo>#<n>     its change already landed through that
+                                  MERGED pull request (same base branch);
+                                  check EVERY commit of the branch against
+                                  the base tip before saying so
+
+The hive withholds a head you reported not_writable, no_work_needed or blocked
+on until that head moves (a no_work_needed head also when its checks end
+differently), so write the reason for a reader who has not seen this turn.
+
+Hard rules:
+- Work ONLY this item. Do not list, filter or redirect the lane; the hive owns
+  prioritisation and another worker has the next item.
+- Never merge, never approve, never close the pull request, and never lift or
+  add a hold label: a held pull request is offered on purpose, because its red
+  can be repaired while its hold is a person's decision about merging.
+- Respect the target repository's own AGENTS.md / CLAUDE.md, commit sign-off
+  (git commit -s) and branch rules.
+- Do not invent evidence: if you cannot verify something, say so.
+
+Exit 0 once the outcome line is written (or your push is done); exit non-zero
+for a failed turn.
+PROMPT
+}
+
 build_prompt() {
-  local repo="$1" number="$2" title="$3" url="$4" lane="$5" source="${6:-}" stage="${7:-}"
+  local repo="$1" number="$2" title="$3" url="$4" lane="$5" source="${6:-}" stage="${7:-}" lane_json="${8:-}"
   if [[ "$source" == "$ADJUDICATION_SOURCE" ]]; then
     build_adjudication_prompt "$repo" "$number" "$title"
+    return
+  fi
+  if [[ "$source" == "$CI_SOURCE" ]]; then
+    local item
+    item="$(printf '%s' "$lane_json" | jq -c --arg repo "$repo" --argjson number "$number" \
+      'first(.items[]? | select((.repo // "") == $repo and .number == $number)) // empty' 2>/dev/null || true)"
+    build_ci_prompt "$repo" "$number" "$title" "$item" "$lane_json"
     return
   fi
   cat <<PROMPT
@@ -694,6 +830,8 @@ Hard rules:
 - Deliver the change as a pull request from the contributor identity, signed off
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
+- Sign off only as the committer (git commit -s does that); never add a
+  Signed-off-by line for a model or a tool.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - When Source is rework_author_owned, the item is a pull request in rework
@@ -744,6 +882,9 @@ Hard rules:
   For an issue:
     no_work_needed <one-line why>  nothing is left to do; name the merged pull
                                    request that did it
+    blocked <owner/repo>#<n> <why> it waits for that open issue or pull request,
+                                   your own included. Start with it: the hive
+                                   offers this issue again when it closes
     blocked <one-line why>         the next step is a person's or is outside
                                    this repository
   The hive verifies a superseded report itself, then closes the pull request
@@ -775,8 +916,10 @@ run_agent() {
     env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
       "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
+    agent_attribution_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
     env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt" &
+      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
+      ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"} -p "$prompt" &
   fi
   AGENT_PID=$!
   printf '%s\n' "$AGENT_PID" >"$AGENT_PID_FILE" 2>/dev/null || true
@@ -805,11 +948,11 @@ stop_agent() {
 
 # read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
 # and sets TURN_OUTCOME (completed, superseded, no_work_needed, not_writable,
-# blocked or an adjudicator's verdict), TURN_OUTCOME_ARG (the superseding
-# pull request, the reason or the verdict's evidence) and, for a hand-off,
-# TURN_OUTCOME_STEP (its next step). Anything else in the file, including
-# `superseded` with nothing named, is an ordinary completed turn: the hub acts
-# only on an outcome it can check.
+# blocked, a CI turn's pushed, or an adjudicator's verdict), TURN_OUTCOME_ARG
+# (the superseding pull request, the reason or the verdict's evidence) and,
+# for a hand-off, TURN_OUTCOME_STEP (its next step). Anything else in the
+# file, including `superseded` with nothing named, is an ordinary completed
+# turn: the hub acts only on an outcome it can check.
 read_turn_outcome() {
   local line="" word rest
   TURN_OUTCOME="completed"
@@ -827,6 +970,12 @@ read_turn_outcome() {
       [[ -n "$rest" ]] || return 0
       TURN_OUTCOME="superseded"
       TURN_OUTCOME_ARG="${rest%% *}"
+      ;;
+    # A CI fix turn that pushed: the evidence is the turn's own words; the
+    # release settles the item at the head the worker was handed.
+    pushed)
+      TURN_OUTCOME="pushed"
+      TURN_OUTCOME_ARG="$rest"
       ;;
     no_work_needed|not_writable|blocked)
       TURN_OUTCOME="$word"
@@ -907,11 +1056,18 @@ read_cover_outcome() {
 
 release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
   local repo="$1" number="$2" outcome="$3" arg="${4:-}" step="${5:-}" verdict=0
+  local head="$CURRENT_HEAD"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
+  CURRENT_HEAD=""
   case "$outcome" in
-    superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
-    no_work_needed|not_writable|blocked) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" "" "" "$head" ;;
+    # A CI fix that pushed: released as an ordinary completed turn with the
+    # head_pushed reason and the head the worker was handed, so the hive
+    # settles the item (it is not re-offered while the checks re-run) and the
+    # settlement lifts when the head moves.
+    pushed) lane_claims_release "$repo" "$number" completed "" "head_pushed" "" "$head" ;;
+    no_work_needed|not_writable|blocked) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" "" "$head" ;;
     covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
     # An adjudication verdict: the hive records it on the pull request before
     # it frees the claim.
@@ -1187,6 +1343,12 @@ one_cycle() {
 
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
+  # The head the item carried, read from the lane's own row for it: a CI item
+  # names the head its checks failed on, and the release keys the turn's
+  # report on that head. The claim answer's row is not trusted for it (an
+  # older hive answers none), the listing is.
+  CURRENT_HEAD="$(printf '%s' "$lane" | jq -r --arg repo "$chosen_repo" --argjson number "$chosen_number" \
+    'first(.items[]? | select((.repo // "") == $repo and .number == $number)) | .head_sha // ""' 2>/dev/null || true)"
   # The lease heartbeat: a third of the lifetime the hub granted when it is
   # the authority, else the local TTL's third. An explicit RENEW_SEC is
   # clamped to the hub's third, never left slower than the lease.
@@ -1200,6 +1362,8 @@ one_cycle() {
   local presence_kind="$PRESENCE_KIND_DEFAULT"
   if [[ "$chosen_source" == "$ADJUDICATION_SOURCE" ]]; then
     presence_kind="$PRESENCE_KIND_ADJUDICATION"
+  elif [[ "$chosen_source" == "$CI_SOURCE" ]]; then
+    presence_kind="$PRESENCE_KIND_CI"
   fi
   presence_set_item "${ROLE}-${WORKER_ID}" "$chosen_repo" "$chosen_number" "$presence_kind"
   presence_beat "${ROLE}-${WORKER_ID}"
@@ -1211,7 +1375,7 @@ one_cycle() {
   rm -f "$OUTCOME_FILE" 2>/dev/null || true
   prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
   local turn_prompt
-  turn_prompt="$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")"
+  turn_prompt="$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage" "$lane")"
   if clanker_broker_enabled; then
     turn_prompt+=$'\n\n'"$(clanker_broker_scanner_prompt_note)"
   fi

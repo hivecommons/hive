@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // hivecommons/hive#13579: a contributor relay handed #13579 dropped its
@@ -424,5 +425,82 @@ func TestContributorFlap_ResumeReassertsIssueClaim(t *testing.T) {
 	}, "resume to re-assert the issue claim released on disconnect")
 	if got, _ := l.Lookup("myorg/repo1", 13768); got.HolderID != identity {
 		t.Fatalf("re-asserted claim held by %q, want %q", got.HolderID, identity)
+	}
+}
+
+// The review of hivecommons/hive#27027: a disconnect release that survives the
+// grace window books a vanished-worker turn, and the lease-bound resume
+// re-asserts the claim. A relay that drops, resumes and drops again must not
+// spend the issue's two-turn budget alone: the resume returns the turn its
+// disconnect booked, so one relay is one turn no matter how often it flaps.
+func TestAFlapThatResumesIsOneTurn(t *testing.T) {
+	shortDisconnectGrace(t, 0)
+	s, ts := setupWSTest(t)
+	t.Cleanup(ts.Close)
+	deps := testDeps(t)
+	l, err := claims.New(filepath.Join(t.TempDir(), "claims.json"), claims.DefaultPolicy(), claims.Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.IssueClaims = l
+	deps.GHAppAuth = newSucceedingAppAuth(t, "ghs_flap_one_turn")
+	s.deps = deps
+	s.contributeHub.server = s
+	simpleMode(s, true)
+	hub := s.contributeHub
+	drainGraceBookings(t, hub)
+	hub.stageStore = stagelabels.NewStore("", nil)
+	s.stageStore = hub.stageStore
+	const issue = 13769
+	hub.stageStore.Observe(stagelabels.Key("myorg/repo1", issue), stagelabels.Claimed, "")
+	seedOneIssue(s, issue, "Flap, resume, flap again")
+	turns := func() int {
+		rec, _ := hub.stageStoreOrShared().Get(stagelabels.Key("myorg/repo1", issue))
+		return rec.ReworkRequeue.Count
+	}
+
+	conn, reg := registerAndAuth(t, s, ts, "flap-one-turn-user")
+	conn.WriteJSON(WSMessage{Type: "ready", Seq: 1})
+	assign := readMsg(t, conn)
+	if assign.Type != "task_assign" || assign.Number != issue {
+		t.Fatalf("expected task_assign for #%d, got type=%s number=%d", issue, assign.Type, assign.Number)
+	}
+	// While the claim is live the status lists the issue as claimed, off the
+	// actionable list (hivecommons/hive#26985) — the shape a flap drops in.
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{{
+		Name: "repo1", Full: "myorg/repo1",
+		NonActionableIssues: []any{ghpkg.RepoWorkIssue{Repo: "repo1", Number: issue, Bucket: repoWorkBucketClaimed}},
+	}}}
+	s.statusMu.Unlock()
+
+	// Drop one: the socket closes, and with no grace window the release and
+	// its turn are booked at once.
+	conn.Close()
+	waitFor(t, func() bool { return turns() == 1 }, "the first drop to book one turn")
+
+	// The relay redials under the same registration and resumes its lease,
+	// exactly as contributor-relay.js does after a 1006.
+	conn2, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("reconnect dial: %v", err)
+	}
+	t.Cleanup(func() { conn2.Close() })
+	readMsg(t, conn2) // auth_challenge
+	conn2.WriteJSON(WSMessage{Type: "auth_response", RegistrationToken: reg["registration_token"], CLIBackend: "claude"})
+	readMsg(t, conn2) // auth_ok
+	conn2.WriteJSON(WSMessage{Type: "task_accepted", Seq: 3, TaskID: assign.TaskID})
+	conn2.WriteJSON(WSMessage{
+		Type: "task_progress", Seq: 4, TaskID: assign.TaskID, TaskGen: assign.TaskGen,
+		Repo: assign.Repo, Number: assign.Number, Kind: "issue", Title: assign.Title,
+		Status: "working",
+	})
+	waitFor(t, func() bool { return turns() == 0 }, "the resume to return the turn its disconnect booked")
+
+	// Drop two: the same relay, on the same lease, drops again.
+	conn2.Close()
+	waitFor(t, func() bool { return turns() == 1 }, "the second drop to book the turn again")
+	if got := turns(); got != 1 {
+		t.Fatalf("a relay that dropped, resumed and dropped again counted %d turns, want 1", got)
 	}
 }

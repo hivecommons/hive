@@ -3,7 +3,7 @@ module github.com/hivecommons/hive/crux
 go 1.27.5
 
 require (
-	github.com/ai-openshell/sdk-go v0.1.12
+	github.com/ai-openshell/sdk-go v0.1.13
 	github.com/creack/pty v1.1.24
 	github.com/google/cel-go v0.31.0
 	github.com/nats-io/nats-server/v2 v2.15.4

@@ -2247,6 +2247,19 @@ holds, change requests, DCO, soak, human-merge paths, release holds) is asked
 on the pull request's own head exactly as before; only "does the branch
 contain the base tip" is answered by the ref instead.
 
+**The front that prepared the base still merges first.** The [base refresh's
+front order](#base-refresh-on-the-merge-train-one-refresh-owner-no-ready-work-blockade)
+is unchanged: a green, reviewed front holding the base's refresh slot — a
+pull request the stack cannot serve, such as a fork's — merges before the
+stack's members, and `auto_merge.merge_train.front_max_passes` still bounds
+how many may pass it. A member proven in the stack waits for that front with
+the ordinary `base-refresh:queued-behind#<front>` reason, so merging it does
+not send the front back for another refresh and CI run. As without the
+setting, a member that shares no build-affecting file with the front may still
+merge past it until that limit is reached, and the wait ends 30 minutes after
+the front's refresh. The queued lane follows the same order for the members it
+has in the stack, and its merges count toward the limit.
+
 **One stack per base.** Pull requests that share no files stand in the same
 stack. Two stacks side by side on one base would void each other: the first
 merge of either changes the tree the other was built on. Order is the priority
@@ -2262,6 +2275,7 @@ that are ready.
 | GitHub requires branches to be up to date | No. GitHub judges the pull request's head, and a result on another ref does not change that. One refresh at a time, as before |
 | GitHub's native merge queue handles the base | No. Use the [native queue](native-merge-queue.md); it does this itself |
 | The hive's serialized lane, or rebase merges | No |
+| A pull request a trusted merger queued for auto-merge (the queued lane) | Yes, when the lane is not the serialized one. It takes its place in the stack like any other member, because each of its merges would otherwise void the stack; the queue's own gates (the merger's approval of the exact head, the self-merge ban, holds) are still asked on the pull request's own head |
 | A pull request from a fork | No, that pull request is refreshed on its own turn. A push to a branch of the repository runs its workflows with the repository's secrets, which a fork's code must not get |
 | A pull request that changes workflow files the App may not push | No, that pull request is refreshed on its own turn |
 | No current-base rule at all | No. There is nothing to replace |
@@ -3079,6 +3093,9 @@ A PR merges through this tier only when all of the following hold:
     with `contributor-lane:no-linked-issue`. The marker's `tier=` must be in
     `require_tiers` (`contributor-lane:claim-tier-untrusted`) and it must say
     `verified=true` (`contributor-lane:claim-unverified`).
+    A released claim only supplies context for a refusal. If the author's
+    registry tier is below `require_tiers`, the skip reason is
+    `contributor-lane:claim-tier-untrusted`.
   - **Auto-promotion**: when the marker path fails on tier, the conservative
     clean-history ratchet (`auto_merge.contributor_tier.auto_promote_after_merged`,
     default 5; negative disables) admits the author if their last N merged
@@ -3481,7 +3498,10 @@ last 50 completed runs in the repository; a workflow that ran on the head but
 not in that window, such as a nightly suite dispatched on the PR branch, is
 read by workflow ID). The relevant workflows are those that ran on the head
 (any event) and those that normally run for pull requests, so a nightly-only
-workflow that never runs for PRs does not stretch every soak. The effective
+workflow that never runs for PRs does not stretch every soak. Once one pull
+request run of a workflow has been measured, its `push` and `schedule` runs are
+left out of its typical time: a workflow can do far more work after a merge
+than on a pull request. The effective
 soak is `max(contributor_lane.soak_minutes, slowest typical + margin_minutes)`,
 capped at `max_soak_minutes` (6h); it never shortens the configured soak. The
 soak clock still starts when the required checks go green, so a run in flight
@@ -3511,15 +3531,30 @@ the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
 through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
 attempt, so a restart does not reset it). The same switch lets it re-run the red
-runs on a head a worker released as `no_work_needed`.
+runs on a head a worker released as `no_work_needed`. Turn it on under
+**Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
+`ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
+next pass, without a restart.
 
-This re-run never touches a `cancelled` run. The Actions API says who started a
-run, not who or what cancelled it: a person, a concurrency group and a job's own
-`timeout-minutes` all end `cancelled`. So that a person's cancel stands, every
-cancelled run is left alone, and once only cancelled runs hold the head back the
-pull request is parked at 085 as `ci-rerun-cancelled:<workflow>`. The separate
-one-time re-run of a cancelled *required* check on an approved head
-(`check-cancelled:rerun`) is not governed by this switch.
+A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
+that timed out or never got a runner (not on the `no_work_needed` path, which
+leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
+but only when GitHub's annotation on every cancelled job says the job exceeded
+its maximum execution time *and* the job ran at least the `timeout-minutes` its
+workflow gives it. A person's cancel or a concurrency group leaves no such
+annotation, and a job's own code can print one with the same words, but it
+cannot stretch the span GitHub records for the job without limit: the runner
+enforces `timeout-minutes`, and a person's cancel stops a job before its limit
+fires — except that the job's `always()` and `cancelled()` steps keep running
+through GitHub's cancellation grace period (about five minutes), which the
+recorded span includes. A forged annotation therefore passes only when a
+person's cancel lands inside that window of the limit, and the re-run budget
+caps what even that can cost. So that a person's cancel stands, every other
+cancelled run is left alone, and once only those hold the head back the pull
+request is parked at 085 as
+`ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
+*required* check on an approved head (`check-cancelled:rerun`) is not governed
+by this switch.
 
 While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
 run is still not green once its re-runs are spent, the pull request is

@@ -125,9 +125,11 @@ func (s *Server) itemDecidedAt(repo string, number int) time.Time {
 }
 
 // simpleDecidedAtKey is when the state workers report on last changed, for a
-// stage-record or work-item key: a person's decision, or the merge of a pull
-// request that did part of the issue. What workers reported before it no longer
-// counts, so each partial merge puts the rest on offer once.
+// stage-record or work-item key: a person's decision, the merge of a pull
+// request that did part of the issue, or an agent's finished change whose pull
+// request has to wait for an open one (hivecommons/forager#441). What workers
+// reported before it no longer counts, so each partial merge puts the rest on
+// offer once.
 func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
 	ref, ok := worksource.ParseKey(key)
 	if !ok || !ref.IsGitHubIssue() {
@@ -136,6 +138,9 @@ func (h *ContributeWSHub) simpleDecidedAtKey(key string) time.Time {
 	at := h.server.itemDecidedAt(ref.Repo, ref.Number)
 	if merged := h.partialMergedAt(ref); merged.After(at) {
 		at = merged
+	}
+	if finished := h.claimsLedger().LastPRBlocked(ref.Repo, ref.Number); finished.After(at) {
+		at = finished
 	}
 	return at
 }
@@ -181,10 +186,14 @@ func (h *ContributeWSHub) simpleDropDecidedTurns(itemKey string) {
 // left nothing: a dropped connection or a lease nobody renewed. Only the turn
 // that still held the claim counts, so one vanished worker is one turn. Without
 // it hivecommons/forager#335 was taken and dropped for hours and nothing said so.
-func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) {
+// It returns when the turn was booked, zero when nothing was counted, so a
+// lease-bound resume can return exactly that turn (the review of
+// hivecommons/hive#27027).
+func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) time.Time {
 	if h.simpleWorkflow() {
-		h.simpleBookIssueTurn(itemKey, now)
+		return h.simpleBookIssueTurn(itemKey, now)
 	}
+	return time.Time{}
 }
 
 // simpleIssueFinding is the last worker's conclusion on an issue, while it
@@ -194,10 +203,38 @@ func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noW
 		return noWorkVerdictRecord{}, false
 	}
 	rec, ok := h.noWorkVerdictRecordKey(itemKey)
-	if !ok || rec.WrongBase || rec.AwaitsNextRun {
+	if !ok || rec.WrongBase || rec.AwaitsNextRun || h.simpleBlockerClosed(itemKey, rec) {
 		return noWorkVerdictRecord{}, false
 	}
 	return rec, !rec.RecordedAt.Before(h.simpleDecidedAtKey(itemKey))
+}
+
+// simpleBlockerClosed reports a "blocked" report that is answered: what the
+// issue waited on closed after the worker wrote it. Without it
+// hivecommons/forager#391 was unblocked by the hive and then parked for its
+// owner with the report about the very blocker that had closed.
+func (h *ContributeWSHub) simpleBlockerClosed(itemKey string, rec noWorkVerdictRecord) bool {
+	ref, ok := worksource.ParseKey(itemKey)
+	if !rec.Blocked || !ok || !ref.IsGitHubIssue() {
+		return false
+	}
+	stage, _ := h.stageStoreOrShared().Get(stagelabels.Key(ref.Repo, ref.Number))
+	return stage.BlockerClosedAt.After(rec.RecordedAt)
+}
+
+// simpleDropAnsweredBlock forgets such a report, so it cannot come back when
+// the issue's stage record is dropped.
+func (h *ContributeWSHub) simpleDropAnsweredBlock(itemKey string) {
+	rec, ok := h.noWorkVerdictRecordKey(itemKey)
+	if !ok || !h.simpleBlockerClosed(itemKey, rec) {
+		return
+	}
+	h.completedMu.Lock()
+	if h.noWorkVerdicts[itemKey].RecordedAt.Equal(rec.RecordedAt) {
+		delete(h.noWorkVerdicts, itemKey)
+	}
+	h.completedMu.Unlock()
+	h.saveNoWorkVerdicts()
 }
 
 // verdictLapsed reports that a verdict's own window is over. In simple mode a
@@ -269,6 +306,11 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	if outcome == completionVerdictNoWorkNeeded {
 		// Off the request: it reads the forge several times.
 		go s.contributeHub.settleIssueFromVerdict(repo, req.Number, reason, time.Now(), login)
+	}
+	if outcome == completionVerdictBlocked {
+		if blocker := s.parkLaneIssueOnBlocker(repo, req.Number, reason); blocker != "" {
+			s.contributeHub.editNoWorkVerdict(worksource.Ref{Repo: repo, Number: req.Number}.Key(), func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, blocker })
+		}
 	}
 	s.laneSnapshots().invalidate()
 	return map[string]any{"outcome": outcome, "withheld": true}
@@ -371,7 +413,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) {
 				finding = v.detail
 			}
 		case "issue":
@@ -379,11 +421,11 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			// Asking the owner moves the issue to 045; on a partly done one the
 			// question stays "is anything left?".
 			asked := it.Stage == stagelabels.IssueNeedsDecision.Number() && issuePartlyDone(it.Labels)
-			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it) {
+			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
-			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) {
-				finding, done = rec.remainderFinding(it.Labels), rec.saysDone()
+			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) {
+				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}
 		}
@@ -454,6 +496,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		return "", false
 	}
 	h.simpleDropDecidedTurns(itemKey)
+	h.simpleDropAnsweredBlock(itemKey)
 	rec, found := h.simpleIssueFinding(itemKey, now)
 	parked := labelled || it.Stage == stagelabels.IssueNeedsDecision.Number()
 	switch {
@@ -467,16 +510,36 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 	case parked, found && ownerAnswered(rec.Asked, rec.ParkedAt, parked, now):
 		h.simpleForgetIssueTurns(itemKey)
 		return "", false
-	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number(), !s.simpleReworkUnheld(it), issueVerifiedDone(it):
+	case !h.simpleIssueSpent(itemKey, now), it.Stage != stagelabels.Actionable.Number() && !rec.blockerWaitOverdue(it.Labels, now),
+		!s.simpleReworkUnheld(it, now), issueVerifiedDone(it):
+		// An issue whose wait for the blocker a worker named ran out is still
+		// out of Actionable (the `blocked` label), and is asked about all the same.
 		return "", false
 	case !found:
+		if s.simpleIssueHasOpenPR(it) {
+			return "", false
+		}
 		return h.simpleIssueUnmovedFinding(itemKey), true
-	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout:
-		// Already asked, or the hive is still checking the evidence and may
-		// close the issue itself.
+	case !rec.ParkedAt.IsZero(), now.Sub(rec.RecordedAt) < verdictSettleTimeout,
+		rec.waitsOnItsBlocker(it.Labels, now):
+		// Already asked, the hive is still checking the evidence and may close
+		// the issue itself, or the issue waits for the blocker the worker named.
 		return "", false
 	}
-	return rec.remainderFinding(it.Labels), true
+	return rec.workerQuestion(it.Labels, now), true
+}
+
+// simpleIssueHasOpenPR reports that an open pull request already works on the
+// issue. It asks what admission asks before it offers an issue: the claim
+// ledger, then the live listing, which sees a pull request marked ready before
+// the ledger does. A draft does not count in either.
+func (s *Server) simpleIssueHasOpenPR(it StageTrackerItem) bool {
+	h, repo := s.contributeHub, s.canonicalLaneRepo(it.Repo)
+	if claim, ok := h.issueClaimedByOpenPR(repo, it.Repo, it.Number); ok && !claim.MergedPR {
+		return true
+	}
+	_, linked := h.openPRLinkingIssue(contributorAdmissionCandidate{repoFull: repo, repoName: it.Repo, number: it.Number, labels: it.Labels})
+	return linked
 }
 
 // noteSuperseded copies the forge check's result onto the record.

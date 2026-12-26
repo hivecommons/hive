@@ -465,7 +465,7 @@ contribute-check-backend backend="claude":
         fi
         ;;
       cline)
-        echo "Cline requires cline@3.0.74 and a current crux exposing cline-turn."
+        echo "Cline requires cline@3.0.77 and a current crux exposing cline-turn."
         echo "Run cline auth with a dedicated API-key provider, then export AGENT_MODEL=provider/model."
         "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --check
         ;;
@@ -1958,6 +1958,22 @@ contribute-hive backend="" mode="docker": check-version
         echo "Git identity: ${GIT_AUTHOR_NAME:-$(git -C "$HIVE_WORKSPACE_DIR" config --get user.name 2>/dev/null)} <${GIT_AUTHOR_EMAIL:-$(git -C "$HIVE_WORKSPACE_DIR" config --get user.email 2>/dev/null)}>"
       elif [[ -z "$(git -C "$HIVE_WORKSPACE_DIR" config --get user.email 2>/dev/null)" && -z "${GIT_AUTHOR_EMAIL:-}" ]]; then
         echo "WARNING: no git identity configured and the GitHub account could not be read (gh api user); the agent's commits will fail until user.name/user.email are set." >&2
+      fi
+      # Commit sign-off (hivecommons/hive#26730). Local mode has no container
+      # to put a commit-msg hook in and must not touch the host's git config,
+      # so the worker git hooks travel the same way as the identity above: as
+      # GIT_CONFIG_* variables on the launch line and exported for the relay's
+      # headless children. They remove a tool's or a model's Signed-off-by at
+      # commit time, refuse a push that still carries one, and then run the
+      # repository's own hooks.
+      if _HOOK_ENV="$(agent_git_hooks_env "${SCRIPT_DIR}/lib/agent-git-hook.sh" "$HIVE_AGENT_CACHE_DIR/git-hooks")"; then
+        while IFS= read -r _kv; do
+          [[ -n "$_kv" ]] || continue
+          export "$_kv"
+          BUILD_CACHE_ENV="$BUILD_CACHE_ENV ${_kv%%=*}=$(printf %q "${_kv#*=}")"
+        done <<< "$_HOOK_ENV"
+      else
+        echo "WARNING: the worker git hooks could not be installed; a model's Signed-off-by will not be removed (hivecommons/hive#26730)." >&2
       fi
       export AGENT_LAUNCH_CMD="${LITELLM_ENV:+$LITELLM_ENV }${BUILD_CACHE_ENV}${PERM_ENV:+ $PERM_ENV} $CMD${PERM_FLAG:+ $PERM_FLAG}${SELECTION_FLAGS:+ $SELECTION_FLAGS}"
 
@@ -3860,6 +3876,7 @@ contribute-stop instance="":
       # Every recorded instance has its own record; stop them all.
       if hive_stop_local_relays "$INSTANCE_CONFIG_DIR"; then STOPPED=true; fi
       $STOPPED && echo "Stopped instance {{instance}}." || echo "Instance {{instance}} is not running."
+      hive_report_running_copies "$INSTANCE"
       exit 0
     fi
     # Stop contributor containers under whichever runtimes are installed.

@@ -228,7 +228,9 @@ type ContributorConnection struct {
 	// held an explicit per-identity grant for it. It is the server's record of
 	// how the agent runs, never the relay's claim; the status payload's runner
 	// field is derived from it, and a relay that did not clear the grant gate
-	// never sets it (see ClankerAgentRoles).
+	// never sets it (see ClankerAgentRoles). Since hivecommons/hive#26319 a
+	// relay that asks for any role with HIVE_AGENT_ROLE is put on this path by
+	// the hub itself, with or without the clanker_agent request field.
 	clankerAgent bool
 	// selectionCancelled is set when this connection's read loop has exited
 	// (ws_inbox.go): a selection that has not committed anything yet gives up
@@ -1024,8 +1026,10 @@ type WSMessage struct {
 	// admits it only when the role is on hub.clanker_agent_roles AND the
 	// authenticated profile holds an explicit hub.clanker_agent_grants entry
 	// for that role, and the resulting runner identity is recorded on the
-	// server side. A relay that sets it without a grant is refused; one that
-	// does not set it keeps the historical contributor-relay behavior.
+	// server side. A relay that sets it without a grant is refused. Since
+	// hivecommons/hive#26319 the hub routes a role-requesting relay onto this
+	// same gate itself, so a relay that does not set it but names a Role is
+	// admitted through (or refused by) the identical grant check.
 	ClankerAgent bool       `json:"clanker_agent,omitempty"`
 	Standby      *WSStandby `json:"standby,omitempty"`
 	// WorkbenchVersion and Incarnation are optional on auth_response for an
@@ -1493,11 +1497,11 @@ func activityPRLink(prURL string) (string, string) {
 	return "https://" + u.Host + "/" + repo + "/pull/" + strconv.Itoa(n), repo + "#" + strconv.Itoa(n)
 }
 
-// activityFailureReason scrubs (emails, links, tokens, repo refs) and bounds
-// (scrubBattleLogText caps at 120 runes) a relay-reported failure reason for
-// the public activity feed.
+// activityFailureReason scrubs a relay-reported reason for the public activity
+// feed and bounds it at maxFailureReasonLen, like the run log. The page
+// shortens a long one and shows the rest on request.
 func activityFailureReason(reason string) string {
-	return scrubBattleLogText(reason)
+	return truncateFailureReason(scrubPublicText(redactTokens(reason)))
 }
 
 // advisorInfo is the optional trailing argument to addActivity: the advisor
@@ -3679,8 +3683,11 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.clankerAgentAdmitted = true
 			c.clankerAgentByOwner = true
 			c.mu.Unlock()
-		case wasByOwner:
-			// The owner moved this relay off its owner-assigned ClankeR role.
+		case wasByOwner, wasClanker && effectiveRole == "":
+			// The owner moved this relay off its owner-assigned ClankeR role,
+			// or assigned "none (general work)" to a relay admitted through its
+			// own role's grant (hivecommons/hive#26319): either way it leaves
+			// the ClankeR path now. There is no grant to check for general work.
 			c.mu.Lock()
 			c.clankerAgent = false
 			c.clankerAgentByOwner = false
@@ -4479,23 +4486,30 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			requestedRole = ""
 		}
 	}
-	// hivecommons/hive#26278: with no owner assignment, a relay that asks for an
-	// owner-assignable ClankeR role (reviewer) with HIVE_AGENT_ROLE joins the
-	// ClankeR path when its login passes the same grant gate. A login without
-	// the grant falls through to the ordinary check below, unchanged.
-	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+	// hivecommons/hive#26319 (generalising hivecommons/hive#26278, which did
+	// this for reviewer only): with no owner assignment, a relay that asks for
+	// ANY role with HIVE_AGENT_ROLE joins the ClankeR path when its login
+	// passes the same grant gate a lane worker passes (hub.clanker_agent_roles
+	// plus hub.clanker_agent_grants, max_runners and the tier floor). A login
+	// without the grant is refused with the gate's reason instead of falling
+	// back to contributor delegation, so the same role under the same login is
+	// authorised the same way on every transport. Owner "Acting as"
+	// assignments keep their own paths (#25133), and a hub with no config
+	// keeps the historical display-label admission below, which no grant
+	// exists to prove either way.
+	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && requestedRole != "" && h.hasLiveRoleConfig() {
 		probe := &ContributorConnection{profile: profile}
-		if ok, _ := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
+		if ok, reason := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
 			clankerAgent = true
+		} else {
+			h.rejectRoleClaim(s.conn, profile, requestedRole, reason)
+			return true
 		}
 	}
 	probeContributor := &ContributorConnection{profile: profile}
 	if requestedRole != "" || clankerAgent {
 		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, clankerAgent); !ok {
-			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
-			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
-			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
-			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			h.rejectRoleClaim(s.conn, profile, requestedRole, reason)
 			return true
 		}
 	}
@@ -4680,10 +4694,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if clankerAgent && requestedRole != "" {
 		if reason := h.clankerRunnerCapReasonLocked(profile.GitHubUsername, requestedRole, contributor); reason != "" {
 			h.mu.Unlock()
-			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
-			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
-			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
-			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			h.rejectRoleClaim(s.conn, profile, requestedRole, reason)
 			return true
 		}
 	}
@@ -6158,6 +6169,14 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			if lease.number > 0 && !forgejoResume {
 				h.claimIssueForContributor(s.contributor, lease.repo, lease.number)
 			}
+
+			// The review of hivecommons/hive#27027: the disconnect that
+			// preceded this resume booked a vanished-worker turn on the
+			// issue. The relay is back on its lease, so that flap was not a
+			// vanished worker: return the turn, or one relay that drops,
+			// resumes and drops again spends the issue's whole turn budget
+			// alone.
+			h.simpleReturnDisconnectTurn(identity, lease.taskID)
 
 			h.logger.Info("[contribute-ws] task resumed from server-issued lease",
 				"username", s.contributor.profile.GitHubUsername,
@@ -8385,6 +8404,16 @@ const roleRejectLogWindow = 10 * time.Minute
 // logRoleClaimRejected logs an expected trust-tier role rejection at Info (it is
 // a policy decision, not a hub error) and at most once per (user, role) per
 // roleRejectLogWindow. The authorization decision is unchanged.
+
+// rejectRoleClaim is the one refusal sequence for a role claim: the auth_failed
+// frame, the log line, the audit row and the policy-violation close.
+func (h *ContributeWSHub) rejectRoleClaim(conn *websocket.Conn, profile *ContributorProfile, role, reason string) {
+	_ = sendJSON(conn, WSMessage{Type: "auth_failed", Reason: reason, Role: role})
+	h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, role, reason)
+	h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
+	closeWithReason(conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+}
+
 func (h *ContributeWSHub) logRoleClaimRejected(username, tier, role, reason string) {
 	key := username + "\x00" + role
 	now := time.Now()

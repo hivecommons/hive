@@ -33,10 +33,13 @@ const (
 	// verdict while the review planner is not dispatching at all. Reporting
 	// it as no-review-bundle would read as "waiting for a review that is on
 	// its way" when nothing will ever arrive (hivecommons/hive#22933).
-	ReviewGateOutcomeDispatchDisabled     = "review-dispatch-disabled"
-	AutoMergeReasonBehindBudgetExhausted  = "behind-update-budget-exhausted"
-	AutoMergeReasonForkNotEditable        = "fork-not-editable"
-	AutoMergeReasonForkWorkflowUpdate     = "fork-workflow-update"
+	ReviewGateOutcomeDispatchDisabled    = "review-dispatch-disabled"
+	AutoMergeReasonBehindBudgetExhausted = "behind-update-budget-exhausted"
+	AutoMergeReasonForkNotEditable       = "fork-not-editable"
+	AutoMergeReasonForkWorkflowUpdate    = "fork-workflow-update"
+	// AutoMergeReasonHeadOutOfSync: GitHub still shows an older commit as
+	// the pull request's head although its branch has another tip.
+	AutoMergeReasonHeadOutOfSync          = "pr-head-out-of-sync"
 	AutoMergeReasonHumanChangesRequested  = stagelabels.LaneReasonHumanChangesRequested
 	AutoMergeReasonHumanMergePath         = "human-merge-path"
 	AutoMergeReasonHumanMergePathEvidence = "human-merge-path-evidence"

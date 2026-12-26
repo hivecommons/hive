@@ -202,6 +202,7 @@ js/refresh.js
 js/experience.js
 js/onboarding-gate.js
 js/skin-coach.js
+js/tracker-view-pin.js
 js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js
