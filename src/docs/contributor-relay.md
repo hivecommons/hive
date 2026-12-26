@@ -2752,6 +2752,8 @@ For a CI failure pinned to a head, the hub uses a live PR read rather than the c
 
 #### What the operator sees (Operations → Connected contributor agents)
 
+The top of the card counts the people and relays connected and lists each person with how many relays they have open. Click a person, or one of the working / reviewing / idle counts, to see only those relays; click again to clear it. The search box matches name, role, model, repository, `#number` and title, and **Sort** changes the order. These controls change only what you see, and a reload shows every relay again.
+
 Each row of the "Connected contributor agents (ClankeR)" list on `/contribute/operations` reads the same declaration back (hivecommons/hive#12502), so an operator can check whether the rework the stage labels promise is actually reaching the agent. The row is fed by `/api/contribute/fleet`; each `clankers[]` entry carries:
 
 | Field | Meaning |
