@@ -857,6 +857,27 @@ func (h *relayLaunchHarness) containerRunCall(t *testing.T) []string {
 	return last
 }
 
+// TestLaunchRelayContainerUsesTheSetLimits: HIVE_CONTAINER_MEMORY and
+// HIVE_CONTAINER_CPUS replace the default limits of a relay's container.
+func TestLaunchRelayContainerUsesTheSetLimits(t *testing.T) {
+	h := newRelayLaunchHarness(t, "codex")
+	t.Setenv("HIVE_CONTAINER_MEMORY", "6g")
+	t.Setenv("HIVE_CONTAINER_CPUS", "3")
+
+	if err := h.launch(t); err != nil {
+		t.Fatalf("launch: %v\n%s", err, h.stderr.String())
+	}
+	var limits []string
+	for _, arg := range h.containerRunCall(t) {
+		if strings.HasPrefix(arg, "--memory=") || strings.HasPrefix(arg, "--cpus=") {
+			limits = append(limits, arg)
+		}
+	}
+	if got, want := strings.Join(limits, " "), "--memory=6g --cpus=3"; got != want {
+		t.Errorf("container limits = %q, want %q", got, want)
+	}
+}
+
 func TestLaunchRelayContainerRunsAndCleansUp(t *testing.T) {
 	h := newRelayLaunchHarness(t, "codex")
 	t.Setenv(RelayQuotaReserveEnv, "25")
