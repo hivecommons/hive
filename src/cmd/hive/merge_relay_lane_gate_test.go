@@ -63,14 +63,25 @@ func TestClassifyMergeEligibility_RelayControlLabels(t *testing.T) {
 			pr:         green(github.NeedsDecisionStageLabel),
 			wantBucket: mergeBucketSkip,
 			wantState:  github.MergeVerdictOutstanding,
-			wantReason: "label:stage/045-needs-decision — parked on a human decision",
+			wantReason: "label:stage/045-needs-decision — parked on a person, who lifts the label or merges by hand",
 		},
 		{
 			name:       "stage/085-needs-decision parks the PR on a person",
 			pr:         green(github.PRNeedsDecisionStageLabel),
 			wantBucket: mergeBucketSkip,
 			wantState:  github.MergeVerdictOutstanding,
-			wantReason: "label:stage/085-needs-decision — parked on a human decision",
+			wantReason: "label:stage/085-needs-decision — parked on a person, who lifts the label or merges by hand",
+		},
+		{
+			// hivecommons/hive#27116: a hive-authored PR parked with
+			// needs-human (and stage/085) was listed merge-eligible and the
+			// relay landed it; the classifier must leave it out like every
+			// other park.
+			name:       "needs-human parks the PR on a person",
+			pr:         green("stage/090-ready", "needs-human"),
+			wantBucket: mergeBucketSkip,
+			wantState:  github.MergeVerdictOutstanding,
+			wantReason: "label:needs-human — parked on a person, who lifts the label or merges by hand",
 		},
 	}
 	for _, tc := range cases {
@@ -121,6 +132,21 @@ func TestClassifyMergeEligibility_ParkedConflictingPRStaysConflict(t *testing.T)
 	}
 }
 
+func TestPersonParkLabel(t *testing.T) {
+	if got := github.PersonParkLabel([]string{"stage/060-reviewed", " Stage/085-Needs-Decision "}); got != "stage/085-needs-decision" {
+		t.Fatalf("got %q", got)
+	}
+	if got := github.PersonParkLabel([]string{"stage/045-needs-decision"}); got != "stage/045-needs-decision" {
+		t.Fatalf("got %q", got)
+	}
+	if got := github.PersonParkLabel([]string{"stage/090-ready", " Needs-Human "}); got != "needs-human" {
+		t.Fatalf("got %q, want needs-human", got)
+	}
+	if got := github.PersonParkLabel([]string{"needs-decision", "stage/090-ready-for-human-merge"}); got != "" {
+		t.Fatalf("got %q, want no park", got)
+	}
+}
+
 func TestNeedsDecisionParkLabel(t *testing.T) {
 	if got := needsDecisionParkLabel([]string{"stage/060-reviewed", " Stage/085-Needs-Decision "}); got != "stage/085-needs-decision" {
 		t.Fatalf("got %q", got)
@@ -130,6 +156,10 @@ func TestNeedsDecisionParkLabel(t *testing.T) {
 	}
 	if got := needsDecisionParkLabel([]string{"needs-decision", "stage/090-ready-for-human-merge"}); got != "" {
 		t.Fatalf("got %q, want no park", got)
+	}
+	// needs-human is a person park, not a pending decision.
+	if got := needsDecisionParkLabel([]string{"needs-human"}); got != "" {
+		t.Fatalf("got %q, want no decision park", got)
 	}
 }
 
@@ -147,6 +177,7 @@ func TestBindMergeAuthz_RefusesParkedHeldAndSentinelTargets(t *testing.T) {
 		mk(3, "hold"),
 		mk(4, github.NeedsDecisionStageLabel),
 		mk(5, github.PRNeedsDecisionStageLabel),
+		mk(6, "needs-human"),
 	}
 	eligible, _ := runWriteMergeEligible(t, prs, mergeEligibleInputs{org: "hivecommons"})
 	if len(eligible) != 1 || eligible[0].Number != 1 {
@@ -157,7 +188,7 @@ func TestBindMergeAuthz_RefusesParkedHeldAndSentinelTargets(t *testing.T) {
 	if err := authz("scanner", 1001, "hivecommons/docs", 1, sha); err != nil {
 		t.Fatalf("#1 should pass the target binding: %v", err)
 	}
-	for _, number := range []int{2, 3, 4, 5} {
+	for _, number := range []int{2, 3, 4, 5, 6} {
 		err := authz("scanner", 1001, "hivecommons/docs", number, sha)
 		if err == nil || !strings.Contains(err.Error(), "not in the current merge-eligible list") {
 			t.Fatalf("#%d: err = %v, want merge-eligible refusal", number, err)

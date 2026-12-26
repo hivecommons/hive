@@ -51,6 +51,10 @@ type ciFixture struct {
 	// updatedAt, when set, is the PR's updated_at (RFC 3339): the head time
 	// the min_head_age gate measures from.
 	updatedAt string
+	// prLabels, when set, are the labels on the PR payload itself (GET
+	// /repos/{o}/{r}/pulls/{n}), so gates that read the live PR — the
+	// person-park label refusal among them — can be exercised.
+	prLabels []string
 }
 
 type ciStatus struct{ context, state string }
@@ -125,6 +129,13 @@ func (f *ciFixture) serveCI(w http.ResponseWriter, r *http.Request) bool {
 		}
 		if f.updatedAt != "" {
 			pr["updated_at"] = f.updatedAt
+		}
+		if len(f.prLabels) > 0 {
+			labels := make([]map[string]string, 0, len(f.prLabels))
+			for _, name := range f.prLabels {
+				labels = append(labels, map[string]string{"name": name})
+			}
+			pr["labels"] = labels
 		}
 		enc(pr)
 	case strings.Contains(p, "/branches/") && !strings.Contains(p, "/protection"): // /repos/{o}/{r}/branches/{branch}
