@@ -73,21 +73,27 @@ const taskPromptOnePushPerTurn = "Push once per turn: commit everything the turn
 	"unless the push answers a failure on that run or a review ask. "
 
 func buildTaskPromptForContributor(ref worksource.Ref, title string, canPush bool, guide string) string {
-	return buildTaskPromptForContributorWithHints(ref, title, canPush, guide, taskPromptRepoHints{})
+	return buildTaskPromptForContributorWithHints(ref, title, nil, canPush, guide, taskPromptRepoHints{})
 }
 
 // buildTaskPromptForContributorWithHints is buildTaskPromptForContributor
 // plus the assigning hive's per-repo hints (hivecommons/hive#13059); live
-// dispatch passes h.taskPromptRepoHints(repo).
-func buildTaskPromptForContributorWithHints(ref worksource.Ref, title string, canPush bool, guide string, hints taskPromptRepoHints) string {
-	return buildTaskPromptForContributorWithIssue(ref, title, "", "", canPush, guide, hints)
+// dispatch passes h.taskPromptRepoHints(repo). labels are the issue's own
+// labels where the caller has them (the standby path); they decide the v5
+// freeze's security/critical exemption, and nil reads as not exempt — the
+// safe direction (contribute_freeze.go).
+func buildTaskPromptForContributorWithHints(ref worksource.Ref, title string, labels []string, canPush bool, guide string, hints taskPromptRepoHints) string {
+	return buildTaskPromptForContributorWithIssue(ref, title, "", "", labels, canPush, guide, hints)
 }
 
 // buildTaskPromptForContributorWithIssue carries the issue fields that affect
 // dispatch routing. body supplies an explicit "Target: vN" declaration;
 // branchOverride is a server-validated correction from an earlier wrong_base
-// verdict and therefore wins over stale issue text.
-func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, branchOverride string, canPush bool, guide string, hints taskPromptRepoHints) string {
+// verdict and therefore wins over stale issue text. labels are the issue's
+// own labels at dispatch time: they decide the v5 feature freeze's
+// security/critical exemption (contribute_freeze.go), and when the freeze
+// moves the base the prompt carries the supersede hint saying why.
+func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, branchOverride string, labels []string, canPush bool, guide string, hints taskPromptRepoHints) string {
 	repoFull := ref.Repo
 	issueRef := ref.Key()
 	if issueRef == "" {
@@ -102,8 +108,13 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			" This work item lives in the %s work source, not in GitHub Issues; read it at %s.",
 			sourceLabel(ref.SourceType), ref.URL)
 	}
+	base, freezeMoved := resolveTaskBaseBranch(title, body, branchOverride, repoFull, upstreamBranch(), labels)
+	freezeHint := ""
+	if freezeMoved {
+		freezeHint = v5FreezeSupersedeHint(base)
+	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), guide, hints.Host, hints.issueHint()) +
+		return buildForgejoTaskPrompt(ref, title, base, guide, hints.Host, hints.issueHint()) + freezeHint +
 			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
 			artifactCommitTrailers(issueRef)
 	}
@@ -125,7 +136,7 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			ref.Number, repoFull)
 	}
 	return buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint,
-		taskBaseBranchForIssue(title, body, branchOverride, repoFull, upstreamBranch()), canPush, guide, hints, readIssue) +
+		base, canPush, guide, hints, readIssue, freezeHint) +
 		artifactTrailerPromptInstruction(issueRef)
 }
 
@@ -411,24 +422,41 @@ func isHiveOwnRepo(repoFull string) bool {
 // the load-bearing half of #5729 — so both constraints hold at once. That
 // wording was previously unreachable, because upstreamBranch() can never return
 // empty.
-func taskBaseBranch(title, repoFull, hubBranch string) string {
-	return taskBaseBranchForIssue(title, "", "", repoFull, hubBranch)
+//
+// labels are the issue's own labels; they carry the v5 feature freeze's
+// security/critical exemption (contribute_freeze.go, hivecommons/hive#26399):
+// a task that is not exempt keeps the frozen line only in a repository the
+// freeze does not govern. Everything above — override, title tag, body
+// declaration, hub-branch inheritance — resolves first and is then adjusted
+// as one, so no routing source can slip past the freeze.
+func taskBaseBranch(title, repoFull, hubBranch string, labels []string) string {
+	return taskBaseBranchForIssue(title, "", "", repoFull, hubBranch, labels)
 }
 
-func taskBaseBranchForIssue(title, body, branchOverride, repoFull, hubBranch string) string {
+func taskBaseBranchForIssue(title, body, branchOverride, repoFull, hubBranch string, labels []string) string {
+	base, _ := resolveTaskBaseBranch(title, body, branchOverride, repoFull, hubBranch, labels)
+	return base
+}
+
+// resolveTaskBaseBranch is taskBaseBranchForIssue reporting whether the v5
+// feature freeze moved the resolved base off the line the issue's routing
+// named (contribute_freeze.go): the prompt carries the supersede hint exactly
+// when it did, so the agent learns why the issue's own `[v5]` routing was
+// not honoured instead of fighting it (#5729).
+func resolveTaskBaseBranch(title, body, branchOverride, repoFull, hubBranch string, labels []string) (string, bool) {
+	raw := ""
 	if line := strings.ToLower(strings.TrimSpace(branchOverride)); isReleaseLine(line) {
-		return line
+		raw = line
+	} else if line := releaseLineFromTitle(title); line != "" {
+		raw = line
+	} else if line := releaseLineFromBody(body); line != "" {
+		raw = line
+	} else if !isHiveOwnRepo(repoFull) {
+		return "", false
+	} else {
+		raw = strings.TrimSpace(hubBranch)
 	}
-	if line := releaseLineFromTitle(title); line != "" {
-		return line
-	}
-	if line := releaseLineFromBody(body); line != "" {
-		return line
-	}
-	if !isHiveOwnRepo(repoFull) {
-		return ""
-	}
-	return strings.TrimSpace(hubBranch)
+	return applyV5FeatureFreeze(repoFull, raw, hubBranch, labels)
 }
 
 // buildTaskPromptBody renders the assignment prompt's text. baseBranch is the
@@ -440,7 +468,7 @@ func buildTaskPromptBody(repoFull, issueRef, title, sourceHint, baseBranch strin
 }
 
 func buildTaskPromptBodyForAccess(repoFull, issueRef, title, sourceHint, baseBranch string, canPush bool, guide string) string {
-	return buildTaskPromptBodyWithHints(repoFull, issueRef, title, sourceHint, baseBranch, canPush, guide, taskPromptRepoHints{})
+	return buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint, baseBranch, canPush, guide, taskPromptRepoHints{}, "read the issue", "")
 }
 
 // taskPromptRepoHints carries the assigning hive's per-repo knowledge into
@@ -511,12 +539,15 @@ func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisi
 }
 
 func buildTaskPromptBodyWithHints(repoFull, issueRef, title, sourceHint, baseBranch string, canPush bool, guide string, hints taskPromptRepoHints) string {
-	return buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint, baseBranch, canPush, guide, hints, "read the issue")
+	return buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint, baseBranch, canPush, guide, hints, "read the issue", "")
 }
 
 // buildTaskPromptBodyWithHintsAndIssueRead is the one prompt body builder;
 // readIssue is the instruction for reading the ticket (hivecommons/hive#11443).
-func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint, baseBranch string, canPush bool, guide string, hints taskPromptRepoHints, readIssue string) string {
+// extraBaseHint renders immediately after the base-branch instruction; it is
+// the v5 feature freeze's supersede hint (contribute_freeze.go), empty for
+// every task the freeze did not move.
+func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint, baseBranch string, canPush bool, guide string, hints taskPromptRepoHints, readIssue, extraBaseHint string) string {
 	// The workspace contract (kubestellar/hive#2545): your tmux pane already
 	// starts rooted in $HIVE_WORKSPACE_DIR (contributor-agent.sh creates it and
 	// launches the session with -c pointed there), but nothing had put a repo
@@ -571,6 +602,11 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 				"and its base is '%s'. ",
 			b, repoFull, b, b, b, repoFull, b)
 	}
+	// The freeze hint rides on the base instruction it supersedes: it explains
+	// why the issue's own routing was not honoured, in the same breath as the
+	// branch the work actually belongs on (#5729 — an agent follows the plan
+	// it has formed, and the issue text is part of that plan).
+	baseHint += extraBaseHint
 	repoOwner, _, _ := strings.Cut(repoFull, "/")
 	if repoOwner == "" {
 		repoOwner = repoFull

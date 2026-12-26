@@ -1323,6 +1323,12 @@ type WSTaskAssign struct {
 	Forge      string `json:"forge,omitempty"`
 	Host       string `json:"host,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
+	// Labels are the assigned issue's labels as of dispatch. The wrong-base
+	// verdict resolver reads them to refuse re-routing a task onto a frozen
+	// release line it is not exempt for (hivecommons/hive#26399); the
+	// task_assign WSMessage's own Labels field is the wire copy.
+	Labels []string `json:"labels,omitempty"`
+
 	// ForgeLogin is the Forgejo user the task credential acts as, carried so a
 	// resumed task keeps the per-contributor attribution of its task_assign.
 	ForgeLogin string `json:"forge_login,omitempty"`

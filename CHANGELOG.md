@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.425.4)
+
+### Fixed
+
+- A contributor relay that cannot write its own per-task setting, for example because its disk is full, is now held out of work for a while, and its failed tasks no longer count as worker turns that send healthy issues to Needs decision (hivecommons/hive#27085).
+
+## 2026-12-26 (v6.425.3)
+
+### Changed
+
+- The v5 feature freeze now covers the dispatch lanes, not only the PR gate: while the freeze is declared, a task routed to this repository's `v5` without a `security`, `agent/security`, `priority/critical-urgent` or `v5-freeze-exempt` label is dispatched against the hive's development line instead, its prompt explains why the issue's own routing was superseded, and a `wrong_base` verdict proposing `v5` parks for a maintainer — so agent lanes stop generating the non-critical `v5` PRs the freeze gate would fail and park `needs-human` (#26399).
+
+### Fixed
+
+- An issue a maintainer has just answered is no longer sent back to Needs decision by a stage pass that read its labels before the answer, so the decision is kept and workers are offered the issue (hivecommons/hive#27086).
+
+## 2026-12-26 (v6.425.2)
+
+### Fixed
+
+- The duplicate-PR sweep counts a suggestion as a comment only when it writes one, so suggestions that are already in place no longer use up `duplicate_sweep.max_comments` or show up in the audit log as new comments every hour ([#27042](https://github.com/hivecommons/hive/issues/27042)).
+- The serialized merge lane now waits when two workflows report the same required check and one of them is still running. It used to read the finished run alone, take GitHub's "blocked" as final, and send a healthy pull request to the back of the line ([#27078](https://github.com/hivecommons/hive/issues/27078)).
+
+## 2026-12-26 (v6.425.1)
+
+### Fixed
+
+- The Basic View skin now shows the Customers section and its sidebar entry to beginner viewers: a skin layout can pin a section past the experience layer's level and tier matrix, and `hive/basic-view` pins `customers-section`, which it leads with, so the section is no longer hidden at every tier below L5 Intermediate; the customers role and feature gates are unchanged ([#27061](https://github.com/hivecommons/hive/issues/27061)).
+- "Let hive decide" now asks for the reviewer's re-review when every change they requested is already answered, instead of sending workers to a pull request with nothing left to fix (hivecommons/hive#27083).
+
 ## 2026-12-26 (v6.425.0)
 
 ### Added
