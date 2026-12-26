@@ -32,7 +32,7 @@ const (
 )
 
 // mcpFlagsNotOffered are flags that never become a tool's input.
-var mcpFlagsNotOffered = map[string]string{
+var mcpFlagsNotOffered = map[string]string{ // #nosec G101 -- hivectl flag names and their descriptions; no credential value
 	"yes":            "the server passes it after the person confirmed",
 	"token-stdin":    "reads a registration token",
 	"contributor-id": "is only for --token-stdin",
