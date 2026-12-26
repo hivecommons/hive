@@ -39,6 +39,7 @@ func validSkin() *Skin {
 						Order:    []string{"overview-section", "activity-monitor-section", "agents-section"},
 						Hide:     []string{"cost-panel"},
 						Collapse: []string{"faq-section"},
+						Pin:      []string{"faq-section"},
 						Spans:    map[string]string{"activity-monitor-section": "full"},
 						Regions:  map[string][]string{"aside": {"token-panel"}},
 					},
@@ -85,6 +86,8 @@ var ruleCases = map[string]func(s *Skin){
 	CodeLayoutSpan:       func(s *Skin) { setBase(s, func(l *Layout) { l.Spans["agents-section"] = "quarter" }) },
 	CodeLayoutOrderDup:   func(s *Skin) { setBase(s, func(l *Layout) { l.Order = append(l.Order, "agents-section") }) },
 	CodeLayoutRegion:     func(s *Skin) { setBase(s, func(l *Layout) { l.Regions["footer"] = []string{"faq-section"} }) },
+	CodeLayoutPinDup:     func(s *Skin) { setBase(s, func(l *Layout) { l.Pin = []string{"faq-section", "faq-section"} }) },
+	CodeLayoutPinHide:    func(s *Skin) { setBase(s, func(l *Layout) { l.Pin = []string{"cost-panel"} }) },
 	CodeFeelChoice:       func(s *Skin) { s.Spec.Feel.Density = "huge" },
 	CodeFeelTypeScale:    func(s *Skin) { s.Spec.Feel.TypeScale = 2 },
 	CodeAssetCount: func(s *Skin) {

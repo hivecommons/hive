@@ -44,6 +44,49 @@
   // display:none card and the click looked like it did nothing.
   var revealedSections = Object.create(null);
 
+  // Sections the current skin pins past the experience layer
+  // (js/experience.js): a skin that leads with a section (basic-view leads
+  // with customers) names it in its layout's pin list so the layer's level
+  // and tier matrix cannot hide it. The pin is presentation only — the role
+  // and feature gates still decide whether the section's data shows at all —
+  // and it lives only as long as the skin does: applying a layout without a
+  // pin clears it, and the experience layer is asked to re-apply so a
+  // dropped pin hides again on the spot.
+  var pinnedSections = Object.create(null);
+
+  // skinPinned reports whether the current skin pins id past the experience
+  // layer. Experience.js calls this through window.hiveSkinPinnedSection.
+  function skinPinned(id) {
+    return !!pinnedSections[id];
+  }
+
+  // applySkinPins records the layout's pin list and lifts the experience
+  // layer's hide from every pinned section (the /api/skins payload often
+  // arrives after the first status frame already applied the layer). Returns
+  // whether the pin set changed, so the caller can ask the layer to re-apply.
+  function applySkinPins(layout) {
+    var pin = (layout && Array.isArray(layout.pin)) ? layout.pin : [];
+    var next = Object.create(null);
+    var changed = false;
+    pin.forEach(function (id) {
+      if (!id || next[id]) return;
+      next[id] = true;
+      if (!pinnedSections[id]) changed = true;
+    });
+    Object.keys(pinnedSections).forEach(function (id) {
+      if (!next[id]) changed = true;
+    });
+    pinnedSections = next;
+    Object.keys(pinnedSections).forEach(function (id) {
+      var section = document.getElementById(id) ||
+        document.querySelector('[data-dashboard-section="' + id + '"]');
+      if (section && section.classList) section.classList.remove('xp-section-hidden');
+      var nav = document.querySelector('.oc-nav-item[data-section="' + id + '"]');
+      if (nav && nav.classList) nav.classList.remove('xp-nav-hidden');
+    });
+    return changed;
+  }
+
   function safeMode() {
     try { return new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) { return false; }
   }
@@ -140,6 +183,12 @@
     if (!el) return;
     snapshotOrder();
     restoreLayout();
+    // The pin list is honoured even by a layout that changes nothing else,
+    // and a layout (or the absence of one) with no pin clears it.
+    var pinsChanged = applySkinPins(layout);
+    if (pinsChanged && typeof hiveApplyExperienceLayer === 'function') {
+      try { hiveApplyExperienceLayer(); } catch (e) {}
+    }
     var byId = {};
     var sections = sectionEls();
     sections.forEach(function (s) { byId[s.id] = s; });
@@ -799,6 +848,7 @@
   window.hiveSkinApplyLayout = applySkinLayout;
   window.hiveSkinSectionHidden = skinSectionHidden;
   window.hiveSkinRevealSection = revealSection;
+  window.hiveSkinPinnedSection = skinPinned;
   window.hiveSkinEsc = skinEsc;
   window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;

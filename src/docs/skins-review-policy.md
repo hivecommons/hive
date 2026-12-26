@@ -14,7 +14,7 @@ This page documents the rules for skin content, the marketplace moderation expec
 | Feel tokens | `spec.feel` | density, corners, shadows, motion, sound, type_scale (0.85–1.4) |
 | Chrome | `spec.chrome` | nav (rail/drawer/none), topbar (full/minimal/none), brand (title, logo asset:) |
 | Layouts per surface | `spec.layouts.spoke`, `spec.layouts.hub`, `spec.layouts.widget` | Form factors: base, phone, tablet, desktop, wide, tv |
-| Layout fields | order, hide, collapse, only, spans, regions, widgets, bottom_bar | hide cannot touch denylist; spans only on desktop/wide/tv |
+| Layout fields | order, hide, collapse, only, pin, spans, regions, widgets, bottom_bar | hide cannot touch denylist; spans only on desktop/wide/tv; pin cannot repeat a section (`SKIN-LAYOUT-008`) or name one the same block hides (`SKIN-LAYOUT-009`), and is presentation only — role and feature gates unchanged |
 | Widgets | `spec.layouts.*.widgets` | ≤ 16 widgets/layout, ≤ 12 tiles/widget; chart kinds: sparkline, bars, line, donut, table, heat-strip, arc; ranges: 24h, 7d, 14d, 30d |
 | Charts | `spec.charts` | defaults (series/share/gauge/distribution), palette (≤ 8 --chart-N), gridlines (none/subtle/strong), curve (linear/monotone/step) |
 | Assets | `spec.assets` | ≤ 16 files, ≤ 256 KiB each, data:image/ or data:font/ URIs only |
@@ -134,6 +134,7 @@ When reviewing a skin PR or marketplace submission:
 - [ ] `spec.feel` values in allowed enums; `type_scale` 0.85–1.4
 - [ ] `spec.layouts` only for spoke/hub/widget; form factors in base/phone/tablet/desktop/wide/tv
 - [ ] `hide` does not include `overview-section` or always-visible items
+- [ ] `pin` names no section twice (`SKIN-LAYOUT-008`) and none the same block hides (`SKIN-LAYOUT-009`); a pin overrides only the experience layer's visibility, never a role or feature gate
 - [ ] `spans` only on desktop/wide/tv; values full/half/third
 - [ ] `widgets` ≤ 16/layout, ≤ 12 tiles/widget; chart kinds and ranges in allowed lists
 - [ ] `spec.charts.palette` ≤ 8 entries, all `--chart-N`
