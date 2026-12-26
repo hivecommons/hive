@@ -25,8 +25,10 @@ import (
 
 const ownerDirectionRepo = "hivecommons/quorum-companion"
 
-// ownerDirectionAt is when the owner's direction was recorded in the suite.
-var ownerDirectionAt = time.Date(2026, 12, 22, 4, 49, 0, 0, time.UTC)
+// ownerDirectionAt is when the owner's direction was recorded in the suite. It
+// is relative to now: claims in the suite merge before it, and a fixed date
+// lets them age past ghpkg.SettledClaimStaleAfter and change withheld reason.
+var ownerDirectionAt = time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
 
 // ownerDirectionLaneServer is a scanner lane over one repository whose
 // actionable issues are the given rows, with an isolated stage store the
