@@ -22,8 +22,15 @@ func (f *fakeReviewOffAlertSink) AddSystemAlert(id, severity, message string) {
 
 func (f *fakeReviewOffAlertSink) ClearSystemAlert(id string) { delete(f.alerts, id) }
 
+// reviewOffContradictionConfig is an L6 hive with a reviewer agent and no
+// review: or contributor_lane block: the defaults hold the contradiction and
+// the lane can merge, so the alert describes a real hold.
 func reviewOffContradictionConfig() *config.Config {
-	return &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"critic": {Enabled: true, Role: "reviewer"}}}}
+	level := config.SelfMergeMinACMMLevel
+	return &config.Config{
+		ACMMLevel:          &level,
+		AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"critic": {Enabled: true, Role: "reviewer"}}},
+	}
 }
 
 // The contributor lane requiring a verdict while review dispatch is off is
@@ -112,4 +119,60 @@ func TestReviewOffVerdictConfigErrorNeedsLaneAndReviewer(t *testing.T) {
 		t.Errorf("nil config: want no error, got %q", msg)
 	}
 	syncReviewOffVerdictConfigAlert(reviewOffContradictionConfig(), nil, nil) // nil sink is a no-op
+}
+
+// Below ACMM level 6 RepoAutoMergeEnabled refuses every repository, so the
+// contributor-lane sweep skips them all and holds nothing: the defaults that
+// form the contradiction describe nothing that can go wrong, and the alert
+// stays down. At L6 it fires for a listed repository whose auto-merge is on or
+// switched off (the lanes still stage it observe-only), and stays down when
+// every listed repository is refused for another reason (hivecommons/hive#27108).
+func TestReviewOffVerdictConfigErrorNeedsLaneThatEvaluatesARepo(t *testing.T) {
+	for _, level := range []int{0, 1, 5} {
+		cfg := reviewOffContradictionConfig()
+		lvl := level
+		cfg.ACMMLevel = &lvl
+		cfg.Project.Org = "acme"
+		cfg.Project.Repos = []string{"config"}
+		if msg := reviewOffVerdictConfigError(cfg); msg != "" {
+			t.Errorf("ACMM level %d: the contributor lane merges nothing, want no error, got %q", level, msg)
+		}
+	}
+	unset := reviewOffContradictionConfig()
+	unset.ACMMLevel = nil
+	if msg := reviewOffVerdictConfigError(unset); msg != "" {
+		t.Errorf("ACMM level unset: want no error, got %q", msg)
+	}
+	sink := &fakeReviewOffAlertSink{}
+	low := reviewOffContradictionConfig()
+	five := 5
+	low.ACMMLevel = &five
+	syncReviewOffVerdictConfigAlert(low, sink, nil)
+	if _, ok := sink.alerts[reviewOffVerdictConfigAlertID]; ok {
+		t.Fatal("alert raised on an L5 hive whose contributor lane holds nothing")
+	}
+
+	listed := reviewOffContradictionConfig()
+	listed.Project.Org = "acme"
+	listed.Project.Repos = []string{"config"}
+	if msg := reviewOffVerdictConfigError(listed); msg == "" {
+		t.Error("L6 hive with auto-merge on for its repository: want the error")
+	}
+
+	off := false
+	switchedOff := reviewOffContradictionConfig()
+	switchedOff.Project.Org = "acme"
+	switchedOff.Project.Repos = []string{"config"}
+	switchedOff.Project.RepoPolicies = []config.RepoPolicy{{Repo: "config", AutoMerge: &off}}
+	if msg := reviewOffVerdictConfigError(switchedOff); msg == "" {
+		t.Error("L6 repository switched off is still staged observe-only: want the error")
+	}
+
+	badStrategy := reviewOffContradictionConfig()
+	badStrategy.Project.Org = "acme"
+	badStrategy.Project.Repos = []string{"config"}
+	badStrategy.Project.RepoPolicies = []config.RepoPolicy{{Repo: "config", MergeStrategy: "no-such-strategy"}}
+	if msg := reviewOffVerdictConfigError(badStrategy); msg != "" {
+		t.Errorf("L6 repository refused by an invalid merge_strategy: the lane evaluates nothing, want no error, got %q", msg)
+	}
 }
