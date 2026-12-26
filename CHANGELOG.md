@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.425.3)
+
+### Changed
+
+- The v5 feature freeze now covers the dispatch lanes, not only the PR gate: while the freeze is declared, a task routed to this repository's `v5` without a `security`, `agent/security`, `priority/critical-urgent` or `v5-freeze-exempt` label is dispatched against the hive's development line instead, its prompt explains why the issue's own routing was superseded, and a `wrong_base` verdict proposing `v5` parks for a maintainer — so agent lanes stop generating the non-critical `v5` PRs the freeze gate would fail and park `needs-human` (#26399).
+
+### Fixed
+
+- An issue a maintainer has just answered is no longer sent back to Needs decision by a stage pass that read its labels before the answer, so the decision is kept and workers are offered the issue (hivecommons/hive#27086).
+
 ## 2026-12-26 (v6.425.2)
 
 ### Fixed
