@@ -599,7 +599,7 @@ parameters, so a display link reproduces the view in a fresh browser profile:
 | `am.labels` | comma-separated label names |
 | `am.stages` | comma-separated stage chips: `Open`, `Actionable`, `Claimed`, `PR in progress`, `CI`, `Review`, `Merge queue`, `Needs decision`, `On hold` |
 | `am.needsHuman`, `am.onHold`, `am.attention` | `1` (`am.onHold` selects the *On hold* chip) |
-| `am.age` | `1h`, `1d`, `1w` (the age the row shows: an issue from when it was opened, a pull request from its first commit), `stage-1h`, `stage-1d` (time in the current stage), `stale` (past the stage dwell) |
+| `am.age` | `new-1h`, `new-1d`, `new-1w` (the issue, or a pull request on its row, was opened in that time), `1h`, `1d`, `1w` (the age the row shows: an issue from when it was opened, a pull request from its first commit), `stage-1h`, `stage-1d` (time in the current stage), `stale` (past the stage dwell) |
 | `am.author` | `human`, `clanker`, `hive` |
 | `am.acted` | `awaiting`, `acted`, `stuck` |
 | `am.sort` | `furthest`, `progress`, `waiting`, `newest`, `number`, `finisher`, `column` |

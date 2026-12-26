@@ -641,6 +641,40 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
        echo "WARN: opencode download failed — skipping (backend: opencode will be unavailable)"; \
      fi
 
+# --- OpenHands CLI (backend: openhands) ---
+# The release ships one self-contained executable per platform with its own
+# Python 3.12 inside, so this image's Python 3.11 does not matter. Pins are the
+# digests GitHub publishes for the OpenHands/OpenHands-CLI 1.16.0 assets; bump
+# OPENHANDS_VERSION and both digests together. Download failures are tolerated
+# like opencode; checksum mismatches never are. No credential is baked in:
+# openhands reads LLM_API_KEY, LLM_BASE_URL and LLM_MODEL.
+# /usr/local/bin/openhands is a wrapper that sets a UTF-8 locale: this image has
+# none, and without it openhands cannot read its own tmux sessions
+# ("TmuxObjectDoesNotExist: Could not find object") and every command it runs
+# fails.
+ARG OPENHANDS_VERSION=1.16.0
+ARG OPENHANDS_SHA256_AMD64=cb04ee2da91c698733d5201c55cbc08d81dccc9d64b666275abf68a4e0c590e3
+ARG OPENHANDS_SHA256_ARM64=67c5cfb94e5fd4c4120eb0360b0f23337da31f64a70e8496bcf008e4caeea6af
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64|x86_64) OPENHANDS_ASSET=openhands-linux-x86_64; OPENHANDS_SHA256="$OPENHANDS_SHA256_AMD64" ;; \
+       arm64|aarch64) OPENHANDS_ASSET=openhands-linux-arm64; OPENHANDS_SHA256="$OPENHANDS_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for openhands: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && if curl -fsSL --retry 60 --retry-delay 10 --retry-max-time 600 --retry-connrefused --retry-all-errors \
+       --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 600 \
+       "https://github.com/OpenHands/OpenHands-CLI/releases/download/${OPENHANDS_VERSION}/${OPENHANDS_ASSET}" \
+       -o /tmp/openhands; then \
+       echo "${OPENHANDS_SHA256}  /tmp/openhands" | sha256sum -c - \
+       && install -D -m 0755 /tmp/openhands /opt/hive/openhands/openhands \
+       && rm -f /tmp/openhands \
+       && printf '#!/bin/sh\nexport LANG="${LANG:-C.UTF-8}"\nexec /opt/hive/openhands/openhands "$@"\n' > /usr/local/bin/openhands \
+       && chmod 0755 /usr/local/bin/openhands \
+       && openhands --version; \
+     else \
+       echo "WARN: openhands download failed — skipping (backend: openhands will be unavailable)"; \
+     fi
+
 # Install Pi CLI (pi.dev coding agent). Do not use pi.dev's curl-pipe-to-shell
 # installer here: it is mutable and executes remote shell as root. Pi publishes
 # npm-shrinkwrap.json, so install a pinned npm package with lifecycle scripts

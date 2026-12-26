@@ -433,8 +433,11 @@ func TestContributeLandingHasWatsonxOption(t *testing.T) {
 		// The CLI select option: labeled, guided, own-endpoint-and-key.
 		`value="watsonx"`,
 		`watsonx.ai (IBM Granite + your key)`,
-		// The env block routes through the OpenAI-compatible gateway, same
-		// pattern as vllm/llm-d, and stays local (never sent to the hive).
+		// The env block points Claude Code at the contributor's own proxy and
+		// says why the gateway address cannot be used directly (#27202). It
+		// stays local (never sent to the hive).
+		`export HIVE_LITELLM_ENDPOINT=http://your-watsonx-proxy:4000\n`,
+		`Claude Code cannot call the watsonx gateway directly`,
 		`ml.cloud.ibm.com/ml/gateway/v1`,
 		`WATSONX_PROJECT_ID`,
 		`never sent to the hive`,
@@ -446,6 +449,11 @@ func TestContributeLandingHasWatsonxOption(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/contribute watsonx onboarding surface missing %q", want)
 		}
+	}
+	// The relay exports this value as ANTHROPIC_BASE_URL, and the watsonx
+	// gateway answers neither Claude Code's requests nor a raw IBM Cloud key.
+	if strings.Contains(body, `export HIVE_LITELLM_ENDPOINT=https://us-south.ml.cloud.ibm.com`) {
+		t.Error("/contribute gives the watsonx gateway itself as HIVE_LITELLM_ENDPOINT; Claude Code needs a proxy in front of it (#27202)")
 	}
 }
 
