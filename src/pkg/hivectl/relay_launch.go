@@ -896,7 +896,9 @@ type relayHelperSpec struct {
 	envArgs    []string // explicit NAME=VALUE (non-secret) args, or a bare NAME the runtime reads from the launcher env (a secret)
 	mounts     []relayHelperMount
 	// capAdd lists the capabilities a helper keeps after --cap-drop=ALL;
-	// only the rootless-Docker chown helper needs any.
+	// only the rootless-Docker helpers that cross the staged tree's uid
+	// boundary need any (chownStages, the staged budget refresh's read and
+	// write helpers).
 	capAdd []string
 	// network keeps the helper on the default network; only the hub
 	// admission preflight and the local-model hostname resolution need it.
@@ -1018,8 +1020,9 @@ func (p *relayLaunchPlan) runImageHelperNet(ctx context.Context, entrypoint stri
 	return relayRuntimeOutput(ctx, p.env.environ(), argv...)
 }
 
-// runImageHelperCaps is runImageHelper for the one helper that keeps
-// capabilities (chownStages).
+// runImageHelperCaps is runImageHelper for the helpers that keep
+// capabilities (chownStages, and the staged budget refresh's read and write
+// helpers, relay_budget_stage.go).
 func (p *relayLaunchPlan) runImageHelperCaps(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, capAdd []string, args ...string) (string, error) {
 	argv := relayHelperArgv(relayHelperSpec{
 		runtime: p.runtime, rootless: p.rootless, image: p.image,
@@ -1750,7 +1753,10 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 				timers = append(timers, p.startBudgetRefreshTimer(st, budget, time.Duration(seconds)*time.Second))
 				fmt.Fprintf(p.stderr, "Budget: the staged spend state is refreshed every %ds, so the relay's cap check sees spend recorded after launch (#27199)\n", seconds)
 			} else {
-				fmt.Fprintln(p.stderr, "Budget: staged spend-state refresh off (HIVE_BUDGET_REFRESH_SECONDS=0); the cap check sees the spend recorded before launch")
+				// Not "=0": relayPositiveEnvSeconds is off for zero and for
+				// an unparsable value alike, and the message must not claim
+				// a zero the variable never held.
+				fmt.Fprintln(p.stderr, "Budget: staged spend-state refresh off (HIVE_BUDGET_REFRESH_SECONDS); the cap check sees the spend recorded before launch")
 			}
 		}
 	}

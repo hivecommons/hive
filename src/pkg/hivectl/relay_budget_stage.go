@@ -49,8 +49,12 @@ func budgetStageWriteScript() string {
 }
 
 // startBudgetRefreshTimer refreshes the staged budget-state.json every
-// interval while the container runs, the omp sync-back timer's shape: its
-// context is cancelled before the staging dir goes.
+// interval while the container runs, the omp sync-back timer's shape. Its
+// cancellation is deferred to the end of the launch, which runs after
+// cleanup has already removed the staging tree, so a tick racing shutdown
+// can find the stage gone: the read fails and the pass leaves the staged
+// state alone — at worst one ⚠ from a write whose rows were read before the
+// tree went. The omp timer shares the shape.
 func (p *relayLaunchPlan) startBudgetRefreshTimer(st *relayLaunchStaging, budget RelayBudget, interval time.Duration) context.CancelFunc {
 	timerCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

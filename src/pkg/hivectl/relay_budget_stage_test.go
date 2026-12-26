@@ -407,3 +407,48 @@ func TestLaunchRelayContainerRefreshesTheStagedBudgetUnderRootlessDocker(t *test
 		t.Fatalf("instance budget state = %q, want cap 5", data)
 	}
 }
+
+// TestLaunchRelayContainerBudgetRefreshOffSwitchUnderRootlessDocker:
+// HIVE_BUDGET_REFRESH_SECONDS=0 keeps a rootless capped launch from starting
+// the staged budget refresh timer — the cap check stays at the spend recorded
+// before launch — and the launch log says so instead of the refresh line.
+func TestLaunchRelayContainerBudgetRefreshOffSwitchUnderRootlessDocker(t *testing.T) {
+	h := newRelayLaunchHarness(t, "codex")
+	if err := h.store.Save(&ProfileSet{
+		Version: ProfilesVersion,
+		Active:  "acme",
+		Profiles: []Profile{{
+			Name: "acme", Hub: "wss://acme.example/contribute",
+			ContributorID: "c1", RegistrationToken: "tok-acme",
+			Relays: []Relay{{Name: "acme-relay", Backend: "codex", Model: "m-codex", Effort: "high",
+				Budget: RelayBudget{Kind: BudgetKindPayPerUse, MonthlyCapUSD: 5}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIVE_CONTAINER_RUNTIME", "docker")
+	t.Setenv(envBudgetRefreshSeconds, "0")
+	prevGrace := relayStartupGrace
+	relayStartupGrace = time.Millisecond
+	t.Cleanup(func() { relayStartupGrace = prevGrace })
+	// The harness's fake answers everything but docker's rootless probe.
+	prev := relayRuntimeRunCommand
+	relayRuntimeRunCommand = func(ctx context.Context, env []string, stdout, stderr io.Writer, argv ...string) error {
+		if len(argv) > 1 && argv[1] == "info" {
+			_, _ = stdout.Write([]byte("[name=rootless]"))
+			return nil
+		}
+		return prev(ctx, env, stdout, stderr, argv...)
+	}
+	t.Cleanup(func() { relayRuntimeRunCommand = prev })
+
+	if err := h.launch(t); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.stderr.String(), "Budget: staged spend-state refresh off (HIVE_BUDGET_REFRESH_SECONDS)") {
+		t.Fatalf("launch log lacks the budget refresh off line:\n%s", h.stderr.String())
+	}
+	if strings.Contains(h.stderr.String(), "staged spend state is refreshed every") {
+		t.Fatalf("launch log has the refresh line despite the off switch:\n%s", h.stderr.String())
+	}
+}

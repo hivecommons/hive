@@ -1717,7 +1717,11 @@ estimated spend (the cost on terminal audit rows, rows with no cost flagged `est
 the hold lifts next month or when the cap is raised. `relay status` reports a `budget` block (`kind`,
 `monthly_cap_usd`, `spend_usd`, `estimated`). hivectl writes the spend to `budget-state.json` in the
 relay's config directory whenever it reads `relay status`, because the price table is here and not in
-the relay, so a hold follows the last status read. The declaration never leaves the machine. Feature:
+the relay, so a hold follows the last status read — except under rootless Docker, where the relay reads
+a staged copy of that directory: there hivectl's built-in launch (`hivectl relay launch`) refreshes the
+staged copy while the container runs (every 60s, `HIVE_BUDGET_REFRESH_SECONDS` to change, 0 for off)
+and hands the run's activity rows back to the instance directory before the stage is removed, so the
+hold follows the run's own spend. The declaration never leaves the machine. Feature:
 `relay.budget_declaration` (#25051 H20).
 `hivectl backends check <name>` looks for the backend's CLI on PATH and records it in
 `checked-backends`, with no repository checkout; its `scope` field says it checks the
