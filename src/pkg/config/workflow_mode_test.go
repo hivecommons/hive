@@ -42,6 +42,14 @@ func TestOfferView(t *testing.T) {
 func TestOfferViewDoesNotRaceARepoPause(t *testing.T) {
 	cfg := newPauseTestConfig(t, "console")
 	cfg.Hub.WorkflowMode = WorkflowModeSimple
+	// A config from Load already carries its disk state; a hand-built one
+	// gets it lazily on the first save, when recordLayerSum assigns c.disk
+	// under saveMu while OfferView copies the struct under repoPauseMu.
+	// Persist once up front so the pause writes under test never touch the
+	// field (#27072).
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
