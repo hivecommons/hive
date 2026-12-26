@@ -23,8 +23,9 @@ import (
 //   - one issue by number, and its comments, events and timeline;
 //   - closed items (state=closed, is:closed): history, not a work queue;
 //   - pull request listings: read_surface.block_pr_listing (#27104) governs
-//     them, and it exempts the GET /repos/{o}/{r}/pulls?state=open that
-//     hive-baseline-check.sh, which kicks mandate, reads;
+//     them, and it exempts exactly the lookup hive-baseline-check.sh, which
+//     kicks mandate, reads: a GET on a pulls collection whose whole query is
+//     state=open and per_page=100;
 //   - REST issue search with search terms: the duplicate lookup several
 //     policies require before filing.
 

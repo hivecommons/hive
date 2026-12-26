@@ -46,6 +46,24 @@ func TestRESTListsOpenPRs(t *testing.T) {
 		{"create review is a write", "POST", "/repos/o/r/pulls", "", false},
 		{"repo named pulls", "GET", "/repos/pulls", "", false},
 
+		// The issues collections mix issues and pull requests in, so they
+		// enumerate open pull requests too (#27104): refusing only the pulls
+		// collections would leave this read open with unrestricted
+		// pagination.
+		{"issues collection", "GET", "/repos/o/r/issues", "", true},
+		{"issues collection paged", "GET", "/repos/o/r/issues", "state=open&per_page=100&page=2", true},
+		{"issues collection state all", "GET", "/repos/o/r/issues", "state=all", true},
+		{"issues collection by org", "GET", "/orgs/o/issues", "", true},
+		{"issues collection by user", "GET", "/user/issues", "", true},
+		{"issues collection global", "GET", "/issues", "", true},
+		{"issues collection by repository id", "GET", "/repositories/42/issues", "", true},
+		{"issues collection enterprise prefix", "GET", "/api/v3/repos/o/r/issues", "", true},
+		{"issues collection unparseable query", "GET", "/repos/o/r/issues", "state=closed;state=open", true},
+		{"issues collection ignores the head lookup", "GET", "/repos/o/r/issues", "head=o:branch", true},
+		{"closed issues collection", "GET", "/repos/o/r/issues", "state=closed", false},
+		{"one issue", "GET", "/repos/o/r/issues/7", "", false},
+		{"create issue is a write", "POST", "/repos/o/r/issues", "", false},
+
 		{"gh search prs with no terms", "GET", "/search/issues", search("repo:o/r is:pr state:open"), true},
 		{"search without a type", "GET", "/search/issues", search("repo:o/r state:open"), true},
 		{"search without q", "GET", "/search/issues", "", true},
@@ -109,9 +127,10 @@ func TestPRListingRefusal(t *testing.T) {
 	}
 }
 
-// The same listing is refused over REST and GraphQL for the listed lane, and
-// a lane listed only under block_pr_listing is still refused when the issue
-// gate's classifier also matches the request.
+// The same listing is refused over REST and GraphQL for the listed lane, the
+// REST issues collections return pull requests too, and a lane listed only
+// under block_pr_listing is still refused when the issue gate's classifier
+// also matches the request.
 func TestProxyHTTP_PRListingRefused(t *testing.T) {
 	gql := `{"query":"{repository(owner:\"org\",name:\"repo\"){pullRequests(first:9){nodes{number}}}}"}`
 	gqlSearch := `{"query":"query($q:String!){search(type:ISSUE,query:$q,first:9){issueCount}}"}`
@@ -119,6 +138,7 @@ func TestProxyHTTP_PRListingRefused(t *testing.T) {
 	for name, request := range map[string]string{
 		"rest":                   "GET /repos/org/repo/pulls?state=open HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
 		"escaped path":           "GET /repos/org/repo/p%75lls HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
+		"rest issues collection": "GET /repos/org/repo/issues?state=open&per_page=100&page=2 HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
 		"graphql":                fmt.Sprintf("POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: %d\r\n\r\n%s", len(gql), gql),
 		"rest search overlap":    prSearch,
 		"graphql search overlap": fmt.Sprintf("POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: %d\r\n\r\n%s", len(gqlSearch), gqlSearch),
@@ -180,10 +200,13 @@ func TestProxyHTTP_PRReadsStillRelayed(t *testing.T) {
 
 // The two read gates stay independent (#27104): a lane listed only under
 // block_issue_listing keeps the PR reads this PR leaves to block_pr_listing,
-// and a lane listed only under block_pr_listing keeps its issue listings.
-// The classifier overlaps (a qualifier-only search, a GraphQL `search`) are
-// still refused for a lane listed under either gate: those cases live in
-// TestProxyHTTP_PRListingRefused and TestProxyHTTP_IssueListingRefused.
+// and a lane listed only under block_pr_listing keeps the issue reads that
+// cannot return an open pull request (the GraphQL issues connection, a
+// closed REST issues collection). Its open REST issues collection is
+// refused, because that collection mixes pull requests in. The classifier
+// overlaps (a qualifier-only search, a GraphQL `search`) are still refused
+// for a lane listed under either gate: the PR-gate side of those cases
+// lives in TestProxyHTTP_PRListingRefused.
 func TestProxyHTTP_ListingGatesStayIndependent(t *testing.T) {
 	gqlRequest := func(query string) string {
 		body, err := json.Marshal(map[string]string{"query": query})
@@ -209,10 +232,13 @@ func TestProxyHTTP_ListingGatesStayIndependent(t *testing.T) {
 			func(p *GitHubProxy) { p.SetIssueListingBlockedFunc(enforceOnly("guide")) },
 			gqlRequest(`{repository(owner:"org",name:"repo"){pullRequests(first:9){nodes{number}}}}`),
 		},
-		// pr-listed only: the issue listings block_issue_listing governs pass.
-		"pr lane lists issues": {
+		// pr-listed only: the issue reads that cannot return an open pull
+		// request pass; the open REST issues collection does not (it mixes
+		// pull requests in), and its refusal lives in
+		// TestProxyHTTP_PRListingRefused.
+		"pr lane closed issues": {
 			func(p *GitHubProxy) { p.SetPRListingBlockedFunc(enforceOnly("guide")) },
-			"GET /repos/org/repo/issues?state=open HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
+			"GET /repos/org/repo/issues?state=closed HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
 		},
 		"pr lane graphql issues": {
 			func(p *GitHubProxy) { p.SetPRListingBlockedFunc(enforceOnly("guide")) },

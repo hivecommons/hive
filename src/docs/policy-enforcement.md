@@ -98,6 +98,12 @@ read_surface:
   (`/repos/{owner}/{repo}/pulls`, `/repositories/{id}/pulls`) unless
   `state=closed`, the request looks up one head ref (a `Still works` bullet
   below), or it is the baseline check's lookup (below);
+  the REST issue collections (`/repos/{owner}/{repo}/issues`,
+  `/repositories/{id}/issues`, `/orgs/{org}/issues`, `/issues`,
+  `/user/issues`) unless `state=closed` — they return pull requests too, so
+  refusing only the pulls collections would leave
+  `gh api "repos/<owner/repo>/issues?state=open"` an open-PR listing with
+  unrestricted pagination;
   `GET /search/issues` with nothing but qualifiers and not confined to issues
   (`is:issue`) or closed items (`is:closed`) — this is the qualifier-only
   `gh search prs`; any `GET /search/issues` with an unbalanced double quote;
@@ -107,7 +113,11 @@ read_surface:
   (`gh pr view <n>`), closed and merged pull requests over REST
   (`gh api "repos/<owner/repo>/pulls?state=closed"`), a lookup by head ref
   (`gh api "repos/<owner/repo>/pulls?head=<user>:<branch>"`, at most one
-  result), and `gh search prs --repo <owner/repo> "<key terms>"`. `gh pr list`
+  result), and `gh search prs --repo <owner/repo> "<key terms>"`. For a lane
+  listed only here, the issue reads that cannot return an open pull request
+  also keep working: closed issues over REST and `gh issue list`, which
+  selects the GraphQL `issues` connection and never returns pull requests.
+  `gh pr list`
   in every form — including `--state merged`, which the wrapper alone lets
   through — uses the GraphQL `pullRequests` connection or `search` and is
   refused; the REST `state=closed` read is the merged-history equivalent.

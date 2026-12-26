@@ -16,9 +16,12 @@ import (
 // that read the same way, for a lane the operator lists under
 // read_surface.block_pr_listing.
 //
-// Refused: the REST pulls collections unless state=closed, an issue search
-// that names nothing to search for and is not confined to issues or closed
-// items, and a GraphQL query selecting a `pullRequests` connection or
+// Refused: the REST pulls collections unless state=closed, the REST issue
+// collections (they return pull requests too, so a lane that refuses open PR
+// enumeration cannot keep the open mixed read; gh issue list selects the
+// GraphQL issues connection, which never returns pull requests), an issue
+// search that names nothing to search for and is not confined to issues or
+// closed items, and a GraphQL query selecting a `pullRequests` connection or
 // `search`.
 //
 // Deliberately still allowed:
@@ -64,8 +67,13 @@ func restListsOpenPRs(method, path, rawQuery string) bool {
 	if method != http.MethodGet {
 		return false
 	}
-	collection := prCollectionPath.MatchString(path)
-	if !collection && !issueSearchPath.MatchString(path) {
+	pulls := prCollectionPath.MatchString(path)
+	// The REST issue collections mix issues and pull requests, so they
+	// enumerate open pull requests as surely as the pulls collections do
+	// (#27104); refusing only the pulls collections would leave that read
+	// open through gh api "repos/o/r/issues?state=open".
+	issues := issueCollectionPath.MatchString(path)
+	if !pulls && !issues && !issueSearchPath.MatchString(path) {
 		return false
 	}
 	values, err := url.ParseQuery(rawQuery)
@@ -73,8 +81,11 @@ func restListsOpenPRs(method, path, rawQuery string) bool {
 		// The forge may read a query this parser rejects.
 		return true
 	}
-	if collection {
+	if pulls {
 		return restPullsCollectionListsOpenPRs(values)
+	}
+	if issues {
+		return restIssueCollectionListsOpenPRs(values)
 	}
 	return !allValues(values["q"], prSearchIsLookup)
 }
@@ -100,6 +111,16 @@ func restPullsCollectionListsOpenPRs(values url.Values) bool {
 		allValues(values["per_page"], func(v string) bool { return v == baselineCheckPRPerPage }) {
 		return false
 	}
+	return !allValues(values["state"], func(v string) bool { return strings.EqualFold(v, "closed") })
+}
+
+// restIssueCollectionListsOpenPRs reports whether a GET on an issues
+// collection can return open pull requests: the collections mix issues and
+// pull requests and carry none of the pulls collections' narrowing lookups,
+// so only a closed read is a history read rather than an open-PR
+// enumeration. The lane keeps its pure-issue reads: gh issue list selects the
+// GraphQL issues connection, which never returns pull requests.
+func restIssueCollectionListsOpenPRs(values url.Values) bool {
 	return !allValues(values["state"], func(v string) bool { return strings.EqualFold(v, "closed") })
 }
 
