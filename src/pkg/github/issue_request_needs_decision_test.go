@@ -3,12 +3,18 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stageengine/stageenginetest"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // needsDecisionFilter is an IssueAdmitter that names a configured
@@ -445,5 +451,107 @@ func TestIssueRequestWatcher_NeedsDecisionResolveParksUnclassifiedQuestion(t *te
 	}
 	if hasLabelFold(labels, "stage/010-actionable") {
 		t.Fatalf("unclassified question was downgraded; labels = %v", labels)
+	}
+}
+
+// The incident of hivecommons/hive#27125: a --needs-decision comment on an
+// issue a person already decided (needs-human next to approved-direction, no
+// recorded un-park reply on the timeline) asks for a decision the deriver
+// answers with stage/005-excluded — "decided; remaining work held for a
+// person" — not 045. The park verification must accept the engine's answer:
+// it is a fact about the issue's labels, so retrying the request can never
+// produce 045, and the relay retried the same comment until it timed out.
+func TestIssueRequestWatcher_CommentParkAcceptsExcludedStage(t *testing.T) {
+	var mu sync.Mutex
+	var comments []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/5"):
+			_, _ = io.WriteString(w, `{"number":5,"state":"open","title":"ship a winget package for Windows","user":{"login":"hive[bot]"},"labels":[{"name":"needs-human"},{"name":"approved-direction"},{"name":"stage/005-excluded"}]}`)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/5/comments"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues/5/comments"):
+			var payload struct{ Body string }
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			mu.Lock()
+			comments = append(comments, payload.Body)
+			mu.Unlock()
+			_, _ = io.WriteString(w, `{"id":1}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetAgentIssueDecisionPolicy("escalate")
+	dir := withIssueDir(t)
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{
+		Kind: "comment", Repo: "o/r", Number: 5, Agent: "scanner", NeedsDecision: true,
+		Body: "The winget submission is filed and waits on a maintainer merge.\n\nOption A: merge the submission\nOption B: close it as abandoned",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	resp := readIssueResultFile(t, reqPath)
+	if !resp.OK {
+		t.Fatalf("comment park on an issue the deriver keeps at 005-excluded must complete, not retry forever: %+v", resp)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(comments) != 1 {
+		t.Fatalf("comments posted = %d, want the ask posted once", len(comments))
+	}
+	if _, statErr := os.Stat(reqPath); !os.IsNotExist(statErr) {
+		t.Fatal("a completed park should be consumed")
+	}
+}
+
+// The same comment on an issue whose decision Hive itself recorded is
+// refused with the label path's guidance instead of parking: re-parking an
+// issue on a decision that has been given re-opens the decision inbox for a
+// question already answered (hivecommons/hive#27125's shape; the label path
+// has refused it since hivecommons/hive#12680).
+func TestIssueRequestWatcher_CommentRefusesReparkOnRecordedDecision(t *testing.T) {
+	const decision = "Proceed with the winget submission once the release workflow has attached the MSI"
+	reply := unparkWireComment{
+		ID: 902, Body: fmt.Sprintf("%s%d -->\n%s", unparkReplyMarkerPrefix, 31, renderUnparkAcceptedReplyKeeping("owner", decision, nil, true, unparkNeedsHumanOutcome{applier: stageengine.NeedsHumanApplierPerson, actor: "owner"})),
+		User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkOld(), UpdatedAt: unparkOld(),
+	}
+	issue := parkedIssue(422, humanComment(31, "owner", "/hive decision "+decision), reply)
+	issue.Labels = []wireLabel{{Name: issueNeedsHumanLabel}, {Name: HumanAckLabel}, {Name: stagelabels.Excluded.Label()}}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.issueAuthz = func(agent string, uid int, kind string) error { return nil }
+	c.SetAgentIssueDecisionPolicy("escalate")
+	sink := &stageenginetest.Recorder{}
+	c.SetStageFactSink(sink)
+	dir := withIssueDir(t)
+
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{
+		Kind: "comment", Repo: "org/repo", Number: 422, Agent: "scanner", NeedsDecision: true,
+		Body: "The winget submission is filed and waits on a maintainer merge.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	resp := readIssueResultFile(t, reqPath)
+	if resp.OK {
+		t.Fatalf("re-park on a recorded decision must be refused: %+v", resp)
+	}
+	for _, want := range []string{"already decided", decision, "`needs-human`", "/unclaim"} {
+		if !strings.Contains(resp.Error, want) {
+			t.Fatalf("refusal %q should mention %q", resp.Error, want)
+		}
+	}
+	if len(sink.All()) != 0 || len(rec.posted[422]) != 0 {
+		t.Fatalf("facts = %+v posted = %v, want nothing written", sink.All(), rec.posted[422])
+	}
+	if _, statErr := os.Stat(reqPath + ".denied"); statErr != nil {
+		t.Fatalf("request should be moved to .denied: %v", statErr)
 	}
 }
