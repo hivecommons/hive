@@ -18,6 +18,7 @@
       // #24110: readable names shown to contributors, the request link, and
       // where the names and patterns have drifted apart (server-computed).
       const acceptedModelNamesText = (hub.contribute_accepted_model_names || []).join('\n');
+      const modelPreferenceText = (hub.contribute_model_preference || []).join('\n');
       const modelRequestURL = hub.contribute_model_request_url || '';
       const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
       const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
@@ -273,6 +274,12 @@
             <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="deepseek*" title="Add deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-preference">Model preference ${yamlHint('hub.contribute_model_preference[]')} ${settingHelpMark('contributor-relay', '', 'Model preference', `Which contributors are offered tasks and rework first, by model. One group per line, the most preferred first; separate the patterns in a group with spaces. Same patterns as Allowed Models. Accepted models in no group come last and still get work. Empty = no preference.`)}</label>
+          <textarea id="hub-model-preference" rows="3" placeholder="claude-opus-5* claude-fable-5*\nclaude-sonnet-5* gpt-6*-sol*" data-change-action="setContributeModelPreferenceFromText" data-arg-types="v">${esc(modelPreferenceText)}</textarea>
+          <div class="config-hint">An item waits at most the round-robin turn bound (90 seconds by default) for a preferred worker that is idle, then anyone may take it.</div>
         </div>
 
         <div class="config-field">
@@ -850,6 +857,13 @@
       _configState.data.hub.snapshot_frame_ancestors = origins;
       markDirty('hub', 'snapshot_frame_ancestors', origins);
       renderConfigTab('Hub');
+    }
+
+    function setContributeModelPreferenceFromText(value) {
+      const groups = (value || '').split(/\r?\n/).map(function(v) { return v.trim(); }).filter(Boolean);
+      if (!_configState.data.hub) _configState.data.hub = {};
+      _configState.data.hub.contribute_model_preference = groups;
+      markDirty('hub', 'contribute_model_preference', groups);
     }
 
     function setContributeAcceptedModelNamesFromText(value) {
