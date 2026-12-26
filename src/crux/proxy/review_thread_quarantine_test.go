@@ -274,6 +274,76 @@ func TestReviewQuarantine_NotRecordedOrLiftedByASeamFailure(t *testing.T) {
 	}
 }
 
+// The map is bounded like the violation log (maxViolationLog): its keys are
+// built from unvalidated request-path data, and nothing throttles how many
+// distinct PRs one instruction-ignoring agent can be refused on, so an agent
+// spamming distinct PR numbers or pathologically long repo slugs must not be
+// able to grow the shared proxy's memory without limit.
+func TestReviewQuarantine_MapIsBounded(t *testing.T) {
+	now := time.Now()
+	newQuarantine := func() *reviewRefusalQuarantine {
+		return &reviewRefusalQuarantine{now: func() time.Time { return now }}
+	}
+	t.Run("past the cap a new refusal records nothing; held entries stay", func(t *testing.T) {
+		q := newQuarantine()
+		for i := 1; i <= maxReviewQuarantineEntries; i++ {
+			q.record(rtPeer, fmt.Sprintf("owner/repo%d", i), i)
+		}
+		if len(q.until) != maxReviewQuarantineEntries {
+			t.Fatalf("map holds %d entries, want the cap %d", len(q.until), maxReviewQuarantineEntries)
+		}
+		if !q.blocked(rtPeer, "owner/repo1", 1) {
+			t.Fatal("an entry inside the cap must keep holding")
+		}
+		q.record(rtPeer, "owner/overflow", maxReviewQuarantineEntries+1)
+		if q.blocked(rtPeer, "owner/overflow", maxReviewQuarantineEntries+1) {
+			t.Fatal("past the cap a new refusal must not be recorded")
+		}
+		if len(q.until) != maxReviewQuarantineEntries {
+			t.Fatalf("map holds %d entries after the overflow, want the cap %d", len(q.until), maxReviewQuarantineEntries)
+		}
+	})
+	t.Run("an entry already held refreshes at the cap without growing it", func(t *testing.T) {
+		q := newQuarantine()
+		for i := 1; i <= maxReviewQuarantineEntries; i++ {
+			q.record(rtPeer, fmt.Sprintf("owner/repo%d", i), i)
+		}
+		later := now.Add(reviewRefusalQuarantineWindow - time.Minute)
+		q.now = func() time.Time { return later }
+		q.record(rtPeer, "owner/repo1", 1)
+		if len(q.until) != maxReviewQuarantineEntries {
+			t.Fatalf("refreshing must not grow the map: %d entries", len(q.until))
+		}
+		// The refreshed entry outlives its original window; an unrefreshed
+		// one expires on its own schedule.
+		evenLater := now.Add(reviewRefusalQuarantineWindow + time.Minute)
+		q.now = func() time.Time { return evenLater }
+		if !q.blocked(rtPeer, "owner/repo1", 1) {
+			t.Fatal("the refreshed entry must outlive its original window")
+		}
+		if q.blocked(rtPeer, "owner/repo2", 2) {
+			t.Fatal("an unrefreshed entry must expire on its own schedule")
+		}
+	})
+	t.Run("a repo slug past the length bound is not recorded", func(t *testing.T) {
+		q := newQuarantine()
+		slug := "owner/" + strings.Repeat("r", maxReviewQuarantineRepoLen)
+		q.record(rtPeer, slug, 1)
+		if q.blocked(rtPeer, slug, 1) {
+			t.Fatal("a slug past the length bound must not be recorded")
+		}
+		if len(q.until) != 0 {
+			t.Fatalf("map holds %d entries, want 0", len(q.until))
+		}
+		// A slug at the bound is a legal (if implausible) GitHub full name
+		// and still records.
+		q.record(rtPeer, "owner/"+strings.Repeat("r", maxReviewQuarantineRepoLen-len("owner/")), 1)
+		if !q.blocked(rtPeer, "owner/"+strings.Repeat("r", maxReviewQuarantineRepoLen-len("owner/")), 1) {
+			t.Fatal("a slug at the length bound must still be recorded")
+		}
+	})
+}
+
 // End to end through the MITM loop: the refused reply is followed by the
 // probe comment on the same PR, and both are answered with a review_thread
 // 403 — the second by the quarantine, counted as a violation like the first.

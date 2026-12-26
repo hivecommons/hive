@@ -40,6 +40,14 @@ import (
 // refused write itself. Everything else — the same writes with no quarantine
 // recorded, any other agent, any other PR — is left to the rest of the chain
 // exactly as before.
+//
+// The map is bounded (maxReviewQuarantineEntries, maxReviewQuarantineRepoLen):
+// its keys are built from unvalidated request-path data, and nothing throttles
+// how many distinct PRs one instruction-ignoring agent — the exact threat
+// model this gate exists for — can be refused on, so the shared proxy's
+// memory must not follow the refusal count. At its bounds the quarantine
+// fails open: the refusal itself still blocks its guarded route; only the
+// cross-route hold is not recorded.
 
 // reviewRefusalQuarantineWindow is how long a refused review-thread write
 // blocks the agent's other writes to the same PR. A kick's turn is bounded by
@@ -47,6 +55,19 @@ import (
 // the rest of the kick that was refused and expires before the next one
 // starts clean.
 const reviewRefusalQuarantineWindow = time.Hour
+
+// maxReviewQuarantineEntries bounds how many quarantines the map holds at
+// once, mirroring maxViolationLog (github_proxy.go): past the cap a new
+// refusal records nothing — an entry already held still refreshes — while
+// expired entries keep being pruned, so a full map drains on its own.
+const maxReviewQuarantineEntries = 1000
+
+// maxReviewQuarantineRepoLen bounds the recorded repo slug. The slug comes
+// straight from the request path with no validation, and a real GitHub full
+// name is at most 140 characters (owner 39, repo 100, one slash), so a longer
+// one is path data no GitHub repo answers to and is not recorded: the map
+// holds no key of unbounded length.
+const maxReviewQuarantineRepoLen = 255
 
 // quarantinedPRWritePathRe matches a write whose path addresses PR number n
 // of a repo directly, under either surface GitHub exposes a PR on: an issue
@@ -85,9 +106,12 @@ func (q *reviewRefusalQuarantine) clock() time.Time {
 }
 
 // record quarantines repo#number for agent until the window ends. Nothing the
-// gate cannot attribute (no agent, no PR) is recorded.
+// gate cannot attribute (no agent, no PR) is recorded, and neither is a slug
+// past maxReviewQuarantineRepoLen or an entry past maxReviewQuarantineEntries:
+// the quarantine is a hardening hold, not a security boundary, so it fails
+// open at its bounds rather than grow without limit.
 func (q *reviewRefusalQuarantine) record(agent, repo string, number int) {
-	if agent == "" || repo == "" || number <= 0 {
+	if agent == "" || repo == "" || number <= 0 || len(repo) > maxReviewQuarantineRepoLen {
 		return
 	}
 	q.mu.Lock()
@@ -96,7 +120,12 @@ func (q *reviewRefusalQuarantine) record(agent, repo string, number int) {
 	if q.until == nil {
 		q.until = make(map[reviewQuarantineKey]time.Time)
 	}
-	q.until[newReviewQuarantineKey(agent, repo, number)] = q.clock().Add(reviewRefusalQuarantineWindow)
+	// Bounded like maxViolationLog's maps: an entry already held refreshes,
+	// a new one is taken only while the map is under the cap.
+	key := newReviewQuarantineKey(agent, repo, number)
+	if _, exists := q.until[key]; exists || len(q.until) < maxReviewQuarantineEntries {
+		q.until[key] = q.clock().Add(reviewRefusalQuarantineWindow)
+	}
 }
 
 // clear lifts the quarantine for agent on repo#number, when the review-thread
@@ -107,9 +136,11 @@ func (q *reviewRefusalQuarantine) clear(agent, repo string, number int) {
 	delete(q.until, newReviewQuarantineKey(agent, repo, number))
 }
 
-// blocked reports whether agent is still quarantined on repo#number.
+// blocked reports whether agent is still quarantined on repo#number. A slug
+// past maxReviewQuarantineRepoLen cannot have been recorded, so it is answered
+// without touching the map.
 func (q *reviewRefusalQuarantine) blocked(agent, repo string, number int) bool {
-	if agent == "" || repo == "" || number <= 0 {
+	if agent == "" || repo == "" || number <= 0 || len(repo) > maxReviewQuarantineRepoLen {
 		return false
 	}
 	q.mu.Lock()

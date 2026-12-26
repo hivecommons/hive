@@ -516,7 +516,14 @@ held. The refusal keeps the `review_thread` reason code and the "Do NOT
 retry … NEVER post a test or probe comment. Stop here" directives, and the
 blocked write counts as a violation like the refusal it follows. The
 quarantine is in memory, per (agent, repo, PR), so a proxy restart clears
-it. The gate's latest verdict wins: an allowed reply or PR review comment
+it, and bounded like the violation log (`maxReviewQuarantineEntries`
+entries, mirroring `maxViolationLog`; a repo slug longer than
+`maxReviewQuarantineRepoLen` — no real GitHub full name is — is not
+recorded): the keys are built from unvalidated request paths and nothing
+throttles how many distinct PRs one agent can be refused on, so neither the
+entry count nor the key length can grow the shared proxy's memory without
+limit. At its bounds the quarantine fails open — the refusal itself still
+blocks its guarded route; only the cross-route hold is not recorded. The gate's latest verdict wins: an allowed reply or PR review comment
 by the opener, or by the agent the sweep routed the review to, lifts the
 quarantine at once, so a legitimate hand-off reopens the PR. A transient
 lookup failure the agent was told to retry never records one, and neither
