@@ -1,1 +1,0 @@
-- `hivectl relay start` now applies the CPU limit set in `HIVE_CONTAINER_CPUS` to the relay's container; a misspelled name in the launcher ignored it, so every such relay ran with 2 CPUs ([#27135](https://github.com/hivecommons/hive/issues/27135)).
