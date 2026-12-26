@@ -436,7 +436,7 @@ contribute-check-backend backend="claude":
           echo "          or run 'openhands' once interactively (credential stored at ~/.openhands/settings.json)"
           echo "  openhands has NO sandbox on this path (its Docker sandbox exists only behind 'openhands serve');"
           echo "  local mode refuses to launch without HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1."
-          echo "  Note: the contributor image does not ship openhands (needs Python 3.12; the image is bookworm/3.11)."
+          echo "  Note: container mode uses the openhands in the contributor image, not this one."
           if [[ -z "${LLM_API_KEY:-}" && ! -s "${OPENHANDS_PERSISTENCE_DIR:-$HOME/.openhands}/settings.json" ]]; then
             echo "  WARNING: no LLM_API_KEY and no ~/.openhands/settings.json — openhands will fail at task time."
           fi
