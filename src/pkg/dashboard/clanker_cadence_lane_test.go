@@ -518,3 +518,60 @@ func TestCadenceLaneFollowsTheGovernorMode(t *testing.T) {
 		t.Fatalf("paused listing = offerable %d refusal %q, want 0/%s", listing.OfferableTotal, listing.Refusal, refusalGovernorPaused)
 	}
 }
+
+// The turn item a cadence-lane worker announces in presence is addressed by
+// the reserved cadence:turn spelling, which is not an owner/name repository
+// name; the heartbeat must accept it — the roster row keeps the running turn,
+// and the heartbeat-renews-the-claim backstop (#26188) reaches cadence-lane
+// claims like any other — while no other colon-bearing repo is accepted.
+func TestCadenceLaneTurnItemHeartbeatsInPresence(t *testing.T) {
+	s := roleWorkTestServer(t)
+
+	claim := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "strategist", "repo": clankerCadenceTurnRepo, "number": clankerCadenceTurnNumber, "instance": "w1"})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("lane worker claim = %d %s, want 200", claim.Code, claim.Body.String())
+	}
+
+	beat := roleWorkPost(t, s, "/api/contribute/worker-presence", "alice", map[string]any{
+		"role": "strategist", "instance": "w1",
+		"items": []map[string]any{{"repo": clankerCadenceTurnRepo, "number": clankerCadenceTurnNumber, "kind": "turn", "state": "working"}},
+	})
+	if beat.Code != http.StatusOK {
+		t.Fatalf("heartbeat naming the turn item = %d %s, want 200", beat.Code, beat.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(beat.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode heartbeat: %v", err)
+	}
+	if n, _ := out["claims_renewed"].(float64); n != 1 {
+		t.Fatalf("heartbeat renewed %v claims, want 1: the renewal backstop must reach a cadence-lane claim", n)
+	}
+
+	// The roster row keeps the turn while it runs.
+	rows := decodePresenceAgentRows(t, s, time.Now().UTC())
+	found := false
+	for _, row := range rows {
+		if row.Role != "strategist" || row.Transport != "external" || row.Instance != "w1" {
+			continue
+		}
+		for _, item := range row.Items {
+			if item.Repo == clankerCadenceTurnRepo && item.Number == clankerCadenceTurnNumber && item.Kind == "turn" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no strategist roster row carries the turn item: %+v", rows)
+	}
+
+	// The reserved spelling is the only colon-bearing repo a heartbeat
+	// accepts: nothing else a worker can claim has a colon in it.
+	bad := roleWorkPost(t, s, "/api/contribute/worker-presence", "alice", map[string]any{
+		"role": "strategist", "instance": "w1",
+		"items": []map[string]any{{"repo": "cadence:evil", "number": 1, "kind": "turn"}},
+	})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("heartbeat naming a non-reserved colon repo = %d %s, want 400", bad.Code, bad.Body.String())
+	}
+}

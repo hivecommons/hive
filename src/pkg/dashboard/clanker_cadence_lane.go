@@ -155,7 +155,7 @@ func (s *Server) cadenceLaneDecision(role string, now time.Time) (bool, roleCade
 	held.Due = false
 	held.Refusal = refusalCadenceLaneMinInterval
 	held.NextAllowedAt = dueAt.UTC().Format(time.RFC3339)
-	held.Reason = "the governor sets no interval cadence for " + cadence.Role + " in " + cadence.Mode +
+	held.Reason = "no governor cadence paces " + cadence.Role + " in " + cadence.Mode +
 		" mode, so the cadence lane paces its turns at least " + cadenceLaneMinTurnInterval.String() +
 		" apart; its last turn started " + last.StartedAt.UTC().Format(time.RFC3339) + ", so the next is due " + held.NextAllowedAt
 	return false, held

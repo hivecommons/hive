@@ -1178,7 +1178,7 @@ read_cover_outcome() {
 # sets FILED_COUNT / VERIFIED_COUNT. Verification is best effort, the same
 # inline GH_TOKEN form bin/producer-entrypoint.sh uses: an unreadable ref is
 # counted as filed but unverified, never a failed turn.
-count_filed_turn() { # <refs...>
+count_filed_turn() { # <refs: one argument, space-separated owner/repo#n refs>
   FILED_COUNT=0
   VERIFIED_COUNT=0
   local ref repo num
