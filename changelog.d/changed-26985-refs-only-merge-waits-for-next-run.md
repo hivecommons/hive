@@ -1,0 +1,1 @@
+- An issue that a scheduled workflow opened and closes itself (`<!-- hive:closes-on-next-run -->`) now waits for that workflow's next run after a pull request that only says `Refs #N` merges, instead of asking the owner what is left; when the next run fails, the issue goes back to agents ([#26985](https://github.com/hivecommons/hive/issues/26985))
