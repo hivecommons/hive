@@ -332,8 +332,17 @@ and stops well short of the busy workers.
 
 ### Producer gating
 
-The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the ConfigMap the
-producer CronJobs read, so issue production follows the merge rate.
+The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the
+`clanker-producer-config` ConfigMap, so issue production follows the merge
+rate. Only producer CronJobs that read that ConfigMap follow the republished
+cap: the CronJobs `bin/clanker-worker-k8s.sh` emits `envFrom` their own
+`clanker-<role>-config` ConfigMap, which carries the role's required
+`HIVE_URL`, `HIVE_PRODUCER_ROLE` and `HIVE_PRODUCER_REPOS` — do not replace
+that reference (the producer entry point exits without those settings). To
+let the autoscaler pace such a CronJob, add `clanker-producer-config` as a
+second `envFrom` entry after the role's own: the later source wins, so only
+`HIVE_PRODUCER_MAX_ISSUES` is overridden. Create that ConfigMap yourself (or
+mark the added reference `optional: true`); the generator does not emit it.
 
 | Knob | Default | Meaning |
 |---|---|---|
@@ -352,7 +361,12 @@ kubectl -n hive-clankers rollout restart deployment/clanker-autoscaler
 ```
 
 The base sets namespace `hive-clankers` and expects a Secret `clanker-secrets`
-with key `reviewer-token` there. `config.yaml` carries a placeholder
+with key `reviewer-token` there. The `clanker-<role>` Deployments it sizes come
+from the one worker manifest template,
+`HIVE_URL=... bin/clanker-worker-k8s.sh <role>` (see
+[Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md#on-kubernetes)),
+which emits exactly these names, labels and Secret mounts.
+`config.yaml` carries a placeholder
 `HIVE_URL`: patch it in an overlay, or apply `rbac.yaml` and the generated
 script ConfigMap and keep your own `clanker-autoscaler-config`. The script is
 mounted from a ConfigMap generated from `autoscaler.py` under a stable name, so

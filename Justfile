@@ -3966,6 +3966,29 @@ contribute-k8s-brokered namespace="hive-clanker":
     set -euo pipefail
     exec bash "{{justfile_directory()}}/bin/clanker-brokered-k8s.sh" "{{namespace}}"
 
+# Print ONE Kubernetes worker manifest for a Clanker agent role, parametrised
+# by the role (hivecommons/hive#26319 step 8: one worker manifest template for
+# every role). The role picks the turn adapter: reviewer runs the reviewer
+# farm's worker loop, every other role the role-generic lane worker
+# (bin/scanner-worker.sh run - a pod runs no relay, so every role works the
+# lane pull directly; locally bin/clanker-run.sh starts a relay for the issue
+# roles instead), and HIVE_CLANKER_WORKER_KIND=producer emits the one-shot
+# producer turn (bin/producer-entrypoint.sh) as a CronJob instead. The
+# lane/farm pods run bin/clanker-worker-entrypoint.sh in front of the worker
+# loop to stage the agent turn's GitHub credential. The Deployment is named
+# and labelled the way src/deploy/clanker-autoscaler expects, so the autoscaler
+# can own its replica count. Reads HIVE_URL (required) and the
+# HIVE_CLANKER_WORKER_* settings; the Secret is yours, never generated. See
+# bin/clanker-worker-k8s.sh and src/docs/clanker-deploy-and-scale.md.
+# Usage: just clanker-worker-k8s scanner                   (default namespace: hive-clankers)
+#        HIVE_CLANKER_WORKER_REPLICAS=2 just clanker-worker-k8s reviewer >reviewer.yaml
+#        HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/repo \
+#            just clanker-worker-k8s quality >quality.yaml
+clanker-worker-k8s role namespace="hive-clankers":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec bash "{{justfile_directory()}}/bin/clanker-worker-k8s.sh" "{{role}}" "{{namespace}}"
+
 # Generate a runnable K8s contributor workload (Namespace + ConfigMap + Secret + Deployment)
 # Usage: just contribute-k8s                          (default namespace: hive-contributor)
 #        just contribute-k8s my-namespace              (custom namespace)
