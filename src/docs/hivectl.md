@@ -1348,9 +1348,9 @@ implementation of the profiles file here.
 
 Named relays appear beneath their hive and reuse its registration and
 repository selection. `n` asks for a name, a locally checked backend, a model
-(optional for `bob`, which picks its own) and optional effort. Stop a running relay before editing or removing it.
-Starts run in the background and write `relay-launch.log` to the relay's
-instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
+(optional for `bob`, which picks its own) and optional effort. Stop a running
+relay before editing or removing it. Starts run in the background and write
+`relay-launch.log` to the relay's instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
 
 The **REACHABLE** column is the same probe `hivectl hives list --check` runs,
 issued per distinct hub once the list is on screen. Nothing waits on it: the
@@ -1677,8 +1677,8 @@ them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
-`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24). `--backend bob`
-drops the saved model unless `--model` is passed too, because Bob picks its own.
+`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24). Moving a relay
+to `bob` drops the saved model unless `--model` is passed too, because Bob picks its own.
 `hivectl hives relay edit <relay> --model-server <url> [--model-server-key-env NAME]` points one relay
 at a model server on this machine or a private network (Ollama, vLLM, llama.cpp), stored as
 `model_server` on the relay entry (`url`, `key_env`, the name of a host variable holding the key,

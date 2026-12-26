@@ -86,7 +86,7 @@ func newHivesRelayEditCommand(env *commandEnv) *cobra.Command {
 					return err
 				}
 			}
-			if cmd.Flags().Changed("backend") && hivectl.BackendPicksModel(next.Backend) {
+			if next.Backend != relay.Backend && hivectl.BackendPicksModel(next.Backend) {
 				next.Model = "" // the previous backend's; --model below still sets one
 			}
 			if cmd.Flags().Changed("model") {

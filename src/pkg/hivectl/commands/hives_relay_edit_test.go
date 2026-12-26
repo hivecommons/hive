@@ -94,4 +94,12 @@ func TestHivesRelayEditToBobDropsTheModel(t *testing.T) {
 	if _, relay := h.profiles(t).FindRelay("acme-opus"); relay == nil || relay.Model != "named" {
 		t.Errorf("saved relay = %+v, want the model given with --model", relay)
 	}
+
+	// Naming the backend the relay already has is not a move: its model stays.
+	if err := h.run(t, "", "hives", "relay", "edit", "acme-opus", "--backend", "bob", "--effort", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if _, relay := h.profiles(t).FindRelay("acme-opus"); relay == nil || relay.Model != "named" {
+		t.Errorf("saved relay = %+v, want the pinned model kept", relay)
+	}
 }
