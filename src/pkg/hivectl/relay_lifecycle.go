@@ -96,6 +96,11 @@ type RelayQuotaV1 struct {
 	Source         string   `json:"source" yaml:"source"`
 	LeftPercent    *float64 `json:"left_percent" yaml:"left_percent"`
 	ReservePercent *float64 `json:"reserve_percent" yaml:"reserve_percent"`
+	// State is the reading's own state: "available", "unknown", "stale" or
+	// "unprovisioned". Cause says why LeftPercent is null and is empty when it
+	// is a number. Both are empty for a relay that predates them.
+	State string `json:"state,omitempty" yaml:"state,omitempty"`
+	Cause string `json:"cause,omitempty" yaml:"cause,omitempty"`
 }
 
 // RelayTaskV1 is the task the relay currently holds.

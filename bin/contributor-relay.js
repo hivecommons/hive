@@ -1761,7 +1761,7 @@ function readContributorQuotaReading({ quiet = false } = {}) {
       return contributorQuotaReadingWithFreshness(reading);
     } catch (e) {
       if (!quiet) console.warn(`Contributor quota reading (${label}) could not be read: ${e.message}. Treating quota as unknown.`);
-      return { state: 'unknown', limits: [] };
+      return { state: 'unknown', cause: 'unreadable', limits: [] };
     }
   };
   if (QUOTA_READING_JSON) {
@@ -1822,7 +1822,7 @@ function readContributorQuotaReading({ quiet = false } = {}) {
     // write here, and the non-stranding `unprovisioned` admit below stands.
     if (defaultFile && quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
       warnQuotaGuardAwaitingPublisherOnce();
-      return { state: 'unknown', limits: [] };
+      return { state: 'unknown', cause: 'awaiting_first_reading', limits: [] };
     }
   }
   // "No reading source configured" is NOT the same as "a configured source we
@@ -3623,25 +3623,24 @@ function checkRelayControl() {
   }
 }
 
-// The quota reading the guard decides on, for the status file (#24846 H6):
-// source is `file` for an explicit reading, `automatic` for the published one
-// and `unprovisioned` when there is none; left_percent is the lowest remaining
-// window that applies to this model and reserve_percent that window's reserve,
-// both null unless the reading is fresh. Cached so status writes stay cheap.
+// The quota reading the guard decides on, for the status file (#24846 H6).
+// bin/lib/quota-status.js describes the fields. The percentages are null unless
+// the reading is fresh. Cached so status writes stay cheap.
 function relayQuotaStatus() {
   const now = Date.now();
   if (relayQuotaStatusCache && now - relayQuotaStatusCache.at < RELAY_QUOTA_STATUS_CACHE_MS) return relayQuotaStatusCache.value;
   const value = { source: 'unprovisioned', left_percent: null, reserve_percent: null };
+  let reading = null;
   try {
     if (QUOTA_GUARD_MODE !== 'off') {
-      const reading = readContributorQuotaReading({ quiet: true });
+      reading = readContributorQuotaReading({ quiet: true });
       if (reading && reading.state !== 'unprovisioned') {
         value.source = (QUOTA_READING_JSON || QUOTA_READING_FILE) ? 'file' : 'automatic';
         if (reading.state === 'available') {
           for (const window of quotaWindowScope.windowsForModel(reading.limits, BACKEND, MODEL)) {
             if (!quotaWindowAppliesToModel(window)) continue;
             const remaining = Number(window.pct_remaining ?? window.remaining_pct);
-            if (!Number.isFinite(remaining)) continue;
+            if (!Number.isFinite(remaining)) { reading = { ...reading, cause: 'unreadable' }; continue; }
             if (value.left_percent === null || remaining < value.left_percent) {
               value.left_percent = remaining;
               value.reserve_percent = quotaWindowReserve((window.kind || '').toString());
@@ -3651,6 +3650,7 @@ function relayQuotaStatus() {
       }
     }
   } catch (_) { /* a status write must never fail on the reading */ }
+  Object.assign(value, require('./lib/quota-status.js').quotaStateAndCause(reading, value.left_percent));
   relayQuotaStatusCache = { at: now, value };
   return value;
 }
