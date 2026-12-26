@@ -1,0 +1,1 @@
+- The "Connected contributor agents" card on Operations now lists who is connected and how many relays each person has open, and can be filtered by person, status or text and sorted, so one person's many relays no longer hide everyone else's (hivecommons/hive#27219).

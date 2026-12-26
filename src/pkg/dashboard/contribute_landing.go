@@ -1054,6 +1054,21 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-army-stat.working .dot{background:var(--cc-accent)}
 .cc-army-stat.reviewing .dot{background:var(--cc-amber)}
 .cc-army-stat.idle .dot{background:var(--text-muted)}
+/* Filter and sort for the contributor card: people, status, text, order. */
+.cc-who{padding:var(--sp-4) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
+.cc-who[hidden],.clanker-shown[hidden]{display:none}
+.cc-who b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.cc-who-list{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-top:var(--sp-3)}
+.cc-army{flex-wrap:wrap;gap:var(--sp-3)}
+.cc-who button,.cc-army button{display:inline-flex;align-items:center;gap:var(--sp-3);max-width:100%%;font:inherit;color:var(--text-muted);background:none;border:1px solid var(--line-strong);border-radius:var(--r-pill);padding:var(--sp-2) var(--sp-4);cursor:pointer}
+.cc-who button{color:var(--text)}
+.cc-who button:hover,.cc-army button:hover{border-color:var(--cc-accent)}
+.cc-who button:focus-visible,.cc-army button:focus-visible,.clanker-sort select:focus-visible{outline:2px solid var(--cc-accent);outline-offset:1px}
+.cc-who button[aria-pressed="true"],.cc-army button[aria-pressed="true"]{border-color:var(--cc-accent);color:var(--text);background:color-mix(in srgb,var(--cc-accent) 18%%,transparent)}
+.cc-who img{width:20px;height:20px;border-radius:var(--r-pill);flex:none}
+.clanker-sort{display:flex;align-items:center;gap:var(--sp-4);padding:var(--sp-4) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
+.clanker-sort select{flex:1;min-width:0}
+.clanker-shown{display:flex;justify-content:space-between;gap:var(--sp-4);padding:var(--sp-3) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
 /* Clanker rows: enter pop-in / leave fade so the roster feels alive */
 @keyframes cc-popin{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
 @keyframes cc-fadeout{from{opacity:1}to{opacity:0;transform:translateX(8px)}}
@@ -2421,12 +2436,19 @@ update();  // initial paint: copy block + branded UI in sync from first load
 <div class="ops-card card-accent" data-ops-card="clankers">
 <div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Connected contributor agents (ClankeR) card" aria-pressed="false">⠿</button><span class="feed-dot"></span><h3>Connected contributor agents (ClankeR)</h3><span class="ops-card-count count-strong" id="clanker-count"></span><!-- 7-day fleet-size trend (#persistent-history) --><span class="spark spark-inline" id="spark-fleet" title="Connected contributor agents (ClankeR), last 7 days (hourly)"></span></div>
 <!-- Army roster header: live count + at-a-glance status split, fed by the fleet snapshot. -->
-<div class="cc-army" id="cc-army">
-  <span style="color:var(--text);font-weight:600">Your army</span>
-  <span class="cc-army-stat working"><span class="dot"></span><b id="cc-army-working">0</b>&nbsp;working</span>
-  <span class="cc-army-stat reviewing"><span class="dot"></span><b id="cc-army-reviewing">0</b>&nbsp;reviewing</span>
-  <span class="cc-army-stat idle"><span class="dot"></span><b id="cc-army-idle">0</b>&nbsp;idle</span>
+<div class="cc-who" id="cc-who" hidden></div>
+<div class="cc-army" id="cc-army" role="group" aria-label="Your army: show only relays with this status">
+  <button type="button" class="cc-army-stat working" data-status="working" aria-pressed="false"><span class="dot"></span><b id="cc-army-working">0</b>&nbsp;working</button>
+  <button type="button" class="cc-army-stat reviewing" data-status="reviewing" aria-pressed="false"><span class="dot"></span><b id="cc-army-reviewing">0</b>&nbsp;reviewing</button>
+  <button type="button" class="cc-army-stat idle" data-status="idle" aria-pressed="false"><span class="dot"></span><b id="cc-army-idle">0</b>&nbsp;idle</button>
 </div>
+<div class="cc-q-search" id="clanker-search-wrap">
+  <span class="cc-q-search-ic" aria-hidden="true">&#x1F50D;</span>
+  <input type="text" id="clanker-search" placeholder="Name, role, model, repo or #number" aria-label="Filter contributor agents" autocomplete="off" spellcheck="false">
+  <button type="button" class="hv-btn btn-icon btn-sm cc-q-search-clear" id="clanker-search-clear" aria-label="Clear filter" title="Clear filter">&times;</button>
+</div>
+<label class="clanker-sort">Sort <select class="hv-btn btn-secondary btn-sm" id="clanker-sort"><option value="oldest">Longest connected</option><option value="newest">Newest connected</option><option value="status">Working first</option><option value="name">Name</option></select></label>
+<div class="clanker-shown" id="clanker-shown" hidden><span id="clanker-shown-text"></span><button type="button" class="clanker-link" id="clanker-show-all">Show all</button></div>
 <div id="clanker-list"><div class="ops-empty">Loading fleet&hellip;</div></div>
 </div>
 <div class="ops-card mt-7" data-ops-card="pipeline">
@@ -6323,6 +6345,8 @@ function renderClankers(list){
   // "which labels to target, and who" summary. Independent of the row render below so
   // a malformed row can't leave the roster stuck on "Loading…".
   try{ccRenderInterestRoster(list);}catch(e){console.error('interest roster render failed',e);}
+  // typeof: some node render tests run this function without the filter code.
+  if(typeof clankerToolsSync==='function')clankerToolsSync(list);
   if(!el)return;
   // Keep drafts, focus and selection intact across fleet polls, including disconnects.
   // Summaries above stay live; only the cards wait until the last form closes, or
@@ -6330,6 +6354,10 @@ function renderClankers(list){
   if(el.querySelector('.op-msg-form')||ccPaneSelectionActive(el)){ccDeferredClankers=list;return;}
   ccDeferredClankers=null;
   if(!list.length){el.innerHTML='<div class="ops-empty">No contributor agents connected right now.</div>';return;}
+  if(typeof clankerView==='function'){
+    list=clankerView(list);
+    if(!list.length){el.innerHTML='<div class="ops-empty">No connected relay matches this filter.</div>';return;}
+  }
   var paneScrolls=ccPaneScrollsRead(el);
   el.innerHTML=list.map(function(c){return clankerCardHTML(c);}).join('');
   ccPaneScrollsRestore(el,paneScrolls);
@@ -6694,6 +6722,114 @@ function ccUpdateArmy(list){
   var next={};(list||[]).forEach(function(c){var k=(c.github_username||c.contributor_id||'').toLowerCase();if(k)next[k]=true;});
   ccKnownClankers=next;
 }
+// Filter and sort for the contributor card. A view only: it changes which cards
+// this viewer sees and in what order, never the fleet. Not saved, so a reload
+// always shows every relay.
+var clankerFilter={q:'',who:'',status:'',sort:'oldest',allWho:false};
+var clankerLastList=[];
+var CLANKER_WHO_MAX=8;
+function clankerOwnerKey(c){return String(c.github_username||c.contributor_id||'').toLowerCase();}
+// Same rule as ccUpdateArmy and the status pill in clankerCardHTML.
+function clankerStatus(c){
+  if(c.current_task)return /review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||''))?'reviewing':'working';
+  return c.in_flight&&c.in_flight.length?'working':'idle';
+}
+function clankerHaystack(c){
+  var parts=[c.github_username,c.contributor_id,c.role,c.cli_backend,c.model,c.resolved_model];
+  [c.current_task].concat(c.in_flight||[]).forEach(function(it){
+    if(it)parts.push((it.repo||'')+'#'+(it.number||''),it.title);
+  });
+  return parts.filter(Boolean).join(' ').toLowerCase();
+}
+function clankerFilterOn(){return !!(clankerFilter.q.trim()||clankerFilter.who||clankerFilter.status);}
+// clankerView returns the relays to draw, filtered and sorted. Every word of
+// the search must match. The hub sends the list longest connected first, and
+// Array sort is stable, so ties keep that order.
+function clankerView(list){
+  var f=clankerFilter,words=f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  var out=(list||[]).filter(function(c){
+    if(f.who&&clankerOwnerKey(c)!==f.who)return false;
+    if(f.status&&clankerStatus(c)!==f.status)return false;
+    if(!words.length)return true;
+    var hay=clankerHaystack(c);
+    return words.every(function(w){return hay.indexOf(w)>=0;});
+  });
+  var rank={working:0,reviewing:1,idle:2};
+  if(f.sort==='newest')out.sort(function(a,b){return (Date.parse(b.connected_at)||0)-(Date.parse(a.connected_at)||0);});
+  if(f.sort==='status')out.sort(function(a,b){return rank[clankerStatus(a)]-rank[clankerStatus(b)];});
+  if(f.sort==='name')out.sort(function(a,b){return clankerOwnerKey(a).localeCompare(clankerOwnerKey(b));});
+  return out;
+}
+// clankerWhoHTML is the summary at the top of the card: how many people and
+// relays are connected, then one button per person, most relays first. Past
+// CLANKER_WHO_MAX people the rest sit behind "+N more"; the chosen person is
+// always shown.
+function clankerWhoHTML(list){
+  var by={},people=[];
+  (list||[]).forEach(function(c){
+    var k=clankerOwnerKey(c);if(!k)return;
+    if(!by[k]){by[k]={key:k,user:c.github_username||'',name:c.github_username||c.contributor_id,n:0,busy:0};people.push(by[k]);}
+    by[k].n++;
+    if(clankerStatus(c)!=='idle')by[k].busy++;
+  });
+  if(!people.length)return '';
+  people.sort(function(a,b){return b.n-a.n||a.key.localeCompare(b.key);});
+  var shown=people.filter(function(p,i){return clankerFilter.allWho||i<CLANKER_WHO_MAX||p.key===clankerFilter.who;});
+  var html=shown.map(function(p){
+    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy">'+
+      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+' <b>'+p.n+'</b></button>';
+  }).join('');
+  if(people.length>CLANKER_WHO_MAX)html+='<button type="button" data-who-more="1">'+(clankerFilter.allWho?'Show fewer':'+'+(people.length-shown.length)+' more')+'</button>';
+  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+'</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
+}
+// clankerToolsSync updates everything above the list. The people buttons are
+// only rewritten when they changed, so the 4-second poll does not take
+// keyboard focus away from them.
+var clankerWhoLast='';
+function clankerToolsSync(list){
+  var who=document.getElementById('cc-who');
+  if(who){
+    var html=clankerWhoHTML(list);
+    if(html!==clankerWhoLast){who.innerHTML=html;clankerWhoLast=html;}
+    who.hidden=!html;
+  }
+  document.querySelectorAll('#cc-who [data-who]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-who')===clankerFilter.who?'true':'false');});
+  document.querySelectorAll('#cc-army [data-status]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-status')===clankerFilter.status?'true':'false');});
+  var wrap=document.getElementById('clanker-search-wrap');
+  if(wrap)wrap.classList.toggle('has-text',!!clankerFilter.q);
+  var bar=document.getElementById('clanker-shown'),txt=document.getElementById('clanker-shown-text');
+  if(bar)bar.hidden=!clankerFilterOn();
+  if(txt)txt.textContent='Showing '+clankerView(list).length+' of '+(list||[]).length;
+}
+// clankerFilterToggle picks a person or a status; picking it again clears it.
+function clankerFilterToggle(field,value){
+  clankerFilter[field]=clankerFilter[field]===value?'':value;
+  renderClankers(clankerLastList);
+}
+function clankerSearchSet(q){
+  var input=document.getElementById('clanker-search');
+  if(input&&input.value!==q)input.value=q;
+  clankerFilter.q=q;
+  renderClankers(clankerLastList);
+}
+onEl('cc-who','click',function(e){
+  var b=e.target.closest('button');if(!b)return;
+  if(b.hasAttribute('data-who-more')){
+    clankerFilter.allWho=!clankerFilter.allWho;
+    renderClankers(clankerLastList);
+    var more=document.querySelector('#cc-who [data-who-more]');if(more)more.focus();
+    return;
+  }
+  clankerFilterToggle('who',b.getAttribute('data-who'));
+});
+onEl('cc-army','click',function(e){
+  var b=e.target.closest('button');if(b)clankerFilterToggle('status',b.getAttribute('data-status'));
+});
+onEl('clanker-search','input',function(e){clankerSearchSet(e.target.value);});
+onEl('clanker-search-clear','click',function(){clankerSearchSet('');var i=document.getElementById('clanker-search');if(i)i.focus();});
+onEl('clanker-sort','change',function(e){clankerFilter.sort=e.target.value;renderClankers(clankerLastList);});
+onEl('clanker-show-all','click',function(){clankerFilter.who='';clankerFilter.status='';clankerSearchSet('');});
+
 // ccRenderInterestRoster (#2637) builds the OWNER-facing aggregate: for each label
 // any connected contributor subscribes to, show the label + how many contributors
 // want it + who — so the owner can label matching issues to route work. Aggregated
@@ -7361,7 +7497,8 @@ async function opsPoll(){
     syncGrantableAgentRoles(data&&data.policy);
     syncAssignableAgentRoles(data&&data.policy);
     // Each panel renders independently — one failing does not block the others.
-    safeRender('clankers',function(){renderClankers((data&&data.clankers)||[]);});
+    clankerLastList=(data&&data.clankers)||[];
+    safeRender('clankers',function(){renderClankers(clankerLastList);});
     safeRender('work',function(){renderWork((data&&data.work)||[]);});
     safeRender('policy',function(){renderPolicy(data&&data.policy);});
     // Cooldown / in-flight tallies (#2649 companion): stash the read-only counts
