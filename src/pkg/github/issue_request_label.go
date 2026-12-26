@@ -321,13 +321,22 @@ func containsDecisionParkLabel(labels []string, configured string) bool {
 }
 
 // verifyIssueParkLanded re-reads an issue after its Parked fact and returns an
-// error when it still wears a stage other than stage/045-needs-decision, so
-// the relay reports ok:false and retries instead of telling the agent the
-// item is parked when the stage write never reached GitHub
+// error when it still wears a stage other than the ones a park legitimately
+// derives, so the relay reports ok:false and retries instead of telling the
+// agent the item is parked when the stage write never reached GitHub
 // (hivecommons/hive#13069: `labels_added` named the park while the issue
 // stayed on stage/010-actionable). No stage at all is accepted: a hold or
-// likely-done issue legitimately derives none. Pull requests and closed
-// items are left to their own derivation.
+// likely-done issue legitimately derives none. stage/005-excluded is accepted
+// for the same reason: it is what the deriver answers for an issue the
+// pipeline holds out on purpose — held, blocked, a standing meta issue, work
+// decided for a person next to `needs-human` (hivecommons/hive#16579), or a
+// park through an operator-renamed decision label (bucket `filtered`) — the
+// successor of the stageless state this check already accepted. The park is
+// subsumed by the stronger exclusion, and the engine's answer is a fact about
+// the issue's labels, so retrying the request can never change it: demanding
+// 045 made the relay retry the same comment request until it timed out
+// (hivecommons/hive#27125). Pull requests and closed items are left to their
+// own derivation.
 func (c *Client) verifyIssueParkLanded(ctx context.Context, repo string, number int, parkLabel string) error {
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
@@ -342,10 +351,14 @@ func (c *Client) verifyIssueParkLanded(ctx context.Context, repo string, number 
 	}
 	park := stagelabels.IssueNeedsDecision.Label()
 	for _, label := range stagelabels.StageLabels(extractLabels(issue.Labels)) {
-		if !strings.EqualFold(label, park) {
-			return fmt.Errorf("park not applied: %s#%d still carries %s after the %s park was submitted to the stage engine; the request will be retried",
-				repo, number, label, parkLabel)
+		if strings.EqualFold(label, park) {
+			continue
 		}
+		if stage, ok := stagelabels.StageOfLabel(label); ok && stage == stagelabels.Excluded {
+			continue
+		}
+		return fmt.Errorf("park not applied: %s#%d still carries %s after the %s park was submitted to the stage engine; the request will be retried",
+			repo, number, label, parkLabel)
 	}
 	return nil
 }
