@@ -52,9 +52,9 @@ differ only in the environment exports placed before that command:
 
 | /contribute flavor | `HIVE_LITELLM_ENDPOINT` | Extra exports |
 | --- | --- | --- |
-| OpenRouter | `https://openrouter.ai/api/v1` | `ANTHROPIC_API_KEY` (your OpenRouter key); pick any OpenRouter model ID via the Model field (exported as `AGENT_MODEL`) |
-| vLLM (self-hosted) | `http://your-vllm-host:8000/v1` | `ANTHROPIC_API_KEY` only if your server needs one |
-| llm-d (self-hosted) | `http://your-llm-d-host:8000/v1` | `ANTHROPIC_API_KEY` only if your endpoint needs one |
+| OpenRouter | `https://openrouter.ai/api` | `ANTHROPIC_API_KEY` (your OpenRouter key); pick any OpenRouter model ID via the Model field (exported as `AGENT_MODEL`) |
+| vLLM (self-hosted) | `http://your-vllm-host:8000` | `ANTHROPIC_API_KEY` only if your server needs one |
+| llm-d (self-hosted) | `http://your-llm-d-host:8000` | `ANTHROPIC_API_KEY` only if your endpoint needs one |
 | watsonx.ai | `https://us-south.ml.cloud.ibm.com/ml/gateway/v1` | `ANTHROPIC_API_KEY` (IBM Cloud API key) and `WATSONX_PROJECT_ID`. watsonx auth is an IAM-minted JWT, not a raw bearer key — your local Claude-Code setup or a small local proxy handles the token exchange. |
 
 Everything in the `litellm` row above applies to all four: the binary launched

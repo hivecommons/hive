@@ -8952,7 +8952,7 @@ function ompUsageSince(sinceMs) {
 // USAGE_DETECTORS: the backends whose transcripts expose per-turn token
 // counts. Every other backend omits `usage` entirely (#22331: omit a role,
 // or the whole object, when the backend does not expose it).
-const USAGE_DETECTORS = { claude: claudeUsageSince, omp: ompUsageSince };
+const USAGE_DETECTORS = { claude: claudeUsageSince, litellm: claudeUsageSince, omp: ompUsageSince };
 
 // usageFields returns the optional per-role token usage for a terminal frame:
 // { usage: { executor, prewalk, advisor } } with each role present only when
