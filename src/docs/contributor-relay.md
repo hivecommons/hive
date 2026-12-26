@@ -1454,7 +1454,7 @@ never registers again. Its name is an instance name: unique across all profiles
 and relays, case-insensitively, using letters, digits, `-`, `_` and `.`.
 
 From the Hives overlay (`just contribute-tui`), select a Hive and press `n`.
-The form takes a name, a backend, a model and an optional effort
+The form takes a name, a backend, a model (optional for `bob`, which picks its own) and an optional effort
 (`none|minimal|low|medium|high|xhigh|max|ultra`). It accepts only backends
 this machine has passed `just contribute-check <backend>` for, including the
 one `contribute-setup` configured. Before saving, it asks the Hive's

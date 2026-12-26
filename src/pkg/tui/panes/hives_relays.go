@@ -342,7 +342,7 @@ func (o HivesOverlay) submitRelay() (HivesOverlay, HivesAction, bool) {
 	model, effort := strings.TrimSpace(f.model), strings.TrimSpace(f.effort)
 	switch {
 	case name == "" || backend == "" || (model == "" && !hivectl.BackendPicksModel(backend)):
-		o.actionErr = "a relay needs a name, a backend and a model"
+		o.actionErr = "a relay needs a name, a backend and a model (bob needs no model)"
 		return o, HivesAction{}, false
 	case !validInstanceName(name):
 		o.actionErr = fmt.Sprintf("relay name %q may use only letters, digits, '-', '_' and '.' (at most 64, not '.' or '..')", name)

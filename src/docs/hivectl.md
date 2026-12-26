@@ -1348,7 +1348,7 @@ implementation of the profiles file here.
 
 Named relays appear beneath their hive and reuse its registration and
 repository selection. `n` asks for a name, a locally checked backend, a model
-and optional effort. Stop a running relay before editing or removing it.
+(optional for `bob`, which picks its own) and optional effort. Stop a running relay before editing or removing it.
 Starts run in the background and write `relay-launch.log` to the relay's
 instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
 
