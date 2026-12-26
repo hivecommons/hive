@@ -21,7 +21,7 @@ which of those rules a component of the hive enforces, and which are advice.
 
 | Rule in the policy text | Enforced by default | Opt-in |
 |---|---|---|
-| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (exempt: contributor agents, any agent listing its own items with `--author`, `gh pr list --state merged` without `--search`, and the exact open-PR lookup `hive-baseline-check.sh` makes) | see the next row |
+| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (exempt: contributor agents, any agent listing its own items with `--author`, `gh pr list --state merged` without `--search`, and the exact open-PR lookup `hive-baseline-check.sh` makes) | see the next row; for `gh pr list`, also `read_surface.block_pr_listing` (proxy) |
 | Do not list open issues any other way (`gh api`, `curl`) | no, advice | `read_surface.block_issue_listing` (proxy) |
 | Do not list open pull requests with `gh api` or `curl` | no, advice | `read_surface.block_pr_listing` (proxy), exempting the exact `hive-baseline-check.sh` lookup |
 | Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items; `read_surface.block_pr_listing` refuses one confined to pull requests |
@@ -96,7 +96,8 @@ read_surface:
   lists are independent: a lane may be listed under one, both or neither.
 - **Refused:** `GET` on the REST pulls collections
   (`/repos/{owner}/{repo}/pulls`, `/repositories/{id}/pulls`) unless
-  `state=closed` or the request is the baseline check's lookup (below);
+  `state=closed`, the request looks up one head ref (a `Still works` bullet
+  below), or it is the baseline check's lookup (below);
   `GET /search/issues` with nothing but qualifiers and not confined to issues
   (`is:issue`) or closed items (`is:closed`) — this is the qualifier-only
   `gh search prs`; any `GET /search/issues` with an unbalanced double quote;

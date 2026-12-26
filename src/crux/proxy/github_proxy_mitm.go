@@ -160,21 +160,28 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 					blockReason = reason
 					blockCode = DenyReasonWriteSurfaceEnforced
 					writeSurfaceKind = kind
-				} else if restListsOpenIssues(req.Method, repoScopePath(req), req.URL.RawQuery) ||
-					restListsOpenPRs(req.Method, repoScopePath(req), req.URL.RawQuery) {
-					// The two read gates share one arm because their
-					// classifiers overlap: a qualifier-only search matches
-					// both, so an else-if chain would let the issue gate's
-					// classifier swallow a request for a lane listed only
-					// under block_pr_listing (#27104).
-					if reason, refused := p.issueListingRefusal(agentName); refused {
-						blocked = true
-						blockReason = reason
-						blockCode = DenyReasonIssueListing
-					} else if reason, refused := p.prListingRefusal(agentName); refused {
-						blocked = true
-						blockReason = reason
-						blockCode = DenyReasonPRListing
+				} else if listsIssues, listsPRs := restListsOpenIssues(req.Method, repoScopePath(req), req.URL.RawQuery),
+					restListsOpenPRs(req.Method, repoScopePath(req), req.URL.RawQuery); listsIssues || listsPRs {
+					// Each gate is asked only about a request its own
+					// classifier matched, so a lane listed under one
+					// setting keeps the reads the other governs. A
+					// qualifier-only search with no type qualifier matches
+					// both classifiers, so both gates are consulted, in
+					// order, and a lane listed under either is refused
+					// (#26696, #27104).
+					if listsIssues {
+						if reason, refused := p.issueListingRefusal(agentName); refused {
+							blocked = true
+							blockReason = reason
+							blockCode = DenyReasonIssueListing
+						}
+					}
+					if !blocked && listsPRs {
+						if reason, refused := p.prListingRefusal(agentName); refused {
+							blocked = true
+							blockReason = reason
+							blockCode = DenyReasonPRListing
+						}
 					}
 				}
 			}
@@ -235,20 +242,26 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 					blockReason = reason
 					blockCode = DenyReasonWriteSurfaceEnforced
 					writeSurfaceKind = WriteSurfaceKindGraphQL
-				} else if graphQLListsIssues(body) || graphQLListsPRs(body) {
-					// One arm for both read gates, as on the REST side: a
-					// GraphQL `search` matches both classifiers, so an
-					// else-if chain would let the issue gate's classifier
-					// swallow a document for a lane listed only under
-					// block_pr_listing (#27104).
-					if reason, refused := p.issueListingRefusal(agentName); refused {
-						blocked = true
-						blockReason = reason
-						blockCode = DenyReasonIssueListing
-					} else if reason, refused := p.prListingRefusal(agentName); refused {
-						blocked = true
-						blockReason = reason
-						blockCode = DenyReasonPRListing
+				} else if listsIssues, listsPRs := graphQLListsIssues(body), graphQLListsPRs(body); listsIssues || listsPRs {
+					// As on the REST side, each gate is asked only about a
+					// document its own classifier matched, so the two
+					// settings stay independent. A GraphQL `search` matches
+					// both classifiers, so both gates are consulted, in
+					// order, and a lane listed under either is refused
+					// (#26696, #27104).
+					if listsIssues {
+						if reason, refused := p.issueListingRefusal(agentName); refused {
+							blocked = true
+							blockReason = reason
+							blockCode = DenyReasonIssueListing
+						}
+					}
+					if !blocked && listsPRs {
+						if reason, refused := p.prListingRefusal(agentName); refused {
+							blocked = true
+							blockReason = reason
+							blockCode = DenyReasonPRListing
+						}
 					}
 				}
 			}

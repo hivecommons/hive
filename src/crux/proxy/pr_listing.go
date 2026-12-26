@@ -83,9 +83,14 @@ func restListsOpenPRs(method, path, rawQuery string) bool {
 // collection enumerates open pull requests. The caller parsed the query.
 func restPullsCollectionListsOpenPRs(values url.Values) bool {
 	// A head-ref lookup returns at most the one pull request for that
-	// branch, like a read by number. An empty value names no branch, so it
-	// must not widen into the collection.
-	if allValues(values["head"], func(v string) bool { return v != "" }) {
+	// branch, like a read by number. GitHub ignores a head value that does
+	// not carry both halves of <user>:<branch> (verified: pulls?head=x
+	// returns the collection), so only that shape narrows the read; an
+	// empty or malformed value must not widen into the collection.
+	if allValues(values["head"], func(v string) bool {
+		user, branch, ok := strings.Cut(v, ":")
+		return ok && user != "" && branch != ""
+	}) {
 		return false
 	}
 	// hive-baseline-check.sh's sibling-PR lookup, exactly as the script

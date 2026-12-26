@@ -36,6 +36,10 @@ func TestRESTListsOpenPRs(t *testing.T) {
 		{"lookup by head ref", "GET", "/repos/o/r/pulls", "head=o:branch", false},
 		{"head ref with state", "GET", "/repos/o/r/pulls", "head=o:branch&state=open", false},
 		{"empty head names no branch", "GET", "/repos/o/r/pulls", "head=", true},
+		{"head without a colon is not a lookup", "GET", "/repos/o/r/pulls", "head=zz-no-such-branch", true},
+		{"head without a user is not a lookup", "GET", "/repos/o/r/pulls", "head=:branch", true},
+		{"head without a branch is not a lookup", "GET", "/repos/o/r/pulls", "head=o:", true},
+		{"one malformed head among two", "GET", "/repos/o/r/pulls", "head=o:branch&head=x", true},
 		{"one pull request", "GET", "/repos/o/r/pulls/7", "", false},
 		{"pull request reviews", "GET", "/repos/o/r/pulls/7/reviews", "", false},
 		{"pull request comments", "GET", "/repos/o/r/pulls/comments", "", false},
@@ -110,12 +114,14 @@ func TestPRListingRefusal(t *testing.T) {
 // gate's classifier also matches the request.
 func TestProxyHTTP_PRListingRefused(t *testing.T) {
 	gql := `{"query":"{repository(owner:\"org\",name:\"repo\"){pullRequests(first:9){nodes{number}}}}"}`
+	gqlSearch := `{"query":"query($q:String!){search(type:ISSUE,query:$q,first:9){issueCount}}"}`
 	prSearch := "GET /search/issues?q=" + url.QueryEscape("repo:org/repo is:pr state:open") + " HTTP/1.1\r\nHost: api.github.com\r\n\r\n"
 	for name, request := range map[string]string{
-		"rest":                "GET /repos/org/repo/pulls?state=open HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
-		"escaped path":        "GET /repos/org/repo/p%75lls HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
-		"graphql":             fmt.Sprintf("POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: %d\r\n\r\n%s", len(gql), gql),
-		"rest search overlap": prSearch,
+		"rest":                   "GET /repos/org/repo/pulls?state=open HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
+		"escaped path":           "GET /repos/org/repo/p%75lls HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
+		"graphql":                fmt.Sprintf("POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: %d\r\n\r\n%s", len(gql), gql),
+		"rest search overlap":    prSearch,
+		"graphql search overlap": fmt.Sprintf("POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: %d\r\n\r\n%s", len(gqlSearch), gqlSearch),
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newTestProxy()
@@ -167,6 +173,70 @@ func TestProxyHTTP_PRReadsStillRelayed(t *testing.T) {
 			}
 			if resp.StatusCode != http.StatusOK {
 				t.Errorf("status = %d, want 200", resp.StatusCode)
+			}
+		})
+	}
+}
+
+// The two read gates stay independent (#27104): a lane listed only under
+// block_issue_listing keeps the PR reads this PR leaves to block_pr_listing,
+// and a lane listed only under block_pr_listing keeps its issue listings.
+// The classifier overlaps (a qualifier-only search, a GraphQL `search`) are
+// still refused for a lane listed under either gate: those cases live in
+// TestProxyHTTP_PRListingRefused and TestProxyHTTP_IssueListingRefused.
+func TestProxyHTTP_ListingGatesStayIndependent(t *testing.T) {
+	gqlRequest := func(query string) string {
+		body, err := json.Marshal(map[string]string{"query": query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	}
+	for name, tc := range map[string]struct {
+		install func(*GitHubProxy)
+		request string
+	}{
+		// issue-listed only: the PR listings block_pr_listing governs pass.
+		"issue lane lists pull requests": {
+			func(p *GitHubProxy) { p.SetIssueListingBlockedFunc(enforceOnly("guide")) },
+			"GET /repos/org/repo/pulls?state=all HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
+		},
+		"issue lane qualifier-only PR search": {
+			func(p *GitHubProxy) { p.SetIssueListingBlockedFunc(enforceOnly("guide")) },
+			"GET /search/issues?q=" + url.QueryEscape("repo:org/repo is:pr state:open") + " HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
+		},
+		"issue lane graphql pullRequests": {
+			func(p *GitHubProxy) { p.SetIssueListingBlockedFunc(enforceOnly("guide")) },
+			gqlRequest(`{repository(owner:"org",name:"repo"){pullRequests(first:9){nodes{number}}}}`),
+		},
+		// pr-listed only: the issue listings block_issue_listing governs pass.
+		"pr lane lists issues": {
+			func(p *GitHubProxy) { p.SetPRListingBlockedFunc(enforceOnly("guide")) },
+			"GET /repos/org/repo/issues?state=open HTTP/1.1\r\nHost: api.github.com\r\n\r\n",
+		},
+		"pr lane graphql issues": {
+			func(p *GitHubProxy) { p.SetPRListingBlockedFunc(enforceOnly("guide")) },
+			gqlRequest(`{repository(owner:"org",name:"repo"){issues(first:9){nodes{number}}}}`),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newTestProxy()
+			tc.install(p)
+			clientConn, proxyClient := net.Pipe()
+			upstreamConn, proxyUpstream := net.Pipe()
+			defer clientConn.Close()
+			defer upstreamConn.Close()
+
+			go p.proxyHTTP(proxyClient, proxyUpstream, "guide", agent.ModeAdvisory, agent.AgentCapabilities{})
+			go func() { fmt.Fprint(clientConn, tc.request) }()
+			go answerOnce(upstreamConn, 200)
+
+			resp, err := http.ReadResponse(bufio.NewReader(clientConn), nil)
+			if err != nil {
+				t.Fatalf("read response: %v", err)
+			}
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("status = %d, want 200: the two listing gates are independent opt-ins", resp.StatusCode)
 			}
 		})
 	}
