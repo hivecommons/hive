@@ -123,7 +123,7 @@ func TestBuildTaskPrompt_WrongBaseOnlyWithDeclaredBase(t *testing.T) {
 	if !strings.Contains(declared, verdictLine) {
 		t.Fatalf("a declared-base prompt must offer wrong_base:\n%s", declared)
 	}
-	base := taskBaseBranchForIssue("plain title", "no target here", "", "projectbluefin/utah", "v6")
+	base := taskBaseBranchForIssue("plain title", "no target here", "", "projectbluefin/utah", "v6", nil)
 	if base != "" {
 		t.Fatalf("utah-style task resolved base %q, want none", base)
 	}

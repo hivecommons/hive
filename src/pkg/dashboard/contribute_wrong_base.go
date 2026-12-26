@@ -62,6 +62,16 @@ func (h *ContributeWSHub) resolveWrongBaseVerdict(task *WSTaskAssign, verdict, p
 	if task == nil || task.Repo == "" || target == "" {
 		return completionVerdictNeedsDecision, target, wrongBaseNoTargetReason, true
 	}
+	// The v5 feature freeze (hivecommons/hive#26399): a verdict proposing the
+	// frozen line for a task whose labels mark neither a security nor a
+	// critical fix would write routing memory that re-dispatches the next
+	// assignment straight back onto the line the freeze just moved this work
+	// off — and every pass after that would bounce the same way. Park it for
+	// a maintainer instead: the policy assigns the security/critical
+	// judgement to maintainers, and a label is how they record it.
+	if _, moved := applyV5FeatureFreeze(task.Repo, target, upstreamBranch(), task.Labels); moved {
+		return completionVerdictNeedsDecision, target, wrongBaseFrozenLineReason, true
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), wrongBaseValidationTimeout)
 	defer cancel()

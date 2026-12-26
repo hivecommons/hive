@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.425.2)
+
+### Fixed
+
+- The duplicate-PR sweep counts a suggestion as a comment only when it writes one, so suggestions that are already in place no longer use up `duplicate_sweep.max_comments` or show up in the audit log as new comments every hour ([#27042](https://github.com/hivecommons/hive/issues/27042)).
+- The serialized merge lane now waits when two workflows report the same required check and one of them is still running. It used to read the finished run alone, take GitHub's "blocked" as final, and send a healthy pull request to the back of the line ([#27078](https://github.com/hivecommons/hive/issues/27078)).
+
+## 2026-12-26 (v6.425.1)
+
+### Fixed
+
+- The Basic View skin now shows the Customers section and its sidebar entry to beginner viewers: a skin layout can pin a section past the experience layer's level and tier matrix, and `hive/basic-view` pins `customers-section`, which it leads with, so the section is no longer hidden at every tier below L5 Intermediate; the customers role and feature gates are unchanged ([#27061](https://github.com/hivecommons/hive/issues/27061)).
+- "Let hive decide" now asks for the reviewer's re-review when every change they requested is already answered, instead of sending workers to a pull request with nothing left to fix (hivecommons/hive#27083).
+
 ## 2026-12-26 (v6.425.0)
 
 ### Added

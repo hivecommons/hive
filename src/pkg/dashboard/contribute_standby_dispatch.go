@@ -309,6 +309,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		Repo:        item.Repo,
 		Number:      item.Number,
 		Title:       item.Title,
+		Labels:      item.Labels,
 		Key:         item.identityKey(),
 		SourceType:  item.SourceType,
 		ExternalID:  item.ExternalID,
@@ -345,7 +346,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	hints := h.taskPromptRepoHints(item.Repo)
 	hints.UnparkDecision = item.UnparkDecision
 	hints.RemainderAsk = item.RemainderAsk
-	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, canPush, h.writingGuideSection(), hints)
+	prompt := buildTaskPromptForContributorWithHints(ref, item.Title, item.Labels, canPush, h.writingGuideSection(), hints)
 	task := ghpkg.Issue{Repo: item.Repo, Number: item.Number, Title: item.Title, Labels: item.Labels, UnparkDecision: item.UnparkDecision}
 	if policy := strings.TrimSpace(h.roleKickPrompt(lane, task)); policy != "" {
 		prompt = buildStandbyTaskPrompt(prompt, lane, policy)

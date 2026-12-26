@@ -106,6 +106,14 @@ func Enforce(ctx context.Context, l Labeler, k Item, owner, repo string, number 
 		out.Stage = IssueNeedsDecision
 		return out, nil
 	}
+	if answeredSinceHint(k, hint, fresh, want.Stage) {
+		// A maintainer answered the issue after the caller read its labels. A
+		// stage/045 written now would park it again, and nothing takes that
+		// label off later. Write nothing: the next pass derives from the
+		// fresh labels (hivecommons/hive#27086).
+		out.Stage = Current(fresh)
+		return out, nil
+	}
 	out.Healed = len(StageLabels(fresh)) > 1
 	add, remove = Plan(fresh, want)
 	return applyPlan(ctx, l, owner, repo, number, add, remove, out)
@@ -184,6 +192,24 @@ func keepsFreshDecisionPark(k Item, hint, fresh []string, want Stage) bool {
 		return false
 	}
 	return carriesStage(fresh, IssueNeedsDecision) && !carriesStage(hint, IssueNeedsDecision)
+}
+
+// A recorded decision swaps these two labels on an issue: the question comes
+// off and the answer goes on.
+const (
+	parkQuestionLabel = "needs-human"
+	parkAnswerLabel   = "approved-direction"
+)
+
+// answeredSinceHint reports whether Enforce must drop a stage/045 write
+// because a maintainer answered the issue after the caller read it: hint
+// carries needs-human and no approved-direction, fresh carries the reverse.
+// A needs-human that is gone with no new answer beside it does not count
+// (hivecommons/hive#27086).
+func answeredSinceHint(k Item, hint, fresh []string, want Stage) bool {
+	return k == IssueItem && want == IssueNeedsDecision && !carriesStage(fresh, IssueNeedsDecision) &&
+		contains(hint, parkQuestionLabel) && !contains(hint, parkAnswerLabel) &&
+		!contains(fresh, parkQuestionLabel) && contains(fresh, parkAnswerLabel)
 }
 
 // carriesStage reports whether labels holds a stage label that reads as s.
