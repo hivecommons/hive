@@ -227,7 +227,17 @@ A layout that works: one Deployment per role, one worker per pod.
   `HIVE_CLANKER_WORKER_KIND=producer` prints the one-shot turn as a CronJob
   (`bin/producer-entrypoint.sh`, one per role) instead of a Deployment, with
   the prompt ConfigMap to fill in and the Secret layout the entry point
-  reads (`reviewer-token`, `contributor.env`, `litellm.env`). See
+  reads (`reviewer-token`, `contributor.env`, `litellm.env`). A producer
+  also needs `HIVE_CLANKER_PRODUCER_REPOS` — the comma-separated
+  `owner/name` repositories, one of which is the focus of each run; the
+  generator refuses to print anything without it:
+
+  ```bash
+  HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one,org/two \
+    HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh quality >quality.yaml
+  ```
+
+  See
   [Producer turns and Drain mode](clanker-hive-agent-roles.md#producer-turns-and-drain-mode)
   for what the schedule does and does not decide.
 - **Scale:** `kubectl scale deployment/<name> -n <namespace> --replicas=<n>`.
@@ -261,10 +271,12 @@ Producer roles file new issues instead of closing them. If you run them on a
 schedule (for example one Kubernetes CronJob per role), their throughput is the
 schedule times the number of issues each run may file. Keep both low: every
 issue filed is work for the scanners and reviewers.
-`HIVE_CLANKER_WORKER_KIND=producer bin/clanker-worker-k8s.sh <role>` prints
-that CronJob from the same worker template as the lane Deployments, with the
-prompt ConfigMap to fill in; the governor's cadence, not the schedule, decides
-how often a turn really runs.
+`HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one,org/two
+bin/clanker-worker-k8s.sh <role>` prints that CronJob from the same worker
+template as the lane Deployments, with the prompt ConfigMap to fill in. The
+repositories setting is required — the comma-separated `owner/name` list, one
+of which is the focus of each run — and the governor's cadence, not the
+schedule, decides how often a turn really runs.
 
 ## Operate
 

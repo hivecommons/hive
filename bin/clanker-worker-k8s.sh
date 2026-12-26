@@ -106,8 +106,11 @@
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
-# k8s_iso_valid_name: the DNS-1123 shape check for the object names below,
-# the same one bin/clanker-brokered-k8s.sh applies to its own names.
+# k8s_iso_valid_name is the DNS-1123 shape check for the object names below
+# (the same one bin/clanker-brokered-k8s.sh applies to its own names), and
+# k8s_iso_pod_security emits the pod-level hardening block both pod specs
+# share (no service-account token, no service environment variables,
+# non-root, runtime seccomp) instead of each spelling it out inline.
 # shellcheck source=bin/lib/k8s-isolation.sh
 source "$BIN_DIR/lib/k8s-isolation.sh"
 
@@ -286,21 +289,14 @@ $(labels "        ")
       # TERM must reach the worker so it aborts its turn, releases its claim
       # and signs off its presence row before the pod goes.
       terminationGracePeriodSeconds: ${WORKER_GRACE_SECONDS}
-      # These workers call the hive over HTTPS and nothing else: no
-      # service-account token, no service environment variables (the same
-      # pod-level hardening bin/clanker-brokered-k8s.sh applies through
-      # k8s_iso_pod_security, bin/lib/k8s-isolation.sh).
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        # The Secret volumes below are root-owned with defaultMode 0440: only
-        # the fsGroup gets the group read the workers read their tokens with.
-        fsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
+      # These workers call the hive over HTTPS and nothing else: the same
+      # pod-level hardening bin/clanker-brokered-k8s.sh applies (no
+      # service-account token, no service environment variables, non-root,
+      # the runtime's default seccomp - k8s_iso_pod_security,
+      # bin/lib/k8s-isolation.sh). Its fsGroup matters because the Secret
+      # volumes below are root-owned with defaultMode 0440: only that group
+      # read lets the workers read their tokens.
+$(k8s_iso_pod_security "      ")
       volumes:
         - name: credentials
           secret:
@@ -500,19 +496,13 @@ spec:
 $(labels "            ")
         spec:
           restartPolicy: Never
-          # Same as the lane pod: no service-account token, no service
-          # environment variables (k8s_iso_pod_security hardening).
-          automountServiceAccountToken: false
-          enableServiceLinks: false
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            runAsGroup: 1000
-            # Same as the lane pod: the Secret volume is root-owned 0440, the
-            # fsGroup is what lets uid 1000 read the token files.
-            fsGroup: 1000
-            seccompProfile:
-              type: RuntimeDefault
+          # Same pod-level hardening as the lane pod (k8s_iso_pod_security,
+          # bin/lib/k8s-isolation.sh): no service-account token, no service
+          # environment variables, non-root, the runtime's default seccomp.
+          # The fsGroup matters for the same reason: the Secret volume is
+          # root-owned 0440, and that group read lets uid 1000 read the
+          # token files.
+$(k8s_iso_pod_security "          ")
           volumes:
             - name: credentials
               secret:
