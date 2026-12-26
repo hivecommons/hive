@@ -128,3 +128,65 @@ func TestVerdictBlockerStillOpenReadsOnlyManagedRepos(t *testing.T) {
 		})
 	}
 }
+
+// The relay spells the blocker as its reason did, but the cycle walk and the
+// recorded Blocker key must match the lane path's canonical spelling: a
+// case-divergent spelling in a genuine mutual-block cycle would otherwise
+// defeat the cycle check and park both issues on each other.
+func TestARelayBlockerKeyIsCanonicalForTheCycleWalk(t *testing.T) {
+	fake := &stallFallbackGH{}
+	s, hub, it := issueFindingServer(t, fake)
+	s.UpdateStatus(statusWith(it.Repo))
+	hub.verdictBlockerRecorder = func(context.Context, string, int, ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error) {
+		return ghpkg.VerdictBlockerMarked, nil
+	}
+	// Issue 8, recorded through the canonical spelling a lane worker's report
+	// uses, waits on this issue: a mutual block.
+	hub.markTaskCompletedVerdict(it.Repo, 8, "", completionVerdictBlocked, "bob", "myorg/repo1#7")
+	hub.editNoWorkVerdict("myorg/repo1#8", func(r *noWorkVerdictRecord) { r.WaitsOnBlocker, r.Blocker = true, "myorg/repo1#7" })
+	task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+	it.Stage, it.Labels = stagelabels.Excluded.Number(), []string{ghpkg.BlockedLabel}
+	const reason = "waiting on MyOrg/Repo1#8 to merge" // case-divergent spelling
+	hub.markTaskCompletedVerdict(it.Repo, it.Number, "", completionVerdictBlocked, "alice", reason)
+	hub.recordVerdictBlocker(task, reason)
+	items := []StageTrackerItem{it}
+	s.stageTrackerApplyWorkerFindings(items, time.Now().Add(2*workerFindingLabelLag))
+	if items[0].DecisionNeeded == nil {
+		t.Fatal("a case-divergent blocker spelling hid a mutual-block cycle: the row waits on an item that waits on it, and the owner is not asked")
+	}
+}
+
+// A re-delivery that arrives inside the first recording's forge round trip
+// must not skip the wait flag: it waits for that round trip to settle, then
+// notes the wait with its own reason. The first report here only mentions the
+// item, so it records the blocker but does not wait on it; the re-delivery
+// opens with the item and must.
+func TestARedeliveryInsideTheRecordingWaitsForIt(t *testing.T) {
+	fake := &stallFallbackGH{}
+	s, hub, it := issueFindingServer(t, fake)
+	entered, release := make(chan struct{}), make(chan struct{})
+	hub.verdictBlockerRecorder = func(context.Context, string, int, ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error) {
+		entered <- struct{}{}
+		<-release
+		return ghpkg.VerdictBlockerMarked, nil
+	}
+	task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
+	it.Stage, it.Labels = stagelabels.Excluded.Number(), []string{ghpkg.BlockedLabel}
+	const mentions = "the owner must choose a name, see myorg/repo1#8"
+	const opensWith = "waiting on myorg/repo1#8 to merge"
+	hub.markTaskCompletedVerdict(it.Repo, it.Number, "", completionVerdictBlocked, "alice", mentions)
+	first := make(chan struct{})
+	go func() { defer close(first); hub.recordVerdictBlocker(task, mentions) }()
+	<-entered // the first recording is now inside its forge round trip
+	hub.markTaskCompletedVerdict(it.Repo, it.Number, "", completionVerdictBlocked, "alice", opensWith)
+	second := make(chan struct{})
+	go func() { defer close(second); hub.recordVerdictBlocker(task, opensWith) }()
+	close(release)
+	<-first
+	<-second
+	items := []StageTrackerItem{it}
+	s.stageTrackerApplyWorkerFindings(items, time.Now().Add(2*workerFindingLabelLag))
+	if items[0].DecisionNeeded != nil {
+		t.Fatal("a re-delivery inside the first recording's round trip skipped the wait flag: the row asks the owner")
+	}
+}

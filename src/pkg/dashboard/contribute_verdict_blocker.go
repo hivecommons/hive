@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/worksource"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -22,6 +23,22 @@ import (
 // verdictBlockerRecordTimeout bounds the detached GitHub work: one blocker
 // read, one blocker-list or comment read, at most one write.
 const verdictBlockerRecordTimeout = 30 * time.Second
+
+// verdictBlockerRecordWait bounds how long a re-delivered verdict waits for a
+// first recording that is still in its forge round trip: that round trip's own
+// bound, plus slack for the close of its channel.
+const verdictBlockerRecordWait = verdictBlockerRecordTimeout + 5*time.Second
+
+// verdictBlockerRecording is one dedupe entry. The detached round trip that
+// records a named blocker owns its entry: it sets recorded and closes done
+// when the round trip ends, on every path. A re-delivered verdict that
+// arrives while the round trip is still in flight waits on done (bounded by
+// verdictBlockerRecordWait) instead of skipping the wait flag, then judges
+// the entry as any later re-delivery would.
+type verdictBlockerRecording struct {
+	done     chan struct{}
+	recorded bool
+}
 
 // relayBlockedOnRE matches a reason that opens with the item it waits for,
 // such as "waiting on owner/repo#8 to merge". An item named later in the
@@ -41,17 +58,16 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 		return
 	}
 	key := task.identityKey() + "->" + blocker.String()
-	if prior, seen := h.verdictBlockersRecorded.LoadOrStore(key, false); seen {
-		// Another report on the same blocker: it is on the issue already.
-		// The cache outlives the blocker it recorded, so read the blocker
-		// once more before the report waits on it again — a blocker that
-		// closed since must not hold the row back from the owner. The forge
-		// writes stay deduped; this adds one read.
-		if recorded, _ := prior.(bool); recorded && h.verdictBlockerStillOpen(blocker) {
-			h.noteWaitsOnBlocker(task, reason, blocker)
-		}
+	rec := &verdictBlockerRecording{done: make(chan struct{})}
+	if prior, seen := h.verdictBlockersRecorded.LoadOrStore(key, rec); seen {
+		// Another report on the same blocker: it is on the issue already —
+		// or, when the first recording is still inside its forge round trip,
+		// it is settled within that round trip's bound, and this report
+		// waits for the answer instead of skipping the wait flag once.
+		h.noteRecordedBlocker(prior, task, reason, blocker)
 		return
 	}
+	defer close(rec.done)
 	ctx, cancel := context.WithTimeout(context.Background(), verdictBlockerRecordTimeout)
 	defer cancel()
 	outcome, err := h.recordVerdictBlockerOnForge(ctx, task.Repo, task.Number, blocker)
@@ -72,11 +88,38 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 		return
 	}
 	if outcome != ghpkg.VerdictBlockerClosed {
-		h.verdictBlockersRecorded.Store(key, true)
+		rec.recorded = true
 		h.noteWaitsOnBlocker(task, reason, blocker)
 	}
 	h.logger.Info("[contribute-ws] blocked verdict: recorded the named blocker",
 		"repo", task.Repo, "number", task.Number, "blocker", blocker.String(), "outcome", string(outcome))
+}
+
+// noteRecordedBlocker is the re-delivered verdict's path. The cache outlives
+// the blocker it recorded, so the blocker is read once more before the report
+// waits on it again — a blocker that closed since must not hold the row back
+// from the owner. A first recording still in its round trip is waited for,
+// bounded by verdictBlockerRecordWait, so a re-delivery that arrives inside
+// that round trip notes the wait flag with its own reason once the recording
+// is settled, instead of skipping it once. The forge writes stay deduped;
+// this adds one read.
+func (h *ContributeWSHub) noteRecordedBlocker(prior any, task *WSTaskAssign, reason string, blocker ghpkg.VerdictBlocker) {
+	rec, ok := prior.(*verdictBlockerRecording)
+	if !ok {
+		return
+	}
+	timer := time.NewTimer(verdictBlockerRecordWait)
+	defer timer.Stop()
+	select {
+	case <-rec.done:
+	case <-timer.C:
+		// The first recording outlived its own bound; a later re-delivery
+		// finds the entry settled and notes the flag then.
+		return
+	}
+	if rec.recorded && h.verdictBlockerStillOpen(blocker) {
+		h.noteWaitsOnBlocker(task, reason, blocker)
+	}
 }
 
 func (h *ContributeWSHub) recordVerdictBlockerOnForge(ctx context.Context, repo string, number int, blocker ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error) {
@@ -117,8 +160,17 @@ func (h *ContributeWSHub) verdictBlockerStillOpen(blocker ghpkg.VerdictBlocker) 
 // in a repository this hive manages, and it does not itself wait for this issue.
 func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, blocker ghpkg.VerdictBlocker) {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil ||
-		!h.server.deps.Config.IsManagedRepo(blocker.Repo) ||
-		h.blockerChainReaches(blocker.String(), task.identityKey()) {
+		!h.server.deps.Config.IsManagedRepo(blocker.Repo) {
+		return
+	}
+	// The relay spells the blocker as its reason did. The lane path keys the
+	// same item through the status snapshot (parkLaneIssueOnBlocker), and the
+	// cycle walk and the later reads of the recorded Blocker match keys
+	// exactly, so a case-divergent spelling here could hide a genuine
+	// mutual-block cycle. Canonicalize the key the same way before the walk,
+	// and record that key.
+	blockerKey := worksource.Ref{Repo: h.server.canonicalLaneRepo(blocker.Repo), Number: blocker.Number}.Key()
+	if h.blockerChainReaches(blockerKey, task.identityKey()) {
 		return
 	}
 	// The item the reason OPENS with is the one waited on; an item named
@@ -132,7 +184,7 @@ func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, 
 	}
 	h.editNoWorkVerdict(task.identityKey(), func(r *noWorkVerdictRecord) {
 		if r.Blocked {
-			r.WaitsOnBlocker, r.Blocker = true, blocker.String()
+			r.WaitsOnBlocker, r.Blocker = true, blockerKey
 		}
 	})
 }

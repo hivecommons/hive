@@ -2321,7 +2321,8 @@ type ContributeWSHub struct {
 	needsDecisionParkRetry needsDecisionParkRetryState
 	// verdictBlockerRecorder is the seam for recording the blocker a blocked
 	// verdict names (contribute_verdict_blocker.go); nil means use GHClient.
-	// verdictBlockersRecorded dedupes re-delivered verdicts per task.
+	// verdictBlockersRecorded dedupes re-delivered verdicts per task; each
+	// entry is a *verdictBlockerRecording whose round trip settles it.
 	verdictBlockerRecorder  func(ctx context.Context, repo string, number int, blocker ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error)
 	verdictBlockersRecorded sync.Map
 	// wrongBaseBranchChecker validates a wrong_base target against the target
