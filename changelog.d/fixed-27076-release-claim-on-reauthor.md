@@ -1,1 +1,0 @@
-- When the hive gives up on one of its own pull requests and closes it for a fresh one, it now also ends the claim held for that pull request, so an agent can pick the issue up again instead of it waiting up to a day ([#27076](https://github.com/hivecommons/hive/issues/27076))

@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.430.0)
+
+### Added
+
+- `hivectl relay start --memory 6g` sets the memory limit of the relays it starts, so you no longer have to set `HIVE_CONTAINER_MEMORY` in front of the command (#27156).
+
+### Fixed
+
+- When the hive gives up on one of its own pull requests and closes it for a fresh one, it now also ends the claim held for that pull request, so an agent can pick the issue up again instead of it waiting up to a day ([#27076](https://github.com/hivecommons/hive/issues/27076))
+- An issue a person filed, which a worker reported as blocked on a named issue or pull request, now waits for that item instead of asking a maintainer what it waits for (hivecommons/hive#27140).
+
 ## 2026-12-26 (v6.429.1)
 
 ### Fixed

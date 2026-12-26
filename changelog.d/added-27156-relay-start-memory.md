@@ -1,1 +1,0 @@
-- `hivectl relay start --memory 6g` sets the memory limit of the relays it starts, so you no longer have to set `HIVE_CONTAINER_MEMORY` in front of the command (#27156).
