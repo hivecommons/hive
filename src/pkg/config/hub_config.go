@@ -451,7 +451,8 @@ type HubConfig struct {
 	// Each entry is one group, the most preferred first: model patterns
 	// (contribute_allow_models syntax) separated by spaces. An accepted model
 	// in no group comes after every group. Empty = no preference. It admits
-	// and rejects nobody.
+	// and rejects nobody. The model is what the worker reports and is not
+	// verified: a worker can claim a preferred model to be offered work first.
 	ContributeModelPreference []string `yaml:"contribute_model_preference,omitempty"`
 	// ContributeAcceptedModelNames is the readable list of accepted models
 	// shown to contributors on /contribute and in the relay's rejection

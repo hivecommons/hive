@@ -2183,6 +2183,13 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	var modelPreference []string
+	if body.ContributeModelPreference != nil {
+		if modelPreference, err = config.NormalizeContributeModelPreference(body.ContributeModelPreference); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	if body.Enabled != nil {
 		cfg.Hub.Enabled = *body.Enabled
 	}
@@ -2263,12 +2270,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		cfg.Hub.ContributeRejectUnknownModels = *body.ContributeRejectUnknownModels
 	}
 	if body.ContributeModelPreference != nil {
-		groups, err := config.NormalizeContributeModelPreference(body.ContributeModelPreference)
-		if err != nil {
-			jsonError(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		cfg.Hub.ContributeModelPreference = groups
+		cfg.Hub.ContributeModelPreference = modelPreference
 	}
 	if body.ContributeAcceptedModelNames != nil {
 		cfg.Hub.ContributeAcceptedModelNames = config.NormalizeContributeAcceptedModelNames(body.ContributeAcceptedModelNames)

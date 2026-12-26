@@ -165,7 +165,7 @@ type rotationReservation struct {
 	continuity bool
 	windowEnd  time.Time
 	// rank is the preference rank of the waiting worker it is kept for;
-	// preferred marks one made because that rank is ahead of the asker's.
+	// preferred marks one that kept the item from a less preferred asker.
 	rank      int
 	preferred bool
 	// spent and prevServed are the turn the reservation spent: the sequence
@@ -557,6 +557,11 @@ func (r *contributorRotation) Decide(role, login string, item rotationItem, cfg 
 			// A more preferred model asks: it goes first. Grant gives the
 			// other contributor its turn back.
 			return rotationVerdict{}
+		}
+		if !res.continuity && rank > res.rank {
+			// A less preferred model waited on it, so a lapse must not let
+			// a preferred one have the item kept again.
+			res.preferred = true
 		}
 		return res.verdict()
 	}
