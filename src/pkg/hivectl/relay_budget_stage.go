@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -100,5 +102,33 @@ func (p *relayLaunchPlan) refreshStagedBudget(ctx context.Context, st *relayLaun
 		helperMountsFor(relayHelperMount{host: st.configStage, container: "/stage"}),
 		relayHelperCapsChown, "-c", budgetStageWriteScript()); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(p.stderr, "⚠  could not refresh the relay's staged budget state; its cap check keeps the last refreshed spend (#27199)\n")
+	}
+}
+
+// syncStagedActivityBack hands the staged copy's relay-activity.jsonl back to
+// the instance dir before the stage is removed. The relay appends its rows to
+// the staged copy — the container's config dir — so without this the instance
+// dir lacks every row the run wrote, and the next launch's pre-staging
+// RefreshBudgetState would price the month without them: a restarted relay
+// could spend the cap again. The staged copy is the relay's own durable view
+// of the store (it started as a copy of the instance file, and the relay
+// alone appended to and pruned it), so it replaces the instance file
+// wholesale, in RefreshBudgetState's atomic 0600 shape. It runs after the
+// rootless chown-back, which is what makes the staged tree host-readable; a
+// copy that cannot be made is warned about, never fatal — the rows are lost,
+// as they were before, but the launch still cleans up.
+func (p *relayLaunchPlan) syncStagedActivityBack(st *relayLaunchStaging) {
+	staged := filepath.Join(st.configStage, relayActivityFileName)
+	if !relayFileExists(staged) {
+		return
+	}
+	data, err := os.ReadFile(staged) // #nosec G304 -- the launch's own staged copy of the contributor's config
+	if err != nil {
+		fmt.Fprintf(p.stderr, "⚠  could not read the relay's staged activity rows; the next launch prices the month without them (#27199)\n")
+		return
+	}
+	dst := p.cfg.Instance.RelayActivityPath()
+	if err := p.cfg.Instance.writeFile(dst, "relay-activity-*.jsonl.tmp", data); err != nil {
+		fmt.Fprintf(p.stderr, "⚠  could not save the relay's staged activity rows to %s; the next launch prices the month without them (#27199)\n", dst)
 	}
 }

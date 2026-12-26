@@ -1979,6 +1979,14 @@ func (p *relayLaunchPlan) cleanup(st *relayLaunchStaging, finalExit string) {
 	if p.rootless && len(st.rootlessStages) > 0 {
 		_ = p.chownStages(bgCtx, "0:0", st.rootlessStages)
 	}
+	// #27199: the relay appends its activity rows to the staged copy (the
+	// container's config dir), so hand them back before the stage goes —
+	// otherwise the next launch's pre-staging RefreshBudgetState reads an
+	// instance dir without them and a restarted relay can spend the cap
+	// again.
+	if st.configStage != "" {
+		p.syncStagedActivityBack(st)
+	}
 	for _, dir := range st.dirs() {
 		_ = os.RemoveAll(dir)
 	}

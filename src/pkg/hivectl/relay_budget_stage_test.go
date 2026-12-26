@@ -210,6 +210,149 @@ func TestBudgetStageWriteScript(t *testing.T) {
 	}
 }
 
+// TestSyncStagedActivityBackReplacesTheInstanceRowsWithTheRelaysView: the
+// staged copy is the relay's durable view of the store (it started as a copy
+// of the instance file, and the relay alone appended to and pruned it), so
+// the hand-back replaces the instance file wholesale, in RefreshBudgetState's
+// atomic 0600 shape.
+func TestSyncStagedActivityBackReplacesTheInstanceRowsWithTheRelaysView(t *testing.T) {
+	instance := NewProfileStore(filepath.Join(t.TempDir(), "instance"))
+	if err := os.MkdirAll(instance.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(instance.dir, relayActivityFileName),
+		[]byte("{\"task_id\":\"before-launch\",\"outcome\":\"merged\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The relay appended a row inside the container and pruned an old one:
+	// its staged view wins over the stale host copy.
+	staged := "{\"task_id\":\"in-container\",\"outcome\":\"merged\"}\n"
+	stage := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stage, relayActivityFileName), []byte(staged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := rootlessBudgetPlan(io.Discard)
+	plan.cfg = RelayLaunchConfig{Instance: instance}
+	plan.syncStagedActivityBack(&relayLaunchStaging{configStage: stage})
+
+	got, err := os.ReadFile(filepath.Join(instance.dir, relayActivityFileName))
+	if err != nil {
+		t.Fatalf("instance activity rows after the hand-back: %v", err)
+	}
+	if string(got) != staged {
+		t.Fatalf("instance activity rows = %q, want the relay's staged view %q", got, staged)
+	}
+	info, err := os.Stat(filepath.Join(instance.dir, relayActivityFileName))
+	if err != nil {
+		t.Fatalf("stat instance activity rows: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("instance activity mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+// TestSyncStagedActivityBackKeepsTheInstanceRowsWithoutAStagedFile: a stage
+// the relay never wrote activity into (it exited during startup, or wrote no
+// rows) must not clear the instance dir's history.
+func TestSyncStagedActivityBackKeepsTheInstanceRowsWithoutAStagedFile(t *testing.T) {
+	instance := NewProfileStore(filepath.Join(t.TempDir(), "instance"))
+	if err := os.MkdirAll(instance.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := "{\"task_id\":\"before-launch\",\"outcome\":\"merged\"}\n"
+	if err := os.WriteFile(filepath.Join(instance.dir, relayActivityFileName), []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := rootlessBudgetPlan(io.Discard)
+	plan.cfg = RelayLaunchConfig{Instance: instance}
+	plan.syncStagedActivityBack(&relayLaunchStaging{configStage: t.TempDir()})
+
+	got, err := os.ReadFile(filepath.Join(instance.dir, relayActivityFileName))
+	if err != nil {
+		t.Fatalf("instance activity rows after the hand-back: %v", err)
+	}
+	if string(got) != before {
+		t.Fatalf("instance activity rows = %q, want the untouched %q", got, before)
+	}
+}
+
+// TestLaunchRelayContainerHandsStagedActivityBackUnderRootlessDocker: the
+// relay appends its activity rows to the staged config copy (the container's
+// config dir); the cleanup must hand them back to the instance dir before the
+// stage is removed, so the next launch's pre-staging RefreshBudgetState —
+// and the copy it stages — price the month the relay already spent.
+func TestLaunchRelayContainerHandsStagedActivityBackUnderRootlessDocker(t *testing.T) {
+	h := newRelayLaunchHarness(t, "codex")
+	if err := h.store.Save(&ProfileSet{
+		Version: ProfilesVersion,
+		Active:  "acme",
+		Profiles: []Profile{{
+			Name: "acme", Hub: "wss://acme.example/contribute",
+			ContributorID: "c1", RegistrationToken: "tok-acme",
+			Relays: []Relay{{Name: "acme-relay", Backend: "codex", Model: "m-codex", Effort: "high",
+				Budget: RelayBudget{Kind: BudgetKindPayPerUse, MonthlyCapUSD: 5}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIVE_CONTAINER_RUNTIME", "docker")
+	prevGrace := relayStartupGrace
+	relayStartupGrace = time.Millisecond
+	t.Cleanup(func() { relayStartupGrace = prevGrace })
+	// The fake answers everything but docker's rootless probe; the "relay"
+	// appends this month's row to the staged config its container mounts, as
+	// the real one does through HIVE_RELAY_ACTIVITY_FILE.
+	now := time.Now()
+	row := `{"task_id":"in-container","outcome":"merged","ended_at":"` + now.UTC().Format(time.RFC3339) +
+		`","model":"claude-opus-4-6","usage":{"executor":{"input_tokens":10000000,"output_tokens":1000}}}` + "\n"
+	prev := relayRuntimeRunCommand
+	relayRuntimeRunCommand = func(ctx context.Context, env []string, stdout, stderr io.Writer, argv ...string) error {
+		if len(argv) > 1 && argv[1] == "info" {
+			_, _ = stdout.Write([]byte("[name=rootless]"))
+			return nil
+		}
+		if len(argv) > 2 && argv[1] == "run" && argv[2] == "-d" {
+			for _, arg := range argv {
+				if v, ok := strings.CutPrefix(arg, "-v="); ok {
+					if host, ok := strings.CutSuffix(v, ":/home/dev/.config/hive"); ok {
+						if err := os.WriteFile(filepath.Join(host, relayActivityFileName), []byte(row), 0o600); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+			}
+		}
+		return prev(ctx, env, stdout, stderr, argv...)
+	}
+	t.Cleanup(func() { relayRuntimeRunCommand = prev })
+
+	instance := h.store.InstanceStore("acme-relay")
+	if err := LaunchRelayContainer(context.Background(), RelayLaunchConfig{
+		Name: "acme-relay", Root: h.store, Instance: instance,
+		Stdout: io.Discard, Stderr: h.stderr,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The rows the relay wrote inside the container survived the stage's
+	// removal and landed in the instance dir...
+	got, err := os.ReadFile(filepath.Join(instance.dir, relayActivityFileName))
+	if err != nil {
+		t.Fatalf("instance activity rows after launch: %v\n%s", err, h.stderr.String())
+	}
+	if !strings.Contains(string(got), `"task_id":"in-container"`) {
+		t.Fatalf("instance activity rows = %q, want the row the relay wrote in the container", got)
+	}
+	// ...so a restarted relay's pre-staging refresh prices the month the run
+	// already spent instead of starting the cap from zero.
+	state, err := instance.RefreshBudgetState(RelayBudget{Kind: BudgetKindPayPerUse, MonthlyCapUSD: 5}, now)
+	if err != nil {
+		t.Fatalf("refresh after launch: %v", err)
+	}
+	if state.SpendUSD <= 0 {
+		t.Fatalf("spend after launch = %v, want the handed-back rows priced", state.SpendUSD)
+	}
+}
+
 // TestLaunchRelayContainerRefreshesTheStagedBudgetUnderRootlessDocker: a
 // rootless launch with a capped budget refreshes the instance dir's state
 // before staging it (the copy is the relay's only view) and starts the timer
