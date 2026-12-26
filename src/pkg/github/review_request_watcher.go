@@ -830,6 +830,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	ownPRNote := ""
 	reviewSubmitted := false
 	reviewWritten := false
+	// The reconciliation lookup's own error: ExecuteReconciling keeps only
+	// its text, and a 404 there decides whether the request can ever land.
+	var lookupErr error
 	if leak, ok := c.scanCanaryText(req.Body+"\n"+inlineCommentsText(req.Comments), "hive-review:"+req.Repo); ok && c.canaryFailClosed {
 		err = fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
 	} else if req.Revise {
@@ -876,13 +879,20 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 				// already applied and the request retried until quarantine.
 				Inputs: map[string]string{"event": apiEvent, "body": effects.StableDigest(body), "request": filepath.Base(path)},
 			}, func(ctx context.Context) (effects.ExternalState, error) {
-				return c.observeReviewSubmit(ctx, owner, repoName, req.Number, body, "", postLogin, provenance)
+				var observed effects.ExternalState
+				observed, lookupErr = c.observeReviewSubmit(ctx, owner, repoName, req.Number, body, "", postLogin, provenance)
+				return observed, lookupErr
 			}, effects.DefaultUnresolvedTTL, func(ctx context.Context) (effects.Result, error) {
 				var apiErr error
 				for {
 					created, _, apiErr = postClient.PullRequests.CreateReview(ctx, owner, repoName, req.Number, reviewReq)
 					if !IsOwnPullRequestReviewRefusal(apiErr) || ownPRNote != "" {
 						reviewWritten = apiErr == nil
+						if isDefiniteIssueRefusal(apiErr) {
+							// GitHub answered and rejected it, so no review
+							// exists: journal NotApplied, not Unknown.
+							return effects.Result{}, effects.NotApplied(apiErr)
+						}
 						return effects.Result{Provenance: provenance}, apiErr
 					}
 					// GitHub never lets the App approve or request changes on
@@ -930,6 +940,13 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		_, state, _ = reviewEventToAPI("comment")
 		c.logger.Warn("review-request watcher: own-PR review refused by GitHub, posted as COMMENT",
 			slog.String("agent", req.Agent), slog.String("repo", req.Repo), slog.Int("number", req.Number))
+	}
+	if err != nil && (IsNotFound(err) || IsNotFound(lookupErr)) && c.reviewTargetMissing(ctx, owner, repoName, req.Number) {
+		// No retry can land this review (hivecommons/hive#27119). An earlier
+		// attempt whose outcome is unknown stays unknown in the journal: a
+		// target that cannot be read does not prove the review is absent.
+		c.failMissingReviewTarget(path, req, err, nowFn)
+		return
 	}
 	if err != nil {
 		// Retry with exponential backoff and quarantine at the give-up horizon
@@ -1029,6 +1046,28 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 
 func (c *Client) notifyReviewAction(req ReviewRequest, at time.Time) {
 	c.notifyAgentAction(AgentAction{Agent: req.Agent, Kind: AgentActionReview, Repo: req.Repo, Number: req.Number, At: at})
+}
+
+// reviewTargetMissing reports whether GitHub answers 404 for the pull request
+// itself: the number names an issue, or the PR or repository is gone or
+// outside the App's reach. A 404 on the reviews endpoint alone is not enough
+// (editing a deleted review answers 404 on a live PR), and any other failure
+// here leaves the request to the normal retry.
+func (c *Client) reviewTargetMissing(ctx context.Context, owner, repoName string, number int) bool {
+	_, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:review_target_missing"), owner, repoName, number)
+	return IsNotFound(err)
+}
+
+// failMissingReviewTarget quarantines a request whose target is not a pull
+// request, telling the agent why, instead of retrying it to the horizon.
+func (c *Client) failMissingReviewTarget(path string, req ReviewRequest, err error, nowFn func() time.Time) {
+	reason := fmt.Sprintf("%s#%d is not a pull request the hive can read (it may be an issue number, or the pull request or repository is gone); the review will not be retried: %v", req.Repo, req.Number, err)
+	c.writeReviewResult(path, ReviewResponse{OK: false, Error: reason, At: nowFn().UTC().Format(time.RFC3339)})
+	_ = os.Rename(path, path+".failed")
+	c.reviewRetries.clear(path)
+	c.logger.Warn("review-request watcher: review target is not a readable pull request, quarantined",
+		slog.String("agent", req.Agent), slog.String("repo", req.Repo),
+		slog.Int("number", req.Number), slog.String("error", err.Error()))
 }
 
 func (c *Client) denyReviewRequest(path string, req ReviewRequest, reason string, nowFn func() time.Time) {
