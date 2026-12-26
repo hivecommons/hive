@@ -55,10 +55,20 @@ func TestBuildTaskPrompt_NamesTheBaseBranch(t *testing.T) {
 // session-level regression the bug actually is. #5617 was legitimately `[v5]`
 // work; #5681 immediately after it was not, and inherited `v5` anyway. Rendering
 // both in order pins that the second prompt is not influenced by the first.
+//
+// Since the v5 feature freeze (hivecommons/hive#26399, contribute_freeze.go)
+// the first half changed meaning deliberately: a `[v5]` issue that carries no
+// security/critical label is NOT based on v5 anymore — the freeze moves it to
+// the hive's own branch and the prompt says why. The exempt half of that
+// behaviour is covered by TestBuildTaskPrompt_V5FreezeExemptLabelKeepsV5 in
+// contribute_freeze_test.go.
 func TestBuildTaskPrompt_TaskAfterBranchSpecificOneGetsTheHiveBranch(t *testing.T) {
 	branchSpecific := promptFor(t, "v4", "[v5] reviewer lane follow-ups from the adjudication run")
-	if !strings.Contains(branchSpecific, "gh pr create --base v5") {
-		t.Fatalf("a [v5] issue must be based on v5; got: %q", branchSpecific)
+	if !strings.Contains(branchSpecific, "gh pr create --base v4") {
+		t.Fatalf("a non-exempt [v5] issue under the freeze must be based on the hive's own branch; got: %q", branchSpecific)
+	}
+	if !strings.Contains(branchSpecific, "feature-frozen") {
+		t.Fatalf("a freeze-adjusted prompt must say why the issue's routing was superseded; got: %q", branchSpecific)
 	}
 
 	next := promptFor(t, "v4", "contributor task lease is not released on restart")
@@ -75,10 +85,13 @@ func TestBuildTaskPrompt_TaskAfterBranchSpecificOneGetsTheHiveBranch(t *testing.
 // there. This is the same reasoning #3990 recorded for the onboarding page's
 // clone command, and the two answers must agree — a contributor who cloned the
 // branch that page names should not then be told to base work elsewhere.
+// (v7 rather than v5 as the stand-in branch: v5 is the feature-frozen line
+// (hivecommons/hive#26399), and a frozen hub branch resolves to the
+// unresolved wording instead — contribute_freeze_test.go covers that.)
 func TestBuildTaskPrompt_BaseFollowsTheHiveBranch(t *testing.T) {
-	prompt := promptFor(t, "v5", "the dashboard drops a websocket frame")
+	prompt := promptFor(t, "v7", "the dashboard drops a websocket frame")
 
-	if !strings.Contains(prompt, "gh pr create --base v5") {
+	if !strings.Contains(prompt, "gh pr create --base v7") {
 		t.Errorf("base did not follow the hive's own build branch; got: %q", prompt)
 	}
 	if strings.Contains(prompt, "--base v4") {
@@ -126,6 +139,11 @@ func TestBuildTaskPromptBody_UnresolvedBaseStillForbidsInheritance(t *testing.T)
 // must NOT be read as a branch. The classifier already routes on "[quality]"
 // and friends (pkg/classify), so a rule that grabbed any bracketed prefix would
 // send every lane-tagged issue to a branch that does not exist.
+//
+// The table runs with an EXEMPT label so the v5 feature freeze
+// (hivecommons/hive#26399) does not rewrite its `[v5]` answers: this table
+// tests tag PARSING, not the freeze — contribute_freeze_test.go tests the
+// freeze.
 func TestTaskBaseBranch(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -158,7 +176,7 @@ func TestTaskBaseBranch(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := taskBaseBranch(tc.title, "hivecommons/hive", "v4"); got != tc.want {
+			if got := taskBaseBranch(tc.title, "hivecommons/hive", "v4", []string{"security"}); got != tc.want {
 				t.Errorf("taskBaseBranch(%q, own repo, \"v4\") = %q, want %q", tc.title, got, tc.want)
 			}
 		})
@@ -254,30 +272,34 @@ func TestBuildTaskPrompt_ForeignRepoKeepsTheReleaseLineOverride(t *testing.T) {
 }
 
 // TestTaskBaseBranch_ForeignRepoDeclines pins the selection rule directly, so
-// a failure names the rule rather than a prompt substring.
+// a failure names the rule rather than a prompt substring. The own-repo
+// release-line case carries an exempt label so the v5 feature freeze
+// (hivecommons/hive#26399) does not rewrite it — the foreign-repo case needs
+// none: another repository's v5 is not this hive's frozen line.
 func TestTaskBaseBranch_ForeignRepoDeclines(t *testing.T) {
 	cases := []struct {
-		name  string
-		repo  string
-		title string
-		want  string
+		name   string
+		repo   string
+		title  string
+		labels []string
+		want   string
 	}{
-		{"the hive's own repo inherits", "hivecommons/hive", "a plain title", "v4"},
-		{"the pre-transfer org still inherits", "kubestellar/hive", "a plain title", "v4"},
-		{"owner case does not matter", "HiveCommons/Hive", "a plain title", "v4"},
-		{"a foreign repo declines", "Danathar/arch-bootc", "a plain title", ""},
-		{"a foreign repo named hive-ish declines", "Danathar/hive-tools", "a plain title", ""},
-		{"a fork of hive declines rather than guessing", "Danathar/hive", "a plain title", ""},
-		{"an unqualified repo declines", "hive", "a plain title", ""},
-		{"an empty repo declines", "", "a plain title", ""},
+		{"the hive's own repo inherits", "hivecommons/hive", "a plain title", nil, "v4"},
+		{"the pre-transfer org still inherits", "kubestellar/hive", "a plain title", nil, "v4"},
+		{"owner case does not matter", "HiveCommons/Hive", "a plain title", nil, "v4"},
+		{"a foreign repo declines", "Danathar/arch-bootc", "a plain title", nil, ""},
+		{"a foreign repo named hive-ish declines", "Danathar/hive-tools", "a plain title", nil, ""},
+		{"a fork of hive declines rather than guessing", "Danathar/hive", "a plain title", nil, ""},
+		{"an unqualified repo declines", "hive", "a plain title", nil, ""},
+		{"an empty repo declines", "", "a plain title", nil, ""},
 		// The release line is about the WORK, not the repository, so it wins in
 		// either kind of repo.
-		{"release line wins in the hive's own repo", "hivecommons/hive", "[v5] something", "v5"},
-		{"release line wins in a foreign repo", "Danathar/arch-bootc", "[v5] something", "v5"},
+		{"release line wins in the hive's own repo", "hivecommons/hive", "[v5] something", []string{"security"}, "v5"},
+		{"release line wins in a foreign repo", "Danathar/arch-bootc", "[v5] something", nil, "v5"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := taskBaseBranch(tc.title, tc.repo, "v4"); got != tc.want {
+			if got := taskBaseBranch(tc.title, tc.repo, "v4", tc.labels); got != tc.want {
 				t.Errorf("taskBaseBranch(%q, %q, \"v4\") = %q, want %q", tc.title, tc.repo, got, tc.want)
 			}
 		})
@@ -364,18 +386,21 @@ func TestBuildTaskPrompt_StatesRepositoryPrecedence(t *testing.T) {
 // #13146: scanner issues declare their release line either in the structured
 // title prefix or as "**Target: v6.**" in the body. Both must reach the prompt;
 // title wins a conflict, and a server-validated wrong_base correction wins both.
+// The [v5] case carries an exempt label so the v5 feature freeze
+// (hivecommons/hive#26399) does not rewrite it — the freeze's own coverage is
+// contribute_freeze_test.go.
 func TestTaskBaseBranch_DeclaredIssueTarget(t *testing.T) {
 	body := "**Target: v6.** Running build `abc123`.\n\nDetails."
 	if got := releaseLineFromBody(body); got != "v6" {
 		t.Fatalf("releaseLineFromBody() = %q, want v6", got)
 	}
-	if got := taskBaseBranchForIssue("plain title", body, "", "hivecommons/hive", "v5"); got != "v6" {
+	if got := taskBaseBranchForIssue("plain title", body, "", "hivecommons/hive", "v5", nil); got != "v6" {
 		t.Fatalf("body target = %q, want v6", got)
 	}
-	if got := taskBaseBranchForIssue("[v5] explicit title", body, "", "hivecommons/hive", "v4"); got != "v5" {
+	if got := taskBaseBranchForIssue("[v5] explicit title", body, "", "hivecommons/hive", "v4", []string{"v5-freeze-exempt"}); got != "v5" {
 		t.Fatalf("title target = %q, want v5", got)
 	}
-	if got := taskBaseBranchForIssue("[v5] stale title", body, "v7", "hivecommons/hive", "v4"); got != "v7" {
+	if got := taskBaseBranchForIssue("[v5] stale title", body, "v7", "hivecommons/hive", "v4", nil); got != "v7" {
 		t.Fatalf("validated override = %q, want v7", got)
 	}
 	for _, body := range []string{"Target: main", "the target: v6 is discussed", "**Target: vNext.**"} {
@@ -409,13 +434,13 @@ func TestReleaseLineFromBody_TemplateSpellings(t *testing.T) {
 		}
 	}
 	body := "Part of #14550. Target: v6 (open the PR with `--base v6`)."
-	if got := taskBaseBranchForIssue("plain title", body, "", "hivecommons/hive", "v5"); got != "v6" {
+	if got := taskBaseBranchForIssue("plain title", body, "", "hivecommons/hive", "v5", nil); got != "v6" {
 		t.Fatalf("inline body target = %q, want v6", got)
 	}
 }
 
 func TestBuildTaskPrompt_DeclaredBodyTargetAndWrongBaseContract(t *testing.T) {
-	base := taskBaseBranchForIssue("scanner finding", "**Target: v6.**", "", "hivecommons/hive", "v5")
+	base := taskBaseBranchForIssue("scanner finding", "**Target: v6.**", "", "hivecommons/hive", "v5", nil)
 	prompt := buildTaskPromptBody("hivecommons/hive", "hivecommons/hive#13146", "scanner finding", "", base)
 	for _, want := range []string{
 		"Base this work on the 'v6' branch",
