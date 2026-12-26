@@ -183,7 +183,7 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 	if needProfiles {
 		applyContributorProfileModelProjection(prCopies, byPR, listContributorProfiles())
 	}
-	applyConfirmedRouterAliasPRs(prs, prCopies, confirmed)
+	applyConfirmedRouterAliasPRs(prs, prCopies, byPR, confirmed)
 	return prCopies, projected
 }
 

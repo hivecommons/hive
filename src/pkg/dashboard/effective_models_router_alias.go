@@ -48,12 +48,23 @@ func applyConfirmedRouterAliasRuns(runs []TaskRunRecord, confirmed map[string]st
 	}
 }
 
-// applyConfirmedRouterAliasPRs does the same for PRs left in the unresolved
-// bucket because their run is no longer in the log. original holds the PRs as
-// attributed, whose trailer still names the alias.
-func applyConfirmedRouterAliasPRs(original, projected []ghpkg.PullRequest, confirmed map[string]string) {
+// applyConfirmedRouterAliasPRs does the same for PRs left without a concrete
+// model because their run is no longer in the log. original holds the PRs as
+// attributed, whose trailer still names the alias. A PR whose run is still in
+// the log is skipped: the model that run recorded always wins. The others are
+// remapped in the unresolved bucket, or when the trailer's alias is still the
+// PR's model because no profile names it any more (the author has none, or
+// has moved on to another model).
+func applyConfirmedRouterAliasPRs(original, projected []ghpkg.PullRequest, byPR map[string]TaskRunRecord, confirmed map[string]string) {
 	for i, pr := range original {
-		if !pr.HiveAttributed || projected[i].HiveModel != modelStatsUnresolvedAlias {
+		if !pr.HiveAttributed {
+			continue
+		}
+		if _, hasRun := byPR[effectivePRKey(effectivePRRepo(pr), pr.Number)]; hasRun {
+			continue
+		}
+		if projected[i].HiveModel != modelStatsUnresolvedAlias &&
+			!strings.EqualFold(strings.TrimSpace(projected[i].HiveModel), strings.TrimSpace(pr.HiveModel)) {
 			continue
 		}
 		if model := confirmed[routerAliasKey(pr.HiveModel)]; model != "" {
