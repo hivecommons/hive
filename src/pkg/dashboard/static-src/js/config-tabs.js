@@ -1369,6 +1369,21 @@
       markDirty('dashboard', 'effective_models', em);
     }
 
+    // dashboard.effective_models.router_aliases: one "alias = model" per line.
+    // A line without a model is sent with an empty one, so the save is refused
+    // with a message instead of dropping the line.
+    function markDashboardRouterAliases(value) {
+      const d = _configState.data.dashboard = _configState.data.dashboard || {};
+      const em = d.effective_models = Object.assign({}, d.effective_models || {});
+      em.router_aliases = {};
+      String(value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach(line => {
+        const at = line.indexOf('=');
+        const alias = at < 0 ? line : line.slice(0, at).trim();
+        em.router_aliases[alias] = at < 0 ? '' : line.slice(at + 1).trim();
+      });
+      markDirty('dashboard', 'effective_models', em);
+    }
+
     function renderGovDashboardEffectiveModels(dash) {
       const em = dash.effective_models || {};
       const field = (key, label, help, max) =>
@@ -1378,7 +1393,8 @@
           field('min_merged_prs', 'Minimum merged PRs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, else 5.') +
           field('min_runs', 'Minimum runs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, else no minimum.') +
           field('half_life_days', 'Recency half-life (days)', '0 keeps recency weighting off and every score unchanged; else each merged PR and run contributes 0.5^(age/half-life) to the counts behind the score. The Operations and governor views can override it per request.', 365) +
-        '</div>';
+        '</div>' +
+        '<div class="config-field"><label>Router aliases ' + yamlHint('dashboard.effective_models.router_aliases') + '</label><textarea rows="3" style="width:100%;resize:vertical" placeholder="team/glm = glm-5.3" data-change-action="markDashboardRouterAliases" data-arg-types="v">' + esc(Object.entries(em.router_aliases || {}).map(([alias, model]) => alias + ' = ' + model).join('\n')) + '</textarea><div class="config-help">One per line: alias = model. Use this when a contributor works through a router or proxy and the hive cannot read the real model. Every run and PR recorded under that alias, old and new, then counts for the model you name. A model the relay did report always wins.</div></div>';
     }
 
     // dashboard.github_sign_in (#19721): an unset key reads as on. The note

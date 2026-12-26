@@ -189,7 +189,11 @@ func dashboardEffectiveModelsResponse(cfg *config.Config) dashboardEffectiveMode
 }
 
 func dashboardEffectiveModelsSaved(saved config.DashboardEffectiveModelsConfig) dashboardEffectiveModelsPayload {
-	return dashboardEffectiveModelsPayload{MinMergedPRs: &saved.MinMergedPRs, MinRuns: &saved.MinRuns, HalfLifeDays: &saved.HalfLifeDays}
+	out := dashboardEffectiveModelsPayload{MinMergedPRs: &saved.MinMergedPRs, MinRuns: &saved.MinRuns, HalfLifeDays: &saved.HalfLifeDays}
+	if len(saved.RouterAliases) > 0 {
+		out.RouterAliases = &saved.RouterAliases
+	}
+	return out
 }
 
 // applyDashboardEffectiveModelsSettings copies the fields present in body onto
@@ -205,6 +209,13 @@ func applyDashboardEffectiveModelsSettings(next *config.DashboardConfig, body *d
 	}
 	if body.HalfLifeDays != nil && (*body.HalfLifeDays < 0 || *body.HalfLifeDays > effectiveModelsHalfLifeMaxDays) {
 		return fmt.Errorf("dashboard.effective_models.half_life_days must be between 0 and %d (0 keeps recency weighting off)", effectiveModelsHalfLifeMaxDays)
+	}
+	if body.RouterAliases != nil {
+		aliases, err := cleanRouterAliases(*body.RouterAliases)
+		if err != nil {
+			return err
+		}
+		next.EffectiveModels.RouterAliases = aliases
 	}
 	if body.MinMergedPRs != nil {
 		next.EffectiveModels.MinMergedPRs = *body.MinMergedPRs
