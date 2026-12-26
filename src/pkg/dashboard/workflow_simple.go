@@ -318,7 +318,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 			}
 			return false
 		}
-		if !s.simpleReworkUnheld(it, now) {
+		if !s.simpleReworkUnheld(it, now) || s.simpleAwaitsCIRerun(it, now) {
 			return false
 		}
 		if !standing {

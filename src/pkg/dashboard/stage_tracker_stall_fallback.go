@@ -106,7 +106,8 @@ func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrack
 			// A needs-human the budget added earlier is still lifted here.
 			if s.simpleParkUnmoved(ctx, it, store, now) {
 				acted++
-			} else if rec, ok := store.Get(stagelabels.Key(it.Repo, it.Number)); ok && it.Kind == "pr" && s.liftStallFallbackNeedsHuman(ctx, it, rec) {
+			} else if rec, ok := store.Get(stagelabels.Key(it.Repo, it.Number)); ok && it.Kind == "pr" &&
+				(s.liftStallFallbackNeedsHuman(ctx, it, rec) || s.liftSettledSimplePark(ctx, it, rec, store, now)) {
 				acted++
 				lifted++
 			}
