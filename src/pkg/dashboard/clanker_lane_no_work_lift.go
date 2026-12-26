@@ -36,7 +36,11 @@ func clankerLaneHeadSignalsOf(pr ghpkg.PullRequest) clankerLaneHeadSignals {
 	sig := clankerLaneHeadSignals{Conflict: prConflictsWithBase(pr)}
 	status := strings.ToLower(strings.TrimSpace(pr.CIStatus))
 	if !pr.CIChecksRunning && (status == "success" || status == "failure") {
-		failing := slices.Clone(pr.FailingChecks)
+		// The red that needs-human itself causes is not news about the head.
+		failing := slices.Clone(ghpkg.WithoutHeldPolicyChecks(pr.Labels, pr.FailingChecks))
+		if status == "failure" && len(failing) == 0 && len(pr.FailingChecks) > 0 {
+			status = "success"
+		}
 		slices.Sort(failing)
 		sig.Checks = append([]string{status}, slices.Compact(failing)...)
 	}
