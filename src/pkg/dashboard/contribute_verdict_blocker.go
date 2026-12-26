@@ -43,7 +43,11 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 	key := task.identityKey() + "->" + blocker.String()
 	if prior, seen := h.verdictBlockersRecorded.LoadOrStore(key, false); seen {
 		// Another report on the same blocker: it is on the issue already.
-		if recorded, _ := prior.(bool); recorded {
+		// The cache outlives the blocker it recorded, so read the blocker
+		// once more before the report waits on it again — a blocker that
+		// closed since must not hold the row back from the owner. The forge
+		// writes stay deduped; this adds one read.
+		if recorded, _ := prior.(bool); recorded && h.verdictBlockerStillOpen(blocker) {
 			h.noteWaitsOnBlocker(task, reason, blocker)
 		}
 		return
@@ -85,14 +89,37 @@ func (h *ContributeWSHub) recordVerdictBlockerOnForge(ctx context.Context, repo 
 	return h.server.deps.GHClient.RecordVerdictBlocker(ctx, repo, number, blocker)
 }
 
+// verdictBlockerStillOpen reports that blocker names an open item, read the
+// same way a lane worker's report reads its own (parkLaneIssueOnBlocker):
+// unreadable, missing or closed is not open, and the owner is asked. Used on
+// the dedupe-cache hit, whose "recorded" can outlive the blocker it recorded.
+func (h *ContributeWSHub) verdictBlockerStillOpen(blocker ghpkg.VerdictBlocker) bool {
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), verdictBlockerRecordTimeout)
+	defer cancel()
+	summary, found, err := h.server.deps.GHClient.IssueSummary(ctx, blocker.Repo, blocker.Number)
+	return err == nil && found && summary.State == "open"
+}
+
 // noteWaitsOnBlocker marks the report on record as waiting for blocker, so the
 // owner is not asked while it is open. It follows the rules for a lane worker's
 // report (parkLaneIssueOnBlocker): the reason opens with the item, the item is
 // in a repository this hive manages, and it does not itself wait for this issue.
 func (h *ContributeWSHub) noteWaitsOnBlocker(task *WSTaskAssign, reason string, blocker ghpkg.VerdictBlocker) {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil ||
-		!h.server.deps.Config.IsManagedRepo(blocker.Repo) || !relayBlockedOnRE.MatchString(strings.TrimSpace(reason)) ||
+		!h.server.deps.Config.IsManagedRepo(blocker.Repo) ||
 		h.blockerChainReaches(blocker.String(), task.identityKey()) {
+		return
+	}
+	// The item the reason OPENS with is the one waited on; an item named
+	// later is context for a person's question. ParseVerdictBlocker skips a
+	// reference to the task issue itself, so an opening that names it
+	// ("#7: the owner must pick a name, see owner/repo#8") yields no lead and
+	// the owner is asked.
+	lead, ok := ghpkg.ParseVerdictBlocker(relayBlockedOnRE.FindString(strings.TrimSpace(reason)), task.Repo, task.Number)
+	if !ok || lead != blocker {
 		return
 	}
 	h.editNoWorkVerdict(task.identityKey(), func(r *noWorkVerdictRecord) {
