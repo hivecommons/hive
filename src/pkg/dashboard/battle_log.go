@@ -249,7 +249,18 @@ func battleLogTarget(e ActivityEntry, kind string) string {
 	return task
 }
 
+// scrubBattleLogText is scrubPublicText cut to 120 runes, for one-line rows.
 func scrubBattleLogText(s string) string {
+	s = scrubPublicText(s)
+	if len([]rune(s)) > 120 {
+		return string([]rune(s)[:120]) + "…"
+	}
+	return s
+}
+
+// scrubPublicText removes emails, links, tokens, repo refs and control
+// characters from text shown on a public feed. It does not limit the length.
+func scrubPublicText(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
@@ -264,9 +275,6 @@ func scrubBattleLogText(s string) string {
 		}
 		return r
 	}, s)
-	if len([]rune(s)) > 120 {
-		return string([]rune(s)[:120]) + "…"
-	}
 	return s
 }
 

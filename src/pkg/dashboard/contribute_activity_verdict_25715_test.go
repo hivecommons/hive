@@ -72,7 +72,7 @@ assert.ok(idle.body.startsWith('<span class="who">' + ccPersonName('knuckle') + 
 
 const nothing = ccNarrate(Object.assign({}, base, {verdict: 'no_work_needed'}));
 assert.equal(nothing.ic, '☑️');
-assert.ok(nothing.body.includes(' found nothing to do on <TASK>'), nothing.body);
+assert.ok(nothing.body.includes(' <span class="cc-log-none">found nothing to do on</span> <TASK>'), nothing.body);
 
 assert.equal(ccNarrate(Object.assign({}, base, {verdict: 'blocked'})).ic, '⛔');
 assert.equal(ccNarrate(Object.assign({}, base, {verdict: 'needs_decision'})).ic, '❓');
