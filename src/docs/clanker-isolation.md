@@ -345,8 +345,9 @@ needs contents and pull-request write on the listed repositories; give it its
 own Secret (`HIVE_BROKERED_SECRET`) when the reviewer's token is read-only.
 The task ConfigMap sets `HIVE_SCANNER_REPOS` to the broker's list (the
 scanner's allowlist reads the same `owner/*` wildcards),
-`HIVE_SCANNER_REST_SOURCES` to `*` (the pod runs no relay, so this poll
-serves every lane source; override with `HIVE_BROKERED_SCANNER_SOURCES`) and
+`HIVE_SCANNER_REST_SOURCES` to `*` (the worker's own default since
+[#26319](https://github.com/hivecommons/hive/issues/26319) retired the
+source split; override with `HIVE_BROKERED_SCANNER_SOURCES`) and
 `HIVE_CLANKER_PUSH_PREFIX` to the prefix, which the agent is told.
 
 What the scanner's broker adds to the reviewer's table:

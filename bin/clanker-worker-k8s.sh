@@ -379,15 +379,6 @@ YAML
             - name: HIVE_SCANNER_POLICY
               value: ${IMAGE_POLICY_DIR}/scanner.md
 YAML
-    if [[ "$ROLE" == "scanner" ]]; then
-      cat <<YAML
-            # A pod runs no relay beside this worker, so every lane source is
-            # served by this poll (with the default the scanner would leave
-            # issue_lane to a websocket that is not there).
-            - name: HIVE_SCANNER_REST_SOURCES
-              value: "*"
-YAML
-    fi
   fi
   cat <<YAML
           envFrom:

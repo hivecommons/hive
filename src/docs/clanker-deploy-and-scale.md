@@ -6,8 +6,10 @@ issues, the reviewer reviews pull requests, and so on. A ClankeR (Contributor
 Relay) is a worker you run yourself, on a laptop or in a cluster, that connects
 to a hive and does one of those roles under your GitHub login. It connects in
 one of two ways: as a **relay**, which keeps a websocket open and is handed
-tasks, or as a **farm worker**, which polls the hive over HTTP, claims one item
-at a time and releases it when done.
+tasks, or as a **lane worker**, which polls the hive over HTTP, claims one
+item at a time and releases it when done. Every role runs either way since
+[#26319](https://github.com/hivecommons/hive/issues/26319); the lane worker
+is the one this page starts, because one pool of them is a whole fleet.
 
 This page is the short path: get one reviewer and one scanner working, then
 scale. Every setting is explained in full in
@@ -66,14 +68,15 @@ read -rs token   # paste the GitHub token for <login>, then press Enter
 (umask 077; printf '%s\n' "$token" > ~/.config/hive/scanner-token)
 unset token
 echo 'HIVE_URL=https://<your-hive-url>' > ~/.config/hive/reviewer-farm.env
-printf '%s\n' 'HIVE_URL=https://<your-hive-url>' 'HIVE_SCANNER_REST_SOURCES=*' \
-  > ~/.config/hive/scanner-worker.env
+echo 'HIVE_URL=https://<your-hive-url>' > ~/.config/hive/scanner-worker.env
 ```
 
 `read -rs` takes the token from the keyboard, not the command line, so it never
-lands in the shell history. `HIVE_SCANNER_REST_SOURCES=*` lets the scanner
-worker take every kind of scanner work. Leave it out if you also run scanner
-relays (see [Relays](#relays-instead-of-farm-workers)).
+lands in the shell history. The scanner worker takes every kind of scanner
+work by default (`HIVE_SCANNER_REST_SOURCES` defaults to `*` since
+[#26319](https://github.com/hivecommons/hive/issues/26319) retired the source
+split); narrow it only if you also run scanner relays
+(see [Relays](#relays-instead-of-lane-workers)).
 
 **4. Check that the hive admits you, then start one worker of each.**
 
@@ -102,9 +105,9 @@ later `finished owner/name#N`. A working scanner logs `claimed owner/name#N ...
 from lane 'scanner'` and later `finished owner/name#N (outcome=...)`. A worker
 with nothing to do polls again after its poll interval.
 
-### Relays instead of farm workers
+### Relays instead of lane workers
 
-Any role can run as a relay instead of a farm worker, `reviewer` included.
+Any role can run as a relay instead of a lane worker, `reviewer` included.
 Register once, then start the relay with the role:
 
 ```bash
@@ -113,8 +116,9 @@ just contribute-setup claude
 HIVE_AGENT_ROLE=scanner just contribute-hive claude local
 ```
 
-`bin/clanker-run.sh` starts several of both kinds at once and gives each its
-own instance name:
+`bin/clanker-run.sh` starts several runners at once and gives each its own
+instance name (the reviewer as farm workers, every other role as lane
+workers — to start relays instead, use `just contribute-hive` as above):
 
 ```bash
 bin/clanker-run.sh --role reviewer --count 2 --role scanner --count 2
@@ -122,10 +126,11 @@ bin/clanker-run.sh --status --role reviewer --count 2 --role scanner --count 2
 bin/clanker-run.sh --stop --all
 ```
 
-A scanner relay is handed issues and pull request fixes. Pull requests the hive
-has returned to their author for rework are offered only over HTTP, so a fleet
-of scanner relays usually runs a few `bin/scanner-worker.sh` workers beside
-them, with `HIVE_SCANNER_REST_SOURCES` left at its default.
+A scanner relay is handed issues and pull request fixes; the lane worker's
+poll takes every source by default, so relays and workers share one queue and
+the hub's one-issue and one-fixer rules keep them off the same item. An
+operator who wants the old split back (issue work on the relays only) sets
+`HIVE_SCANNER_REST_SOURCES` to the lane-only list on the workers.
 
 ### Different roles under one login
 

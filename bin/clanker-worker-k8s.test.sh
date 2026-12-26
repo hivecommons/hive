@@ -80,11 +80,10 @@ has "$lane" 'fsGroup: 1000' "the lane pod's fsGroup can read the 0440 Secret fil
 has "$lane" 'automountServiceAccountToken: false' "no service-account token in the lane pod"
 has "$lane" 'enableServiceLinks: false' "no service environment variables in the lane pod"
 has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
-# A pod runs no relay beside the worker, so the scanner poll must take every
-# lane source: with the script default it would leave issue_lane to a
-# websocket that is not there.
-has "$lane" 'HIVE_SCANNER_REST_SOURCES' "the scanner's REST sources are named"
-has "$lane" 'value: "\*"' "every lane source (no relay shares the lane)"
+# The scanner pin is retired with the source split itself
+# (hivecommons/hive#26319 step 7): the worker's own default takes every lane
+# source, so no role's manifest needs to widen it.
+hasnt "$lane" 'HIVE_SCANNER_REST_SOURCES' "the scanner keeps the worker's own every-source default"
 has "$lane" 'emptyDir: \{\}' "worker state is pod-local"
 # No credential is generated and no second scaler ships.
 hasnt "$lane" 'kind: (Secret|HorizontalPodAutoscaler|ScaledObject)' "no Secret and no second scaler"
@@ -94,10 +93,9 @@ lane3="$(env HIVE_CLANKER_WORKER_REPLICAS=3 "$GENERATOR" architect fleet-ns >"$t
 has "$lane3" '^  replicas: 3$' "the replica count is a parameter"
 has "$lane3" '^  namespace: fleet-ns$' "the namespace is a parameter"
 has "$lane3" '^  name: clanker-architect$' "a second role names its own objects"
-# An issue role other than scanner keeps the script's own source default
-# (every source: no websocket shares its lane), so the manifest must not pin
-# the scanner's allowlist on it.
-hasnt "$lane3" 'HIVE_SCANNER_REST_SOURCES' "a non-scanner role keeps the worker's own default"
+# Every role keeps the script's own source default (every source since the
+# split retired), so no role's manifest pins a source allowlist.
+hasnt "$lane3" 'HIVE_SCANNER_REST_SOURCES' "no role's manifest pins a source allowlist"
 
 # ── 3. reviewer: the farm's own loop, the verdict path ──────────────────────
 farm="$(gen reviewer lane)"

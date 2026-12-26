@@ -545,6 +545,70 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
+# ── 13. an issue-lane role starts the lane worker ──────────────────────────
+# hivecommons/hive#26319 step 7: the lane pull is the one transport every
+# role shares, so the scanner (and every other issue role) starts the
+# role-generic lane worker too, never a relay the websocket has to feed. The
+# relay is not refused issue work — a fleet may still run relays — but the
+# launcher's one command starts the worker, the same entry point every other
+# lane role gets.
+iss_dir="$tmp/issue-lane"
+mkdir -p "$iss_dir"
+cat >"$iss_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-work":
+            data = json.dumps({"role": "scanner", "lane": "issue_lane", "total": 0, "items": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$iss_dir/paths"
+python3 -I "$iss_dir/stub.py" "$iss_dir/port" "$iss_dir/paths" &
+iss_stub_pid=$!
+pids+=("$iss_stub_pid")
+for _ in $(seq 1 50); do [[ -s "$iss_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$iss_dir/port" ]]; then
+  bad "the issue-lane stub hive did not start"
+else
+  out13="$(HIVE_URL="http://127.0.0.1:$(cat "$iss_dir/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role scanner --count 1 2>&1)"
+  if wait_for "$(lane_record scanner-1)"; then
+    ok "an issue-lane role (scanner) starts the lane worker"
+    pids+=("$(cat "$(lane_record scanner-1)")")
+  else
+    bad "an issue-lane role did not start the lane worker: $out13"
+  fi
+  if [[ ! -e "$(relay_record scanner-1)" ]]; then
+    ok "an issue-lane role starts no relay"
+  else
+    bad "an issue-lane role started a relay: $(relay_record scanner-1)"
+  fi
+  if grep -q '^mechanism=lane$' "$HIVE_CLANKER_STATE/instances/scanner-1" 2>/dev/null; then
+    ok "the scanner instance record names the lane mechanism"
+  else
+    bad "the scanner instance record does not name the mechanism: $(cat "$HIVE_CLANKER_STATE/instances/scanner-1" 2>/dev/null)"
+  fi
+  "$LAUNCHER" --stop --role scanner --count 1 >/dev/null 2>&1
+fi
+kill "$iss_stub_pid" 2>/dev/null || true
+wait "$iss_stub_pid" 2>/dev/null || true
+
 # -- Producer entry point and Drain mode (hivecommons/hive#26131) --------------
 # bin/producer-entrypoint.sh is the one-shot producer turn a scheduler runs per
 # role. It must ask the hive before a turn and start NOTHING while Drain mode

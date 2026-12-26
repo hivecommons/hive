@@ -3970,9 +3970,9 @@ contribute-k8s-brokered namespace="hive-clanker":
 # by the role (hivecommons/hive#26319 step 8: one worker manifest template for
 # every role). The role picks the turn adapter: reviewer runs the reviewer
 # farm's worker loop, every other role the role-generic lane worker
-# (bin/scanner-worker.sh run - a pod runs no relay, so every role works the
-# lane pull directly; locally bin/clanker-run.sh starts a relay for the issue
-# roles instead), and HIVE_CLANKER_WORKER_KIND=producer emits the one-shot
+# (bin/scanner-worker.sh run - every role works the lane pull directly, the
+# same entry point bin/clanker-run.sh starts locally since hivecommons/hive
+# #26319 step 7), and HIVE_CLANKER_WORKER_KIND=producer emits the one-shot
 # producer turn (bin/producer-entrypoint.sh) as a CronJob instead. The
 # lane/farm pods run bin/clanker-worker-entrypoint.sh in front of the worker
 # loop to stage the agent turn's GitHub credential. The Deployment is named

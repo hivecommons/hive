@@ -46,6 +46,42 @@ through `hive-doctor-file`.
 To run several relays at once under one login, each in a different role, see
 [Run two or more ClankeRs with different roles under one login](#run-two-or-more-clankers-with-different-roles-under-one-login).
 
+## One launch contract: what differs per role
+
+Every runnable role shares one contract
+([#26319](https://github.com/hivecommons/hive/issues/26319)): one command
+starts it (`bin/clanker-run.sh --role <role> [--count N]` on a laptop, the
+same role-generic lane worker as a pod entry point), one transport delivers
+its work (the REST lane, `GET /api/contribute/role-work?role=<role>`), one
+claim protocol holds it (`role-work` claim, renew, release), one presence
+call reports it (`POST /api/contribute/worker-presence`), one scaling signal
+sizes it (the lane's `offerable_total`), and one authorisation model admits
+it (`hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry with
+`max_runners`). The table below is the whole difference between the roles:
+the lane each one reads, the turn adapter one claimed item runs, and the
+role-specific extras. Nothing else differs.
+
+| Role | Lane | Turn adapter | Role-specific extras |
+| --- | --- | --- | --- |
+| `reviewer` | `review_queue` (the ranked PR queue) | **review** — one review turn; the verdict is delivered through `POST /api/contribute/review-verdict`, never pushed | per-repository verdict grant (`review.external_verdicts.grants`) and its own rate limit; the entry point is the reviewer farm's own worker loop |
+| `adjudicator` | `adjudication_queue` (escalated hive PRs) | **adjudicate** — one of four verdicts, delivered with the claim release | never lifts a person's hold without the separate setting that says it may |
+| `ci-maintainer` | `ci_queue` (open PRs with failing checks) | **CI fix** — pushed to that pull request's own head branch with the worker's own login; never a second PR, never a force-push | — |
+| `scanner` | `issue_lane` (the board's actionable band, the fixing rows, rework and stale-claim takeovers) | **scanner turn** — one item, one pull request with the login's own credentials | — |
+| `quality`, `architect`, `outreach`, `guide`, `operations`, `telemetry`, `sec-check`, `experimenter` | `issue_lane` (actionable issues in the role's own lane) | **scanner turn** — the same one-item turn against the role's policy (`HIVE_SCANNER_POLICY`, or the policy mounted over the image's `scanner.md`) | — |
+| `strategist`, `redteam` | `cadence` (one "turn due" item while the governor's cadence allows it) | **produce** — one bounded turn filing issues from the role's prompt template | — |
+| `dedupe` | none (a scheduled repository-wide turn, not a per-item stream) | **produce** — the one-shot producer entry point run by a scheduler | its class is `resolves`, so Drain mode holds it like a drainer once the class is listed |
+| `brainstorm` | none (advisory, cadence-kicked) | — | no Clanker work stream |
+| `supervisor` | none | — | never runnable by a Clanker (`hub.clanker_agent_roles_never_runnable`) |
+| `hive-doctor` | none (a diagnostic wrapper) | — | files through its own bounded filer, `hive-doctor-file` |
+
+A relay that asks for a role is authorised by the same grant gate
+(#26319) and is handed work from the same lanes by the websocket selector;
+for the ci, adjudication and cadence lanes it is refused outright
+(`agent_role_no_work_lane`) and the lane worker is the only entry point. An
+operator may still run a mixed fleet — relays and lane workers share one
+queue, and the hub's one-issue and one-fixer rules keep the two consumers
+off the same item.
+
 ## Enable the role (default deny)
 
 Both settings ship empty, so nothing is permitted until an operator writes it
@@ -311,13 +347,21 @@ HIVE_SESSION=scan   HIVE_AGENT_ROLE=scanner  just contribute-hive claude   # ter
 HIVE_SESSION=review HIVE_AGENT_ROLE=reviewer just contribute-hive claude   # terminal 2
 ```
 
-`bin/clanker-run.sh --role scanner --count 2` starts several local relays of
-one role and names each one `<role>-<n>` for you. For `--role reviewer` it
-starts [reviewer farm](#run-a-reviewer-farm) workers instead of relays, and
-for a role whose lane the relay is refused (`ci-maintainer`, `adjudicator`)
-it starts the [lane worker](#point-clankers-at-ci-work): the launcher asks
-the hive for the role's lane and picks the entry point, so the same command
-runs every role.
+`bin/clanker-run.sh --role scanner --count 2` starts several local
+[lane workers](#run-a-scanner-worker) of one role and names each one
+`<role>-<n>` for you. For `--role reviewer` it starts
+[reviewer farm](#run-a-reviewer-farm) workers instead, and for a role whose
+lane the relay is refused (`ci-maintainer`, `adjudicator`) it starts the
+lane worker as well: the launcher asks the hive for the role's lane and
+picks the entry point, so the same command runs every role. The lane worker
+authenticates with the scanner token settings (`HIVE_SCANNER_TOKEN` or
+`HIVE_SCANNER_TOKEN_FILE`, default `~/.config/hive/scanner-token`; the
+launcher bridges `HIVE_REVIEWER_TOKEN` when that is what you set), not the
+relay's contributor config. A relay remains
+a valid way to run a role — start one with `HIVE_AGENT_ROLE=<role> just
+contribute-hive <backend> local` — but it is no longer what the launcher
+starts for an issue role: the lane pull is the one transport every role
+shares.
 
 #### In Kubernetes
 
@@ -1381,11 +1425,11 @@ farm that takes pull requests before issues but still takes issues sets
 The lists are read the way `bin/scanner-worker.sh` reads
 `HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
 matched exactly, `*` for every source. Two things differ. An empty farm
-allowlist means every source, where the scanner worker's default is
-`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim` (the
-sources the websocket relay it shares a pod with does not serve; a `fix_*`
-row with no `stage`, the fix queue's own, is left to that relay). And
-the scanner worker never takes a row with no `source`, where the farm counts
+allowlist means every source, which is also the scanner worker's default
+since [#26319](https://github.com/hivecommons/hive/issues/26319) retired the
+source split (narrow the worker with the lane-only list if a relay pool
+beside it should keep the issues). And a LISTED scanner-worker allowlist
+never takes a row with no `source`, where the farm counts
 such a row as its role's default source: `review_queue` for the reviewer role
 (a row in the review-queue shape carries none) and `issue_lane` for any other
 role, so a farm limited to pull request sources never takes an untagged row.
@@ -1686,12 +1730,16 @@ The lane carries the same sources the websocket relay serves
 (`rework_author_owned`), the board's stage-070 fixing rows
 (`fix_review`/`fix_conflict`/`fix_ci`) and the scanner's stale-claim
 takeovers (`stale_claim`); the fixing and stale-claim rows are never served
-by `selectTask`/`selectFixTask`.
-To keep the two consumers off the same item, the scanner worker's REST poll
-claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
-`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim` - every
-lane-only source, so a default worker picks up the stalled 070 PRs and
-lapsed claims this lane exists to offer; issue work stays on the websocket.
+by `selectTask`/`selectFixTask`. The worker's REST poll takes **every**
+source by default
+([#26319](https://github.com/hivecommons/hive/issues/26319) step 7 retired
+the old source split), so one pool of these workers is a whole scanner
+fleet: the hub's one-issue and one-fixer rules, not a client-side allowlist,
+keep a relay and a worker off the same item.
+`HIVE_SCANNER_REST_SOURCES` narrows the poll to named sources for an
+operator who keeps issue work on a websocket relay pool beside the worker —
+set it to `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`
+to restore the old lane-only split.
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
 claim does not admit, so a listed allowlist leaves it alone and only `*`
@@ -1740,9 +1788,10 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 `rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
 `rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
-`no_matching_work`, not `queue_empty`. A pod with
-no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
-everything. `bin/reviewer-farm.sh` reads its own source lists the same way
+`no_matching_work`, not `queue_empty`. The REST poll takes every source by
+default (see above); a narrowed `HIVE_SCANNER_REST_SOURCES` is the only
+thing that leaves a source to the relay alone.
+`bin/reviewer-farm.sh` reads its own source lists the same way
 (`HIVE_REVIEWER_FARM_SOURCES`, `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` and
 `HIVE_REVIEWER_FARM_PREFER_SOURCES`, described with the reviewer farm above). The lane's own `withheld` rows are never in `items`, and an item
 another live worker holds (`claimed_by`) is skipped and logged once; a claim
@@ -1754,8 +1803,8 @@ Priority tiers are taken in the hive's order, and inside a tier each worker
 walks in its own order (`HIVE_LANE_CLAIM_SPREAD`, see the reviewer farm
 above). A claim the hub did not confirm starts no turn; the worker tries the
 next candidate, and after `HIVE_LANE_CLAIM_PASS_TRIES` unconfirmed claims the
-cycle ends and is retried on the next poll. The
-source split is a courtesy, not the guard: the hub itself refuses a lane
+cycle ends and is retried on the next poll. The retired source split was a
+courtesy, never the guard: the hub itself refuses a lane
 claim on a PR a relay is fixing from the fix queue and never dispatches a PR
 a lane worker holds
 ([One pull request, one fixer](#one-pull-request-one-fixer)), and it refuses a
