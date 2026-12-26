@@ -1,1 +1,0 @@
-- The contribute page's watsonx.ai option now says it needs your own proxy and gives a proxy address for `HIVE_LITELLM_ENDPOINT`, instead of the watsonx gateway address, which Claude Code cannot use directly (hivecommons/hive#27202).
