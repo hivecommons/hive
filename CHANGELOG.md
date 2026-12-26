@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.432.1)
+
+### Fixed
+
+- A contributor relay on the `litellm` backend (LiteLLM, OpenRouter, vLLM, llm-d) now reports the tokens its tasks used, so they show a cost in `hivectl hives audit` and count towards a monthly spending cap (hivecommons/hive#27183).
+- The contribute page now gives the OpenRouter, vLLM and llm-d addresses without `/v1`, because Claude Code adds it itself and the doubled path is not found; if you copied one of them before, remove `/v1` from `HIVE_LITELLM_ENDPOINT` (hivecommons/hive#27184).
+
 ## 2026-12-26 (v6.432.0)
 
 ### Added

@@ -55,7 +55,7 @@ differ only in the environment exports placed before that command:
 | OpenRouter | `https://openrouter.ai/api` | `ANTHROPIC_API_KEY` (your OpenRouter key); pick any OpenRouter model ID via the Model field (exported as `AGENT_MODEL`) |
 | vLLM (self-hosted) | `http://your-vllm-host:8000` | `ANTHROPIC_API_KEY` only if your server needs one |
 | llm-d (self-hosted) | `http://your-llm-d-host:8000` | `ANTHROPIC_API_KEY` only if your endpoint needs one |
-| watsonx.ai | `https://us-south.ml.cloud.ibm.com/ml/gateway/v1` | `ANTHROPIC_API_KEY` (IBM Cloud API key) and `WATSONX_PROJECT_ID`. watsonx auth is an IAM-minted JWT, not a raw bearer key — your local Claude-Code setup or a small local proxy handles the token exchange. |
+| watsonx.ai | `http://your-watsonx-proxy:4000` | `ANTHROPIC_API_KEY` only if your proxy needs one. A proxy of your own (LiteLLM, for example) is required: the watsonx gateway (`https://us-south.ml.cloud.ibm.com/ml/gateway/v1`) takes an IAM-minted JWT, not a raw API key, and OpenAI-style requests, not Claude Code's, so its address does not work here. The IBM Cloud API key and `WATSONX_PROJECT_ID` go in the proxy's own settings. |
 
 Everything in the `litellm` row above applies to all four: the binary launched
 is `claude`, the confinement posture is claude's, and the flavor names sit
@@ -64,7 +64,7 @@ before the allowlist check.
 
 **Do not confuse the watsonx.ai flavor with the `bob` backend.** The
 watsonx.ai flavor is the watsonx.ai *inference gateway* (an OpenAI-compatible
-endpoint serving IBM Granite models) reached through Claude Code + LiteLLM.
+endpoint serving IBM Granite models) reached through Claude Code + your own proxy.
 `bob` is IBM's **watsonx Code Assistant CLI** — a separate coding CLI with its
 own auth (`HIVE_BOB_API_KEY`/`BOBSHELL_API_KEY`, see the `bob` row above).
 
