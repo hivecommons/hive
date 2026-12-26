@@ -489,7 +489,13 @@ type AgentProcess struct {
 	// turn_loss.go.
 	TurnLoss        TurnLoss
 	actionNudgeSent bool // no-action watchdog: at most one action nudge per kick
-	ActionNudges    int  // total prose-only-response action nudges sent (surfaced to the dashboard)
+	// lastWatchdogNudge is the text the post-kick watchdog last typed into
+	// the pane since the most recent kick ("continue" or the action nudge).
+	// Trajectory review reads it next to LastKickMessage, so work the nudge
+	// asked for is not judged against the kick alone (#27106). A new kick
+	// clears it.
+	lastWatchdogNudge string
+	ActionNudges      int // total prose-only-response action nudges sent (surfaced to the dashboard)
 	// KickOutcome is how the most recent kicked turn ENDED (#7421): a
 	// clarifying question, a policy stand-down, an explicit nothing-produced
 	// report, or plain "ended". Settled(LastKick) is false while the current
