@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.427.0)
+
+### Added
+
+- Added `read_surface.block_pr_listing`, an opt-in list of agent lanes whose open-pull-request enumeration the GitHub proxy refuses whether it comes from `gh pr list`, `gh search prs`, `gh api`, GraphQL or `curl`, including through the REST issues collections, which return pull requests too; one pull request by number, closed and merged pull requests over REST, searches with terms and the exact `hive-baseline-check.sh` sibling lookup keep working (hivecommons/hive#27104).
+
 ## 2026-12-26 (v6.426.3)
 
 ### Fixed
