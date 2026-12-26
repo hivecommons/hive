@@ -859,6 +859,21 @@ func relayRefusalCIReportingStall(refusal, fullRepo string, pr github.PullReques
 	return &observation
 }
 
+// eligibleCIReportingStall is the recorded stall behind an eligible verdict
+// whose CI still reads pending: the hive's own PRs take no relay refusal, so
+// relayRefusalCIReportingStall never sees theirs, and the merge step waits on
+// the check all the same. Display only (MergeVerdict.CIReportingStall).
+func eligibleCIReportingStall(fullRepo string, pr github.PullRequest) *github.CIReportingObservation {
+	if pr.CIStatus != "pending" || strings.TrimSpace(pr.HeadSHA) == "" {
+		return nil
+	}
+	observation, ok := ciReportingStallFor(fullRepo, pr.Number, pr.HeadSHA)
+	if !ok || observation.State != "stalled" || !strings.EqualFold(observation.HeadSHA, pr.HeadSHA) {
+		return nil
+	}
+	return &observation
+}
+
 // relayRefusalNoLaneMerges reports a relay refusal no Hive lane will ever
 // clear on its own: one that needs a maintainer (relayRefusalNeedsMaintainer),
 // the lane switched off (automerge.RelayLaneReasonDisabled) or scoped to
@@ -2217,6 +2232,9 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 					})
 				}
 			}
+		}
+		if verdict.State == github.MergeVerdictEligible {
+			verdict.CIReportingStall = eligibleCIReportingStall(fullRepo, pr)
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)
 		verdicts[github.MergeVerdictKey(pr)] = verdict

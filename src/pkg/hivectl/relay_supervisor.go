@@ -477,6 +477,9 @@ type RelayStartOptions struct {
 	Launcher string
 	// QuotaReserve is this run's reserve percentage; empty keeps the saved one.
 	QuotaReserve string
+	// Memory is this run's container memory limit, such as 6g or none; empty
+	// keeps HIVE_CONTAINER_MEMORY.
+	Memory string
 	// Wait bounds how long start waits for the relay's first status.
 	Wait time.Duration
 	// lock is the held launch lock the supervisor inherits.
@@ -634,6 +637,10 @@ func startSupervisorProcess(opts RelayStartOptions) (<-chan error, error) {
 	}
 	if opts.QuotaReserve != "" {
 		cmd.Env = append(cmd.Env, RelayQuotaReserveEnv+"="+opts.QuotaReserve)
+	}
+	if opts.Memory != "" {
+		// The last value wins over the one in this process's environment.
+		cmd.Env = append(cmd.Env, "HIVE_CONTAINER_MEMORY="+opts.Memory)
 	}
 	if opts.lock != nil {
 		// ExtraFiles[0] is descriptor 3 in the supervisor.
