@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.428.0)
+
+### Added
+
+- Digest-verifiable deployment: spokes report the registry digest their pod actually runs (pod status `imageID`) on the heartbeat as `image_digest`, the hub compares it against the digest the spoke's tracked release channel currently resolves to, and the My Hives version pill and the spoke's own version badge and release-status panel show `verified` or `drifted` with the reason in the hover; every unknown state (old spoke, missing `get pods` RBAC, unresolved channel, digest pin) shows nothing rather than drift. A release-channel switch that has been sent to the spoke also settles on a digest match, and newly provisioned spokes' `hive-self-upgrade` Role gains `get` on `pods` in their own namespace to read the pod status, while existing spokes keep today's behaviour until re-provisioned (#26127).
+
 ## 2026-12-26 (v6.427.2)
 
 ### Fixed
