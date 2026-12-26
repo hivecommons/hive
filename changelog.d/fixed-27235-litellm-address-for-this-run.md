@@ -1,0 +1,1 @@
+- `hivectl relay start` and `just contribute-hive-instance` now use a `HIVE_LITELLM_ENDPOINT` set in the environment they are started from instead of the address an earlier setup saved, so the inference key and the address belong to the same server, and a `litellm` relay prints which server it uses ([#27235](https://github.com/hivecommons/hive/issues/27235)).
