@@ -222,6 +222,9 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 		// push reports its refusals through $HIVE_FIX_PUSH.
 		b.WriteString(fixPRRefusedPushRule)
 	}
+	if len(prs) == 1 && mode == fixqueue.ModeBoundary {
+		b.WriteString(fixPRNoWorkRule)
+	}
 	switch mode {
 	case fixqueue.ModeSpawn:
 		b.WriteString("\nThis task runs in a parallel fix session; your primary session keeps its current task.\n")
@@ -1582,7 +1585,7 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 		dispatchedAt = d.At
 		for _, it := range d.Items {
-			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom, ReleasedToQueue: it.ReleasedToQueue})
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, HeadSHA: it.HeadSHA, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom, ReleasedToQueue: it.ReleasedToQueue})
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
@@ -1642,6 +1645,10 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		refused = h.noteLentPushRefused(user, taskID, lentKey, msg)
 	} else if !blocked {
 		refused = len(h.recordFixPushHold(c, taskID, prs, reason)) > 0
+	}
+	if !refused && relayPush != fixPushPushed {
+		// Before the dispatch is settled: the next hand-out can follow at once.
+		h.recordFixNoWork(c, prs, msg)
 	}
 	settled := false
 	if refused {
