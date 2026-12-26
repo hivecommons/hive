@@ -1,1 +1,0 @@
-- The PR-overlap trial-merge sweep now stops for the pass when the host cannot start git (fork/exec failing with EAGAIN or ENOMEM) and logs one WARN per episode instead of a WARN per repository per pass, so host process exhaustion no longer self-reports as `unclassified_error_repeated` ([#27260](https://github.com/hivecommons/hive/issues/27260)).
