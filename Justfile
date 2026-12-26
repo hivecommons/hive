@@ -1407,11 +1407,12 @@ contribute-hive backend="" mode="docker": check-version
         fi
       fi
     fi
-    # opencode runs headless only (HEADLESS_ONLY_BACKENDS in
-    # bin/contributor-relay.js, the container entrypoint): the host side must
-    # agree, in container mode too, or it offers a `tmux attach` to a container
-    # with no session and takes the interactive krun branch.
-    if [[ "$BACKEND" == "opencode" ]]; then
+    # opencode and openhands run headless only: opencode is in
+    # HEADLESS_ONLY_BACKENDS in bin/contributor-relay.js, and the container
+    # entrypoint forces both. The host side must agree, in container mode too,
+    # or it offers a `tmux attach` to a container with no session and takes
+    # the interactive krun branch.
+    if [[ "$BACKEND" == "opencode" || "$BACKEND" == "openhands" ]]; then
       export CONTRIBUTOR_MODE=headless
     fi
     # MLX-only launch override: preserve an explicit selection over saved profiles.
