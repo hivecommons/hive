@@ -570,6 +570,28 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 		c.recordMergeFailure(path, req, attempts, err.Error(), nowFn)
 		return
 	}
+
+	// A PR parked on a person (needs-human, or a needs-decision parking
+	// stage) is never landed on an agent's request, whatever its author,
+	// its CI or the review verdict says (hivecommons/hive#27116: a
+	// hive-authored PR parked with needs-human and stage/085 was landed
+	// because none of the gates below reads these labels). The labels are
+	// read live from the PR the fetch above just returned, so a stale
+	// merge-eligible list cannot authorize a park that landed after it was
+	// written, and a park a person lifted (directly, or through
+	// /hive approve / /hive decision, which remove the labels) stops
+	// refusing on the very next request. Checked before the destination
+	// lease and the optional branch-update so a refused PR receives no
+	// push. A denial is terminal: no retry lifts a person's park.
+	if park := PersonParkLabel(issueLabelNames(destination.Labels)); park != "" {
+		reason := fmt.Sprintf("label:%s parks this pull request on a person; the relay merges it only after the label is lifted (a person's, or a trusted merger's /hive approve or /hive decision), never on an agent's request", park)
+		c.recordWriteAudit(AuditActionMergeRequestRefused, InvocationMeta{Agent: req.Agent},
+			WriteTarget{Repo: req.Repo, Number: req.Number},
+			"sha", req.ExpectSHA,
+			"reason", reason)
+		c.denyMergeRequest(path, req, reason, nowFn)
+		return
+	}
 	ctx, releaseDestination, err := AcquireDestinationMerge(ctx, DestinationMergeDirectory(), owner+"/"+repoName, destination.GetBase().GetRef())
 	if err != nil {
 		if !errors.Is(err, ErrDestinationMergeBusy) {

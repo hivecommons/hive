@@ -56,7 +56,7 @@ Publishing is monotonic by workflow run number. Every successful multi-arch buil
 
 Short-SHA tags are retained as a bounded rollback/debug window, not forever. The scheduled GHCR pruning workflow deletes only old package versions whose complete tag set is one or more 7-hex short-SHA tags, after 90 days. Versions still carrying any moving tag (`v4-latest`, `latest`, `stable`, `candidate`, `edge`, or future channel names) are never deleted by that cleanup.
 
-Pinning a hive back to one of those short-SHA builds for all three images, and verifying by digest that the pin landed on the running spoke, is the [digest-verifiable rollback](release-rollback.md) runbook. Switching channels (below) is not a rollback: a channel is a moving tag, and the switch is judged complete when the heartbeat reports a matching *tag*, not a matching digest.
+Pinning a hive back to one of those short-SHA builds for all three images, and verifying by digest that the pin landed on the running spoke, is the [digest-verifiable rollback](release-rollback.md) runbook. Switching channels (below) is not a rollback: a channel is a moving tag, and the switch is judged complete when the heartbeat reports a matching *tag* — or, for spokes that report the digest their pod actually runs, a matching *digest* against the channel's currently resolved one, once the hub has sent the switch instruction (#26127).
 
 ## Switching a hive to a channel
 
@@ -81,7 +81,7 @@ POST /api/saas/hives/{id}/switch-branch
 {"branch": "stable"}
 ```
 
-The hive's image is set to `ghcr.io/hivecommons/hive:stable` (via kubectl for reachable hosted spokes, or delivered on the next heartbeat otherwise). The switch is considered complete when the spoke's heartbeat reports an image ref whose tag matches the channel ([#3761](https://github.com/hivecommons/hive/pull/3761)).
+The hive's image is set to `ghcr.io/hivecommons/hive:stable` (via kubectl for reachable hosted spokes, or delivered on the next heartbeat otherwise). The switch is considered complete when the spoke's heartbeat reports an image ref whose tag matches the channel ([#3761](https://github.com/hivecommons/hive/pull/3761)); a spoke that reports the digest its pod actually runs also settles the switch when that digest matches the channel's currently resolved digest after the hub has sent the switch instruction, falling back to the tag check whenever the spoke reports no digest or the channel is unresolved (#26127). If the spoke still reports its old tag 10 minutes after the instruction, the hub sends it again, even when the digest matches.
 
 Because a channel tag is a moving (mutable) tag, a channel-tracking hive is auto-upgraded differently from a `-latest` branch tag (which stays on its moving tag and is not covered by this pin, so it remains exposed to tag-churn livelock): spoke-delivered upgrades pin the roll to the target's immutable per-SHA image rather than rolling on the moving `:stable` tag, so tag churn cannot livelock a rollout ([#26212](https://github.com/hivecommons/hive/issues/26212)); the hub still tracks the hive's channel.
 
@@ -94,6 +94,8 @@ A channel is a moving pointer, so the dashboard shows what it currently points a
 - `stable (v6)` — the channel currently resolves to a build of branch `v6`;
 - `stable (49e53e6)` — the channel resolves to a digest the hub could not attribute to a tracked branch (short digest shown);
 - `stable (?)` — the channel tag could not be resolved on GHCR at all.
+
+Beside the running short SHA, the row also carries the digest-verifiable verdict when the spoke reports the digest its pod actually runs: `✓ verified` (the running digest matches the channel's currently resolved digest) or `✗ drifted` (both known and different — a stale pod, a partially rolled deployment, a retag mid-switch, or the channel has advanced and the hive has not upgraded yet, waiting on its schedule, paused, or manual), with both digests in the hover (#26127). No verdict renders for spokes too old to report a digest, unresolved channels or digest-pinned hives.
 
 Resolution is live: the hub HEADs the GHCR manifests for each tracked branch's `-latest` tag and each channel tag, and matches digests ([#3742](https://github.com/hivecommons/hive/pull/3742)). Results are cached for 5 minutes; an unresolved refresh is never cached, so a transient GHCR blip retries on the next poll rather than latching `unknown` for the TTL ([#3721](https://github.com/hivecommons/hive/pull/3721)). If channel rows render as `unknown`, grep the hub log for `channel resolve:` — each failure path logs a WARN naming the cause (token failure, 401/403 package permission, 404 tag never published).
 
@@ -149,6 +151,8 @@ The hive's tracked channel is stored hub-side in the per-hive metadata record (`
 ## Spoke navbar badge
 
 A spoke running a channel image shows both delivery dimensions in its own dashboard version badge: for example, `a1b2c3d · stable (v6) · floating`. The linked short SHA identifies the running build, `stable (v6)` identifies the release channel and built-from branch, and `floating` confirms that the Deployment follows a mutable tag (typically only between a channel switch and the first upgrade: after an upgrade a channel follower sits on a per-SHA tag and renders as `a1b2c3d · v6 · pinned`). `candidate` and `edge` are displayed the same way when reported by the backend. A branch tag such as `v6-latest` renders as `a1b2c3d · v6 · floating`, while a SHA tag or digest pin renders as `a1b2c3d · v6 · pinned`.
+
+When the spoke reports the digest its pod actually runs (pod status `imageID`, heartbeat `image_digest`) and the hub resolves its tracked channel to a digest, the badge and the release-status panel also carry the digest-verifiable verdict: `✓ verified` when the running digest matches the channel's current digest, `✗ drifted` with both digests in the hover when they differ (#26127). The verdict compares only against the channel's *current* digest, so `✗ drifted` also appears when the channel has advanced and the hive has not upgraded yet — waiting on its upgrade schedule, paused, or on manual upgrade — not only when a rollout is broken. The verdict is computed on the hub — it is the one that resolves the channel — and delivered back on the heartbeat policy. Every unknown state (a spoke too old to report a digest or without `get pods` RBAC, an unresolved channel, a digest pin, a hub too old to compute it) renders nothing rather than drift, so an old spoke's badge is unchanged.
 
 The tooltip includes the running SHA, channel when present, built-from branch, authoritative Deployment image ref, and tracking mode. The spoke derives both channel and tracking mode server-side from its cached in-cluster Deployment image lookup; browser code does not infer mutability from tag strings. If the Deployment cannot be read (for example, during a plain `docker run`) or its image ref is malformed, the badge says `tracking unknown` and the API does not expose the untrusted ref. This preserves the distinction between unknown provenance and an intentional pin. The channel portion was introduced by [#3762](https://github.com/hivecommons/hive/pull/3762); the tracking detail is specified by [#6321](https://github.com/hivecommons/hive/issues/6321).
 
@@ -323,8 +327,9 @@ contains solely 7-hex short-SHA tags. A version with any moving tag
 is never deleted by that cleanup.
 
 For rollback, pin all three images and verify running **digests**, using
-[digest-verifiable rollback](release-rollback.md). A channel switch confirms
-the heartbeat's matching **tag**, not a matching digest.
+[digest-verifiable rollback](release-rollback.md). A channel switch is confirmed by the heartbeat's matching **tag**, or, for a
+spoke that reports its running digest, by that digest matching the channel's
+current digest after the switch instruction was sent (#26127).
 
 ## Channel-aware upgrade targeting
 

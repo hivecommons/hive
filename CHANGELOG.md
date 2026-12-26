@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.427.2)
+
+### Fixed
+
+- The merge-request relay no longer lands a pull request parked on a person — one wearing `needs-human` or a needs-decision parking stage (`stage/085-needs-decision`, `stage/045-needs-decision`) — on an agent's request, whatever its author, CI or review verdict says: the labels are read live from the pull request at merge time, so a park that landed after the governor wrote `merge-eligible.json` still refuses, and a park a person lifts (directly, or through `/hive approve` / `/hive decision`) admits the next request; the merge-eligible classifier leaves such pull requests out of the MERGE-ELIGIBLE list for the same reason (hivecommons/hive#27116).
+
 ## 2026-12-26 (v6.427.1)
 
 ### Fixed

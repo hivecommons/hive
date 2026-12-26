@@ -91,6 +91,28 @@ const PossiblyExistsStageLabel = config.PossiblyExistsStageLabel
 // request was already available and the gate comment says where.
 const AlreadyExistsLabel = "already-exists"
 
+// PersonParkLabel returns the first label among labels that parks a pull
+// request on a person — `needs-human`, or a needs-decision parking stage
+// (`stage/085-needs-decision`, or the issue-side `stage/045-needs-decision`
+// spelling a hook may have left on it) — lower-cased, or "" when none does.
+// While one stands, no Hive merge lane and no merge-request relay may land
+// the PR however green it is: every lane's label gate refuses it
+// (labelBlockReason), and the relay must not land it on an agent's request
+// (hivecommons/hive#27116). A person releases the park by lifting the label
+// — directly, or through `/hive approve` / `/hive decision`, which lift the
+// park labels themselves — so a reader that re-reads the labels live, as the
+// merge relay does, admits the PR again exactly when the release happened.
+func PersonParkLabel(labels []string) string {
+	for _, label := range labels {
+		lower := strings.ToLower(strings.TrimSpace(label))
+		switch lower {
+		case issueNeedsHumanLabel, strings.ToLower(NeedsDecisionStageLabel), strings.ToLower(PRNeedsDecisionStageLabel):
+			return lower
+		}
+	}
+	return ""
+}
+
 // legacyDecisionLabels are the retired park labels the stage label replaced
 // and whose repo DEFINITIONS are deleted once nothing carries them. The
 // pre-045 `stage/085-needs-decision` is not among them: on an issue it is

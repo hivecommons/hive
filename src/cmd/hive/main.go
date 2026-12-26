@@ -6140,6 +6140,13 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// SHA tag (which can never receive a rolling upgrade) from one
 				// riding <branch>-latest. Empty off-cluster — never guessed.
 				ImageRef: spoke.TimedSection("image_ref", spoke.SelfDeploymentImage),
+				// The digest the running pod actually pulled (pod status
+				// imageID), cached the same way. ImageRef is what the
+				// Deployment spec ASKS for; this is what the kubelet
+				// delivered, which is what a channel verdict can be proven
+				// against (#26127). Empty off-cluster or without pod-read
+				// RBAC — the hub reads it as no-signal, never drift.
+				ImageDigest: spoke.TimedSection("image_digest", spoke.SelfPodImageDigest),
 				// The GitHub instance this spoke actually runs against. Only
 				// the spoke knows this for certain: a hive's GitHub can differ
 				// from its cluster's default, so the hub cannot infer it.
