@@ -30,8 +30,9 @@ const githubCompareStatusDiverged = "diverged"
 // unknown rather than paged. Any failure is also unknown, never an error: the
 // planner then sends the delta instruction without a file list.
 //
-// When the commits between the heads are all the hive's own merges of the
-// base (reviewBaseSyncParents), it also reads the PR's own files and the
+// When the commits on the first-parent path from the new head back to the
+// reviewed head are all the hive's own merges of the base
+// (reviewBaseSyncParents), it also reads the PR's own files and the
 // base's side of the merge, so the planner can carry an approve across the
 // hive's update-branch (DeltaDiff.BaseSync,
 // projectbluefin/fsdk-containers#482). That is two more compares, only for

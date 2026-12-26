@@ -56,7 +56,7 @@ func TestReviewDeltaDiffBaseSyncListsTheBaseCommits(t *testing.T) {
 			c, _ := rdServer(t, compares)
 			d := c.ReviewDeltaDiff(context.Background(), "acme/app", "main", rdPrev, rdMerge)
 			if !d.Known || d.BaseSync != tc.want || d.BaseSyncOnly() != tc.want {
-				t.Fatalf("Known=%v BaseSync=%v BaseSyncOnly=%v, want true %v %v", d.Known, d.BaseSync, d.BaseSyncOnly(), tc.want, tc.want)
+				t.Fatalf("Known=%v BaseSync=%v BaseSyncOnly=%v, want Known=true BaseSync=%v BaseSyncOnly=%v", d.Known, d.BaseSync, d.BaseSyncOnly(), tc.want, tc.want)
 			}
 		})
 	}
