@@ -3165,9 +3165,21 @@ function activateTab(t,push){
     try{ccLoadWall();ccInitWallForm();}catch(e){console.error('ccLoadWall failed',e);}
     // Collapsed by default (#10919): fetch only once the panel is open, so a
     // viewer who never expands it does not pay for the request on every load.
-    try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
-    try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
-    try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    // Deferred by one microtask: on a direct /contribute/operations load this
+    // block runs from the deep-link activateTab while the script is still
+    // evaluating (#27159), before the vars these loaders read a few thousand
+    // lines below get their values. Called at that point, effSampleQuery threw
+    // on the unassigned effectiveModelsSample and the outcomes fetch ran with
+    // window=undefined and a NaN seq that the later contributorOutcomesSeq=0
+    // assignment discarded, so both panels stuck on their Loading placeholder.
+    // A microtask runs only once the script has finished evaluating and every
+    // var holds its value; a click can never reach here mid-eval, so nothing
+    // else changes timing.
+    Promise.resolve().then(function(){
+      try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
+      try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
+      try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    });
   }
   // Leaderboard hydrates client-side on first open — read-only, no role gate.
   // The standings and the standing strip are independent: a throw in one must
