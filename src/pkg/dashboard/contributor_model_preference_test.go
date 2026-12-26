@@ -170,3 +170,57 @@ func TestModelPreferenceSetting(t *testing.T) {
 		}
 	}
 }
+
+// A save refused for its model preference applies none of its other fields.
+func TestModelPreferenceRefusedSaveAppliesNothing(t *testing.T) {
+	srv := newFullServer(t)
+	hub := &srv.deps.Config.Hub
+	hub.ContributeSuspended = false
+	hub.ContributeAllowModels = []string{"claude-*"}
+	req := httptest.NewRequest(http.MethodPut, "/api/config/governor/hub",
+		strings.NewReader(`{"contribute_suspended":true,"contribute_allow_models":["gpt-*"],"contribute_model_preference":["/gpt-(/"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	markOwnerRequest(req)
+	srv.handleGovernorHub(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("an invalid pattern = %d, want 400", w.Code)
+	}
+	if hub.ContributeSuspended || !slices.Equal(hub.ContributeAllowModels, []string{"claude-*"}) {
+		t.Fatalf("after a refused save: suspended %t, allowed models %q, want the live settings unchanged", hub.ContributeSuspended, hub.ContributeAllowModels)
+	}
+}
+
+// Bob's turn among equally preferred workers also keeps the item from a less
+// preferred one. When it lapses, carol's preferred worker must not have the
+// item kept from that worker for a second bound.
+func TestModelPreferenceWaitsOneBoundAfterATurn(t *testing.T) {
+	r := newContributorRotation("")
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	ask := func(login string, rank int) {
+		r.Ask(rotationAsk{Role: rotationTestRole, Worker: login + "-w1", Login: login, Rank: rank}, now)
+	}
+	decide := func(login string, rank int) rotationVerdict {
+		cfg := rotationTestSettings
+		cfg.AskerRank = rank
+		return r.Decide(rotationTestRole, login, rotationTestIssue(2), cfg, now)
+	}
+	// Carol was served last, so the next item is bob's turn.
+	ask("carol", 0)
+	r.Grant(rotationTestRole, "carol-w1", "carol", rotationTestIssue(1), false, now)
+	ask("carol", 0)
+	ask("bob", 0)
+	ask("alice", 1)
+	if v := decide("carol", 0); !v.Withheld || v.For != "bob" {
+		t.Fatalf("setup: carol's verdict = %+v, want the item kept for bob's turn", v)
+	}
+	if v := decide("alice", 1); !v.Withheld || v.For != "bob" {
+		t.Fatalf("setup: alice's verdict = %+v, want the item kept for bob", v)
+	}
+	now = now.Add(rotationTestSettings.TurnPassAfter)
+	ask("carol", 0)
+	ask("alice", 1)
+	if v := decide("alice", 1); v.Withheld {
+		t.Fatalf("alice's verdict after one bound = %+v, want the item offered to her", v)
+	}
+}
