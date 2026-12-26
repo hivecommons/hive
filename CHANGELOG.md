@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.434.0)
+
+### Added
+
+- `hivectl relay status` now says why it has no quota percentage: `quota.state` and `quota.cause` tell a signed-out AI tool from a first reading that is on its way, a reading that cannot be read and a model no quota window applies to; advertised as the `relay.status_quota_cause` capability ([#27207](https://github.com/hivecommons/hive/issues/27207)).
+- The "Connected contributor agents" card on Operations now lists who is connected and how many relays each person has open, and can be filtered by person, status or text and sorted, so one person's many relays no longer hide everyone else's (hivecommons/hive#27219).
+
+## 2026-12-26 (v6.433.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes the Activity Monitor's toolbar filters (stage chips, labels, author type, filed by, needs attention, your turn, decisions and since), and `sort: newest` with `opened_since` lists recently added issues and pull requests ([#27189](https://github.com/hivecommons/hive/issues/27189)).
+
 ## 2026-12-26 (v6.432.2)
 
 ### Fixed
