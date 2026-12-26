@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.425.1)
+
+### Fixed
+
+- The Basic View skin now shows the Customers section and its sidebar entry to beginner viewers: a skin layout can pin a section past the experience layer's level and tier matrix, and `hive/basic-view` pins `customers-section`, which it leads with, so the section is no longer hidden at every tier below L5 Intermediate; the customers role and feature gates are unchanged ([#27061](https://github.com/hivecommons/hive/issues/27061)).
+- "Let hive decide" now asks for the reviewer's re-review when every change they requested is already answered, instead of sending workers to a pull request with nothing left to fix (hivecommons/hive#27083).
+
 ## 2026-12-26 (v6.425.0)
 
 ### Added
