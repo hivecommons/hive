@@ -2388,7 +2388,7 @@ With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-ba
 
 `relay pause` and `relay hand-back` need a relay at least as new as this hivectl; an older relay ignores the request, and `pause` then fails after 15 seconds while the request stands until `relay resume`.
 
-### mcp — read your relays from an AI client
+### mcp — manage your relays from an AI client
 
 `hivectl mcp` is a Model Context Protocol server for the relays on your own computer. Your AI client starts it and talks to it over stdin and stdout; it opens no network port and needs no hive checkout. For Claude Code:
 
@@ -2398,9 +2398,19 @@ claude mcp add hive-relays -- hivectl mcp
 
 `hivectl` must be on your `PATH`; otherwise give its full path.
 
-The tools are generated from the `relay`, `hives` and `backends` commands that only read, and each returns what that command prints with `-o json`. For example, `relay_list` is `hivectl relay list`, `relay_status` is `hivectl relay status <name>` and `hives_list` is `hivectl hives list`. Commands that start, stop or change something are not offered yet. When you add a command to one of these groups, give it a line in `mcpClasses` in `src/pkg/hivectl/commands/mcp.go`; a test fails without it.
+The tools are generated from the `relay`, `hives` and `backends` commands: `relay_start` is `hivectl relay start`, and its inputs are that command's arguments and flags. So you can ask your AI client to:
 
-The tools only read. No tool returns a registration token. The server does not start inside a hive agent or a contributor relay's container. To run a hive from an AI client, use the [admin MCP](admin-mcp.md) instead.
+- show which relays run, and what each one is doing;
+- save a new relay for a hive, change its model, or delete it;
+- start three copies of a saved relay, let a relay finish its task, or stop it.
+
+A tool that ends work, can cost money, registers or deletes needs two calls. The first call changes nothing and returns the exact command, a warning and a confirm code. The second call runs it. A code works once, for ten minutes, for the same inputs. The code makes the AI client show you what it is about to do, but it cannot prove that you agreed, so leave your AI client's own permission prompts on for these tools.
+
+`relay_start` waits 2 minutes for each relay unless you set `wait`. If it reports that a relay is still starting, ask again: relays that already run are left alone.
+
+Commands that handle a registration token (`hives export`, `import` and `reissue`) and logs are not offered, and no tool returns a registration token. The server does not start inside a hive agent or a contributor relay's container. To run a hive from an AI client, use the [admin MCP](admin-mcp.md) instead.
+
+When you add a command to one of these groups, give it a line in `mcpClasses` in `src/pkg/hivectl/commands/mcp.go`, and a warning in `mcpWarnings` if it is `mcpConfirm`; a test fails without them.
 
 ### Contributor storage and adapter reference
 

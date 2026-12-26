@@ -87,11 +87,12 @@ var mcpClasses = map[string]string{
 func newMCPCommand(_ *commandEnv) *cobra.Command {
 	return &cobra.Command{
 		Use:   "mcp",
-		Short: "Let an AI client read this computer's relays over MCP (stdio)",
+		Short: "Let an AI client manage this computer's relays over MCP (stdio)",
 		Long: "Run a Model Context Protocol server on stdin and stdout, for an AI client such as Claude Code to start. " +
-			"Its tools are generated from hivectl's own relay, hives and backends commands, and offer the ones that " +
-			"only read: nothing is started, stopped or changed. The server opens no network port, and it does not " +
-			"start inside a hive agent or a contributor relay's container.",
+			"Its tools are generated from hivectl's own relay, hives and backends commands. A command that ends work, " +
+			"can cost money, registers or deletes first shows what it would do and needs a second call. Commands that " +
+			"handle a registration token are not offered. The server opens no network port, and it does not start " +
+			"inside a hive agent or a contributor relay's container.",
 		Example: "  claude mcp add hive-relays -- hivectl mcp",
 		Args:    argsNone(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
