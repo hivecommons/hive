@@ -1,1 +1,0 @@
-- The Activity Monitor's **Since** menu has *Opened in the last hour*, *day* and *week*, so you can list only recently added issues and pull requests; before, it could only hide them ([#27188](https://github.com/hivecommons/hive/issues/27188)).

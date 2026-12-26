@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.432.0)
+
+### Added
+
+- **Fleet work on the Operations tab has a New work filter**, beside Reworking PRs. It shows only the fresh issue work that contributor agents and hive agents are doing now, without PR repairs or reviews, so an operator can see what new work is moving ([#27165](https://github.com/hivecommons/hive/issues/27165)).
+- The Activity Monitor's **Since** menu has *Opened in the last hour*, *day* and *week*, so you can list only recently added issues and pull requests; before, it could only hide them ([#27188](https://github.com/hivecommons/hive/issues/27188)).
+
+### Fixed
+
+- `hivectl relay start` now passes a relay's budget, monthly spending cap, Copilot allowance and `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED` to its container, so a cap is applied and a pay-per-use relay is no longer held for a missing usage reading (hivecommons/hive#27182).
+
 ## 2026-12-26 (v6.431.1)
 
 ### Fixed
