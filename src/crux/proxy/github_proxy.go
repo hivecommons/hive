@@ -144,6 +144,11 @@ type GitHubProxy struct {
 	// reviewGuard holds the ownership seams for review-thread replies and
 	// own-comment deletes on the hive's own PRs (#19096, review_thread.go).
 	reviewGuard reviewGuardState
+	// reviewQuarantine holds the post-refusal PR write quarantine
+	// (#27102, review_thread_quarantine.go): an agent whose review-thread
+	// write was refused on a PR may not write to that PR again for a window
+	// that outlasts the rest of the kick. Zero value is usable.
+	reviewQuarantine reviewRefusalQuarantine
 
 	// repoPaused reports whether a repo ("owner/repo", as ExtractRepo yields it)
 	// is under an operator pause (#6203). Guarded because the dashboard can

@@ -1,0 +1,1 @@
+- The egress proxy now enforces a refused review-thread write: the agent it refused may not write to that PR again for the rest of the kick, so a model that ignores the refusal's "do NOT post the reply as an issue comment instead" can no longer leave a `test` comment on a person's PR that only a maintainer can delete (hivecommons/hive#27102).
