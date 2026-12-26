@@ -89,6 +89,7 @@ func stageTrackerReadSchema() map[string]any {
 		"author_kind":     map[string]any{"type": "string", "enum": stageTrackerAuthorKinds, "description": "The monitor's Author type: a person, a contributor's clanker or the hive."},
 		"filed_by":        map[string]any{"type": "string", "description": "The monitor's Filed by: the login that opened the item."},
 		"needs_attention": map[string]any{"type": "boolean", "description": "The monitor's Needs attention: asks for a decision, stalled, held, draft, needs-human or at a human-gated stage."},
+		"starred":         map[string]any{"type": "boolean", "description": "The monitor's Starred: items you starred (true) or did not star (false). Stars are per person, so this reads yours."},
 		"your_turn":       map[string]any{"type": "string", "enum": stageTrackerYourTurnArgs, "description": "The monitor's Your turn sub-filter; waiting_on_you=true is its All."},
 		"decisions":       map[string]any{"type": "string", "enum": stageTrackerDecisionArgs, "description": "The monitor's Decisions: awaiting (asks for a decision nobody has answered), acted (a person acted on it) or stuck (an answer that was not carried out)."},
 		"age":             map[string]any{"type": "string", "enum": stageTrackerAges, "description": "The monitor's Since: older than 1h, 1d or 1w (an issue from when it was opened, a pull request from its first commit), in its stage over stage-1h or stage-1d, or stale (past the stage dwell, or stalled)."},
@@ -108,6 +109,26 @@ func delegatedDecisionStatusSchema() map[string]any {
 // applied by StageTrackerReadResult so the stage counts always describe the
 // whole board.
 func StageTrackerReadPath() string { return stageTrackerPath }
+
+// StageTrackerStarsPath is the second request stage_tracker_read makes, only
+// when the caller filters by starred: the caller's own starred items.
+func StageTrackerStarsPath(args map[string]any) (string, bool) {
+	_, ok := args["starred"].(bool)
+	return "/api/stars", ok
+}
+
+// StageTrackerWithStars adds a decoded GET /api/stars answer to a decoded GET
+// /api/stage-tracker answer, for StageTrackerReadResult.
+func StageTrackerWithStars(board, stars any) any {
+	body, ok := board.(map[string]any)
+	answer, isMap := stars.(map[string]any)
+	if !ok || !isMap {
+		return board
+	}
+	out := maps.Clone(body)
+	out[stageTrackerStarredKey] = answer["stars"]
+	return out
+}
 
 // DelegatedDecisionStatusPath is the GET a "Let hive decide" job is polled at.
 func DelegatedDecisionStatusPath(args map[string]any) (string, error) {
@@ -169,6 +190,9 @@ func stageTrackerReadResultAt(data any, args map[string]any, now time.Time) (any
 	filter, err := parseStageTrackerFilter(args, now)
 	if err != nil {
 		return refuse(err.Error())
+	}
+	if filter.hasStarred {
+		filter.stars = stageTrackerStrings(body[stageTrackerStarredKey])
 	}
 	repo := stringArg(args, "repo")
 	q := strings.ToLower(stringArg(args, "q"))

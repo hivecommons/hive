@@ -45,14 +45,18 @@ var (
 	stageTrackerActedStates = []string{"waiting", "addressed", "stuck", "pending", "failed", "executing", "blocked"}
 )
 
+// stageTrackerStarredKey is where StageTrackerWithStars puts the caller's
+// starred items: lowercase owner/repo#N keys.
+const stageTrackerStarredKey = "caller_starred"
+
 // stageTrackerActedStuckDefault is STAGE_TRACKER_ACTED_STUCK_DEFAULT_S.
 const stageTrackerActedStuckDefault = 30 * time.Minute
 
 type stageTrackerFilter struct {
-	stages, labels                                             []string
+	stages, labels, stars                                      []string
 	authorKind, filedBy, age, yourTurn, decisions, sortBy, dir string
 	openedSince                                                time.Time
-	attention, hasAttention                                    bool
+	attention, hasAttention, starred, hasStarred               bool
 }
 
 func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFilter, error) {
@@ -119,6 +123,11 @@ func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFi
 			return f, fmt.Errorf("needs_attention must be true or false")
 		}
 	}
+	if v, ok := args["starred"]; ok && v != nil {
+		if f.starred, f.hasStarred = v.(bool); !f.hasStarred {
+			return f, fmt.Errorf("starred must be true or false")
+		}
+	}
 	return f, nil
 }
 
@@ -174,6 +183,9 @@ func (f stageTrackerFilter) matches(item map[string]any, board []any, dwell map[
 	if f.hasAttention && (stageTrackerNeedsDecision(item) || stageTrackerNeedsAttention(item)) != f.attention {
 		return false
 	}
+	if f.hasStarred && slices.Contains(f.stars, stageTrackerStarKey(item)) != f.starred {
+		return false
+	}
 	if f.yourTurn != "" {
 		if waiting, _ := item["waiting_on_you"].(bool); !waiting || !slices.Contains(stageTrackerYourTurnKinds[f.yourTurn], stringField(item, "wait_kind")) {
 			return false
@@ -189,6 +201,11 @@ func (f stageTrackerFilter) matches(item map[string]any, board []any, dwell map[
 		}
 	}
 	return f.age == "" || stageTrackerAgeMatches(item, f.age, board, dwell, now)
+}
+
+// stageTrackerStarKey is hamStarKey: how the star store names an item.
+func stageTrackerStarKey(item map[string]any) string {
+	return strings.ToLower(stringField(item, "repo")) + "#" + strconv.Itoa(intField(item, "number"))
 }
 
 // stageTrackerChipOf is stageTrackerRowStage: the one stage chip an item is
