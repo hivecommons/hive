@@ -218,8 +218,8 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 		// signal as every other role instead of a scheduler-only entry
 		// point. A role of any other class (dedupe resolves, brainstorm is
 		// unclassified, supervisor never runs) keeps its none lane: its
-		// turns are not paced by the governor's Clanker cadence, so a
-		// cadence lane would offer a turn on every poll.
+		// turns are not governor-paced Clanker work, so there is no due-turn
+		// item for a cadence lane to serve.
 		if cfg.AgentQueueEffect(role) == config.QueueEffectProduces {
 			return clankerLane{Kind: clankerLaneCadence, Source: cadenceLaneSource}
 		}

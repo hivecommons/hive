@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // The cadence lane (hivecommons/hive#26319 step 5): "turn due" as a lane
@@ -20,17 +22,24 @@ import (
 // not due or that Drain mode holds".
 //
 // The lane expresses the governor's own decision (role_cadence.go), so
-// nothing here re-derives due-ness:
+// nothing here re-derives due-ness. One addition is the lane's own minimum
+// spacing (cadenceLaneMinTurnInterval): a role the governor paces with
+// nothing (no cadence set, an on-demand agent, a continuous cadence, a class
+// off clanker_cadence_classes) would otherwise be offered a new turn on
+// every poll, so the lane holds the next turn until the minimum has elapsed
+// since the last turn's start.
 //
 //   - GET /api/contribute/role-work?role=<role> answers lane "cadence" with
 //     exactly ONE item while a turn may start (offerable_total 1, the number
 //     a queue-depth autoscaler scales on) and ZERO items while the cadence
-//     holds it, with the cadence block saying when the next turn is due.
-//     Drain mode is decided before the lane switch like every other lane and
-//     answers refusal producer_drain with zero offerable items.
+//     — or, for an unpaced role, the lane's minimum — holds it, with the
+//     cadence block saying when the next turn is due. Drain mode is decided
+//     before the lane switch like every other lane and answers refusal
+//     producer_drain with zero offerable items.
 //   - POST /api/contribute/role-work/claim on the turn item IS the start of
 //     the turn: the claim is refused with the cadence's own reason while the
-//     role is not due, and a successful claim starts the role's turn record
+//     role is not due (and with the lane's while its minimum holds an
+//     unpaced role), and a successful claim starts the role's turn record
 //     (transport "lane"), which restarts the cadence clock exactly as an
 //     allowed producer-allowed answer does. The claim answer carries the
 //     turn_id.
@@ -66,6 +75,24 @@ const (
 	// cadenceLaneSource is the lane table's Source sentence for the cadence
 	// lane.
 	cadenceLaneSource = "the role's due turns: one turn item while the governor's cadence for the role allows a turn to start"
+	// cadenceLaneMinTurnInterval is the least spacing the cadence lane puts
+	// between the STARTS of two turns of a role the governor's cadence does
+	// not pace itself: no mode sets a cadence for the role, its hive agent
+	// is on demand, its class is off governor.clanker_cadence_classes, or
+	// the cadence is continuous. Each of those answers "due" on every ask,
+	// so without this floor the lane would offer the turn again on the very
+	// next poll (POLL_SEC, a minute by default) the moment a turn is
+	// released, and a lane worker would run turns back to back, each allowed
+	// to file HIVE_PRODUCER_MAX_ISSUES issues — before the lane, these roles
+	// were paced by their CronJob schedule. A governor cadence that does
+	// pace the role (interval, times or cron) always wins: the floor applies
+	// only when the governor sets no such cadence, so it never holds a turn
+	// the operator's own cadence has made due.
+	cadenceLaneMinTurnInterval = time.Hour
+	// refusalCadenceLaneMinInterval is the cadence lane's refusal while its
+	// own minimum spacing holds the role's next turn: the governor's
+	// decision paces the role with nothing, so the lane paces it instead.
+	refusalCadenceLaneMinInterval = "cadence_lane_min_interval"
 )
 
 // clankerCadenceTurnIs reports whether repo/number address the cadence lane's
@@ -74,23 +101,76 @@ func clankerCadenceTurnIs(repo string, number int) bool {
 	return number == clankerCadenceTurnNumber && normalizeClankerLaneRepo(repo) == clankerCadenceTurnRepo
 }
 
-// cadenceLaneTurnDue reports whether the cadence lane may offer the role's
-// turn item right now: the governor's decision for the role is due (a role
-// the governor does not hold to a cadence is always due, exactly as its
-// producer-allowed answer is).
+// cadenceLaneTurnDue reports whether the governor's own decision allows a
+// turn of the role to start right now (a role the governor does not hold to
+// a cadence is always due, exactly as its producer-allowed answer is).
 func cadenceLaneTurnDue(cadence roleCadenceInfo) bool {
 	return !cadence.Enforced || cadence.Due
 }
 
+// cadenceLaneUnpaced reports whether the governor's decision paces the role
+// with nothing: the role's class is off governor.clanker_cadence_classes
+// (Enforced false), the hive agent is on demand, no mode names a cadence for
+// the role, or the cadence is continuous. Each of those stays due on every
+// ask, so the cadence lane paces such a role with its own minimum
+// (cadenceLaneMinTurnInterval); a cadence the governor does run (interval,
+// times or cron) already paces the role, and the lane never adds the floor
+// on top of it.
+func cadenceLaneUnpaced(cadence roleCadenceInfo) bool {
+	if !cadence.Enforced {
+		return true
+	}
+	if cadence.Source == roleCadenceSourceOnDemand || cadence.Source == config.RoleCadenceSourceUnset {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(cadence.Cadence), config.CadenceModeContinuous)
+}
+
+// cadenceLaneDecision is the governor's decision for role with the lane's
+// own minimum spacing applied: due exactly when a turn may start through the
+// lane, with the decision returned as the listing should carry it — the
+// governor's own refusal and next-due time while the cadence holds the role,
+// the lane's while its minimum does. The minimum is measured from the last
+// turn's start, whichever entry point took the turn (they share the turn
+// ledger), and applies only when the governor paces the role with no cadence
+// of its own (cadenceLaneUnpaced). Without it, an unpaced role's lane worker
+// would start a new turn one POLL_SEC after releasing the previous one.
+func (s *Server) cadenceLaneDecision(role string, now time.Time) (bool, roleCadenceInfo) {
+	cadence := s.roleCadenceFor(role, now)
+	if !cadenceLaneTurnDue(cadence) {
+		return false, cadence
+	}
+	if !cadenceLaneUnpaced(cadence) {
+		return true, cadence
+	}
+	last, _ := s.roleTurns().get(role)
+	if last.StartedAt.IsZero() {
+		return true, cadence
+	}
+	dueAt := last.StartedAt.Add(cadenceLaneMinTurnInterval)
+	if !now.Before(dueAt) {
+		return true, cadence
+	}
+	held := cadence
+	held.Due = false
+	held.Refusal = refusalCadenceLaneMinInterval
+	held.NextAllowedAt = dueAt.UTC().Format(time.RFC3339)
+	held.Reason = "the governor sets no interval cadence for " + cadence.Role + " in " + cadence.Mode +
+		" mode, so the cadence lane paces its turns at least " + cadenceLaneMinTurnInterval.String() +
+		" apart; its last turn started " + last.StartedAt.UTC().Format(time.RFC3339) + ", so the next is due " + held.NextAllowedAt
+	return false, held
+}
+
 // cadenceLaneOfferable is how many items the cadence lane offers for role at
-// now: one while a turn is due, zero while the cadence holds it. It is the
+// now: one while a turn is due, zero while the cadence — or, for a role the
+// governor paces with nothing, the lane's own minimum — holds it. It is the
 // number the listing reports and the one the unregistered-runner warning
 // reads (clankerRoleLaneDemand), so both surfaces scale on the same signal.
 func (s *Server) cadenceLaneOfferable(role string, now time.Time) int {
 	if s == nil {
 		return 0
 	}
-	if !cadenceLaneTurnDue(s.roleCadenceFor(role, now)) {
+	if due, _ := s.cadenceLaneDecision(role, now); !due {
 		return 0
 	}
 	return 1
@@ -104,9 +184,9 @@ func (s *Server) cadenceLaneOfferable(role string, now time.Time) int {
 // with its holder named — the same way every lane lists a claimed row — and a
 // renewal reading the lane does not see its own turn as gone.
 func (s *Server) cadenceLaneItems(role string, now time.Time) (items []clankerRoleWorkItem, cadence roleCadenceInfo) {
-	cadence = s.roleCadenceFor(role, now)
+	due, cadence := s.cadenceLaneDecision(role, now)
 	_, held := s.clankerLaneClaims().liveClaim(role, clankerCadenceTurnRepo, clankerCadenceTurnNumber)
-	if !cadenceLaneTurnDue(cadence) && !held {
+	if !due && !held {
 		return nil, cadence
 	}
 	item := clankerRoleWorkItem{
@@ -126,11 +206,13 @@ func (s *Server) cadenceLaneItems(role string, now time.Time) (items []clankerRo
 }
 
 // cadenceTurnTitle is the one-line cadence the turn item's title carries.
+// A role with no cadence of its own is paced by the lane's minimum, so the
+// title says that instead of promising a turn on every ask.
 func cadenceTurnTitle(cadence roleCadenceInfo) string {
 	if cadence.Cadence != "" {
 		return cadence.Cadence + " in " + cadence.Mode + " mode"
 	}
-	return "no governor cadence set, every ask may run"
+	return "no governor cadence set, the lane paces turns at least " + cadenceLaneMinTurnInterval.String() + " apart"
 }
 
 // claimInCadenceLane is the cadence lane's membership check, the one
@@ -148,7 +230,7 @@ func (s *Server) claimInCadenceLane(role, repo string, number int) (canonicalRep
 	if _, live := s.clankerLaneClaims().liveClaim(role, clankerCadenceTurnRepo, clankerCadenceTurnNumber); live {
 		return clankerCadenceTurnRepo, true, true
 	}
-	if !cadenceLaneTurnDue(s.roleCadenceFor(role, time.Now().UTC())) {
+	if due, _ := s.cadenceLaneDecision(role, time.Now().UTC()); !due {
 		return clankerCadenceTurnRepo, false, true
 	}
 	return clankerCadenceTurnRepo, true, true

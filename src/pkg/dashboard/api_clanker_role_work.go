@@ -2937,10 +2937,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		}
 		if lane.Kind == clankerLaneCadence {
 			// Either the item is not the turn item, or the cadence moved
-			// under the listing (a turn started in between): the cadence's
-			// own sentence says which and when the next turn is due.
+			// under the listing (a turn started in between, or the lane's
+			// own minimum spacing now holds an unpaced role): the lane's
+			// decision says which and when the next turn is due.
 			reason = "item is not the cadence lane's turn item"
-			if cadence := s.roleCadenceFor(role, time.Now().UTC()); cadence.Enforced && !cadence.Due {
+			if due, cadence := s.cadenceLaneDecision(role, time.Now().UTC()); !due {
 				reason = cadence.Reason
 			}
 		}

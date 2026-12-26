@@ -2837,6 +2837,18 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   `producer-allowed` answer does; a claim inside the interval is refused
   with the cadence's own reason. A second worker's claim is answered `held`,
   by name, and the claim renews and lapses like every lane claim.
+- **Unpaced roles get the lane's own minimum.** A role the governor's
+  cadence paces with nothing — no cadence set, an on-demand hive agent, a
+  `continuous` cadence, or a class off `governor.clanker_cadence_classes` —
+  is "due" on every ask, so without a floor the lane would offer the turn
+  again on the next poll the moment a turn is released. The lane therefore
+  spaces such a role's turns at least one hour apart, measured from the last
+  turn's start (whichever entry point took the turn): the listing answers
+  zero items with `refusal: "cadence_lane_min_interval"` and
+  `cadence.next_allowed_at`, and a claim inside the hour is refused with the
+  same sentence. A governor cadence that does pace the role (interval, times
+  or cron) always wins — the floor never holds a turn the operator's own
+  cadence has made due, so set a cadence to pace a role differently.
 - **The release ends the turn**: the outcome becomes the turn's status and
   the optional `issues_filed` / `issues_verified` the release carries are
   recorded on the turn record, so the roster's cadence block shows the last
@@ -2868,11 +2880,12 @@ form.
 
 A role the governor does not hold to a cadence
 (`governor.clanker_cadence_classes` without its class) is always due, so its
-cadence lane offers the turn on every poll — pace such a role with its
-scheduler or its worker's poll interval, or keep its class on the list.
-`brainstorm` (no queue-effect class) and `dedupe` (`resolves`) keep their
-`none` lane for exactly that reason: their scheduled turns are not
-governor-paced Clanker work.
+cadence lane paces it with its own one-hour minimum instead of offering the
+turn on every poll — set a governor cadence for the role to pace it
+differently. `brainstorm` (no queue-effect class) and `dedupe` (`resolves`)
+keep their `none` lane for a different reason: their scheduled turns are not
+governor-paced Clanker work, so there is no due-turn item for a cadence lane
+to serve.
 
 ### Relays
 

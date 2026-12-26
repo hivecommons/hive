@@ -351,6 +351,157 @@ func TestCadenceLaneWorksWithNoCadenceConfigured(t *testing.T) {
 	}
 }
 
+// The lane's own minimum spacing (cadenceLaneMinTurnInterval): a role the
+// governor's cadence paces with nothing would otherwise be offered a new
+// turn on every poll the moment the previous one ends (a worker sleeps only
+// POLL_SEC between cycles), so the lane holds the next turn until the
+// minimum has elapsed since the last turn's START — whichever entry point
+// took that turn, because they share the turn ledger.
+func TestCadenceLaneSpacesUnpacedTurnsWithItsOwnMinimum(t *testing.T) {
+	// No governor cadence for strategist: the decision is enforced but due,
+	// the same answer producer-allowed gives.
+	s := roleWorkTestServer(t)
+
+	// No turn recorded yet: the first turn is offered.
+	var first clankerRoleWorkResponse
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=strategist", "alice")
+	if err := json.Unmarshal(rec.Body.Bytes(), &first); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("first listing: %d %s", rec.Code, rec.Body.String())
+	}
+	if first.OfferableTotal != 1 || len(first.Items) != 1 {
+		t.Fatalf("first listing = offerable %d items %d, want 1/1", first.OfferableTotal, len(first.Items))
+	}
+
+	// A turn 10 minutes ago: nothing paces the role, so the lane's own
+	// minimum holds the next turn. The listing offers nothing and says why
+	// and until when.
+	startCadenceTurn(t, s, 10*time.Minute)
+	var held clankerRoleWorkResponse
+	rec = roleWorkGet(t, s, "/api/contribute/role-work?role=strategist", "alice")
+	if err := json.Unmarshal(rec.Body.Bytes(), &held); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("held listing: %d %s", rec.Code, rec.Body.String())
+	}
+	if held.OfferableTotal != 0 || len(held.Items) != 0 {
+		t.Fatalf("listing inside the lane minimum offered work: %+v", held)
+	}
+	if held.Refusal != refusalCadenceLaneMinInterval || !strings.Contains(held.Reason, "strategist") || !strings.Contains(held.Reason, cadenceLaneMinTurnInterval.String()) {
+		t.Fatalf("held listing refusal = %q reason = %q, want %q naming the role and the minimum", held.Refusal, held.Reason, refusalCadenceLaneMinInterval)
+	}
+	if held.Cadence == nil || held.Cadence.NextAllowedAt == "" || held.Cadence.Due {
+		t.Fatalf("held listing carries no next turn time: %+v", held.Cadence)
+	}
+
+	// The demand surface reads the same zero, so an autoscaler scales the
+	// role down while the minimum holds it.
+	if got := s.clankerRoleLaneDemand("strategist"); got != 0 {
+		t.Fatalf("demand inside the lane minimum = %d, want 0", got)
+	}
+
+	// The claim is refused with the same sentence and starts no turn: the
+	// one-shot turn the minimum is measured from is still the record.
+	before, _ := s.roleTurns().get("strategist")
+	claim := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "strategist", "repo": clankerCadenceTurnRepo, "number": clankerCadenceTurnNumber, "instance": "w1"})
+	var body map[string]any
+	if err := json.Unmarshal(claim.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if claim.Code != http.StatusConflict || body["status"] != "not_in_lane" {
+		t.Fatalf("claim inside the lane minimum = %d %v, want 409 not_in_lane", claim.Code, body)
+	}
+	if reason, _ := body["reason"].(string); !strings.Contains(reason, "strategist") || !strings.Contains(reason, cadenceLaneMinTurnInterval.String()) {
+		t.Fatalf("refused claim reason = %q, want the lane minimum's sentence naming the role", reason)
+	}
+	if after, _ := s.roleTurns().get("strategist"); after.TurnID != before.TurnID || after.Transport != roleTurnTransportOneShot {
+		t.Fatalf("a refused claim changed the turn record: %+v (was %+v)", after, before)
+	}
+
+	// Past the minimum the lane offers and hands the turn again.
+	startCadenceTurn(t, s, cadenceLaneMinTurnInterval+10*time.Minute)
+	claim = roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "strategist", "repo": clankerCadenceTurnRepo, "number": clankerCadenceTurnNumber, "instance": "w1"})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim past the lane minimum = %d %s, want 200", claim.Code, claim.Body.String())
+	}
+}
+
+// Every shape of "the governor paces this role with nothing" gets the lane's
+// minimum: no cadence set, an on-demand hive agent (whose cadence the
+// governor ignores), a continuous cadence, and a class taken off
+// governor.clanker_cadence_classes (whose configured cadence stops counting).
+func TestCadenceLaneMinimumHoldsEveryUnpacedRole(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(cfg *config.Config)
+	}{
+		{"no cadence set", func(cfg *config.Config) {}},
+		{"on demand", func(cfg *config.Config) {
+			cfg.Governor.Modes = map[string]config.ModeConfig{
+				"idle": {Cadences: map[string]config.Cadence{"strategist": "2h"}},
+			}
+			agent := cfg.Agents["strategist"]
+			agent.OnDemand = true
+			cfg.Agents["strategist"] = agent
+		}},
+		{"continuous cadence", func(cfg *config.Config) {
+			cfg.Governor.Modes = map[string]config.ModeConfig{
+				"idle": {Cadences: map[string]config.Cadence{"strategist": "continuous"}},
+			}
+		}},
+		{"class off the cadence list", func(cfg *config.Config) {
+			cfg.Governor.Modes = map[string]config.ModeConfig{
+				"idle": {Cadences: map[string]config.Cadence{"strategist": "2h"}},
+			}
+			empty := []string{}
+			cfg.Governor.ClankerCadenceClasses = &empty
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := roleWorkTestServer(t)
+			tc.setup(s.deps.Config)
+
+			// No turn yet: the first turn is offered whatever paces the
+			// role.
+			if due, cadence := s.cadenceLaneDecision("strategist", time.Now().UTC()); !due || cadence.Refusal != "" {
+				t.Fatalf("decision with no turn = due %v refusal %q, want due with no refusal", due, cadence.Refusal)
+			}
+			// A turn 10 minutes ago: the lane's minimum holds the next
+			// turn, with its own refusal and a next-due time.
+			startCadenceTurn(t, s, 10*time.Minute)
+			due, cadence := s.cadenceLaneDecision("strategist", time.Now().UTC())
+			if due || cadence.Refusal != refusalCadenceLaneMinInterval || cadence.NextAllowedAt == "" {
+				t.Fatalf("decision inside the minimum = due %v refusal %q next %q, want held by %q with a next turn time", due, cadence.Refusal, cadence.NextAllowedAt, refusalCadenceLaneMinInterval)
+			}
+		})
+	}
+}
+
+// The governor's own cadence always wins over the lane's minimum: an
+// interval shorter than the floor is honored as written, so the floor never
+// holds a turn the operator's cadence has made due.
+func TestCadenceLaneMinimumYieldsToTheGovernorsOwnCadence(t *testing.T) {
+	s := cadenceLaneServer(t)
+	s.deps.Config.Governor.Modes["idle"] = config.ModeConfig{Cadences: map[string]config.Cadence{"strategist": "5m"}}
+	s.deps.Config.CompileModePolicies()
+
+	// Past the 5m cadence but inside the 1h floor: the turn is due.
+	startCadenceTurn(t, s, 10*time.Minute)
+	var listing clankerRoleWorkResponse
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=strategist", "alice")
+	if err := json.Unmarshal(rec.Body.Bytes(), &listing); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("decode listing: %d %s", rec.Code, rec.Body.String())
+	}
+	if listing.OfferableTotal != 1 || len(listing.Items) != 1 || listing.Refusal != "" {
+		t.Fatalf("listing past the cadence but inside the floor = offerable %d refusal %q, want 1/none", listing.OfferableTotal, listing.Refusal)
+	}
+	claim := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "strategist", "repo": clankerCadenceTurnRepo, "number": clankerCadenceTurnNumber, "instance": "w1"})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim past the cadence = %d %s, want 200", claim.Code, claim.Body.String())
+	}
+}
+
 // The governor mode the cadence lane reads is the hive's current mode, so a
 // mode change takes effect on the next listing.
 func TestCadenceLaneFollowsTheGovernorMode(t *testing.T) {
