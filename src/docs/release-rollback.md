@@ -188,7 +188,23 @@ the next heartbeat, so pair it with the fleet-wide upgrade pause from step 2
 and leave the pause on for as long as the rollback must hold.
 
 **Hub** (`hive-hub`). The container is named `hub`, not `hive-hub`; a `set
-image` that names the wrong container no-ops silently:
+image` that names the wrong container no-ops silently.
+
+**Before rolling the hub back below v6.379.0**, check its probes. `/healthz`
+and `/readyz` first shipped in that release
+([#26022](https://github.com/hivecommons/hive/issues/26022)); an older hub
+answers 404 on both. With the [probes the hub Deployment is required to
+carry](hub-deployment.md#health-and-readiness-endpoints), changing only the
+image leaves the pod never Ready and restarted by liveness, and `Recreate` has
+already stopped the pod that was serving. Prefer a target at v6.379.0 or
+later. Check before you touch the image:
+
+```bash
+kubectl -n hive-hub get deploy hive-hub -o \
+  jsonpath='{.spec.template.spec.containers[?(@.name=="hub")]}'
+```
+
+With a target at v6.379.0 or later, set the image:
 
 ```bash
 kubectl -n hive-hub set image deployment/hive-hub \
@@ -199,6 +215,33 @@ kubectl -n hive-hub rollout status deployment/hive-hub
 The hub's self-upgrade only ever targets the newest SHA for its branch, so a
 hub rolled back by hand stays rolled back only while hub upgrades are paused
 or hub auto-upgrade is off.
+
+If an older build is the only option and a probe names either path, change the
+image and the probes in one patch, so there is a single roll. Use the port the
+existing probes name (the binary default is `3001`), and include only the
+probes the Deployment has:
+
+```bash
+kubectl -n hive-hub patch deploy hive-hub --type strategic -p '
+spec:
+  template:
+    spec:
+      containers:
+        - name: hub
+          image: ghcr.io/hivecommons/hive-hub@sha256:<hub-digest>
+          readinessProbe: {httpGet: null, tcpSocket: {port: 3001}}
+          livenessProbe: {httpGet: null, tcpSocket: {port: 3001}}
+'
+```
+
+A `startupProbe` on either path needs the same change. A TCP probe proves only
+that the process is listening, not that `colony.db` is open or the registry can
+be saved, so Ready means less until you roll forward: check the hub logs for
+store and save errors and confirm spoke heartbeats are arriving.
+`check-hub-manifest.py` fails on the Deployment in this state, as it should.
+When you return to v6.379.0 or later, restore the `httpGet` probes (`/readyz`
+for readiness, `/healthz` for liveness, `tcpSocket: null`) in the same patch as
+the image.
 
 **Contributor relay** (`hive-contributor`), in the namespace you deployed it
 to:
