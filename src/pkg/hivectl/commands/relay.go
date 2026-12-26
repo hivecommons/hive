@@ -254,19 +254,23 @@ func newRelayLaunchCommand(env *commandEnv) *cobra.Command {
 }
 
 func newRelayStopCommand(env *commandEnv) *cobra.Command {
-	return &cobra.Command{
+	var only bool
+	cmd := &cobra.Command{
 		Use:   "stop <name>",
 		Short: "Stop a relay and wait for it to exit",
 		Long: "End the relay and return once it and its container have exited. A container relay is stopped " +
 			"with its recorded docker or podman runtime (a krun container is removed); a native relay gets " +
 			"SIGTERM, then SIGKILL after 10 seconds. The relay's shutdown drops its hub connection, which " +
 			"releases any task it held. Stopping a relay that is not running succeeds. " +
-			"Copies started with 'relay start --count' are stopped too; name one copy, such as <name>.2, to stop only that one.",
+			"Copies started with 'relay start --count' are stopped too; name one copy, such as <name>.2, to stop only that one, " +
+			"or pass --only to stop <name> itself and leave its copies running.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return env.runRelayStop(cmd, args[0])
+			return env.runRelayStop(cmd, args[0], only)
 		},
 	}
+	cmd.Flags().BoolVar(&only, "only", false, "stop only this relay and leave its copies running")
+	return cmd
 }
 
 func newRelayDrainCommand(env *commandEnv) *cobra.Command {
@@ -531,7 +535,7 @@ func (e *commandEnv) runRelayLaunch(cmd *cobra.Command, name string) error {
 	return nil
 }
 
-func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
+func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string, only bool) error {
 	display, hive, instance, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
@@ -540,9 +544,12 @@ func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	copiesStopped, err := e.stopRelayCopies(ctx, cmd, display)
-	if err != nil {
-		return err
+	copiesStopped := false
+	if !only {
+		copiesStopped, err = e.stopRelayCopies(ctx, cmd, display)
+		if err != nil {
+			return err
+		}
 	}
 	stopped, err := relayInstanceStop(ctx, instance)
 	if err != nil {

@@ -40,6 +40,9 @@ func (l *Lane) Merge(ctx context.Context, req ghub.LaneMergeRequest) (ghub.LaneM
 	if req.ReleaseGoneFronts {
 		return l.releaseGoneFronts(ctx, req.Repo)
 	}
+	if req.ReadFront {
+		return l.readFront(req.Repo, req.Branch)
+	}
 	branch := strings.TrimSpace(req.Branch)
 	if branch == "" {
 		p, err := l.opts.GitHub.PullRequest(ctx, req.Repo, req.Number)
@@ -79,6 +82,20 @@ func (l *Lane) Merge(ctx context.Context, req ghub.LaneMergeRequest) (ghub.LaneM
 		res.Method = method.used
 	}
 	return res, err
+}
+
+// readFront reports the pull request at the front of repo/branch, 0 when the
+// lane is empty. It reads the durable record only: no GitHub call, no write.
+func (l *Lane) readFront(repo, branch string) (ghub.LaneMergeResult, error) {
+	rec, _, err := l.Snapshot(repo, branch)
+	if err != nil {
+		return ghub.LaneMergeResult{Outcome: ghub.LaneOutcomeWaiting, Reason: "reading the lane failed: " + err.Error()}, err
+	}
+	res := ghub.LaneMergeResult{Outcome: ghub.LaneOutcomeWaiting}
+	if rec.Front != nil {
+		res.FrontPR = rec.Front.PR
+	}
+	return res, nil
 }
 
 // PathWriteChecker is an optional GitHub capability: it reports, without
