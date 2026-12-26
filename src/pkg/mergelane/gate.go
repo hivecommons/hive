@@ -341,8 +341,10 @@ func (g *RESTGitHub) RequiredChecks(ctx context.Context, repo, branch string) gh
 	return ghub.ReadBranchRules(ctx, api, owner, name, branch, set, known)
 }
 
-// CheckRuns returns the latest check run per name on head, plus commit
-// statuses for contexts no check run reports.
+// CheckRuns returns one check run per name on head, plus commit statuses for
+// contexts no check run reports. GitHub lists one run per check suite, so two
+// workflows can report the same name: the first run listed counts, except that
+// a run still queued or in progress replaces a passed one.
 func (g *RESTGitHub) CheckRuns(ctx context.Context, repo, head string) (map[string]CheckRun, error) {
 	_, api, owner, name, err := g.rest(repo)
 	if err != nil {
@@ -356,8 +358,12 @@ func (g *RESTGitHub) CheckRuns(ctx context.Context, repo, head string) (map[stri
 			return nil, err
 		}
 		for _, run := range runs.CheckRuns {
-			if _, seen := out[run.GetName()]; !seen && run.GetName() != "" {
-				out[run.GetName()] = CheckRun{Status: run.GetStatus(), Conclusion: run.GetConclusion()}
+			if run.GetName() == "" {
+				continue
+			}
+			next := CheckRun{Status: run.GetStatus(), Conclusion: run.GetConclusion()}
+			if prev, seen := out[run.GetName()]; !seen || unfinishedOutranksPassed(prev, next) {
+				out[run.GetName()] = next
 			}
 		}
 		if resp == nil || resp.NextPage == 0 {
@@ -383,6 +389,13 @@ func (g *RESTGitHub) CheckRuns(ctx context.Context, repo, head string) (map[stri
 		}
 	}
 	return out, nil
+}
+
+// unfinishedOutranksPassed reports whether next, another run of the same check
+// on the same head, replaces prev: GitHub blocks the merge until every run of a
+// required check has finished, so a passed run must not hide one still going.
+func unfinishedOutranksPassed(prev, next CheckRun) bool {
+	return ghub.ClassifyRequiredCheck(prev.Status, prev.Conclusion) == ghub.CheckPassed && !strings.EqualFold(next.Status, "completed")
 }
 
 // UpdateBranch merges the target branch into the PR branch, pinned to
