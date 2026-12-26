@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.429.1)
+
+### Fixed
+
+- The hive's own pull requests now ask a person to re-run a check that GitHub still shows as running after its job ended, instead of saying they merge on their own (hivecommons/hive#27138).
+
 ## 2026-12-26 (v6.429.0)
 
 ### Added

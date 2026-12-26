@@ -233,6 +233,13 @@ func RelayCopiesThatFit(limit string) (fit int, ok bool) {
 	return int(free / need), true
 }
 
+// ValidContainerMemory reports whether limit is a memory limit a relay can
+// start with: a size such as 6g or 6144m, or none.
+func ValidContainerMemory(limit string) bool {
+	_, ok := parseContainerMemory(limit)
+	return ok || limit == "none"
+}
+
 // parseContainerMemory reads a docker/podman memory limit such as 4g or 6144m.
 func parseContainerMemory(limit string) (int64, bool) {
 	text := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(limit)), "b")
