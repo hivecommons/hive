@@ -631,10 +631,11 @@ func TestOpencodeLocalModeRunsHeadlessWithTheDenyList(t *testing.T) {
 		}
 	}
 	// Container mode too (#19009 review): the host side exports headless for
-	// opencode next to cline, or it offers a tmux attach to a container with
-	// no session and takes the interactive krun branch.
-	if !strings.Contains(src, "if [[ \"$BACKEND\" == \"opencode\" ]]; then\n      export CONTRIBUTOR_MODE=headless\n    fi") {
-		t.Error("contribute-hive must export CONTRIBUTOR_MODE=headless for opencode in every mode, as it does for cline")
+	// opencode and openhands (#27192: neither has interactive pane wiring)
+	// next to cline, or it offers a tmux attach to a container with no session
+	// and takes the interactive krun branch.
+	if !strings.Contains(src, "if [[ \"$BACKEND\" == \"opencode\" || \"$BACKEND\" == \"openhands\" ]]; then\n      export CONTRIBUTOR_MODE=headless\n    fi") {
+		t.Error("contribute-hive must export CONTRIBUTOR_MODE=headless for opencode and openhands in every mode, as it does for cline")
 	}
 	if !strings.Contains(src, `if [[ "$BACKEND" != "cline" && "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then`) {
 		t.Error("local mode must not start a tmux pane for a headless backend: the relay never reads it")
