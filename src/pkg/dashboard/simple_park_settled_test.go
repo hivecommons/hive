@@ -1,0 +1,197 @@
+package dashboard
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+const (
+	parkedHead = "aebb41cd4f6cb046dd1e4a38243e5c6dd56a21a8"
+	movedHead  = "acc9e00d011839ef339ecf2c3ba4ad73b0ce5704"
+)
+
+// setListedPR makes pr the only pull request the hive has listed, without
+// starting the background passes UpdateStatus starts.
+func setListedPR(s *Server, pr ghpkg.PullRequest) {
+	status := minimalPayload()
+	status.Repos = []FrontendRepo{{Name: "repo1", Full: "myorg/repo1", OpenPrs: []any{FrontendPR{PullRequest: pr}}}}
+	s.statusMu.Lock()
+	s.status = status
+	s.statusMu.Unlock()
+}
+
+// listedHead is myorg/repo1#7 at head with these check conclusions beside the
+// red native-queue-policy that needs-human causes.
+func listedHead(head, ciStatus string, failing []string, conclusions map[string]string) ghpkg.PullRequest {
+	a := &ghpkg.PRCIActivity{Head: head, Source: "test", RequiredKnown: true, RequiredSource: "branch", Required: []string{ghpkg.NativeQueuePolicyCheck},
+		Checks: []ghpkg.PRActivityCheck{{Name: ghpkg.NativeQueuePolicyCheck, State: "completed", Conclusion: "failure", Head: head}}}
+	for name, conclusion := range conclusions {
+		a.Checks = append(a.Checks, ghpkg.PRActivityCheck{Name: name, State: "completed", Conclusion: conclusion, Head: head})
+	}
+	return ghpkg.PullRequest{Repo: "myorg/repo1", Number: 7, HeadSHA: head, Labels: []string{"needs-human"}, CIStatus: ciStatus,
+		FailingChecks: append([]string{ghpkg.NativeQueuePolicyCheck}, failing...), CIActivity: a}
+}
+
+type settledPark struct {
+	forge *liftForge
+	it    StageTrackerItem
+	pr    ghpkg.PullRequest
+	rec   stagelabels.Record
+	// report is a "nothing to change" record standing when the sweep runs.
+	report *clankerLaneNoWork
+}
+
+// hivecommons/hive#27141: parked at aebb41cd for a cancelled check, green and
+// approved at acc9e00d, and still wearing the needs-human the hive added.
+func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
+	labeled := func(login, kind string, after time.Duration) map[string]any {
+		return map[string]any{"event": "labeled", "created_at": lift305StallAt.Add(after).Format(time.RFC3339),
+			"label": map[string]any{"name": "needs-human"}, "actor": map[string]any{"login": login, "type": kind}}
+	}
+	green := map[string]string{"unit": "success", "semgrep": "success"}
+	for _, tc := range []struct {
+		name string
+		edit func(*settledPark)
+		want int
+	}{
+		{"the head moved and is green", func(*settledPark) {}, 1},
+		{"same head, the red check is green now", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.report = &clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Asked: true,
+				Seen: &clankerLaneHeadSignals{Checks: []string{"failure", "unit"}}}
+		}, 1},
+		{"same head, the report still stands", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.report = &clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Asked: true,
+				Seen: &clankerLaneHeadSignals{Checks: []string{"success"}}}
+		}, 0},
+		{"a person labeled needs-human again", func(p *settledPark) {
+			p.forge.timeline = []map[string]any{labeled("maintainer", "User", time.Hour)}
+		}, 0},
+		{"an agent labeled needs-human through the relay", func(p *settledPark) {
+			p.forge.timeline = []map[string]any{labeled(lift305App, "Bot", time.Hour)}
+		}, 0},
+		{"needs-human was never the hive's", func(p *settledPark) { p.rec.StallAction = "" }, 0},
+		{"another reason of the stall ledger", func(p *settledPark) { p.rec.StallReason = "ci-in-flight:unit" }, 0},
+		{"a check is red", func(p *settledPark) {
+			p.pr = listedHead(movedHead, "failure", []string{"unit"}, map[string]string{"unit": "failure"})
+		}, 0},
+		{"a check was cancelled", func(p *settledPark) {
+			p.pr = listedHead(movedHead, "failure", nil, map[string]string{"unit": "success", "semgrep": "cancelled"})
+		}, 0},
+		{"CI still runs", func(p *settledPark) { p.pr.CIChecksRunning = true }, 0},
+		{"the branch conflicts", func(p *settledPark) { p.pr.MergeableState = "dirty" }, 0},
+		{"a reviewer asks for changes", func(p *settledPark) {
+			p.pr.Protection = &ghpkg.ProtectionFacts{ChangesRequestedBy: []string{"maintainer"}}
+		}, 0},
+		{"the hive review asks for changes", func(p *settledPark) {
+			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, State: "changes_requested"}
+		}, 0},
+		{"a review perspective asks a person", func(p *settledPark) {
+			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, Perspectives: []StageTrackerPerspective{{Name: "security", Verdict: "requires_human"}}}
+		}, 0},
+		{"the adjudicator handed it off", func(p *settledPark) { p.it.Labels = append(p.it.Labels, "reviewer-handoff") }, 0},
+		{"parked for another reason", func(p *settledPark) { p.it.Reason = "sentinel-decision" }, 0},
+		{"on hold", func(p *settledPark) { p.it.OnHold = true }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := settledPark{forge: &liftForge{}, pr: listedHead(movedHead, "failure", nil, green),
+				it: StageTrackerItem{Kind: "pr", Repo: "myorg/repo1", Number: 7, Head: movedHead, Stage: stagelabels.NeedsDecision.Number(),
+					Reason: "label:needs-human", Labels: []string{"needs-human", "stage/085-needs-decision"}, Modifiers: []string{modNeedsHuman},
+					CIActivity: &StageTrackerActivity{Head: movedHead, State: "unknown"}},
+				rec: stagelabels.Record{StallReason: simpleUnmovedReason, StallAction: stagelabels.StallActionNeedsHuman}}
+			tc.edit(&p)
+			s, _, _ := liftServer(t, p.forge)
+			simpleMode(s, true)
+			s.stageStore = stagelabels.NewStore("", nil)
+			key := stagelabels.Key("myorg/repo1", 7)
+			s.stageStore.ObserveHead(key, p.it.Head, stagelabels.NeedsDecision, p.it.Reason)
+			s.stageStore.NoteStallFallback(key, p.rec.StallReason, parkedHead, p.rec.StallAction, 5, lift305StallAt)
+			setListedPR(s, p.pr)
+			if p.report != nil && !s.clankerLaneClaims().recordNoWork("myorg/repo1", 7, *p.report) {
+				t.Fatal("setup: record refused")
+			}
+			for range 2 { // the second sweep must not write again
+				s.applyStallFallbackItems(context.Background(), []StageTrackerItem{p.it}, s.stageStore, lift305StallAt.Add(2*time.Hour))
+			}
+			if got := p.forge.removals(); got != tc.want {
+				t.Fatalf("needs-human removals = %d, want %d", got, tc.want)
+			}
+			if rec, _ := s.stageStore.Get(key); tc.want == 1 && rec.StallAction != stagelabels.StallActionNeedsHumanLifted {
+				t.Fatalf("ledger StallAction = %q, want %q", rec.StallAction, stagelabels.StallActionNeedsHumanLifted)
+			}
+		})
+	}
+}
+
+// A cancelled check does not make the CI status red, so a re-run that turned it
+// green used to leave the report about it standing.
+func TestNoWorkRecordLiftsWhenACancelledCheckTurnsGreen(t *testing.T) {
+	s := stallFallbackServer(t, &stallFallbackGH{})
+	simpleMode(s, true)
+	cancelled := listedHead(parkedHead, "failure", nil, map[string]string{"semgrep": "cancelled"})
+	seen := clankerLaneHeadSignalsOf(cancelled)
+	setListedPR(s, cancelled)
+	claims := s.clankerLaneClaims()
+	if !claims.recordNoWork("myorg/repo1", 7, clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Seen: &seen}) {
+		t.Fatal("setup: record refused")
+	}
+	if _, stands := s.standingNoWork(claims, "myorg/repo1", 7, parkedHead); !stands {
+		t.Fatal("nothing changed yet: record stands = false, want true")
+	}
+	setListedPR(s, listedHead(parkedHead, "failure", nil, map[string]string{"semgrep": "success"}))
+	if _, stands := s.standingNoWork(claims, "myorg/repo1", 7, parkedHead); stands {
+		t.Fatal("the cancelled check is green now: record stands = true, want false")
+	}
+}
+
+// needs-human stops the automatic CI re-run, so the owner is asked only after
+// the re-run had its time.
+func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		rerun bool
+		after time.Duration
+		parks bool
+	}{
+		{"re-runs on, just reported", true, time.Minute, false},
+		{"re-runs on, an hour later", true, 61 * time.Minute, true},
+		{"re-runs off", false, time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &stallFallbackGH{}
+			s := stallFallbackServer(t, fake)
+			simpleMode(s, true)
+			s.deps.Config.AutoMerge.CIRerun.Enabled = &tc.rerun
+			s.stageStore = stagelabels.NewStore("", nil)
+			it := StageTrackerItem{Kind: "pr", Repo: "myorg/repo1", Number: 7, Head: parkedHead,
+				Stage: stagelabels.ReturnedToContributor.Number(), Reason: "check-failing:unit"}
+			s.stageStore.ObserveHead(stagelabels.Key(it.Repo, it.Number), it.Head, stagelabels.ReturnedToContributor, it.Reason)
+			pr := ghpkg.PullRequest{Repo: it.Repo, Number: it.Number, HeadSHA: it.Head, CIStatus: "failure", FailingChecks: []string{"unit"}}
+			setListedPR(s, pr)
+			seen := clankerLaneHeadSignalsOf(pr)
+			if !s.clankerLaneClaims().recordNoWork(it.Repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeNoWorkNeeded, Seen: &seen}) {
+				t.Fatal("setup: record refused")
+			}
+			now := time.Now().Add(tc.after)
+			items := []StageTrackerItem{it}
+			s.stageTrackerApplyWorkerFindings(items, now)
+			s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, now)
+			var want []string
+			if tc.parks {
+				want = []string{"labels", "comment"}
+			}
+			if got := fake.record(); !slices.Equal(got, want) {
+				t.Fatalf("forge writes = %v, want %v", got, want)
+			}
+			if asks := items[0].DecisionNeeded != nil; asks != tc.parks {
+				t.Fatalf("the row asks the owner = %v, want %v", asks, tc.parks)
+			}
+		})
+	}
+}

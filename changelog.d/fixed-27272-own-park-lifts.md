@@ -1,0 +1,1 @@
+- In the simple workflow the hive now takes its own `needs-human` off a pull request once the reason is gone (a new head is green, or the failed check passed on a re-run), so it no longer waits for a person with nothing to decide; with `auto_merge.ci_rerun` on, the hive re-runs the red CI before it asks (#27272)
