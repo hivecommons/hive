@@ -122,3 +122,6 @@ func (t mcpTool) handle(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Cal
 func mcpText(text string, isError bool) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: RedactTokens(text)}}, IsError: isError}
 }
+
+// mcpWarnings says, for each mcpConfirm command, what the person agrees to.
+var mcpWarnings = map[string]string{}
