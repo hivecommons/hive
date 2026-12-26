@@ -1506,7 +1506,9 @@ decides, not against the Activity Monitor's cached payload:
   re-reads, for the claiming worker's login alone, the rules the relay
   dispatch applies to the same row: a row bound to its author by a recorded
   direction is withheld (`author_direction`) and admitted only to the
-  author's own claim; a row the login is push-held from, or one it cannot
+  author's own claim — unless a fixer already reported nothing to push on
+  its head, which the relay dispatch refuses the author too; a row the login
+  is push-held from, or one it cannot
   push with its own credential, is refused — the claim lends no key, so a
   REST claim is always an own-login push or nothing, while a relay may still
   be lent a key under `hub.contribute_fix_lent_push`. The worker's prompt

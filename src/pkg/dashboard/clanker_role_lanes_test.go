@@ -642,6 +642,83 @@ func TestRoleWorkClaimAppliesFixQueueDispatchRestrictions(t *testing.T) {
 	}
 }
 
+// TestRoleWorkClaimRefusesDirectedRowWithStandingNoWork pins the low leftover
+// of the fix-queue rung's dispatch restrictions (hivecommons/hive#27099
+// review): the listing withholds a directed row as the author's direction
+// before its nothing-to-push check runs (clankerFixLaneItems), so the author's
+// branch of the claim must re-read that record itself — the relay path
+// (takeableFixes) skips a head a fixer reported nothing to push on for the
+// author's own relay too (hivecommons/hive#25979), so the author's claim must
+// not take back a head the lane has already answered.
+func TestRoleWorkClaimRefusesDirectedRowWithStandingNoWork(t *testing.T) {
+	s := roleWorkTestServer(t)
+	// A directed row: the fix queue bound it to its author (bob) by a
+	// recorded direction, and a fixer already judged its head nothing to
+	// push.
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 31, HeadSHA: "dead31beef", Title: "direction recorded",
+		Cause: fixqueue.Cause{Signature: authorDirectionReason}, Owner: "bob",
+	})
+	if !s.clankerLaneClaims().recordNoWork("myorg/repo1", 31, clankerLaneNoWork{HeadSHA: "dead31beef", Outcome: clankerLaneOutcomeNoWorkNeeded}) {
+		t.Fatal("recording the outcome must succeed")
+	}
+	// The row is withheld from the lane's offer as the author's direction
+	// (the listing names the direction first, so the no-work record does not
+	// get its own row here) and never offered to workers generally.
+	items, withheldRows, _, _, _ := s.clankerUnclaimedItems(context.Background(), "scanner", 0)
+	for _, it := range items {
+		if it.Number == 31 {
+			t.Fatalf("#31 offered on the scanner lane; items = %+v", items)
+		}
+	}
+	var directed *clankerRoleWorkWithheld
+	for i := range withheldRows {
+		if withheldRows[i].Number == 31 {
+			directed = &withheldRows[i]
+		}
+	}
+	if directed == nil || directed.Reason != withheldReasonAuthorDirection {
+		t.Fatalf("#31 withheld row = %+v, want %q", directed, withheldReasonAuthorDirection)
+	}
+	// The author's own claim is refused all the same: the head carries a
+	// standing nothing-to-push record, exactly the row the relay path skips.
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "trusted",
+	})
+	s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "bob", Role: "scanner"})
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "bob",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 31, "instance": "worker-1"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("author's claim of a directed no-work row = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode refusal: %v", err)
+	}
+	if body["status"] != "not_in_lane" {
+		t.Fatalf("author's claim of a directed no-work row status = %v (%s)", body["status"], rec.Body.String())
+	}
+	// Once the head moves the record lifts with it and the author's claim
+	// lands again: the refusal follows the record, not the row.
+	s.contributeHub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "myorg/repo1", Number: 31, HeadSHA: "dead31feed", Title: "direction recorded",
+		Cause: fixqueue.Cause{Signature: authorDirectionReason}, Owner: "bob",
+	})
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "bob",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 31, "instance": "worker-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("author's claim after the head moved = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	body = map[string]any{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if body["status"] != "claimed" {
+		t.Fatalf("author's claim after the head moved status = %v (%s)", body["status"], rec.Body.String())
+	}
+}
+
 // TestRoleWorkClaimSerializesOneLoginsWorkerInstances pins the farm race this
 // surface must close for a fleet: a reviewer farm runs many workers behind ONE
 // shared GitHub login, and the claim store keys ownership on the holder. When

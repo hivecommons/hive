@@ -2907,8 +2907,9 @@ func (s *Server) claimInIssueLane(ctx context.Context, login, role, repo string,
 // same rows (takeableFixes) — a row the login is push-held from or cannot
 // push with its own credential is not admitted, because the claim lends no
 // key, and a row carrying the author's recorded direction is admitted to its
-// author alone. It returns the canonical repository spelling the fix queue
-// carries.
+// author alone — unless a fixer already reported nothing to push on its head,
+// which the relay path refuses the author too (takeableFixes). It returns the
+// canonical repository spelling the fix queue carries.
 func (s *Server) claimInFixQueueLane(ctx context.Context, login, role, repo string, number int) (string, bool) {
 	hub := s.contributeHub
 	if hub == nil {
@@ -2944,7 +2945,20 @@ func (s *Server) claimInFixQueueLane(ctx context.Context, login, role, repo stri
 		if queued[clankerLaneClaimKey(role, w.Repo, w.Number)] {
 			continue
 		}
-		if !strings.EqualFold(w.ClaimedBy, login) || !hub.fixQueueRowClaimableBy(ctx, login, w.Repo, w.Number) {
+		if !strings.EqualFold(w.ClaimedBy, login) {
+			return "", false
+		}
+		// The listing withholds a directed row before its nothing-to-push
+		// check runs (clankerFixLaneItems names the direction first), but
+		// the relay path applies that check to the author's own row too
+		// (takeableFixes → laneNoWorkWithheld), so the claim re-reads it
+		// here: a head a fixer already reported nothing to push on
+		// (hivecommons/hive#25979) is not the author's to take back through
+		// the lane either (hivecommons/hive#27099 review).
+		if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), w.Repo, w.Number, s.lanePRHead(ctx, w.Repo, w.Number), "", ""); held {
+			return "", false
+		}
+		if !hub.fixQueueRowClaimableBy(ctx, login, w.Repo, w.Number) {
 			return "", false
 		}
 		return w.Repo, true
