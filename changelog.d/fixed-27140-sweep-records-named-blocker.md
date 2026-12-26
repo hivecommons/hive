@@ -1,1 +1,0 @@
-- An issue a person filed, which a worker reported as blocked on a named issue or pull request, now waits for that item instead of asking a maintainer what it waits for (hivecommons/hive#27140).

@@ -291,6 +291,11 @@
           const st = (ctx.stages || []).find(x => Number(x.number) === (Number(subject.stage) || 0)) || {};
           const dwellMs = (Number(st.dwell_seconds) || 0) * 1000;
           if (!(stalled || (dwellMs > 0 && since > 0 && nowMs - since > dwellMs))) return false;
+        } else if (f.age.indexOf('new-') === 0) {
+          // "Opened in the last ...": something drawn on the row, the issue or
+          // a pull request on it, was opened (created_at) inside the window.
+          const openedAfter = nowMs - STAGE_TRACKER_AGE_MS[f.age];
+          if (!members.some(m => { const at = Date.parse(m.created_at || '') || 0; return at >= openedAfter && at <= nowMs; })) return false;
         } else {
           // A fixed-window value keeps rows OLDER than its threshold ("Older
           // than 1 hour", "In stage over 1 day") on the basis the VALUE names

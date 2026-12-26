@@ -90,7 +90,7 @@ var relayContainerBackends = map[string]bool{
 	"claude": true, "copilot": true, "gemini": true, "bob": true,
 	"goose": true, "codex": true, "pi": true, "litellm": true,
 	"agy": true, "opencode": true, "kilo": true, "openhands": true,
-	"muse": true, "omp": true,
+	"muse": true, "omp": true, "cline": true,
 }
 
 // relayProviderEnvNames is the fixed list of provider credential variables
@@ -126,6 +126,8 @@ var relayLaunchEnvNames = []string{
 	"HIVE_AGENT_ROLE", "HIVE_CONTRIBUTOR_QUOTA_GUARD", "CONTRIBUTOR_MODE",
 	"HIVE_CODEX_AUTO_USE_BANKED_RESET", "HIVE_MAX_NEW_TASKS", "HIVE_FIX_ONLY",
 	"HIVE_BATCH_IDLE_TIMEOUT", "HIVE_BATCH_POLL_INTERVAL",
+	"HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED", "HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE",
+	envBudgetKind, envBudgetMonthlyCap,
 }
 
 // RelayLaunchConfig names the relay LaunchRelayContainer runs.
@@ -814,8 +816,8 @@ func prepareRelayLaunch(ctx context.Context, cfg RelayLaunchConfig) (*relayLaunc
 	if plan.backend == "litellm" && env.value("HIVE_LITELLM_ENDPOINT") == "" {
 		return nil, errors.New("HIVE_LITELLM_ENDPOINT not set; run 'just contribute-setup litellm' from a hive checkout or set it in contributor.env")
 	}
-	// opencode runs headless only: the relay has no pane classifier for it.
-	if plan.backend == "opencode" && env.value("CONTRIBUTOR_MODE") == "" {
+	// opencode and openhands run headless only: the relay has no pane classifier for them.
+	if (plan.backend == "opencode" || plan.backend == "openhands") && env.value("CONTRIBUTOR_MODE") == "" {
 		env.set("CONTRIBUTOR_MODE", "headless")
 	}
 	// Runtime resolution: HIVE_CONTAINER_RUNTIME from the launching shell
@@ -1182,6 +1184,8 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 		return p.stagePi(ctx, st)
 	case "omp":
 		return p.stageOmp(ctx, st)
+	case "cline":
+		return p.stageCline(ctx, st)
 	case "agy":
 		return p.stageAgy(ctx, st)
 	case "opencode":
@@ -1373,6 +1377,34 @@ func (p *relayLaunchPlan) stageOmp(ctx context.Context, st *relayLaunchStaging) 
 		}
 	}
 	return out, nil
+}
+
+// stageCline: `crux cline-turn --stage-config`, run from the image, copies
+// only the selected provider's entry of Cline's providers.json into the
+// staging dir (the Justfile runs the same command from the host's crux). The
+// helper gets the settings directory alone, read-only: Cline's conversations
+// and other state never enter a container. The staged copy is mounted
+// read-only, because the worker keeps its own state per turn.
+func (p *relayLaunchPlan) stageCline(ctx context.Context, st *relayLaunchStaging) (*relayBackendStage, error) {
+	dir := p.env.value("HIVE_CLINE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(p.home, ".cline")
+	}
+	settings := filepath.Join(dir, "data", "settings")
+	if !relayFileExists(filepath.Join(settings, "providers.json")) {
+		return nil, fmt.Errorf("cline is not signed in: %s does not exist; run cline auth on this machine with an API-key provider, then start the relay again", filepath.Join(settings, "providers.json"))
+	}
+	mounts := helperMountsFor(
+		relayHelperMount{host: settings, container: "/host-cline/data/settings", readonly: true},
+		relayHelperMount{host: st.cliStage, container: "/stage"},
+	)
+	if out, err := p.runImageHelper(ctx, "crux", nil, mounts,
+		"cline-turn", "--config", "/host-cline", "--model", p.model, "--stage-config", "/stage/.cline"); err != nil {
+		return nil, fmt.Errorf("could not stage the cline sign-in for the container: %s: %w", strings.TrimSpace(out), err)
+	}
+	return &relayBackendStage{
+		mounts: []string{"-v=" + filepath.Join(st.cliStage, ".cline") + ":/home/dev/.cline" + p.roSuf()},
+	}, nil
 }
 
 // stageAgy: the container gets a fresh ephemeral .gemini; the host's real one
@@ -2392,9 +2424,10 @@ func (p *relayLaunchPlan) checkAdmission(ctx context.Context) error {
 // relayImageHelpers names the staging helpers each backend runs from the
 // image; the image ships them only since #24866.
 var relayImageHelpers = map[string][]string{
-	"omp": {"/usr/local/bin/omp-backend.js"},
-	"agy": {"/usr/local/bin/agy-backend.js"},
-	"pi":  {"/usr/local/bin/pi-backend.js"},
+	"omp":   {"/usr/local/bin/omp-backend.js"},
+	"agy":   {"/usr/local/bin/agy-backend.js"},
+	"pi":    {"/usr/local/bin/pi-backend.js"},
+	"cline": {"/usr/local/bin/crux"},
 }
 
 // checkImageHelpers fails the launch, before anything is staged, when the

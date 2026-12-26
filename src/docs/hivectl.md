@@ -2388,6 +2388,20 @@ With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-ba
 
 `relay pause` and `relay hand-back` need a relay at least as new as this hivectl; an older relay ignores the request, and `pause` then fails after 15 seconds while the request stands until `relay resume`.
 
+### mcp — read your relays from an AI client
+
+`hivectl mcp` is a Model Context Protocol server for the relays on your own computer. Your AI client starts it and talks to it over stdin and stdout; it opens no network port and needs no hive checkout. For Claude Code:
+
+```bash
+claude mcp add hive-relays -- hivectl mcp
+```
+
+`hivectl` must be on your `PATH`; otherwise give its full path.
+
+The tools are generated from the `relay`, `hives` and `backends` commands that only read, and each returns what that command prints with `-o json`. For example, `relay_list` is `hivectl relay list`, `relay_status` is `hivectl relay status <name>` and `hives_list` is `hivectl hives list`. Commands that start, stop or change something are not offered yet. When you add a command to one of these groups, give it a line in `mcpClasses` in `src/pkg/hivectl/commands/mcp.go`; a test fails without it.
+
+The tools only read. No tool returns a registration token. The server does not start inside a hive agent or a contributor relay's container. To run a hive from an AI client, use the [admin MCP](admin-mcp.md) instead.
+
 ### Contributor storage and adapter reference
 
 These are serialized formats and implementation contracts, not setup steps. Use the contributor tasks above to change consent; do not edit the generated environment file behind the profile store.

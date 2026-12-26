@@ -1372,6 +1372,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
 .cc-log-body .cc-log-dur{display:block}
 .cc-log-body .ref.cc-log-err{color:var(--cc-red)}
+.cc-log-body .cc-loadout-model:not(:has(*)){display:inline-block;max-width:100%%;overflow-wrap:anywhere}
 .cc-log-none{color:var(--acmm-level-5)}
 .cc-log-why>summary{cursor:pointer;list-style:none}
 .cc-log-why>summary::-webkit-details-marker{display:none}
@@ -1400,7 +1401,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .ops-main .ops-grid{margin-top:var(--sp-0)}
 /* The rail: a self-contained chat/notifications panel that runs the tab's height.
    It sticks so the feed stays in view while the (taller) main area scrolls. */
-.ops-rail{flex:0 0 340px;position:sticky;top:0;align-self:flex-start;max-height:calc(100vh - 80px);
+.ops-rail{flex:0 0 min(var(--ops-rail-w,clamp(340px,34vw,420px)),50vw);position:sticky;top:0;align-self:flex-start;max-height:calc(100vh - 80px);
   background:var(--surface-2);border:1px solid var(--line-strong);border-radius:var(--r-lg);overflow:hidden;
   display:flex;flex-direction:column;transition:flex-basis .28s ease}
 .ops-rail-inner{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;opacity:1;transition:opacity .2s ease}
@@ -1418,6 +1419,13 @@ select.admin-act{min-width:0;max-width:100%%}
 /* Collapsed: rail narrows to a strip; the toggle label + inner feed hide; the
    chevron flips to point "open" (right) as a "show log" affordance. */
 .ops-rail.collapsed{flex-basis:44px}
+/* Drag handle on the rail's left edge; wide screens only, hidden while collapsed. */
+.ops-rail-resize{position:absolute;left:0;top:0;bottom:0;width:10px;z-index:2;cursor:col-resize;touch-action:none}
+.ops-rail-resize::before{content:"";position:absolute;left:3px;top:50%%;width:3px;height:44px;margin-top:-22px;border-radius:var(--r-sm);background:var(--text-faint)}
+.ops-rail-resize:hover::before,.ops-rail-resize:focus-visible::before,.ops-rail.resizing .ops-rail-resize::before{top:0;height:100%%;margin-top:0;background:var(--cc-accent)}
+.ops-rail-resize:focus{outline:none}
+.ops-rail.resizing{transition:none;user-select:none}
+.ops-rail.collapsed .ops-rail-resize{display:none}
 .ops-rail.collapsed .ops-rail-inner{opacity:0;pointer-events:none;height:0;overflow:hidden}
 .ops-rail.collapsed .ops-rail-toggle-label{display:none}
 .ops-rail.collapsed .ops-rail-toggle{justify-content:center;padding:9px 0}
@@ -1432,6 +1440,7 @@ select.admin-act{min-width:0;max-width:100%%}
   .ops-rail .ops-grip.ops-rail-grip{display:inline-flex}
   .ops-region>.ops-rail{margin:var(--sp-7) 0}
   .ops-rail.ops-card-ghost{position:fixed}
+  .ops-rail-resize{display:none}
 }
 @media(prefers-reduced-motion:reduce){
   .clanker-row.cc-enter,.clanker-row.cc-leave,.clanker-row.cc-landing,.cc-q-item,.cc-q-item.cc-q-enter,.cc-q-item.cc-leaving,.cc-q-item.cc-q-flip,.cc-log-line,.cc-ach,.cc-token{animation:none!important;transition:none!important}
@@ -1778,11 +1787,11 @@ select.admin-act{min-width:0;max-width:100%%}
 <option value="omp" data-install="curl -fsSL https://omp.sh/install.sh | sh" data-host-install="curl -fsSL https://omp.sh/install.sh | sh\nomp   # run once, finish provider setup with /login, then quit" data-model-flag="--model" data-default-model="">Oh My Pi</option>
 <option value="goose" data-install="" data-host-install="# Install Goose: https://github.com/block/goose/releases\n# Install Ollama: https://ollama.com/download\nollama pull llama3.2:3b\nexport GOOSE_PROVIDER=ollama GOOSE_MODEL=llama3.2:3b" data-model-flag="" data-default-model="">Goose</option>
 <option value="litellm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# Your own LiteLLM proxy — exported locally, never sent to the hive\nexport HIVE_LITELLM_ENDPOINT=https://your-litellm-host:4000\nexport ANTHROPIC_API_KEY=sk-your-inference-key  # if your proxy requires inference authentication\n# Optionally set a separate HIVE_LITELLM_API_KEY for the relay's /model/info lookup.">LiteLLM (Claude Code + your proxy)</option>
-<option value="openrouter" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# OpenRouter — Claude Code routed through OpenRouter (litellm backend)\nexport HIVE_LITELLM_ENDPOINT=https://openrouter.ai/api/v1\nexport ANTHROPIC_API_KEY=sk-or-...  # your OpenRouter inference key\n# Pick a model with the Model field above — any OpenRouter model ID works,\n# e.g. anthropic/claude-sonnet-4 (exported as AGENT_MODEL)">OpenRouter (Claude Code + your key)</option>
-<option value="vllm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# vLLM — self-hosted OpenAI-compatible server\nexport HIVE_LITELLM_ENDPOINT=http://your-vllm-host:8000/v1\nexport ANTHROPIC_API_KEY=sk-your-vllm-key  # only if your server needs one">vLLM (self-hosted)</option>
-<option value="llm-d" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# llm-d — self-hosted OpenAI-compatible endpoint\nexport HIVE_LITELLM_ENDPOINT=http://your-llm-d-host:8000/v1\nexport ANTHROPIC_API_KEY=sk-your-llm-d-key  # only if your endpoint needs one">llm-d (self-hosted)</option>
+<option value="openrouter" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# OpenRouter — Claude Code routed through OpenRouter (litellm backend)\nexport HIVE_LITELLM_ENDPOINT=https://openrouter.ai/api\nexport ANTHROPIC_API_KEY=sk-or-...  # your OpenRouter inference key\n# Pick a model with the Model field above — any OpenRouter model ID works,\n# e.g. anthropic/claude-sonnet-4 (exported as AGENT_MODEL)">OpenRouter (Claude Code + your key)</option>
+<option value="vllm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# vLLM — self-hosted OpenAI-compatible server\nexport HIVE_LITELLM_ENDPOINT=http://your-vllm-host:8000\nexport ANTHROPIC_API_KEY=sk-your-vllm-key  # only if your server needs one">vLLM (self-hosted)</option>
+<option value="llm-d" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# llm-d — self-hosted OpenAI-compatible endpoint\nexport HIVE_LITELLM_ENDPOINT=http://your-llm-d-host:8000\nexport ANTHROPIC_API_KEY=sk-your-llm-d-key  # only if your endpoint needs one">llm-d (self-hosted)</option>
 <option value="bob" data-install="" data-host-install="curl -fsSL https://bob.ibm.com/download/bobshell.sh | bash" data-model-flag="" data-default-model="" data-env="# Bob (IBM bobshell) — get a key at https://bob.ibm.com (Scope: Inference).\n# Exported locally, never sent to the hive.\nexport BOBSHELL_API_KEY=your-bob-api-key">Bob</option>
-<option value="watsonx" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# IBM watsonx.ai — OpenAI-compatible gateway, bring your own project + key.\n# watsonx auth is an IAM-minted JWT, not a raw bearer key — your local\n# Claude-Code setup or a small local proxy handles the token exchange.\n# Exported locally, never sent to the hive.\nexport HIVE_LITELLM_ENDPOINT=https://us-south.ml.cloud.ibm.com/ml/gateway/v1\nexport ANTHROPIC_API_KEY=your-ibm-cloud-api-key\nexport WATSONX_PROJECT_ID=your-watsonx-project-id">watsonx.ai (IBM Granite + your key)</option>
+<option value="watsonx" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# IBM watsonx.ai — needs your own proxy (LiteLLM, for example) in front of it.\n# Claude Code cannot call the watsonx gateway directly: the gateway takes an\n# IAM-minted JWT, not a raw API key, and OpenAI-style requests, not Anthropic ones.\n# Do not use https://us-south.ml.cloud.ibm.com/ml/gateway/v1 as the endpoint here.\n# Your IBM Cloud API key and WATSONX_PROJECT_ID go in the proxy settings.\n# Give the proxy address without /v1: Claude Code adds it.\n# Exported locally, never sent to the hive.\nexport HIVE_LITELLM_ENDPOINT=http://your-watsonx-proxy:4000\nexport ANTHROPIC_API_KEY=sk-your-proxy-key  # only if your proxy needs one">watsonx.ai (IBM Granite + your key)</option>
 <option value="agy" data-install="" data-host-install="# Antigravity CLI (Google): https://antigravity.google/product/antigravity-cli\nbrew install --cask antigravity-cli\nagy   # sign in once with your Google account, interactively, then exit" data-model-flag="--model" data-default-model="" data-env="# Optional: agy effort — REQUIRED alongside a model, or agy ignores the model.\n# export AGENT_REASONING_EFFORT=low   # low|medium|high\n# agy has no OS-level sandbox (see the confinement note below): local mode\n# refuses to launch unless you set the escape hatch below, and container mode\n# is the boundary that actually applies.\n# export HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1   # local mode only; opts OUT of the container boundary">Antigravity (agy)</option>
 <option value="openhands" data-install="" data-host-install="uv tool install openhands --python 3.12\n# Optional: run openhands once interactively to persist credentials under ~/.openhands/settings.json" data-model-flag="--model" data-default-model="" data-env="# OpenHands CLI — new/experimental, headless-only.\n# API-key path (preferred for headless):\nexport LLM_API_KEY=your-provider-key\n# Optional OpenAI-compatible base URL:\n# export LLM_BASE_URL=https://your-gateway.example.com/v1\n# Pick any LiteLLM-style model id with the Model field above; Hive maps AGENT_MODEL to LLM_MODEL.\n# OpenHands has no Hive-wired sandbox on this path and the stock contributor image does not ship it.\n# Host mode refuses unless you intentionally opt in:\n# export HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1">OpenHands (new experimental)</option>
 <option value="other" data-install="" data-host-install="# Install your CLI tool" data-model-flag="" data-default-model="">Other (host only)</option>
@@ -2595,6 +2604,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="ops-filters" role="tablist">
 <button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="new" title="Fresh work running now: an issue a contributor agent or hive agent is working on, not a PR repair or a review">New work</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done</button>
@@ -2779,6 +2789,7 @@ It clears automatically when the period elapses. An operator can shorten or disa
      are unchanged — they were only relocated. aria-expanded on the toggle tracks
      the open/collapsed state for assistive tech. -->
 <aside class="ops-rail" id="ops-rail" data-ops-card="log" aria-label="Live Activity">
+<div class="ops-rail-resize" id="ops-rail-resize" role="separator" aria-orientation="vertical" aria-controls="ops-rail" aria-label="Resize Live Activity log" tabindex="0" title="Drag to resize, double-click to reset"></div>
 <button type="button" class="ops-rail-toggle" id="ops-rail-toggle" aria-expanded="true" aria-controls="ops-rail" title="Collapse log">
   <span class="ops-rail-chevron" aria-hidden="true">&rsaquo;</span>
   <span class="ops-rail-toggle-label">Log</span>
@@ -2992,9 +3003,17 @@ var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
 var OPS_FOLD_KEY='hive.ops.folded';
 var opsCardFoldingInit=false;
 var OPS_RAIL_SLOT_KEY='hive.ops.rail-slot';
+var OPS_RAIL_WIDTH_KEY='hive.ops.rail-width';
+var OPS_RAIL_WIDTH_MIN=300;
+var OPS_RAIL_WIDTH_STEP=20;
+var opsRailDrag=null;
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
+var OPS_RAIL_KEY='hive.ops.devlog.collapsed';
+var opsRailInit=false;
+var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
+var opsCollapsiblePanelsInit=false;
 // Null-guarded addEventListener: a missing element (not yet parsed, or a markup
 // change) must never throw at script-eval time — an uncaught throw here aborts the
 // rest of this inline block and un-initializes everything below it (the exact crash
@@ -3147,6 +3166,7 @@ function activateTab(t,push){
     // The dev-log rail collapse/persist wiring is independent too: a throw here must
     // not abort fleet hydration or the SSE feed.
     try{initOpsRail();}catch(e){console.error('initOpsRail failed',e);}
+    try{initOpsRailResize();}catch(e){console.error('initOpsRailResize failed',e);}
     try{initOpsCollapsiblePanels();}catch(e){console.error('initOpsCollapsiblePanels failed',e);}
     try{initOpsCardFolding();}catch(e){console.error('initOpsCardFolding failed',e);}
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
@@ -3161,9 +3181,21 @@ function activateTab(t,push){
     try{ccLoadWall();ccInitWallForm();}catch(e){console.error('ccLoadWall failed',e);}
     // Collapsed by default (#10919): fetch only once the panel is open, so a
     // viewer who never expands it does not pay for the request on every load.
-    try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
-    try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
-    try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    // Deferred by one microtask: on a direct /contribute/operations load this
+    // block runs from the deep-link activateTab while the script is still
+    // evaluating (#27159), before the vars these loaders read a few thousand
+    // lines below get their values. Called at that point, effSampleQuery threw
+    // on the unassigned effectiveModelsSample and the outcomes fetch ran with
+    // window=undefined and a NaN seq that the later contributorOutcomesSeq=0
+    // assignment discarded, so both panels stuck on their Loading placeholder.
+    // A microtask runs only once the script has finished evaluating and every
+    // var holds its value; a click can never reach here mid-eval, so nothing
+    // else changes timing.
+    Promise.resolve().then(function(){
+      try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
+      try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
+      try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    });
   }
   // Leaderboard hydrates client-side on first open — read-only, no role gate.
   // The standings and the standing strip are independent: a throw in one must
@@ -6710,6 +6742,7 @@ function ccRenderInterestRoster(list){
 function workMatchesFilter(w){
   if(currentFilter==='all')return true;
   if(currentFilter==='active')return w.status==='in-progress';
+  if(currentFilter==='new')return workIsNew(w);
   if(currentFilter==='rework')return workIsRework(w);
   if(currentFilter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
   if(currentFilter==='done')return w.status==='done';
@@ -6722,6 +6755,15 @@ function workIsRework(w){
   if(!w||w.status!=='in-progress')return false;
   if(w.who==='hive'&&(w.activity==='rework'||w.activity==='ci_repair'))return true;
   return w.work_kind==='rework'||w.kind==='fix-pr';
+}
+// workIsNew selects fresh work running now for the New work filter: a
+// contributor's issue task or a hive agent fixing an item, unless it is a
+// repair. It checks the kind too, because the hub marks every task that is not
+// a repair work_kind=new. A task resumed after a reconnect can have no kind.
+function workIsNew(w){
+  if(!w||w.status!=='in-progress'||workIsRework(w))return false;
+  if(w.who==='hive')return w.activity==='fixing';
+  return !w.kind||w.kind==='issue';
 }
 // workMatchesScope is the identity half of the Fleet work filter (#6945). The
 // comparison is the SAME one lbRow makes to highlight the viewer's own row in
@@ -8417,7 +8459,7 @@ function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[
 function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}opsRailWriteSlot();}
 function opsLayoutNormalize(saved){var valid=opsLayoutAllIds(),seen={},out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var arr=saved&&Array.isArray(saved[r])?saved[r]:[];arr.forEach(function(id){if(valid.indexOf(id)<0||seen[id]||!opsLayoutRegionAllowed(id,r))return;seen[id]=true;out[r].push(id);});});OPS_LAYOUT_REGIONS.forEach(function(r){OPS_LAYOUT_TEMPLATE[r].forEach(function(id){if(!seen[id]){seen[id]=true;out[r].push(id);}});});return out;}
 function opsApplyLayout(layout){OPS_LAYOUT_REGIONS.forEach(function(r){var region=opsRegionEl(r);if(!region)return;(layout[r]||[]).forEach(function(id){var card=opsCardEl(id);if(card)region.appendChild(card);});});}
-function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsLayoutAnnounce('Operations card layout reset to the default order.');}
+function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsRailWidthReset();opsLayoutAnnounce('Operations card layout reset to the default order.');}
 function opsResetCard(card){if(!card)return;if(card.getAttribute('data-ops-card')==='log'){try{localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsRailPlace();opsLayoutAnnounce('Live Activity returned to its default slot.');return;}var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
 function opsLayoutSlot(region,x,y,skip){var cards=Array.prototype.filter.call(region.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(c){return c!==skip;});if(!cards.length)return {region:region,before:null};var vertical=window.matchMedia&&matchMedia('(max-width:900px)').matches;var best=null,bestDist=Infinity;cards.forEach(function(card){var rect=card.getBoundingClientRect(),before=vertical?y<(rect.top+rect.height/2):y<(rect.top+rect.height/2);var anchor=before?rect.top:rect.bottom,dist=Math.abs(y-anchor)+Math.abs(x-(rect.left+rect.width/2));if(dist<bestDist){bestDist=dist;best={region:region,before:before?card:card.nextElementSibling};}});return best||{region:region,before:null};}
 function opsNearestRegion(x,y,card){var id=card&&card.getAttribute('data-ops-card'),regions=OPS_LAYOUT_REGIONS.map(opsRegionEl).filter(function(r){return r&&opsLayoutRegionAllowed(id,r.getAttribute('data-ops-region'));}),best=null,bestDist=Infinity;regions.forEach(function(r){var rect=r.getBoundingClientRect();var cx=Math.max(rect.left,Math.min(x,rect.right)),cy=Math.max(rect.top,Math.min(y,rect.bottom));var dx=x-cx,dy=y-cy,dist=dx*dx+dy*dy;if(dist<bestDist){bestDist=dist;best=r;}});return best||opsRegionEl('main');}
@@ -8428,6 +8470,39 @@ function opsRailSlotNow(){var rail=document.getElementById('ops-rail');if(!rail|
 function opsRailReadSlot(){try{var raw=localStorage.getItem(OPS_RAIL_SLOT_KEY),s=raw?JSON.parse(raw):null;if(s&&OPS_LAYOUT_REGIONS.indexOf(s.region)>=0)return s;}catch(e){}return null;}
 function opsRailWriteSlot(){var s=opsRailSlotNow();if(!s)return;try{localStorage.setItem(OPS_RAIL_SLOT_KEY,JSON.stringify(s));}catch(e){}}
 function opsRailPlace(){var rail=document.getElementById('ops-rail'),shell=document.getElementById('ops-shell');if(!rail||!shell)return;if(!opsRailNarrow()){if(rail.parentElement!==shell)shell.appendChild(rail);return;}var s=opsRailReadSlot(),region=opsRegionEl(s?s.region:'wide');if(!region)return;var after=s&&s.after?opsCardEl(s.after):null;if(s&&s.after===null)region.insertBefore(rail,region.firstElementChild);else if(after&&after.parentElement===region)after.insertAdjacentElement('afterend',rail);else region.appendChild(rail);}
+// Live Activity width: dragged on wide screens, stored in px per browser. The
+// CSS caps it at half the window, so the saved value survives a small window.
+function opsRailWidthMax(){return Math.max(OPS_RAIL_WIDTH_MIN,Math.floor(window.innerWidth/2));}
+function opsRailWidthDefault(){return Math.round(Math.min(420,Math.max(340,window.innerWidth*0.34)));}
+function opsRailWidthRead(){try{var w=parseInt(localStorage.getItem(OPS_RAIL_WIDTH_KEY),10);return w>=OPS_RAIL_WIDTH_MIN?w:null;}catch(e){return null;}}
+function opsRailWidthWrite(w){try{if(w===null)localStorage.removeItem(OPS_RAIL_WIDTH_KEY);else localStorage.setItem(OPS_RAIL_WIDTH_KEY,String(w));}catch(e){}}
+function opsRailWidthClamp(w){return Math.round(Math.max(OPS_RAIL_WIDTH_MIN,Math.min(opsRailWidthMax(),w)));}
+function opsRailWidthApply(w){
+  var rail=document.getElementById('ops-rail'),handle=document.getElementById('ops-rail-resize');if(!rail||!handle)return;
+  if(w===null)rail.style.removeProperty('--ops-rail-w');else rail.style.setProperty('--ops-rail-w',w+'px');
+  handle.setAttribute('aria-valuemin',String(OPS_RAIL_WIDTH_MIN));
+  handle.setAttribute('aria-valuemax',String(opsRailWidthMax()));
+  handle.setAttribute('aria-valuenow',String(opsRailWidthClamp(w===null?opsRailWidthDefault():w)));
+}
+function opsRailWidthReset(){opsRailWidthWrite(null);opsRailWidthApply(null);}
+function initOpsRailResize(){
+  var rail=document.getElementById('ops-rail'),handle=document.getElementById('ops-rail-resize');if(!rail||!handle)return;
+  opsRailWidthApply(opsRailWidthRead());
+  function end(save){if(!opsRailDrag)return;var d=opsRailDrag;opsRailDrag=null;rail.classList.remove('resizing');if(save&&d.width!==null)opsRailWidthWrite(d.width);else opsRailWidthApply(opsRailWidthRead());}
+  handle.addEventListener('pointerdown',function(ev){if(ev.button)return;ev.preventDefault();handle.focus();opsRailDrag={x:ev.clientX,start:rail.getBoundingClientRect().width,width:null};rail.classList.add('resizing');try{handle.setPointerCapture(ev.pointerId);}catch(e){}});
+  handle.addEventListener('pointermove',function(ev){if(!opsRailDrag||ev.clientX===opsRailDrag.x&&opsRailDrag.width===null)return;opsRailDrag.width=opsRailWidthClamp(opsRailDrag.start+opsRailDrag.x-ev.clientX);opsRailWidthApply(opsRailDrag.width);});
+  handle.addEventListener('pointerup',function(){end(true);});
+  handle.addEventListener('pointercancel',function(){end(false);});
+  handle.addEventListener('dblclick',function(ev){ev.preventDefault();opsRailWidthReset();});
+  handle.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape'){end(false);return;}
+    if(ev.key!=='ArrowLeft'&&ev.key!=='ArrowRight')return;
+    ev.preventDefault();
+    var saved=opsRailWidthRead(),now=opsRailWidthClamp(saved===null?opsRailWidthDefault():saved);
+    var next=opsRailWidthClamp(now+(ev.key==='ArrowLeft'?OPS_RAIL_WIDTH_STEP:-OPS_RAIL_WIDTH_STEP));
+    opsRailWidthWrite(next);opsRailWidthApply(next);
+  });
+}
 function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.removeAttribute('id');ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}
 function opsDragMove(ev){if(!opsDragState)return;var x=ev.clientX-opsDragState.dx,y=ev.clientY-opsDragState.dy;opsDragState.ghost.style.setProperty('--ops-ghost-x',x+'px');opsDragState.ghost.style.setProperty('--ops-ghost-y',y+'px');var region=opsNearestRegion(ev.clientX,ev.clientY,opsDragState.card),slot=opsLayoutSlot(region,ev.clientX,ev.clientY,opsDragState.card);opsDragState.slot=slot;opsMoveIndicator(slot);}
 function opsEndDrag(save){if(!opsDragState)return;var st=opsDragState;opsClearIndicator();if(st.ghost&&st.ghost.parentElement)st.ghost.parentElement.removeChild(st.ghost);st.card.classList.remove('ops-drag-source');st.grip.setAttribute('aria-pressed','false');if(save&&st.slot&&st.slot.region){if(st.slot.before)st.slot.region.insertBefore(st.card,st.slot.before);else st.slot.region.appendChild(st.card);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(st.card)+' moved.');}else{opsLayoutAnnounce('Move cancelled.');}opsDragState=null;}
@@ -8440,12 +8515,8 @@ function initOpsCardLayout(){if(opsLayoutInit)return;var tab=document.getElement
 // otherwise. On first ever load the key is absent so the rail is EXPANDED. Guarded
 // against a throwing/blocked localStorage (private mode, quota) — the rail still
 // works, it just won't remember across loads.
-var OPS_RAIL_KEY='hive.ops.devlog.collapsed';
-var opsRailInit=false;
 function ccRailRead(){try{return localStorage.getItem(OPS_RAIL_KEY)==='1';}catch(e){return false;}}
 function ccRailWrite(collapsed){try{if(collapsed)localStorage.setItem(OPS_RAIL_KEY,'1');else localStorage.removeItem(OPS_RAIL_KEY);}catch(e){}}
-var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
-var opsCollapsiblePanelsInit=false;
 // A section whose toggle carries data-ops-default-collapsed starts collapsed and
 // stores an explicit '0' when opened, so the open state survives a reload
 // (#10919). Every other section keeps the original contract: '1' = collapsed,
