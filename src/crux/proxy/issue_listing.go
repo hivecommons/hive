@@ -22,8 +22,9 @@ import (
 // Deliberately still allowed:
 //   - one issue by number, and its comments, events and timeline;
 //   - closed items (state=closed, is:closed): history, not a work queue;
-//   - pull request listings: hive-baseline-check.sh, which kicks mandate, reads
-//     GET /repos/{o}/{r}/pulls?state=open;
+//   - pull request listings: read_surface.block_pr_listing (#27104) governs
+//     them, and it exempts the GET /repos/{o}/{r}/pulls?state=open that
+//     hive-baseline-check.sh, which kicks mandate, reads;
 //   - REST issue search with search terms: the duplicate lookup several
 //     policies require before filing.
 
@@ -79,37 +80,12 @@ func allValues(vals []string, ok func(string) bool) bool {
 // double quote is no lookup (fail closed): the forge may split it differently,
 // so what looks like a term here could be qualifiers there.
 func searchIsLookup(q string) bool {
-	if strings.Count(q, `"`)%2 != 0 {
-		return false
-	}
-	var term, pr, issue, closed, open, boolean bool
-	for _, tok := range splitSearchQuery(q) {
-		switch {
-		case tok == "OR" || tok == "NOT":
-			boolean = true
-			continue
-		case tok == "AND" || strings.HasPrefix(tok, "-"):
-			continue // an operator or an exclusion names nothing
-		case !searchQualifier.MatchString(tok):
-			term = term || searchWordChar.MatchString(tok)
-			continue
-		}
-		switch strings.ToLower(strings.ReplaceAll(tok, `"`, "")) {
-		case "is:pr", "type:pr", "is:pull-request", "type:pull-request":
-			pr = true
-		case "is:issue", "type:issue":
-			issue = true
-		case "is:closed", "state:closed", "is:merged":
-			closed = true
-		case "is:open", "state:open":
-			open = true
-		}
-	}
-	if term {
+	s := parseSearchShape(q)
+	if s.term {
 		return true
 	}
 	// With OR or NOT a qualifier no longer confines the whole result.
-	return !boolean && ((pr && !issue) || (closed && !open))
+	return !s.boolean && ((s.pr && !s.issue) || (s.closed && !s.open))
 }
 
 // splitSearchQuery splits a search query on spaces and parentheses outside

@@ -160,11 +160,21 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 					blockReason = reason
 					blockCode = DenyReasonWriteSurfaceEnforced
 					writeSurfaceKind = kind
-				} else if restListsOpenIssues(req.Method, repoScopePath(req), req.URL.RawQuery) {
+				} else if restListsOpenIssues(req.Method, repoScopePath(req), req.URL.RawQuery) ||
+					restListsOpenPRs(req.Method, repoScopePath(req), req.URL.RawQuery) {
+					// The two read gates share one arm because their
+					// classifiers overlap: a qualifier-only search matches
+					// both, so an else-if chain would let the issue gate's
+					// classifier swallow a request for a lane listed only
+					// under block_pr_listing (#27104).
 					if reason, refused := p.issueListingRefusal(agentName); refused {
 						blocked = true
 						blockReason = reason
 						blockCode = DenyReasonIssueListing
+					} else if reason, refused := p.prListingRefusal(agentName); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonPRListing
 					}
 				}
 			}
@@ -225,11 +235,20 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 					blockReason = reason
 					blockCode = DenyReasonWriteSurfaceEnforced
 					writeSurfaceKind = WriteSurfaceKindGraphQL
-				} else if graphQLListsIssues(body) {
+				} else if graphQLListsIssues(body) || graphQLListsPRs(body) {
+					// One arm for both read gates, as on the REST side: a
+					// GraphQL `search` matches both classifiers, so an
+					// else-if chain would let the issue gate's classifier
+					// swallow a document for a lane listed only under
+					// block_pr_listing (#27104).
 					if reason, refused := p.issueListingRefusal(agentName); refused {
 						blocked = true
 						blockReason = reason
 						blockCode = DenyReasonIssueListing
+					} else if reason, refused := p.prListingRefusal(agentName); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonPRListing
 					}
 				}
 			}

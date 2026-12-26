@@ -710,6 +710,7 @@ project.repo_policies[].sparse_checkout_ignore_paths # TODO #22190 (sparse check
 project.repos[] # TODO #11854
 providers.status.enabled # TODO #11854
 read_surface.block_issue_listing[] # TODO #26696 (issue listing refusal per lane; edited in hive.yaml, Settings control pending)
+read_surface.block_pr_listing[] # TODO #27104 (open PR listing refusal per lane; edited in hive.yaml, Settings control pending)
 removed_agents[] # TODO #11854
 repeat_failure.enabled # yaml-only until the check reaches the dashboard (#14550)
 repeat_failure.exclude[] # yaml-only until the check reaches the dashboard (#14550)
