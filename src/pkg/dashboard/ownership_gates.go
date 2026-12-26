@@ -133,8 +133,8 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 	}
 	// Last: a hive PR stalled at 070 that nothing in the hive is moving
 	// (ownership_hive_fix_stalled.go), or one waiting on the shared-CI
-	// incident or external CI its red is deferred to. It never meets the
-	// CI reporting stall above (that one is for contributor-lane PRs), and
+	// incident or external CI its red is deferred to. It comes after the
+	// CI reporting stall above, which names the one job to re-run, and
 	// it replaces the stale safety net, which explains such a PR less well,
 	// except on an external-CI wait, which nothing ends by itself.
 	if stalled, ok := env.hivePRFixStalledOwnership(pr, out); ok {

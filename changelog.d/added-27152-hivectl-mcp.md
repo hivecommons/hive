@@ -1,0 +1,1 @@
+- `hivectl mcp` lets an AI client such as Claude Code read the contributor relays on your own computer: which ones run, which are saved, and what one is doing. It only reads, opens no network port and never returns a registration token (#27152).

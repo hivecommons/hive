@@ -27,6 +27,8 @@ import (
 // issue closing, or when EVERY covering PR has merged and the issue is no
 // longer hive/partially-addressed. A single merging PR, a PR that closed
 // unmerged, or an unreadable issue state never releases it.
+// The one exception is a pull request the hive itself gave up on
+// (claimPRReauthored).
 
 // claimReleaseHeldReason names why the sweep kept a claim instead of releasing
 // it; it is logged and carried in tests, never posted to the forge.
@@ -127,4 +129,21 @@ func (h *ContributeWSHub) issueStateLabels(repo string, number int) ([]string, b
 		return nil, false, false
 	}
 	return h.server.deps.IssueStateLabels(repo, number)
+}
+
+// claimPRReauthored reports whether the pull request c is held for is one the
+// hive itself gave up on and closed, to open a fresh one for the same issue
+// (automerge.reauthorExhaustedHivePR). Nobody continues that pull request, and
+// the fresh one is the next kick's to open, so the claim must not keep the
+// issue from the agents. A pull request that closed for any other reason still
+// keeps its claim (hivecommons/hive#24247).
+func (h *ContributeWSHub) claimPRReauthored(c claims.Claim) bool {
+	if c.PRNumber <= 0 {
+		return false
+	}
+	name := func(repo string) string { return repo[strings.LastIndex(repo, "/")+1:] }
+	if c.PRRepo != "" && !strings.EqualFold(name(c.PRRepo), name(c.Repo)) {
+		return false // the hive re-authors only for an issue of the same repository
+	}
+	return h.stageStoreOrShared().ReauthoredFor(c.Repo, c.Issue) == c.PRNumber
 }

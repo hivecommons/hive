@@ -11,6 +11,39 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.430.0)
+
+### Added
+
+- `hivectl relay start --memory 6g` sets the memory limit of the relays it starts, so you no longer have to set `HIVE_CONTAINER_MEMORY` in front of the command (#27156).
+
+### Fixed
+
+- When the hive gives up on one of its own pull requests and closes it for a fresh one, it now also ends the claim held for that pull request, so an agent can pick the issue up again instead of it waiting up to a day ([#27076](https://github.com/hivecommons/hive/issues/27076))
+- An issue a person filed, which a worker reported as blocked on a named issue or pull request, now waits for that item instead of asking a maintainer what it waits for (hivecommons/hive#27140).
+
+## 2026-12-26 (v6.429.1)
+
+### Fixed
+
+- The hive's own pull requests now ask a person to re-run a check that GitHub still shows as running after its job ended, instead of saying they merge on their own (hivecommons/hive#27138).
+
+## 2026-12-26 (v6.429.0)
+
+### Added
+
+- `hivectl relay list` and `just contribute-list` show every relay running on this machine, copies included, with its state and current task, so a contributor running several relays no longer has to look up containers by hand (#27146).
+
+### Fixed
+
+- A reviewer's question on a pull request now shows how long it has really waited: the time comes from when the verdict was first recorded, not from the last refresh of the review results, so the oldest questions no longer sink to the bottom of Your turn ([#27157](https://github.com/hivecommons/hive/issues/27157)).
+
+## 2026-12-26 (v6.428.4)
+
+### Fixed
+
+- `hivectl relay start` now applies the CPU limit set in `HIVE_CONTAINER_CPUS` to the relay's container; a misspelled name in the launcher ignored it, so every such relay ran with 2 CPUs ([#27135](https://github.com/hivecommons/hive/issues/27135)).
+
 ## 2026-12-26 (v6.428.3)
 
 ### Fixed

@@ -1077,6 +1077,10 @@ const blockedMarkerlessNote = blockedUnblockedMarker + "\nUnblocked: the `blocke
 // label; while it was asked as gate_comment both did, every sweep, and the
 // issue stayed in the invisible state above for days. A pause, the repo mode
 // and the kind's minimum level still refuse it.
+//
+// A worker may have named the blocker in a verdict the gate refused to record
+// as gate_comment. Then that blocker is recorded under the same allowance, and
+// nobody is asked.
 func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIssueTarget, res *BlockedIssueResult, logger *slog.Logger) bool {
 	if t.reviewBacklog || t.openBlockedBy > 0 {
 		forgetBlockedRepairHeld(client, t)
@@ -1100,7 +1104,12 @@ func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIss
 	}
 	item.HiveAppliedBlock = true
 	gateRepo := client.blockedRepairRepo(t.repo)
-	if d := client.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, blockedMarkerlessAskNote); !d.Allowed {
+	preview := blockedMarkerlessAskNote
+	blocker, named := refusedVerdictBlocker(gateRepo, t.number)
+	if named {
+		preview = "blocked on " + blocker.String()
+	}
+	if d := client.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, preview); !d.Allowed {
 		// The burst hold lets a couple of asks per repo through per sweep,
 		// and a failed write's retry is a duplicate for same_item_ttl; both
 		// clear on a later sweep. Say so rather than fall through silently,
@@ -1115,6 +1124,9 @@ func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIss
 		return false
 	}
 	forgetBlockedRepairHeld(client, t)
+	if named && recordRefusedVerdictBlocker(ctx, client, t, blocker, logger) {
+		return true
+	}
 	if !issueHasLabel(t.labels, issueNeedsHumanLabel) {
 		if err := client.AddLabels(ctx, t.repo, t.number, []string{issueNeedsHumanLabel}); err != nil { // writeback:gated
 			res.Errors++
