@@ -1779,7 +1779,7 @@ func (p *relayLaunchPlan) containerMemory() string {
 }
 
 func (p *relayLaunchPlan) containerCPUs() string {
-	if v := p.env.value("HIVE_CONTAINER_CPUs"); v != "" {
+	if v := p.env.value("HIVE_CONTAINER_CPUS"); v != "" {
 		return v
 	}
 	return relayContributorCPUsDefault
