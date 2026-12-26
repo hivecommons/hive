@@ -166,6 +166,11 @@ func reviewBaseSyncParents(comparison *gh.CommitsComparison, previousHead, head,
 			baseParent = s
 			return true
 		}
+		// requestedHead is the merge's own first parent, so holdguard's
+		// linkage check is vacuous here: the walk itself proves the chain by
+		// following first parents from the verified head. IsHygieneMerge is
+		// still load-bearing for the two-parent merge shape and for handing
+		// out the base parent through record.
 		if !holdguard.IsHygieneMerge(commit, commit.Parents[0], record) {
 			return nil, false
 		}
