@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,7 +33,7 @@ func runParkLabelMergeRequest(t *testing.T, labels []string, merges *int) (*Clie
 		if r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/merge") {
 			*merges++
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.WriteString(`{"sha":"deadbeef","merged":true,"message":"Pull Request successfully merged"}`)
+			_, _ = io.WriteString(w, `{"sha":"deadbeef","merged":true,"message":"Pull Request successfully merged"}`)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
