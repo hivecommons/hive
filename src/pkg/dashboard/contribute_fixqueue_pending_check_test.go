@@ -74,3 +74,22 @@ func TestFixTaskEndsWhenThePullRequestLeftRework(t *testing.T) {
 		}
 	}
 }
+
+// The task a pending check kept ends when the checks finish and the PR
+// moves on from review-pending: the stage pass reports that move too
+// (resolveNudge), so the worker cannot push a new head over a green or
+// reviewed one while its lease runs out (review of hivecommons/hive#27141).
+func TestFixTaskEndsWhenThePendingCheckFinished(t *testing.T) {
+	lp, task := runningLentFix(t)
+	lp.leaveRework("abc", stagelabels.ReviewPending, "check-pending")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Fatal("setup: the pending check dropped the running fix task")
+	}
+	lp.leaveRework("abc", stagelabels.Reviewed, "contributor-lane:soaking")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); live {
+		t.Error("the fix task still runs after the PR left review-pending")
+	}
+	if lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 1 {
+		t.Error("the push key was not revoked after the PR left review-pending")
+	}
+}

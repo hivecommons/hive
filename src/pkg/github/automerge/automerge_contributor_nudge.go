@@ -1062,12 +1062,48 @@ func (c *Engine) withdrawNudge(ctx context.Context, store *stagelabels.Store, ke
 }
 
 // resolveNudge tells the sink a PR that was in stage 072 last cycle has
-// left it (new head went green, closed, merged, adopted).
-func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had bool, obs stageObservation) {
-	if c.contributorNudge == nil || !had || rec.Stage != stagelabels.ReturnedToContributor {
+// left it (new head went green, closed, merged, adopted), and reports the
+// follow-up the keep owes: a PR whose running fix task the sink kept
+// because a check started again on the same head (fixRunsWhileChecksPending
+// in the dashboard hub) has now left ReviewPending for anywhere but a
+// return to 072 — the checks finished, so the task ends and its push key
+// is revoked instead of waiting out the worker's lease, which let a worker
+// push a new head over a green or reviewed one (review of
+// hivecommons/hive#27141).
+func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had bool, next stagelabels.Stage, obs stageObservation) {
+	if c.contributorNudge == nil || !had {
+		return
+	}
+	if rec.Stage != stagelabels.ReturnedToContributor && !leftReviewPendingAfterPendingCheck(rec, next) {
 		return
 	}
 	c.contributorNudge.Resolve(ctx, obs.Owner, obs.Repo, obs.Number)
+}
+
+// leftReviewPendingAfterPendingCheck reports that rec sat in ReviewPending
+// only because a check started again on a head that had just left 072 (the
+// trailing hop came from 072 with a check-pending reason, the move the sink
+// keeps a running fix task for), and the pass now moves the PR somewhere
+// other than ReviewPending itself (still waiting on the check) or back to
+// 072 (the head is as red as it was, so the task goes on). next is the
+// stage the pass moved the PR to, or None when the PR left the ladder
+// entirely (merged, closed).
+func leftReviewPendingAfterPendingCheck(rec stagelabels.Record, next stagelabels.Stage) bool {
+	if rec.Stage != stagelabels.ReviewPending || next == stagelabels.ReviewPending ||
+		next == stagelabels.ReturnedToContributor || len(rec.History) == 0 {
+		return false
+	}
+	hop := rec.History[len(rec.History)-1]
+	if hop.Stage != stagelabels.ReviewPending || hop.From != stagelabels.ReturnedToContributor {
+		return false
+	}
+	// The pending-check reasons pkg/github/commit_ci.go writes
+	// ("check-pending", "required-check-pending:<name>", "status-pending").
+	switch hop.Reason {
+	case "check-pending", "status-pending":
+		return true
+	}
+	return strings.HasPrefix(hop.Reason, "required-check-pending:")
 }
 
 // TrustedHuman071MarkerPrefix opens the one comment a trusted human author

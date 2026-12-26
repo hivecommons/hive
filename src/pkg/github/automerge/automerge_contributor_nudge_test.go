@@ -613,3 +613,48 @@ func TestNudgeDiagnosisHumanAsksTellContributorToPush(t *testing.T) {
 		})
 	}
 }
+
+// A PR whose running fix task the sink kept because a check started again
+// on the same head — the trailing 072 → 050 hop carries a check-pending
+// reason — is reported again once it leaves 050 for anywhere but a return
+// to 072: the checks finished, so the task ends and its push key is
+// revoked instead of waiting out the worker's lease, which let a worker
+// push a new head over a green or reviewed one (review of
+// hivecommons/hive#27141).
+func TestResolveNudgeReportsReviewPendingLeftAfterPendingCheck(t *testing.T) {
+	reviewPending := func(from stagelabels.Stage, reason string) stagelabels.Record {
+		return stagelabels.Record{
+			Stage: stagelabels.ReviewPending,
+			History: []stagelabels.Hop{
+				{From: from, Stage: stagelabels.ReviewPending, Reason: reason, Head: "abc"},
+			},
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		rec  stagelabels.Record
+		had  bool
+		next stagelabels.Stage
+		want bool
+	}{
+		{"left 072 for a pending check", stagelabels.Record{Stage: stagelabels.ReturnedToContributor}, true, stagelabels.ReviewPending, true},
+		{"left 072 for reviewed", stagelabels.Record{Stage: stagelabels.ReturnedToContributor}, true, stagelabels.Reviewed, true},
+		{"pending check then reviewed", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.Reviewed, true},
+		{"required check pending then merge admission", reviewPending(stagelabels.ReturnedToContributor, "required-check-pending:build"), true, stagelabels.AwaitingMergeAdmission, true},
+		{"status pending then closed", reviewPending(stagelabels.ReturnedToContributor, "status-pending"), true, stagelabels.None, true},
+		{"still waiting on the check", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReviewPending, false},
+		{"the check ended red again", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.ReturnedToContributor, false},
+		{"review pending not entered from 072", reviewPending(stagelabels.AwaitingMergeAdmission, "check-pending"), true, stagelabels.Reviewed, false},
+		{"review pending for a review gate", reviewPending(stagelabels.ReturnedToContributor, "review-gate:awaiting-review-approval"), true, stagelabels.Reviewed, false},
+		{"no previous record", reviewPending(stagelabels.ReturnedToContributor, "check-pending"), false, stagelabels.Reviewed, false},
+	} {
+		sink := &fakeNudgeSink{}
+		e := &Engine{contributorNudge: sink}
+		e.resolveNudge(context.Background(), tc.rec, tc.had, tc.next, stageObservation{Owner: "acme", Repo: "widget", Number: 7})
+		if got := len(sink.resolved) == 1; got != tc.want {
+			t.Errorf("%s: reported = %v, want %v (resolved %v)", tc.name, got, tc.want, sink.resolved)
+		}
+	}
+	// No sink configured: nothing to report, nothing to panic on.
+	(&Engine{}).resolveNudge(context.Background(), reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.Reviewed, stageObservation{})
+}

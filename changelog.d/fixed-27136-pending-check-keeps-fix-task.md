@@ -1,1 +1,1 @@
-- A check that starts again on the same commit, for example after a label change, no longer drops the fix task a relay is working on or revokes its push key (hivecommons/hive#27136).
+- A check that starts again on the same commit, for example after a label change, no longer drops the fix task a relay is working on or revokes its push key; once the checks finish and the pull request moves on from review-pending, the task ends and the key is revoked instead of waiting out the worker's lease (hivecommons/hive#27136).

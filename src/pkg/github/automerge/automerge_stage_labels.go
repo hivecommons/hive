@@ -680,7 +680,7 @@ func (c *Engine) restageAfterAdoption(ctx context.Context, reconciler stageengin
 		c.info("stage labels: adopted PR re-staged", "repo", p.obs.Display, "pr", p.obs.Number, "from", p.want.Stage.String(), "stage", tr.Outcome.Stage.String(), "superseded_by", rec.AdoptedBy)
 		// Leaving 072 in this pass: the nudge queue entry resolves now, as
 		// it would have on the next pass's 072 → 074 observation.
-		c.resolveNudge(ctx, stagelabels.Record{Stage: p.want.Stage}, true, p.obs)
+		c.resolveNudge(ctx, stagelabels.Record{Stage: p.want.Stage}, true, tr.Outcome.Stage, p.obs)
 	}
 	return nil
 }
@@ -1934,7 +1934,8 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			supersededCheckWarranted(verdict, obs) &&
 			c.closeSupersededBeforeHumanRoute(ctx, tracker, key, obs, pass, now) {
 			store.Forget(key)
-			c.resolveNudge(ctx, prevRec, hadPrev, obs)
+			// None: the PR left the ladder by closing, not a stage move.
+			c.resolveNudge(ctx, prevRec, hadPrev, stagelabels.None, obs)
 			result.ClosedSuperseded++
 			result.Skipped++
 			continue
@@ -2131,7 +2132,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		}
 		if verdict.Terminal {
 			store.Forget(key)
-			c.resolveNudge(ctx, prevRec, hadPrev, obs)
+			// None: the PR left the ladder (merged or closed), not a
+			// stage move.
+			c.resolveNudge(ctx, prevRec, hadPrev, stagelabels.None, obs)
 		} else {
 			if hadPrev && prevRec.AdoptedInPlace() {
 				// In-place adoption: a head the hive pushed keeps the
@@ -2465,7 +2468,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
 			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
-				c.resolveNudge(ctx, prevRec, hadPrev, obs)
+				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 				c.withdrawNudge(ctx, store, key, obs)
 			}
 			act := stageActivity(obs, verdict.Stage)
