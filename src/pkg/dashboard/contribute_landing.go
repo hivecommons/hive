@@ -3009,6 +3009,10 @@ var opsRailDrag=null;
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
+var OPS_RAIL_KEY='hive.ops.devlog.collapsed';
+var opsRailInit=false;
+var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
+var opsCollapsiblePanelsInit=false;
 // Null-guarded addEventListener: a missing element (not yet parsed, or a markup
 // change) must never throw at script-eval time — an uncaught throw here aborts the
 // rest of this inline block and un-initializes everything below it (the exact crash
@@ -3176,9 +3180,21 @@ function activateTab(t,push){
     try{ccLoadWall();ccInitWallForm();}catch(e){console.error('ccLoadWall failed',e);}
     // Collapsed by default (#10919): fetch only once the panel is open, so a
     // viewer who never expands it does not pay for the request on every load.
-    try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
-    try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
-    try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    // Deferred by one microtask: on a direct /contribute/operations load this
+    // block runs from the deep-link activateTab while the script is still
+    // evaluating (#27159), before the vars these loaders read a few thousand
+    // lines below get their values. Called at that point, effSampleQuery threw
+    // on the unassigned effectiveModelsSample and the outcomes fetch ran with
+    // window=undefined and a NaN seq that the later contributorOutcomesSeq=0
+    // assignment discarded, so both panels stuck on their Loading placeholder.
+    // A microtask runs only once the script has finished evaluating and every
+    // var holds its value; a click can never reach here mid-eval, so nothing
+    // else changes timing.
+    Promise.resolve().then(function(){
+      try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
+      try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
+      try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    });
   }
   // Leaderboard hydrates client-side on first open — read-only, no role gate.
   // The standings and the standing strip are independent: a throw in one must
@@ -8488,12 +8504,8 @@ function initOpsCardLayout(){if(opsLayoutInit)return;var tab=document.getElement
 // otherwise. On first ever load the key is absent so the rail is EXPANDED. Guarded
 // against a throwing/blocked localStorage (private mode, quota) — the rail still
 // works, it just won't remember across loads.
-var OPS_RAIL_KEY='hive.ops.devlog.collapsed';
-var opsRailInit=false;
 function ccRailRead(){try{return localStorage.getItem(OPS_RAIL_KEY)==='1';}catch(e){return false;}}
 function ccRailWrite(collapsed){try{if(collapsed)localStorage.setItem(OPS_RAIL_KEY,'1');else localStorage.removeItem(OPS_RAIL_KEY);}catch(e){}}
-var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
-var opsCollapsiblePanelsInit=false;
 // A section whose toggle carries data-ops-default-collapsed starts collapsed and
 // stores an explicit '0' when opened, so the open state survives a reload
 // (#10919). Every other section keeps the original contract: '1' = collapsed,
