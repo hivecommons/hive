@@ -1,0 +1,1 @@
+- A pull request parked after a worker found nothing to change is no longer handed back to workers because the hive's own `needs-human` label turned `native-queue-policy` red ([#27167](https://github.com/hivecommons/hive/issues/27167)).
