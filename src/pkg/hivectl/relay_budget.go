@@ -149,9 +149,7 @@ func (s *ProfileStore) RefreshBudgetState(b RelayBudget, now time.Time) (BudgetS
 	if err != nil && !errors.Is(err, ErrRelayActivityUnavailable) {
 		return BudgetStateV1{}, err
 	}
-	spend, estimated := BudgetSpend(records, now)
-	state := BudgetStateV1{Month: now.Local().Format(budgetMonthLayout), SpendUSD: spend, CapUSD: b.MonthlyCapUSD,
-		Estimated: estimated, Held: BudgetHeld(b, spend)}
+	state := budgetStateFor(b, records, now)
 	data, err := json.Marshal(state)
 	if err != nil {
 		return state, err
@@ -162,6 +160,15 @@ func (s *ProfileStore) RefreshBudgetState(b RelayBudget, now time.Time) (BudgetS
 	return state, os.Chmod(path, budgetStateMode)
 }
 
+// budgetStateFor builds one month's spend state from already-priced rows: the
+// shape RefreshBudgetState writes for the instance dir and the rootless launch
+// refreshes into the staged copy (relay_budget_stage.go).
+func budgetStateFor(b RelayBudget, records []RelayAuditRecord, now time.Time) BudgetStateV1 {
+	spend, estimated := BudgetSpend(records, now)
+	return BudgetStateV1{Month: now.Local().Format(budgetMonthLayout), SpendUSD: spend, CapUSD: b.MonthlyCapUSD,
+		Estimated: estimated, Held: BudgetHeld(b, spend)}
+}
+
 // RelayBudgetV1 is the budget block of `relay status`.
 type RelayBudgetV1 struct {
 	Kind      string  `json:"kind" yaml:"kind"`
@@ -170,8 +177,15 @@ type RelayBudgetV1 struct {
 	Estimated bool    `json:"estimated,omitempty" yaml:"estimated,omitempty"`
 }
 
+// budgetEnvSource reads the sourced environment the budget block was
+// projected into: the instance's envFile on the status path, the launch's
+// relayLaunchEnv on the launch path.
+type budgetEnvSource interface {
+	value(key string) string
+}
+
 // budgetFromEnv reads the budget the launcher projected into the instance env.
-func budgetFromEnv(env *envFile) RelayBudget {
+func budgetFromEnv(env budgetEnvSource) RelayBudget {
 	if env == nil {
 		return RelayBudget{}
 	}

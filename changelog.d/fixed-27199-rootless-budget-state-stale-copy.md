@@ -1,0 +1,1 @@
+- Under rootless Docker, `hivectl relay start` now refreshes the relay's staged `budget-state.json` while the container runs (every 60s, `HIVE_BUDGET_REFRESH_SECONDS` to change, 0 for off), so a monthly spending cap is checked against spend recorded after launch instead of the copy taken at launch (hivecommons/hive#27199).
