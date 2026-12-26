@@ -972,6 +972,12 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// PR still asks a person for something, or nobody at all
 		// (selfClearingWaitMarker agrees).
 		if scanned && !owner && !artifact && !outside {
+			// A body marker's blocker is recorded here too: the comment
+			// scan read the comments and found no marker overriding the
+			// body's, and the merge gate reads the record
+			// (BlockedOnSeenReason) — without it, a marker the sweep took
+			// only from the body left the PR it names held for the issue.
+			noteBlockedOnSeen(t.repo, t.number, prRepo, prNumber)
 			verdicts[i] = waitYes
 		}
 		stripBlockedHelpWanted(ctx, c, t, &res, logger)
