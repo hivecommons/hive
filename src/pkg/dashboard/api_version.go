@@ -261,6 +261,15 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	// channel from the hub even though the tag names none. Resolve it from the
 	// hub policy so the panel does not contradict the hub with "unknown".
 	releaseStatus.Channel = applyHubDesiredChannel(releaseStatus.Channel, policy)
+	// Digest-verifiable deployment (#26127): the hub's verdict on whether the
+	// digest this spoke reported running matches its tracked channel's
+	// current digest. Rides the same heartbeat policy as the channel, so the
+	// panel and the hub's My Hives pill cannot disagree. Empty verdict (old
+	// hub, unreported digest, unresolved channel, pin) renders as nothing.
+	if policy != nil && policy.ChannelDigestVerdict != "" {
+		releaseStatus.Channel.DigestVerdict = policy.ChannelDigestVerdict
+		releaseStatus.Channel.DigestReason = policy.ChannelDigestReason
+	}
 	if versionBranch != "" && versionBranch != "unknown" {
 		releaseStatus.Channel.Branch = versionBranch
 	}
