@@ -247,7 +247,7 @@ func trimNumber(n float64) string {
 
 // ResolveLayout returns the layout for one form factor on a surface. The
 // form factor's block refines the base block: order and only replace, hide,
-// collapse, spans, regions and widgets merge.
+// collapse, pin, spans, regions and widgets merge.
 func ResolveLayout(ffs FormFactorLayouts, formFactor string) Layout {
 	if ffs == nil {
 		return Layout{}

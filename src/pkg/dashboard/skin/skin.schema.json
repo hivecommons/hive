@@ -227,13 +227,13 @@
                 "only": {
                   "type": "boolean"
                 },
-                "pin": {
+                "order": {
                   "items": {
                     "type": "string"
                   },
                   "type": "array"
                 },
-                "order": {
+                "pin": {
                   "items": {
                     "type": "string"
                   },
