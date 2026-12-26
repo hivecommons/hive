@@ -1,1 +1,0 @@
-- Meetings now log a warning when a meeting record cannot be saved after a failed join, a state change or a transcript line, so a full or read-only data volume is no longer silent.
