@@ -50,7 +50,7 @@
 //                           default the adapter's name) refine it.
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
-//                           (--effort low|medium|high), by muse
+//                           (--effort low|medium|high), by muse and copilot
 //                           (--reasoning-effort) and by claude
 //                           (--effort low|medium|high|xhigh|max, #8377);
 //                           ignored elsewhere. When unset, the relay
@@ -7337,19 +7337,31 @@ const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'
 // leaves Claude Code at its own default. Only the plain `claude` backend gets
 // the flag; inference routes (litellm) that drive the same binary do not.
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// The Copilot CLI's `--reasoning-effort <level>` launch levels, mirroring
+// config.CopilotReasoningEffortLevels hub-side (hivecommons/hive#23087): a
+// ceiling on what the flag parses, not what a given model offers. Wider than
+// the observed COPILOT_EFFORTS below, which only names the levels per-request
+// usage records actually carry. Like muse and claude, a value outside the set
+// is dropped rather than passed — the CLI would refuse the flag — but unlike
+// them the level only applies with a concrete model: auto picks a model per
+// task, so a per-model effort has nothing to attach to
+// (config.CopilotLaunchEffort, hivecommons/hive#27147).
+const COPILOT_LAUNCH_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 // requestedReasoningEffort is the effort the launch command builder applies:
 // what buildLaunchCommand() and buildHeadlessArgv() pass to the CLI.
 function requestedReasoningEffort() {
-  // agy is the only backend whose effort is conditional on a model being passed.
+  // agy and copilot are the only backends whose effort is conditional on the model.
   if (BACKEND === 'agy') return modelFlagFor() ? agyModelEffort() : '';
   // muse applies effort with or without a model, but only for values it takes.
   if (BACKEND === 'muse') return MUSE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // claude likewise: --effort with or without --model, only for its own levels.
   if (BACKEND === 'claude') return CLAUDE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  // omp takes its effort from its own config (the `:level` suffix on the model
-  // selection), read by detectOmpSelection; the env var still wins when set,
-  // the same precedence effectiveModel() applies (#7760).
+  // copilot likewise takes only its own levels, and only with a concrete
+  // model: auto picks a model per task, so the effort has nothing to attach to.
+  if (BACKEND === 'copilot') return MODEL && !/^auto$/i.test(MODEL) && COPILOT_LAUNCH_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
+  // omp takes its effort from its own config (the `:level` suffix on the model selection),
+  // read by detectOmpSelection; the env var still wins when set, as in effectiveModel() (#7760).
   return REASONING_EFFORT || detectedEffort || '';
 }
 
@@ -7365,7 +7377,7 @@ function effortFlagFor() {
   // agy also gets none for Orchestrator and suffixed ids (#23603).
   if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : '';
   if (BACKEND === 'claude') return `--effort ${effort}`;
-  if (BACKEND === 'muse') return `--reasoning-effort ${effort}`;
+  if (BACKEND === 'muse' || BACKEND === 'copilot') return `--reasoning-effort ${effort}`;
   return '';
 }
 
@@ -10204,7 +10216,7 @@ function buildHeadlessArgv(prompt) {
   // tokens for backends needing a sub-command plus a flag (goose). Normalize
   // to an array so both shapes spread the same way ahead of the prompt.
   const oneShotArgs = Array.isArray(spec.flag) ? spec.flag : [spec.flag];
-  const museEffortArgs = BACKEND === 'muse' && requestedReasoningEffort()
+  const reasoningEffortArgs = (BACKEND === 'muse' || BACKEND === 'copilot') && requestedReasoningEffort()
     ? ['--reasoning-effort', requestedReasoningEffort()]
     : [];
   // Same claude-valid-only rule as the interactive launch (#8377).
@@ -10213,7 +10225,7 @@ function buildHeadlessArgv(prompt) {
     : [];
   const mlxArgs = BACKEND === 'pi' && PI_SELECTION.provider === 'mlx'
     ? ['--extension', path.join(__dirname, 'mlx-pi-extension.js')] : [];
-  const flagArgs = [...permArgs, ...modelArgs, ...mlxArgs, ...reasoningArgs, ...agyEffortArgs, ...museEffortArgs, ...claudeEffortArgs];
+  const flagArgs = [...permArgs, ...modelArgs, ...mlxArgs, ...reasoningArgs, ...agyEffortArgs, ...reasoningEffortArgs, ...claudeEffortArgs];
   // Sub-command-first CLIs parse their options on the sub-command, not the
   // root binary, so the one-shot token has to lead (see flagsAfterCommand).
   const args = spec.flagsAfterCommand
