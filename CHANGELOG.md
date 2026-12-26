@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.428.4)
+
+### Fixed
+
+- `hivectl relay start` now applies the CPU limit set in `HIVE_CONTAINER_CPUS` to the relay's container; a misspelled name in the launcher ignored it, so every such relay ran with 2 CPUs ([#27135](https://github.com/hivecommons/hive/issues/27135)).
+
 ## 2026-12-26 (v6.428.3)
 
 ### Fixed
