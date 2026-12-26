@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.438.0)
+
+### Added
+
+- Owners can now set which models are offered contributor tasks and rework first (Settings > Hub > Model preference, `hub.contribute_model_preference`); models that are allowed but not listed come last and still get work ([#27176](https://github.com/hivecommons/hive/issues/27176)).
+
 ## 2026-12-26 (v6.437.3)
 
 ### Fixed
