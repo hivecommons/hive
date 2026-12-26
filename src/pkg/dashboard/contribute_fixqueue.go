@@ -616,6 +616,9 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	if sched == nil || len(owners) == 0 {
 		return
 	}
+	if h.fixRunsWhileChecksPending(full, number, time.Now()) {
+		return
+	}
 	// Global queue uses empty string as the scheduler's user key, but Nudge
 	// recorded ownership under the author and a reroute under its target:
 	// every entry for the key must go, or a stale owner keeps the PR looking
@@ -624,6 +627,37 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	for user := range owners {
 		h.forgetFixOwner(user, key)
 	}
+}
+
+// fixRunsWhileChecksPending reports that repo#number left stage 072 only
+// because a check is running again on the head a live fix dispatch works on.
+// The head is as red as it was, so the worker keeps its task and push key
+// until it finishes; a new head, a green head or an ended dispatch does not
+// count. The stage pass writes the record before it calls Resolve, so the
+// last hop is the move being reported.
+func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now time.Time) bool {
+	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	if !ok || rec.Stage != stagelabels.ReviewPending || len(rec.History) == 0 {
+		return false
+	}
+	hop := rec.History[len(rec.History)-1]
+	if hop.From != stagelabels.ReturnedToContributor || hop.Head == "" {
+		return false
+	}
+	if hop.Reason != humanNeedReasonCheckPending && hop.Reason != humanNeedReasonStatusPending &&
+		!strings.HasPrefix(hop.Reason, humanNeedReasonCheckPendingPrefix) {
+		return false
+	}
+	d, live := h.liveFixDispatchFor(repo, number, now)
+	if !live {
+		return false
+	}
+	for _, it := range d.Items {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) {
+			return strings.EqualFold(it.HeadSHA, hop.Head)
+		}
+	}
+	return false
 }
 
 func firstOf(list []string) string {
