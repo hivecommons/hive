@@ -259,11 +259,18 @@ func (g ReviewThreadGuard) now() time.Time {
 	return time.Now()
 }
 
+// reviewRefusalDirectiveTail is the directive prose every review-thread
+// refusal ends with — the gate's own (below) and the post-refusal
+// quarantine's (review_thread_quarantine.go) — as one constant so an agent
+// policy keying on the directives reads the same instruction from either
+// refusal without the two builders hand-syncing the prose.
+const reviewRefusalDirectiveTail = ", and NEVER post a test or probe comment. Stop here: the hive's review-feedback sweep hands your drafted reply to a person."
+
 // reviewThreadRefusalText is the agent-facing 403 body. It tells the agent to
 // stop instead of probing other routes: a probe comment on a person's review
 // is worse than an unanswered thread.
 func reviewThreadRefusalText(why string) string {
-	return "review-thread write refused: " + why + ". Replies inside review threads and PR review comments are allowed only on a PR the hive's own agent opened, and only for the agent that opened it; deleting a comment is allowed only for the hive's own comment within " + OwnCommentDeleteWindow.String() + " of posting, and only on a PR the calling agent opened. Do NOT retry, do NOT post the reply as an issue comment instead, and NEVER post a test or probe comment. Stop here: the hive's review-feedback sweep hands your drafted reply to a person."
+	return "review-thread write refused: " + why + ". Replies inside review threads and PR review comments are allowed only on a PR the hive's own agent opened, and only for the agent that opened it; deleting a comment is allowed only for the hive's own comment within " + OwnCommentDeleteWindow.String() + " of posting, and only on a PR the calling agent opened. Do NOT retry, do NOT post the reply as an issue comment instead" + reviewRefusalDirectiveTail
 }
 
 // reviewThreadVerdict is the gate's answer for one request.

@@ -132,8 +132,8 @@ func TestReviewQuarantine_AllowedReviewThreadWriteLiftsIt(t *testing.T) {
 	}
 }
 
-// The quarantine outlasts the rest of the kick and no longer: the next kick
-// starts clean.
+// The quarantine outlasts the rest of the kick and no longer: it is intended
+// to expire before the next kick starts.
 func TestReviewQuarantine_Expires(t *testing.T) {
 	replyPath := "/repos/cncf/techdocs/pulls/comments/" + rtReplyID + "/replies"
 	probe := "/repos/cncf/techdocs/issues/424/comments"

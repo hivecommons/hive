@@ -52,8 +52,9 @@ import (
 // reviewRefusalQuarantineWindow is how long a refused review-thread write
 // blocks the agent's other writes to the same PR. A kick's turn is bounded by
 // the kick queue's turn timeout (60 minutes by default), so one hour covers
-// the rest of the kick that was refused and expires before the next one
-// starts clean.
+// the rest of the kick that was refused and is intended to expire before the
+// next one starts — the timeout is a ceiling, not a minimum gap, so a
+// follow-up kick that begins inside the window is still held.
 const reviewRefusalQuarantineWindow = time.Hour
 
 // maxReviewQuarantineEntries bounds how many quarantines the map holds at
@@ -169,10 +170,13 @@ func (q *reviewRefusalQuarantine) pruneLocked() {
 }
 
 // reviewQuarantineRefusalText is the agent-facing 403 body for a write the
-// quarantine blocks. It keeps the refusal's directives verbatim so an agent
-// policy keying on them reads the same instruction.
+// quarantine blocks. It ends with the gate refusal's shared directive tail
+// (reviewRefusalDirectiveTail) and broadens the middle directive from "as an
+// issue comment instead" to "anywhere else" — the quarantine holds every
+// other route — so an agent policy keying on the directives reads the same
+// instruction.
 func reviewQuarantineRefusalText(repo string, number int) string {
-	return fmt.Sprintf("review-thread quarantine: a review-thread write on %s#%d was refused within the last %s, so every other write to that PR is refused too — this is the other route that refusal told you not to take. Do NOT retry, do NOT post the reply anywhere else, and NEVER post a test or probe comment. Stop here: the hive's review-feedback sweep hands your drafted reply to a person.", repo, number, reviewRefusalQuarantineWindow)
+	return fmt.Sprintf("review-thread quarantine: a review-thread write on %s#%d was refused within the last %s, so every other write to that PR is refused too — this is the other route that refusal told you not to take. Do NOT retry, do NOT post the reply anywhere else%s", repo, number, reviewRefusalQuarantineWindow, reviewRefusalDirectiveTail)
 }
 
 // quarantinedPRWriteRefusal refuses an agent's write to a PR the

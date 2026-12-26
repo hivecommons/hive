@@ -507,7 +507,8 @@ A first refusal also holds the PR's other write routes
 agent a reply or PR review comment on a PR, that agent's writes to the same
 PR are refused too for one hour (`reviewRefusalQuarantineWindow`, which
 outlasts the rest of the kick that was refused — the kick queue's turn
-timeout defaults to 60 minutes, so the next kick starts clean). Every REST
+timeout defaults to 60 minutes, so the window is intended to expire before
+the next kick). Every REST
 write whose path addresses the PR number directly is held — an issue
 comment, a review, a label, a reaction, a title or body edit, update-branch,
 requested reviewers — under either surface, since PRs and issues share one
@@ -523,7 +524,8 @@ recorded): the keys are built from unvalidated request paths and nothing
 throttles how many distinct PRs one agent can be refused on, so neither the
 entry count nor the key length can grow the shared proxy's memory without
 limit. At its bounds the quarantine fails open — the refusal itself still
-blocks its guarded route; only the cross-route hold is not recorded. The gate's latest verdict wins: an allowed reply or PR review comment
+blocks its guarded route; only the cross-route hold is not recorded. The
+gate's latest verdict wins: an allowed reply or PR review comment
 by the opener, or by the agent the sweep routed the review to, lifts the
 quarantine at once, so a legitimate hand-off reopens the PR. A transient
 lookup failure the agent was told to retry never records one, and neither
