@@ -1374,6 +1374,7 @@ To run the same tool and model more than once, save one relay and give a number:
     just contribute-relays bluefin 1    # scale down to 1
     just contribute-relays bluefin 0    # stop them all
     just contribute-logs bluefin        # follow the logs of all copies as one stream
+    just contribute-list                # list every running relay and what it is doing
 
 Each copy is a separate container with its own hive session, so one that dies
 does not stop the others. The copies are named `bluefin`, `bluefin.2` and
