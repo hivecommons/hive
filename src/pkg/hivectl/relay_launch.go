@@ -2024,6 +2024,11 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 		}
 	} else if p.backend != "cline" {
 		providerNames = relayProviderEnvNames
+		if p.backend == "litellm" {
+			// For a server that takes a bearer token only (vLLM --api-key). Not
+			// for claude: there it would replace the contributor's own sign-in.
+			providerNames = append([]string{"ANTHROPIC_AUTH_TOKEN"}, relayProviderEnvNames...)
+		}
 	}
 	for _, name := range providerNames {
 		if env.value(name) != "" {
