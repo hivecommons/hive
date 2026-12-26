@@ -5486,13 +5486,13 @@ test('relay status carries the quota reading with its source and reserve', () =>
   try {
     relay.writeRelayStatus();
     const status = JSON.parse(fs.readFileSync(relay.RELAY_STATUS_FILE, 'utf8'));
-    assert.deepStrictEqual(status.quota, { source: 'file', left_percent: 42, reserve_percent: 25 });
+    assert.deepStrictEqual(status.quota, { source: 'file', left_percent: 42, reserve_percent: 25, state: 'available', cause: null });
   } finally { teardown(relay); }
   const bare = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   try {
     bare.writeRelayStatus();
     const status = JSON.parse(fs.readFileSync(bare.RELAY_STATUS_FILE, 'utf8'));
-    assert.deepStrictEqual(status.quota, { source: 'unprovisioned', left_percent: null, reserve_percent: null });
+    assert.deepStrictEqual(status.quota, { source: 'unprovisioned', left_percent: null, reserve_percent: null, state: 'unprovisioned', cause: 'guard_off' });
   } finally { teardown(bare); }
 });
 
