@@ -6694,6 +6694,16 @@ function ccUpdateArmy(list){
   var next={};(list||[]).forEach(function(c){var k=(c.github_username||c.contributor_id||'').toLowerCase();if(k)next[k]=true;});
   ccKnownClankers=next;
 }
+// Filter and sort for the contributor card. A view only: it changes which cards
+// this viewer sees and in what order, never the fleet. Not saved, so a reload
+// always shows every relay.
+var clankerFilter={q:'',who:'',status:'',sort:'oldest',allWho:false};
+var clankerLastList=[];
+var CLANKER_WHO_MAX=8;
+function clankerView(list){return list;}
+function clankerWhoHTML(list){return '';}
+function clankerFilterToggle(field,value){}
+
 // ccRenderInterestRoster (#2637) builds the OWNER-facing aggregate: for each label
 // any connected contributor subscribes to, show the label + how many contributors
 // want it + who — so the owner can label matching issues to route work. Aggregated
