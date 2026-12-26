@@ -416,13 +416,15 @@ start_instance() {
       # a file — the same way its own token settings reach it — so argv only
       # ever carries a path.
       if [[ -z "${HIVE_SCANNER_TOKEN:-}" && -z "${HIVE_SCANNER_TOKEN_FILE:-}" ]]; then
-        if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
+        # The same rule guards both bridges: only when there is no scanner
+        # token file, whose default the worker reads on its own
+        # (~/.config/hive/scanner-token). Overriding it would hand the worker
+        # another credential for the scanner's work.
+        if [[ -n "${HIVE_REVIEWER_TOKEN:-}" && ! -r "$HOME/.config/hive/scanner-token" ]]; then
           token_file="$(lane_state_dir "$instance")/token"
           ( umask 077 && printf '%s' "$HIVE_REVIEWER_TOKEN" >"$token_file" )
           cmd+=("HIVE_SCANNER_TOKEN_FILE=$token_file")
         else
-          # Only when there is no scanner token file: overriding it would hand
-          # the worker another credential, or none.
           token_file="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
           if [[ -r "$token_file" && ! -r "$HOME/.config/hive/scanner-token" ]]; then
             cmd+=("HIVE_SCANNER_TOKEN_FILE=$token_file")

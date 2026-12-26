@@ -615,15 +615,18 @@ mkdir -p "$HIVE_SCANNER_WORKER_STATE"
 printf '%s\n' "${HIVE_SCANNER_TOKEN_FILE:-unset}" > "$HIVE_SCANNER_WORKER_STATE/token-file-seen"
 STUB
 chmod +x "$env_stub"
-# token_seen CASE FILE... - start a cadence-lane worker in a fresh HOME holding
-# the named token files and print the HIVE_SCANNER_TOKEN_FILE it was handed.
+# token_seen CASE REVIEWER_TOKEN FILE... - start a cadence-lane worker in a
+# fresh HOME holding the named token files (with HIVE_REVIEWER_TOKEN exported
+# when REVIEWER_TOKEN is non-empty) and print the HIVE_SCANNER_TOKEN_FILE it
+# was handed.
 token_seen() {
-  local home="$tmp/token-$1" f seen
-  shift
+  local home="$tmp/token-$1" exported="$2" f seen
+  shift 2
   mkdir -p "$home/.config/hive"
   for f in "$@"; do printf 'tok\n' >"$home/.config/hive/$f"; done
   seen="$home/state/lane-workers/strategist-1/token-file-seen"
-  env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
+  env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE -u HIVE_REVIEWER_TOKEN_FILE \
+    HIVE_REVIEWER_TOKEN="$exported" \
     HOME="$home" HIVE_CLANKER_STATE="$home/state" HIVE_CLANKER_TOKEN=test-token \
     HIVE_URL="http://127.0.0.1:$(cat "$tok_dir/port")" \
     HIVE_CLANKER_LANE_WORKER="$env_stub" "$LAUNCHER" --role strategist >/dev/null 2>&1
@@ -637,12 +640,20 @@ python3 -I "$tok_dir/stub.py" "$tok_dir/port" "$tok_dir/paths" &
 tok_stub_pid=$!
 pids+=("$tok_stub_pid")
 for _ in $(seq 1 50); do [[ -s "$tok_dir/port" ]] && break; sleep 0.1; done
-got="$(token_seen scanner-only scanner-token)"
+got="$(token_seen scanner-only '' scanner-token)"
 if [[ "$got" == "unset" ]]; then ok "a scanner-token file is left as the worker's default"; else bad "scanner-token only: worker handed $got"; fi
-got="$(token_seen both scanner-token reviewer-token)"
+got="$(token_seen both '' scanner-token reviewer-token)"
 if [[ "$got" == "unset" ]]; then ok "a scanner-token file wins over a reviewer-token file"; else bad "both files: worker handed $got"; fi
-got="$(token_seen reviewer-only reviewer-token)"
+got="$(token_seen reviewer-only '' reviewer-token)"
 if [[ "$got" == ".config/hive/reviewer-token" ]]; then ok "a lone reviewer-token file is bridged"; else bad "reviewer-token only: worker handed $got"; fi
+# An exported reviewer token follows the same rule as the file bridge: it is
+# not handed to the worker over a scanner-token file the worker would read on
+# its own, and it is bridged into the worker's state when no scanner token
+# exists.
+got="$(token_seen exported-over-file reviewer-tok scanner-token)"
+if [[ "$got" == "unset" ]]; then ok "an exported reviewer token is not bridged over a scanner-token file"; else bad "exported reviewer token + scanner-token: worker handed $got"; fi
+got="$(token_seen exported-alone reviewer-tok)"
+if [[ "$got" == "state/lane-workers/strategist-1/token" ]]; then ok "an exported reviewer token is bridged into the worker's state"; else bad "exported reviewer token alone: worker handed $got"; fi
 kill "$tok_stub_pid" 2>/dev/null || true
 wait "$tok_stub_pid" 2>/dev/null || true
 
