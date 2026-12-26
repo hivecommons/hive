@@ -2321,8 +2321,15 @@ type ContributeWSHub struct {
 	needsDecisionParkRetry needsDecisionParkRetryState
 	// verdictBlockerRecorder is the seam for recording the blocker a blocked
 	// verdict names (contribute_verdict_blocker.go); nil means use GHClient.
-	// verdictBlockersRecorded dedupes re-delivered verdicts per task.
-	verdictBlockerRecorder  func(ctx context.Context, repo string, number int, blocker ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error)
+	// verdictBlockersRecorded dedupes re-delivered verdicts per task; each
+	// entry is a *verdictBlockerRecording whose round trip settles it.
+	verdictBlockerRecorder func(ctx context.Context, repo string, number int, blocker ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error)
+	// verdictBlockerDedupeHit is the seam for observing a re-delivered
+	// verdict at the moment it finds its blocker's dedupe entry
+	// (contribute_verdict_blocker.go); nil means nothing. Tests use it to
+	// hold the re-delivery at the hit until the first recording is released,
+	// so the in-flight wait is covered deterministically.
+	verdictBlockerDedupeHit func()
 	verdictBlockersRecorded sync.Map
 	// wrongBaseBranchChecker validates a wrong_base target against the target
 	// repository; nil means use GHClient.BranchExists. wrongBaseParker is the
@@ -6847,14 +6854,6 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					h.recordContributorCredentialProblem(contributorFlapIdentity(s.contributor), completedTask, verdictReason, time.Now())
 				}
 			}
-			// A blocked verdict that names its blocker (owner/repo#N, #N, an
-			// issue or PR URL) is recorded as a native "blocked by" link or a
-			// blocked-on PR marker, so the hive lifts `blocked` itself when
-			// the blocker closes (hivecommons/hive#15023).
-			if verdict == completionVerdictBlocked && completedTask != nil {
-				taskCopy := *completedTask
-				go h.recordVerdictBlocker(&taskCopy, verdictReason)
-			}
 			// A needs-decision verdict whose reason is the target repository's
 			// OWN confirmation gate — "AGENTS.md says offer a spec and wait",
 			// "registered sibling checkout missing" — is not a decision a
@@ -6977,6 +6976,15 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					go h.settleIssueFromVerdictWithEvidence(completedTask.Repo, completedTask.Number,
 						verdictReason, msg.VerdictReasonKind, msg.Evidence,
 						taskAssignedAt, s.contributor.profile.GitHubUsername)
+				}
+				// A blocked verdict that names its blocker (owner/repo#N, #N, an
+				// issue or PR URL) is recorded as a native "blocked by" link or a
+				// blocked-on PR marker, so the hive lifts `blocked` itself when
+				// the blocker closes (hivecommons/hive#15023). After the booking
+				// above: it marks the booked report as waiting.
+				if verdict == completionVerdictBlocked {
+					taskCopy := *completedTask
+					go h.recordVerdictBlocker(&taskCopy, verdictReason)
 				}
 			}
 			completedDesc := msg.TaskID

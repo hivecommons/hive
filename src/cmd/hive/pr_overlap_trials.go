@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -35,6 +36,14 @@ var prOverlapTrialPass = func(ctx context.Context, merger *proverlap.TrialMerger
 	merger.Env = env
 	return merger.Pass(ctx, repo, url, store, opts, budget)
 }
+
+// prOverlapTrialsStarved is set while the host cannot start git processes
+// (proverlap.IsProcessStartFailure). The first such pass logs a WARN; later
+// ones log at INFO until a pass gets past the failure, so one stretch of
+// host process exhaustion is one WARN and not a WARN per repository per
+// pass, which self-reported as unclassified_error_repeated
+// (hivecommons/hive#27260).
+var prOverlapTrialsStarved atomic.Bool
 
 // runPROverlapTrialsSweep runs one trial-merge pass over every configured
 // repository the comparison has heads for.
@@ -81,6 +90,19 @@ func runPROverlapTrials(ctx context.Context, ghClient *github.Client, cfg *confi
 			continue
 		}
 		stats, err := prOverlapTrialPass(ctx, merger, repo, url, env, store, opts, budget)
+		if proverlap.IsProcessStartFailure(err) {
+			// The host is out of processes or memory: every further git
+			// run this pass would fail the same way and add to the load.
+			// Stop here; the next pass retries.
+			const msg = "pr overlap trials: host cannot start git; skipping the rest of this pass"
+			if prOverlapTrialsStarved.CompareAndSwap(false, true) {
+				logger.Warn(msg, "repo", repo, "error", err)
+			} else {
+				logger.Info(msg, "repo", repo, "error", err)
+			}
+			return
+		}
+		prOverlapTrialsStarved.Store(false)
 		if err != nil {
 			logger.Warn("pr overlap trials: pass failed", "repo", repo, "error", err)
 			continue
