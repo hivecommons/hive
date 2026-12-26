@@ -12,6 +12,7 @@
 
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
@@ -69,14 +70,62 @@ async function realBroker() {
   return `http://127.0.0.1:${port}`;
 }
 
-// A closed loopback port: bind to 0, note the port, stop listening.
-async function closedPort() {
-  const server = net.createServer();
-  const port = await new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+// A closed loopback port that stays dead for the whole probe run. node
+// --test runs the bin/lib suites as parallel processes, and the sibling
+// suites (clanker-broker, local-model-forwarder) take kernel-assigned
+// ports with listen(0) the entire time: a port released by
+// bind(0)-then-close is immediately re-allocatable, and in one CI run a
+// sibling's 200-everything fake upstream was handed the "dead" port before
+// the probe connected — the probe then reported the broker alive and this
+// suite failed. The kernel hands listen(0) and outgoing connects only
+// ports from ip_local_port_range, so a port BELOW that range, verified
+// free by binding it, cannot be re-taken by any sibling. Where the range
+// cannot be read (non-Linux), fall back to a released ephemeral port that
+// a connection attempt confirms is still dead, retrying when a sibling
+// grabbed it.
+function bindOnce(port) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(null));
+    server.listen(port, '127.0.0.1', () => resolve(server));
   });
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+}
+
+function unbind(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+function ephemeralRangeLo() {
+  try {
+    const lo = Number(fs.readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/)[0]);
+    if (Number.isInteger(lo) && lo > 1024) return lo;
+  } catch { /* not Linux: fall back to a verified ephemeral port */ }
+  return null;
+}
+
+async function closedPort() {
+  const lo = ephemeralRangeLo();
+  if (lo !== null) {
+    for (let port = lo - 1; port >= 1024; port--) {
+      const server = await bindOnce(port);
+      if (!server) continue; // a fixed-port service owns it; try the next
+      await unbind(server);
+      return port;
+    }
+    throw new Error('no free port below the ephemeral range');
+  }
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const server = await bindOnce(0);
+    const port = server.address().port;
+    await unbind(server);
+    const alive = await new Promise((resolve) => {
+      const socket = net.connect({ host: '127.0.0.1', port });
+      socket.once('connect', () => { socket.destroy(); resolve(true); });
+      socket.once('error', () => resolve(false));
+    });
+    if (!alive) return port;
+  }
+  throw new Error('no released port stayed dead');
 }
 
 // runProbe must stay ASYNCHRONOUS. The brokers and stand-ins the probe talks
