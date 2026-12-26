@@ -75,6 +75,33 @@ func TestConfirmedRouterAliasCoversPRsWithoutARun(t *testing.T) {
 	}
 }
 
+// A PR whose run has left the log is matched by its own trailer even when no
+// saved profile names the alias any more: the author may have none, or may
+// have moved on to another model. The owner's confirmation still applies, and
+// a run that is still in the log keeps the model it recorded.
+func TestConfirmedRouterAliasCoversPRsWithoutAProfile(t *testing.T) {
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
+	if err := saveContributorProfile(&ContributorProfile{
+		GitHubUsername: "bob", ContributorID: "c-bob", TrustTier: "trusted",
+		CLIBackend: "litellm", Model: "glm-5.3", ModelSource: modelSourceObserved,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prs := []ghpkg.PullRequest{
+		{Repo: "org/repo", Number: 1, Author: "alice", HiveAttributed: true, HiveModel: confirmedAliasForTest, HiveBackend: "litellm"},
+		{Repo: "org/repo", Number: 2, Author: "bob", HiveAttributed: true, HiveModel: confirmedAliasForTest, HiveBackend: "litellm"},
+	}
+	got, _ := confirmedAliasServer(map[string]string{confirmedAliasForTest: "glm-5.3"}).modelStatsEfforts(prs, nil)
+	for i, tc := range []struct{ name, want string }{
+		{"PR with no profile", "glm-5.3"},
+		{"PR whose author moved on to another model", "glm-5.3"},
+	} {
+		if got[i].HiveModel != tc.want {
+			t.Fatalf("%s counts under %q, want %q", tc.name, got[i].HiveModel, tc.want)
+		}
+	}
+}
+
 func TestRouterAliasSettingSavesAndValidates(t *testing.T) {
 	put := func(next *config.DashboardConfig, body string) error {
 		t.Helper()
