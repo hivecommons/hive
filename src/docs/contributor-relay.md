@@ -1393,6 +1393,8 @@ tasks need more, set the limit on the command:
 
     HIVE_CONTAINER_MEMORY=7g just contribute-relays bluefin 3
 
+Without a checkout, use `hivectl relay start bluefin --count 3 --memory 7g`.
+
 On Linux, the command starts only as many copies as fit in the free memory at
 that limit, and says so when some do not fit. Set the variable every time you
 change the number: copies that already run keep the limit they started with, and

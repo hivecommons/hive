@@ -182,7 +182,7 @@ func newRelayStatusCommand(env *commandEnv) *cobra.Command {
 }
 
 func newRelayStartCommand(env *commandEnv) *cobra.Command {
-	var quotaReserve string
+	var quotaReserve, memory string
 	var wait time.Duration
 	var count int
 	var ignoreMemory bool
@@ -208,13 +208,17 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 			"check works on Linux only, and HIVE_CONTAINER_MEMORY=none turns it off.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if cmd.Flags().Changed("count") {
-				return env.runRelayStartCount(cmd, args[0], quotaReserve, count, wait, ignoreMemory)
+			if memory != "" && !hivectl.ValidContainerMemory(memory) {
+				return &usageError{message: fmt.Sprintf("invalid --memory %q: must be a size such as 6g or 6144m, or none", memory)}
 			}
-			return env.runRelayStart(cmd, args[0], quotaReserve, wait)
+			if cmd.Flags().Changed("count") {
+				return env.runRelayStartCount(cmd, args[0], quotaReserve, memory, count, wait, ignoreMemory)
+			}
+			return env.runRelayStart(cmd, args[0], quotaReserve, memory, wait)
 		},
 	}
 	cmd.Flags().StringVar(&quotaReserve, "quota-reserve", "", "this run's quota reserve, a whole percentage from 0 to 100")
+	cmd.Flags().StringVar(&memory, "memory", "", "memory limit of each container for this start, such as 6g or 6144m, or none (default: $HIVE_CONTAINER_MEMORY, else 4g)")
 	cmd.Flags().DurationVar(&wait, "wait", 10*time.Minute, "how long to wait for the relay's first status")
 	cmd.Flags().IntVar(&count, "count", 1, "keep exactly this many copies of the relay running, from 1 to 32")
 	cmd.Flags().BoolVar(&ignoreMemory, "ignore-memory", false, "with --count, start copies even when free memory looks too small")
@@ -389,7 +393,7 @@ func (e *commandEnv) runRelayStatus(cmd *cobra.Command, name string, watch bool)
 	}
 }
 
-func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string, wait time.Duration) error {
+func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve, memory string, wait time.Duration) error {
 	display, hive, instance, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
@@ -398,7 +402,7 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	status, started, err := e.startRelayTarget(ctx, cmd, display, hive, instance, quotaReserve, wait)
+	status, started, err := e.startRelayTarget(ctx, cmd, display, hive, instance, quotaReserve, memory, wait)
 	if err != nil {
 		return err
 	}
@@ -408,7 +412,7 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 
 // startRelayTarget starts one instance and waits for its first status. It is
 // the whole of `relay start <name>` and one step of `relay start --count`.
-func (e *commandEnv) startRelayTarget(ctx context.Context, cmd *cobra.Command, display, hive string, instance *hivectl.ProfileStore, quotaReserve string, wait time.Duration) (hivectl.RelayStatusV1, bool, error) {
+func (e *commandEnv) startRelayTarget(ctx context.Context, cmd *cobra.Command, display, hive string, instance *hivectl.ProfileStore, quotaReserve, memory string, wait time.Duration) (hivectl.RelayStatusV1, bool, error) {
 	var none hivectl.RelayStatusV1
 	if quotaReserve != "" {
 		if err := (hivectl.QuotaReserve{MinRemainingPct: quotaReserve}).Validate(); err != nil {
@@ -438,7 +442,7 @@ func (e *commandEnv) startRelayTarget(ctx context.Context, cmd *cobra.Command, d
 	}
 	status, started, err := relayInstanceStart(ctx, hivectl.RelayStartOptions{
 		Name: display, Hive: hive, Instance: instance, Executable: exe,
-		Launcher: launcher, QuotaReserve: quotaReserve, Wait: wait,
+		Launcher: launcher, QuotaReserve: quotaReserve, Memory: memory, Wait: wait,
 	})
 	if err != nil {
 		return status, started, fmt.Errorf("start relay %s: %w", display, err)
