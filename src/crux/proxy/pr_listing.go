@@ -18,11 +18,12 @@ import (
 //
 // Refused: the REST pulls collections unless state=closed, the REST issue
 // collections (they return pull requests too, so a lane that refuses open PR
-// enumeration cannot keep the open mixed read; gh issue list selects the
-// GraphQL issues connection, which never returns pull requests), an issue
-// search that names nothing to search for and is not confined to issues or
-// closed items, and a GraphQL query selecting a `pullRequests` connection or
-// `search`.
+// enumeration cannot keep the open mixed read; plain gh issue list selects
+// the GraphQL issues connection, which never returns pull requests, and its
+// --search, --label and --milestone forms select `search`, also refused), an
+// issue search that names nothing to search for and is not confined to
+// issues or closed items, and a GraphQL query selecting a `pullRequests`
+// connection or `search`.
 //
 // Deliberately still allowed:
 //   - one pull request by number, and its comments, reviews and files;
@@ -118,8 +119,10 @@ func restPullsCollectionListsOpenPRs(values url.Values) bool {
 // collection can return open pull requests: the collections mix issues and
 // pull requests and carry none of the pulls collections' narrowing lookups,
 // so only a closed read is a history read rather than an open-PR
-// enumeration. The lane keeps its pure-issue reads: gh issue list selects the
-// GraphQL issues connection, which never returns pull requests.
+// enumeration. The lane keeps its pure-issue reads: plain gh issue list
+// selects the GraphQL issues connection, which never returns pull requests;
+// its --search, --label and --milestone forms select `search`, which this
+// gate refuses.
 func restIssueCollectionListsOpenPRs(values url.Values) bool {
 	return !allValues(values["state"], func(v string) bool { return strings.EqualFold(v, "closed") })
 }

@@ -115,9 +115,11 @@ read_surface:
   (`gh api "repos/<owner/repo>/pulls?head=<user>:<branch>"`, at most one
   result), and `gh search prs --repo <owner/repo> "<key terms>"`. For a lane
   listed only here, the issue reads that cannot return an open pull request
-  also keep working: closed issues over REST and `gh issue list`, which
+  also keep working: closed issues over REST and plain `gh issue list`, which
   selects the GraphQL `issues` connection and never returns pull requests.
-  `gh pr list`
+  `gh issue list --search`, `--label` or `--milestone` goes through the
+  GraphQL `search` field instead and is refused like any other `search`
+  query. `gh pr list`
   in every form — including `--state merged`, which the wrapper alone lets
   through — uses the GraphQL `pullRequests` connection or `search` and is
   refused; the REST `state=closed` read is the merged-history equivalent.
