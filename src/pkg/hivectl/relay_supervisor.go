@@ -477,6 +477,9 @@ type RelayStartOptions struct {
 	Launcher string
 	// QuotaReserve is this run's reserve percentage; empty keeps the saved one.
 	QuotaReserve string
+	// Memory is this run's container memory limit, such as 6g or none; empty
+	// keeps HIVE_CONTAINER_MEMORY.
+	Memory string
 	// Wait bounds how long start waits for the relay's first status.
 	Wait time.Duration
 	// lock is the held launch lock the supervisor inherits.
