@@ -51,8 +51,9 @@ func TestOpsSavedStateIsReadOnDirectOperationsLoad(t *testing.T) {
 // panels to the stub page, records every storage key that is read, and seeds the
 // log collapsed and all three panels SAVED OPEN (a collapsed-by-default panel
 // stores an explicit '0' when opened, #10919). Every fetch is answered with an
-// empty but valid payload and its URL recorded, so the assertions can check that
-// the restored-open panels actually load.
+// empty but valid payload (a read viewer's role for /api/role — see the fetch
+// stub) and its URL recorded, so the assertions can check that the
+// restored-open panels actually load.
 const opsSavedStateHarness = `
 var readKeys=[],railClasses=[],fetchURLs=[];
 localStorage.getItem=function(k){k=String(k);readKeys.push(k);return k in store?store[k]:null;};
@@ -75,7 +76,19 @@ var stubGetElementById=document.getElementById;
 document.getElementById=function(id){return savedStateEls[id]||stubGetElementById(id);};
 var savedStateSections=['effective-models-card','eval-head-to-head-card','contributor-outcomes-card'];
 document.querySelectorAll=function(sel){return sel==='[data-ops-section]'?savedStateSections.map(function(id){return stubEl({getAttribute:function(a){return a==='data-ops-section'?id:null;}});}):[];};
-window.fetch=function(url){fetchURLs.push(String(url));return Promise.resolve({json:function(){return Promise.resolve({});}});};
+// /api/role must answer a READ viewer, not the empty payload every other
+// endpoint gets: initAdmin defaults the role to 'owner' when the response
+// carries none, and an owner load walks the admin controls this stub page
+// does not carry — document.getElementById('ops-admin') is null there and the
+// async function's rejection killed the node process. A read viewer is the
+// realistic direct-load that never enters that block (initAdmin returns before
+// touching any admin element), and the saved-state restore under test is
+// role-independent.
+window.fetch=function(url){
+  fetchURLs.push(String(url));
+  var body=String(url).indexOf('/api/role')===0?{role:'read'}:{};
+  return Promise.resolve({json:function(){return Promise.resolve(body);}});
+};
 `
 
 const opsSavedStateAssertions = `
