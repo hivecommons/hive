@@ -21,10 +21,10 @@ which of those rules a component of the hive enforces, and which are advice.
 
 | Rule in the policy text | Enforced by default | Opt-in |
 |---|---|---|
-| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (exempt: contributor agents, any agent listing its own items with `--author`, `gh pr list --state merged` without `--search`, and the exact open-PR lookup `hive-baseline-check.sh` makes) | see the next row |
+| Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (exempt: contributor agents, any agent listing its own items with `--author`, `gh pr list --state merged` without `--search`, and the exact open-PR lookup `hive-baseline-check.sh` makes) | see the next row; for `gh pr list`, also `read_surface.block_pr_listing` (proxy) |
 | Do not list open issues any other way (`gh api`, `curl`) | no, advice | `read_surface.block_issue_listing` (proxy) |
-| Do not list open pull requests with `gh api` or `curl` | no, advice | none: `hive-baseline-check.sh` needs that read |
-| Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items |
+| Do not list open pull requests with `gh api` or `curl` | no, advice | `read_surface.block_pr_listing` (proxy), exempting the exact `hive-baseline-check.sh` lookup |
+| Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items; `read_surface.block_pr_listing` refuses one confined to pull requests |
 | Do not write above your ACMM mode | proxy and wrapper | |
 | Write only through the hive's relays | no, advice | [`write_surface.enforce`](github-write-surface.md#enforcing-the-write-surface) (proxy and wrapper) |
 | Do not reply on, or delete comments from, someone else's PR threads | proxy, the [review-thread gate](github-write-surface.md#review-thread-replies-on-the-hives-own-prs) | `write_surface.enforce` also refuses every other direct comment |
@@ -54,7 +54,8 @@ read_surface:
   `GET /search/issues` with an unbalanced double quote; and any GraphQL query that
   selects an `issues` connection or `search`, whatever its arguments.
 - **Still works:** one issue by number with its comments, closed issues over REST
-  (`gh api "repos/<owner/repo>/issues?state=closed"`), pull request listings, and
+  (`gh api "repos/<owner/repo>/issues?state=closed"`), pull request listings
+  (governed by `block_pr_listing` below), and
   `gh search issues --repo <owner/repo> "<key terms>"`, the duplicate lookup the
   policies ask for before filing. `gh search issues` and `gh search prs` call
   REST `/search/issues`. `gh issue list` (also with `--state closed`) and
@@ -79,7 +80,71 @@ proxy violation. If the proxy cannot evaluate the setting, a listing is refused.
 - Issues on GitLab, Gitea or Forgejo.
 
 To hold a lane to its kick for both reads and writes, list it in
-`read_surface.block_issue_listing` and in `write_surface.enforce`.
+`read_surface.block_issue_listing`, `read_surface.block_pr_listing` and in
+`write_surface.enforce`.
+
+## Blocking pull request listing for a lane
+
+```yaml
+read_surface:
+  block_pr_listing: [guide, scanner]
+```
+
+- **Default off.** With no list nothing changes. A replica (`guide-2`) follows
+  its base agent, `"*"` covers every lane, and names match without regard to
+  case or surrounding spaces, exactly as `block_issue_listing` does. The two
+  lists are independent: a lane may be listed under one, both or neither.
+- **Refused:** `GET` on the REST pulls collections
+  (`/repos/{owner}/{repo}/pulls`, `/repositories/{id}/pulls`) unless
+  `state=closed`, the request looks up one head ref (a `Still works` bullet
+  below), or it is the baseline check's lookup (below);
+  the REST issue collections (`/repos/{owner}/{repo}/issues`,
+  `/repositories/{id}/issues`, `/orgs/{org}/issues`, `/issues`,
+  `/user/issues`) unless `state=closed` — they return pull requests too, so
+  refusing only the pulls collections would leave
+  `gh api "repos/<owner/repo>/issues?state=open"` an open-PR listing with
+  unrestricted pagination;
+  `GET /search/issues` with nothing but qualifiers and not confined to issues
+  (`is:issue`) or closed items (`is:closed`) — this is the qualifier-only
+  `gh search prs`; any `GET /search/issues` with an unbalanced double quote;
+  and any GraphQL query that selects a `pullRequests` connection or `search`,
+  whatever its arguments.
+- **Still works:** one pull request by number with its reviews and files
+  (`gh pr view <n>`), closed and merged pull requests over REST
+  (`gh api "repos/<owner/repo>/pulls?state=closed"`), a lookup by head ref
+  (`gh api "repos/<owner/repo>/pulls?head=<user>:<branch>"`, at most one
+  result), and `gh search prs --repo <owner/repo> "<key terms>"`. For a lane
+  listed only here, the issue reads that cannot return an open pull request
+  also keep working: closed issues over REST and plain `gh issue list`, which
+  selects the GraphQL `issues` connection and never returns pull requests.
+  `gh issue list --search`, `--label` or `--milestone` goes through the
+  GraphQL `search` field instead and is refused like any other `search`
+  query. `gh pr list`
+  in every form — including `--state merged`, which the wrapper alone lets
+  through — uses the GraphQL `pullRequests` connection or `search` and is
+  refused; the REST `state=closed` read is the merged-history equivalent.
+- **The `hive-baseline-check.sh` exemption.** The helper the kicks mandate
+  before a failed check is retried reads
+  `GET /repos/{owner}/{repo}/pulls?state=open&per_page=100`, the same request
+  an agent would send, and the proxy cannot tell them apart. The gate exempts
+  exactly that request: a GET on a pulls collection whose whole query is
+  `state=open` and `per_page=100`, with no other parameter. This is a shape,
+  not a trust boundary — an agent can send the same string, and the wrapper's
+  `HIVE_BASELINE_CHECK` marker before it ([#17835](https://github.com/hivecommons/hive/issues/17835))
+  was one too. The gate holds a lane to its policy; it is not a defence
+  against a lane that reads the script and copies it.
+
+A refused request gets a `403` with the code `pr_listing` and counts as a
+proxy violation. If the proxy cannot evaluate the setting, a listing is refused.
+
+### What it does not cover
+
+- Everything the issue gate's list above says: activity reads, traffic that
+  never reaches the proxy's inspection, and other forges.
+- A lane that copies the baseline check's exact request. The exemption is
+  documented, not secret; trajectory review catches the copy afterwards.
+- Closed and merged pull requests stay readable by design (history, not a
+  work queue), so a listed lane can still page through what already happened.
 
 ## Holding a lane to a tool set at launch
 

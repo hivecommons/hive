@@ -184,6 +184,14 @@ type GitHubProxy struct {
 	issueListingMu      sync.RWMutex
 	issueListingBlocked func(agent string) bool
 
+	// prListingBlocked reports whether an agent's lane is under
+	// read_surface.block_pr_listing (#27104): its requests that enumerate
+	// open pull requests are refused, except the exact lookup
+	// hive-baseline-check.sh makes. Nil (the default) refuses nothing. See
+	// pr_listing.go.
+	prListingMu      sync.RWMutex
+	prListingBlocked func(agent string) bool
+
 	// tunnelEgressAudit is the OBSERVATION-ONLY sink for uninspected egress
 	// (hivecommons/hive#21080): one metadata row per tunnelled CONNECT and per
 	// plain-HTTP forward. It is always on where a sink is installed; it never
