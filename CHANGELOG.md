@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.426.2)
+
+### Fixed
+
+- The post-kick watchdog no longer nudges a resident inference agent for answering the idle "reply READY and wait" bootstrap prompt with prose, and trajectory review now sees any `continue` or action nudge Hive typed after a kick, so agents are no longer paused for doing what Hive's own nudge told them to do ([#27106](https://github.com/hivecommons/hive/issues/27106)).
+
+## 2026-12-26 (v6.426.1)
+
+### Fixed
+
+- The `config-review-verdict-without-dispatch` dashboard alert no longer fires on a hive below ACMM level 6, where the contributor lane skips every repository and can hold nothing; it is raised only while the lane evaluates at least one repository ([#27108](https://github.com/hivecommons/hive/issues/27108)).
+
 ## 2026-12-26 (v6.426.0)
 
 ### Added
