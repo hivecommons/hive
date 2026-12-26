@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.431.1)
+
+### Fixed
+
+- A pull request parked after a worker found nothing to change is no longer handed back to workers because the hive's own `needs-human` label turned `native-queue-policy` red ([#27167](https://github.com/hivecommons/hive/issues/27167)).
+- `hivectl relay start` now runs a Cline relay in the contributor container, without a hive checkout: it stages only the selected provider of your `cline auth` sign-in, and says so when there is none (hivecommons/hive#27185).
+
 ## 2026-12-26 (v6.431.0)
 
 ### Added
