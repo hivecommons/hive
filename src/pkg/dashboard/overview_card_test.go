@@ -305,6 +305,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		fixingWithheldNoFixableSignal:               cardBandNotWork,
 		withheldReasonPRSuperseded:                  cardBandDecide,
 		withheldReasonPRNoWorkNeeded:                cardBandToClose,
+		withheldReasonAuthorDirection:               cardBandWorking,
 		withheldReasonMergeTrainWaits:               cardBandQueued,
 		withheldReasonAdjudicated:                   cardBandDecide,
 		withheldReasonInPodAdjudicator:              cardBandWorking,
