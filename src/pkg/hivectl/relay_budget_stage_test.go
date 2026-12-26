@@ -98,7 +98,9 @@ func TestRefreshStagedBudgetRewritesTheStagedCopy(t *testing.T) {
 	for _, want := range []string{
 		"-v=" + stage + ":/stage:ro",
 		"/stage/" + relayActivityFileName,
-		"--user 0:0", "--cap-drop=ALL", "--cap-add=CHOWN", "--network=none",
+		// relayHelperArgv pins --user and its value as two argv elements
+		// (TestRelayHelperArgv), the form every runtime accepts.
+		"--user", "0:0", "--cap-drop=ALL", "--cap-add=CHOWN", "--network=none",
 	} {
 		if !contains(read, want) {
 			t.Fatalf("read helper argv lacks %q: %v", want, read)
