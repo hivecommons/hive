@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.429.0)
+
+### Added
+
+- `hivectl relay list` and `just contribute-list` show every relay running on this machine, copies included, with its state and current task, so a contributor running several relays no longer has to look up containers by hand (#27146).
+
+### Fixed
+
+- A reviewer's question on a pull request now shows how long it has really waited: the time comes from when the verdict was first recorded, not from the last refresh of the review results, so the oldest questions no longer sink to the bottom of Your turn ([#27157](https://github.com/hivecommons/hive/issues/27157)).
+
 ## 2026-12-26 (v6.428.4)
 
 ### Fixed

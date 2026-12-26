@@ -1,1 +1,0 @@
-- `hivectl relay list` and `just contribute-list` show every relay running on this machine, copies included, with its state and current task, so a contributor running several relays no longer has to look up containers by hand (#27146).

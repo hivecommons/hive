@@ -1,1 +1,0 @@
-- A reviewer's question on a pull request now shows how long it has really waited: the time comes from when the verdict was first recorded, not from the last refresh of the review results, so the oldest questions no longer sink to the bottom of Your turn ([#27157](https://github.com/hivecommons/hive/issues/27157)).
