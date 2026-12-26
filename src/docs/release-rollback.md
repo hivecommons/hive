@@ -188,7 +188,23 @@ the next heartbeat, so pair it with the fleet-wide upgrade pause from step 2
 and leave the pause on for as long as the rollback must hold.
 
 **Hub** (`hive-hub`). The container is named `hub`, not `hive-hub`; a `set
-image` that names the wrong container no-ops silently:
+image` that names the wrong container no-ops silently.
+
+**Before rolling the hub back below v6.379.0**, check its probes. `/healthz`
+and `/readyz` first shipped in that release
+([#26022](https://github.com/hivecommons/hive/issues/26022)); an older hub
+answers 404 on both. With the [probes the hub Deployment is required to
+carry](hub-deployment.md#health-and-readiness-endpoints), changing only the
+image leaves the pod never Ready and restarted by liveness, and `Recreate` has
+already stopped the pod that was serving. Prefer a target at v6.379.0 or
+later. Check before you touch the image:
+
+```bash
+kubectl -n hive-hub get deploy hive-hub -o \
+  jsonpath='{.spec.template.spec.containers[?(@.name=="hub")]}'
+```
+
+With a target at v6.379.0 or later, set the image:
 
 ```bash
 kubectl -n hive-hub set image deployment/hive-hub \
@@ -199,19 +215,6 @@ kubectl -n hive-hub rollout status deployment/hive-hub
 The hub's self-upgrade only ever targets the newest SHA for its branch, so a
 hub rolled back by hand stays rolled back only while hub upgrades are paused
 or hub auto-upgrade is off.
-
-**Before rolling the hub back below v6.379.0**, check its probes. `/healthz`
-and `/readyz` first shipped in that release
-([#26022](https://github.com/hivecommons/hive/issues/26022)); an older hub
-answers 404 on both. With the [probes the hub Deployment is required to
-carry](hub-deployment.md#health-and-readiness-endpoints), changing only the
-image leaves the pod never Ready and restarted by liveness, and `Recreate` has
-already stopped the pod that was serving. Prefer a target at v6.379.0 or later.
-
-```bash
-kubectl -n hive-hub get deploy hive-hub -o \
-  jsonpath='{.spec.template.spec.containers[?(@.name=="hub")]}'
-```
 
 If an older build is the only option and a probe names either path, change the
 image and the probes in one patch, so there is a single roll. Use the port the
