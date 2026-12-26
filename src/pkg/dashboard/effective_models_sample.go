@@ -179,6 +179,9 @@ type dashboardEffectiveModelsPayload struct {
 	// HalfLifeDays is the default recency half-life behind the score
 	// (#22346): 0 keeps weighting off.
 	HalfLifeDays *int `json:"half_life_days"`
+	// RouterAliases replaces the whole map when present; an empty map clears
+	// it. Left out of the response when no alias is saved.
+	RouterAliases *map[string]string `json:"router_aliases,omitempty"`
 }
 
 func dashboardEffectiveModelsResponse(cfg *config.Config) dashboardEffectiveModelsPayload {
