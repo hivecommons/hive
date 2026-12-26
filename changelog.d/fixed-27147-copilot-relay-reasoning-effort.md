@@ -1,1 +1,0 @@
-- A contributor relay on Copilot now starts the CLI with the reasoning effort you set (`--reasoning-effort`). Before, it ran at the model's default effort while telling the hive your setting was in use. As for the hive's own Copilot agents, no effort is passed when the model is unset or `auto`, and a level Copilot does not know is dropped and no longer reported (#27147).
