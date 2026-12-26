@@ -555,7 +555,9 @@ func TestBuildCICostMainHealth(t *testing.T) {
 }
 
 // #22735: the merged-PR listing is cached with the runs; a failed listing
-// omits latency and is retried on the next read.
+// omits latency and is retried on a later read, once ciCostPRRetryBackoff
+// has passed since the last attempt: a per-read retry warned per dashboard
+// poll and tripped unclassified_error_repeated (hivecommons/hive#27103).
 func TestHandleCICostLatency(t *testing.T) {
 	prevRuns, prevJobs, prevPRs, prevTree := ciCostListRuns, ciCostListJobs, ciCostListMergedPRs, ciCostParentTree
 	resetCache := func() {
@@ -614,6 +616,20 @@ func TestHandleCICostLatency(t *testing.T) {
 	if first := get(); first.Latency != nil || first.MainHealth == nil || first.MainHealth.Branch != "main" {
 		t.Fatalf("failed PR listing: latency = %+v main health = %+v, want no latency and main health", first.Latency, first.MainHealth)
 	}
+	// Inside the backoff window the failed listing is not re-attempted.
+	if immediate := get(); immediate.Latency != nil || prCalls != 1 {
+		t.Fatalf("read inside the backoff: latency = %+v listings = %d, want no latency and no retry", immediate.Latency, prCalls)
+	}
+	// Age the last attempt past the backoff; the next read retries.
+	ciCostCacheMu.Lock()
+	entry, ok := ciCostCache["o/r|"+strconv.Itoa(ciCostDefaultHours)]
+	if !ok {
+		ciCostCacheMu.Unlock()
+		t.Fatalf("no cache entry after a failed PR listing")
+	}
+	entry.prsAttemptedAt = time.Now().UTC().Add(-ciCostPRRetryBackoff - time.Minute)
+	ciCostCache["o/r|"+strconv.Itoa(ciCostDefaultHours)] = entry
+	ciCostCacheMu.Unlock()
 	body := get()
 	if runCalls != 1 || prCalls != 2 {
 		t.Fatalf("listings: runs %d PRs %d, want 1 and 2 (PRs retried)", runCalls, prCalls)
@@ -629,7 +645,7 @@ func TestHandleCICostLatency(t *testing.T) {
 		t.Fatalf("main health = %+v, want red time from the failed push", body.MainHealth)
 	}
 	if again := get(); again.Latency == nil || prCalls != 2 {
-		t.Fatalf("third read made %d PR listings, want 2 (cached)", prCalls)
+		t.Fatalf("read after a successful retry made %d PR listings, want 2 (cached)", prCalls)
 	}
 }
 

@@ -340,6 +340,8 @@ admin spoke-upgrade pause is on; clear the pause first. The version pill and
 routine switch could overwrite is not a pin.
 
 Switching is considered complete when the heartbeat's reported tag matches
-the target; since you are leaving a digest for a tag, that is the right check
+the target (a spoke that reports its running digest also completes a switch
+to a release channel on a digest match, once the instruction was sent,
+#26127); since you are leaving a digest for a tag, that is the right check
 for *that* operation. It is not a check you can use in the other direction,
 which is why this page exists.

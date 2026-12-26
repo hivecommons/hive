@@ -11,6 +11,54 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.428.0)
+
+### Added
+
+- Digest-verifiable deployment: spokes report the registry digest their pod actually runs (pod status `imageID`) on the heartbeat as `image_digest`, the hub compares it against the digest the spoke's tracked release channel currently resolves to, and the My Hives version pill and the spoke's own version badge and release-status panel show `verified` or `drifted` with the reason in the hover; every unknown state (old spoke, missing `get pods` RBAC, unresolved channel, digest pin) shows nothing rather than drift. A release-channel switch that has been sent to the spoke also settles on a digest match, and newly provisioned spokes' `hive-self-upgrade` Role gains `get` on `pods` in their own namespace to read the pod status, while existing spokes keep today's behaviour until re-provisioned (#26127).
+
+## 2026-12-26 (v6.427.2)
+
+### Fixed
+
+- The merge-request relay no longer lands a pull request parked on a person — one wearing `needs-human` or a needs-decision parking stage (`stage/085-needs-decision`, `stage/045-needs-decision`) — on an agent's request, whatever its author, CI or review verdict says: the labels are read live from the pull request at merge time, so a park that landed after the governor wrote `merge-eligible.json` still refuses, and a park a person lifts (directly, or through `/hive approve` / `/hive decision`) admits the next request; the merge-eligible classifier leaves such pull requests out of the MERGE-ELIGIBLE list for the same reason (hivecommons/hive#27116).
+
+## 2026-12-26 (v6.427.1)
+
+### Fixed
+
+- The review-request watcher no longer retries a review for 24 hours when its target is not a pull request the hive can read, such as an issue number or a deleted pull request ([#27119](https://github.com/hivecommons/hive/issues/27119)). It sets the request aside as `.failed` on the first confirmed 404 and tells the agent why.
+
+## 2026-12-26 (v6.427.0)
+
+### Added
+
+- Added `read_surface.block_pr_listing`, an opt-in list of agent lanes whose open-pull-request enumeration the GitHub proxy refuses whether it comes from `gh pr list`, `gh search prs`, `gh api`, GraphQL or `curl`, including through the REST issues collections, which return pull requests too; one pull request by number, closed and merged pull requests over REST, searches with terms and the exact `hive-baseline-check.sh` sibling lookup keep working (hivecommons/hive#27104).
+
+## 2026-12-26 (v6.426.3)
+
+### Fixed
+
+- The CI-cost report no longer re-reads a failed merged-PR listing on every dashboard request while its cache entry is fresh; the retry now waits out a five-minute backoff, so a persistently failing listing (a slow repository timing out) no longer logs a WARN per poll that piled up into an `unclassified_error_repeated` self-report and spent its API budget per read ([#27103](https://github.com/hivecommons/hive/issues/27103)). The report still omits PR latency until a retry succeeds.
+
+## 2026-12-26 (v6.426.2)
+
+### Fixed
+
+- The post-kick watchdog no longer nudges a resident inference agent for answering the idle "reply READY and wait" bootstrap prompt with prose, and trajectory review now sees any `continue` or action nudge Hive typed after a kick, so agents are no longer paused for doing what Hive's own nudge told them to do ([#27106](https://github.com/hivecommons/hive/issues/27106)).
+
+## 2026-12-26 (v6.426.1)
+
+### Fixed
+
+- The `config-review-verdict-without-dispatch` dashboard alert no longer fires on a hive below ACMM level 6, where the contributor lane skips every repository and can hold nothing; it is raised only while the lane evaluates at least one repository ([#27108](https://github.com/hivecommons/hive/issues/27108)).
+
+## 2026-12-26 (v6.426.0)
+
+### Added
+
+- A producer agent role with no item lane (`strategist`, `redteam`) now resolves to a **cadence lane**: `GET /api/contribute/role-work?role=<role>` offers exactly one "turn due" item while the governor's cadence for the role allows a turn to start and zero while it holds the role, claiming that item starts the turn (restarting the cadence clock) and releasing it ends the turn with the issues filed, so such roles use the same lane worker (`bin/scanner-worker.sh`), presence and `offerable_total` scaling signal as every other role — and `bin/clanker-run.sh --role <role>` starts that worker for them; the scheduled one-shot entry point still works and is refused `turn_claimed` while a lane worker holds the turn. `POST /api/contribute/worker-presence` accepts the turn item's reserved `cadence:turn` repo spelling (and no other colon-bearing repo), so a running turn keeps its roster row and the heartbeat-renews-the-claim backstop. A role the governor's cadence paces with nothing (no cadence set, an on-demand agent, a `continuous` cadence, a class off `governor.clanker_cadence_classes`) is spaced by the lane's own one-hour minimum, measured from the last turn's start, so an unpaced lane worker cannot run turns back to back; a governor cadence that does pace the role always wins over that floor (#26319).
+
 ## 2026-12-26 (v6.425.4)
 
 ### Fixed

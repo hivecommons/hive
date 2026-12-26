@@ -61,6 +61,17 @@ attempted:
 Both the agent/UID/`CanMerge` check and this target-binding check must pass
 before the merge is attempted.
 
+**A pull request parked on a person is refused.** The watcher reads the PR's
+live labels and refuses the request while it wears `needs-human`,
+`stage/085-needs-decision` or `stage/045-needs-decision`, whoever authored it
+and however green it is. The refusal is terminal: nothing is retried and no
+branch update is pushed. A person releases the park by lifting the label,
+directly or through the [maintainer commands](maintainer-commands.md), and a
+new request is then judged as usual. A `needs-human` PR is also left out of
+the merge-eligible list; a red or conflicting one is still reported as such,
+so that its author can repair it
+([#27116](https://github.com/hivecommons/hive/issues/27116)).
+
 **The hive does not force-merge.** GitHub still enforces whatever write
 permissions, branch protection, rulesets, required reviews, allowed merge
 methods, and required checks apply to the App token. A PR GitHub refuses fails
@@ -3331,7 +3342,10 @@ A PR merges through this tier only when all of the following hold:
   contradiction, so the hive reports it on its own dashboard as a config
   error (alert `config-review-verdict-without-dispatch`) at boot, after
   every `hive.yaml` reload and after every config save, naming both
-  settings and the fix; the held rows read "waiting for a review that is
+  settings and the fix, but only while the lane evaluates some repository
+  (auto-merge on for it, or switched off at L6 and staged observe-only):
+  below ACMM level 6 the lane skips every repository and holds nothing, so
+  the alert stays down there (hivecommons/hive#27108); the held rows read "waiting for a review that is
   switched off" with the same fix, and the review-stall fleet report keeps
   firing until the pair is resolved. Neither setting is changed for the
   owner (hivecommons/hive#25484). A `requires_human` verdict a

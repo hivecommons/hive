@@ -105,6 +105,21 @@ func (m *Manager) recordInferenceKick(agent *AgentProcess, at time.Time) {
 	agent.actionNudgeSent = false
 }
 
+// disarmInferenceKickWatchdog clears the post-kick watchdog so no "continue"
+// or action nudge follows the current kick. nudgeIfKickStalled returns early
+// while lastInferKickAt is zero. Used for the idle bootstrap prompt, whose
+// expected answer is prose with no tool call (#27106). Caller must hold m.mu.
+func disarmInferenceKickWatchdog(agent *AgentProcess) {
+	agent.lastInferKickAt = time.Time{}
+	agent.lastInferKickPane = ""
+	agent.lastInferKickVisible = ""
+	agent.lastInferKickAnchor = ""
+	agent.lastInferKickMarks = 0
+	agent.lastInferKickBusyAt = time.Time{}
+	agent.stallNudgeSent = false
+	agent.actionNudgeSent = false
+}
+
 // creditStallRecoveryLocked credits a stall recovery when a nudge is
 // outstanding and the pane has moved off the hash recorded at the previous
 // kick, then clears the armed state. Called before a new kick or a
@@ -209,6 +224,7 @@ func (m *Manager) nudgeIfKickStalled(name, pane string) {
 		agent.StallNudges++
 		totalNudges := agent.StallNudges
 		m.observeStallNudgeLocked(agent, pane, now)
+		agent.lastWatchdogNudge = inferenceStallNudgeMessage
 		m.mu.Unlock()
 
 		m.logger.Warn("inference agent stalled after kick, sending continue nudge",
@@ -263,6 +279,7 @@ func (m *Manager) nudgeIfKickStalled(name, pane string) {
 	agent.actionNudgeSent = true
 	agent.ActionNudges++
 	totalActionNudges := agent.ActionNudges
+	agent.lastWatchdogNudge = inferenceActionNudgeMessage
 	m.mu.Unlock()
 
 	m.logger.Warn("inference agent answered kick with prose only, sending action nudge",

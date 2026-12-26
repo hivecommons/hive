@@ -17,6 +17,10 @@ Drift signals are distinct from the per-hive health **verdict** on `/fleet`
 is producing output; drift signals judge whether the hive's row can be trusted
 and whether its configuration matches the fleet.
 
+> The **✓ verified / drifted** digest chip on My Hives is not a drift signal; it
+> compares the digest the spoke reports running with its channel's digest. See
+> [release-channels.md](release-channels.md).
+
 ## Severities
 
 | Severity | Meaning |
