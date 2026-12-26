@@ -1,1 +1,0 @@
-- The admin MCP's `stage_tracker_read` takes the Activity Monitor's toolbar filters (stage chips, labels, author type, filed by, needs attention, your turn, decisions and since), and `sort: newest` with `opened_since` lists recently added issues and pull requests ([#27189](https://github.com/hivecommons/hive/issues/27189)).
