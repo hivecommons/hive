@@ -395,6 +395,12 @@ type clankerRoleWorkResponse struct {
 	// (hivecommons/hive#26131).
 	Refusal string             `json:"refusal,omitempty"`
 	Drain   *producerDrainInfo `json:"drain,omitempty"`
+	// Cadence is the governor's decision for the role, present on the
+	// cadence lane (clanker_cadence_lane.go): its effective cadence in the
+	// current mode, whether a turn is due, when the next one is, and the
+	// role's last turn. The lane's Refusal names the same decision's code
+	// while it holds the role.
+	Cadence *roleCadenceInfo `json:"cadence,omitempty"`
 	// Snapshot staleness, set on the CI lane, which is served from the last
 	// stored enumeration rather than a live forge read.
 	clankerLaneSnapshotMeta
@@ -447,6 +453,12 @@ type clankerRoleClaimRequest struct {
 	// whose outcome is "superseded" (clanker_lane_no_work.go). The hive
 	// verifies it; it never closes on this field alone.
 	SupersededBy string `json:"superseded_by,omitempty"`
+	// IssuesFiled / IssuesVerified are the cadence lane's turn accounting
+	// (clanker_cadence_lane.go): how many issues the released turn filed and
+	// verified, recorded on the role's turn record. Every other lane ignores
+	// them.
+	IssuesFiled    int `json:"issues_filed,omitempty"`
+	IssuesVerified int `json:"issues_verified,omitempty"`
 }
 
 // clankerLaneClaimStore is the per-server in-memory claim registry. One item
@@ -1846,6 +1858,14 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.LaneTotal = resp.OfferableTotal + len(withheld)
 		resp.Total = resp.LaneTotal
 		resp.ActionableTotal = resp.LaneTotal
+	case clankerLaneCadence:
+		// "Turn due" as a lane item (clanker_cadence_lane.go): one item
+		// while the governor's cadence allows a turn to start, zero while
+		// it holds the role, and the decision carried either way. Drain
+		// mode was decided before this switch and wins, exactly as for
+		// every other lane.
+		s.serveCadenceLane(w, &resp)
+		return
 	case clankerLaneIssues:
 		// Served from the role's shared snapshot (clanker_lane_snapshot.go):
 		// the lane is built at most once per clankerLaneSnapshotTTL, not once
@@ -2560,6 +2580,13 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		return canonicalRepo, withheld, inLane, true, nil
 	case clankerLaneAdjudication:
 		return s.claimInAdjudicationLane(repo, number, time.Now())
+	case clankerLaneCadence:
+		// The cadence lane's one item is the role's due turn
+		// (clanker_cadence_lane.go): in the lane while a turn is due or a
+		// live claim holds it, which is also what keeps the gone-item sweep
+		// off a running turn's claim.
+		canonicalRepo, inLane, known = s.claimInCadenceLane(role, repo, number)
+		return canonicalRepo, "", inLane, known, nil
 	}
 	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, role, repo, number)
 	if !inLane {
@@ -2908,6 +2935,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		if lane.Kind == clankerLaneAdjudication && !known {
 			reason = adjudicationLaneNotWrittenReason
 		}
+		if lane.Kind == clankerLaneCadence {
+			// Either the item is not the turn item, or the cadence moved
+			// under the listing (a turn started in between, or the lane's
+			// own minimum spacing now holds an unpaced role): the lane's
+			// decision says which and when the next turn is due.
+			reason = "item is not the cadence lane's turn item"
+			if due, cadence := s.cadenceLaneDecision(role, time.Now().UTC()); !due {
+				reason = cadence.Reason
+			}
+		}
 		extra := map[string]any{
 			"role": role, "repo": req.Repo, "number": req.Number,
 			"reason": reason,
@@ -3125,6 +3162,14 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// counted.
 		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
 	}
+	if status == "claimed" && lane.Kind == clankerLaneCadence {
+		// The claim IS the turn's start (clanker_cadence_lane.go): the
+		// cadence clock restarts here, exactly as it does for an allowed
+		// producer-allowed answer, and the worker quotes the turn id back
+		// if it reports the turn itself.
+		turn := s.noteCadenceTurnStarted(role, username, time.Now().UTC())
+		extra["turn_id"] = turn.TurnID
+	}
 	writeClaimResult(w, status, claim, blocked, extra)
 }
 
@@ -3212,6 +3257,12 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		adjudicated = delivered
 	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
+	if status == "released" && releaseLane.Kind == clankerLaneCadence {
+		// The release ends the turn the claim started
+		// (clanker_cadence_lane.go): the outcome becomes the turn's status
+		// and the worker's issue counts are recorded on it.
+		s.finishCadenceTurnOnRelease(role, req.Outcome, req.IssuesFiled, req.IssuesVerified, time.Now().UTC())
+	}
 	extra := map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
 		"outcome": strings.TrimSpace(req.Outcome),
@@ -3236,6 +3287,10 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 	switch lane := releaseLane; lane.Kind {
 	case clankerLaneAdjudication:
 		extra["result_path"] = "this release: outcome repair, de-escalate, recommend-close or hand-off, with the evidence in reason (and next_step for hand-off)"
+	case clankerLaneCadence:
+		// The turn's own record is the result path: the release's outcome
+		// and issue counts close the turn the claim started.
+		extra["result_path"] = "this release: the turn's outcome and issue counts, recorded on the role's turn record"
 	case clankerLaneReviewQueue:
 		extra["result_path"] = "/api/contribute/review-verdict"
 	case clankerLaneCIQueue:
@@ -3345,6 +3400,10 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 	case clankerLaneCIQueue:
 		_, _, offerable, _ := s.clankerCIQueueItems(role, 1)
 		return offerable
+	case clankerLaneCadence:
+		// One item while a turn is due, zero while the cadence holds the
+		// role: the same signal the listing's offerable_total carries.
+		return s.cadenceLaneOfferable(role, time.Now())
 	case clankerLaneIssues:
 		// The whole lane, not a page of one: the count rides the warning's
 		// reason ("N item(s) are waiting in its lane"), so a capped page

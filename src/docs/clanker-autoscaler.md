@@ -159,8 +159,17 @@ stalled hive.
 A lane the hive *refuses* for a role is not a bad read. That role has no
 measurable demand and sits at its floor. The hive's role-work endpoint
 answers **HTTP 409 Conflict** for a role it has no lane for (unconfigured,
-disabled, or a lane-table-only role such as `strategist` or `redteam`), and
-400, 403 or 404 for the other refusals, so all four are "no demand". A
+disabled, or a role whose lane is `none`, such as `brainstorm` or
+`supervisor`), and 400, 403 or 404 for the other refusals, so all four are
+"no demand". A producer role with no item lane (`strategist`, `redteam`) is
+no longer among them: its lane is the cadence lane, which answers 200 with
+`offerable_total` 0 or 1 — one while the governor's cadence for the role (or,
+for a role the governor paces with nothing, the lane's own one-hour minimum)
+allows a turn to start — so the pool sizes at `busy + 1` while a turn is due
+and sinks to its busy workers (its floor when none are mid-item) while the
+cadence holds it; see [the cadence
+lane](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item).
+A
 refused lane is also never widened by `LANE_STAGE_TAKE_MAX`: the stage-tracker
 count is printed on the refused line, marked `seen but not used`, because
 workers of a role the hive will not serve a lane for can never claim it.
