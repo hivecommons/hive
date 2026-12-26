@@ -1296,14 +1296,6 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	return err
 }
 
-func (m *Manager) startSharedPoolLeaseWatcherLocked(agent *AgentProcess, name, leaseID string) {
-	if agent.poolLeaseCancel == nil {
-		leaseCtx, cancel := context.WithCancel(context.Background())
-		agent.poolLeaseCancel = cancel
-		go m.watchSharedPoolLease(leaseCtx, name, leaseID)
-	}
-}
-
 // kickOutcomePollEvery throttles the post-kick turn-ended check to one visible
 // pane capture per this many 3s poll ticks (15s), so a long turn does not
 // cost an extra tmux exec every tick.
