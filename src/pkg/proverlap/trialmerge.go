@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -89,6 +90,16 @@ func runGitCommand(ctx context.Context, dir string, env []string, args ...string
 		}
 	}
 	return out.String(), code, err
+}
+
+// IsProcessStartFailure reports whether err is the host refusing to start a
+// git process at all (fork/exec failing with EAGAIN or ENOMEM: the process,
+// thread or memory limit is exhausted). That says nothing about the
+// repository or the mirror and clears when the host's load does, so the
+// caller should stop forking for this pass and retry on the next one
+// (hivecommons/hive#27260).
+func IsProcessStartFailure(err error) bool {
+	return err != nil && (errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOMEM))
 }
 
 // TrialPassStats says what one trial-merge pass did.
@@ -237,8 +248,10 @@ func (m *TrialMerger) Fetch(ctx context.Context, repo, url string, bases []strin
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if _, code, err := m.run(ctx, "", nil, "init", "--bare", dir); err != nil || code != 0 {
-		return fmt.Errorf("trial merge: mirror init failed: %v", err)
+	if _, code, err := m.run(ctx, "", nil, "init", "--bare", dir); err != nil {
+		return fmt.Errorf("trial merge: mirror init failed: %w", err)
+	} else if code != 0 {
+		return fmt.Errorf("trial merge: mirror init exited %d", code)
 	}
 	numbers := make([]int, 0, len(heads))
 	for n := range heads {
@@ -574,7 +587,7 @@ func (m *TrialMerger) commitTree(ctx context.Context, dir, tree string, parents 
 	args = append(args, "-m", "pr-overlap trial merge")
 	out, code, err := m.run(ctx, dir, m.env(trialMergeAuthorEnv...), args...)
 	if err != nil || code != 0 {
-		return "", fmt.Errorf("commit-tree exited %d: %v", code, err)
+		return "", fmt.Errorf("commit-tree exited %d: %w", code, err)
 	}
 	return firstLine(out), nil
 }
