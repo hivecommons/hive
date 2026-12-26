@@ -2323,7 +2323,13 @@ type ContributeWSHub struct {
 	// verdict names (contribute_verdict_blocker.go); nil means use GHClient.
 	// verdictBlockersRecorded dedupes re-delivered verdicts per task; each
 	// entry is a *verdictBlockerRecording whose round trip settles it.
-	verdictBlockerRecorder  func(ctx context.Context, repo string, number int, blocker ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error)
+	verdictBlockerRecorder func(ctx context.Context, repo string, number int, blocker ghpkg.VerdictBlocker) (ghpkg.VerdictBlockerOutcome, error)
+	// verdictBlockerDedupeHit is the seam for observing a re-delivered
+	// verdict at the moment it finds its blocker's dedupe entry
+	// (contribute_verdict_blocker.go); nil means nothing. Tests use it to
+	// hold the re-delivery at the hit until the first recording is released,
+	// so the in-flight wait is covered deterministically.
+	verdictBlockerDedupeHit func()
 	verdictBlockersRecorded sync.Map
 	// wrongBaseBranchChecker validates a wrong_base target against the target
 	// repository; nil means use GHClient.BranchExists. wrongBaseParker is the

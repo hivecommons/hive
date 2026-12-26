@@ -160,7 +160,10 @@ func TestARelayBlockerKeyIsCanonicalForTheCycleWalk(t *testing.T) {
 // must not skip the wait flag: it waits for that round trip to settle, then
 // notes the wait with its own reason. The first report here only mentions the
 // item, so it records the blocker but does not wait on it; the re-delivery
-// opens with the item and must.
+// opens with the item and must. The dedupe-hit seam holds the re-delivery at
+// the entry it found, so the first recording is still in flight when it
+// waits — closing the release before the re-delivery reached the entry could
+// pass through the settled path instead.
 func TestARedeliveryInsideTheRecordingWaitsForIt(t *testing.T) {
 	fake := &stallFallbackGH{}
 	s, hub, it := issueFindingServer(t, fake)
@@ -170,6 +173,8 @@ func TestARedeliveryInsideTheRecordingWaitsForIt(t *testing.T) {
 		<-release
 		return ghpkg.VerdictBlockerMarked, nil
 	}
+	hit := make(chan struct{})
+	hub.verdictBlockerDedupeHit = func() { hit <- struct{}{} }
 	task := &WSTaskAssign{Kind: "issue", Repo: it.Repo, Number: it.Number}
 	it.Stage, it.Labels = stagelabels.Excluded.Number(), []string{ghpkg.BlockedLabel}
 	const mentions = "the owner must choose a name, see myorg/repo1#8"
@@ -181,6 +186,7 @@ func TestARedeliveryInsideTheRecordingWaitsForIt(t *testing.T) {
 	hub.markTaskCompletedVerdict(it.Repo, it.Number, "", completionVerdictBlocked, "alice", opensWith)
 	second := make(chan struct{})
 	go func() { defer close(second); hub.recordVerdictBlocker(task, opensWith) }()
+	<-hit // the re-delivery has found the first recording's entry, still pending
 	close(release)
 	<-first
 	<-second

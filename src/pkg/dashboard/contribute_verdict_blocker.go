@@ -64,6 +64,12 @@ func (h *ContributeWSHub) recordVerdictBlocker(task *WSTaskAssign, reason string
 		// or, when the first recording is still inside its forge round trip,
 		// it is settled within that round trip's bound, and this report
 		// waits for the answer instead of skipping the wait flag once.
+		if h.verdictBlockerDedupeHit != nil {
+			// Test seam: the re-delivery has found the entry here, before it
+			// waits for the first recording to settle, so a test can keep
+			// that recording in flight until this call is on the spot.
+			h.verdictBlockerDedupeHit()
+		}
 		h.noteRecordedBlocker(prior, task, reason, blocker)
 		return
 	}
