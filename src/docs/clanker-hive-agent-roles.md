@@ -1974,7 +1974,8 @@ with a time limit, never a lock.
 
 - A relay goes on to its next candidate. One that ends with nothing is
   answered `no_matching_work` whose `filtered` counts carry
-  `contributor_turn` or `contributor_continuity`, with the reason in
+  `contributor_turn`, `contributor_continuity` or `model_preference` (see
+  [Model preference](contributor-relay.md#model-preference)), with the reason in
   `message` and `retry_after_s` (a third of the turn bound, 30s by default).
   A relay that reads `retry_after_s` asks again then instead of backing off to
   five minutes; a fix-only relay's `fix_only_no_fix` answer carries the same
@@ -1985,7 +1986,8 @@ with a time limit, never a lock.
   reserved for a relay that comes back in five minutes has lapsed long before;
   on a quiet lane relays back off as before.
 - A lane claim is answered `409` with `status: "withheld"`,
-  `withheld_reason` (`contributor_turn` or `contributor_continuity`), `turn`
+  `withheld_reason` (`contributor_turn`, `contributor_continuity` or
+  `model_preference`), `turn`
   (the contributor it is reserved for), `turn_until` and a plain `reason`
   ("another contributor's turn: ..."). The worker takes its next candidate.
   The lane page carries a `rotation` object: `enabled`, `turn`, `your_turn`,

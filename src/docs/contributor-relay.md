@@ -2006,6 +2006,26 @@ The launchers ask the hive the same question before they start anything, through
 
 This is the admin's quality floor: a hive doing subtle refactors can require `claude-opus*`/`claude-sonnet*`, while a hive full of `good-first-issue` label work can accept anything, including local Ollama models.
 
+### Model preference
+
+`hub.contribute_model_preference` puts contributors on some models ahead of others for tasks and rework:
+
+```yaml
+hub:
+  contribute_model_preference:
+    - claude-opus-5* claude-fable-5*
+    - claude-sonnet-5* gpt-6*-sol*
+```
+
+- When a worker asks for an item and a worker on a more preferred model is idle, the item is kept for that worker, at most `contribute.round_robin_turn_pass_after` (90 seconds by default). The asker goes on to the next item. If the preferred worker does not take it, anyone may, and it is not kept for a preferred model again for 10 minutes.
+- Only one item is kept per idle worker, so with more work than idle workers everybody still gets some.
+- Among equally preferred models nothing changes: the contributor round-robin decides when it is on, and the first to ask wins when it is off.
+- It works in both workflows. The simple workflow switches the round-robin off but keeps this preference. In the detailed workflow a pull request's own contributor still has its window first.
+- Priority items are never kept back, and reviews are not affected.
+- A role-work (REST) worker sends its model as `model` on the lane listing and on the claim. Without it, the worker counts as not listed.
+
+While a preference is set, the hive log has one line per hand-out, `work handed out by model preference`, with the item, the login, the model and its `rank` (0 is the first group). **Settings → Hub → Model preference → Show who got work** lists the waiting workers, the items kept for one of them and the last 50 hand-outs since the hive started. The admin MCP reads the same list with `settings_read` section `model_preference` and changes the setting with `contribute.admission`.
+
 ### Minimum reasoning effort
 
 Relays also report their reasoning effort (`reasoning_effort` on `auth_response`). The **Effort floor** control, next to the Model Filter in **Governor → Hub**, sets a minimum:

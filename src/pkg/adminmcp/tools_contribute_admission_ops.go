@@ -43,6 +43,7 @@ type contributeAdmissionField struct {
 var contributeAdmissionFields = []contributeAdmissionField{
 	{"allow_models", "contribute_allow_models", "list", "hub.contribute_allow_models: model name patterns (glob or /regex/) a contributor relay must match; the whole new list, [] clears it."},
 	{"reject_unknown_models", "contribute_reject_unknown_models", "bool", "hub.contribute_reject_unknown_models: reject a relay whose model matches no pattern (or reports none). With it off, the allowlist rejects nobody."},
+	{"model_preference", "contribute_model_preference", "groups", "hub.contribute_model_preference: who is offered tasks and rework first, by model. One group per entry, the most preferred first, patterns (as in allow_models) separated by spaces; an accepted model in no group comes last. Send the whole new list, or [] for no preference."},
 	{"accepted_model_names", "contribute_accepted_model_names", "names", "hub.contribute_accepted_model_names: readable model names shown to contributors when the filter is enforced. Display only. Send the whole new list, or [] to use the allowlist-derived notice."},
 	{"model_request_url", "contribute_model_request_url", "url", "hub.contribute_model_request_url: absolute HTTP or HTTPS link for requesting a model, or empty to restore the default."},
 	{"min_reasoning_effort", "contribute_min_reasoning_effort", "effort", "hub.contribute_min_reasoning_effort: the lowest reasoning effort a relay may run at, one of " + strings.Join(config.ReasoningEffortLadder, ", ") + ", or empty for no floor."},
@@ -60,7 +61,7 @@ func contributeAdmissionArgs() []string {
 func (contributeAdmissionOp) Name() string { return WriteOpContributeAdmission }
 
 func (contributeAdmissionOp) Description() string {
-	return "Change the contributor model filter, model notice, and reasoning effort floor (Governor → Hub) through PUT " + contributeAdmissionPath +
+	return "Change the contributor model filter, model preference, model notice, and reasoning effort floor (Governor → Hub) through PUT " + contributeAdmissionPath +
 		", the owner-only endpoint the dashboard uses. Pass only what changes: " + strings.Join(contributeAdmissionArgs(), ", ") +
 		". The preview reads settings_read section governor and shows each field before and after. It flags display names and allowlist entries that do not match" +
 		" and warns when an enforced regex needs display names. When the model filter changes, the preview shows which models from recent contributor runs would be admitted or rejected." +
@@ -72,7 +73,7 @@ func (contributeAdmissionOp) InputSchema() map[string]any {
 	props := map[string]any{}
 	for _, f := range contributeAdmissionFields {
 		switch f.kind {
-		case "list", "names":
+		case "list", "names", "groups":
 			props[f.arg] = map[string]any{"type": "array", "items": stringSchema(), "description": f.desc}
 		case "bool":
 			props[f.arg] = map[string]any{"type": "boolean", "description": f.desc}
@@ -97,7 +98,7 @@ func contributeAdmissionParseArgs(args map[string]any) (map[string]any, error) {
 			continue
 		}
 		switch f.kind {
-		case "list", "names":
+		case "list", "names", "groups":
 			list, ok := reviewSettingsStrings(raw)
 			if !ok {
 				return nil, fmt.Errorf("%s must be a list of strings", f.arg)
@@ -105,6 +106,14 @@ func contributeAdmissionParseArgs(args map[string]any) (map[string]any, error) {
 			if f.kind == "names" {
 				// Send [] to clear the setting. The dashboard treats JSON null as omitted.
 				out[f.key] = append([]string{}, config.NormalizeContributeAcceptedModelNames(list)...)
+				continue
+			}
+			if f.kind == "groups" {
+				groups, err := config.NormalizeContributeModelPreference(list)
+				if err != nil {
+					return nil, err
+				}
+				out[f.key] = groups
 				continue
 			}
 			clean := make([]string, 0, len(list))
@@ -146,6 +155,7 @@ func contributeAdmissionParseArgs(args map[string]any) (map[string]any, error) {
 type contributeAdmissionState struct {
 	AllowModels         []string `json:"contribute_allow_models"`
 	RejectUnknownModels bool     `json:"contribute_reject_unknown_models"`
+	ModelPreference     []string `json:"contribute_model_preference"`
 	AcceptedModelNames  []string `json:"contribute_accepted_model_names"`
 	ModelRequestURL     string   `json:"contribute_model_request_url"`
 	MinReasoningEffort  string   `json:"contribute_min_reasoning_effort"`
@@ -158,6 +168,8 @@ func (s contributeAdmissionState) value(key string) any {
 		return s.AllowModels
 	case "contribute_reject_unknown_models":
 		return s.RejectUnknownModels
+	case "contribute_model_preference":
+		return s.ModelPreference
 	case "contribute_accepted_model_names":
 		return s.AcceptedModelNames
 	case "contribute_model_request_url":
@@ -174,6 +186,8 @@ func (s contributeAdmissionState) with(key string, v any) contributeAdmissionSta
 		s.AllowModels = v.([]string)
 	case "contribute_reject_unknown_models":
 		s.RejectUnknownModels = v.(bool)
+	case "contribute_model_preference":
+		s.ModelPreference = v.([]string)
 	case "contribute_accepted_model_names":
 		s.AcceptedModelNames = v.([]string)
 	case "contribute_model_request_url":
@@ -217,6 +231,9 @@ func contributeAdmissionRead(ctx context.Context, provider Provider) (contribute
 	}
 	if st.RejectUnknownModels, ok = boolField(hub, "contribute_reject_unknown_models"); !ok {
 		return st, missingSetting("the contributor reject-unknown-models switch", "hub.contribute_reject_unknown_models")
+	}
+	if st.ModelPreference, ok = stringsField(hub, "contribute_model_preference"); !ok {
+		return st, missingSetting("the contributor model preference", "hub.contribute_model_preference")
 	}
 	if st.AcceptedModelNames, ok = stringsField(hub, "contribute_accepted_model_names"); !ok {
 		return st, missingSetting("the contributor accepted model names", "hub.contribute_accepted_model_names")
@@ -349,6 +366,10 @@ func (contributeAdmissionOp) PreviewWithProvider(ctx context.Context, args map[s
 	if _, modelChange := body["contribute_allow_models"]; modelChange || body["contribute_reject_unknown_models"] != nil {
 		effects = append(effects, contributeAdmissionModelImpact(ctx, provider, after, details))
 	}
+	if body["contribute_model_preference"] != nil {
+		effects = append(effects, contributeAdmissionPreferenceImpact(ctx, provider, after, details),
+			"The model preference applies at the next hand-out, to relays already connected too. It admits and rejects nobody.")
+	}
 	effects = append(effects,
 		"Hive sends PUT "+contributeAdmissionPath+" with only the fields listed here; every other hub setting is kept.",
 		"The filter applies when a contributor relay next connects. Relays already connected are not disconnected and keep their current work.",
@@ -443,6 +464,33 @@ func contributeAdmissionModelImpact(ctx context.Context, provider Provider, afte
 		line += " Relays running a rejected model are refused at their next connection."
 	}
 	return line
+}
+
+// contributeAdmissionPreferenceImpact lists which preference group each model
+// that recent contributor runs reported falls in.
+func contributeAdmissionPreferenceImpact(ctx context.Context, provider Provider, after contributeAdmissionState, details map[string]any) string {
+	if len(after.ModelPreference) == 0 {
+		return "No model is preferred: every accepted model is offered work the same way."
+	}
+	models, err := contributeAdmissionRecentModels(ctx, provider)
+	if err != nil {
+		return fmt.Sprintf("The models recent contributor runs reported could not be read (%v), so this preview cannot say which group each falls in.", err)
+	}
+	groups := make([][]string, len(after.ModelPreference)+1)
+	for _, m := range models {
+		rank := config.ModelPreferenceRank(m, after.ModelPreference)
+		groups[rank] = append(groups[rank], m)
+	}
+	details["recent_models_by_preference"] = groups
+	parts := make([]string, 0, len(groups))
+	for i, g := range groups {
+		name := fmt.Sprintf("group %d", i+1)
+		if i == len(after.ModelPreference) {
+			name = "no group (last)"
+		}
+		parts = append(parts, name+" ["+listLabel(g)+"]")
+	}
+	return fmt.Sprintf("Models contributor runs reported in the last %d days: %s.", contributeAdmissionStatsDays, strings.Join(parts, "; "))
 }
 
 // contributeAdmissionDisclosure states loosening as widening.

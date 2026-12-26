@@ -1,0 +1,133 @@
+package dashboard
+
+import (
+	"net/http"
+	"slices"
+	"sort"
+	"time"
+)
+
+// modelPreferenceRecentMax bounds the remembered hand-outs.
+const modelPreferenceRecentMax = 50
+
+// modelPreferenceHandOut is one item handed out while a model preference was
+// set. Group is 1 for the most preferred group and 0 for a model in no group.
+type modelPreferenceHandOut struct {
+	At     string `json:"at"`
+	Role   string `json:"role"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Login  string `json:"login"`
+	Model  string `json:"model"`
+	Group  int    `json:"group"`
+}
+
+// modelPreferenceWaiting is one worker that asked for work inside the turn
+// bound and was given nothing.
+type modelPreferenceWaiting struct {
+	Role    string `json:"role"`
+	Login   string `json:"login"`
+	Model   string `json:"model"`
+	Group   int    `json:"group"`
+	AskedAt string `json:"asked_at"`
+}
+
+// modelPreferenceKept is one item kept for a waiting worker. Reason is why:
+// model_preference, contributor_turn or contributor_continuity.
+type modelPreferenceKept struct {
+	Role   string `json:"role"`
+	Item   string `json:"item"`
+	Login  string `json:"login"`
+	Group  int    `json:"group"`
+	Reason string `json:"reason"`
+	Until  string `json:"until"`
+}
+
+// modelPreferenceView is the GET /api/config/model-preference answer.
+type modelPreferenceView struct {
+	Groups         []string                 `json:"groups"`
+	TurnPassAfterS int                      `json:"turn_pass_after_s"`
+	Waiting        []modelPreferenceWaiting `json:"waiting"`
+	Kept           []modelPreferenceKept    `json:"kept"`
+	// Recent is newest first, since the hive started.
+	Recent []modelPreferenceHandOut `json:"recent"`
+}
+
+// modelPreferenceGroup turns a rank (config.ModelPreferenceRank) into the
+// group number people read.
+func modelPreferenceGroup(rank, groups int) int {
+	if rank >= groups {
+		return 0
+	}
+	return rank + 1
+}
+
+func (r *contributorRotation) noteHandOut(h modelPreferenceHandOut) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.recent = append(r.recent, h)
+	if extra := len(r.recent) - modelPreferenceRecentMax; extra > 0 {
+		r.recent = slices.Delete(r.recent, 0, extra)
+	}
+}
+
+// preferenceActivity reads who waits, what is kept and who got work.
+func (r *contributorRotation) preferenceActivity(cfg rotationSettings, now time.Time) modelPreferenceView {
+	view := modelPreferenceView{
+		Groups:         append([]string{}, cfg.ModelPreference...),
+		TurnPassAfterS: int(cfg.TurnPassAfter / time.Second),
+		Waiting:        []modelPreferenceWaiting{},
+		Kept:           []modelPreferenceKept{},
+		Recent:         []modelPreferenceHandOut{},
+	}
+	if r == nil {
+		return view
+	}
+	groups := len(cfg.ModelPreference)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for role, lane := range r.lanes {
+		for _, w := range lane.workers {
+			if now.Sub(w.at) <= cfg.TurnPassAfter {
+				view.Waiting = append(view.Waiting, modelPreferenceWaiting{
+					Role: role, Login: w.login, Model: w.model, Group: modelPreferenceGroup(w.rank, groups),
+					AskedAt: w.at.UTC().Format(time.RFC3339),
+				})
+			}
+		}
+		for key, res := range lane.reserved {
+			if now.Before(res.until) {
+				view.Kept = append(view.Kept, modelPreferenceKept{
+					Role: role, Item: key, Login: res.login, Group: modelPreferenceGroup(res.rank, groups),
+					Reason: res.verdict().Reason, Until: res.until.UTC().Format(time.RFC3339),
+				})
+			}
+		}
+	}
+	sort.Slice(view.Waiting, func(i, j int) bool {
+		a, b := view.Waiting[i], view.Waiting[j]
+		if a.Role != b.Role {
+			return a.Role < b.Role
+		}
+		if a.Login != b.Login {
+			return a.Login < b.Login
+		}
+		return a.Model < b.Model
+	})
+	sort.Slice(view.Kept, func(i, j int) bool { return view.Kept[i].Item < view.Kept[j].Item })
+	view.Recent = append(view.Recent, r.recent...)
+	slices.Reverse(view.Recent)
+	return view
+}
+
+// handleModelPreferenceGet serves the model preference and what it did.
+func (s *Server) handleModelPreferenceGet(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+	cfg, _ := s.rotationConfig()
+	jsonResponse(w, s.contributorRotationStore().preferenceActivity(cfg, time.Now()))
+}
