@@ -1500,6 +1500,20 @@ decides, not against the Activity Monitor's cached payload:
   yet), and `reason` says it is the fix queue. A `rework_author_owned` row the
   listing still offers carries the same relay in `claimed_by` /
   `claim_expires_at`, so a worker skips it without attempting the claim.
+- **A lane claim of a fix-queue row carries the queue's own dispatch
+  restrictions.** The issue lane lists the fix queue's own rows
+  (`fix_ci`/`fix_review` with no stage) beside the board's, and the claim
+  re-reads, for the claiming worker's login alone, the rules the relay
+  dispatch applies to the same row: a row bound to its author by a recorded
+  direction is withheld (`author_direction`) and admitted only to the
+  author's own claim; a row the login is push-held from, or one it cannot
+  push with its own credential, is refused — the claim lends no key, so a
+  REST claim is always an own-login push or nothing, while a relay may still
+  be lent a key under `hub.contribute_fix_lent_push`. The worker's prompt
+  carries the matching push path for these rows: work on the existing pull
+  request's own head branch, open no second pull request, never rewrite the
+  author's commits, and report `not_writable` when this identity cannot push
+  the branch.
 - **The fix queue does not dispatch a PR a lane worker is fixing.** The PR
   stays queued, the relay is handed the next queued fix it can take (or
   ordinary work when there is none), and the hub logs `fix queue: skipped a PR
@@ -1740,8 +1754,10 @@ set it to `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`
 to restore the old lane-only split.
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
-claim does not admit, so a listed allowlist leaves it alone and only `*`
-takes it.
+claim admits under the fix queue's own dispatch restrictions, applied to the
+claiming worker's login
+([One pull request, one fixer](#one-pull-request-one-fixer)), so a listed
+allowlist leaves it alone and only `*` takes it.
 
 **An idle relay is handed the rework rows too**
 ([#26249](https://github.com/hivecommons/hive/issues/26249)). The

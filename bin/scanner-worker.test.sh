@@ -1716,5 +1716,39 @@ else
   bad "the missing-template turn did not fail plainly: $(release_body | head -1)"
 fi
 
+# ── 25. a fix-queue row's prompt carries its own push path ─────────────────
+# hivecommons/hive#27099 review: a fix_ci/fix_review row is a pull request
+# the fix queue returned for repair, and the turn must work on that pull
+# request's own head branch (the claim lends no credential), not open a
+# second pull request and not end as not_writable the way an issue-shaped
+# turn would. The prompt says so, sourced on the row's source tag.
+state="$(instance case25)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":90,"claim_key":"k90","source":"fix_ci"}
+]}
+JSON
+STUB_PROMPT_DUMP="$tmp/case25/prompt.txt" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case25/ledger" \
+  "$WORKER" run --once >"$tmp/case25/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#90" ]]; then
+  ok "a fix_ci row is claimed and run like every other lane row"
+else
+  bad "the worker took '$(cat "$INVOCATIONS")', want acme/widget#90"
+fi
+if grep -q 'When Source is fix_ci or fix_review' "$tmp/case25/prompt.txt" \
+   && grep -q "push to that pull request's own head branch" "$tmp/case25/prompt.txt" \
+   && grep -q 'never open a' "$tmp/case25/prompt.txt" \
+   && grep -q 'second pull request for the same work' "$tmp/case25/prompt.txt" \
+   && grep -q 'sign off only the' "$tmp/case25/prompt.txt" \
+   && grep -q 'never squash, rebase or rewrite the' "$tmp/case25/prompt.txt" \
+   && grep -q 'not_writable' "$tmp/case25/prompt.txt"; then
+  ok "the fix-queue prompt branch prescribes the push to the pull request's own head"
+else
+  bad "the fix-queue prompt branch is missing its push path: $(grep -A3 'fix_ci or fix_review' "$tmp/case25/prompt.txt" | head -4 | tr '\n' ' ')"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

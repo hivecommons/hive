@@ -965,6 +965,31 @@ Hard rules:
     what is still owed to the Outcome file named above and stop: the hive
     takes the item off the lane and asks the owner with that sentence, so it
     stops offering this head to workers that cannot act on it.
+- When Source is fix_ci or fix_review, the item is a pull request the fix
+  queue returned for repair — its own checks failed, or its reviewer asked
+  for changes — not an issue. The claim issues no credential and the hive
+  lends no key: push with your own login or not at all, and never open a
+  second pull request for the same work. (For these two sources this bullet
+  is the rule on pushing to a branch someone else opened: the fix queue's
+  own dispatch carries a fix to the pull request's existing head exactly
+  this way.)
+  - You may push when this identity can write the pull request's head
+    branch (a branch in the pull request's own repository, or a fork that
+    allows edits from maintainers). Then work on the EXISTING pull request:
+    check out its head, diagnose from the failing checks' logs or the
+    review asks, fix, test, and push to that pull request's own head branch
+    with git commit -s. Add commits on top of the branch; never force-push
+    it. When the pull request is another contributor's, sign off only the
+    commits you add and never squash, rebase or rewrite the author's
+    commits or their Signed-off-by lines. CI infrastructure failures
+    (runner shutdown or lost, cancelled run, timeout before any step ran)
+    are not yours to fix with a commit: never push an empty, no-op or
+    amend-only commit to restart CI.
+  - When you may not push (a fork this identity cannot write, no write
+    right), push nothing and open no pull request: write `not_writable` and
+    a short sentence naming what is still owed to the Outcome file named
+    above and stop. The hive hands the row to a worker or relay that can
+    push it, so write the sentence for a reader who has not seen this turn.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
