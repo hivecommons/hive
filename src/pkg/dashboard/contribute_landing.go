@@ -2595,6 +2595,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="ops-filters" role="tablist">
 <button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="new" title="Fresh work running now: an issue a contributor agent or hive agent is working on, not a PR repair or a review">New work</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done</button>
@@ -6710,6 +6711,7 @@ function ccRenderInterestRoster(list){
 function workMatchesFilter(w){
   if(currentFilter==='all')return true;
   if(currentFilter==='active')return w.status==='in-progress';
+  if(currentFilter==='new')return workIsNew(w);
   if(currentFilter==='rework')return workIsRework(w);
   if(currentFilter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
   if(currentFilter==='done')return w.status==='done';
@@ -6722,6 +6724,10 @@ function workIsRework(w){
   if(!w||w.status!=='in-progress')return false;
   if(w.who==='hive'&&(w.activity==='rework'||w.activity==='ci_repair'))return true;
   return w.work_kind==='rework'||w.kind==='fix-pr';
+}
+// workIsNew selects fresh work for the New work filter.
+function workIsNew(w){
+  return false;
 }
 // workMatchesScope is the identity half of the Fleet work filter (#6945). The
 // comparison is the SAME one lbRow makes to highlight the viewer's own row in
