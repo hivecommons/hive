@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.424.0)
+
+### Added
+
+- `hivectl relay stop <name> --only` stops the relay itself and leaves its copies `<name>.2`, `<name>.3` running, and `hivectl capabilities` lists `relay.copies`, so an app can tell that this hivectl has both `relay start --count` and `relay stop --only` before it offers copies ([#27046](https://github.com/hivecommons/hive/issues/27046)).
+
 ## 2026-12-26 (v6.423.2)
 
 ### Changed
