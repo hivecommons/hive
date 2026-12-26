@@ -1747,7 +1747,7 @@ func (p AgyProber) Probe(ctx context.Context) Headroom {
 	if fi, err := os.Stat(sharedCLIHomePath); err == nil && fi.IsDir() {
 		env = append(env, "HOME="+sharedCLIHomePath)
 	}
-	out, err := runCLIWithEnv(ctx, env, "agy", "--print", "/usage", "--output-format", "json")
+	out, err := runAgyUsage(ctx, env)
 	if err != nil {
 		return failOpen(p.Provider(), err)
 	}
@@ -2165,6 +2165,11 @@ type Manager struct {
 	// its unprovisioned admit for that pool. Never set under operator-
 	// configured rotation, where unknown/not_installed is deliberate signal.
 	contributorPublishSkipNotInstalled bool
+	// agyRetrySignedOut makes pollLoop ask a signed-out agy again soon, and
+	// agySignedOutSince is when the current signed-out stretch began. See
+	// agySignInRetry.
+	agyRetrySignedOut bool
+	agySignedOutSince time.Time
 	// contributorPublish logs publish failures and keeps each pool's health
 	// file (hivecommons/hive#26033).
 	contributorPublish contributorPublishTracker
@@ -2324,6 +2329,8 @@ func (m *Manager) pollLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			m.probeAll(ctx)
+		case <-m.agySignInRetry():
 			m.probeAll(ctx)
 		}
 	}
