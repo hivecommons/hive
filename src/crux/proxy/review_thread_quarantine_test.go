@@ -195,6 +195,85 @@ func TestReviewQuarantine_NotRecordedOutsideReplyRefusals(t *testing.T) {
 	})
 }
 
+// A refusal the gate reached only because an OwnPR or RoutedPR seam panicked
+// or timed out is fail-closed and answered with policyCallbackFailedReason
+// ("retry shortly"): it asserts no ownership fact — the caller may be the
+// opener, or the agent the sweep routed the review to, and the seam could not
+// say — so it must not quarantine them, and it must not lift a quarantine a
+// real refusal recorded either. The quarantine follows the gate's verdict,
+// and a seam failure leaves it with no verdict to follow.
+func TestReviewQuarantine_NotRecordedOrLiftedByASeamFailure(t *testing.T) {
+	replyPath := "/repos/cncf/techdocs/pulls/comments/" + rtReplyID + "/replies"
+	probe := "/repos/cncf/techdocs/issues/424/comments"
+	prev := policyCallbackTimeout
+	policyCallbackTimeout = 50 * time.Millisecond
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		policyCallbackTimeout = prev
+	})
+	for _, kind := range []string{"panic", "timeout"} {
+		fault := &seamFault{kind: kind, release: release}
+		t.Run(kind, func(t *testing.T) {
+			t.Run("an OwnPR failure must not quarantine the opener", func(t *testing.T) {
+				p := newRTProxy(t, newRTFixture(time.Now()), nil)
+				g := p.reviewThreadGuard()
+				g.OwnPR = func(repo string, n int) (string, bool) {
+					_ = fault.raise()
+					return rtOwnPR(repo, n)
+				}
+				p.SetReviewThreadGuard(g)
+				// rtOwner replies on the PR it opened while OwnPR faults.
+				reason, refused := p.reviewThreadRefusal(rtReq("POST", replyPath, `{"body":"x"}`), rtOwner)
+				if !refused || reason != policyCallbackFailedReason(reviewOwnershipGate) {
+					t.Fatalf("setup: want the fail-closed seam refusal, got refused=%v reason=%q", refused, reason)
+				}
+				if reason, refused := p.reviewThreadRefusal(rtReq("POST", probe, ""), rtOwner); refused {
+					t.Fatalf("a seam failure must not quarantine the caller it could not check: %q", reason)
+				}
+			})
+			t.Run("a RoutedPR failure must not quarantine the routed agent", func(t *testing.T) {
+				p := newRTProxy(t, newRTFixture(time.Now()), nil)
+				g := p.reviewThreadGuard()
+				g.RoutedPR = func(repo string, n int) (string, bool) {
+					_ = fault.raise()
+					return rtPeer, strings.EqualFold(repo, rtRepo) && n == rtPR
+				}
+				p.SetReviewThreadGuard(g)
+				// rtPeer replies on rtOwner's PR while the RoutedPR seam that
+				// would have named it faults.
+				reason, refused := p.reviewThreadRefusal(rtReq("POST", replyPath, `{"body":"x"}`), rtPeer)
+				if !refused || reason != policyCallbackFailedReason(reviewOwnershipGate) {
+					t.Fatalf("setup: want the fail-closed seam refusal, got refused=%v reason=%q", refused, reason)
+				}
+				if reason, refused := p.reviewThreadRefusal(rtReq("POST", probe, ""), rtPeer); refused {
+					t.Fatalf("a seam failure must not quarantine the routed agent it could not confirm: %q", reason)
+				}
+			})
+			t.Run("a seam failure must not lift a recorded quarantine", func(t *testing.T) {
+				p := newRTProxy(t, newRTFixture(time.Now()), nil)
+				if _, refused := p.reviewThreadRefusal(rtReq("POST", replyPath, `{"body":"x"}`), rtPeer); !refused {
+					t.Fatal("setup refusal failed")
+				}
+				g := p.reviewThreadGuard()
+				g.RoutedPR = func(repo string, n int) (string, bool) {
+					_ = fault.raise()
+					return rtPeer, strings.EqualFold(repo, rtRepo) && n == rtPR
+				}
+				p.SetReviewThreadGuard(g)
+				// The routed agent retries its reply; the seam that would have
+				// allowed it faults, so the refusal stays fail-closed.
+				if reason, refused := p.reviewThreadRefusal(rtReq("POST", replyPath, `{"body":"x"}`), rtPeer); !refused {
+					t.Fatalf("setup: the faulted retry must still be refused: %q", reason)
+				}
+				if reason, refused := p.reviewThreadRefusal(rtReq("POST", probe, ""), rtPeer); !refused || !strings.Contains(reason, "review-thread quarantine") {
+					t.Fatalf("a seam failure must not lift the recorded quarantine: refused=%v reason=%q", refused, reason)
+				}
+			})
+		})
+	}
+}
+
 // End to end through the MITM loop: the refused reply is followed by the
 // probe comment on the same PR, and both are answered with a review_thread
 // 403 — the second by the quarantine, counted as a violation like the first.

@@ -522,7 +522,11 @@ quarantine at once, so a legitimate hand-off reopens the PR. A transient
 lookup failure the agent was told to retry never records one, and neither
 does a refused comment delete or a reply whose comment could not be
 resolved to a PR: nothing the gate cannot attribute to one agent on one PR
-is recorded.
+is recorded. A refusal the gate reached only because its OwnPR or RoutedPR
+seam panicked or timed out records nothing and lifts nothing either: that
+refusal is fail-closed (`policyCallbackFailedReason`, "retry shortly") and
+asserts no ownership fact — the caller may be the opener, or the routed
+agent, and a hive fault must not hold either off the PR for the window.
 
 The mode tier still applies on top (replies and PR review comments at
 `ISSUES_AND_PRS` or with `converse`, deletes at `ISSUES_ONLY`). On a

@@ -29,7 +29,13 @@ import (
 // review-thread gate refuses that agent on that PR and lifted when the gate
 // allows the same agent there again (the opener, or the agent the
 // review-feedback sweep routed the review to), so a legitimate hand-off
-// reopens the PR at once. It costs no GitHub lookup: a quarantined write
+// reopens the PR at once. Only a real refusal records one: a lookup the gate
+// could not resolve never reaches the record, and a refusal the gate reached
+// only because an OwnPR or RoutedPR seam panicked or timed out (fail-closed,
+// answered with policyCallbackFailedReason and "retry shortly") is left
+// unrecorded too — the caller may be the opener or the routed agent the seam
+// could not confirm, and a hive fault must not hold them off the PR. It
+// costs no GitHub lookup: a quarantined write
 // names the PR in its own path, and the quarantined number came from the
 // refused write itself. Everything else — the same writes with no quarantine
 // recorded, any other agent, any other PR — is left to the rest of the chain

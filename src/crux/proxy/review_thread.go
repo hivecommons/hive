@@ -329,11 +329,22 @@ func (p *GitHubProxy) reviewThreadDecision(req *http.Request, agentName string, 
 		number = n
 	}
 	reason, refused := reviewCallerRefusal(g, w.repo, number, agentName, true)
+	if *failed {
+		// An OwnPR or RoutedPR seam that panicked or timed out fail-closed
+		// inside reviewCallerRefusal: this refusal asserts no ownership fact
+		// — the caller may be the opener, or the agent the sweep routed the
+		// review to, and the seam could not say — and reviewThreadGate
+		// answers it with policyCallbackFailedReason, which tells the agent
+		// to retry. Recording it would hold the real opener off its own PR
+		// for the window, and clearing on it would let a hive fault lift a
+		// real refusal, so the quarantine is left exactly as it was.
+		return reason, refused
+	}
 	if refused {
 		// The refusal must hold on the PR's other write routes too, or a
 		// model that ignores the text posts its probe through them (#27102).
-		// A transient lookup failure returns above, before this, so only a
-		// real refusal is recorded.
+		// A lookup the gate could not resolve returns above, before this, so
+		// only a real refusal is recorded.
 		p.reviewQuarantine.record(agentName, w.repo, number)
 	} else {
 		// The gate's latest verdict wins: the opener or the routed agent is
