@@ -447,6 +447,13 @@ type HubConfig struct {
 	ContributeDenyAuthors         []string `yaml:"contribute_deny_authors"`
 	ContributeAllowModels         []string `yaml:"contribute_allow_models"`
 	ContributeRejectUnknownModels bool     `yaml:"contribute_reject_unknown_models"`
+	// ContributeModelPreference orders who is offered contributor work first.
+	// Each entry is one group, the most preferred first: model patterns
+	// (contribute_allow_models syntax) separated by spaces. An accepted model
+	// in no group comes after every group. Empty = no preference. It admits
+	// and rejects nobody. The model is what the worker reports and is not
+	// verified: a worker can claim a preferred model to be offered work first.
+	ContributeModelPreference []string `yaml:"contribute_model_preference,omitempty"`
 	// ContributeAcceptedModelNames is the readable list of accepted models
 	// shown to contributors on /contribute and in the relay's rejection
 	// message, e.g. "Claude Opus 5" (hivecommons/hive#24110). Patterns cannot
