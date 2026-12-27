@@ -16,9 +16,29 @@
     "task",
     "outcome"
   ],
+  "if": {
+    "not": {
+      "properties": {
+        "task": {
+          "properties": {
+            "repo_consent": { "const": true }
+          },
+          "required": ["repo_consent"]
+        }
+      },
+      "required": ["task"]
+    }
+  },
+  "then": {
+    "properties": {
+      "source": {
+        "not": { "required": ["org"] }
+      }
+    }
+  },
   "properties": {
     "schema_version": {
-      "const": "1"
+      "enum": ["1", "2"]
     },
     "id": {
       "type": "string",
@@ -27,7 +47,9 @@
     },
     "published_at": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "UTC with second precision (YYYY-MM-DDTHH:MM:SSZ). build-index.py orders and slices these as strings and check-freshness.py parses only this form.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
     },
     "synthetic": {
       "type": "boolean",
@@ -118,6 +140,14 @@
             "openhands",
             "pi",
             "clanker",
+            "codewhale",
+            "crush",
+            "droid",
+            "grok",
+            "hermes",
+            "kiro",
+            "openclaw",
+            "qwen",
             "other"
           ]
         },
@@ -157,11 +187,12 @@
     },
     "sandbox_runtime": {
       "type": "string",
-      "description": "Where the agent process ran (crux/config SandboxRuntime*). Open enum.",
+      "description": "Where the agent process ran (crux/config SandboxRuntime*). Open enum. Values: podman = agent runs in a local Podman container (hive default); job = agent runs in a one-shot Kubernetes Job pod (hive emits 'job'); kubernetes-job = legacy alias of job, kept so older records stay valid; openshell = OpenShell sandbox; substrate = Substrate sandbox; none = agent ran in-process, no sandbox.",
       "anyOf": [
         {
           "enum": [
             "podman",
+            "job",
             "kubernetes-job",
             "openshell",
             "substrate",
@@ -350,11 +381,15 @@
         },
         "opened_at": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "UTC with second precision (YYYY-MM-DDTHH:MM:SSZ); build-index.py takes the month from the first 7 characters.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         },
         "merged_at": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "UTC with second precision (YYYY-MM-DDTHH:MM:SSZ); build-index.py takes the month from the first 7 characters.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         }
       }
     },
