@@ -60,11 +60,15 @@ var baseRedRefRE = regexp.MustCompile(`(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9
 // the base branch too, and the first issue or pull request it names ("" when
 // it names none).
 func simpleBaseRedSays(report, baseRef string) (says bool, ref string) {
-	text := strings.Join(strings.Fields(report), " ")
-	if base := strings.TrimSpace(baseRef); base != "" {
-		text = regexp.MustCompile(`(?i)(?:the )?(?:default branch|`+"`?"+regexp.QuoteMeta(base)+"`?"+`)(?: branch)?`).ReplaceAllString(text, "base branch")
-	}
+	// The text is only matched, never shown, so it is lowercased once and
+	// rewritten with plain replacements: no pattern is compiled per call, and
+	// "Default branch" is covered exactly like "default branch".
+	text := strings.ToLower(strings.Join(strings.Fields(report), " "))
 	text = strings.ReplaceAll(text, "default branch", "base branch")
+	if base := strings.TrimSpace(strings.ToLower(baseRef)); base != "" {
+		text = strings.ReplaceAll(text, "`"+base+"`", "base branch")
+		text = strings.ReplaceAll(text, base, "base branch")
+	}
 	if !baseRedSaysRE.MatchString(text) {
 		return false, ""
 	}

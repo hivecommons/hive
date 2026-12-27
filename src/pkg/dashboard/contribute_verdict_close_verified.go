@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/escalation"
+	"github.com/hivecommons/hive/pkg/gfi"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -53,9 +54,6 @@ type verifiedCloseForge interface {
 	CloseVerified(ctx context.Context, repo string, number int, comment string) error
 }
 
-// humanOnlyLabel marks an issue only a person works.
-const humanOnlyLabel = "human-only"
-
 // verifiedCloseAsksPerson is the label on an issue that asks for a person, ""
 // when none does.
 func verifiedCloseAsksPerson(labels []string) string {
@@ -65,7 +63,7 @@ func verifiedCloseAsksPerson(labels []string) string {
 		case escalation.HasNeedsHumanLabel([]string{name}),
 			ghpkg.HasHoldLabel([]string{name}),
 			ghpkg.IsHiveGateLabel(name),
-			strings.EqualFold(name, humanOnlyLabel),
+			strings.EqualFold(name, gfi.SkipHumanOnly),
 			strings.EqualFold(name, stagelabels.IssueNeedsDecision.Label()):
 			return name
 		}

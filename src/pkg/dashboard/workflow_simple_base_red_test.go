@@ -21,6 +21,8 @@ func TestSimpleBaseRedSays(t *testing.T) {
 		{"the base branch is red", true, ""},
 		{"v6 is failing: same test, same step", true, ""},
 		{"the same check fails on the base branch", true, ""},
+		{"the ratchet fails on the Default branch too", true, ""},
+		{"the same assertion is red on `V6`", true, ""},
 		{"nothing to change: the review notes are answered in #27290", false, ""},
 		{"the check passes on v6, so the failure is this diff's", false, ""},
 		{"it fails only on this head", false, ""},
