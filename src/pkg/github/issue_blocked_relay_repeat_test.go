@@ -106,7 +106,14 @@ func TestRelayMarkerFooterMatchesContributorRelay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read bin/contributor-relay.js: %v", err)
 	}
-	if !strings.Contains(string(relay), relayMarkerFooter) {
-		t.Fatalf("bin/contributor-relay.js no longer posts the footer %q; restyle the relay's footer and relayMarkerFooter together", relayMarkerFooter)
+	// Only the two marker comments matter (the follow-up-issue one and the
+	// owner-action one); the relay puts the same footer on other texts too.
+	_, fn, ok := strings.Cut(string(relay), "\nfunction postOwnerActionMarker(")
+	if !ok {
+		t.Fatal("bin/contributor-relay.js no longer has postOwnerActionMarker; point this test at the code that posts the relay's blocked-on markers")
+	}
+	fn, _, _ = strings.Cut(fn, "\n}\n")
+	if got := strings.Count(fn, relayMarkerFooter); got != 2 {
+		t.Fatalf("postOwnerActionMarker carries the footer %q %d times, want 2 (one per marker comment); restyle the relay's footer and relayMarkerFooter together", relayMarkerFooter, got)
 	}
 }
