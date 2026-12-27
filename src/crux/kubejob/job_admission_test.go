@@ -223,6 +223,7 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 	seLinux := func(key, value string) map[string]any {
 		return map[string]any{"seLinuxOptions": map[string]any{key: value}}
 	}
+	sysctls := map[string]any{"sysctls": []any{map[string]any{"name": "kernel.msgmax", "value": "65536"}}}
 	appArmor := func(profile string) edit {
 		return func(m map[string]any) {
 			tmpl, _ := specOf(m)["template"].(map[string]any)
@@ -274,6 +275,7 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 		"SELinux user":             setPod("securityContext", seLinux("user", "system_u")),
 		"SELinux role":             setPod("securityContext", seLinux("role", "system_r")),
 		"unconfined by annotation": appArmor("unconfined"),
+		"sysctl":                   setPod("securityContext", sysctls),
 		"liveness httpGet host":    setContainer("containers", "livenessProbe", handler("httpGet", "10.0.0.1")),
 		"readiness tcpSocket host": setContainer("containers", "readinessProbe", handler("tcpSocket", "10.0.0.1")),
 		"startup host, init":       setContainer("initContainers", "startupProbe", handler("httpGet", "10.0.0.1")),
@@ -303,6 +305,7 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 		"exec hook":                       {base, setContainer("containers", "lifecycle", map[string]any{"preStop": map[string]any{"exec": map[string]any{}}}), true},
 		"SELinux type, privileged":        {optedIn, setPod("securityContext", seLinux("type", "spc_t")), true},
 		"unconfined AppArmor, privileged": {optedIn, appArmor("unconfined"), true},
+		"sysctl, privileged":              {optedIn, setPod("securityContext", sysctls), true},
 		"probe host, privileged":          {optedIn, setContainer("containers", "livenessProbe", handler("httpGet", "10.0.0.1")), false},
 	} {
 		if got := admittedIn(t, progs, c.ns, hive, "CREATE", "jobs", mutate(t, claimJob, c.edit), nil); got != c.want {

@@ -51,8 +51,8 @@
 #  - On CREATE, the rules above, and: no hostPort (the hostNetwork opt-in lifts
 #    this); no added capability, unmasked /proc, Unconfined seccomp or AppArmor
 #    profile (field or the older pod annotation), SELinux user, role or type
-#    outside Pod Security Baseline, or Windows HostProcess (the privileged
-#    opt-in lifts these); no host on a probe or lifecycle hook, because the
+#    outside Pod Security Baseline, sysctl, or Windows HostProcess (the
+#    privileged opt-in lifts these); no host on a probe or lifecycle hook, because the
 #    kubelet sends those requests from the node, past any NetworkPolicy;
 #    volumes only of type emptyDir or an allowed claim; environment values only
 #    from allowed Secrets or the Job's own bridge token Secret (the Secret of
@@ -168,6 +168,11 @@ spec:
           (!has(o.type) || o.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']) &&
           (!has(o.user) || o.user == '') && (!has(o.role) || o.role == ''))
       message: "a sandbox Job may not set an SELinux user, role or non-container type unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
+        !has(variables.podSpec.securityContext) || !has(variables.podSpec.securityContext.sysctls) ||
+        size(variables.podSpec.securityContext.sysctls) == 0
+      message: "a sandbox Job may not set sysctls unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
     - expression: >-
         !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
         variables.podAnnotations.all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/') ||
