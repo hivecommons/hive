@@ -72592,7 +72592,7 @@ function burnAreaChart() {
     function renderGovMeetings() {
       return '<div class="config-section" data-config-section="Meetings"><h3>Meetings ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Send hive into Google Meet, Teams, Zoom or Discord meetings to take notes, ask clarifying questions and run research. ' +
-        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' Changes apply after a restart.</p>' +
+        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' ' + yamlHint('meetings.transcribe_model') + ' ' + yamlHint('meetings.tts_model') + ' Changes apply after a restart.</p>' +
         '<div id="meetings-settings-inline"><p class="muted-xs">Loading…</p></div></div>';
     }
 
@@ -72606,7 +72606,9 @@ function burnAreaChart() {
         '<label class="muted-note inbox-field">Vexa gateway URL<input class="kb-search-box mt-2" type="url" data-meetings-setting="vexa_url" placeholder="https://vexa.example.org" autocomplete="off" value="' + escapeHtml(s.vexa_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Vexa tenant key ' + (s.vexa_key_set ? '(set)' : '(not set)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="vexa_api_key" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription service URL' + (s.transcribe_url_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="transcribe_url" placeholder="http://vexa-transcription.meetings.svc.cluster.local:8000" autocomplete="off" value="' + escapeHtml(s.transcribe_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">Transcription model' + (s.transcribe_model_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="transcribe_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.transcribe_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">TTS service URL' + (s.tts_url_env_override ? ' (set by HIVE_MEETINGS_TTS_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="tts_url" placeholder="http://vexa-tts.meetings.svc.cluster.local:8880" autocomplete="off" value="' + escapeHtml(s.tts_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">TTS model' + (s.tts_model_env_override ? ' (set by HIVE_MEETINGS_TTS_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="tts_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.tts_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">Web search (SearXNG) URL' + (s.persona_searxng_url_env_override ? ' (set by HIVE_MEETINGS_PERSONA_SEARXNG_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="persona_searxng_url" placeholder="http://searxng.meetings.svc.cluster.local:8080" autocomplete="off" value="' + escapeHtml(s.persona_searxng_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Discord bot token ' + (s.discord_token_set ? '(set)' : '(not set, optional)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="discord_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription token ' + (s.transcribe_token_set ? '(set)' : '(not set, needed for Discord)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="transcribe_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
@@ -72639,6 +72641,8 @@ function burnAreaChart() {
       const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim(),
         transcribe_url: ((meetingsSetting('transcribe_url') || {}).value || '').trim(),
         tts_url: ((meetingsSetting('tts_url') || {}).value || '').trim(),
+        transcribe_model: ((meetingsSetting('transcribe_model') || {}).value || '').trim(),
+        tts_model: ((meetingsSetting('tts_model') || {}).value || '').trim(),
         persona_searxng_url: ((meetingsSetting('persona_searxng_url') || {}).value || '').trim() };
       const key = ((meetingsSetting('vexa_api_key') || {}).value || '').trim();
       const tok = ((meetingsSetting('discord_token') || {}).value || '').trim();
@@ -99408,19 +99412,88 @@ function burnAreaChart() {
           </div>
         </div>
         <div class="config-field-row" style="margin-top:var(--sp-8)">
-          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="1" max="${maxValue}" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="1" max="${maxValue}" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="1" max="${maxValue}" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
 
-        </div>`;
+        </div>
+        <div class="field-error mb-4" id="thresh-input-error" role="alert">${esc(governorThresholdsSaveError())}</div>`;
     }
 
-    function setThreshFromInput(key, val) {
-      const track = document.getElementById('thresh-track');
-      const maxValue = track ? (parseInt(track.dataset.max, 10) || governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}))) : governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}));
-      const v = Math.max(1, Math.min(maxValue, parseInt(val) || 1));
-      markDirty('thresholds', key, v);
-      updateThreshBarGradient();
+    // The three threshold text boxes and the gauge handles edit the same values
+    // under the same rules: a whole number of at least GOVERNOR_THRESHOLD_MIN,
+    // and quiet < busy < surge. The gauge enforces them by clamping the drag;
+    // the text boxes report them in words and block the save.
+    const GOVERNOR_THRESHOLD_MIN = 1;
+    const GOVERNOR_THRESHOLD_KEYS = ['quiet', 'busy', 'surge'];
+    const GOVERNOR_THRESHOLD_NAMES = { quiet: 'Quiet', busy: 'Busy', surge: 'Surge' };
+    const GOVERNOR_THRESHOLD_DEFAULTS = { quiet: 2, busy: 10, surge: 20 };
+
+    // governorParseThresholdInput turns the text of one threshold box into
+    // { value } or { error }. It never clamps: a number the operator typed is
+    // either saved as typed or refused with a message naming it. badInput is
+    // the browser's flag for text a number field could not read at all.
+    function governorParseThresholdInput(key, raw, badInput) {
+      const name = GOVERNOR_THRESHOLD_NAMES[key] || String(key);
+      const text = String(raw === undefined || raw === null ? '' : raw).trim();
+      if (badInput) return { error: `${name} must be a whole number of issues, such as 40.` };
+      if (text === '') return { error: `${name} is empty. Enter a whole number of ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      if (!/^[+-]?\d+$/.test(text)) return { error: `${name} (${text}) must be a whole number, with no decimals, units or letters.` };
+      const value = Number(text);
+      if (!Number.isSafeInteger(value)) return { error: `${name} (${text}) is too large.` };
+      if (value < GOVERNOR_THRESHOLD_MIN) return { error: `${name} (${value}) must be ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      return { value };
+    }
+
+    // governorThresholdLadderError names the first pair that breaks
+    // quiet < busy < surge, with both numbers, or returns ''.
+    function governorThresholdLadderError(t) {
+      const quiet = Number(t.quiet), busy = Number(t.busy), surge = Number(t.surge);
+      if (!(busy > quiet)) return `Busy (${busy}) must be greater than Quiet (${quiet}).`;
+      if (!(surge > busy)) return `Surge (${surge}) must be greater than Busy (${busy}).`;
+      return '';
+    }
+
+    // governorPendingThresholds is the ladder a save would leave in place: the
+    // loaded thresholds with this visit's edits on top.
+    function governorPendingThresholds() {
+      const stored = (_configState.data && _configState.data.thresholds) || {};
+      const merged = Object.assign({}, stored, (_configState.dirty && _configState.dirty.thresholds) || {});
+      const out = {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) out[key] = merged[key] || GOVERNOR_THRESHOLD_DEFAULTS[key];
+      return out;
+    }
+
+    // governorThresholdsSaveError is the one check behind both the inline
+    // message and the Save button: '' when the thresholds can be saved. An
+    // untouched ladder is never judged, so a hive whose stored thresholds are
+    // already odd can still save its other settings.
+    function governorThresholdsSaveError() {
+      const inputErrors = _configState.thresholdInputErrors || {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) {
+        if (inputErrors[key]) return inputErrors[key];
+      }
+      const dirty = (_configState.dirty && _configState.dirty.thresholds) || {};
+      if (!GOVERNOR_THRESHOLD_KEYS.some(key => Object.prototype.hasOwnProperty.call(dirty, key))) return '';
+      return governorThresholdLadderError(governorPendingThresholds());
+    }
+
+    function governorShowThresholdInputError() {
+      const box = document.getElementById('thresh-input-error');
+      if (box) box.textContent = governorThresholdsSaveError();
+    }
+
+    function setThreshFromInput(key, val, el) {
+      const parsed = governorParseThresholdInput(key, val, !!(el && el.validity && el.validity.badInput));
+      if (!_configState.thresholdInputErrors) _configState.thresholdInputErrors = {};
+      if (parsed.error) {
+        _configState.thresholdInputErrors[key] = parsed.error;
+      } else {
+        delete _configState.thresholdInputErrors[key];
+        markDirty('thresholds', key, parsed.value);
+        updateThreshBarGradient();
+      }
+      governorShowThresholdInputError();
     }
 
     (function initThreshDrag() {
@@ -99448,8 +99521,10 @@ function burnAreaChart() {
         active.dataset.val = clamped;
         const inp = document.getElementById('thresh-in-' + key);
         if (inp) inp.value = clamped;
+        if (_configState.thresholdInputErrors) delete _configState.thresholdInputErrors[key];
         markDirty('thresholds', key, clamped);
         updateThreshBarGradient();
+        governorShowThresholdInputError();
       });
       document.addEventListener('pointerup', () => { active = null; trackRect = null; });
     })();
@@ -116763,6 +116838,17 @@ function burnAreaChart() {
       // the single commit point now that "Save Template" is gone).
       capturePromptTemplate();
       const templateDirty = !!_configState.promptTemplateDirty;
+      // The threshold text boxes are checked before anything is sent, and
+      // before the "No changes" exit: a box left empty or unreadable stages
+      // no change, and closing on it would look like it had been accepted. A
+      // bad ladder is refused with the two numbers that were compared.
+      if (_configState.type === 'governor') {
+        const thresholdError = governorThresholdsSaveError();
+        if (thresholdError) {
+          showToast(`Thresholds not saved: ${thresholdError}`, 'error');
+          return;
+        }
+      }
       if (Object.keys(dirty).length === 0 && !templateDirty) {
         showToast('No changes to save', 'info');
         closeConfigDialog();
