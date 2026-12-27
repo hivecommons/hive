@@ -162,8 +162,14 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 		return false
 	}
 	// The escalation ledger asked for the label too while it was already on,
-	// which leaves no event on GitHub's timeline.
-	if at, ok := escalation.Load(ownershipEscalationLedgerPath).LabelAppliedAt(it.Repo, it.Number); ok && at.After(rec.StallAt) {
+	// which leaves no event on GitHub's timeline. A ledger that cannot be read
+	// may hold that request, so it keeps the label on.
+	ledger, err := escalation.LoadStrict(ownershipEscalationLedgerPath)
+	if err != nil {
+		s.logger.Warn("simple workflow: settled park not lifted: the escalation ledger is unreadable", "repo", it.Repo, "number", it.Number, "error", err)
+		return false
+	}
+	if at, ok := ledger.LabelAppliedAt(it.Repo, it.Number); ok && at.After(rec.StallAt) {
 		return false
 	}
 	// Neither does a person's send-to-human: its comment is the only trace.
