@@ -29,6 +29,23 @@ func TestPRModelSummaryRowsCarryAShortReason(t *testing.T) {
 	}
 }
 
+// The short line of a Poor row does not name the contributor, so its numbers
+// keep that clause.
+func TestPRModelSummaryPoorRowNumbersNameTheContributor(t *testing.T) {
+	now := time.Now().UTC()
+	prs := breadthPRs("solo-model", "org/a", 1, 30, 3, []string{"alice"}, now)
+	prs = append(prs, breadthPRs("broad-model", "org/a", 100, 60, 55, []string{"bob", "carol", "dave", "erin", "alice"}, now)...)
+	got, _ := breadthSummary(t, prs, now)
+
+	solo := breadthRow(t, got, "solo-model")
+	if solo.Verdict != prModelVerdictPoor || strings.Contains(solo.VerdictWhy.Short, "person") {
+		t.Fatalf("solo row = %s, short %q, want poor without a contributor clause", solo.Verdict, solo.VerdictWhy.Short)
+	}
+	if !strings.HasPrefix(solo.Numbers, "1 contributor: this mostly measures that contributor; ") || solo.Numbers != solo.Reason {
+		t.Fatalf("numbers = %q, want the reason %q with its contributor clause", solo.Numbers, solo.Reason)
+	}
+}
+
 func TestPRModelVerdictShortPerCode(t *testing.T) {
 	rate := 0.61
 	for _, tc := range []struct {

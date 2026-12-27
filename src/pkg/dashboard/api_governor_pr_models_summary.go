@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -186,7 +187,7 @@ type governorPRModelSummaryRow struct {
 	// numbers.
 	VerdictWhy governorPRModelVerdictWhy `json:"verdict_why"`
 	Reason     string                    `json:"reason"`
-	// Numbers is Reason without its leading clauses, which VerdictWhy.Short
+	// Numbers is Reason without the leading clauses VerdictWhy.Short
 	// already says; empty on a row that is not judged.
 	Numbers   string `json:"numbers,omitempty"`
 	PRs       int    `json:"prs"`
@@ -530,7 +531,12 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 			p.row.Reason = "Baseline unavailable (its low bound is 0), so this model cannot be judged better than it; " + p.row.Reason
 		}
 		if p.row.Concentrated && p.row.Verdict != prModelVerdictInsufficient {
-			p.row.Reason = prModelSummaryConcentrationNote(p.row.Contributors, p.row.TopContributorShare, demoted) + "; " + p.row.Reason
+			note := prModelSummaryConcentrationNote(p.row.Contributors, p.row.TopContributorShare, demoted) + "; "
+			p.row.Reason = note + p.row.Reason
+			// Only a Mixed row's short line names the contributor.
+			if !slices.Contains(p.row.VerdictWhy.Codes, prModelWhyMixedConcentrated) {
+				p.row.Numbers = note + p.row.Numbers
+			}
 		}
 		out.Counts[p.row.Verdict]++
 		if p.row.MergeRate != nil {
