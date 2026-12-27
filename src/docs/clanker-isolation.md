@@ -361,10 +361,10 @@ needs contents and pull-request write on the listed repositories; give it its
 own Secret (`HIVE_BROKERED_SECRET`) when the reviewer's token is read-only.
 The task ConfigMap sets `HIVE_SCANNER_REPOS` to the broker's list (the
 scanner's allowlist reads the same `owner/*` wildcards),
-`HIVE_SCANNER_REST_SOURCES` to `*` (the worker's own default is the
-lane-only list, because its unsandboxed turn stays off public issue text;
-here the broker is the sandbox and the pod runs no relay to leave the issues
-to, so every source is served; override with `HIVE_BROKERED_SCANNER_SOURCES`)
+`HIVE_SCANNER_REST_SOURCES` to `*` (the worker's own default is every source
+in broker mode — the broker is the boundary — and the pod runs no relay to
+leave the issues to, so every source is served; override with
+`HIVE_BROKERED_SCANNER_SOURCES`)
 and `HIVE_CLANKER_PUSH_PREFIX` to the prefix, which the agent is told.
 
 What the scanner's broker adds to the reviewer's table:

@@ -1,1 +1,0 @@
-- Activity Monitor: the page also stays put when a row action re-sorts its row further down the list or by only a few places. The earlier fix held the view only when the row went to the head of the list; the rows that stayed are now found by comparing every row around the viewport instead of the first five ([#27342](https://github.com/hivecommons/hive/issues/27342)).
