@@ -513,6 +513,14 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		if it.Hold != nil {
 			out.Why = strings.TrimSpace(it.Hold.Pill)
 		}
+	case ready && pr && question == "" && it.workerFinding == "" && adjudicatorWaiting(it.Ownership) && stageTrackerRowAsks(it, reasons, question, blocked):
+		// The adjudicator answers first; the row asks once its time is up and
+		// ownership says "your turn". Not the merge queue: the label that
+		// called the adjudicator also holds the merge.
+		out.Stage, out.Why = simpleStageReview, it.Ownership.Reason
+		if review.State == reviewStateApproved {
+			out.Fact = simpleFactPassed
+		}
 	case ready && stageTrackerRowAsks(it, reasons, question, blocked):
 		out.NeedsDecision, out.Why, out.Approve = true, stageTrackerRowWhy(it, question), simpleApproveAction(it, reasons)
 		switch {
