@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -207,8 +208,10 @@ func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item, prio *g
 // push the fix. A lane whose items are issues lists every returned pull
 // request; a relay with no role is served from the fix queue only, so it
 // counts when the item is queued. It may read GitHub (takeableFixes): call it
-// outside the turn-keeper's lock.
-func (h *ContributeWSHub) rotationReworkAcrossRoles(item *rotationItem, role string, rank int, it fixqueue.Item, queued bool) {
+// outside the turn-keeper's lock. ctx bounds every read the probe makes, so
+// one deadline covers a whole pass of them; a relay not read in time counts
+// as unable to push, exactly as a PR not read in time counts as untakeable.
+func (h *ContributeWSHub) rotationReworkAcrossRoles(ctx context.Context, item *rotationItem, role string, rank int, it fixqueue.Item, queued bool) {
 	cfg := h.server.laneConfig()
 	for _, other := range h.server.contributorRotationStore().rolesAhead(role, rank) {
 		if (other == "" && queued) || (other != "" && resolveClankerLane(cfg, other).Kind == clankerLaneIssues) {
@@ -231,7 +234,7 @@ func (h *ContributeWSHub) rotationReworkAcrossRoles(item *rotationItem, role str
 	h.mu.RUnlock()
 	item.OtherWorkers = map[string]bool{}
 	for _, c := range ahead {
-		if relaySupportsFixPR(c) && fixTargetIdle(c) && len(h.takeableFixes(c, []fixqueue.Item{it})) > 0 {
+		if relaySupportsFixPR(c) && fixTargetIdle(c) && len(h.takeableFixesCtx(ctx, c, []fixqueue.Item{it})) > 0 {
 			item.OtherWorkers[relayRotationWorker(c)] = true
 		}
 	}
@@ -523,6 +526,12 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 	role := normalizeAgentRole(target.role)
 	now := time.Now()
 	prio := h.server.priorityClassifier()
+	// One deadline bounds every across-roles probe this pass makes, as
+	// takeableFixes bounds its own: the pass runs under fixDispatchMu, so a
+	// fresh budget per item and relay would let a slow forge hold the hub's
+	// fix dispatch for as many budgets as there are pairs.
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
 	for _, it := range queued {
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
@@ -533,7 +542,7 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 			continue
 		}
 		item := h.rotationFixItem(role, it, prio)
-		h.rotationReworkAcrossRoles(&item, role, pass.rank, it, true)
+		h.rotationReworkAcrossRoles(ctx, &item, role, pass.rank, it, true)
 		if h.rotationRelayVerdict(target, item, now).Withheld {
 			delete(takeable, it.Key())
 		}
@@ -691,8 +700,9 @@ func (s *Server) laneWorkerCannotClaim(role, login, holder string) bool {
 
 // laneRotationItem is a lane item as the rotation reads it for a worker on
 // model: an actionable issue, or else a pull request described by its stage
-// record.
-func (s *Server) laneRotationItem(role, model, repo string, number int) rotationItem {
+// record. A rework's across-roles probe may read GitHub: call it outside the
+// fixer exclusion lock (see the role-work claim).
+func (s *Server) laneRotationItem(ctx context.Context, role, model, repo string, number int) rotationItem {
 	key := fixqueue.Key(repo, number)
 	isIssue, urgent := false, false
 	issueRepo, issueRecord := "", map[string]any(nil)
@@ -730,8 +740,13 @@ func (s *Server) laneRotationItem(role, model, repo string, number int) rotation
 	// A claim names only the pull request: a star is what can mark it here.
 	item := s.rotationReworkItem(role, repo, number, author, since, s.rotationPriorityItem(prio, repo, number, nil, false))
 	if hub := s.contributeHub; hub != nil {
-		it := fixqueue.Item{Repo: repo, Number: number, Author: author}
-		hub.rotationReworkAcrossRoles(&item, role, s.modelPreferenceRank(model), it, hub.fixQueueHolds(it.Key()))
+		// The head the lanes list, so the probe's nothing-to-push check can
+		// lift a record the pull request has moved off (takeableFixes reads
+		// it per relay; a claim that names no head keeps every record).
+		it := fixqueue.Item{Repo: repo, Number: number, Author: author, HeadSHA: s.lanePRHead(ctx, repo, number)}
+		probeCtx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+		defer cancel()
+		hub.rotationReworkAcrossRoles(probeCtx, &item, role, s.modelPreferenceRank(model), it, hub.fixQueueHolds(it.Key()))
 	}
 	return item
 }

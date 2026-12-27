@@ -122,3 +122,47 @@ func TestModelPreferenceReworkGrantEndsOtherRolesHolds(t *testing.T) {
 		t.Errorf("%d reviews kept, want 1", n)
 	}
 }
+
+// A rework kept in another role withholds an ask only while the contributor
+// it is kept for still has a worker there the push probe counted able: a keep
+// for a relay that could never push the fix keeps nothing (the asker's own
+// role still asks its own lane, as before).
+func TestModelPreferenceReworkKeepNeedsPushCapableWorker(t *testing.T) {
+	r := newContributorRotation("")
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	rework := rotationItem{Key: "myorg/repo1#40", Repo: "myorg/repo1", Source: rotationSourceRework}
+	lane := r.laneLocked(rotationTestRole)
+	lane.workers["bob-w1"] = &rotationWorker{login: "bob", rank: 0}
+	lane.reserved[rework.Key] = &rotationReservation{item: rework, login: "bob", at: now, until: now.Add(time.Minute), rank: 0}
+	ask := func(canPush map[string]bool) rotationVerdict {
+		item := rework
+		item.OtherRoles = []string{rotationTestRole}
+		item.OtherWorkers = canPush
+		cfg := rotationTestSettings
+		cfg.AskerRank = 1
+		return r.Decide("", "carol", item, cfg, now)
+	}
+	if v := ask(map[string]bool{}); v.Withheld {
+		t.Errorf("the ask was withheld by a keep for a contributor with no push-capable worker: %+v", v)
+	}
+	if v := ask(map[string]bool{"bob-w1": true}); !v.Withheld || v.For != "bob" {
+		t.Errorf("the ask was not withheld by a keep for a push-capable preferred worker: %+v", v)
+	}
+}
+
+// A hand-out that never reaches the worker puts back the keeps its grant
+// ended in other roles, for what is left of their bound.
+func TestModelPreferenceReworkUndoRestoresOtherRolesKeeps(t *testing.T) {
+	r := newContributorRotation("")
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	rework := rotationItem{Key: "myorg/repo1#40", Repo: "myorg/repo1", Source: rotationSourceRework}
+	r.laneLocked(rotationTestRole).reserved[rework.Key] = &rotationReservation{item: rework, login: "bob", at: now, until: now.Add(time.Minute), rank: 1}
+	g := r.Grant("", "carol-w1", "carol", rework, false, now)
+	if n := len(r.lanes[rotationTestRole].reserved); n != 0 {
+		t.Fatalf("%d items still kept in the other role after the rework was taken, want 0", n)
+	}
+	r.Undo(g)
+	if res := r.lanes[rotationTestRole].reserved[rework.Key]; res == nil || res.login != "bob" {
+		t.Errorf("the other role's keep was not put back: %+v", res)
+	}
+}
