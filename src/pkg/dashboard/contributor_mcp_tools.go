@@ -61,10 +61,11 @@ func (s *Server) newExternalAgentTools() *externalAgentTools {
 		if s.audit == nil || (e.Outcome == contributortrust.OutcomeAllowed && !e.Action.Mutating()) {
 			return
 		}
-		detail := auditDetail("outcome", string(e.Outcome), "tier", string(e.Tier))
+		kv := []string{"outcome", string(e.Outcome), "tier", string(e.Tier)}
 		if e.Reason != "" {
-			detail += ", " + auditDetail("reason", e.Reason)
+			kv = append(kv, "reason", e.Reason)
 		}
+		detail := auditDetail(kv...)
 		s.audit.LogRecord(e.Agent, "external_agent_"+string(e.Action), detail, e.Agent, e.Repo, e.Issue)
 	}
 	return t
@@ -494,7 +495,10 @@ func (s *Server) StartExternalAgentReaper(ctx context.Context) {
 
 // reapExternalAgentClaims ends the lapsed claims this process made, and with
 // sweep also those an earlier process left on the hive's repositories.
-// Claims already made are still ended after the setting is turned off.
+// Claims already made are still ended after the setting is turned off, but
+// only while this process lives: a restart with the setting off finds no
+// queue built, returns early, and leaves lapsed claims holding their
+// stage/020-claimed label until the setting is turned on again.
 func (s *Server) reapExternalAgentClaims(ctx context.Context, sweep bool) {
 	if s.externalAgentJoin == nil || s.deps == nil || s.deps.Config == nil {
 		return

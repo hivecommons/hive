@@ -57,9 +57,11 @@ does not have is refused, so a misspelt `dry_run` never writes.
 
 An enrolled agent may list and claim in every repository in `project.repos`
 that is on GitHub, not paused, and not limited by a `writeback` mode of `off`,
-`issues-only` or `labels-only`. It reads the titles and bodies of the issues it
-is offered there, private repositories included, so approve an enrollment with
-that in mind. `whoami` lists the repositories. The hive needs its GitHub App
+`issues-only` or `labels-only`. It reads the titles of the issues it is
+offered there, plus the acceptance-criteria lines and backticked file paths
+parsed out of their bodies — never a body in full — private repositories
+included, so approve an enrollment with that in mind. `whoami` lists the
+repositories. The hive needs its GitHub App
 connected: the claim ledger is only trusted in the App bot's own comments.
 
 Streamable-HTTP: one request per `tools/call`, the same stateless JSON-RPC 2.0
@@ -85,8 +87,10 @@ On a repository a hive-lite spoke (reef, school) serves, hive-lite's own
 workers honour only hive-lite's lease, not the stage labels. So the same tools
 are built to carry that lease too
 ([#25290](https://github.com/hivecommons/hive/issues/25290)). The endpoint does
-not connect them to a spoke yet, so until #25290 is settled a claim on such a
-repository uses the stage labels only:
+not connect them to a spoke yet — it builds its queue with no spoke, so a
+claim on such a repository uses the stage labels only, and the table below is
+the lease behaviour a later release adds, not something this endpoint does
+today:
 
 | Tool             | On a spoke repository, additionally                                                                                   |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |

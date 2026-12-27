@@ -759,6 +759,12 @@ func (s *Service) Submit(ctx context.Context, agent Agent, ref Ref, prURL, summa
 	case !referencesIssue(pr, ref.Number, ref.Repo):
 		return nil, &ErrPR{URL: prURL, Reason: fmt.Sprintf("does not reference #%d in its title or body", ref.Number)}
 	}
+	// Everything the hive writes back — the ledger comment, the spoke report,
+	// the submission — names the PR by the canonical URL GitHub served, never
+	// by the agent's raw string: ParsePullRequestURL checks scheme, user, host
+	// and path only, so a query or fragment in the raw URL could otherwise
+	// carry an @mention into a comment posted by the hive's App.
+	prURL = pr.URL
 	var note strings.Builder
 	fmt.Fprintf(&note, "🔗 Submitted %s", prURL)
 	if summary = strings.TrimSpace(summary); summary != "" {

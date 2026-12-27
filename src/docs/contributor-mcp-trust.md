@@ -130,7 +130,11 @@ Checked in this order, and the first refusal wins:
    `security` labels, or any `stage/*`, `do-not-merge*`, `merge-method/*`,
    `tide/*`, `hive-*` or `adoption/*` label: removing one would let an agent
    claim what the guardrails refuse or merge its own PR, adding one would let
-   it approve itself.
+   it approve itself. The one exception is `report_blocked` with
+   `needs_human: true`, which parks an issue for a person at
+   `stage/045-needs-decision` with `needs-human` — handing the issue to a
+   person is that label's purpose, and guardrail 8 still refuses the issue to
+   every claim while it stands.
 7. **Label allow-list.** Beyond the protected set, any tool that adds labels
    (`set_labels`, `file_issue`, or any other) may only add classification
    labels: `kind/*` and `area/*` by default, plus exact labels an operator

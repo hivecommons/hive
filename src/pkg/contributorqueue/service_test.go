@@ -1111,6 +1111,35 @@ func TestSubmitRefusesAnotherReposIssueLink(t *testing.T) {
 	}
 }
 
+// The PR URL in everything the hive writes back is the canonical URL GitHub
+// served, not the agent's raw string: ParsePullRequestURL checks scheme, user,
+// host and path only, so a query or fragment in the raw URL could otherwise
+// carry an @mention into the ledger comment the hive's App posts.
+func TestSubmitWritesTheCanonicalPRURL(t *testing.T) {
+	st := newStore(actionable(1))
+	s, _ := newService(st, Options{})
+	ctx := context.Background()
+	ref := Ref{repo, 1}
+	canonical := "https://github.com/" + repo + "/pull/9"
+	raw := canonical + "?x= @myorg/oncall#mention"
+	st.prs[raw] = PullRequest{Repo: repo, Number: 9, URL: canonical, Title: "fix", Body: "Fixes #1", State: "open", Author: "hanthor"}
+	mustClaim(t, s, muse, ref)
+	sub, err := s.Submit(ctx, muse, ref, raw, "", "")
+	if err != nil {
+		t.Fatalf("submit err = %v", err)
+	}
+	if sub.PRURL != canonical {
+		t.Errorf("submission PR URL = %q, want the canonical %q", sub.PRURL, canonical)
+	}
+	ledger := st.ledger(ref)
+	if !strings.Contains(ledger, canonical) {
+		t.Errorf("ledger = %q, want the canonical PR URL in it", ledger)
+	}
+	if strings.Contains(ledger, "@myorg") || strings.Contains(ledger, "?x=") || strings.Contains(ledger, "#mention") {
+		t.Errorf("ledger = %q carries the agent's raw PR URL", ledger)
+	}
+}
+
 // A claim is ordered against a person's by the marker's own start instant, not
 // by comment position: the hive edits one long-lived ledger comment in place,
 // so a person claiming mid-hold keeps an older index than the agent's ledger.
