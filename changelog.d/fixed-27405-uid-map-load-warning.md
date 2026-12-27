@@ -1,1 +1,0 @@
-- A UID map that exists but is corrupt or unreadable now logs a warning with the path and cause, instead of only reporting that no UID map was found before agents share the dev UID ([#27405](https://github.com/hivecommons/hive/issues/27405)).
