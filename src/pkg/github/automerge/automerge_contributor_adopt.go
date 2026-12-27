@@ -1339,12 +1339,11 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			// Recorded so the activity monitor says why (hivecommons/hive#14524):
 			// under ask the row offers Adopt, under never it names the policy.
 			store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedAuthorMaintainer, now)
-			if policy.maintainerPolicy() == config.AdoptionMaintainerPolicyAsk {
-				store.NoteAdoptionAsked(key, obs.HeadSHA, now)
-			} else {
-				store.DropAdoptionAsk(key)
-			}
 			c.info("stage labels: adoption due but the author maintains the repository; not adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "policy", policy.maintainerPolicy(), "deferred", false)
+			if policy.maintainerPolicy() == config.AdoptionMaintainerPolicyAsk {
+				return c.askBeforeAdopting(ctx, store, key, obs, rec, policy, presence, hasPresence, now)
+			}
+			store.DropAdoptionAsk(key)
 		} else {
 			c.info("stage labels: adoption due but the author's repository permission is unreadable; deferred", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "policy", policy.maintainerPolicy())
 		}

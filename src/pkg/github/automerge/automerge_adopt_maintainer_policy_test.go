@@ -1,6 +1,7 @@
 package automerge
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -232,5 +233,75 @@ func TestMaintainerPolicyAskAdoptsWhenUnanswered(t *testing.T) {
 				t.Fatalf("adopted head %q, want adopted=%v: %+v", rec.AdoptedHead, tc.adopted, rec)
 			}
 		})
+	}
+}
+
+func adoptionAskComments(api *stageAPI) []string {
+	var out []string
+	for _, c := range api.comments {
+		if strings.HasPrefix(c, AdoptionAskMarker) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// The question is put on the pull request once per head, naming the takeover
+// time, and its clock starts only when the comment landed
+// (hivecommons/hive#27329).
+func TestMaintainerPolicyAskTellsTheOwnerOncePerHead(t *testing.T) {
+	policy := config.AdoptionMaintainerPolicyAsk
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, maintainerPolicyWith(policy))
+	defer done()
+	h.e.stageLabelPolicy = func() StageLabelPolicy { return maintainerPolicyWith(policy) }
+	h.api.statefulComments = true
+	h.adopt.permissions = map[string]string{"mallory": "admin"}
+	h.adopt.allowMaintainerEdits(7, true)
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	key := stageKey("acme", "widget", 7)
+	pass := func(after time.Duration) stagelabels.Record {
+		h.clock.advance(after)
+		pr := adoptPR(7, "aaa", maintainerLabels072, "role/contributor", "author/clanker")
+		h.e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "check-failing:unit", false, nil)
+		h.e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+		// A comment that fails to post is this pass's error, not the test's.
+		_, _ = h.e.ApplyStageLabels(t.Context())
+		rec, _ := h.e.stageStoreOrShared().Get(key)
+		return rec
+	}
+	h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+
+	h.api.failComments, h.api.failCommentsOn = 1, AdoptionAskMarker
+	if rec := pass(2 * time.Hour); rec.AdoptAskedHead != "" || len(adoptionAskComments(h.api)) != 0 {
+		t.Fatalf("clock started on a question nobody was told: %+v", rec)
+	}
+	rec := pass(defaultAdoptAfterOffline + time.Minute)
+	asks := adoptionAskComments(h.api)
+	if rec.AdoptedHead != "" || rec.AdoptAskedHead != "aaa" || len(asks) != 1 {
+		t.Fatalf("question not put on the retry: %+v, comments %v", rec, asks)
+	}
+	if at := h.clock.now().Add(defaultAdoptAfterOffline).UTC().Format(markerHistoryTimeLayout); !strings.Contains(asks[0], at) || !strings.Contains(asks[0], "@mallory") {
+		t.Fatalf("question does not tell @mallory the takeover time %s:\n%s", at, asks[0])
+	}
+	if pass(time.Minute); len(adoptionAskComments(h.api)) != 1 {
+		t.Fatalf("question repeated on the same head: %v", h.api.comments)
+	}
+
+	// Switched to never and back, the clock restarts: the comment is edited
+	// to the new time instead of being posted again.
+	policy = config.AdoptionMaintainerPolicyNever
+	if rec := pass(time.Minute); rec.AdoptAskedHead != "" {
+		t.Fatalf("question kept under never: %+v", rec)
+	}
+	policy = config.AdoptionMaintainerPolicyAsk
+	for _, c := range h.api.posted[7] {
+		if body, _ := c["body"].(string); strings.HasPrefix(body, AdoptionAskMarker) {
+			h.adopt.issueComments = map[int][]map[string]any{7: {c}}
+		}
+	}
+	pass(time.Minute)
+	at := h.clock.now().Add(defaultAdoptAfterOffline).UTC().Format(markerHistoryTimeLayout)
+	if n := len(h.api.commentEdits); len(adoptionAskComments(h.api)) != 1 || n == 0 || !strings.Contains(h.api.commentEdits[n-1], at) {
+		t.Fatalf("question not moved to %s: comments %v, edits %v", at, h.api.comments, h.api.commentEdits)
 	}
 }

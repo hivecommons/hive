@@ -1314,7 +1314,10 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    The question has a deadline: unanswered for the same wait the author had
    (`adoption.after_offline`, `adoption.after_unregistered` or
    `contributor_grace_online`, counted from when it was asked), the hive
-   adopts the PR (hivecommons/hive#27329). Releasing it to the fix queue,
+   adopts the PR (hivecommons/hive#27329). One comment per head
+   (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
+   time and how to answer; the clock starts only once that comment is posted.
+   Releasing it to the fix queue,
    rerouting it, or a `hold` label stops that;
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.
