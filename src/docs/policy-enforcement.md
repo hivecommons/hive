@@ -81,8 +81,8 @@ proxy violation. If the proxy cannot evaluate the setting, a listing is refused.
 - Issues on GitLab, Gitea or Forgejo.
 
 To hold a lane to its kick for both reads and writes, list it in
-`read_surface.block_issue_listing`, `read_surface.block_pr_listing` and in
-`write_surface.enforce`.
+`read_surface.block_issue_listing`, `read_surface.block_pr_listing`,
+`read_surface.block_unlisted_repos` and in `write_surface.enforce`.
 
 ## Blocking pull request listing for a lane
 
