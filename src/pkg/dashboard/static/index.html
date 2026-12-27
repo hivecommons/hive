@@ -49029,7 +49029,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const mix = eff.difficulty_mix || {};
       const iq = eff.issue_quality_mix;
       const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
+      const fp = eff.first_pass_by_difficulty;
+      const fpParts = fp ? ['easy', 'medium', 'hard'].filter(k => mix[k]).map(k => `${k} ${fp[k] || 0} of ${mix[k]}`) : [];
+      const fpText = fpParts.length ? ` · first try: ${fpParts.join(', ')}` : '';
+      const givenText = iq && iq.code_given ? ` · issue gave the code: ${iq.code_given} (first try ${(eff.first_pass_by_issue_quality || {}).code_given || 0})` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}${fpText}${givenText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
@@ -49135,7 +49139,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the narrow breakpoint.
     const GOV_PR_MODEL_COLUMNS = [
       ['merged', 'Merged', 'Merged PRs in the window. Rank requires at least the minimum shown in the subtitle.'],
-      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
+      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round or commit written after they were ready for review. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
       ['pr_runs', 'PR runs', 'Share of recorded task runs (from the contributor run log) that ended with a verified pull request.'],
       ['fail', 'Fail', 'Share of recorded task runs that failed. With the default model-attributable view this counts only task failures the model earned; the toggle restores counting every failure. Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
       ['task_fail', 'Task fails', 'Failed runs the model earned on its merits (the relay declared the work was attempted and failed). These are the failures charged to the model in the default view.'],
@@ -84529,7 +84533,7 @@ function burnAreaChart() {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;')
         .replace(/`/g, '&#96;')
-        .replace(/\n/g, ' ')
+        .replace(/\r\n/g, '\n')
         .replace(/\r/g, '');
     }
     function escBlock(s) {
@@ -100293,9 +100297,9 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle"><div class="config-toggle-switch ${stageAdoptionOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_adoption_enabled"></div><span class="config-toggle-label">Adopt red contributor PRs after the grace ${yamlHint('governor.labels.stage.adoption.enabled')} ${settingHelpMark('settings', 'labels', 'Adopt red contributor PRs', `When a nudged contributor PR is still red after its grace (online 2h / offline 1h, below) the hive moves it to stage/074-adopted-by-hive: it pushes hive/adopt-N at the contributor's head (commits and sign-off preserved), opens a superseding App PR carrying the original Closes lines, comments once on the original, and the scanner's red-PR fix-first kick rebases and fixes CI on that branch. The original closes automatically when the superseding PR merges. Off: the PR stays in 072 and just stalls. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-field">
-          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive never adopts such a PR by itself; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
+          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive asks first; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. If nobody answers for as long as the author was given, the hive adopts the PR (hivecommons/hive#27329); Release to the fix queue, Reroute or a hold label stops that. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
           <select id="cfg-stage-adoption-maintainer-policy" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_adoption_maintainer_policy" data-arg-types="s,s,v">${stageAdoptionMaintainerOptions}</select>
-          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: park it for an owner decision with an Adopt now action. never: hands-off and release.</div>
+          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: ask the owner first with an Adopt now action, and adopt when the question goes unanswered. never: hands-off and release.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-grace-online">Online contributor grace ${yamlHint('governor.labels.stage.contributor_grace_online')}</label>
@@ -110863,7 +110867,7 @@ function burnAreaChart() {
           </div>
           <div class="config-toggle mt-4">
             <div data-ux-tier="advanced" class="config-toggle-switch ${am.ci_rerun_enabled === true ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="auto-merge" data-arg2="ci_rerun_enabled" data-prevent="1" data-section="auto-merge" data-key="ci_rerun_enabled" role="switch" tabindex="0" aria-label="Re-run red optional CI runs" aria-checked="${am.ci_rerun_enabled === true ? 'true' : 'false'}"></div>
-            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
+            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change, and on another bot's pull request (a dependency bot, a workflow's deploy PR), which nobody here pushes to. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
           </div>
           <div class="config-field">
             <label for="am-ci-rerun-max">Re-runs per workflow run ${yamlHint('auto_merge.ci_rerun.max_per_head')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-runs per workflow run', `How many times the hive re-runs one workflow run on a head before the pull request is parked for a person. GitHub counts a person&apos;s re-run too. Default 2; 0 uses that default.`)}</label>

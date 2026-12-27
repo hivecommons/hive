@@ -79,6 +79,7 @@ var progressLaneReasons = map[string]string{
 	"LaneReasonDCOMissing":             LaneReasonDCOMissing,
 	"LaneReasonHiveSignoffAttribution": LaneReasonHiveSignoffAttribution,
 	"LaneReasonConflicting":            LaneReasonConflicting,
+	"LaneReasonDraftIdle":              LaneReasonDraftIdle,
 	"laneReasonCheckFailing":           laneReasonCheckFailing,
 	"LaneReasonSupersededByMerge":      LaneReasonSupersededByMerge,
 	"LaneReasonAlreadyLanded":          LaneReasonAlreadyLanded,

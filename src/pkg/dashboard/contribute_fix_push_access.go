@@ -377,12 +377,20 @@ func (h *ContributeWSHub) fixQueueRowClaimableBy(ctx context.Context, login, rep
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
 // access caches make that cheap.
 func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []fixqueue.Item) map[string]fixTake {
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
+	return h.takeableFixesCtx(ctx, target, items)
+}
+
+// takeableFixesCtx is takeableFixes under the caller's deadline: the rework
+// across-roles probe asks it once per idle preferred relay, so one shared
+// deadline keeps a slow forge from stretching a dispatch pass by as many
+// budgets as there are relays.
+func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *ContributorConnection, items []fixqueue.Item) map[string]fixTake {
 	if target == nil || target.profile == nil || len(items) == 0 {
 		return nil
 	}
 	login := target.profile.GitHubUsername
-	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
-	defer cancel()
 	now := time.Now()
 	var takeable map[string]fixTake
 	take := func(key string, t fixTake) {
@@ -429,7 +437,13 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
 			author = rec.Author
 		}
-		if t := h.fixTakeFor(ctx, target, login, repo, it.Number, author); t != fixTakeNo {
+		t := h.fixTakeFor(ctx, target, login, repo, it.Number, author)
+		if t == fixTakeLent && it.Cause.Signature == finishDraftReason {
+			// A lent key pushes the branch and nothing else: the worker could
+			// neither mark the draft ready nor close it.
+			continue
+		}
+		if t != fixTakeNo {
 			take(it.Key(), t)
 		}
 	}

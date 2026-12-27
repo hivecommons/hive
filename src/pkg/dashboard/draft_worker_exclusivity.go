@@ -1,0 +1,67 @@
+package dashboard
+
+import (
+	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/worksource"
+)
+
+// One draft, one worker, whichever way it was offered.
+//
+// The draft pull request an ended hive task left behind is offered twice: as
+// rework, from the fix queue or the role-work lane (workflow_simple_own_draft.go),
+// and as its issue, with the job of finishing that draft
+// (contribute_unfinished_draft.go). The one-fixer rule (fixer_exclusivity.go)
+// compares pull request numbers and the one-issue rule
+// (issue_worker_exclusivity.go) issue numbers, so neither saw the other offer.
+// Each side asks here, and decides under the lock those two rules share.
+
+// draftFixHolder returns who is fixing draft pull request repo#number now: a
+// relay from the fix queue, or a role-work lane worker.
+func (h *ContributeWSHub) draftFixHolder(repo string, number int, now time.Time) (clankerLaneClaim, bool) {
+	if d, live := h.liveFixDispatchFor(repo, number, now); live {
+		return h.fixDispatchHolderClaim(d, repo, number), true
+	}
+	return laneFixClaimOn(h.liveLaneFixClaims(), repo, number)
+}
+
+// draftIssueWorker returns the relay whose current task is the issue that
+// draft pull request repo#number covers.
+func (h *ContributeWSHub) draftIssueWorker(repo string, number int) (clankerLaneClaim, bool) {
+	if h == nil || number <= 0 {
+		return clankerLaneClaim{}, false
+	}
+	for key, worker := range h.relayIssueHolders() {
+		ref, ok := worksource.ParseKey(key)
+		if !ok || ref.Number <= 0 {
+			continue
+		}
+		if claim, ok := h.neverMergePRClaim(ref.Repo, ref.Number); ok && claim.PRNumber == number && sameRepoSpelling(ref.Repo, repo) {
+			return worker, true
+		}
+	}
+	return clankerLaneClaim{}, false
+}
+
+// neverMergePRClaim returns the ledger's claim on issue repoFull#number when
+// it is an open pull request of the same repository that will not merge as it
+// stands, which is how a draft is recorded.
+func (h *ContributeWSHub) neverMergePRClaim(repoFull string, number int) (ghpkg.IssueClaim, bool) {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.IssueClaimed == nil || number <= 0 {
+		return ghpkg.IssueClaim{}, false
+	}
+	claim, ok := h.server.deps.IssueClaimed(repoFull, number)
+	if !ok {
+		if bare := repoNameOnly(repoFull); bare != "" && bare != repoFull {
+			claim, ok = h.server.deps.IssueClaimed(bare, number)
+		}
+	}
+	if !ok || !claim.NeverMerges || claim.MergedPR || claim.PRNumber <= 0 {
+		return ghpkg.IssueClaim{}, false
+	}
+	if claim.PRRepo != "" && !sameRepoSpelling(claim.PRRepo, repoFull) {
+		return ghpkg.IssueClaim{}, false
+	}
+	return claim, true
+}

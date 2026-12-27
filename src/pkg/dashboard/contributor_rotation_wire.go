@@ -1,9 +1,11 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -132,6 +134,25 @@ func rotationIssueItem(repo, key string, urgent bool) rotationItem {
 	return rotationItem{Key: key, Repo: repo, Source: clankerLaneSourceIssue, Urgent: urgent}
 }
 
+// rotationOtherRoles lists the other roles with a worker on a more preferred
+// model than rank that could take this issue: every relay with no role, and a
+// role whose lane is the issue lane and holds the issue. It runs outside the
+// turn-keeper's lock, because the role match reads the stage store.
+func (s *Server) rotationOtherRoles(role string, rank int, repo string, issue map[string]any) []string {
+	if s == nil || issue == nil {
+		return nil
+	}
+	matcher := &ContributeWSHub{server: s}
+	var out []string
+	for _, other := range s.contributorRotationStore().rolesAhead(role, rank) {
+		if other == "" || (resolveClankerLane(s.laneConfig(), other).Kind == clankerLaneIssues &&
+			matcher.issueMatchesAgentRole(other, repo, issue)) {
+			out = append(out, other)
+		}
+	}
+	return out
+}
+
 // rotationPriorityItem asks the hive's ONE priority-items classifier
 // (priorityClassifier, hivecommons/hive#26224) whether an item is a priority
 // item: starred by a counted role, an end-user customer's issue, or wearing a
@@ -180,6 +201,43 @@ func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item, prio *g
 		item.Preferred = append(item.Preferred, owner)
 	}
 	return item
+}
+
+// rotationReworkAcrossRoles adds to a pull request's rework the other roles
+// with a more preferred model than rank, and which of their idle relays could
+// push the fix. A lane whose items are issues lists every returned pull
+// request; a relay with no role is served from the fix queue only, so it
+// counts when the item is queued. It may read GitHub (takeableFixes): call it
+// outside the turn-keeper's lock. ctx bounds every read the probe makes, so
+// one deadline covers a whole pass of them; a relay not read in time counts
+// as unable to push, exactly as a PR not read in time counts as untakeable.
+func (h *ContributeWSHub) rotationReworkAcrossRoles(ctx context.Context, item *rotationItem, role string, rank int, it fixqueue.Item, queued bool) {
+	cfg := h.server.laneConfig()
+	for _, other := range h.server.contributorRotationStore().rolesAhead(role, rank) {
+		if (other == "" && queued) || (other != "" && resolveClankerLane(cfg, other).Kind == clankerLaneIssues) {
+			item.OtherRoles = append(item.OtherRoles, other)
+		}
+	}
+	if cfg == nil || len(item.OtherRoles) == 0 {
+		return
+	}
+	var ahead []*ContributorConnection
+	h.mu.RLock()
+	for _, c := range h.connections {
+		c.mu.Lock()
+		model, other := c.model, normalizeAgentRole(c.role)
+		c.mu.Unlock()
+		if slices.Contains(item.OtherRoles, other) && config.ModelPreferenceRank(model, cfg.Hub.ContributeModelPreference) < rank {
+			ahead = append(ahead, c)
+		}
+	}
+	h.mu.RUnlock()
+	item.OtherWorkers = map[string]bool{}
+	for _, c := range ahead {
+		if relaySupportsFixPR(c) && fixTargetIdle(c) && len(h.takeableFixesCtx(ctx, c, []fixqueue.Item{it})) > 0 {
+			item.OtherWorkers[relayRotationWorker(c)] = true
+		}
+	}
 }
 
 // ── Relay path ──────────────────────────────────────────────────────────────
@@ -359,6 +417,16 @@ func (h *ContributeWSHub) rotationRelayGrant(c *ContributorConnection, item rota
 	pass.granted = true
 }
 
+// rotationUnkeep ends what is kept of an issue the live check refused.
+func (h *ContributeWSHub) rotationUnkeep(key string) {
+	if h == nil || h.server == nil {
+		return
+	}
+	if _, on := h.server.rotationConfig(); on {
+		h.server.contributorRotationStore().Unkeep(key)
+	}
+}
+
 // rotationRelaySettle closes the rotation's record of one `ready` once its
 // answer is known, and returns the answer (with a retry hint and the turn's
 // reason when the connection is waiting on other contributors).
@@ -443,16 +511,23 @@ func (h *ContributeWSHub) issueHeldByAnyone(key string, now time.Time) bool {
 }
 
 // rotationIssueVerdictFor is the selection pass's question for one issue
-// candidate.
-func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, urgent bool, now time.Time) rotationVerdict {
-	return h.rotationRelayVerdict(c, rotationIssueItem(repo, ref.Key(), urgent), now)
+// candidate. issue is its record in the enumeration.
+func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, issue map[string]any, urgent bool, now time.Time) rotationVerdict {
+	item := rotationIssueItem(repo, ref.Key(), urgent)
+	if rot, _ := h.rotationOn(c); rot != nil {
+		if pass := c.rotationPassRef(); pass != nil {
+			item.OtherRoles = h.server.rotationOtherRoles(pass.role, pass.rank, repo, issue)
+		}
+	}
+	return h.rotationRelayVerdict(c, item, now)
 }
 
 // withoutTurnWithheldFixes drops, from what a relay could take at a `ready`,
 // the queued fixes that are another contributor's turn or still kept for the
 // pull request's own contributor.
 func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection, takeable map[string]fixTake, queued []fixqueue.Item) map[string]fixTake {
-	if len(takeable) == 0 || target.rotationPassRef() == nil {
+	pass := target.rotationPassRef()
+	if len(takeable) == 0 || pass == nil {
 		return takeable
 	}
 	if rot, _ := h.rotationOn(target); rot == nil {
@@ -461,6 +536,12 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 	role := normalizeAgentRole(target.role)
 	now := time.Now()
 	prio := h.server.priorityClassifier()
+	// One deadline bounds every across-roles probe this pass makes, as
+	// takeableFixes bounds its own: the pass runs under fixDispatchMu, so a
+	// fresh budget per item and relay would let a slow forge hold the hub's
+	// fix dispatch for as many budgets as there are pairs.
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
 	for _, it := range queued {
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
@@ -470,7 +551,9 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 			// nobody else could take the turn.
 			continue
 		}
-		if h.rotationRelayVerdict(target, h.rotationFixItem(role, it, prio), now).Withheld {
+		item := h.rotationFixItem(role, it, prio)
+		h.rotationReworkAcrossRoles(ctx, &item, role, pass.rank, it, true)
+		if h.rotationRelayVerdict(target, item, now).Withheld {
 			delete(takeable, it.Key())
 		}
 	}
@@ -625,11 +708,14 @@ func (s *Server) laneWorkerCannotClaim(role, login, holder string) bool {
 	return fleet > 0 && claims.CountByLogin(role, login) >= fleet
 }
 
-// laneRotationItem is a lane item as the rotation reads it: an actionable
-// issue, or else a pull request described by its stage record.
-func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
+// laneRotationItem is a lane item as the rotation reads it for a worker on
+// model: an actionable issue, or else a pull request described by its stage
+// record. A rework's across-roles probe may read GitHub: call it outside the
+// fixer exclusion lock (see the role-work claim).
+func (s *Server) laneRotationItem(ctx context.Context, role, model, repo string, number int) rotationItem {
 	key := fixqueue.Key(repo, number)
 	isIssue, urgent := false, false
+	issueRepo, issueRecord := "", map[string]any(nil)
 	prio := s.priorityClassifier()
 	s.statusMu.RLock()
 	status := s.status
@@ -643,6 +729,7 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 			forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
 				if ref.Number == number {
 					isIssue = true
+					issueRepo, issueRecord = r.Full, issue
 					key = ref.Key()
 					urgent = s.rotationPriorityItem(prio, r.Full, number, stringSliceFromAny(issue["labels"]), actionableIssueRankFromMap(issue).EndUser)
 				}
@@ -650,7 +737,9 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 		}
 	}
 	if isIssue {
-		return rotationIssueItem(repo, key, urgent)
+		item := rotationIssueItem(repo, key, urgent)
+		item.OtherRoles = s.rotationOtherRoles(role, s.modelPreferenceRank(model), issueRepo, issueRecord)
+		return item
 	}
 	author, since := "", time.Time{}
 	if s.contributeHub != nil {
@@ -659,7 +748,17 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 		}
 	}
 	// A claim names only the pull request: a star is what can mark it here.
-	return s.rotationReworkItem(role, repo, number, author, since, s.rotationPriorityItem(prio, repo, number, nil, false))
+	item := s.rotationReworkItem(role, repo, number, author, since, s.rotationPriorityItem(prio, repo, number, nil, false))
+	if hub := s.contributeHub; hub != nil {
+		// The head the lanes list, so the probe's nothing-to-push check can
+		// lift a record the pull request has moved off (takeableFixes reads
+		// it per relay; a claim that names no head keeps every record).
+		it := fixqueue.Item{Repo: repo, Number: number, Author: author, HeadSHA: s.lanePRHead(ctx, repo, number)}
+		probeCtx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+		defer cancel()
+		hub.rotationReworkAcrossRoles(probeCtx, &item, role, s.modelPreferenceRank(model), it, hub.fixQueueHolds(it.Key()))
+	}
+	return item
 }
 
 // laneReviewRotationItem is a reviewer-lane head as the rotation reads it

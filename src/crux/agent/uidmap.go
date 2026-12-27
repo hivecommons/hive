@@ -2,7 +2,10 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -190,6 +193,39 @@ func LoadUIDMap(path string) (*UIDMap, error) {
 		u.Agents = make(map[string]int)
 	}
 	return u, nil
+}
+
+// loadManagerUIDMap loads the UID map for a new Manager. The load path is the
+// override when one was set (WithUIDMapPath), the configured UIDMapPath
+// otherwise; when no override was set, the persisted map on /data is tried
+// first. A missing map is normal without UID isolation and stays quiet. A map
+// that exists but cannot be used means isolation was provisioned and is being
+// dropped, so that logs at WARN (hivecommons/hive#27405). It returns the loaded
+// map and the path it came from, or nil and the override path when no usable
+// map exists.
+func loadManagerUIDMap(logger *slog.Logger, overridePath string, overrideSet bool, sharedUIDReadToken bool) (*UIDMap, string) {
+	loadPath := UIDMapPath
+	if overrideSet && overridePath != "" {
+		loadPath = overridePath
+	}
+	candidates := []string{loadPath}
+	if !overrideSet && PersistedUIDMapPath != "" && PersistedUIDMapPath != loadPath {
+		candidates = []string{PersistedUIDMapPath, loadPath}
+	}
+	for _, candidate := range candidates {
+		loaded, err := LoadUIDMap(candidate)
+		if err == nil {
+			logger.Info("UID map loaded", "path", candidate, "agents", len(loaded.Agents), "iptables", loaded.IptablesActive)
+			return loaded, candidate
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			logger.Warn("UID map unusable", "path", candidate, "error", err)
+		}
+	}
+	logger.Info("no UID map found, agents will share dev UID", "path", loadPath,
+		"shared_uid_read_token", sharedUIDReadToken,
+		"cross_agent_read_isolation", false)
+	return nil, overridePath
 }
 
 // IsolationContract returns the entrypoint's protected completion-marker

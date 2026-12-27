@@ -3143,6 +3143,24 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		})
 		return
 	}
+	// The issue lane's turn item may read GitHub — the rework's across-roles
+	// probe asks, per idle preferred relay, the same push question the
+	// hand-out asks — so it is built here, before the exclusion lock below
+	// is taken: under that lock a slow forge would stall every lane claim
+	// and fix booking for as long as there are relays to ask (the review
+	// lane's item reads no forge and is built under the lock as before). A
+	// renewal of the caller's own claim asks no turn, so its item is not
+	// built. The live claim is read here with the item, so a claim that
+	// lapses between the two is answered as the renewal it began as.
+	holder := laneClaimHolder(username, req.Instance)
+	var reworkItem rotationItem
+	reworkRotated := false
+	if lane.Kind == clankerLaneIssues {
+		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
+			reworkRotated = true
+			reworkItem = s.laneRotationItem(r.Context(), role, req.Model, canonicalRepo, req.Number)
+		}
+	}
 	// One PR, one fixer, whichever channel it came through
 	// (hivecommons/hive#25978). A fixing claim is refused as held, by name,
 	// while a relay is working the same pull request from the fix queue or
@@ -3153,7 +3171,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// different kind of work and is not checked. The lock is released when
 	// the handler returns: the answer it writes last is a small buffered
 	// JSON body, not a wait on the client.
-	fixer, viaFixQueue, unlockFixers := s.lockLaneFixClaim(lane.Kind, role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance))
+	fixer, viaFixQueue, unlockFixers := s.lockLaneFixClaim(lane.Kind, role, canonicalRepo, req.Number, holder)
 	defer unlockFixers()
 	if fixer != nil {
 		unlockFixers()
@@ -3190,7 +3208,6 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// multiply the grant's cap by minting instance strings.
 	limit := s.clankerLaneCapacity(username, role)
 	fleetLimit := s.clankerGrantMaxRunners(username, role)
-	holder := laneClaimHolder(username, req.Instance)
 	// WHO may take it (hivecommons/hive#26265). The lane has no server-side
 	// "who is next" of its own: every worker lists the same rows and the
 	// first claim used to win, so the login with the most workers took
@@ -3203,18 +3220,20 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	var turnItem rotationItem
 	turn := rotationVerdict{}
 	rotated := false
-	if lane.Kind == clankerLaneIssues || lane.Kind == clankerLaneReviewQueue {
+	if lane.Kind == clankerLaneReviewQueue {
 		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
 			rotated = true
-			if lane.Kind == clankerLaneReviewQueue {
-				// A review is never kept for the pull request's author
-				// (hivecommons/hive#26271).
-				turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
-			} else {
-				turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
-			}
+			// A review is never kept for the pull request's author
+			// (hivecommons/hive#26271).
+			turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
 			turn = s.laneRotationVerdict(role, username, req.Model, turnItem, time.Now())
 		}
+	} else if reworkRotated {
+		// The issue lane's item was built before the exclusion lock was
+		// taken, with the live claim read that decided it is a hand-out.
+		rotated = true
+		turnItem = reworkItem
+		turn = s.laneRotationVerdict(role, username, req.Model, turnItem, time.Now())
 	}
 	if turn.Withheld {
 		extra := map[string]any{

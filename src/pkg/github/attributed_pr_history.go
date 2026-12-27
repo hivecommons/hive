@@ -928,6 +928,7 @@ func (c *Client) syncAttributedPRHistory(ctx context.Context, repos []string) {
 	if h.stepMu.TryLock() {
 		c.backfillAttributedPRHistory(ctx, h, repos, now)
 		c.backfillAttributedPRDifficulty(ctx, h, repos)
+		c.recheckStoredFirstPass(ctx, h, repos, now)
 		h.stepMu.Unlock()
 	}
 	if err := h.flush(now, c.getRepos()); err != nil {

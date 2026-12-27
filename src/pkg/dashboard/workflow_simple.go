@@ -345,8 +345,10 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 			}
 		}
 		if v.withheldReason != completionVerdictNeedsDecision {
-			if labelled {
-				// The row asks a person already: only its count is left.
+			if labelled && !simpleConflictsNow(it) {
+				// The row asks a person already: only its count is left. A
+				// conflict is still offered under the label, so its turns
+				// count on.
 				store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 			}
 			return false
@@ -358,7 +360,8 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 			// The turns are spent. Pin that to the head before the count starts
 			// over: needs-human alone does not keep a pull request that needs a
 			// push off the lanes (hivecommons/crux#222).
-			claims.recordNoWork(repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeUnmoved, Asked: labelled})
+			claims.recordNoWork(repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeUnmoved, Asked: labelled,
+				Seen: &clankerLaneHeadSignals{Conflict: simpleConflictsNow(it)}})
 			rec, standing = claims.noWorkAtHead(repo, it.Number, it.Head)
 		}
 		if labelled || !rec.ParkedAt.IsZero() {
