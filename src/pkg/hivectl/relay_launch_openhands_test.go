@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,43 @@ func TestContributeHiveRunsOpenHandsHeadless(t *testing.T) {
 		if string(out) != want {
 			t.Errorf("%s runs in %q mode, want %s", backend, out, want)
 		}
+	}
+}
+
+// `just contribute-hive openhands` stages ONLY the saved setup, never the
+// directory: ~/.openhands/conversations is a full JSON transcript of every
+// session the contributor has run on this machine, and an --always-approve
+// agent working on third-party repositories could read it (#27282) — the
+// same exposure #7836 closed for ~/.claude. The test runs the launcher's
+// own openhands branch.
+func TestContributeHiveStagesOnlyTheOpenHandsSavedSetup(t *testing.T) {
+	justfile, err := os.ReadFile(filepath.Join("..", "..", "..", "Justfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)\n        openhands\)\n(.*?)\n          ;;\n`).FindSubmatch(justfile)
+	if m == nil {
+		t.Fatal("Justfile no longer has its openhands staging branch")
+	}
+	home := t.TempDir()
+	persist := filepath.Join(home, "oh")
+	writeRelayTestFile(t, filepath.Join(persist, "agent_settings.json"), `{"llm":{"api_key":"SECRET"}}`)
+	writeRelayTestFile(t, filepath.Join(persist, "conversations", "c1", "events", "event-0-abc.json"), `{"observation":"SECRET"}`)
+	cliStage := t.TempDir()
+	script := string(m[1]) + "\nprintf 'MOUNT=%s' \"${CLI_MOUNTS:-none}\"\n"
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "OPENHANDS_PERSISTENCE_DIR=" + persist, "CLI_STAGE=" + cliStage, "VOLSUF=:Z"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("running the Justfile openhands branch: %v\n%s", err, out)
+	}
+	if want := "MOUNT=-v " + cliStage + "/.openhands:/home/dev/.openhands:Z"; !strings.Contains(string(out), want) {
+		t.Errorf("openhands branch output = %q, want the staged copy mounted at %q", out, want)
+	}
+	if got, err := os.ReadFile(filepath.Join(cliStage, ".openhands", "agent_settings.json")); err != nil || string(got) != `{"llm":{"api_key":"SECRET"}}` {
+		t.Errorf("the saved setup was not staged: %v", err)
+	}
+	if relayFileExists(filepath.Join(cliStage, ".openhands", "conversations", "c1", "events", "event-0-abc.json")) {
+		t.Errorf("conversations/ was staged into the container (#27282)")
 	}
 }
