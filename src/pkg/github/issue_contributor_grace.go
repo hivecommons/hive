@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -26,8 +27,54 @@ var ownerGraceAssociations = map[string]bool{
 	"COLLABORATOR": true,
 }
 
+// graceAnswerTTL is how long ContributorGraceGuard remembers an answer that can
+// still change: a refusal, or a read that failed. A variable so tests can
+// shrink it.
+var graceAnswerTTL = time.Minute
+
 // botLoginSuffix is the suffix the REST API appends to a GitHub App's login.
 const botLoginSuffix = "[bot]"
+
+// graceAnswer is one remembered ContributorGraceGuard answer: the refusal, or
+// "" for an issue the grace does not hold.
+type graceAnswer struct {
+	reason string
+	until  time.Time
+}
+
+// graceAnswerCache keeps ContributorGraceGuard answers by issue. The guard runs
+// for every new issue on every relay scan, under the dashboard selection lock,
+// so it must not read GitHub each time. The zero value is ready to use.
+type graceAnswerCache struct {
+	mu    sync.Mutex
+	items map[string]graceAnswer
+}
+
+// get returns the answer remembered for key, if it still holds at now.
+func (g *graceAnswerCache) get(key string, now time.Time) (string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a, ok := g.items[key]
+	if !ok || !now.Before(a.until) {
+		return "", false
+	}
+	return a.reason, true
+}
+
+// put remembers a for key and drops every answer that has run out.
+func (g *graceAnswerCache) put(key string, a graceAnswer, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.items == nil {
+		g.items = map[string]graceAnswer{}
+	}
+	for k, old := range g.items {
+		if !now.Before(old.until) {
+			delete(g.items, k)
+		}
+	}
+	g.items[key] = a
+}
 
 // SetContributorGrace installs governor.claims.contributor_grace_s as a
 // duration: how long an owner/maintainer/hive-filed issue is withheld from
@@ -53,7 +100,9 @@ func (c *Client) contributorGrace() time.Duration {
 // (hivecommons/hive#18898): createdAt comes from the enumerated issue, and an
 // issue older than the grace, or any issue with the grace off, answers ""
 // without a forge read. Only an issue still inside the window reads the
-// issue (and, for the `help wanted` waiver, its timeline).
+// issue (and, for the `help wanted` waiver, its timeline), and the answer is
+// remembered: a refusal or a failed read for graceAnswerTTL, an admission for
+// the rest of the window. The live check at claim time reads the issue again.
 func (c *Client) ContributorGraceGuard(ctx context.Context, repo string, number int, createdAt time.Time) string {
 	grace := c.contributorGrace()
 	if grace <= 0 {
@@ -63,13 +112,21 @@ func (c *Client) ContributorGraceGuard(ctx context.Context, repo string, number 
 	if !createdAt.IsZero() && now.Sub(createdAt) >= grace {
 		return ""
 	}
-	gate, err := c.issueClaimGate(ctx, repo, number)
-	if err != nil {
-		// Fail open: a lookup failure must not stall the queue; the ledger's
-		// own admission check reads the issue again at claim time.
-		return ""
+	key := claimKey(c.canonicalRepo(repo), number)
+	if reason, ok := c.graceAnswers.get(key, now); ok {
+		return reason
 	}
-	return c.ownerGraceReason(ctx, repo, number, gate, now)
+	answer := graceAnswer{until: now.Add(graceAnswerTTL)}
+	// Fail open on a read error: a lookup failure must not stall the queue; the
+	// ledger's own admission check reads the issue again at claim time.
+	if gate, err := c.issueClaimGate(ctx, repo, number); err == nil {
+		answer.reason = c.ownerGraceReason(ctx, repo, number, gate, now)
+		if end := gate.createdAt.Add(grace); answer.reason == "" && end.After(answer.until) {
+			answer.until = end
+		}
+	}
+	c.graceAnswers.put(key, answer, now)
+	return answer.reason
 }
 
 // ownerGraceReason returns the refusal for a contributor claim on an issue
