@@ -541,7 +541,7 @@ func claimRank(c IssueClaim) int {
 // of one rank and c merged first. Partial work lands one pull request after
 // another, and the issue's claim must stand for the latest one. The scan lists
 // the newest first, so "the later insert wins" kept the oldest
-// (hivecommons/hive#26319).
+// (hivecommons/hive#27290).
 func olderMergedReference(c, existing IssueClaim) bool {
 	return c.MergedPR && c.Reference && claimRank(c) == claimRank(existing) && c.MergedAt.Before(existing.MergedAt)
 }
