@@ -112,6 +112,14 @@ type Options struct {
 	// TTSVoice is QUORUM_TTS_VOICE, the default voice id (the persona's
 	// voice). Empty leaves it unset.
 	TTSVoice string
+	// TranscribeModel is QUORUM_TRANSCRIBE_MODEL, the model the
+	// transcription service is asked to use. Empty leaves it unset, so
+	// Quorum keeps its own default.
+	TranscribeModel string
+	// TTSModel is QUORUM_TTS_MODEL, the model the text-to-speech service
+	// is asked to use. Empty leaves it unset, so Quorum keeps its own
+	// default.
+	TTSModel string
 	// RuntimeDir is the parent of the private runtime directory. Empty means
 	// os.TempDir().
 	RuntimeDir string
@@ -220,7 +228,7 @@ func New(opts Options) (*Supervisor, error) {
 		argv:     argv,
 		token:    token,
 		dir:      dir,
-		client:   &http.Client{Timeout: opts.HealthTimeout},
+		client:   &http.Client{Timeout: opts.HealthTimeout, Transport: noProxyTransport()},
 		logger:   logger,
 		healthCh: make(chan struct{}),
 	}
@@ -305,6 +313,12 @@ func (s *Supervisor) writeRuntimeFiles() error {
 	}
 	if s.opts.TTSVoice != "" {
 		env = append(env, "QUORUM_TTS_VOICE="+s.opts.TTSVoice)
+	}
+	if s.opts.TranscribeModel != "" {
+		env = append(env, "QUORUM_TRANSCRIBE_MODEL="+s.opts.TranscribeModel)
+	}
+	if s.opts.TTSModel != "" {
+		env = append(env, "QUORUM_TTS_MODEL="+s.opts.TTSModel)
 	}
 	s.envMu.Lock()
 	s.env = env
@@ -595,4 +609,13 @@ func (w *logWriter) emit(line []byte) {
 	if s := strings.TrimSpace(string(line)); s != "" {
 		w.logger.Info("[meetings] quorum", "stream", w.stream, "line", s)
 	}
+}
+
+// noProxyTransport is Go's default transport with the proxy turned off, so
+// health checks go straight to Quorum and never to HTTP_PROXY. Go exempts
+// loopback already; a pod IP is not exempt (#27251).
+func noProxyTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
 }
