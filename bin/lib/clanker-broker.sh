@@ -22,6 +22,7 @@
 # grants nothing: the broker drops every credential header it receives.
 CLANKER_BROKER_PLACEHOLDER="brokered-no-credential"
 # Exit status for "configured wrongly, do not restart me into the same state".
+# shellcheck disable=SC2034 # consumed by the entry points that source this library (bin/reviewer-farm.sh), not by this file
 CLANKER_BROKER_EX_CONFIG=78
 
 # Variables that must not exist in a brokered task: each one is a credential
