@@ -348,10 +348,12 @@ func TestUserSessionWorkflowsCleanScriptRefusesAKeptBranch(t *testing.T) {
 	}
 	ws, _ = w.add("kept", branch)
 	for _, after := range []string{"the add", "a commit"} {
+		if after == "a commit" {
+			w.commitFile(ws, "two", "2\n")
+		}
 		if _, err := w.scriptErr(userSessionPushWorkflowsCleanScript, w.clone, ws, branch, w.git(ws, "rev-parse", "HEAD")); err == nil {
 			t.Errorf("a re-added kept branch passed after %s", after)
 		}
-		w.commitFile(ws, "two", "2\n")
 	}
 }
 

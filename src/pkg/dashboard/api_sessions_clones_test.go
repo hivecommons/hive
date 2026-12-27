@@ -89,10 +89,7 @@ func TestSessionPublishWorkflowsRefusesACloneFromBeforeTheLedger(t *testing.T) {
 func TestCreateJamSessionTakesTheCloneOffTheWorkflowsTier(t *testing.T) {
 	e := newJamTestEnv(t)
 	e.s.deps.Config.Dashboard.Sessions.WorkspaceRepo = publishTestRepo
-	js, err := e.s.CreateJamSession(JamSessionOptions{Name: "jam", Vendor: "claude", Creator: "Betty"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	js, _ := createJam(t, e, "jam") // waits for the start and the pluk goroutine
 	st := e.s.sessionStoreOrNil()
 	rec, ok := st.get(js.ID)
 	if !ok {
