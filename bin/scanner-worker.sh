@@ -70,6 +70,9 @@
 #   scanner-worker.sh status
 #   scanner-worker.sh gate
 #   scanner-worker.sh lane           print the lane the hive currently offers
+#   scanner-worker.sh serves-issues  exit 0 when this worker, as configured,
+#                                    takes issue_lane rows with a confined
+#                                    turn (bin/clanker-run.sh asks), else 1
 #
 # Configuration (sourced in order, later wins):
 #   $HIVE_SCANNER_CONFIG (default ~/.config/hive/scanner-worker.env)
@@ -2010,7 +2013,16 @@ lane_print() {
 }
 
 usage() {
-  sed -n '2,80p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,83p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# serves_issues: would this worker, as configured, claim issue_lane rows (public
+# issue text) AND run that turn behind a boundary? The launcher moves an issue
+# role off the sandboxed relay only on a yes. Reads no token and no hive.
+serves_issues() {
+  local allow=",${REST_SOURCES//[[:space:]]/},"
+  [[ "$allow" == *",*,"* || "$allow" == *",${LANE_SOURCE_ISSUE},"* ]] || return 1
+  [[ "$AGENT_SANDBOX" == "1" ]] || agent_turn_confined
 }
 
 main() {
@@ -2029,6 +2041,7 @@ main() {
     stop) stop_worker ;;
     status) status_worker ;;
     lane) lane_print ;;
+    serves-issues) serves_issues ;;
     gate)
       load_token || exit 1
       if gate_check; then

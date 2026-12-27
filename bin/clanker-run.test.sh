@@ -545,12 +545,20 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
-# ── 13. an issue-lane role keeps the sandboxed relay ───────────────────────
-# hivecommons/hive#26319: the lane worker now sandboxes its own default
-# launch the same way the relay's local mode confines a turn, but the
-# launcher keeps the issue roles on the relay until that posture is proven
-# live, so it must not move the scanner (or any issue role) to the lane
-# worker.
+# ── 13. an issue-lane role moves to the lane worker only when confined ──────
+# hivecommons/hive#26319: the lane worker answers `serves-issues`; yes starts
+# it for the issue role, anything else keeps the sandboxed relay.
+iss_worker="$tmp/scanner-worker-issue-stub.sh"
+cat >"$iss_worker" <<'STUB'
+#!/bin/bash
+if [[ "$1" == "serves-issues" ]]; then exit "${STUB_SERVES_ISSUES:-1}"; fi
+mkdir -p "$HIVE_SCANNER_WORKER_STATE"
+printf '%s\n' "$$" > "$HIVE_SCANNER_WORKER_STATE/worker.pid"
+# keep the script name in the process command line for lane_worker_live
+sleep 300
+true
+STUB
+chmod +x "$iss_worker"
 iss_dir="$tmp/issue-lane"
 mkdir -p "$iss_dir"
 cat >"$iss_dir/stub.py" <<'PY'
@@ -585,25 +593,40 @@ for _ in $(seq 1 50); do [[ -s "$iss_dir/port" ]] && break; sleep 0.1; done
 if [[ ! -s "$iss_dir/port" ]]; then
   bad "the issue-lane stub hive did not start"
 else
-  out13="$(HIVE_URL="http://127.0.0.1:$(cat "$iss_dir/port")" HIVE_CLANKER_TOKEN=test-token \
-    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role scanner --count 1 2>&1)"
-  if wait_for "$(relay_record scanner-1)"; then
-    ok "an issue-lane role (scanner) starts the relay"
-    pids+=("$(record_pid "$(relay_record scanner-1)")")
-  else
-    bad "an issue-lane role did not start the relay: $out13"
-  fi
-  if [[ ! -e "$(lane_record scanner-1)" ]]; then
-    ok "an issue-lane role starts no lane worker"
-  else
-    bad "an issue-lane role started a lane worker"
-  fi
-  if grep -q '^mechanism=relay$' "$HIVE_CLANKER_STATE/instances/scanner-1" 2>/dev/null; then
-    ok "the scanner instance record names the relay mechanism"
-  else
-    bad "the scanner instance record does not name the mechanism: $(cat "$HIVE_CLANKER_STATE/instances/scanner-1" 2>/dev/null)"
-  fi
-  "$LAUNCHER" --stop --role scanner --count 1 >/dev/null 2>&1
+  # start_iss SERVES ENV... - start scanner-1 with the worker answering SERVES.
+  start_iss() {
+    local serves="$1"
+    shift
+    env HIVE_URL="http://127.0.0.1:$(cat "$iss_dir/port")" HIVE_CLANKER_TOKEN=test-token \
+      HIVE_SCANNER_TOKEN=test-token HIVE_CLANKER_LANE_WORKER="$iss_worker" \
+      STUB_SERVES_ISSUES="$serves" "$@" "$LAUNCHER" --role scanner --count 1 2>&1
+  }
+  stop_iss() { "$LAUNCHER" --stop --role scanner --count 1 >/dev/null 2>&1; }
+  # expect_iss MECHANISM NAME OUTPUT
+  expect_iss() {
+    local record
+    if [[ "$1" == "lane" ]]; then record="$(lane_record scanner-1)"; else record="$(relay_record scanner-1)"; fi
+    if wait_for "$record" && grep -q "^mechanism=$1\$" "$HIVE_CLANKER_STATE/instances/scanner-1" 2>/dev/null; then
+      ok "$2"
+      if [[ "$1" == "lane" ]]; then pids+=("$(cat "$record")"); else pids+=("$(record_pid "$record")"); fi
+    else
+      bad "$2: $3"
+    fi
+    stop_iss
+  }
+  out13="$(start_iss 0)"
+  expect_iss lane "a confined issue-lane role (scanner) starts the lane worker" "$out13"
+  out13="$(start_iss 1)"
+  expect_iss relay "an unconfined issue-lane role keeps the relay" "$out13"
+  out13="$(start_iss 0 HIVE_CLANKER_ISSUE_ROLES=relay)"
+  expect_iss relay "HIVE_CLANKER_ISSUE_ROLES=relay keeps the relay" "$out13"
+  out13="$(start_iss 0 HIVE_CLANKER_BACKEND=codex)"
+  expect_iss relay "a non-claude backend keeps the relay" "$out13"
+  out13="$(start_iss 0 HIVE_SCANNER_TOKEN= HOME="$iss_dir/no-home")"
+  expect_iss relay "no readable worker token keeps the relay" "$out13"
+  rc=0
+  HIVE_CLANKER_ISSUE_ROLES=both "$LAUNCHER" --role scanner >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" == "2" ]]; then ok "an unknown HIVE_CLANKER_ISSUE_ROLES is refused"; else bad "unknown issue-roles value exited $rc, want 2"; fi
 fi
 kill "$iss_stub_pid" 2>/dev/null || true
 wait "$iss_stub_pid" 2>/dev/null || true

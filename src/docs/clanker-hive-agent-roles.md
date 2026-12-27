@@ -57,9 +57,10 @@ one claim protocol holds it (`role-work` claim, renew, release), one presence
 call reports it (`POST /api/contribute/worker-presence`), one scaling signal
 sizes it (the lane's `offerable_total`), and one authorisation model admits
 it (`hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry with
-`max_runners`). Two kinds of work run outside that claim protocol: locally,
-the launcher starts the issue roles as websocket relays, which the selector
-hands work to instead of the claim endpoint (the paragraph below the table),
+`max_runners`). Two kinds of work run outside that claim protocol: an issue
+role the launcher starts as a websocket relay, because the lane worker cannot
+confine its turn there (the paragraph below the table), which the selector
+hands work to instead of the claim endpoint,
 and the scheduled producer turns (`dedupe`'s repository-wide turn) run per
 schedule with no item to claim. The table below is the whole difference
 between the roles: the lane each one reads, the turn adapter one claimed
@@ -82,10 +83,14 @@ A relay that asks for a role is authorised by the same grant gate
 (#26319) and is handed work from the same lanes by the websocket selector;
 for the ci, adjudication and cadence lanes it is refused outright
 (`agent_role_no_work_lane`) and the lane worker is the only entry point.
-Locally the launcher starts the issue roles (`issue_lane`) as relays. The
-lane worker confines its own default launch the same way the relay's local
-mode does (Claude Code's native OS sandbox, below), but the launcher keeps
-the issue roles on the relay until that posture is proven live; an operator
+Locally the launcher starts the issue roles (`issue_lane`) on the lane worker
+too, but only when that turn is confined: the worker's own
+`scanner-worker.sh serves-issues` answers yes (Claude Code's native OS sandbox,
+the contributor container or the broker, and `issue_lane` among its sources),
+the backend is `claude` and a worker token is readable. Otherwise the role
+starts as a relay, whose local mode confines the turn.
+`HIVE_CLANKER_ISSUE_ROLES=relay` keeps every issue role on the relay; a
+running instance moves only when it is stopped and started again. An operator
 may still run a mixed fleet — relays and lane workers share one queue, and
 the hub's one-issue and one-fixer rules keep the two consumers
 off the same item.

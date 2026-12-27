@@ -2074,6 +2074,28 @@ if grep -q "no boundary around this worker's agent turn" "$tmp/case26e/state/log
 else
   bad "the unconfined every-source pin does not warn: $(grep -i 'boundary\|sandbox' "$tmp/case26e/state/logs/worker.log" | head -2)"
 fi
+# 26f. `serves-issues`, the launcher's question (hivecommons/hive#26319): yes
+# only when issue rows are among the sources AND the turn has a boundary.
+serves_issues() {
+  env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+    HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+    HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+    HIVE_SCANNER_WORKER_STATE="$(instance case26f)" "$@" \
+    "$WORKER" serves-issues >/dev/null 2>&1
+}
+if serves_issues; then
+  ok "serves-issues answers yes for a confined worker"
+else
+  bad "serves-issues refused a confined worker"
+fi
+for refusal in HIVE_SCANNER_AGENT_SANDBOX=0 HIVE_SCANNER_AGENT_CMD=/bin/true \
+  HIVE_SCANNER_REST_SOURCES=rework_author_owned; do
+  if serves_issues "$refusal"; then
+    bad "serves-issues answered yes with $refusal"
+  else
+    ok "serves-issues answers no with $refusal"
+  fi
+done
 unset CLAUDE_ARGS_FILE CLAUDE_ENV_FILE
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
