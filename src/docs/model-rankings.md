@@ -51,7 +51,8 @@ The rule:
   baseline it is compared with. Otherwise a model with half of the hive's PRs
   would mostly be compared with itself. Where the other models have fewer than
   10 merged PRs in a repo, or fewer than 10 runs, there is too little to
-  compare with, so that part of the baseline keeps every model. The served
+  compare with, so that part of the baseline keeps every model. The whole
+  baseline does when the other models' low bound is 0. The served
   `baseline`, `baseline_interval` and `baseline_counts` also keep every model.
   A larger sample alone is never Good: the row must also beat the other
   models' rates counted over as many PRs and runs as all models have together.
