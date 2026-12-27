@@ -1,6 +1,6 @@
 # RFC #27251: Run Quorum in its own pod
 
-Status: proposed. Nothing here is implemented. The decisions belong on
+Status: proposed. Only slice 2 (no proxy for Quorum calls) is implemented. The decisions belong on
 [#27251](https://github.com/hivecommons/hive/issues/27251); per the
 [RFC process](../src/docs/rfc-process.md), the issue is where they are made
 and this page is the design record behind them. It checks the proposal against
@@ -300,6 +300,7 @@ on the decisions below.
    `quorumproc` from the `exec.Cmd` runner, and let the client take a new
    address and token.
 2. **No proxy for Quorum calls.** Give both clients a transport without a proxy.
+   Done: both default clients now use Go's default transport with `Proxy` unset.
 3. **Admission.** Extend both policies and the probe for `hive-quorum-*`, with
    policy tests for each row of the table above. Needs #27252 merged.
 4. **The pod runner.** The manifest, the Secret, the policy, and replacement on
