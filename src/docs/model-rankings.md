@@ -128,7 +128,7 @@ has one model for all time, so do not list one that has served several models.
 ## The score
 
 A model row's score is the Wilson 95% lower bound of its first-pass merge
-rate (merged without a review-requested fix round), multiplied by one minus
+rate (nobody had to fix it after it was ready for review, see below), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
 its nothing-to-ship rate (completed runs that gave up or named the wrong
 branch: no pull request and no conclusion, see below), and by one minus the

@@ -71,6 +71,24 @@ func TestFirstPassCountsFixesBeforeTheFirstReview(t *testing.T) {
 	}
 }
 
+// Without a creation time the check cannot run, so the result stays unchecked
+// and recheckStoredFirstPass can check it later.
+func TestFirstPassStaysUncheckedWithoutCreationTime(t *testing.T) {
+	isolateReworkState(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(t, w, []map[string]any{})
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	got, err := c.fetchPRRework(context.Background(), PullRequest{Repo: "acme/widget", Number: 1, MergedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.FirstPass || got.FirstPassChecked {
+		t.Errorf("first pass = %v, checked = %v, want true and unchecked", got.FirstPass, got.FirstPassChecked)
+	}
+}
+
 // First-try results stored before the rule counted those fixes are checked
 // again, in the store and in the rework cache, once per PR and only for PRs
 // opened within the backfill lookback.

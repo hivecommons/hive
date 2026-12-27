@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"sort"
@@ -19,6 +20,10 @@ const firstPassPushGrace = 2 * time.Minute
 // the API budget is normal.
 const firstPassRechecksPerPass = 10
 
+// errPRCreationUnknown means the check could not run, so the result must not be
+// marked as checked.
+var errPRCreationUnknown = errors.New("PR creation time unknown")
+
 // fixCommitsWhileReady counts the commits written between the moment the PR
 // was first ready and its merge. The review-based counts miss them when they
 // came before the first review, for example a repair of failing checks. Merges
@@ -26,7 +31,7 @@ const firstPassRechecksPerPass = 10
 // fixes. Author time is used because a rebase keeps it.
 func (c *Client) fixCommitsWhileReady(ctx context.Context, pr PullRequest, commits []PRCommit) (int, error) {
 	if pr.CreatedAt.IsZero() {
-		return 0, nil
+		return 0, errPRCreationUnknown
 	}
 	count := func(ready time.Time) int {
 		n := 0
