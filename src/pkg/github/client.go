@@ -156,9 +156,9 @@ type Client struct {
 	// the config (nil = package default; see SetNeverClaimLabels).
 	neverClaimMu     sync.RWMutex
 	neverClaimLabels []string
-	// contributorGraceNanos is governor.claims.contributor_grace_s as a
-	// duration in nanoseconds (0 = off; see SetContributorGrace).
+	// governor.claims.contributor_grace_s (0 = off) and the guard answers it gave.
 	contributorGraceNanos atomic.Int64
+	graceAnswers          graceAnswerCache
 	// filedForHelpReleaseNanos is project.filed_for_help_release_after
 	// (hivecommons/hive#23105): 0 keeps the filed-for-help binding, > 0 is
 	// the age after which the filer may claim, < 0 is "off" (see
