@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.13)
+
+### Fixed
+
+- A dashboard tab left open no longer keeps the full Activity Monitor record of every pull request that merged while it was open; each record is released once its merge is known, so this part of the page's memory stops growing with the number of merges ([#27352](https://github.com/hivecommons/hive/issues/27352)).
+
+## 2026-12-27 (v6.442.12)
+
+### Fixed
+
+- On Operations, opening "Relay details", the agent pane, a failure or the "⋯" menu on one contributor card no longer opens it on every other relay the same person has connected (hivecommons/hive#27220).
+
 ## 2026-12-27 (v6.442.11)
 
 ### Fixed
