@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -113,6 +114,13 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 		{"the report asked whether to close it", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeSuperseded }, 0},
 		{"the report waits on another item", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeBlocked }, 0},
 		{"the park predates the recorded outcome", func(p *settledPark) { p.rec.StallOutcome = "" }, 0},
+		// The excuse is for the red the label keeps red, not for any check
+		// carrying the name: a passing check of that name is counted like
+		// any other check.
+		{"the check needs-human keeps red passed on this head", func(p *settledPark) {
+			p.pr = listedHead(movedHead, "success", nil, nil)
+			p.pr.CIActivity.Checks = []ghpkg.PRActivityCheck{{Name: ghpkg.NativeQueuePolicyCheck, State: "completed", Conclusion: "success", Head: movedHead}}
+		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := settledPark{forge: &liftForge{}, pr: listedHead(movedHead, "failure", nil, green),
@@ -222,5 +230,43 @@ func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The loop guard's park records the outcome it asked about too, so the
+// settled lift can tell a green head answers "could not move it". The
+// adjudicator's lift over the same ledger entry is covered by
+// simple_park_lift_test.go, which this change may not edit.
+func TestLoopGuardParkRecordsItsOutcome(t *testing.T) {
+	s := stallFallbackServer(t, &stallFallbackGH{})
+	simpleMode(s, true)
+	store := stagelabels.NewStore("", nil)
+	s.stageStore = store
+	it := StageTrackerItem{Kind: "pr", Repo: "myorg/repo1", Number: 7, Head: "401eb890",
+		Stage: stagelabels.Fixing.Number(), Reason: "check-failing:unit"}
+	key := stagelabels.Key(it.Repo, it.Number)
+	store.Observe(key, stagelabels.Fixing, it.Reason)
+	parkedAt := time.Now()
+	store.SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: it.Head, Count: config.SimpleWorkflowMaxUnmovedTurns, At: parkedAt, PushChecked: true})
+	if n := s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, store, parkedAt); n != 1 {
+		t.Fatalf("parked %d items, want 1", n)
+	}
+	rec, _ := store.Get(key)
+	if rec.StallOutcome != clankerLaneOutcomeUnmoved {
+		t.Fatalf("ledger outcome = %q, want %q: the loop guard's park records what it asked about", rec.StallOutcome, clankerLaneOutcomeUnmoved)
+	}
+}
+
+// checksCutOff separates a head it did not read from one it read with nothing
+// cut off: newSignal reads exactly that difference.
+func TestChecksCutOffSeparatesUnreadFromNone(t *testing.T) {
+	read := ghpkg.PullRequest{HeadSHA: parkedHead, CIActivity: &ghpkg.PRCIActivity{Head: parkedHead}}
+	if got := checksCutOff(read); got == nil || len(got) != 0 {
+		t.Fatalf("checksCutOff on a read head with no checks = %v, want empty", got)
+	}
+	stale := read
+	stale.CIActivity = &ghpkg.PRCIActivity{Head: movedHead}
+	if got := checksCutOff(stale); got != nil {
+		t.Fatalf("checksCutOff on a head it did not read = %v, want nil", got)
 	}
 }

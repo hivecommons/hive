@@ -55,7 +55,7 @@ func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
 // nil means the head's checks were not read; empty means there are none.
 func checksCutOff(pr ghpkg.PullRequest) []string {
 	a := pr.CIActivity
-	if a == nil || !strings.EqualFold(a.Head, pr.HeadSHA) || len(a.Checks) == 0 {
+	if a == nil || !strings.EqualFold(a.Head, pr.HeadSHA) {
 		return nil
 	}
 	names := []string{}
@@ -86,8 +86,19 @@ func simpleParkHeadGreen(it StageTrackerItem, pr ghpkg.PullRequest, now time.Tim
 		(a.WorkflowApproval != nil && a.WorkflowApproval.Pending > 0) {
 		return false
 	}
+	// The row's own tally drops the check needs-human keeps red by name
+	// whatever its state (stageTrackerDropHeldPolicy), which is the right
+	// reading for a display. A label-lift decision takes the tighter one:
+	// only a check that ended red is excused, so a pending or passing check
+	// of that name still counts toward the head. The name match itself
+	// stays the documented trade-off of HeldPolicyChecks — an actor who
+	// could name a failing job so could take the label off by hand.
+	counted := stageTrackerCITestActivity(a)
+	counted.Checks = slices.DeleteFunc(counted.Checks, func(c ghpkg.PRActivityCheck) bool {
+		return c.State == "completed" && ghpkg.CheckConclusionIsRed(c.Conclusion) && ghpkg.IsHeldPolicyCheck(pr.Labels, c.Name)
+	})
 	var seen StageTrackerActivity
-	stageTrackerCountHeadChecks(&seen, stageTrackerDropHeldPolicy(stageTrackerCITestActivity(a), pr.Labels), now)
+	stageTrackerCountHeadChecks(&seen, counted, now)
 	return seen.ChecksTotal > 0 && seen.ChecksPassed == seen.ChecksTotal
 }
 

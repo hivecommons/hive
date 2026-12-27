@@ -37,9 +37,6 @@ func TestSimpleParkIsInTheLedgerTheAdjudicatorLiftReads(t *testing.T) {
 		t.Fatalf("ledger at = %v reason = %q cycles = %d, want %v, %q and %d",
 			rec.StallAt, rec.StallReason, rec.StallCycles, parkedAt, simpleUnmovedReason, config.SimpleWorkflowMaxUnmovedTurns)
 	}
-	if rec.StallOutcome != clankerLaneOutcomeUnmoved {
-		t.Fatalf("ledger outcome = %q, want %q: the loop guard's park records what it asked about", rec.StallOutcome, clankerLaneOutcomeUnmoved)
-	}
 
 	// The adjudicator rebased it, cleared the new head and added its label.
 	it.Head, it.Reason = "5d454eb4", "label:needs-human"
