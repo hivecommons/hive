@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.12)
+
+### Fixed
+
+- On Operations, opening "Relay details", the agent pane, a failure or the "⋯" menu on one contributor card no longer opens it on every other relay the same person has connected (hivecommons/hive#27220).
+
 ## 2026-12-27 (v6.442.11)
 
 ### Fixed
