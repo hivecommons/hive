@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.11)
+
+### Fixed
+
+- A single failed sandbox kick whose clone-token mint timed out is no longer filed an hour later as a sustained `forge_unreachable` self-report. That condition is keyed per repo and phase and nothing ever cleared it, so the 1h persistence gate qualified on age alone; it now idle-clears after 30 quiet minutes, while an egress outage that keeps failing kicks still files after the hour ([#27365](https://github.com/hivecommons/hive/issues/27365)).
+
 ## 2026-12-27 (v6.442.10)
 
 ### Fixed
