@@ -112,6 +112,13 @@ type Claim struct {
 	// PR), which is what stages the issue stage/030-pr-in-progress. Absent
 	// or any other value parses as false (hivecommons/hive#13069).
 	PRStarted bool
+	// PRRepo and PRNumber name the open pull request a ledger claim is held
+	// for once its holder's task ended with that pull request covering the
+	// issue (claims.Claim.PRRepo, claims.Claim.PRNumber). Zero for a claim
+	// read from a marker, an assignee or a label, and for a claim whose
+	// holder is still working.
+	PRRepo   string
+	PRNumber int
 	// Released is set when a later release marker named this claim's
 	// identity: the holder let go before until=, so the claim is not live
 	// however far off its expiry is.

@@ -243,6 +243,27 @@ func TestBlockedSweepWaitingOnPRLabelFollowsTheOpenPR(t *testing.T) {
 	}
 }
 
+// A body-only marker records its blocker the way a comment marker does: the
+// merge gate reads BlockedOnSeenReason, and a blocker the sweep took only
+// from the body was never recorded, so the PR it names stayed held for the
+// issue waiting on it. An owner-action comment still records nothing.
+func TestBlockedSweepBodyMarkerRecordsItsBlocker(t *testing.T) {
+	f, srv := newWaitingLabelFake(t)
+	f.issue(t, 16, BlockedOnMarker("o/r", 5)+"\nWaits on #5.", BlockedLabel)
+	f.issue(t, 17, BlockedOnMarker("o/r", 5)+"\nWaits on #5.", BlockedLabel)
+	f.setComments(17, `[{"id":1,"body":`+strconv.Quote(BlockedOwnerMarker("an admin must install the app"))+`}]`)
+	f.setPR(5, `{"number":5,"state":"open"}`)
+	c := testClient(t, srv.URL)
+
+	sweepWaitingLabel(t, c)
+	if got, want := BlockedOnSeenReason("o/r", 16), "blocked on o/r#5"; got != want {
+		t.Fatalf("body marker: BlockedOnSeenReason = %q, want %q", got, want)
+	}
+	if got := BlockedOnSeenReason("o/r", 17); got != "" {
+		t.Fatalf("owner-action comment: BlockedOnSeenReason = %q, want none", got)
+	}
+}
+
 // The label says nobody needs to act, so it is never on an issue that also
 // asks a person, waits on an owner step, or waits on an issue; a pass that
 // finds one of those takes a stale label off.

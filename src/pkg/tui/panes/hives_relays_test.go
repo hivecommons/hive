@@ -212,6 +212,18 @@ func TestHivesAddRelayForm(t *testing.T) {
 	}
 }
 
+// Bob picks its own model, so the form takes a Bob relay without one.
+func TestHivesAddBobRelayFormNeedsNoModel(t *testing.T) {
+	o, ok := loadedRelays("bob").BeginAddRelay()
+	if !ok {
+		t.Fatal("n did not open the relay form")
+	}
+	next, action, ok := o.Type("acme-bob").Submit()
+	if !ok || action.Kind != panes.HivesActionAddRelay || action.Backend != "bob" || action.Model != "" {
+		t.Fatalf("add a bob relay = %+v (ok=%v)\n%s", action, ok, next.View(120))
+	}
+}
+
 func TestHivesEditRelayForm(t *testing.T) {
 	base := cursorOn(t, loadedRelays("claude", "codex"), "acme-opus")
 
@@ -257,6 +269,29 @@ func TestHivesEditRelayForm(t *testing.T) {
 	}
 	if done := next.SetActionResult("✓ saved"); done.Typing() || !strings.Contains(done.View(120), "✓ saved") {
 		t.Errorf("a saved edit did not return to the list:\n%s", done.View(120))
+	}
+}
+
+func TestHivesEditRelayFormToBobDropsTheModel(t *testing.T) {
+	o, ok := cursorOn(t, loadedRelays("claude", "bob"), "acme-opus").BeginEditRelay()
+	if !ok {
+		t.Fatal("m did not open the edit form")
+	}
+	for range "claude" {
+		o = o.Backspace()
+	}
+	o = o.Type("bob")
+	if next, action, ok := o.Submit(); !ok || action.Backend != "bob" || action.Model != "" {
+		t.Fatalf("edit to bob = %+v (ok=%v), want no model\n%s", action, ok, next.View(120))
+	}
+
+	// A model typed over the pre-filled one is a choice, so it is kept.
+	o = o.NextField(1)
+	for range "claude-opus-4-6" {
+		o = o.Backspace()
+	}
+	if _, action, ok := o.Type("my-model").Submit(); !ok || action.Model != "my-model" {
+		t.Fatalf("edit to bob with a typed model = %+v (ok=%v), want my-model", action, ok)
 	}
 }
 

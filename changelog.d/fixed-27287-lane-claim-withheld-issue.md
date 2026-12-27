@@ -1,0 +1,1 @@
+- A lane worker keeps its claim when the hive only withholds the issue, for example while the worker's own pull request is open; before, the claim was released as if the issue had closed. ([#27287](https://github.com/hivecommons/hive/issues/27287))

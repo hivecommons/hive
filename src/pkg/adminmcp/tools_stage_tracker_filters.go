@@ -19,7 +19,8 @@ var (
 	stageTrackerAuthorKinds  = []string{"human", "clanker", "hive"}
 	stageTrackerAges         = []string{"1h", "1d", "1w", "stage-1h", "stage-1d", "stale"}
 	stageTrackerDecisionArgs = []string{"awaiting", "acted", "stuck"}
-	stageTrackerSortArgs     = []string{"newest", "waiting", "number"}
+	stageTrackerSortArgs     = []string{"furthest", "progress", "waiting", "newest", "number", "finisher", "column"}
+	stageTrackerGroupArgs    = []string{"repo", "contributor"}
 	stageTrackerDirArgs      = []string{"desc", "asc"}
 	stageTrackerYourTurnArgs = []string{"decisions", "triage", "review-merge", "release"}
 
@@ -45,14 +46,19 @@ var (
 	stageTrackerActedStates = []string{"waiting", "addressed", "stuck", "pending", "failed", "executing", "blocked"}
 )
 
+// stageTrackerStarredKey is where StageTrackerWithStars puts the caller's
+// starred items: lowercase owner/repo#N keys.
+const stageTrackerStarredKey = "caller_starred"
+
 // stageTrackerActedStuckDefault is STAGE_TRACKER_ACTED_STUCK_DEFAULT_S.
 const stageTrackerActedStuckDefault = 30 * time.Minute
 
 type stageTrackerFilter struct {
-	stages, labels                                             []string
+	stages, labels, stars                                      []string
 	authorKind, filedBy, age, yourTurn, decisions, sortBy, dir string
+	column, group                                              string
 	openedSince                                                time.Time
-	attention, hasAttention                                    bool
+	attention, hasAttention, starred, hasStarred               bool
 }
 
 func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFilter, error) {
@@ -86,6 +92,7 @@ func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFi
 		{"decisions", &f.decisions, stageTrackerDecisionArgs},
 		{"sort", &f.sortBy, stageTrackerSortArgs},
 		{"dir", &f.dir, stageTrackerDirArgs},
+		{"group", &f.group, stageTrackerGroupArgs},
 	} {
 		v, err := stageTrackerStringArg(args, e.key)
 		if err != nil {
@@ -99,6 +106,12 @@ func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFi
 	}
 	if f.dir != "" && f.sortBy == "" {
 		return f, fmt.Errorf("dir needs sort")
+	}
+	if f.column, err = parseStageTrackerColumn(args); err != nil {
+		return f, err
+	}
+	if (f.sortBy == "column") != (f.column != "") {
+		return f, fmt.Errorf("sort=column and column go together: one of %s", strings.Join(stageTrackerColumns, ", "))
 	}
 	filedBy, err := stageTrackerStringArg(args, "filed_by")
 	if err != nil {
@@ -117,6 +130,11 @@ func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFi
 	if v, ok := args["needs_attention"]; ok && v != nil {
 		if f.attention, f.hasAttention = v.(bool); !f.hasAttention {
 			return f, fmt.Errorf("needs_attention must be true or false")
+		}
+	}
+	if v, ok := args["starred"]; ok && v != nil {
+		if f.starred, f.hasStarred = v.(bool); !f.hasStarred {
+			return f, fmt.Errorf("starred must be true or false")
 		}
 	}
 	return f, nil
@@ -174,6 +192,9 @@ func (f stageTrackerFilter) matches(item map[string]any, board []any, dwell map[
 	if f.hasAttention && (stageTrackerNeedsDecision(item) || stageTrackerNeedsAttention(item)) != f.attention {
 		return false
 	}
+	if f.hasStarred && slices.Contains(f.stars, stageTrackerStarKey(item)) != f.starred {
+		return false
+	}
 	if f.yourTurn != "" {
 		if waiting, _ := item["waiting_on_you"].(bool); !waiting || !slices.Contains(stageTrackerYourTurnKinds[f.yourTurn], stringField(item, "wait_kind")) {
 			return false
@@ -189,6 +210,11 @@ func (f stageTrackerFilter) matches(item map[string]any, board []any, dwell map[
 		}
 	}
 	return f.age == "" || stageTrackerAgeMatches(item, f.age, board, dwell, now)
+}
+
+// stageTrackerStarKey is hamStarKey: how the star store names an item.
+func stageTrackerStarKey(item map[string]any) string {
+	return strings.ToLower(stringField(item, "repo")) + "#" + strconv.Itoa(intField(item, "number"))
 }
 
 // stageTrackerChipOf is stageTrackerRowStage: the one stage chip an item is
@@ -330,8 +356,12 @@ func stageTrackerSubject(item map[string]any, board []any) map[string]any {
 
 // order sorts items in place the way the Sort menu does (stageTrackerSort).
 // Without sort the board order stays: furthest along first.
-func (f stageTrackerFilter) order(items []map[string]any) {
-	if f.sortBy == "" {
+func (f stageTrackerFilter) order(items []map[string]any, board []any) {
+	switch f.sortBy {
+	case "":
+		return
+	case "furthest", "progress", "finisher", "column":
+		f.orderByStage(items, board)
 		return
 	}
 	sign := 1

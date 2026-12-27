@@ -328,11 +328,12 @@ func TestRelayStageCopyTree(t *testing.T) {
 
 func TestStageBackendPerBackend(t *testing.T) {
 	for _, tt := range []struct {
-		backend string
-		setup   func(t *testing.T, home string)
-		mount   string // the -v target the staged copy must be mounted at; "" for none
-		staged  string // a file the staging tree must hold, relative to cliStage
-		absent  string // a file the staging tree must not hold
+		backend     string
+		setup       func(t *testing.T, home string)
+		mount       string // the -v target the staged copy must be mounted at; "" for none
+		staged      string // a file the staging tree must hold, relative to cliStage
+		absent      string // a file the staging tree must not hold
+		absentIssue string // the issue that explains why the absent file must not travel
 	}{
 		{
 			backend: "copilot",
@@ -340,7 +341,7 @@ func TestStageBackendPerBackend(t *testing.T) {
 				writeRelayTestFile(t, filepath.Join(home, ".copilot", "config.json"), "{}")
 				writeRelayTestFile(t, filepath.Join(home, ".copilot", ".mcp-writer.lock"), "lock")
 			},
-			mount: ":/home/dev/.copilot:Z", staged: ".copilot/config.json", absent: ".copilot/.mcp-writer.lock",
+			mount: ":/home/dev/.copilot:Z", staged: ".copilot/config.json", absent: ".copilot/.mcp-writer.lock", absentIssue: "#21895",
 		},
 		{backend: "goose", mount: ":/home/dev/.config/goose:Z"},
 		{
@@ -363,10 +364,12 @@ func TestStageBackendPerBackend(t *testing.T) {
 			backend: "openhands",
 			setup: func(t *testing.T, home string) {
 				dir := filepath.Join(home, "oh")
-				writeRelayTestFile(t, filepath.Join(dir, "settings.json"), "{}")
+				writeRelayTestFile(t, filepath.Join(dir, "agent_settings.json"), "{}")
+				writeRelayTestFile(t, filepath.Join(dir, "conversations", "c1", "events", "event-0-abc.json"), "{}")
 				t.Setenv("OPENHANDS_PERSISTENCE_DIR", dir)
 			},
-			mount: ":/home/dev/.openhands:Z", staged: ".openhands/settings.json",
+			mount: ":/home/dev/.openhands:Z", staged: ".openhands/agent_settings.json",
+			absent: ".openhands/conversations/c1/events/event-0-abc.json", absentIssue: "#27282",
 		},
 		{backend: "gemini"},
 	} {
@@ -394,7 +397,7 @@ func TestStageBackendPerBackend(t *testing.T) {
 				t.Errorf("%s was not staged", tt.staged)
 			}
 			if tt.absent != "" && relayFileExists(filepath.Join(st.cliStage, tt.absent)) {
-				t.Errorf("%s must not be staged (#21895)", tt.absent)
+				t.Errorf("%s must not be staged (%s)", tt.absent, tt.absentIssue)
 			}
 		})
 	}

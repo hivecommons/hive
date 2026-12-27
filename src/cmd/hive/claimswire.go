@@ -1182,6 +1182,8 @@ func ledgerClaimLookup(ledger func() *claims.Ledger) func(repo string, number in
 			Hive:      c.Hive,
 			Tier:      c.Tier,
 			Verified:  c.Verified,
+			PRRepo:    c.PRRepo,
+			PRNumber:  c.PRNumber,
 		}, true
 	}
 }

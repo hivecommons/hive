@@ -25,6 +25,9 @@ const (
 	reasonIssueLikelyDone   = "merged PR awaiting confirmation"
 	reasonIssueActionable   = "actionable"
 	reasonIssueOpenPR       = "open PR covers it"
+	// reasonIssuePartialCoverPrefix opens every partial-cover reason once
+	// the PR number is taken out; ReasonIsPartialCover reads it.
+	reasonIssuePartialCoverPrefix = "open PR addresses part of it"
 	// reasonIssueOpenPRPartial is 040 under a PR that references the issue
 	// without closing it (ClaimFact.Partial); ReasonIsPartialCover reads it.
 	reasonIssueOpenPRPartial = "open PR addresses part of it (references it without a closing keyword)"
@@ -59,9 +62,15 @@ const (
 
 // ReasonIsPartialCover reports whether a 040 reason describes a PR that
 // references the issue without closing it, so presentation layers can say
-// "addresses part of" rather than "covers".
+// "addresses part of" rather than "covers". It reads both spellings: "open PR
+// addresses part of it" and, once the PR has a stage, "open PR #N addresses
+// part of it" (hivecommons/hive#27225).
 func ReasonIsPartialCover(reason string) bool {
-	return strings.HasPrefix(strings.TrimSpace(reason), "open PR addresses part of it")
+	reason = strings.TrimSpace(reason)
+	if n := ReasonCoveringPR(reason); n > 0 {
+		reason = "open PR" + strings.TrimPrefix(reason, "open PR #"+strconv.Itoa(n))
+	}
+	return strings.HasPrefix(reason, reasonIssuePartialCoverPrefix)
 }
 
 // ReasonIsRemainderCovered reports whether an issue rests at 040 because every

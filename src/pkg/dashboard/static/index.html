@@ -92915,6 +92915,21 @@ function burnAreaChart() {
       markDirty('dashboard', 'effective_models', em);
     }
 
+    // dashboard.effective_models.router_aliases.<key>: one "alias = model"
+    // per line. A line without a model is sent with an empty one, so the save
+    // is refused with a message instead of dropping the line.
+    function markDashboardRouterAliases(value) {
+      const d = _configState.data.dashboard = _configState.data.dashboard || {};
+      const em = d.effective_models = Object.assign({}, d.effective_models || {});
+      em.router_aliases = {};
+      String(value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach(line => {
+        const at = line.indexOf('=');
+        const alias = at < 0 ? line : line.slice(0, at).trim();
+        em.router_aliases[alias] = at < 0 ? '' : line.slice(at + 1).trim();
+      });
+      markDirty('dashboard', 'effective_models', em);
+    }
+
     function renderGovDashboardEffectiveModels(dash) {
       const em = dash.effective_models || {};
       const field = (key, label, help, max) =>
@@ -92924,7 +92939,8 @@ function burnAreaChart() {
           field('min_merged_prs', 'Minimum merged PRs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, else 5.') +
           field('min_runs', 'Minimum runs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, else no minimum.') +
           field('half_life_days', 'Recency half-life (days)', '0 keeps recency weighting off and every score unchanged; else each merged PR and run contributes 0.5^(age/half-life) to the counts behind the score. The Operations and governor views can override it per request.', 365) +
-        '</div>';
+        '</div>' +
+        '<div class="config-field"><label>Router aliases ' + yamlHint('dashboard.effective_models.router_aliases') + '</label><textarea rows="3" placeholder="team/glm = glm-5.3" data-change-action="markDashboardRouterAliases" data-arg-types="v">' + esc(Object.entries(em.router_aliases || {}).map(([alias, model]) => alias + ' = ' + model).join('\n')) + '</textarea><div class="config-help">One per line: alias = model. Use this when a contributor works through a router or proxy and the hive cannot read the real model. Every run and PR recorded under that alias, old and new, then counts for the model you name. A model the relay did report always wins.</div></div>';
     }
 
     // dashboard.github_sign_in (#19721): an unset key reads as on. The note
@@ -96016,6 +96032,7 @@ function burnAreaChart() {
       // #24110: readable names shown to contributors, the request link, and
       // where the names and patterns have drifted apart (server-computed).
       const acceptedModelNamesText = (hub.contribute_accepted_model_names || []).join('\n');
+      const modelPreferenceText = (hub.contribute_model_preference || []).join('\n');
       const modelRequestURL = hub.contribute_model_request_url || '';
       const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
       const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
@@ -96271,6 +96288,14 @@ function burnAreaChart() {
             <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="deepseek*" title="Add deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-preference">Model preference ${yamlHint('hub.contribute_model_preference[]')} ${settingHelpMark('contributor-relay', '', 'Model preference', `Which contributors are offered tasks and rework first, by model. One group per line, the most preferred first; separate the patterns in a group with spaces. Same patterns as Allowed Models. Accepted models in no group come last and still get work. Empty = no preference.`)}</label>
+          <textarea id="hub-model-preference" rows="3" placeholder="claude-opus-5* claude-fable-5*\nclaude-sonnet-5* gpt-6*-sol*" data-change-action="setContributeModelPreferenceFromText" data-arg-types="v">${esc(modelPreferenceText)}</textarea>
+          <div class="config-hint">An item waits at most the round-robin turn bound (90 seconds by default) for a preferred worker that is idle, then anyone may take it.</div>
+          <button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="loadModelPreferenceActivity">Show who got work</button>
+          <div id="hub-model-preference-activity" class="config-hint" aria-live="polite"></div>
         </div>
 
         <div class="config-field">
@@ -96848,6 +96873,47 @@ function burnAreaChart() {
       _configState.data.hub.snapshot_frame_ancestors = origins;
       markDirty('hub', 'snapshot_frame_ancestors', origins);
       renderConfigTab('Hub');
+    }
+
+    // modelPreferenceActivityHTML renders GET /api/config/model-preference: the
+    // waiting workers, the items kept for one of them and the last hand-outs.
+    function modelPreferenceActivityHTML(data) {
+      const group = function(n) { return n > 0 ? 'group ' + n : 'not listed'; };
+      const when = function(t) { return t ? formatDashboardDateTime(t) : '—'; };
+      const table = function(title, heads, rows, empty) {
+        if (!rows.length) return '<div class="mt-2"><strong>' + title + '</strong>: ' + empty + '</div>';
+        return '<div class="mt-2"><strong>' + title + '</strong></div><table class="hv-upstream-watch-table"><thead><tr>' +
+          heads.map(function(h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
+          rows.map(function(cells) { return '<tr>' + cells.map(function(c) { return '<td>' + esc(String(c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
+          '</tbody></table>';
+      };
+      return table('Waiting for work', ['Contributor', 'Role', 'Model', 'Preference'],
+        (data.waiting || []).map(function(w) { return [w.login, w.role || 'none', w.model || 'not reported', group(w.group)]; }), 'nobody') +
+        table('Kept for a waiting worker', ['Item', 'Contributor', 'Preference', 'Until'],
+          (data.kept || []).map(function(k) { return [k.item, k.login, group(k.group), when(k.until)]; }), 'nothing') +
+        table('Last hand-outs', ['When', 'Item', 'Contributor', 'Model', 'Preference'],
+          (data.recent || []).map(function(r) { return [when(r.at), r.repo + '#' + r.number, r.login, r.model || 'not reported', group(r.group)]; }),
+          'none since the hive started or the preference was set');
+    }
+
+    async function loadModelPreferenceActivity() {
+      const out = document.getElementById('hub-model-preference-activity');
+      if (!out) return;
+      out.textContent = 'Loading…';
+      try {
+        const res = await fetch('/api/config/model-preference');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        out.innerHTML = modelPreferenceActivityHTML(await res.json());
+      } catch (err) {
+        out.textContent = 'Could not load who got work: ' + err.message;
+      }
+    }
+
+    function setContributeModelPreferenceFromText(value) {
+      const groups = (value || '').split(/\r?\n/).map(function(v) { return v.trim(); }).filter(Boolean);
+      if (!_configState.data.hub) _configState.data.hub = {};
+      _configState.data.hub.contribute_model_preference = groups;
+      markDirty('hub', 'contribute_model_preference', groups);
     }
 
     function setContributeAcceptedModelNamesFromText(value) {

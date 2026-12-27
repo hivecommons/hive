@@ -1348,9 +1348,9 @@ implementation of the profiles file here.
 
 Named relays appear beneath their hive and reuse its registration and
 repository selection. `n` asks for a name, a locally checked backend, a model
-and optional effort. Stop a running relay before editing or removing it.
-Starts run in the background and write `relay-launch.log` to the relay's
-instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
+(optional for `bob`, which picks its own) and optional effort. Stop a running
+relay before editing or removing it. Starts run in the background and write
+`relay-launch.log` to the relay's instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
 
 The **REACHABLE** column is the same probe `hivectl hives list --check` runs,
 issued per distinct hub once the list is on screen. Nothing waits on it: the
@@ -1529,7 +1529,7 @@ Use the exact saved name from `list` in place of `acme`. The active Hive is mark
 | --- | --- |
 | Add one Hive | `hivectl hives add acme --hub URL`; for an identity already registered elsewhere, use the [recovery tasks](#contributor-tasks-and-recovery). |
 | Run two Hives concurrently with different models (v6) | [Isolated relay setup and controls](contributor-relay.md#concurrent-isolated-relays); launch an instance for each hive profile. |
-| Run several models on one Hive (v6) | Add named relays to one profile with `hivectl hives add acme --relay NAME --backend BACKEND --model MODEL`. Launch each by its relay name; no new registration. |
+| Run several models on one Hive (v6) | Add named relays to one profile with `hivectl hives add acme --relay NAME --backend BACKEND --model MODEL` (without `--model` for `bob`, which picks its own). Launch each by its relay name; no new registration. |
 | Pause new work without losing credentials | `hivectl hives disable acme`; later `enable acme`. Selecting a disabled profile does not re-enable it. |
 | Limit repositories | [Editing repository selections](#editing-repository-selections); saved consent is not proof of runtime enforcement on old relays. |
 | Review changes visually | `hivectl tui --hives` or `hivectl hives web`; stage changes, review the diff, then Apply. |
@@ -1593,7 +1593,10 @@ Profile and relay names share one case-insensitive namespace; directory names
 are lowercased. A named relay uses its hive's credentials and repository
 selection, with the relay's own backend, model, effort and session name.
 Instances also inherit the base LiteLLM endpoint and optional
-`claude-config.json` saved by setup. Stop the instance before regenerating its
+`claude-config.json` saved by setup. A `HIVE_LITELLM_ENDPOINT` in the environment
+of `hivectl hives instance`, `hivectl relay start` or
+`just contribute-hive-instance` is used for that run instead of the saved
+endpoint, and a `litellm` instance's launch output names the server. Stop the instance before regenerating its
 configuration.
 `just contribute-hive-instance <name>` also copies the base GitHub auth file
 and launches the relay. Management commands honor `HIVE_CONTRIBUTOR_CONFIG_DIR`
@@ -1677,7 +1680,9 @@ them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
-`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24). Moving a relay
+to `bob` drops the saved model unless `--model` is passed too, because Bob picks its own. The relay form in
+`hivectl tui --hives` does the same unless you type another model.
 `hivectl hives relay edit <relay> --model-server <url> [--model-server-key-env NAME]` points one relay
 at a model server on this machine or a private network (Ollama, vLLM, llama.cpp), stored as
 `model_server` on the relay entry (`url`, `key_env`, the name of a host variable holding the key,
@@ -1717,7 +1722,11 @@ estimated spend (the cost on terminal audit rows, rows with no cost flagged `est
 the hold lifts next month or when the cap is raised. `relay status` reports a `budget` block (`kind`,
 `monthly_cap_usd`, `spend_usd`, `estimated`). hivectl writes the spend to `budget-state.json` in the
 relay's config directory whenever it reads `relay status`, because the price table is here and not in
-the relay, so a hold follows the last status read. The declaration never leaves the machine. Feature:
+the relay, so a hold follows the last status read — except under rootless Docker, where the relay reads
+a staged copy of that directory: there hivectl's built-in launch (`hivectl relay launch`) refreshes the
+staged copy while the container runs (every 60s, `HIVE_BUDGET_REFRESH_SECONDS` to change, 0 for off)
+and hands the run's activity rows back to the instance directory before the stage is removed, so the
+hold follows the run's own spend. The declaration never leaves the machine. Feature:
 `relay.budget_declaration` (#25051 H20).
 `hivectl backends check <name>` looks for the backend's CLI on PATH and records it in
 `checked-backends`, with no repository checkout; its `scope` field says it checks the
@@ -2381,14 +2390,14 @@ With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-ba
 | `login` | Which sign-in to renew, `ai_tool` or `github`, while `reason` is `login_expired`. Advertised as `relay.login_hold`; `github` appears only where `relay.login_hold_github` is also advertised; `quota_unmeasurable` is advertised as `relay.quota_unmeasurable`. |
 | `supervisor` | For a relay started by `relay start`: the supervisor's `pid` and `state`, `running` or `dead`. A dead supervisor makes a live relay `error` and a stopped one `stopped`, both with reason `supervisor_dead`: the relay ran, or runs, without the supervisor's credential re-staging and cleanup. Omitted for any other launch. |
 | `image_pull` | While a starting relay waits for its contributor image: `image`, `started_at` and, when known, `progress` (`layers_total`, `layers_done`, `bytes_total`, `bytes_done`). Omitted otherwise; advertised as `relay.status_image_pull`. |
-| `quota` | The reading behind quota holds: `source` (`automatic`, `file` or `unprovisioned`), `left_percent` (the tightest remaining window) and `reserve_percent` (the reserve that triggers a hold). The percentages are `null` when there is no fresh reading. The relay updates it within about 7 seconds of a change in the reading, also while it is drained, held or idle. Omitted by relays that predate it; advertised as `relay.status_quota`. |
+| `quota` | The reading behind quota holds: `source` (`automatic`, `file` or `unprovisioned`), `left_percent` (the tightest remaining window) and `reserve_percent` (the reserve that triggers a hold). The percentages are `null` when there is no fresh reading. The relay updates it within about 7 seconds of a change in the reading, also while it is drained, held or idle. Omitted by relays that predate it; advertised as `relay.status_quota`. `state` is the reading's own state (`available`, `unknown`, `stale` or `unprovisioned`), and while `left_percent` is `null`, `cause` says why: `no_window_for_model` (the reading is good but no window applies to this model, and the relay takes work), `awaiting_first_reading`, `unreadable`, `stale`, `no_reading_source`, `guard_off`, or the publisher's own cause such as `no_credentials` or `timeout`. Treat a cause you do not know as "no reading". Both are omitted by relays that predate them; advertised as `relay.status_quota_cause`. |
 | `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it; `paused_at` and `hold_deadline` while it is paused (`hold_deadline` only when the hive said its maximum hold). |
 | `hand_back` | While a `relay hand-back` request stands: `task_id`, `state` (`sent`, `released` once the hive acknowledged, `no_task`, or `unsupported`) and `released_at`. Omitted otherwise. |
 | `batch` | The relay's task cap, omitted when it has none: `max_new_tasks` (`HIVE_MAX_NEW_TASKS`, 0 with only `HIVE_FIX_ONLY`), `effective_max_new_tasks` (with permits), `new_tasks` taken, `permits` granted and `fix_only` (true while it asks for no new work). |
 
 `relay pause` and `relay hand-back` need a relay at least as new as this hivectl; an older relay ignores the request, and `pause` then fails after 15 seconds while the request stands until `relay resume`.
 
-### mcp — read your relays from an AI client
+### mcp — manage your relays from an AI client
 
 `hivectl mcp` is a Model Context Protocol server for the relays on your own computer. Your AI client starts it and talks to it over stdin and stdout; it opens no network port and needs no hive checkout. For Claude Code:
 
@@ -2398,9 +2407,19 @@ claude mcp add hive-relays -- hivectl mcp
 
 `hivectl` must be on your `PATH`; otherwise give its full path.
 
-The tools are generated from the `relay`, `hives` and `backends` commands that only read, and each returns what that command prints with `-o json`. For example, `relay_list` is `hivectl relay list`, `relay_status` is `hivectl relay status <name>` and `hives_list` is `hivectl hives list`. Commands that start, stop or change something are not offered yet. When you add a command to one of these groups, give it a line in `mcpClasses` in `src/pkg/hivectl/commands/mcp.go`; a test fails without it.
+The tools are generated from the `relay`, `hives` and `backends` commands: `relay_start` is `hivectl relay start`, and its inputs are that command's arguments and flags. So you can ask your AI client to:
 
-The tools only read. No tool returns a registration token. The server does not start inside a hive agent or a contributor relay's container. To run a hive from an AI client, use the [admin MCP](admin-mcp.md) instead.
+- show which relays run, and what each one is doing;
+- save a new relay for a hive, change its model, or delete it;
+- start three copies of a saved relay, let a relay finish its task, or stop it.
+
+A tool that ends work, can cost money, registers or deletes needs two calls. The first call changes nothing and returns the exact command, a warning and a confirm code. The second call runs it. A code works once, for ten minutes, for the same inputs. The code makes the AI client show you what it is about to do, but it cannot prove that you agreed, so leave your AI client's own permission prompts on for these tools.
+
+`relay_start` waits 2 minutes for each relay unless you set `wait`. If it reports that a relay is still starting, ask again: relays that already run are left alone.
+
+Commands that handle a registration token (`hives export`, `import` and `reissue`) and logs are not offered, and no tool returns a registration token. The server does not start inside a hive agent or a contributor relay's container. To run a hive from an AI client, use the [admin MCP](admin-mcp.md) instead.
+
+When you add a command to one of these groups, give it a line in `mcpClasses` in `src/pkg/hivectl/commands/mcp.go`, and a warning in `mcpWarnings` if it is `mcpConfirm`; a test fails without them.
 
 ### Contributor storage and adapter reference
 

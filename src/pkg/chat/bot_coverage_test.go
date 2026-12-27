@@ -1415,8 +1415,6 @@ func TestHeartbeatLoop_StopsOnCancel(t *testing.T) {
 		defer close(done)
 		b.heartbeatLoop(ctx)
 	}()
-
-	time.Sleep(50 * time.Millisecond)
 	cancel()
 
 	select {
