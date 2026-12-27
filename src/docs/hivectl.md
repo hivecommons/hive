@@ -1678,7 +1678,8 @@ them in proportion to their shares. The relay reports the strategy as
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
 `--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24). Moving a relay
-to `bob` drops the saved model unless `--model` is passed too, because Bob picks its own.
+to `bob` drops the saved model unless `--model` is passed too, because Bob picks its own. The relay form in
+`hivectl tui --hives` does the same unless you type another model.
 `hivectl hives relay edit <relay> --model-server <url> [--model-server-key-env NAME]` points one relay
 at a model server on this machine or a private network (Ollama, vLLM, llama.cpp), stored as
 `model_server` on the relay entry (`url`, `key_env`, the name of a host variable holding the key,

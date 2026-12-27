@@ -272,6 +272,29 @@ func TestHivesEditRelayForm(t *testing.T) {
 	}
 }
 
+func TestHivesEditRelayFormToBobDropsTheModel(t *testing.T) {
+	o, ok := cursorOn(t, loadedRelays("claude", "bob"), "acme-opus").BeginEditRelay()
+	if !ok {
+		t.Fatal("m did not open the edit form")
+	}
+	for range "claude" {
+		o = o.Backspace()
+	}
+	o = o.Type("bob")
+	if next, action, ok := o.Submit(); !ok || action.Backend != "bob" || action.Model != "" {
+		t.Fatalf("edit to bob = %+v (ok=%v), want no model\n%s", action, ok, next.View(120))
+	}
+
+	// A model typed over the pre-filled one is a choice, so it is kept.
+	o = o.NextField(1)
+	for range "claude-opus-4-6" {
+		o = o.Backspace()
+	}
+	if _, action, ok := o.Type("my-model").Submit(); !ok || action.Model != "my-model" {
+		t.Fatalf("edit to bob with a typed model = %+v (ok=%v), want my-model", action, ok)
+	}
+}
+
 func TestHivesRemoveRelayConfirmation(t *testing.T) {
 	base := cursorOn(t, loadedRelays("claude"), "acme-codex")
 

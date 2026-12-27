@@ -340,6 +340,10 @@ func (o HivesOverlay) submitRelay() (HivesOverlay, HivesAction, bool) {
 	f := o.relay
 	name, backend := strings.TrimSpace(f.name), strings.TrimSpace(f.backend)
 	model, effort := strings.TrimSpace(f.model), strings.TrimSpace(f.effort)
+	if o.mode == hivesModeRelayEdit && backend != o.relayTarget.Backend && hivectl.BackendPicksModel(backend) &&
+		model == strings.TrimSpace(o.relayTarget.Model) {
+		model = "" // the previous backend's, still pre-filled; a model typed over it is kept
+	}
 	switch {
 	case name == "" || backend == "" || (model == "" && !hivectl.BackendPicksModel(backend)):
 		o.actionErr = "a relay needs a name, a backend and a model (bob needs no model)"
