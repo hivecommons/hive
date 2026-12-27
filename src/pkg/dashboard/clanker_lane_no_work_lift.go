@@ -26,6 +26,8 @@ type clankerLaneHeadSignals struct {
 	// Checks is the settled CI result: the status, then the failing checks.
 	// Empty while any check still runs, which is no result.
 	Checks []string `json:"checks,omitempty"`
+	// CutOff are the checks that ended without a verdict (checksCutOff).
+	CutOff []string `json:"cut_off,omitempty"`
 	// Conflict is GitHub's merge conflict with the base.
 	Conflict bool `json:"conflict,omitempty"`
 	// ChangesRequestedBy are the logins whose latest review asks for changes.
@@ -33,7 +35,7 @@ type clankerLaneHeadSignals struct {
 }
 
 func clankerLaneHeadSignalsOf(pr ghpkg.PullRequest) clankerLaneHeadSignals {
-	sig := clankerLaneHeadSignals{Conflict: prConflictsWithBase(pr)}
+	sig := clankerLaneHeadSignals{Conflict: prConflictsWithBase(pr), CutOff: checksCutOff(pr)}
 	status := strings.ToLower(strings.TrimSpace(pr.CIStatus))
 	if !pr.CIChecksRunning && (status == "success" || status == "failure") {
 		// The red that needs-human itself causes is not news about the head.
@@ -74,6 +76,10 @@ func (rec clankerLaneNoWork) newSignal(now clankerLaneHeadSignals) string {
 		return "CI finished red after the worker looked"
 	}
 	if len(now.Checks) > 0 && len(was.Checks) > 0 && !slices.Equal(now.Checks, was.Checks) {
+		return "a check result changed"
+	}
+	if len(was.CutOff) > 0 && now.CutOff != nil && len(now.CutOff) == 0 && len(now.Checks) > 0 {
+		// The status read "success" beside the cancelled check all along.
 		return "a check result changed"
 	}
 	return ""

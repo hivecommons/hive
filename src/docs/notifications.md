@@ -680,6 +680,7 @@ without a class. Review submissions and review requests are always counted as
 | Producer | Class | Notes |
 |---|---|---|
 | `dashboard.(*ContributeWSHub).markAlreadyDoneIssue` | `status` |  |
+| `dashboard.ghVerifiedCloseForge.CloseVerified` | `status` | The close of an issue on a worker's verified "nothing is left" report, with the comment that lists what was checked. |
 | `dashboard.(*ContributeWSHub).releaseGateParkLabel` | `status` |  |
 | `dashboard.(*ContributeWSHub).releaseToolingBlockedLabel` | `status` |  |
 | `dashboard.(*Server).armRebaseThenMerge` | `status` |  |

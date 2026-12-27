@@ -74,6 +74,14 @@ type Record struct {
 	StallCycles int       `json:"stall_cycles,omitempty"`
 	StallAction string    `json:"stall_action,omitempty"`
 	StallAt     time.Time `json:"stall_at,omitempty"`
+	// StallOutcome is the worker report's outcome a simple-workflow
+	// StallAction "needs-human" park asked about, as the dashboard's
+	// clankerLaneOutcome* value the park recorded with itself. The settled
+	// lift reads it to tell a finding a new green head answers (no work
+	// needed, unmoved, not writable) from one only a person can (superseded,
+	// blocked). Empty on every other fallback and on records written before
+	// the field existed.
+	StallOutcome string `json:"stall_outcome,omitempty"`
 	// StallActionsByReason maps every reason class that has already spent
 	// its fallback on StallHead to the action it ran, so alternating reasons
 	// on one commit cannot re-run a finished handoff. It lives for the
@@ -2990,8 +2998,10 @@ func (r Record) StallFallbackFor(reason, head string) (string, bool) {
 // reason's class on head at cycles. It is the ledger pkg/stallfallback reads
 // to perform a fallback once per reason and head: the per-reason map keeps
 // every reason class that has spent its fallback on the recorded head, while
-// the scalar fields describe the latest entry.
-func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, now time.Time) {
+// the scalar fields describe the latest entry. outcome is the worker
+// report's outcome a simple-workflow needs-human park asked about, kept as
+// Record.StallOutcome; every other caller passes "".
+func (s *Store) NoteStallFallback(key, reason, head, action, outcome string, cycles int, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.items[key]
@@ -3021,6 +3031,7 @@ func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, 
 	r.StallHead = head
 	r.StallCycles = cycles
 	r.StallAction = strings.TrimSpace(action)
+	r.StallOutcome = strings.TrimSpace(outcome)
 	r.StallAt = now
 	r.StallActionsByReason = actions
 	s.items[key] = r
