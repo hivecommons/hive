@@ -120,7 +120,14 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 	// child, including one that continues the requester's own breakdown:
 	// #23966 and #23971 were the same feature written twice from one root,
 	// and both looked like legitimate children at filing time.
-	block.Sibling, block.SiblingWhy = duplicateSibling(refs, ledger, parentFull, req.Parent, req)
+	// The request may name its repo without an owner; the sibling comparison
+	// needs the full name (hivecommons/hive#27224).
+	childReq := req
+	if repo := strings.TrimSpace(req.Repo); repo != "" {
+		childOwner, childName := c.splitRepo(repo)
+		childReq.Repo = childOwner + "/" + childName
+	}
+	block.Sibling, block.SiblingWhy = duplicateSibling(refs, ledger, parentFull, req.Parent, childReq)
 	if block.Blocked() || block.Own {
 		return block, nil
 	}
@@ -182,11 +189,12 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 	return block, nil
 }
 
-// duplicateSibling finds the open relay-filed child of the same root that
-// req duplicates: the earliest one whose normalized title matches req's
-// (canonicalIssueSubject, the same key issue dedupe uses) or whose cited
-// file-reference set overlaps req's (IssueFileRefSet/FileRefSetsOverlap, the
-// same computation the PR-overlap guard and dispatch-time bundling run).
+// duplicateSibling finds the open relay-filed child of the same root, in the
+// same repo, that req duplicates: the earliest one whose normalized title
+// matches req's (canonicalIssueSubject, the same key issue dedupe uses) or
+// whose cited file-reference set overlaps req's
+// (IssueFileRefSet/FileRefSetsOverlap, the same computation the PR-overlap
+// guard and dispatch-time bundling run).
 // SiblingWhy names the evidence ("title" or "files") for the refusal and the
 // audit. The first match in creation order is reported so two agents
 // arriving together all point at the same item rather than at each other.
@@ -198,6 +206,10 @@ func duplicateSibling(refs []subIssueRef, ledger map[string]SplitParent, parentF
 	if wantTitle == "" && len(wantFiles) == 0 {
 		return ChildRef{}, ""
 	}
+	wantRepo := strings.ToLower(strings.TrimSpace(req.Repo))
+	if wantRepo == "" {
+		wantRepo = parentFull
+	}
 	var best subIssueRef
 	var bestWhy string
 	found := false
@@ -208,6 +220,12 @@ func duplicateSibling(refs []subIssueRef, ledger map[string]SplitParent, parentF
 		childFull := r.repo()
 		if childFull == "" {
 			childFull = parentFull
+		}
+		// Another repo is other work, even with the same title and paths: a
+		// finding in a file that several repos keep a copy of is split into
+		// one child per repo (hivecommons/hive#27224).
+		if childFull != wantRepo {
+			continue
 		}
 		if childFull == parentFull && r.Number == parent {
 			continue

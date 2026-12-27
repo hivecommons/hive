@@ -65,26 +65,72 @@ func IsCode(err error, code string) bool {
 // meeting (404 on /events).
 var ErrStreamGone = errors.New("meetings: quorum has no such meeting")
 
-// Client talks to one Quorum server.
+// Client talks to one Quorum server. The server can be replaced behind it:
+// every request asks source for the current address and token (#27251).
 type Client struct {
-	base  string
-	token string
-	http  *http.Client
+	// source answers where Quorum is now. It is asked on every call, because
+	// a Quorum in its own pod changes address and token with every
+	// replacement (#27251).
+	source func() (base, token string)
+	http   *http.Client
 
-	nextID    atomic.Int64
-	mu        sync.Mutex
+	nextID atomic.Int64
+	mu     sync.Mutex
+	// at is the Quorum that sessionID and inited belong to.
+	at        endpoint
 	sessionID string
 	inited    bool
 }
 
+// endpoint is one Quorum's address and bearer token, always read together so
+// that a token never goes to another Quorum's address.
+type endpoint struct {
+	base  string
+	token string
+}
+
 // NewClient returns a client for base (http://127.0.0.1:8765) with the
-// per-boot bearer token. A nil hc uses a client without a timeout; calls
-// are bounded by their context.
+// per-boot bearer token. A nil hc uses a client without a timeout and
+// without a proxy; calls are bounded by their context.
 func NewClient(base, token string, hc *http.Client) *Client {
+	return NewClientFunc(func() (string, string) { return base, token }, hc)
+}
+
+// NewClientFunc is NewClient for a Quorum whose address and token can change.
+// source returns the current pair; it is called for every request, must be
+// safe for concurrent use and must not call back into the client. When the
+// pair changes, the client opens a new MCP session on the next call.
+func NewClientFunc(source func() (base, token string), hc *http.Client) *Client {
 	if hc == nil {
-		hc = &http.Client{}
+		hc = &http.Client{Transport: noProxyTransport()}
 	}
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: hc}
+	return &Client{source: source, http: hc}
+}
+
+// current returns where Quorum is now.
+func (c *Client) current() endpoint {
+	base, token := c.source()
+	return endpoint{base: strings.TrimRight(base, "/"), token: token}
+}
+
+// newRequest builds an authorized request for path on the Quorum at ep.
+func (ep endpoint) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, ep.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+ep.token)
+	return req, nil
+}
+
+// noProxyTransport is Go's default transport with the proxy turned off.
+// Every call carries the bearer token and meeting content in clear text,
+// so it must go straight to Quorum: Go exempts loopback from HTTP_PROXY,
+// but not a pod IP, which is where Quorum listens in pod mode (#27251).
+func noProxyTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
 }
 
 type rpcError struct {
@@ -98,10 +144,14 @@ type rpcResponse struct {
 	Error  *rpcError       `json:"error"`
 }
 
-// errSessionExpired: Quorum restarted and forgot our MCP session.
+// errSessionExpired: Quorum restarted and forgot our MCP session, or was
+// replaced by one at another address.
 var errSessionExpired = errors.New("mcp session expired")
 
-func (c *Client) post(ctx context.Context, body any, wantID int64, beforeDispatch func() error) (json.RawMessage, error) {
+// post sends one MCP message to the Quorum at ep, the one the caller's session
+// was opened on. If Quorum has moved since, nothing is sent and the caller gets
+// errSessionExpired.
+func (c *Client) post(ctx context.Context, ep endpoint, body any, wantID int64, beforeDispatch func() error) (json.RawMessage, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -109,14 +159,20 @@ func (c *Client) post(ctx context.Context, body any, wantID int64, beforeDispatc
 	// Every chat line and spoken line (chat.post, say, say.prewarm) leaves
 	// through here: apply the shared outbound dash rule (#19103).
 	data, _ = prosefilter.SanitizeJSON(data, meetingProseKeys)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/mcp", bytes.NewReader(data))
+	if c.current() != ep {
+		return nil, errSessionExpired
+	}
+	req, err := ep.newRequest(ctx, http.MethodPost, "/mcp", bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+c.token)
 	c.mu.Lock()
+	if c.at != ep {
+		c.mu.Unlock()
+		return nil, errSessionExpired
+	}
 	sid, inited := c.sessionID, c.inited
 	c.mu.Unlock()
 	if sid != "" {
@@ -137,7 +193,11 @@ func (c *Client) post(ctx context.Context, body any, wantID int64, beforeDispatc
 	defer resp.Body.Close()
 	if v := resp.Header.Get(mcpSessionHeader); v != "" {
 		c.mu.Lock()
-		c.sessionID = v
+		// A late answer from a replaced Quorum must not overwrite the
+		// session on the new one.
+		if c.at == ep {
+			c.sessionID = v
+		}
 		c.mu.Unlock()
 	}
 	if resp.StatusCode == http.StatusNotFound && sid != "" {
@@ -186,36 +246,43 @@ func (c *Client) post(ctx context.Context, body any, wantID int64, beforeDispatc
 	return msg.Result, nil
 }
 
-func (c *Client) request(ctx context.Context, method string, params any, beforeDispatch func() error) (json.RawMessage, error) {
+func (c *Client) request(ctx context.Context, ep endpoint, method string, params any, beforeDispatch func() error) (json.RawMessage, error) {
 	id := c.nextID.Add(1)
-	return c.post(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, id, beforeDispatch)
+	return c.post(ctx, ep, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}, id, beforeDispatch)
 }
 
-func (c *Client) initialize(ctx context.Context) error {
+// initialize opens a session on the current Quorum and returns which one it is.
+func (c *Client) initialize(ctx context.Context) (endpoint, error) {
+	ep := c.current()
 	c.mu.Lock()
-	c.sessionID, c.inited = "", false
+	c.at, c.sessionID, c.inited = ep, "", false
 	c.mu.Unlock()
-	_, err := c.request(ctx, "initialize", map[string]any{
+	_, err := c.request(ctx, ep, "initialize", map[string]any{
 		"protocolVersion": mcpProtocolVersion,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "hive-meetings", "version": "1"},
 	}, nil)
 	if err != nil {
-		return err
+		return ep, err
 	}
 	c.mu.Lock()
-	c.inited = true
+	if c.at == ep {
+		c.inited = true
+	}
 	c.mu.Unlock()
-	_, err = c.post(ctx, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}, 0, nil)
-	return err
+	_, err = c.post(ctx, ep, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}, 0, nil)
+	return ep, err
 }
 
-func (c *Client) ensureInit(ctx context.Context) error {
+// ensureInit returns the current Quorum, opening a session on it when there is
+// none or when the session belongs to a Quorum that has since been replaced.
+func (c *Client) ensureInit(ctx context.Context) (endpoint, error) {
+	ep := c.current()
 	c.mu.Lock()
-	inited := c.inited
+	inited := c.inited && c.at == ep
 	c.mu.Unlock()
 	if inited {
-		return nil
+		return ep, nil
 	}
 	return c.initialize(ctx)
 }
@@ -227,14 +294,20 @@ func (c *Client) Call(ctx context.Context, tool string, args, out any) error {
 }
 
 func (c *Client) call(ctx context.Context, tool string, args, out any, beforeDispatch func() error) error {
-	if err := c.ensureInit(ctx); err != nil {
+	ep, err := c.ensureInit(ctx)
+	if errors.Is(err, errSessionExpired) {
+		// Quorum moved while the session was being opened. No tools/call
+		// has been sent yet, so open one on the Quorum that is current now.
+		ep, err = c.initialize(ctx)
+	}
+	if err != nil {
 		return err
 	}
 	params := map[string]any{"name": tool, "arguments": args}
-	raw, err := c.request(ctx, "tools/call", params, beforeDispatch)
+	raw, err := c.request(ctx, ep, "tools/call", params, beforeDispatch)
 	if errors.Is(err, errSessionExpired) {
-		if err = c.initialize(ctx); err == nil {
-			raw, err = c.request(ctx, "tools/call", params, beforeDispatch)
+		if ep, err = c.initialize(ctx); err == nil {
+			raw, err = c.request(ctx, ep, "tools/call", params, beforeDispatch)
 		}
 	}
 	if err != nil {
@@ -507,16 +580,15 @@ func (c *Client) Events(ctx context.Context, nativeID string, afterSeq int64, fn
 	if afterSeq > 0 {
 		q.Set("after_seq", strconv.FormatInt(afterSeq, 10))
 	}
-	target := c.base + "/events"
+	path := "/events"
 	if len(q) > 0 {
-		target += "?" + q.Encode()
+		path += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := c.current().newRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("quorum events: %w", err)

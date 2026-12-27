@@ -1584,6 +1584,7 @@
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
     #activity-monitor-section { overflow-anchor: none; }
+    html.ham-view-pinned { overflow-anchor: none; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
     :root {
       --ham-tab-w: 30px;
@@ -19282,6 +19283,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     let _ocSummaryTailing = true;
     let _ocSummaryScrollTop = null;
+    // The summary's height-persisting observer must survive across full
+    // redraws of the detail pane as ONE instance: ocRenderAgentDetail()
+    // rebuilds #oc-summary-scroll via innerHTML on every full redraw, and an
+    // observer created per redraw is never disconnected, so a long-lived tab
+    // accumulated one (and its detached target) per redraw (#27352).
+    let _ocSummaryResizeObserver = null;
+    function ocBindSummaryResize(summaryEl) {
+      if (typeof ResizeObserver === 'undefined') return;
+      if (!_ocSummaryResizeObserver) {
+        _ocSummaryResizeObserver = new ResizeObserver(entries => {
+          for (const entry of entries) {
+            const el = entry.target;
+            localStorage.setItem('hive-oc-summary-height', el.style.height || el.offsetHeight + 'px');
+          }
+        });
+      } else {
+        // The previous redraw's element is gone; stop watching it before
+        // taking the new one so the observer's target list stays bounded.
+        _ocSummaryResizeObserver.disconnect();
+      }
+      _ocSummaryResizeObserver.observe(summaryEl);
+    }
 
     // One human-readable sentence answering WHO paused this agent, WHY and
     // WHEN — e.g. "paused by bketelsen via dashboard, 3d ago" or
@@ -19658,10 +19681,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (summaryEl) {
         const savedHeight = localStorage.getItem('hive-oc-summary-height');
         if (savedHeight) summaryEl.style.height = savedHeight;
-        const resizeObs = new ResizeObserver(() => {
-          localStorage.setItem('hive-oc-summary-height', summaryEl.style.height || summaryEl.offsetHeight + 'px');
-        });
-        resizeObs.observe(summaryEl);
+        ocBindSummaryResize(summaryEl);
         if (_ocSummaryTailing) {
           summaryEl.scrollTop = summaryEl.scrollHeight;
         } else if (_ocSummaryScrollTop !== null) {
@@ -30076,7 +30096,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
       if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
-      if (w.idle !== 'no-push') return draft + 'Waiting for a worker: no one is working on this.' + last;
+      // The server names who or what it waits for (work.waiting_for); without
+      // a name the general sentence stands.
+      const forWhat = String(w.waiting_for || '').trim().replace(/\.$/, '');
+      if (w.idle !== 'no-push') return draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + last;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
       return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
@@ -36609,6 +36632,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
         if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (firstLoad) stageTrackerApplyUrlFilter();
+        if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -41881,6 +41905,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // PR read as "closed" before the merge fact landed — still flips
       // false → true and celebrates (hivecommons/hive#16658).
       closed.forEach(k => { _stageTrackerClosedNoted[k] = true; delete _stageTrackerPRLast[k]; });
+      // Only a close still to be explained reads the last item. Merged is
+      // final and a close is noted once, so drop those rows here: kept, they
+      // pile up one whole item per merge for the life of the tab (#27352).
+      for (const k of Object.keys(_stageTrackerPRLast)) if (next[k] === true || _stageTrackerClosedNoted[k]) delete _stageTrackerPRLast[k];
       _stageTrackerMergeState = next;
       // A merged PR is no longer in this payload, so its last host survives.
       if (typeof stageTrackerPRHosts === 'function') Object.assign(_stageTrackerPRHost, stageTrackerPRHosts(d));
@@ -41926,8 +41954,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var _stageTrackerMergingHoldMs = STAGE_TRACKER_MERGING_HOLD_DEFAULT_MS;
     var _stageTrackerMergingHold = {};
     var _stageTrackerPRItems = {};
-    // PR key → the last item ever seen for it (survives the payload
-    // dropping it: the closed toast's reason, the hold's row).
+    // PR key → the last item seen for it (survives the payload dropping it,
+    // for the closed toast's reason) until the PR is merged or noted closed.
     var _stageTrackerPRLast = {};
     var _stageTrackerClosedNoted = {};
     var _stageTrackerMergingHoldTimer = 0;
@@ -72592,7 +72620,7 @@ function burnAreaChart() {
     function renderGovMeetings() {
       return '<div class="config-section" data-config-section="Meetings"><h3>Meetings ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Send hive into Google Meet, Teams, Zoom or Discord meetings to take notes, ask clarifying questions and run research. ' +
-        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' Changes apply after a restart.</p>' +
+        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' ' + yamlHint('meetings.transcribe_model') + ' ' + yamlHint('meetings.tts_model') + ' Changes apply after a restart.</p>' +
         '<div id="meetings-settings-inline"><p class="muted-xs">Loading…</p></div></div>';
     }
 
@@ -72606,7 +72634,9 @@ function burnAreaChart() {
         '<label class="muted-note inbox-field">Vexa gateway URL<input class="kb-search-box mt-2" type="url" data-meetings-setting="vexa_url" placeholder="https://vexa.example.org" autocomplete="off" value="' + escapeHtml(s.vexa_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Vexa tenant key ' + (s.vexa_key_set ? '(set)' : '(not set)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="vexa_api_key" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription service URL' + (s.transcribe_url_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="transcribe_url" placeholder="http://vexa-transcription.meetings.svc.cluster.local:8000" autocomplete="off" value="' + escapeHtml(s.transcribe_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">Transcription model' + (s.transcribe_model_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="transcribe_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.transcribe_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">TTS service URL' + (s.tts_url_env_override ? ' (set by HIVE_MEETINGS_TTS_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="tts_url" placeholder="http://vexa-tts.meetings.svc.cluster.local:8880" autocomplete="off" value="' + escapeHtml(s.tts_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">TTS model' + (s.tts_model_env_override ? ' (set by HIVE_MEETINGS_TTS_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="tts_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.tts_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">Web search (SearXNG) URL' + (s.persona_searxng_url_env_override ? ' (set by HIVE_MEETINGS_PERSONA_SEARXNG_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="persona_searxng_url" placeholder="http://searxng.meetings.svc.cluster.local:8080" autocomplete="off" value="' + escapeHtml(s.persona_searxng_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Discord bot token ' + (s.discord_token_set ? '(set)' : '(not set, optional)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="discord_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription token ' + (s.transcribe_token_set ? '(set)' : '(not set, needed for Discord)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="transcribe_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
@@ -72639,6 +72669,8 @@ function burnAreaChart() {
       const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim(),
         transcribe_url: ((meetingsSetting('transcribe_url') || {}).value || '').trim(),
         tts_url: ((meetingsSetting('tts_url') || {}).value || '').trim(),
+        transcribe_model: ((meetingsSetting('transcribe_model') || {}).value || '').trim(),
+        tts_model: ((meetingsSetting('tts_model') || {}).value || '').trim(),
         persona_searxng_url: ((meetingsSetting('persona_searxng_url') || {}).value || '').trim() };
       const key = ((meetingsSetting('vexa_api_key') || {}).value || '').trim();
       const tok = ((meetingsSetting('discord_token') || {}).value || '').trim();
@@ -78513,7 +78545,7 @@ function burnAreaChart() {
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null, pin: typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -78577,7 +78609,10 @@ function burnAreaChart() {
       // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
       // one owner of the scroll position. It holds the row against its own
       // remembered target, so applying this anchor too would count the same
-      // shift twice.
+      // shift twice. It is told where the window was when this anchor was
+      // captured: the re-render in between can leave the window somewhere
+      // else (WebKit resets it to 0), and that is not the viewer scrolling.
+      if (typeof hamViewPinSince === 'function') hamViewPinSince(anchor);
       if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinApply(); return; }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
@@ -78839,13 +78874,15 @@ function burnAreaChart() {
               // Instant behavior (no animation on load), but still routed
               // through the settle loop: first-load layout shifts the most
               // (deferred sections, images, async fetches all land late).
-              ocScrollToAgentDetail('instant');
+              if (typeof hamReloadPlaceOwns !== 'function' || !hamReloadPlaceOwns()) ocScrollToAgentDetail('instant');
             }
           });
         } else {
           const savedSection = _ocSectionFromHash();
           if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection); });
+            // A reload that returns to a tracker row keeps that row
+            // (tracker-reload-place.js); the section is only made active.
+            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }
       } else if (_ocSelectedAgent) {
@@ -80209,6 +80246,14 @@ function burnAreaChart() {
     // target moves with every pixel the window scrolled since the capture.
     // Native scroll anchoring is turned off for the section in CSS
     // (overflow-anchor: none) so the two never double-count.
+    //
+    // Only the row with its open menu is HELD — followed wherever a refresh
+    // puts it, so the menu stays on its row. A row the viewer pressed,
+    // focused or left the pointer on is preferred but never held: the
+    // refresh that answers their own row action re-sorts that row (a decided
+    // row moves to another stage column, a held one to another attention
+    // tier), and chasing it dragged the page thousands of pixels away from
+    // where the reader was (hivecommons/hive#27307).
     const HAM_VIEW_PIN_MIN_DELTA_PX = 0.5;
     // Neighbours kept on each side of the visible rows: the rows that take
     // over as the anchor when every visible row has left the page.
@@ -80220,7 +80265,9 @@ function burnAreaChart() {
     const HAM_VIEW_PIN_FOLLOW_MS = 1200;
     // A row the viewer pressed stays the preferred anchor this long: its
     // action's confirm dialog takes the focus and the pointer elsewhere, and
-    // the refresh that shows the result lands a few seconds later.
+    // the refresh that shows the result lands a few seconds later. Preferred
+    // only, never held: that refresh re-sorts the pressed row, and the view
+    // does not chase it (hivecommons/hive#27307).
     const HAM_VIEW_PIN_TOUCHED_MS = 15000;
     let _hamViewPin = null;
     let _hamViewPinTouched = { key: '', at: 0 };
@@ -80236,7 +80283,9 @@ function burnAreaChart() {
     // the bottom of the viewport (viewBottom). A row that is collapsing out
     // is never an anchor: its own height is what is changing. Returns [] when
     // no row is visible, which hands the scroll back to the section anchors.
-    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours) {
+    // preferKey leads the list; heldKey (independent of it) marks the one
+    // row that is followed wherever a refresh puts it.
+    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours, heldKey) {
       const live = (rows || []).filter(r => r && r.key && !r.leaving && r.bottom > r.top);
       const visible = live.filter(r => r.bottom > viewTop && r.top < viewBottom);
       if (!visible.length) return [];
@@ -80253,7 +80302,7 @@ function burnAreaChart() {
       for (const r of (prefer ? [prefer] : []).concat(order)) {
         if (seen[r.key]) continue;
         seen[r.key] = true;
-        out.push({ key: r.key, top: r.top, held: r === prefer });
+        out.push({ key: r.key, top: r.top, held: r.key === heldKey });
       }
       return out;
     }
@@ -80266,22 +80315,77 @@ function burnAreaChart() {
     // scroll position alone).
     // A data refresh can re-sort the list (a row was acted on and sorted to
     // the top, a sort key changed): following a row that changed order
-    // against most of its neighbours would drag the whole view after it, so
-    // such a row is skipped for the next candidate that stayed in place —
-    // unless it is the row the viewer is holding (open menu, focus, pointer),
-    // which is followed wherever the refresh put it. A row that only grew or
-    // shrank did not change order and is still followed.
-    function hamViewPinDelta(cands, topOf, scrolled) {
+    // against its neighbours would drag the whole view after it, so such a
+    // row is skipped for the candidate that stayed in place.
+    // That includes the row the viewer pressed, focused or left the pointer
+    // on: a row action changes the row's state, the refresh that follows the
+    // result toast re-sorts it (often to the head of the list), and following
+    // it there threw the reader thousands of pixels away from where they
+    // were (hivecommons/hive#27307). Only the row an open row menu hangs on
+    // (held) is followed wherever the refresh put it, so the menu stays on
+    // its row. A row that only grew or shrank did not change order and is
+    // still followed.
+    // Rows whose positions changed by the same amount, to within this many
+    // pixels, moved together (layout rounds each row to a fraction of one).
+    const HAM_VIEW_PIN_TOGETHER_PX = 2;
+    function hamViewPinDelta(cands, topOf, scrolled, view) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
         if (top != null) live.push({ c, top });
-        if (live.length >= 5) break;
       }
       if (!live.length) return null;
-      const jumped = a => live.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length * 2 > live.length - 1;
-      const hit = live[0].c.held ? live[0] : live.find(a => !jumped(a)) || live[0];
-      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
+      // A row that was re-sorted crossed every candidate between its old
+      // place and its new one, and each of those changed order against it
+      // alone. So the candidate that changed order against the most others
+      // is set aside (the later one on a tie), again and again until the
+      // ones left are all in the order they were captured in: those stayed,
+      // and the first of them is the anchor. Every surviving candidate is
+      // compared, the neighbours beyond the viewport included: a pressed row
+      // re-sorted further down the page crosses none of the visible rows
+      // above it, and one that moved two places changed order against only
+      // two rows, so a count over the first five candidates took neither for
+      // re-sorted and the view followed it (hivecommons/hive#27342).
+      let stayed = live;
+      if (!live[0].c.held) {
+        stayed = live.slice();
+        for (;;) {
+          let worst = -1, most = 0;
+          for (let i = 0; i < stayed.length; i++) {
+            const a = stayed[i];
+            const n = stayed.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length;
+            if (n > 0 && n >= most) { most = n; worst = i; }
+          }
+          if (worst < 0) break;
+          stayed.splice(worst, 1);
+        }
+      }
+      const off = Number(scrolled) || 0;
+      // How far a row is from where it was, the viewer's own scrolling netted out.
+      const shift = a => a.top - (a.c.top - off);
+      let hit = stayed[0];
+      // A re-sort alone is not a reason to scroll. When rows sort from the
+      // screen to above its first rows, those first rows stayed in order and
+      // are pushed down by what landed above them: holding them scrolls the
+      // page by that much and moves everything below, which had not moved.
+      // Measured on a replay of a live hive with nobody touching the page:
+      // three rows sorted above the two at the head of the screen, the six
+      // rows under them stood still, and the page scrolled 261px down to
+      // hold the two (463px up before #27307, which followed one of the
+      // three). So after a re-sort, when more of the rows on screen have not
+      // moved at all than would be held by following the anchor, the page is
+      // left where it is and the first of those rows becomes the anchor
+      // (hivecommons/hive#27337). view is the part of the viewport the list
+      // shows in ({ top, bottom }); without it every candidate counts.
+      if (stayed.length < live.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX) {
+        const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
+        const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
+        const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
+        const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        if (still.length > held.length) hit = still[0];
+      }
+      return { key: hit.c.key, delta: shift(hit) };
     }
 
     function hamViewPinPanel() {
@@ -80309,14 +80413,24 @@ function burnAreaChart() {
       }
       return bottom;
     }
+    // The row the open row menu acts on: the ONE row followed wherever a
+    // refresh puts it, so the menu stays on its row. '' when no menu is open
+    // (or it acts on a selection). A pressed, focused or hovered row is not
+    // held: the refresh that answers the viewer's own action re-sorts it,
+    // and the view does not chase it (hivecommons/hive#27307).
+    function hamViewPinMenuKey() {
+      try {
+        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
+      } catch (e) { /* menu state is optional */ }
+      return '';
+    }
     // The row the viewer is acting on: the open row menu's, the focused
     // one, the one they last pressed, the one under the pointer, or one they
     // expanded. '' when none. A preferred row that is not on screen is
     // ignored by hamViewPinPick.
     function hamViewPinPreferKey(panel) {
-      try {
-        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
-      } catch (e) { /* menu state is optional */ }
+      const menu = hamViewPinMenuKey();
+      if (menu) return menu;
       const a = document.activeElement;
       const focused = a && a !== document.body && panel.contains(a) && a.closest ? a.closest('.ham-row[data-ham-key]') : null;
       if (focused) return focused.getAttribute('data-ham-key');
@@ -80339,15 +80453,41 @@ function burnAreaChart() {
 
     // Measure the rows and remember the candidates. Returns the pin, or null
     // when no tracker row is on screen.
-    // keepKey (with keepHeld) is the row the last correction anchored on: an
-    // automatic re-measure keeps it in the lead while it is still on screen.
-    // A different row takes the lead only on something the viewer did (a
+    // keepKey is the row the last correction anchored on: an automatic
+    // re-measure keeps it in the lead while it is still on screen. A
+    // different row takes the lead only on something the viewer did (a
     // press, focus, the pointer entering a row, a scroll), which measures
     // afresh. Otherwise a pressed row that comes back from a re-read one row
     // lower, while the row that stood in for it is still collapsing out,
     // would be adopted at that passing offset and the view dragged to keep
     // it there (measured: 84px, left in place after the list had settled).
-    function hamViewPinCapture(keepKey, keepHeld) {
+    // Held is read from the live menu state on every measure, so it ends the
+    // moment the menu closes — the refresh that answers the action the menu
+    // was used for does not chase the row (hivecommons/hive#27307).
+    function hamViewPinCapture(keepKey) {
+      const pin = hamViewPinMeasure(keepKey);
+      hamViewPinOwn();
+      return pin;
+    }
+    // While a tracker row is pinned the pin is the one owner of the scroll
+    // position for the whole page, so the browser's own scroll anchoring
+    // stands down everywhere (html.ham-view-pinned in css/tracker.css), not
+    // only inside the monitor. With the monitor alone excluded the browser
+    // still anchors on a node outside it, and the pin cannot tell that
+    // adjustment from the viewer scrolling. Measured in WebKit after a full
+    // re-render: the browser moved the window 995px with the list on screen
+    // and then one row's height on every arrival above, each time moving the
+    // rows the reader was on (hivecommons/hive#27337). The class is only
+    // written when the answer changes.
+    let _hamViewPinOwning = false;
+    function hamViewPinOwn() {
+      const on = !!_hamViewPin;
+      if (on === _hamViewPinOwning) return;
+      _hamViewPinOwning = on;
+      const root = typeof document !== 'undefined' ? document.documentElement : null;
+      if (root && root.classList) root.classList.toggle('ham-view-pinned', on);
+    }
+    function hamViewPinMeasure(keepKey) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -80360,14 +80500,37 @@ function burnAreaChart() {
       }
       const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
-      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
-      if (kept && cands.length) cands[0].held = !!keepHeld;
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
       _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
       return _hamViewPin;
     }
     // True while a tracker row is the viewer's anchor: the section anchors
     // (captureScrollAnchor, the scroll stabilizer) stand down for it.
     function hamViewPinActive() { return !!_hamViewPin; }
+    // The pin as it stands, for a caller that notes where the window is at
+    // the start of its own work (captureScrollAnchor) and hands that back in
+    // hamViewPinSince when the work is done.
+    function hamViewPinCurrent() { return _hamViewPin; }
+    // mark is { scrollY, pin } from the start of the caller's task. The
+    // viewer cannot scroll in the middle of a task, so if the window is
+    // somewhere else now the browser put it there, and that is a shift to
+    // correct like any other, not scrolling to be left alone. Measured in
+    // WebKit: while a full status frame re-renders the page the window is
+    // reset to 0 (Chromium keeps its offset), the pin read those 10,000px
+    // as the viewer's own scrolling, and the reader was left at the top of
+    // the dashboard (hivecommons/hive#27337). The pin's baseline is moved by
+    // what the browser did, so the next correction undoes it. Only while the
+    // pin is still the one the mark was taken with: a correction since then
+    // has measured afresh. Returns the pixels the browser moved the window.
+    function hamViewPinSince(mark) {
+      const pin = _hamViewPin;
+      if (!pin || !mark || mark.pin !== pin || !Number.isFinite(mark.scrollY)) return 0;
+      mark.pin = null;
+      const forced = window.scrollY - mark.scrollY;
+      if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
+      pin.scrollY += forced;
+      return forced;
+    }
     // True for the scroll event the pin's own correction produced. The row
     // menu closes on a window scroll; a correction keeps the row (and so the
     // menu on it) exactly where it was, so it is not a reason to close.
@@ -80391,8 +80554,8 @@ function burnAreaChart() {
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
-      if (!panel) { _hamViewPin = null; return 0; }
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
+      if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
       if (!hit) { hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
@@ -80407,8 +80570,7 @@ function burnAreaChart() {
       // the end of the document) stays owed instead of being forgotten, so
       // many small corrections never add up to a drift.
       const owed = hit.delta - moved;
-      const used = pin.cands.find(c => c.key === hit.key);
-      const next = hamViewPinCapture(hit.key, !!(used && used.held));
+      const next = hamViewPinCapture(hit.key);
       if (next && Math.abs(owed) >= 0.01 && Math.abs(owed) < window.innerHeight) {
         for (const c of next.cands) c.top -= owed;
       }
@@ -80500,6 +80662,161 @@ function burnAreaChart() {
     if (typeof document !== 'undefined') {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamViewPin);
       else queueMicrotask(initHamViewPin);
+    }
+    // ── Activity Monitor reload place ───────────────────────────────────
+    // A reload returns to the row the reader was on (hivecommons/hive#27352).
+    // Safari reloads a tab by itself when it uses a lot of memory, and the
+    // browser's own scroll restoration cannot help here: it runs while the
+    // list is still a skeleton, so WebKit lands at the top of the page and
+    // Chromium at the end of the short document.
+    //
+    // While a tracker row is on screen, the view pin's candidates (row key,
+    // owner/repo/kind#number, and offset from the top of the viewport, best
+    // first) are kept in sessionStorage. They are written while the page is
+    // open, not only when it closes, because a tab the browser kills gets no
+    // pagehide. After the reload the first of them the tracker draws is put
+    // back at its offset, and held there while the rest of the page loads;
+    // then the view pin has it. When none of them is drawn on the page the
+    // reload lands on, the page goes to the head of the monitor; other
+    // pages are not searched. The reader's first own input ends all of it.
+    const HAM_RELOAD_PLACE_KEY = 'hive.tracker.place';
+    const HAM_RELOAD_PLACE_SAVE_DELAY_MS = 250;
+    // The list also changes under a reader who does not scroll.
+    const HAM_RELOAD_PLACE_SAVE_EVERY_MS = 5000;
+    // How long the row is held after the first live payload is drawn: the
+    // sections above the monitor fill in over the first seconds.
+    const HAM_RELOAD_PLACE_SETTLE_MS = 3000;
+    // Give up when no live payload has arrived after this long.
+    const HAM_RELOAD_PLACE_WAIT_MS = 30000;
+    // Both are counted in drawn frames, each worth at most this much, so a
+    // tab that reloads in the background still restores when it is shown.
+    const HAM_RELOAD_PLACE_FRAME_MAX_MS = 100;
+    const HAM_RELOAD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    let _hamReloadPlace = null;
+    let _hamReloadPlacePending = false;
+    let _hamReloadPlaceClock = { last: 0, waited: 0, held: 0 };
+    let _hamReloadPlaceSaveTimer = 0;
+    let _hamReloadPlaceSaved = '';
+
+    // Pure: the stored place, or null when it is missing, malformed or was
+    // written for another address (a deep link opened in the same tab says
+    // where to go itself).
+    function hamReloadPlaceParse(text, url) {
+      let p = null;
+      try { p = JSON.parse(text || 'null'); } catch (e) { return null; }
+      if (!p || typeof p !== 'object' || p.url !== url || !Array.isArray(p.rows)) return null;
+      const rows = p.rows.filter(r => r && typeof r.key === 'string' && r.key && Number.isFinite(r.top)).map(r => ({ key: r.key, top: r.top }));
+      return rows.length ? { url, page: Math.max(1, Math.floor(Number(p.page)) || 1), rows } : null;
+    }
+    // Pure: what to store for a view pin, or '' when no tracker row is being
+    // read. Offsets are brought up to date with what the window scrolled
+    // since the pin was measured.
+    function hamReloadPlaceText(pin, scrollY, page, url) {
+      if (!pin || !pin.cands || !pin.cands.length || !(scrollY > 0)) return '';
+      const off = scrollY - pin.scrollY;
+      return JSON.stringify({ url, page: Number(page) || 1, rows: pin.cands.map(c => ({ key: c.key, top: Math.round((c.top - off) * 10) / 10 })) });
+    }
+
+    // Only while a place is stored is the browser's restoration switched off;
+    // the setting belongs to the history entry, so it is already in force
+    // when the reload starts. Everywhere else the browser keeps doing it.
+    function hamReloadPlaceBrowser(mode) {
+      try { if ('scrollRestoration' in history && history.scrollRestoration !== mode) history.scrollRestoration = mode; } catch (e) { /* not allowed here */ }
+    }
+    function hamReloadPlaceSave() {
+      if (_hamReloadPlaceSaveTimer) { clearTimeout(_hamReloadPlaceSaveTimer); _hamReloadPlaceSaveTimer = 0; }
+      // Still on the way back to the stored place: do not write over it.
+      if (_hamReloadPlacePending) return;
+      const text = hamReloadPlaceText(hamViewPinCurrent(), window.scrollY, _stageTrackerFilter.page, window.location.href);
+      if (text === _hamReloadPlaceSaved) return;
+      try {
+        if (text) sessionStorage.setItem(HAM_RELOAD_PLACE_KEY, text); else sessionStorage.removeItem(HAM_RELOAD_PLACE_KEY);
+        _hamReloadPlaceSaved = text;
+        hamReloadPlaceBrowser(text ? 'manual' : 'auto');
+      } catch (e) { /* private mode / quota */ }
+    }
+    function hamReloadPlaceQueueSave() {
+      if (!_hamReloadPlaceSaveTimer) _hamReloadPlaceSaveTimer = setTimeout(hamReloadPlaceSave, HAM_RELOAD_PLACE_SAVE_DELAY_MS);
+    }
+
+    // True when this load goes back to a row: the first status frame's
+    // scroll to the section or agent in the address (refresh.js) stands down.
+    function hamReloadPlaceOwns() { return !!_hamReloadPlace; }
+    // The page number is not part of the saved filter, so the row's page is
+    // put back here, once, after the first load read the filter.
+    function hamReloadPlacePage() {
+      if (_hamReloadPlacePending) _stageTrackerFilter.page = _hamReloadPlace.page;
+    }
+    // ... and again on every frame while the restore is pending: a render
+    // that runs before the stars or the viewer login arrived matches
+    // nothing and clamps the page number back to 1 (renderStageTracker
+    // writes the clamped filter back), which would lose the stored page.
+
+    // Put the first stored row that is drawn at its offset. False when none is.
+    function hamReloadPlaceApply() {
+      const panel = hamViewPinPanel();
+      const hit = panel ? hamViewPinDelta(_hamReloadPlace.rows, key => hamViewPinRowTop(panel, key), 0) : null;
+      if (!hit) return false;
+      if (Math.abs(hit.delta) >= 1) {
+        window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
+        // The pin measures afresh, or it would hold the rows where they were.
+        hamViewPinCapture();
+      }
+      return true;
+    }
+    function hamReloadPlaceEnd() {
+      if (!_hamReloadPlacePending) return;
+      _hamReloadPlacePending = false;
+      HAM_RELOAD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, hamReloadPlaceEnd, true));
+      hamReloadPlaceQueueSave();
+    }
+    function hamReloadPlaceFrame() {
+      if (!_hamReloadPlacePending) return;
+      if (_hamReloadPlace) _stageTrackerFilter.page = _hamReloadPlace.page;
+      const c = _hamReloadPlaceClock, now = performance.now();
+      const spent = c.last ? Math.min(HAM_RELOAD_PLACE_FRAME_MAX_MS, now - c.last) : 0;
+      c.last = now;
+      // Rows drawn from the cached payload count as soon as they are there;
+      // only a live payload with a row list can say that a row is gone: one
+      // that answers 'initializing', or without an items array, still draws
+      // the skeleton and proves nothing (renderStageTracker).
+      const payload = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
+      const live = !!_stageTrackerSig && !!payload && payload.status !== 'initializing' && Array.isArray(payload.items);
+      if (live) c.held += spent; else c.waited += spent;
+      const found = hamReloadPlaceApply();
+      // The first status frame's navigation still suspends the pin.
+      const navigating = typeof _hashScrollPending !== 'undefined' && _hashScrollPending;
+      if (c.held >= HAM_RELOAD_PLACE_SETTLE_MS && !navigating) {
+        hamReloadPlaceEnd();
+        if (!found) { _hamReloadPlace = null; ocScrollSectionIntoView('activity-monitor-section'); }
+        return;
+      }
+      if (c.waited >= HAM_RELOAD_PLACE_WAIT_MS) { hamReloadPlaceEnd(); return; }
+      requestAnimationFrame(hamReloadPlaceFrame);
+    }
+
+    function initHamReloadPlace() {
+      // A kiosk is a broadcast surface that nobody scrolls.
+      if (window.HIVE_KIOSK) return;
+      let text = '';
+      try { text = sessionStorage.getItem(HAM_RELOAD_PLACE_KEY) || ''; } catch (e) { /* storage denied */ }
+      _hamReloadPlace = hamReloadPlaceParse(text, window.location.href);
+      _hamReloadPlaceSaved = text;
+      hamReloadPlaceBrowser(_hamReloadPlace ? 'manual' : 'auto');
+      if (_hamReloadPlace) {
+        _hamReloadPlacePending = true;
+        HAM_RELOAD_PLACE_INPUTS.forEach(t => window.addEventListener(t, hamReloadPlaceEnd, { capture: true, passive: true }));
+        requestAnimationFrame(hamReloadPlaceFrame);
+      }
+      window.addEventListener('scroll', hamReloadPlaceQueueSave, { passive: true });
+      window.addEventListener('pagehide', hamReloadPlaceSave);
+      document.addEventListener('visibilitychange', function() { if (document.hidden) hamReloadPlaceSave(); });
+      dashboardSetInterval('tracker-reload-place', hamReloadPlaceSave, HAM_RELOAD_PLACE_SAVE_EVERY_MS);
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamReloadPlace);
+      else queueMicrotask(initHamReloadPlace);
     }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the
@@ -96294,7 +96611,7 @@ function burnAreaChart() {
           <label for="hub-model-preference">Model preference ${yamlHint('hub.contribute_model_preference[]')} ${settingHelpMark('contributor-relay', '', 'Model preference', `Which contributors are offered tasks and rework first, by model. One group per line, the most preferred first; separate the patterns in a group with spaces. Same patterns as Allowed Models. Accepted models in no group come last and still get work. Empty = no preference.`)}</label>
           <textarea id="hub-model-preference" rows="3" placeholder="claude-opus-5* claude-fable-5*\nclaude-sonnet-5* gpt-6*-sol*" data-change-action="setContributeModelPreferenceFromText" data-arg-types="v">${esc(modelPreferenceText)}</textarea>
           <div class="config-hint">An item waits at most the round-robin turn bound (90 seconds by default) for a preferred worker that is idle, then anyone may take it.</div>
-          <button class="hv-btn btn-secondary btn-sm" data-action="loadModelPreferenceActivity">Show who got work</button>
+          <button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="loadModelPreferenceActivity">Show who got work</button>
           <div id="hub-model-preference-activity" class="config-hint" aria-live="polite"></div>
         </div>
 
@@ -99408,19 +99725,88 @@ function burnAreaChart() {
           </div>
         </div>
         <div class="config-field-row" style="margin-top:var(--sp-8)">
-          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="1" max="${maxValue}" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="1" max="${maxValue}" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="1" max="${maxValue}" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
 
-        </div>`;
+        </div>
+        <div class="field-error mb-4" id="thresh-input-error" role="alert">${esc(governorThresholdsSaveError())}</div>`;
     }
 
-    function setThreshFromInput(key, val) {
-      const track = document.getElementById('thresh-track');
-      const maxValue = track ? (parseInt(track.dataset.max, 10) || governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}))) : governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}));
-      const v = Math.max(1, Math.min(maxValue, parseInt(val) || 1));
-      markDirty('thresholds', key, v);
-      updateThreshBarGradient();
+    // The three threshold text boxes and the gauge handles edit the same values
+    // under the same rules: a whole number of at least GOVERNOR_THRESHOLD_MIN,
+    // and quiet < busy < surge. The gauge enforces them by clamping the drag;
+    // the text boxes report them in words and block the save.
+    const GOVERNOR_THRESHOLD_MIN = 1;
+    const GOVERNOR_THRESHOLD_KEYS = ['quiet', 'busy', 'surge'];
+    const GOVERNOR_THRESHOLD_NAMES = { quiet: 'Quiet', busy: 'Busy', surge: 'Surge' };
+    const GOVERNOR_THRESHOLD_DEFAULTS = { quiet: 2, busy: 10, surge: 20 };
+
+    // governorParseThresholdInput turns the text of one threshold box into
+    // { value } or { error }. It never clamps: a number the operator typed is
+    // either saved as typed or refused with a message naming it. badInput is
+    // the browser's flag for text a number field could not read at all.
+    function governorParseThresholdInput(key, raw, badInput) {
+      const name = GOVERNOR_THRESHOLD_NAMES[key] || String(key);
+      const text = String(raw === undefined || raw === null ? '' : raw).trim();
+      if (badInput) return { error: `${name} must be a whole number of issues, such as 40.` };
+      if (text === '') return { error: `${name} is empty. Enter a whole number of ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      if (!/^[+-]?\d+$/.test(text)) return { error: `${name} (${text}) must be a whole number, with no decimals, units or letters.` };
+      const value = Number(text);
+      if (!Number.isSafeInteger(value)) return { error: `${name} (${text}) is too large.` };
+      if (value < GOVERNOR_THRESHOLD_MIN) return { error: `${name} (${value}) must be ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      return { value };
+    }
+
+    // governorThresholdLadderError names the first pair that breaks
+    // quiet < busy < surge, with both numbers, or returns ''.
+    function governorThresholdLadderError(t) {
+      const quiet = Number(t.quiet), busy = Number(t.busy), surge = Number(t.surge);
+      if (!(busy > quiet)) return `Busy (${busy}) must be greater than Quiet (${quiet}).`;
+      if (!(surge > busy)) return `Surge (${surge}) must be greater than Busy (${busy}).`;
+      return '';
+    }
+
+    // governorPendingThresholds is the ladder a save would leave in place: the
+    // loaded thresholds with this visit's edits on top.
+    function governorPendingThresholds() {
+      const stored = (_configState.data && _configState.data.thresholds) || {};
+      const merged = Object.assign({}, stored, (_configState.dirty && _configState.dirty.thresholds) || {});
+      const out = {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) out[key] = merged[key] || GOVERNOR_THRESHOLD_DEFAULTS[key];
+      return out;
+    }
+
+    // governorThresholdsSaveError is the one check behind both the inline
+    // message and the Save button: '' when the thresholds can be saved. An
+    // untouched ladder is never judged, so a hive whose stored thresholds are
+    // already odd can still save its other settings.
+    function governorThresholdsSaveError() {
+      const inputErrors = _configState.thresholdInputErrors || {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) {
+        if (inputErrors[key]) return inputErrors[key];
+      }
+      const dirty = (_configState.dirty && _configState.dirty.thresholds) || {};
+      if (!GOVERNOR_THRESHOLD_KEYS.some(key => Object.prototype.hasOwnProperty.call(dirty, key))) return '';
+      return governorThresholdLadderError(governorPendingThresholds());
+    }
+
+    function governorShowThresholdInputError() {
+      const box = document.getElementById('thresh-input-error');
+      if (box) box.textContent = governorThresholdsSaveError();
+    }
+
+    function setThreshFromInput(key, val, el) {
+      const parsed = governorParseThresholdInput(key, val, !!(el && el.validity && el.validity.badInput));
+      if (!_configState.thresholdInputErrors) _configState.thresholdInputErrors = {};
+      if (parsed.error) {
+        _configState.thresholdInputErrors[key] = parsed.error;
+      } else {
+        delete _configState.thresholdInputErrors[key];
+        markDirty('thresholds', key, parsed.value);
+        updateThreshBarGradient();
+      }
+      governorShowThresholdInputError();
     }
 
     (function initThreshDrag() {
@@ -99448,8 +99834,10 @@ function burnAreaChart() {
         active.dataset.val = clamped;
         const inp = document.getElementById('thresh-in-' + key);
         if (inp) inp.value = clamped;
+        if (_configState.thresholdInputErrors) delete _configState.thresholdInputErrors[key];
         markDirty('thresholds', key, clamped);
         updateThreshBarGradient();
+        governorShowThresholdInputError();
       });
       document.addEventListener('pointerup', () => { active = null; trackRect = null; });
     })();
@@ -116763,6 +117151,17 @@ function burnAreaChart() {
       // the single commit point now that "Save Template" is gone).
       capturePromptTemplate();
       const templateDirty = !!_configState.promptTemplateDirty;
+      // The threshold text boxes are checked before anything is sent, and
+      // before the "No changes" exit: a box left empty or unreadable stages
+      // no change, and closing on it would look like it had been accepted. A
+      // bad ladder is refused with the two numbers that were compared.
+      if (_configState.type === 'governor') {
+        const thresholdError = governorThresholdsSaveError();
+        if (thresholdError) {
+          showToast(`Thresholds not saved: ${thresholdError}`, 'error');
+          return;
+        }
+      }
       if (Object.keys(dirty).length === 0 && !templateDirty) {
         showToast('No changes to save', 'info');
         closeConfigDialog();

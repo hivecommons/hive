@@ -66,3 +66,40 @@ func TestHivesRelayEditBudgetAndModelServer(t *testing.T) {
 		t.Fatalf("model server kept: %+v", relay.ModelServer)
 	}
 }
+
+// Moving a relay to Bob drops the previous backend's model, which the relay
+// would otherwise report to the hub as Bob's.
+func TestHivesRelayEditToBobDropsTheModel(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelayDeps(t, h, "bob", "claude")
+
+	if err := h.run(t, "", "hives", "relay", "edit", "acme-opus", "--backend", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if out := h.out.String(); !strings.Contains(out, "backend bob, model -, effort") {
+		t.Errorf("the receipt does not show the missing model as -:\n%s", out)
+	}
+	if _, relay := h.profiles(t).FindRelay("acme-opus"); relay == nil || relay.Backend != "bob" || relay.Model != "" {
+		t.Fatalf("saved relay = %+v, want bob without a model", relay)
+	}
+
+	err := h.run(t, "", "hives", "relay", "edit", "acme-opus", "--backend", "claude")
+	if err == nil || !strings.Contains(err.Error(), "needs a model") {
+		t.Errorf("back to claude without a model: err = %v, want it to say that it needs a model", err)
+	}
+	if err := h.run(t, "", "hives", "relay", "edit", "acme-opus", "--backend", "bob", "--model", "named"); err != nil {
+		t.Fatal(err)
+	}
+	if _, relay := h.profiles(t).FindRelay("acme-opus"); relay == nil || relay.Model != "named" {
+		t.Errorf("saved relay = %+v, want the model given with --model", relay)
+	}
+
+	// Naming the backend the relay already has is not a move: its model stays.
+	if err := h.run(t, "", "hives", "relay", "edit", "acme-opus", "--backend", "bob", "--effort", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if _, relay := h.profiles(t).FindRelay("acme-opus"); relay == nil || relay.Model != "named" {
+		t.Errorf("saved relay = %+v, want the pinned model kept", relay)
+	}
+}

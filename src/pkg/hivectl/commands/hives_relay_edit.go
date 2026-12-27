@@ -86,6 +86,9 @@ func newHivesRelayEditCommand(env *commandEnv) *cobra.Command {
 					return err
 				}
 			}
+			if next.Backend != relay.Backend && hivectl.BackendPicksModel(next.Backend) {
+				next.Model = "" // the previous backend's; --model below still sets one
+			}
 			if cmd.Flags().Changed("model") {
 				next.Model = model
 			}
@@ -135,7 +138,7 @@ func newHivesRelayEditCommand(env *commandEnv) *cobra.Command {
 				data.ModelServer = &hivesRelayEditModelServer{URL: updated.ModelServer.URL, KeyEnv: updated.ModelServer.KeyEnv != ""}
 			}
 			env.noteData(data)
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Relay %s on %s: backend %s, model %s, effort %s; applies when the relay restarts\n", updated.Name, hive, updated.Backend, updated.Model, dashIfEmpty(updated.Effort))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Relay %s on %s: backend %s, model %s, effort %s; applies when the relay restarts\n", updated.Name, hive, updated.Backend, dashIfEmpty(updated.Model), dashIfEmpty(updated.Effort))
 			return nil
 		},
 	}

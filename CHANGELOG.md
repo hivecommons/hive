@@ -11,6 +11,165 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.17)
+
+### Fixed
+
+- A Goose contributor in a container now runs the model in `AGENT_MODEL`, the one the hub is told; until now Goose kept the model of its own setup, or `phi4` without one ([#27229](https://github.com/hivecommons/hive/issues/27229)).
+
+## 2026-12-27 (v6.442.16)
+
+### Fixed
+
+- The `v7 Sync` conflict resolver no longer refuses a v6 → v7 forward-merge while v7 still carries `changelog.d` fragments that v6's releases have already consumed, and no longer lets the merge silently delete them: v7's unconsumed fragments are kept and restored so its own releases compile them, which unblocks the sync line ([#27380](https://github.com/hivecommons/hive/issues/27380)).
+
+## 2026-12-27 (v6.442.15)
+
+### Fixed
+
+- A dashboard tab left open no longer accumulates one size-watcher (and the detached summary element it still references) for every full redraw of the agent detail pane; the summary's height persistence now reuses a single watcher across redraws, so this part of the page's memory stops growing with detail redraws ([#27352](https://github.com/hivecommons/hive/issues/27352)).
+
+## 2026-12-27 (v6.442.14)
+
+### Fixed
+
+- Splitting one finding into one child issue per repository works again: the relay no longer refuses a child as a duplicate because a child in another repository has the same title or file paths ([#27224](https://github.com/hivecommons/hive/issues/27224)).
+
+## 2026-12-27 (v6.442.13)
+
+### Fixed
+
+- A dashboard tab left open no longer keeps the full Activity Monitor record of every pull request that merged while it was open; each record is released once its merge is known, so this part of the page's memory stops growing with the number of merges ([#27352](https://github.com/hivecommons/hive/issues/27352)).
+
+## 2026-12-27 (v6.442.12)
+
+### Fixed
+
+- On Operations, opening "Relay details", the agent pane, a failure or the "⋯" menu on one contributor card no longer opens it on every other relay the same person has connected (hivecommons/hive#27220).
+
+## 2026-12-27 (v6.442.11)
+
+### Fixed
+
+- A single failed sandbox kick whose clone-token mint timed out is no longer filed an hour later as a sustained `forge_unreachable` self-report. That condition is keyed per repo and phase and nothing ever cleared it, so the 1h persistence gate qualified on age alone; it now idle-clears after 30 quiet minutes, while an egress outage that keeps failing kicks still files after the hour ([#27365](https://github.com/hivecommons/hive/issues/27365)).
+
+## 2026-12-27 (v6.442.10)
+
+### Fixed
+
+- Reloading the dashboard returns to the Activity Monitor row you were reading, on the same page of the list and at the same height on screen, or to its nearest neighbour when the row is gone; when none of the remembered rows is on the page the reload lands on, the head of the list is shown and other pages are not searched. This includes the reload Safari does by itself when a tab uses a lot of memory; before, the page landed at the top or the end. ([#27352](https://github.com/hivecommons/hive/issues/27352))
+
+## 2026-12-27 (v6.442.9)
+
+### Fixed
+
+- A contributor relay keeps the whole reason of a long `HIVE_VERDICT` line that the terminal wrapped, so the comment on the issue is complete and an issue that waits on a pull request named at the end is no longer parked on its owner ([#27306](https://github.com/hivecommons/hive/issues/27306)).
+
+## 2026-12-27 (v6.442.8)
+
+### Fixed
+
+- A meetings call no longer fails with "mcp session expired" when Quorum is restarted or replaced while hive is opening its session; hive now opens a session on the new Quorum and sends the call there ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
+## 2026-12-27 (v6.442.7)
+
+### Fixed
+
+- In the simple workflow the hive now takes its own `needs-human` off a pull request once the reason is gone (a new head is green, or the failed check passed on a re-run) — but only for the worker reports a green head answers (`no_work_needed`, `unmoved`, `not_writable`); a `superseded` or `blocked` report keeps asking until a person decides; with `auto_merge.ci_rerun` on, the hive re-runs the red CI before it asks ([#27272](https://github.com/hivecommons/hive/issues/27272)).
+- After a restart the Activity Monitor no longer asks "Blocked, and nobody recorded why." on a blocked issue whose marker is in a comment: the row keeps the reason its stage record holds, waits quietly while the blocked sweep has not read the issue again, and an outside-event wait that comes back to the owner after 60 days says how long it has waited and for what. ([#27354](https://github.com/hivecommons/hive/issues/27354))
+
+## 2026-12-27 (v6.442.6)
+
+### Fixed
+
+- The Activity Monitor no longer scrolls by itself: in Safari a re-render of the page left the reader at the top of the dashboard a few minutes after load, and in every browser a refresh that re-sorted rows across the screen could jump the page several hundred pixels. Both are held in place now. ([#27337](https://github.com/hivecommons/hive/issues/27337))
+
+## 2026-12-27 (v6.442.5)
+
+### Changed
+
+- The hive now closes an issue itself when a worker it already trusts (one of the hive's own identities, a worker under an owner's account, or a contributor at the `trusted` tier or above) whose login is a proven identity — resolved by the hive's own lanes, or proved with `/api/contribute/reissue-token` — reports that nothing is left: the report must name merged pull requests, at least one of which mentions the issue, and the issue must have no unticked task-list box, no open sub-issue and no label that asks for a person. `hub.close_on_verified_report` (on by default) switches it off; a report from anyone else still asks the owner. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+- In the simple workflow, a pull request that is red only because its base branch is red is no longer offered to workers or put to the owner: its row says it waits for the base, and the existing base refresh updates it when the base is green again. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+
+### Fixed
+
+- On an issue done in parts, the hive now counts worker turns from the latest merged part, not the oldest, so it no longer asks a person "2 workers in a row left this without a pull request" after workers shipped parts of it. ([#27290](https://github.com/hivecommons/hive/issues/27290))
+
+## 2026-12-27 (v6.442.4)
+
+### Fixed
+
+- The Activity Monitor no longer shows a pull request as "Review · passed" or in the merge queue while a check on the same head is red: the row reads PR in progress, red, and when the workers' turns are spent its question names the failing checks. On a base branch with no required checks CI now reads red or green from the checks on the head instead of "unknown", and an advisory job that was cancelled or timed out (the mutation score) no longer counts as red. ([#27321](https://github.com/hivecommons/hive/issues/27321))
+- A pull request that reads *PR waiting* now always has an owner and a deadline: the row carries `pr_wait` (on offer to a worker, waiting for a contributor with the takeover time, waiting for a named outside thing with a re-check time, or held), and `consistency.by_rule` counts any row in none of these, or past its deadline, as `pr-waiting-without-owner-or-deadline`. In the simple workflow a draft the hive or an owner's account opened is offered to workers to finish or close once nothing has moved it for `hub.pr_wait_own_draft_idle` (default `30m`), and a head on which a worker found nothing to change and every check passed reads *Review* with the hive as its next mover instead of *waiting for a person* ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+## 2026-12-27 (v6.442.3)
+
+### Security
+
+- The role-generic lane worker (`scanner-worker.sh`) now confines its default agent turn with Claude Code's native OS sandbox — the same posture `just contribute-hive claude local` gives the relay — with the relay's own dependency preflight and escape hatches, so the scanner's lane poll defaults to every source wherever the turn is confined (sandbox, contributor container, credential broker) and to the lane-only list only where no boundary exists; the pre-create cover check also matches the issue rows a live hive actually sends (`issue_lane`), so it guards issue turns again (hivecommons/hive#26319).
+
+## 2026-12-27 (v6.442.2)
+
+### Fixed
+
+- Activity Monitor: the page also stays put when a row action re-sorts its row further down the list or by only a few places. The earlier fix held the view only when the row went to the head of the list; the rows that stayed are now found by comparing every row around the viewport instead of the first five ([#27342](https://github.com/hivecommons/hive/issues/27342)).
+
+## 2026-12-27 (v6.442.1)
+
+### Fixed
+
+- A draft pull request whose issue a merged pull request already closed is no longer skipped by the supersession sweep: prow's `do-not-merge/work-in-progress` label no longer counts as a hold, so the draft gets the usual notice, and where `supersession_sweep.close_contributor_prs` is turned on (still off by default) the hive closes it after the grace window. A pull request the hive leaves to an operator now always shows *Needs decision* with **Close as superseded by #N** in the Simple view, a *PR waiting* chevron's hover names who or what it waits for, and the item decision endpoint answers `400` naming any field it does not know (`dry_run`, say) instead of ignoring it and acting ([#27304](https://github.com/hivecommons/hive/issues/27304)).
+- The Activity monitor no longer jumps to the head of the list when a row action finishes and its toast appears: the refresh that follows an action re-sorts the row that was acted on, and the view pin used to chase that row wherever it landed; now only a row with its row menu open is followed. ([#27307](https://github.com/hivecommons/hive/issues/27307))
+- The Activity Monitor no longer asks for a decision on an issue that waits for another open issue or pull request, for an outside event, or for its own open child issues: the row reads *Open · blocked* with what it waits for, and asks only when the wait is not healthy (the blocker is done but the block is still on, two issues wait for each other, the wait is older than 14 days, nothing recorded says what it waits for, or it waits for you). On 2026-12-27 this was 23 of the 40 rows that asked the owner. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+
+## 2026-12-27 (v6.442.0)
+
+### Added
+
+- A hive can name the models Quorum asks its speech services for, through `meetings.transcribe_model` and `meetings.tts_model` (`HIVE_MEETINGS_TRANSCRIBE_MODEL` / `HIVE_MEETINGS_TTS_MODEL`, editable in Settings, Meetings beside the service URLs), passed to the Quorum child as `QUORUM_TRANSCRIBE_MODEL` / `QUORUM_TTS_MODEL`; empty keeps Quorum's own defaults, so an operator pointing `meetings.transcribe_url` at an OpenAI-compatible gateway in front of a local model can now name that model, and the setting is read once a Quorum release after v0.7.5 is pinned ([#27113](https://github.com/hivecommons/hive/issues/27113)).
+
+### Fixed
+
+- The Quiet, Busy and Surge text boxes in Settings now save the number that was typed instead of a value silently clamped to the gauge's width, which made a surge of 200 save as 31 or fail with "busy threshold (41) must be <= surge threshold (31)"; a bad value is refused with both numbers named, such as "Surge (60) must be greater than Busy (75)", and the server checks a one-threshold update against the stored thresholds of the other modes ([#27314](https://github.com/hivecommons/hive/issues/27314)).
+
+## 2026-12-27 (v6.441.1)
+
+### Changed
+
+- Hive's Quorum client and its health checks no longer route through `HTTP_PROXY`, so the per-boot bearer token and meeting content always go straight to Quorum; nothing changes for today's loopback Quorum, and this prepares running Quorum in its own pod ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
+### Fixed
+
+- Tagged Release now creates the ephemeral `release-gate/v<version>` scratch ref through the GitHub API, at the release-line commit the release commit is built on, before pushing the release commit onto it — the push updates an existing ref instead of creating a new one, so GitHub's workflow-file check no longer times out and a release is no longer wedged at the scratch-push step ([#27069](https://github.com/hivecommons/hive/issues/27069)).
+- A hive agent can no longer claim an issue that a lane worker already holds; before, both worked it, opened two pull requests, and the issue could be parked as if two workers had given up. ([#27288](https://github.com/hivecommons/hive/issues/27288))
+
+## 2026-12-27 (v6.441.0)
+
+### Added
+
+- Added an opt-in brokered contributor relay (`just contribute-k8s-brokered-relay`, `HIVE_CONTRIBUTOR_REMOTE_TASKS=1`): the hub websocket and every credential stay in a broker pod while each task's coding CLI runs in a task pod that holds none, using GitHub and the model only through the broker, scoped to the task's repositories ([#26330](https://github.com/hivecommons/hive/issues/26330)). It runs GitHub work only and declines Forgejo assignments (`forgejo_remote_tasks`).
+
+### Fixed
+
+- A lane worker keeps its claim when the hive only withholds the issue, for example while the worker's own pull request is open; before, the claim was released as if the issue had closed. ([#27287](https://github.com/hivecommons/hive/issues/27287))
+
+### Security
+
+- OpenHands relays no longer copy the whole `~/.openhands` into the agent container: `just contribute-hive openhands` and `hivectl relay start` stage only `agent_settings.json`, so `~/.openhands/conversations` — a full JSON transcript of every session the contributor has run on the machine — stays on the host and out of reach of an `--always-approve` agent working on third-party repositories, the same exposure #7836 closed for `~/.claude` ([#27282](https://github.com/hivecommons/hive/issues/27282)).
+
+## 2026-12-27 (v6.440.2)
+
+### Fixed
+
+- `hivectl hives add <hive> --relay <name> --backend bob` no longer asks for a model, because Bob picks its own and a made-up one was reported to the hub as Bob's, and starting that relay ignores an `AGENT_MODEL` exported in the shell; an older hivectl cannot read a profiles file with such a relay ([#27258](https://github.com/hivecommons/hive/issues/27258)).
+- The "Show who got work" button in the Hub settings now carries an experience tier like the settings next to it, which also clears a dashboard check that failed on every pull request. ([#27293](https://github.com/hivecommons/hive/issues/27293))
+
+## 2026-12-27 (v6.440.1)
+
+### Fixed
+
+- A pull request is no longer held back because an issue it closes or refers to is `blocked` waiting for that same pull request; the hive merges it, which ends the wait, instead of asking a maintainer to remove the label by hand ([#27065](https://github.com/hivecommons/hive/issues/27065)).
+
 ## 2026-12-27 (v6.440.0)
 
 ### Added

@@ -507,6 +507,24 @@ type HubConfig struct {
 	// (hivecommons/hive#26482). Unset is on; it has no effect in detailed
 	// mode. Resolved by SimpleParkedFixEnabled (workflow_mode.go).
 	SimpleParkedFix *bool `yaml:"simple_parked_fix,omitempty"`
+	// PRWaitOwnDraftIdle is how long a draft pull request the hive or one of
+	// its owners opened may go without an update before the simple workflow
+	// offers it to workers to finish or close (default 30m; "off" never
+	// offers it). Resolved by PRWaitOwnDraftIdleAfter (workflow_mode.go).
+	PRWaitOwnDraftIdle string `yaml:"pr_wait_own_draft_idle,omitempty"`
+	// PRWaitOfferLimit is how long a pull request may stay on offer with no
+	// worker taking it before the board counts it (default 30m). Resolved by
+	// EffectivePRWaitOfferLimit.
+	PRWaitOfferLimit string `yaml:"pr_wait_offer_limit,omitempty"`
+	// PRWaitRecheck is how long a pull request may wait for something outside
+	// the hive (a bot's next run, a run in progress) before the board counts
+	// it (default 1h). Resolved by EffectivePRWaitRecheck.
+	PRWaitRecheck string `yaml:"pr_wait_recheck,omitempty"`
+	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
+	// it trusts reports that nothing is left and every pull request the report
+	// cites is merged (hivecommons/hive#27312). Unset is on. Resolved by
+	// CloseOnVerifiedReportEnabled (close_verified_report.go).
+	CloseOnVerifiedReport *bool `yaml:"close_on_verified_report,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`

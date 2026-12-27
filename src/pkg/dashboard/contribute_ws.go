@@ -2293,6 +2293,10 @@ type ContributeWSHub struct {
 	// alreadyDoneMarker is the #8477 mutation seam; nil means use GHClient's
 	// comment + label and optional CloseIssue path. Tests substitute a fake path.
 	alreadyDoneMarker func(context.Context, string, int, ghpkg.IssueClaim, string, bool) error
+	// verifiedCloseForge is the seam for closing an issue on a worker's
+	// verified "nothing is left" report (contribute_verdict_close_verified.go);
+	// nil means use GHClient. Tests substitute a fixture.
+	verifiedCloseForge verifiedCloseForge
 	// issuePRClaimMarker is the #8876 pending-label seam for verified PR claims.
 	issuePRClaimMarker func(context.Context, string, int, ghpkg.IssueClaim) error
 	// toolingBlockedReleaser is the seam for lifting a `blocked` label a relay
@@ -6973,9 +6977,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// repo — not what settled it, and recording that as a
 				// settlement would be the wrong fact in the claim ledger.
 				if verdict == completionVerdictNoWorkNeeded {
-					go h.settleIssueFromVerdictWithEvidence(completedTask.Repo, completedTask.Number,
+					// reporterProven=false: the WS relay's only handshake
+					// credential is the registration token, whose login is
+					// self-asserted at the unauthenticated register endpoint,
+					// so the close demands the profile's GitHubVerifiedAt
+					// before this username counts as anybody (verifiedCloseReporterTrusted).
+					go h.settleThenCloseVerified(completedTask.Repo, completedTask.Number,
 						verdictReason, msg.VerdictReasonKind, msg.Evidence,
-						taskAssignedAt, s.contributor.profile.GitHubUsername)
+						taskAssignedAt, s.contributor.profile.GitHubUsername, false)
 				}
 				// A blocked verdict that names its blocker (owner/repo#N, #N, an
 				// issue or PR URL) is recorded as a native "blocked by" link or a

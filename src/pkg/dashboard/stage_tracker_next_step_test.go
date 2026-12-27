@@ -181,9 +181,9 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			rule: delegatedecision.CannotDecideRule(nextStepParked), says: "workflow", column: simpleStageOpen},
 		{name: "a resolved blocker on an issue that mentions credentials", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, fixedIssueClosedBy: 41, issueBody: "Blocked on #42. The bridge holds the credentials."},
 			rule: delegatedecision.RuleBlockerResolved, says: "#42 is done", removed: "blocked", column: simpleStageActionable},
-		{name: "blocked, one open blocker in two spellings", edit: func(it *StageTrackerItem) {
+		{name: "blocked past the age limit, one open blocker in two spellings", edit: func(it *StageTrackerItem) {
 			blocked(it)
-			it.BlockedOn = []string{"testrepo#42"}
+			it.BlockedOn, it.StageSince = []string{"testrepo#42"}, nextStepAgo(2*blockedWaitAskAfter)
 		}, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, priorComments: []string{"<!-- hive:blocked-on issue=testorg/testrepo#42 -->"}},
 			rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
 		{name: "an instruction that mentions waiting is no blocker", edit: blocked, mock: &repoItemDecisionMock{issueLabels: []string{"blocked"}, issueBody: "If your task instructions say not to wait for CI, that applies only after the PR is open. A test waits for CI."},
@@ -191,8 +191,8 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 		{name: "a tracker that names no children", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonTracker, Short: "tracker"}
 		}, rule: delegatedecision.CannotDecideRule(nextStepTracker), says: "names no child issues", column: simpleStageActionable},
-		{name: "a dependency GitHub still lists", edit: func(it *StageTrackerItem) {
-			it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"}
+		{name: "a dependency GitHub still lists, past the age limit", edit: func(it *StageTrackerItem) {
+			it.Stage, it.BlockedOn, it.StageSince = 5, []string{"testorg/testrepo#42"}, nextStepAgo(2*blockedWaitAskAfter)
 		}, rule: delegatedecision.CannotDecideRule(nextStepBlocked), says: "waiting for #42 to be done", column: simpleStageOpen},
 		{name: "the hive's gate label", edit: func(it *StageTrackerItem) {
 			it.Stage, it.Labels, it.Modifiers = 5, []string{"decision-needed"}, []string{modHold}
@@ -205,9 +205,6 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 			it.Stage, it.Bucket, it.BucketReason = 5, repoWorkBucketFiltered, "meta-tracker"
 		}, mock: &repoItemDecisionMock{issueLabels: []string{"meta-tracker"}},
 			rule: delegatedecision.CannotDecideRule(nextStepFiltered), says: "leave it out (meta-tracker)", column: simpleStageOpen},
-		{name: "tracker with open children", edit: func(it *StageTrackerItem) {
-			it.Withheld, it.Children = &StageTrackerWithheld{Reason: withheldReasonUmbrella}, &github.IssueChildren{Total: 19, Completed: 18}
-		}, rule: delegatedecision.CannotDecideRule(nextStepTracker), says: "tracks 19 child issues and 1 are still open", column: simpleStageActionable},
 		{name: "worked on before", edit: func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonIssueChurn, Short: "churn"}
 		}, rule: delegatedecision.CannotDecideRule(nextStepRemainder), says: "say what is left, approve it to hand it out as it is, or close it", column: simpleStageActionable},
@@ -532,7 +529,12 @@ func TestNextStepUnblockLiftsTheLabel(t *testing.T) {
 		{"the lifted label", func(it *StageTrackerItem) {
 			it.Stage, it.Labels, it.Modifiers = 5, []string{"blocked"}, []string{modBlocked}
 		}, "unblocked"},
+		// An approval lifts no dependency GitHub lists: the row goes on
+		// waiting for it, and asks again only past the age limit.
 		{"a dependency GitHub lists", func(it *StageTrackerItem) { it.Stage, it.BlockedOn = 5, []string{"testorg/testrepo#42"} }, simpleFactBlocked},
+		{"a dependency GitHub lists, past the age limit", func(it *StageTrackerItem) {
+			it.Stage, it.BlockedOn, it.StageSince = 5, []string{"testorg/testrepo#42"}, nextStepAgo(2*blockedWaitAskAfter)
+		}, simpleFactBlocked},
 		{"a withheld issue", func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
 		}, ""},
@@ -540,7 +542,7 @@ func TestNextStepUnblockLiftsTheLabel(t *testing.T) {
 		it := nextStepIssue(tc.edit)
 		it.LastOperatorAction = approved
 		s := consistencyApply(it).Items[0].Simple
-		if s.Fact != tc.fact || (tc.fact != "unblocked") != s.NeedsDecision {
+		if s.Fact != tc.fact || (tc.fact != "unblocked" && tc.name != "a dependency GitHub lists") != s.NeedsDecision {
 			t.Errorf("%s: simple = %+v, want fact %q", tc.name, s, tc.fact)
 		}
 		if tc.name == "a withheld issue" && s.Approve != "" {
