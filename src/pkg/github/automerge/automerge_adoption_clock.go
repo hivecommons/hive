@@ -131,8 +131,9 @@ type AdoptionVerdict struct {
 // under AdoptOfflineGrace from the attempt, with the same one-window
 // heartbeat cap, while the clanker stays offline or unregistered.
 func AutoAdoption(rec stagelabels.Record, head string, clock AdoptionClock, now time.Time, presence ContributorPresence, hasPresence bool) AdoptionVerdict {
-	start := rec.NudgeStart()
-	if head == "" || rec.NudgeHead != head || rec.NudgeCount == 0 || start.IsZero() {
+	started := rec.TakeoverClock()
+	start := started.Since
+	if head == "" || started.Head != head || !started.Started || start.IsZero() {
 		return AdoptionVerdict{}
 	}
 	if rec.Adopted(head) || rec.AdoptedInPlace() {
@@ -142,7 +143,7 @@ func AutoAdoption(rec stagelabels.Record, head string, clock AdoptionClock, now 
 	switch {
 	case !hasPresence:
 		grace := clock.graceOffline()
-		if rec.NudgeOnline {
+		if started.Online {
 			grace = clock.graceOnline()
 		}
 		v = AdoptionVerdict{Running: true, Reason: AdoptReasonGrace, At: start.Add(grace)}
@@ -158,6 +159,16 @@ func AutoAdoption(rec stagelabels.Record, head string, clock AdoptionClock, now 
 	}
 	v.Due = !now.Before(v.At)
 	return v
+}
+
+// DraftAdoption is AutoAdoption for a contributor's draft. A draft is not
+// nudged, so its clock counts from when it last moved (movedAt). A push GitHub
+// refused does not end the wait early: a draft waits for its author to go on,
+// not for a fix. The sweep and the tracker read this one function
+// (hivecommons/hive#27329).
+func DraftAdoption(head string, movedAt time.Time, clock AdoptionClock, now time.Time, presence ContributorPresence, hasPresence bool) AdoptionVerdict {
+	presence.PushHeld = false
+	return AutoAdoption(stagelabels.Record{DraftTakeoverHead: head, DraftMovedAt: movedAt}, head, clock, now, presence, hasPresence)
 }
 
 // AskTakeoverAt is when the hive takes a maintainer's pull request over under
@@ -178,7 +189,7 @@ func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, pre
 	switch {
 	case !hasPresence:
 		wait = clock.graceOffline()
-		if rec.NudgeOnline {
+		if rec.TakeoverClock().Online {
 			wait = clock.graceOnline()
 		}
 	case presence.Registered && presence.Online:

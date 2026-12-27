@@ -13,14 +13,16 @@ import (
 const effectiveModelsSortIssueQualityAdjusted = "issue_quality_adjusted"
 
 var effectiveIssueQualityBuckets = []string{
+	ghpkg.IssueSpecCodeGiven,
 	ghpkg.IssueSpecSpecified,
 	ghpkg.IssueSpecPartial,
 	ghpkg.IssueSpecBare,
 }
 
 // effectiveIssueQualityMix counts a row's merged PRs per issue-specification
-// grade. The four counts sum to the row's merged PRs.
+// grade. The five counts sum to the row's merged PRs.
 type effectiveIssueQualityMix struct {
+	CodeGiven int `json:"code_given"`
 	Specified int `json:"specified"`
 	Partial   int `json:"partial"`
 	Bare      int `json:"bare"`
@@ -29,6 +31,8 @@ type effectiveIssueQualityMix struct {
 
 func (m *effectiveIssueQualityMix) add(grade string) {
 	switch grade {
+	case ghpkg.IssueSpecCodeGiven:
+		m.CodeGiven++
 	case ghpkg.IssueSpecSpecified:
 		m.Specified++
 	case ghpkg.IssueSpecPartial:

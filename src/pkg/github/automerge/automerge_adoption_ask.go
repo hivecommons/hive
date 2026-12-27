@@ -31,7 +31,7 @@ func (c *Engine) askBeforeAdopting(ctx context.Context, store *stagelabels.Store
 	if obs.HeadSHA == "" || rec.AdoptAskedHead == obs.HeadSHA {
 		return 0, nil
 	}
-	asked := stagelabels.Record{AdoptAskedHead: obs.HeadSHA, AdoptAskedAt: now, NudgeOnline: rec.NudgeOnline}
+	asked := stagelabels.Record{AdoptAskedHead: obs.HeadSHA, AdoptAskedAt: now, NudgeOnline: rec.TakeoverClock().Online}
 	at, _ := AskTakeoverAt(asked, obs.HeadSHA, policy.AdoptionClock(), presence, hasPresence)
 	body := AdoptionAskComment(obs, at, policy.AdoptAskWait)
 	existing, err := c.findOwnMarkerComment(ctx, obs.Owner, obs.Repo, obs.Number, func(b string) bool {

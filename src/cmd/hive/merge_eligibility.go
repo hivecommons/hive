@@ -206,6 +206,7 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 			AdoptAfterOffline:         stage.Adoption.EffectiveAfterOffline(),
 			AdoptAfterUnregistered:    stage.Adoption.EffectiveAfterUnregistered(),
 			AdoptOfflineGrace:         stage.Adoption.EffectiveOfflineGrace(),
+			DraftTakeover:             cfg.Hub.DraftTakeoverEnabled(),
 			AdoptInPlace:              stage.Adoption.InPlaceEnabled(),
 			AdoptionStrictAttribution: stage.Adoption.StrictAttributionEnabled(),
 			AdoptionAutoMerge:         stage.Adoption.AutoMergeEnabled(),

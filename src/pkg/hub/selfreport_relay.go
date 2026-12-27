@@ -222,6 +222,23 @@ func selfReportNeedsDecisionLabel(hiveID string) string {
 	return config.DefaultNeedsDecisionLabel
 }
 
+// selfReportToken mints the token a relayed report is written with. The
+// reporting hive's own installation usually does not cover the hub's report
+// repo: GitHub still lets it open an issue there, because the repo is public,
+// but drops every label without an error. An observation then lands without its
+// park, is offered to contributors, and never closes on recovery, which looks
+// for the observation label (hivecommons/hive#27467). So a report for the hub's
+// own repo is written through a hive of that org first, as permission reports
+// are. A spoke may name any other repo, so there it keeps its own installation:
+// a relayed request must never borrow another org's write access.
+func (s *HubServer) selfReportToken(ctx context.Context, req selfReportRelayRequest) (string, string) {
+	if !strings.EqualFold(req.Repo, selfReportDefaultRepo) {
+		return mintHubFeedbackAppToken(ctx, s, req.HiveID)
+	}
+	owner, _, _ := splitHubRepo(selfReportDefaultRepo)
+	return s.permissionReportToken(ctx, owner, []permissionReportPending{{hiveID: req.HiveID}})
+}
+
 func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Request) {
 	if s.hubSecret == "" {
 		npsJSONError(w, "self-report ingest requires a configured hub secret", http.StatusServiceUnavailable)
@@ -263,7 +280,7 @@ func (s *HubServer) handleSelfReportIngest(w http.ResponseWriter, r *http.Reques
 		npsJSONError(w, "unknown hive - heartbeat first", http.StatusForbidden)
 		return
 	}
-	token, botLogin := mintHubFeedbackAppToken(r.Context(), s, req.HiveID)
+	token, botLogin := s.selfReportToken(r.Context(), req)
 	if token == "" {
 		npsJSONError(w, "hub GitHub App token is not configured", http.StatusServiceUnavailable)
 		return

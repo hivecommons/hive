@@ -219,7 +219,7 @@ func TestConvertSinceAndStableIDs(t *testing.T) {
 // schema/result.schema.json): required keys, enum values and no unknown
 // keys at each object the schema closes.
 func TestConvertOutputMatchesSchema(t *testing.T) {
-	raw, err := os.ReadFile("testdata/result.schema.json")
+	raw, err := os.ReadFile("result.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestConvertOutputMatchesSchema(t *testing.T) {
 // enum accepts, so an export can never fail the leaderboard's build
 // (hivecommons/benchmarks#156).
 func TestKnownHarnessesAcceptedBySchema(t *testing.T) {
-	raw, err := os.ReadFile("testdata/result.schema.json")
+	raw, err := os.ReadFile("result.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

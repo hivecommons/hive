@@ -11,6 +11,152 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.444.2)
+
+### Fixed
+
+- A contributor relay no longer adds `hive/already-done` to an issue whose worker asked for a decision, so the dashboard shows the question instead of offering to close unfinished work ([#27504](https://github.com/hivecommons/hive/issues/27504)).
+
+## 2026-12-27 (v6.444.1)
+
+### Changed
+
+- The Activity Monitor's chevrons say who is next: *Review · asks a person* when the review handed the decision to a person (it used to read *Review · passed*, which now always means approved), and *CI · re-running a check* while the hive re-runs a failed check ([#27275](https://github.com/hivecommons/hive/issues/27275)).
+
+## 2026-12-27 (v6.444.0)
+
+### Added
+
+- `read_surface.block_unlisted_repos` lets an operator make the GitHub proxy refuse a listed lane's reads of a repository in neither `project.repos` nor `project.reference_repos` — REST `/repos/<owner>/<repo>` paths, git fetch and clone, `repo:` search qualifiers and GraphQL `repository` fields — with a `403` that names `reference_repos`, so the agent keeps working instead of being paused by trajectory review afterwards ([#27484](https://github.com/hivecommons/hive/issues/27484)).
+
+### Fixed
+
+- A hive whose GitHub App installation is suspended no longer files each failing GitHub call (such as `failed to fetch check runs`) as an `unclassified_error_repeated` fleet issue; it is now recorded under the local-only `github_credentials_rejected` class, since only the installation's owner can lift the suspension ([#27498](https://github.com/hivecommons/hive/issues/27498)).
+
+## 2026-12-27 (v6.443.12)
+
+### Fixed
+
+- Approving a parked pull request with `/hive decision approve` no longer sends it straight back to a worker: the rework queue now skips a pull request whose current commit a person has approved when the only thing it was returned for is the hive reviewer's verdict (a person's standing GitHub review that requests changes still sends it back), so the pull request goes on to merge instead of being parked again ([#27474](https://github.com/hivecommons/hive/issues/27474)).
+
+## 2026-12-27 (v6.443.11)
+
+### Fixed
+
+- A draft pull request left by an ended task is no longer given to two workers at once, one fixing the draft and one working its issue, and an issue the live check refuses keeps its place for a preferred model instead of going to an unlisted one (#27488).
+
+## 2026-12-27 (v6.443.10)
+
+### Fixed
+
+- The Caveman install for per-user agents now gives git the hive's CA bundle, so on hives where the egress proxy's certificate is not in the system trust store the plugin's GitHub clone no longer fails certificate verification, which left the plugin unregistered and reinstalled at every launch ([#27485](https://github.com/hivecommons/hive/issues/27485)).
+
+## 2026-12-27 (v6.443.9)
+
+### Fixed
+
+- A contributor pull request that carries a second author's self-signed commits is now labelled `merge-method/merge` when a maintainer approved it from the hive dashboard or with `/hive decision approve`, not only through a GitHub review, so it lands with a merge commit instead of a squash the post-merge DCO monitor rejects ([#27431](https://github.com/hivecommons/hive/issues/27431)).
+
+## 2026-12-27 (v6.443.8)
+
+### Fixed
+
+- While the base branch is red on a test shard, a pull request whose `coverage` check fails only to report that shard is now held as `base-branch-red` instead of being sent back to its author, so workers are no longer handed a failure they cannot fix ([#27299](https://github.com/hivecommons/hive/issues/27299)).
+
+## 2026-12-27 (v6.443.7)
+
+### Fixed
+
+- The contributor model preference now compares idle relays of every role for a pull request's rework too, so a returned pull request is no longer handed to an unlisted model in one role while a relay on a preferred model that could push the fix waits in another ([#27426](https://github.com/hivecommons/hive/issues/27426)).
+- Relays get their answer quickly again when new issues have just been filed: the hive now remembers whether a new issue is still held for its owner instead of asking GitHub about it on every relay scan ([#27460](https://github.com/hivecommons/hive/issues/27460)).
+- Fleet reports the hub files for a hive outside the report repository's organization keep their labels, so a review-stall report stays parked for an owner and closes when the hive recovers, and its review queue depth counts the heads waiting for a reviewer instead of saying 0 ([#27467](https://github.com/hivecommons/hive/issues/27467)).
+
+## 2026-12-27 (v6.443.6)
+
+### Fixed
+
+- Model rankings now count fixes made before the first review, such as repairs of failing checks, so a pull request only counts as passed on the first try when it needed no fix after it was ready for review; stored results of the last 30 days are checked again in the background (#27443).
+
+## 2026-12-27 (v6.443.5)
+
+### Fixed
+
+- Model rankings no longer count a rework run against its model when there was nothing to fix; only a run whose pull request was fixed by the next rework run within a day is charged (#27442).
+
+## 2026-12-27 (v6.443.4)
+
+### Fixed
+
+- An issue whose worker marked it as waiting on an outside event keeps its recheck date when the worker's relay repeats the wait as an owner action or a follow-up issue within ten minutes, so it goes back to the queue on that date instead of staying parked on a person ([#27305](https://github.com/hivecommons/hive/issues/27305)).
+
+## 2026-12-27 (v6.443.3)
+
+### Fixed
+
+- An interactive contributor relay no longer starts the review of its own pull requests, which it does after every fifth finished task, while it takes no new work (`hivectl relay drain`, `relay intake --stop`, the quota reserve, an expired login): the review waits for the next fifth task ([#27440](https://github.com/hivecommons/hive/issues/27440)).
+- `hivectl relay status` now lists the review of its own pull requests that an interactive relay does after every fifth finished task (in `tasks`, with `role: review_round`), so the image auto-update waits for it instead of stopping the container halfway ([#27441](https://github.com/hivecommons/hive/issues/27441)).
+- Model rankings now show how often each model passed on the first try for easy, medium and hard changes, no longer count every pull request over 100 lines as hard, and tell apart issues that already contained the code (#27444).
+- Settings saved on the dashboard are no longer lost when a config file reload is waiting for the governor pass to finish; before, the older file replaced them a few minutes after the save, with no message (#27454).
+
+## 2026-12-27 (v6.443.2)
+
+### Fixed
+
+- A pull request no longer loses one of its three rework attempts when the contributor's relay refuses the fix without starting it, because `hivectl relay intake --stop` is in force or the relay is shutting down: it goes back in the queue and is offered again after 5 minutes ([#27439](https://github.com/hivecommons/hive/issues/27439)).
+
+## 2026-12-27 (v6.443.1)
+
+### Fixed
+
+- A Cline relay with the effort `max`, `minimal` or `ultra` no longer fails every task: Cline has no such effort, so the relay leaves it out and Cline works at its own default ([#27265](https://github.com/hivecommons/hive/issues/27265)).
+
+## 2026-12-27 (v6.443.0)
+
+### Added
+
+- The upgrade history now names who requested a manual upgrade (`startedBy`), on the hub and in each hive's `/api/version` and admin MCP `version_read`, so an operator can tell who caused a restart ([#27417](https://github.com/hivecommons/hive/issues/27417)).
+
+## 2026-12-27 (v6.442.23)
+
+### Changed
+
+- In the simple workflow, a contributor's draft that nothing has moved for the adoption wait is now taken over: the hive opens its own draft with the author's commits and sign-off, without pushing to the author's branch, and a worker finishes it. An idle relay, not only a lane worker, is now handed the hive's own stale draft ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+### Fixed
+
+- `hivectl ai-login claude` now sends `done` when Claude Code finishes or gives up without a pasted code, for example after its own browser page was approved, instead of waiting for a code for ever, and Claude Code no longer opens a second sign-in page beside the reported link ([#27418](https://github.com/hivecommons/hive/issues/27418)).
+- A contributor relay now reports the reasoning effort you set only when its AI tool gets it: `litellm`, `pi`, `goose` and other backends without an effort setting report `default`, so they no longer pass a hive's minimum effort they do not run at, and Oh My Pi now starts with your effort (`--thinking`) instead of only reporting it ([#27419](https://github.com/hivecommons/hive/issues/27419)).
+
+## 2026-12-27 (v6.442.22)
+
+### Fixed
+
+- A pull request the hive parked after 5 worker turns is offered to workers again when it starts to conflict with its base afterwards, instead of waiting for a person to send it back. ([#27386](https://github.com/hivecommons/hive/issues/27386))
+- Settings text boxes that take one entry per line show saved entries on separate lines again; before, the box showed them as one line and the next edit saved them as one entry ([#27389](https://github.com/hivecommons/hive/issues/27389)).
+- A changes-requested review now answers a pull request the hive parked after its worker turns ran out: the hive takes its own `needs-human` off and offers the pull request to workers again, instead of ignoring the review. ([#27396](https://github.com/hivecommons/hive/issues/27396))
+- A priority pull request that gave up the refresh slot of its base now waits its turn like any other until its head changes, so two priority pull requests that cannot merge in time no longer swap the slot between them while ordinary ones wait (hivecommons/hive#27404).
+- A UID map that exists but is corrupt or unreadable now logs a warning with the path and cause, instead of only reporting that no UID map was found before agents share the dev UID ([#27405](https://github.com/hivecommons/hive/issues/27405)).
+
+## 2026-12-27 (v6.442.21)
+
+### Fixed
+
+- A pull request that gave up the refresh slot of its base now waits until every pull request opened before that moment had its turn, so two pull requests can no longer swap the slot between them for hours while approved ones wait (hivecommons/hive#27268).
+
+## 2026-12-27 (v6.442.20)
+
+### Changed
+
+- Two more waiting pull requests now move on their own. With `auto_merge.ci_rerun.enabled` on, the hive re-runs the failed jobs of another bot's red pull request (up to `max_per_head` times, default 2) and then waits for the bot's next run. Under `governor.labels.stage.adoption.maintainer_policy: ask`, a question about a maintainer's pull request that nobody answers for as long as the author was given ends in the hive adopting it, and one comment on the pull request and its row say when; set `never` to keep the hive off maintainers' pull requests ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+## 2026-12-27 (v6.442.19)
+
+### Fixed
+
+- `v7 Sync` pins the external Crux module to the exact tip commit of `hivecommons/crux` `main` instead of `go get crux@main`. The Go module proxy caches branch names, so a sync that ran soon after a Crux port merged built against the commit before the port and failed ([#27380](https://github.com/hivecommons/hive/issues/27380)).
+- The contributor model preference now compares idle workers of every role that can take an issue, so a worker on a preferred model that has no role is no longer passed over for an unlisted model in the scanner role ([#27391](https://github.com/hivecommons/hive/issues/27391)).
+- A scanner started with `bin/reviewer-farm.sh` no longer takes pull requests that somebody else opened. It may not push to them, so each turn ended with the pull request parked as `needs-human` for every worker. They stay on the lane for a worker that can push. Restart a running farm to pick this up. ([#27399](https://github.com/hivecommons/hive/issues/27399))
+
 ## 2026-12-27 (v6.442.18)
 
 ### Fixed

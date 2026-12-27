@@ -24,6 +24,8 @@ const PRReworkCacheFile = "pr-rework-cache.json"
 // cached row cannot carry: 3 adds FirstPushCIPassed and MaintainerCommitsKnown
 // (#22347); 4 adds FixCommitAuthors, HiveFixerCommits, HiveFixerCommitsKnown,
 // and ReviewerPauseDelayed (#24046).
+// FirstPassChecked needs no bump: a row without it is checked again by
+// recheckStoredFirstPass.
 const prReworkCacheSchemaVersion = 4
 
 var (
@@ -151,6 +153,13 @@ func (c *Client) fetchPRRework(ctx context.Context, pr PullRequest) (PRReworkSta
 		return PRReworkStats{}, err
 	}
 	stats := BuildPRReworkStatsWithComments(pr, reviews, comments, commits)
+	if stats.FirstPass {
+		// A failed read keeps the review-based answer; recheckStoredFirstPass
+		// tries again later.
+		if fixes, err := c.fixCommitsWhileReady(ctx, pr, commits); err == nil {
+			stats.FirstPass, stats.FirstPassChecked = fixes == 0, true
+		}
+	}
 	stats.FirstPushCIPassed = c.firstPushCIPassed(ctx, pr, commits)
 	return stats, nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -229,7 +230,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			n++
 			continue
 		}
-		if rel, standing := ai.Record.QueueReleased(ai.Record.NudgeHead); standing && !rel.TakenAt.IsZero() {
+		if rel, standing := ai.Record.QueueReleased(ai.Record.TakeoverClock().Head); standing && !rel.TakenAt.IsZero() {
 			// A release a relay already took is never handed out twice, to
 			// any relay: this branch once re-offered it as ordinary rework,
 			// which left the row naming the earlier relay from the stale
@@ -249,10 +250,18 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			continue
 		}
 		if h.server != nil {
-			if _, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.NudgeHead); standing {
+			if _, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing {
 				// A worker already reported that this head needs no push.
 				continue
 			}
+		}
+		if reasonIsReviewerVerdict(ai.Record.Reason) &&
+			review.HumanApprovalFor(h.directionRequestsStore(), h.canonicalRepoKey(repo), number, ai.Record.TakeoverClock().Head) != nil {
+			// A person approved this head over the reviewer's verdict, so
+			// nobody owes a push. The record stays at 072 until the next
+			// stage pass reads the approval. A person's standing GitHub
+			// review still blocks the merge, so that ask is requeued.
+			continue
 		}
 		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {
 			// This relay's contributor cannot push the PR's branch: asking
@@ -261,7 +270,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			continue
 		}
 		// In the global queue model, push-held checks are done at dispatch time.
-		head := ai.Record.NudgeHead
+		head := ai.Record.TakeoverClock().Head
 		if !h.takeFixRecovery(ai.Key, head, now) {
 			continue
 		}
@@ -301,7 +310,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) (s
 		if store != nil {
 			rec, _ = store.Get(key)
 		}
-		if !fixRecoveryExhaustedAt(rec.ReworkRequeue, rec.NudgeHead, h.reworkRequeueMax()) {
+		if !fixRecoveryExhaustedAt(rec.ReworkRequeue, rec.TakeoverClock().Head, h.reworkRequeueMax()) {
 			return FleetReworkBlockedLostDelivery, time.Time{}
 		}
 		base := rec.LastNudgeAt

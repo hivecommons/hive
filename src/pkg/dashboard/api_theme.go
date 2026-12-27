@@ -158,6 +158,7 @@ func (s *Server) handleDashboardThemePut(w http.ResponseWriter, r *http.Request)
 		jsonError(w, "config unavailable", http.StatusInternalServerError)
 		return
 	}
+	config.MarkDashboardSave()
 	s.deps.Config.Dashboard.Theme = defaultDashboardThemeID(body.Theme)
 	s.deps.Config.Dashboard.ThemeOverrides = body.ThemeOverrides
 	// The theme keys are the back-compat alias of dashboard.skin: using them

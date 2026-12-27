@@ -1748,7 +1748,11 @@ A front that yielded rejoins **behind the other ready members** while its
 yield is younger than `front_green_within` and its head is the one it
 yielded at; a pull request parked for a person therefore does not take the
 slot back from one that can use it, and takes it only when nobody else is
-waiting. A new head clears that. It does not lose its age: the order among
+waiting. After that time it stands in line as if it had been opened when it yielded:
+every ready member opened before that has its turn first, and none opened
+later passes it. Its priority class does not count while that lasts, so two
+priority items cannot keep the slot between them; a priority item that has not
+yielded still leads. A new head clears that. The order among
 ready members is one comparator (`preparationTicketLess` in
 `automerge_merge_train_front.go`), the priority class first, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
@@ -3572,7 +3576,8 @@ request is parked at 085 as
 *required* check on an approved head (`check-cancelled:rerun`) is not governed
 by this switch.
 
-While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
+While a re-run is going the row reads *CI · re-running a check* in the Activity
+Monitor (`ci-rerun:running`). If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
@@ -3591,8 +3596,9 @@ such a run, up to 8 times (or `max_per_head`, if that is higher), when every job
 neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
 and no steps, and carries that annotation. The first re-run starts at once; each
 later one waits until 3 hours after the last attempt ended, because a shortage
-of a runner type can last for hours. The row reads `ci-rerun:running` while it
-waits. A run on the same head that timed out or ended `stale` is re-run with it,
+of a runner type can last for hours. While it waits the row reads *CI ·
+re-running a check* in the Activity Monitor (`ci-rerun:running`). A run on the
+same head that timed out or ended `stale` is re-run with it,
 within the `max_per_head` bound. Any other
 `failure` run on the head stops it, because that one needs a fix. Where GitHub
 refuses this re-run, or the write-back gate is closed, the row stays a failed

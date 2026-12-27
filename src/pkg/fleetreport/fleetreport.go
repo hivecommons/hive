@@ -475,6 +475,8 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //   - github_credentials_rejected: GitHub answered 401 Bad credentials, so
 //     the token this spoke uses was revoked, expired or is wrong. Only the
 //     operator can replace it; the WARN stays in the spoke's logs (#20621).
+//     A suspended App installation is kept here too: only its owner can lift
+//     the suspension (#27498).
 //   - github_app_statuses_permission_missing: the App is not granted Commit
 //     statuses write by default (#22015), so a refused prow/lgtm or PR gate
 //     status write is a configuration state of that installation. The hive

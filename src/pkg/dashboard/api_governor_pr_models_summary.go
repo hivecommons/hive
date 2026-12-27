@@ -78,8 +78,8 @@ const (
 	prModelSummaryRunConcern = 0.25
 
 	// prModelSummaryMinRateDenominator is the fewest runs (for the failure
-	// and nothing-to-ship factors) or rework runs with a known push (for the
-	// rework factor) a rate factor needs before it enters a score or the
+	// and nothing-to-ship factors) or rework runs that pushed or missed a fix
+	// (for the rework factor) a rate factor needs before it enters a score or the
 	// baseline. Below it the factor is left out: one rework run that pushed
 	// nothing made the pooled rework factor 0 and zeroed the baseline, so
 	// every row read Good and none could read Poor (#24701).
@@ -94,7 +94,7 @@ var prModelVerdictOrder = map[string]int{
 // prModelVerdictRule is the rule the summary applies, in plain words, served
 // with every summary so an operator or agent can read why a row got its
 // verdict.
-const prModelVerdictRule = "Each model (every harness, effort and setup that ran it, counted together) is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. The first-pass and merge rates are taken per repo: a row is compared with the PRs of the repos it worked in, weighted by its own share of PRs in each, so a model used mostly in a strict repo is not judged against lenient ones. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. A row that rests on one contributor (or mostly on one) says so and is never Good: it mostly measures that contributor. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded (every unknown or placeholder model is one \"model not recorded\" line); such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only. A run factor (failures and nothing to ship, or rework runs that pushed nothing) is left out of a row and of its baseline until it rests on at least 10 runs (rework runs with a known push), so one run cannot zero the baseline; while the baseline's low bound is 0 it is unavailable and no row is Good."
+const prModelVerdictRule = "Each model (every harness, effort and setup that ran it, counted together) is compared with this hive's baseline: the pooled first-pass merge rate times the pooled merge rate over decided PRs times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. The first-pass and merge rates are taken per repo: a row is compared with the PRs of the repos it worked in, weighted by its own share of PRs in each, so a model used mostly in a strict repo is not judged against lenient ones. Both the row and the baseline put every rate at its 95% Wilson bound; the verdict compares the row's low bound with the baseline's low bound, not its point estimate. Good: the row's whole interval is above that baseline low bound. Poor: the row's whole interval is below it. Mixed: otherwise. A row that rests on one contributor (or mostly on one) says so and is never Good: it mostly measures that contributor. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded (every unknown or placeholder model is one \"model not recorded\" line); such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass and merge factors of the baseline only. A run factor (failures and nothing to ship, or rework runs that missed a fix) is left out of a row and of its baseline until it rests on at least 10 runs (for the rework factor, rework runs that pushed or missed a fix), so one run cannot zero the baseline. A rework run missed a fix when it pushed nothing and the next rework run of the same PR, by anyone, pushed one within 24 hours; any other rework run that pushed nothing is not charged and not counted toward the 10. While the baseline's low bound is 0 it is unavailable and no row is Good."
 
 type governorPRModelsSummary struct {
 	Window string `json:"window"`
@@ -255,8 +255,8 @@ type prModelSummaryCounts struct {
 	closed              int
 	runs, failed, empty int
 	// The run split (#24302): verified PR runs and the no-PR runs that
-	// concluded something (none is charged), and the rework runs whose push is
-	// known with those that pushed nothing (charged by their own factor).
+	// concluded something (none is charged), and the rework runs that pushed
+	// or missed a fix with those that missed one (charged by their own factor).
 	verified, noWork, decision, blocked, wrongBase int
 	reworkKnown, reworkNoPush                      int
 }
@@ -284,7 +284,7 @@ func (c prModelSummaryCounts) hasRunFactors() bool {
 }
 
 // hasReworkFactor reports whether the rework no-push factor rests on enough
-// rework runs with a known push to enter the score (#24701).
+// rework runs that pushed or missed a fix to enter the score (#24701).
 func (c prModelSummaryCounts) hasReworkFactor() bool {
 	return c.reworkKnown >= prModelSummaryMinRateDenominator
 }
@@ -341,8 +341,8 @@ func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
 		low *= math.Max(0, 1-failHigh) * math.Max(0, 1-emptyHigh)
 		high *= math.Max(0, 1-failLow) * math.Max(0, 1-emptyLow)
 	}
-	// Rework runs that pushed nothing (#24302), over the rework runs whose
-	// push is known.
+	// Rework runs that missed a fix (#24302), over those that pushed or
+	// missed one.
 	if c.hasReworkFactor() {
 		rLow, rHigh, _ := wilsonInterval(c.reworkNoPush, c.reworkKnown)
 		low *= math.Max(0, 1-rHigh)

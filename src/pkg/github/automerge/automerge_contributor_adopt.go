@@ -74,9 +74,9 @@ var adoptHiveRunPattern = regexp.MustCompile(`(?im)^\s*Hive-Run\s*:\s*(?:[\w.-]+
 // The number must end before the note starts.
 var adoptRefsNotePattern = regexp.MustCompile(`(?im)^[ \t]*refs[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)[^\w\r\n][^\r\n]*\r?$`)
 
-// adoptionGrace returns the grace that applies to the record's first nudge.
+// adoptionGrace returns the grace that applies to the record's takeover clock.
 func adoptionGrace(rec stagelabels.Record, policy StageLabelPolicy) time.Duration {
-	if rec.NudgeOnline {
+	if rec.TakeoverClock().Online {
 		if policy.GraceOnline > 0 {
 			return policy.GraceOnline
 		}
@@ -237,11 +237,13 @@ func adoptionDue(rec stagelabels.Record, head string, policy StageLabelPolicy, n
 type adoptionWait struct {
 	red  bool
 	asks []string
+	// draft: the head is a draft that stopped moving; nothing was asked for.
+	draft bool
 }
 
 func adoptionWaitFor(obs stageObservation) adoptionWait {
 	checks, asks, _ := nudgeDiagnosisRouted(obs.Reason, obs.Detail, obs.Route)
-	return adoptionWait{red: len(checks) > 0, asks: asks}
+	return adoptionWait{red: len(checks) > 0, asks: asks, draft: obs.Draft}
 }
 
 // stayed is what stayed unresolved after the nudge.
@@ -278,6 +280,16 @@ func adoptionRetryReason(presence ContributorPresence, hasPresence bool) string 
 
 // adoptReasonText is the human-readable half of the adoption note.
 func adoptReasonText(reason string, grace time.Duration, online bool, wait adoptionWait) string {
+	if wait.draft {
+		switch reason {
+		case AdoptReasonGrace:
+			return "nothing has moved this draft for " + formatGrace(grace)
+		case AdoptReasonOffline:
+			return "nothing has moved this draft and your hive is offline"
+		case AdoptReasonUnregistered:
+			return "nothing has moved this draft and no hive of yours is registered here"
+		}
+	}
 	switch reason {
 	case AdoptReasonOffline:
 		return "your hive has been offline since the nudge"
@@ -568,6 +580,9 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 	b.WriteString("**Hive fix agent:** rebase this branch on `")
 	b.WriteString(nonEmpty(obs.BaseRef, "the base branch"))
 	b.WriteString("`, fix the failing checks / review asks, and push to THIS branch. Keep the original author's commits and their `Signed-off-by`; add your own sign-off on your commits. Do not open another PR.\n")
+	if obs.Draft {
+		fmt.Fprintf(&b, "\n**This is a draft:** #%d was unfinished when its author left it. Finish the work and mark this PR ready for review, or close it with a comment naming the merged pull request that already did its work.\n", obs.Number)
+	}
 	if rec.AdoptDiffFence != "" {
 		fmt.Fprintf(&b, "\n**Merge stays manual** (`%s`, carried from #%d): %s. The hive repairs CI here but will not merge this PR; a maintainer reviews and merges it once green. Do not remove the `%s` marker.\n", rec.AdoptDiffFence, obs.Number, nonEmpty(decisionCause(rec.AdoptDiffFence), "the contributor lane's diff fence tripped"), CarriedFenceMarkerPrefix)
 	}
@@ -645,6 +660,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted because GitHub refused the contributor's push to this repository"
 	}
 	switch {
+	case wait.draft:
+		return "adopted after nothing moved the draft for the takeover wait"
 	case wait.red && len(wait.asks) > 0:
 		return "adopted after CI went red and review asks went unaddressed, and the contributor was unavailable"
 	case len(wait.asks) > 0:
@@ -1058,7 +1075,11 @@ func ForkNotAdoptedComment(obs stageObservation, reason string, sat time.Duratio
 func forkNotAdoptedComment(obs stageObservation, reason string, sat time.Duration, block forkUpdateBlock) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s head=%s reason=%s -->\n", AdoptionStalledMarker, obs.HeadSHA, reason)
-	fmt.Fprintf(&b, "Head `%s` has waited on its author at `%s` for %s since the nudge (lane reason `%s`). The hive did not adopt it: it cannot push to this fork's branch, and it does not move a fork's commits into this repository for this head.\n\n", shortSHA(obs.HeadSHA), stagelabels.ReturnedToContributor.Label(), formatSat(sat), nonEmpty(obs.LaneReason, obs.Reason))
+	since := "since the nudge"
+	if obs.Draft {
+		since = "since the draft last moved"
+	}
+	fmt.Fprintf(&b, "Head `%s` has waited on its author at `%s` for %s %s (lane reason `%s`). The hive did not adopt it: it cannot push to this fork's branch, and it does not move a fork's commits into this repository for this head.\n\n", shortSHA(obs.HeadSHA), stagelabels.ReturnedToContributor.Label(), formatSat(sat), since, nonEmpty(obs.LaneReason, obs.Reason))
 	b.WriteString("**Blocker:** ")
 	b.WriteString(forkRehomeBlockerTextFor(obs, block))
 	b.WriteString("\n\n")
@@ -1387,7 +1408,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 	grace := adoptionGrace(rec, policy)
 	appLogin := strings.TrimSpace(c.transport.AppBotLogin())
 	canPushInPlace := false
-	if policy.AdoptInPlace && !requested && !forced {
+	if policy.AdoptInPlace && !requested && !forced && !obs.Draft {
 		// A fork head whose own diff leaves .github/workflows/ alone may be
 		// adopted in place without syncing the base (hivecommons/hive#22751).
 		headEditsWorkflows := err != nil || fence == contributorLaneReasonWorkflowPath
@@ -1463,7 +1484,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			store.MarkAdoptedForReview(key, obs.HeadSHA)
 		}
 		c.recordContributorAbandon(ctx, obs, reason, 0, now)
-		body := AdoptionInPlaceComment(obs, policy.HiveID, reason, grace, rec.NudgeOnline) + adoptionFenceNote(mergeFence)
+		body := AdoptionInPlaceComment(obs, policy.HiveID, reason, grace, rec.TakeoverClock().Online) + adoptionFenceNote(mergeFence)
 		if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
 			c.warn("stage labels: adoption comment failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 			return 0, err
@@ -1472,7 +1493,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		return 1, nil
 	}
 
-	online := rec.NudgeOnline
+	online := rec.TakeoverClock().Online
 	if forced && hasPresence {
 		// The forced note tells an online author the maintainer took over.
 		online = presence.Online
@@ -1702,12 +1723,18 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 			Inputs: claimInputs(prior, map[string]string{"base": obs.BaseRef, "supersedes": strconv.Itoa(number), "head_sha": obs.HeadSHA}),
 		}, func(ctx context.Context) (effects.Result, error) {
 			var apiErr error
-			created, _, apiErr = c.gh.PullRequests.Create(ctx, owner, repo, &gh.NewPullRequest{
+			copyPR := &gh.NewPullRequest{
 				Title: gh.Ptr(nonEmpty(strings.TrimSpace(obs.Title), fmt.Sprintf("Adopt #%d", number))),
 				Head:  gh.Ptr(branch),
 				Base:  gh.Ptr(obs.BaseRef),
 				Body:  gh.Ptr(signAdoptionCopyBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
-			})
+			}
+			if obs.Draft {
+				// Unfinished work: the merge lanes must not take the copy
+				// before a worker finished it (automerge_draft_takeover.go).
+				copyPR.Draft = gh.Ptr(true)
+			}
+			created, _, apiErr = c.gh.PullRequests.Create(ctx, owner, repo, copyPR)
 			if apiErr != nil {
 				return effects.Result{}, effects.NotApplied(apiErr)
 			}
@@ -3807,10 +3834,10 @@ func (c *Engine) supersedeRefusedFork(ctx context.Context, store *stagelabels.St
 // the number of comments posted.
 func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, now time.Time) (adoptionEscape, int, error) {
 	rec, ok := store.Get(key)
-	if !ok || obs.HeadSHA == "" || !rec.ForkRehomeRefused(obs.HeadSHA) || rec.AdoptionLive(obs.HeadSHA) || rec.NudgeHead != obs.HeadSHA {
+	if !ok || obs.HeadSHA == "" || !rec.ForkRehomeRefused(obs.HeadSHA) || rec.AdoptionLive(obs.HeadSHA) || rec.TakeoverClock().Head != obs.HeadSHA {
 		return adoptionEscape{}, 0, nil
 	}
-	start := rec.NudgeStart()
+	start := rec.TakeoverClock().Since
 	wait := stagelabels.Dwell(stagelabels.ReturnedToContributor, policy.Dwell)
 	reason := stagelabels.LaneReasonAdoptionStalledPrefix + adoptStallForkRehomeRefused
 	// since is when the author's turn began: the nudge, or a person's

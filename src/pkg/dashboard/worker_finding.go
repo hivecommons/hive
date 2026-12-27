@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -351,10 +352,23 @@ func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneCla
 
 // simpleSettlePRFinding keeps a head's finding in step with needs-human: it
 // notes that the label was seen, and lifts the finding once a person took the
-// label off again.
+// label off again. A spent-turns record whose head started to conflict after
+// the turns were spent is lifted here rather than in standingNoWork, because
+// only the row can say whether the conflict job is offered for it at all
+// (simpleParkedFix): a row that is never handed the rebase keeps its record,
+// so the CI lane's hold on it stands.
 func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now time.Time) (rec clankerLaneNoWork, standing bool) {
 	claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 	rec, standing = s.standingNoWork(claims, repo, it.Number, it.Head)
+	if standing && rec.Outcome == clankerLaneOutcomeUnmoved &&
+		(!simpleParked(it) || s.simpleParkedFix(it) == parkedFixRebase) &&
+		s.conflictSinceTurnsSpent(repo, it.Number, rec) {
+		// The turns were spent before there was a conflict to resolve.
+		if claims.liftNoWork(repo, it.Number, rec) {
+			slog.Info("lane: spent-turns record lifted", "repo", repo, "pr", it.Number, "head", rec.HeadSHA, "why", "the pull request now conflicts with its base")
+		}
+		return clankerLaneNoWork{}, false
+	}
 	switch {
 	case !standing:
 	case labelled && !rec.Asked:
