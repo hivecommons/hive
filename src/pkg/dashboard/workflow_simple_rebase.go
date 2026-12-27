@@ -173,8 +173,8 @@ const simpleRedChecksNamed = 3
 // stageTrackerRedChecks names the checks that make ci red, the real failures
 // first and alone when there are any.
 func stageTrackerRedChecks(ci StageTrackerActivity) []string {
-	if real := stageTrackerRealRedChecks(ci.ChecksFailing); len(real) > 0 {
-		return real
+	if tests := stageTrackerRealRedChecks(ci.ChecksFailing); len(tests) > 0 {
+		return tests
 	}
 	var out []string
 	for _, name := range append([]string{ci.Blocker}, ci.ChecksFailing...) {
