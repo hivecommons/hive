@@ -46,7 +46,7 @@ const (
 	scopeContributorClaim  = "contributor:claim"
 	scopeContributorSubmit = "contributor:submit"
 	// externalAgentTier and externalAgentMaxClaims are the fixed credential
-	// policy for every enrolled agent until #25286 adds per-scope state.
+	// policy for every enrolled agent: no stored record promotes one yet.
 	externalAgentTier      = "newcomer"
 	externalAgentMaxClaims = 1
 )
@@ -79,14 +79,14 @@ type externalJoinRequest struct {
 	tokenHash  [32]byte
 }
 
-// Enrollment credentials live in a separate namespace from relay and dashboard
-// credentials. A process restart invalidates all requests and issued tokens.
+// Enrollment credentials are separate from relay and dashboard ones; a restart ends them.
 type externalAgentJoin struct {
 	mu       sync.Mutex
 	requests map[string]*externalJoinRequest
 	starts   *rate.Limiter // global backstop, applied after the per-source limiter
 	startSrc *sourceLimiters
-	pollSrc  *sourceLimiters // unauthenticated poll and whoami traffic, per source
+	pollSrc  *sourceLimiters // poll, whoami and MCP traffic, per source
+	tools    *externalAgentTools
 }
 
 // sourceLimiters keeps one token bucket per source address so one caller
@@ -163,7 +163,7 @@ func (j *externalAgentJoin) authenticate(token, scope string, now time.Time) (ex
 	return externalAgentIdentity{}, false
 }
 
-// authenticateExternalAgent is the shared boundary for subsequent MCP tools.
+// authenticateExternalAgent is the shared boundary for contributor_mcp_tools.go.
 func (s *Server) authenticateExternalAgent(token, scope string) (externalAgentIdentity, bool) {
 	if s.externalAgentJoin == nil || s.deps == nil || s.deps.Config == nil || !s.deps.Config.Contribute.ExternalAgentJoin || !s.githubSignInEnabled() {
 		return externalAgentIdentity{}, false
@@ -422,4 +422,5 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		s.auditFromRequest(r, "external_agent_"+r.PathValue("decision"), req.Identity, "source="+req.Source+" started="+req.StartedAt.UTC().Format(time.RFC3339))
 		jsonResponse(w, req)
 	})
+	s.registerExternalAgentToolRoutes(enabled)
 }

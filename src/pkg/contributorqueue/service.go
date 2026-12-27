@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/contributortrust"
 	"github.com/hivecommons/hive/pkg/contributorusage"
 	"github.com/hivecommons/hive/pkg/hivelitequeue"
 )
@@ -18,10 +19,6 @@ import (
 const (
 	// DefaultTTL is how long a claim stands without a heartbeat.
 	DefaultTTL = 30 * time.Minute
-	// DefaultClaimCap is how many live claims one agent may hold through
-	// one writer. The count is this process's memory, so it is a
-	// per-writer limit: the trust layer (#25287) owns the cross-writer cap.
-	DefaultClaimCap = 3
 	// MaxTTL is the hard ceiling on a claim_task request; the service TTL
 	// (Options.TTL) caps it too when lower, because that is how long every ledger
 	// reader keeps a claim live.
@@ -66,9 +63,15 @@ type Issue struct {
 	URL       string
 	Labels    []string
 	Assignees []string
+	// Closed is set when the issue is no longer open; it may not be claimed.
+	Closed bool
 	// Comments are oldest first.
-	Comments  []Comment
-	UpdatedAt time.Time
+	Comments []Comment
+	// CommentsOmitted is set by ListIssues when the issue has comments the
+	// store did not read. The service reads them with Store.Issue when it
+	// needs them. Store.Issue never sets it.
+	CommentsOmitted bool
+	UpdatedAt       time.Time
 	// DueAt is the task's due date (its milestone's due_on on GitHub); zero
 	// when it has none. The usage takeover rule reads it.
 	DueAt time.Time
@@ -97,6 +100,11 @@ type PullRequest struct {
 // (github.com or its GHES host) and nothing else, so an agent cannot point
 // the service at a server of its choosing, and must report the PR's
 // repository as GitHub names it so Submit's repository check holds.
+//
+// AddIssueLabels with a stage label replaces the stage the issue carries when
+// the store writes stages through stagelabels.Enforce, so the old stage may
+// be gone before RemoveIssueLabel names it. Removing a label the issue does
+// not carry succeeds.
 type Store interface {
 	ListIssues(ctx context.Context, repo, label string) ([]Issue, error)
 	Issue(ctx context.Context, ref Ref) (Issue, error)
@@ -109,7 +117,8 @@ type Store interface {
 
 // Agent is the caller's identity as the enrollment layer established it:
 // `<sponsor>/<name>`, its trust tier, and the caps and repositories that
-// tier grants. A zero ClaimCap takes the service default.
+// tier grants. The effective cap is the tier's (contributortrust); a positive
+// ClaimCap may lower it, never raise it.
 //
 // Tier, ClaimCap and Repos are privileges the package trusts as given: the
 // caller must build an Agent server-side from the enrollment record, never
@@ -127,7 +136,8 @@ type Options struct {
 	// On a repository a hive-lite spoke serves it is capped at
 	// hivelitequeue.ClaimTTL, the lease length (spokeTTL).
 	TTL time.Duration
-	// ClaimCap is the per-agent live-claim cap; DefaultClaimCap when zero.
+	// ClaimCap, when positive, lowers every tier's live-claim cap to at most
+	// this many. The count is this process's memory, so the cap is per writer.
 	ClaimCap int
 	// AllowUnapproved lets list_tasks and claim_task take issues without
 	// approved-direction. Off by default: repository policy decides.
@@ -190,6 +200,9 @@ type Task struct {
 	Files []string `json:"files,omitempty"`
 	// TrustTierRequired is the lowest tier that may claim the item.
 	TrustTierRequired string `json:"trust_tier_required"`
+	// NoteRequired is set when the claim must carry a note saying why the
+	// issue is ready to work.
+	NoteRequired bool `json:"note_required,omitempty"`
 	// Scope is the size/* label's value, or "unknown".
 	Scope string `json:"scope"`
 }
@@ -242,9 +255,6 @@ func New(store Store, opts Options) *Service {
 	if opts.TTL <= 0 {
 		opts.TTL = DefaultTTL
 	}
-	if opts.ClaimCap <= 0 {
-		opts.ClaimCap = DefaultClaimCap
-	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -266,10 +276,13 @@ func (s *Service) record(agent string, ref Ref, action, detail string) {
 }
 
 func (s *Service) capFor(a Agent) int {
-	if a.ClaimCap > 0 {
-		return a.ClaimCap
+	limit := tierOf(a.Tier).ClaimCap()
+	for _, lower := range []int{a.ClaimCap, s.opts.ClaimCap} {
+		if lower > 0 && lower < limit {
+			limit = lower
+		}
 	}
-	return s.opts.ClaimCap
+	return limit
 }
 
 // liveCount counts the agent's live claims. Expired ones stay in memory
@@ -300,6 +313,15 @@ func checkAgent(agent Agent, repo string) error {
 	return &ErrRepoNotGranted{Agent: agent.ID, Repo: repo}
 }
 
+// Issue reads ref as the store has it, for a caller that must check its
+// labels before asking for a write. Only a granted repository is read.
+func (s *Service) Issue(ctx context.Context, agent Agent, ref Ref) (Issue, error) {
+	if err := checkAgent(agent, ref.Repo); err != nil {
+		return Issue{}, err
+	}
+	return s.store.Issue(ctx, ref)
+}
+
 // Claim takes ref for agent. It is an atomic compare-and-set against the
 // issue as GitHub shows it: the claim lands only while the issue is still
 // at stage/010-actionable with no live holder, or at stage/020-claimed
@@ -308,6 +330,12 @@ func checkAgent(agent Agent, repo string) error {
 // existing claim without writing. ttl <= 0 takes the service TTL; larger
 // than the service TTL (or MaxTTL) is clamped.
 func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Duration) (*Claim, error) {
+	return s.ClaimWithNote(ctx, agent, ref, ttl, "")
+}
+
+// ClaimWithNote is Claim with the agent's note, which the ledger comment
+// carries. An issue nobody triaged needs one (*ErrNoteRequired).
+func (s *Service) ClaimWithNote(ctx context.Context, agent Agent, ref Ref, ttl time.Duration, note string) (*Claim, error) {
 	if err := checkAgent(agent, ref.Repo); err != nil {
 		return nil, err
 	}
@@ -368,6 +396,9 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	if need := describe(is).TrustTierRequired; !tierAllows(agent.Tier, need) {
 		return nil, &ErrTier{Ref: ref, Agent: agent.ID, Have: agent.Tier, Required: need}
 	}
+	if contributortrust.ClaimNeedsNote(is.Labels) && strings.TrimSpace(note) == "" {
+		return nil, &ErrNoteRequired{Ref: ref}
+	}
 	if n, limit := s.liveCount(agent.ID, now), s.capFor(agent); n >= limit {
 		return nil, &ErrClaimCap{Agent: agent.ID, Cap: limit}
 	}
@@ -411,7 +442,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	// comment and puts the labels back (rollbackClaim) rather than leave an
 	// issue at stage/020 with no record any reader could expire.
 	expiry := now.Add(ttl)
-	id, err := s.store.CreateComment(ctx, ref, ledgerBody(agent.ID, now, expiry, statusClaimed, ""))
+	id, err := s.store.CreateComment(ctx, ref, ledgerBody(agent.ID, now, expiry, statusClaimed, note))
 	if err != nil {
 		return nil, err
 	}
@@ -442,12 +473,16 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	if restore {
 		remove = append(remove, HiveLiteActionableLabel)
 	}
+	// A failed write may have landed in part (the claimed-by label without
+	// the stage, the old stage already replaced), so the rollback restores
+	// every label the claim replaces; putting back one that never left is a
+	// no-op.
 	if err := s.store.AddIssueLabels(ctx, ref, StageClaimed, ClaimedByLabel); err != nil {
-		return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", false, nil))
+		return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", true, remove))
 	}
-	for i, l := range remove {
+	for _, l := range remove {
 		if err := s.store.RemoveIssueLabel(ctx, ref, l); err != nil {
-			return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", true, remove[:i]))
+			return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", true, remove))
 		}
 	}
 	c := &Claim{Ref: ref, Agent: agent.ID, ClaimedAt: now, ExpiresAt: expiry, LedgerID: id, restoreHiveLite: restore}
@@ -470,9 +505,9 @@ func (s *Service) withdraw(ctx context.Context, agent string, ref Ref, id int64,
 }
 
 // rollbackClaim undoes a claim that failed after its ledger comment
-// landed: the comment is withdrawn, the labels removed so far are put
-// back, and the claim's own labels are taken off when added says they
-// landed. Every step is attempted;
+// landed: the comment is withdrawn, the labels the claim replaces are put
+// back, and the claim's own labels are taken off when added says they may
+// have landed. Every step is attempted;
 // their errors are joined. Should a label write fail here the issue may be
 // left at stage/020 under the claimed-by label, but its newest claim
 // record is then this withdrawn marker, which staleClaim recognises, so
@@ -867,7 +902,13 @@ func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time
 // at `to` is not an illegal self-edge but a retry of a move whose label
 // writes landed before a later step (the ledger write) failed: the label
 // writes are re-applied idempotently so the caller can finish.
+//
+// An issue a person parked at stage/045 while it was claimed stays parked:
+// the claim ends, but giving work back is not an answer to the park.
 func (s *Service) move(ctx context.Context, ref Ref, labels []string, to string, extra []string, restoreHiveLite bool) error {
+	if to == StageActionable && Stage(labels) == StageNeedsDecision {
+		to, restoreHiveLite = StageNeedsDecision, false
+	}
 	var remove []string
 	if strings.EqualFold(Stage(labels), to) {
 		remove = stageLabelsExcept(labels, to)
@@ -995,6 +1036,14 @@ func (s *Service) ReapRepo(ctx context.Context, repo string) ([]Ref, error) {
 	var reaped []Ref
 	var errs []error
 	for _, is := range issues {
+		if !hasLabel(is.Labels, ClaimedByLabel) {
+			// Every contributor claim wears it; spare the comment read.
+			continue
+		}
+		if is, err = s.withComments(ctx, is); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		why := ""
 		stale, ok := staleClaim(is, s.opts.TTL, s.opts.LedgerAuthor, now)
 		if !ok {

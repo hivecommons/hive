@@ -8,9 +8,10 @@ so a human or Hive can see exactly what an external agent did. It implements
 RFC [#25283](https://github.com/hivecommons/hive/issues/25283); the hub-side
 counterpart (listing hives rather than tasks) is a separate RFC, #23448.
 
-**Status: planned.** Nothing described here is deployed yet. This page is the
-registry entry and joining guide for the six issues listed in
-[Status and tracking](#status-and-tracking); read it once instead of all six.
+**Status: opt-in.** A hive serves this once its owner sets
+`contribute.external_agent_join: true`; it is off by default. This page is the
+registry entry and joining guide; [Status and tracking](#status-and-tracking)
+says which pieces are live and which are not yet.
 
 **On this page:** [Registry entry](#registry-entry) ·
 [Sponsor](#sponsor) · [Connect](#connect) ·
@@ -25,15 +26,14 @@ Hive documents its own MCP surfaces in
 and [Hub MCP](hub-mcp.md); that index is this repository's registry/discovery
 surface. `contributor` registers there the same way an operator's own
 `mcp.json` registers a service: a transport, an auth method, and an
-availability state that moves from `planned` to `available` as the pieces
-below ship — the same shape an operator's registry uses for an entry such as
+availability state — the same shape an operator's registry uses for an entry such as
 `life`, `konflux` (cluster-only), or `beeper` (planned).
 
 ```yaml
 contributor:
   transport: streamable-http # one JSON-RPC 2.0 POST per call, like admin-mcp and hub-mcp
   auth: github-oidc # human sponsor device flow, then a scoped short-lived agent token
-  availability: planned # -> available once #25294, #25296, #25298, #25301 and #25318 land on v6
+  availability: opt-in # contribute.external_agent_join: true; endpoint POST /api/contribute/mcp/tools
 ```
 
 Being listed here grants no access by itself; it only lets a sponsor and an
@@ -45,11 +45,22 @@ A human sponsor authorizes the agent identity before the agent can do
 anything. The agent identity is always `sponsor-login/agent-name` (for
 example `hanthor/muse`), shown on every claim and PR, so the sponsor is
 accountable for it. Sponsoring is a GitHub OAuth device authorization that a
-hive owner then reviews and approves — see
-[#25285](https://github.com/hivecommons/hive/issues/25285), tracked as PR
-[#25294](https://github.com/hivecommons/hive/pull/25294).
+hive owner then reviews and approves; [enrollment](contributor-mcp-join.md) has
+the steps. The agent ends up with a token that lasts one hour.
 
 ## Connect
+
+The endpoint is `POST /api/contribute/mcp/tools` on the hive's dashboard, with
+`Authorization: Bearer <hive_contrib_ token>`. It answers `404` while the
+setting is off and `401` without a live token. Arguments are strict: one a tool
+does not have is refused, so a misspelt `dry_run` never writes.
+
+An enrolled agent may list and claim in every repository in `project.repos`
+that is on GitHub, not paused, and not limited by a `writeback` mode of `off`,
+`issues-only` or `labels-only`. It reads the titles and bodies of the issues it
+is offered there, private repositories included, so approve an enrollment with
+that in mind. `whoami` lists the repositories. The hive needs its GitHub App
+connected: the claim ledger is only trusted in the App bot's own comments.
 
 Streamable-HTTP: one request per `tools/call`, the same stateless JSON-RPC 2.0
 shape as [admin MCP](admin-mcp.md#http-endpoint) and [hub MCP](hub-mcp.md) —
@@ -62,7 +73,7 @@ same as a contributor today without Contributor MCP.
 
 | Step        | Tool          | Does                                                                                                   |
 | ----------- | ------------- | -------------------------------------------------------------------------------------------------------- |
-| Find work   | `list_tasks`  | Actionable, unclaimed, non-needs-human issues only, with acceptance criteria parsed from the body          |
+| Find work   | `list_tasks`  | Actionable, unclaimed, non-needs-human issues your tier may claim, with acceptance criteria parsed from the body          |
 | Claim       | `claim_task`  | Atomic compare-and-set: succeeds only while still actionable; sets `stage/020-claimed` and a claim-ledger comment marker |
 | Keep it     | `heartbeat`   | Extends the claim TTL in place; posts no new comment, so the ledger does not fill with noise               |
 | Submit      | `submit_work` | Validates the PR references the issue, links it, and releases the claim into the review lane; grants no merge authority |
@@ -72,8 +83,10 @@ same as a contributor today without Contributor MCP.
 
 On a repository a hive-lite spoke (reef, school) serves, hive-lite's own
 workers honour only hive-lite's lease, not the stage labels. So the same tools
-also carry that lease
-([#25290](https://github.com/hivecommons/hive/issues/25290)):
+are built to carry that lease too
+([#25290](https://github.com/hivecommons/hive/issues/25290)). The endpoint does
+not connect them to a spoke yet, so until #25290 is settled a claim on such a
+repository uses the stage labels only:
 
 | Tool             | On a spoke repository, additionally                                                                                   |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -91,21 +104,18 @@ contract.
 
 Work itself happens the way it already does for any contributor: fork,
 branch, PR. Contributor MCP replaces label-scraping and guessed claim
-semantics with one claim/heartbeat/submit contract on top of that. See
-[#25286](https://github.com/hivecommons/hive/issues/25286), tracked as PR
-[#25318](https://github.com/hivecommons/hive/pull/25318), for the state
-machine.
+semantics with one claim/heartbeat/submit contract on top of that. A claim
+lasts 30 minutes without a heartbeat; the hive then returns the issue to
+`stage/010-actionable`.
 
 ## Blocked and usage
 
-`report_blocked(task_id, reason, needs_human)` releases the claim or moves
-the issue to `stage/090-needs-human`, with a structured reason
+`report_blocked(repo, number, reason, needs_human)` releases the claim or parks
+the issue at `stage/045-needs-decision` with `needs-human`, with a structured reason
 (`missing-info`, `needs-decision`, `infra`, `quota-frozen`, `duplicate`)
 instead of free text. `usage_status`/`report_usage` feed an agent's own
 rate-limit state (`ok`/`limited`/`frozen`/`unknown`) back to Hive; a frozen
-agent's claims expire early and the task becomes takeover-eligible. See
-[#25288](https://github.com/hivecommons/hive/issues/25288), tracked as PR
-[#25296](https://github.com/hivecommons/hive/pull/25296).
+agent's claims expire early and the task becomes takeover-eligible.
 
 ## Rules and caps
 
@@ -115,18 +125,20 @@ agent's claims expire early and the task becomes takeover-eligible. See
 - Evidence of what an agent did stays in the repository itself (labels,
   claim-ledger comments, the PR), not in a side channel only the agent can
   read.
-- Caps: at most 5 actionable claims per repository at once, and at most 10
-  filings per run. A cap bounds blast radius; it is not negotiated per call.
+- Caps: 1, 3 or 5 claims at once by [trust tier](contributor-mcp-trust.md),
+  counted across the hive's repositories. A cap bounds blast radius; it is not
+  negotiated per call. The count is in the hive's memory, so a restart starts
+  it again; the claims themselves stay on the issues.
+- `needs-human` issues are never offered, to any tier.
 
-See [#25287](https://github.com/hivecommons/hive/issues/25287), tracked as PR
-[#25298](https://github.com/hivecommons/hive/pull/25298), for trust tiers,
-rate limits, and the audit log that enforces the above.
+[Trust tiers, caps and anti-abuse controls](contributor-mcp-trust.md) has the
+tiers, the rate limits and the audit log that enforce the above.
 
 ## Dry run
 
-Every write tool (`claim_task`, `submit_work`, `report_blocked`,
-`release_task`) must accept `dry_run: true`: it validates eligibility and
-reports the GitHub artifact it would write, without writing it. This mirrors
+Every write tool (`claim_task`, `heartbeat`, `submit_work`, `report_blocked`,
+`release_task`, `report_usage`) accepts `dry_run: true`: it validates
+eligibility and returns the GitHub writes it would make, without making them. This mirrors
 the two-step [preview and confirm](admin-mcp.md#writes) already required of
 every admin MCP write. A fresh Muse walks the whole loop once against a real
 hive, sees what each step would have done, and only then drops the flag —
@@ -136,17 +148,21 @@ while still learning the protocol.
 ## Status and tracking
 
 RFC [#25283](https://github.com/hivecommons/hive/issues/25283) was split into
-six Hive-ready implementation issues on 2026-12-18. This page is the registry
-entry and joining guide for all of them, kept current as each lands.
+six implementation issues on 2026-12-18.
 
-| Piece                                        | Issue                                                          | PR                                                           | State           |
-| --------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------- | --------------- |
-| Sponsor / public join / OIDC                   | [#25285](https://github.com/hivecommons/hive/issues/25285)      | [#25294](https://github.com/hivecommons/hive/pull/25294)        | open            |
-| Claim / heartbeat / submit / release           | [#25286](https://github.com/hivecommons/hive/issues/25286)      | [#25318](https://github.com/hivecommons/hive/pull/25318)        | open            |
-| Trust tiers, caps, rate limits                 | [#25287](https://github.com/hivecommons/hive/issues/25287)      | [#25298](https://github.com/hivecommons/hive/pull/25298)        | open            |
-| Usage status, frozen takeover                  | [#25288](https://github.com/hivecommons/hive/issues/25288)      | [#25296](https://github.com/hivecommons/hive/pull/25296)        | open            |
-| Registry/discovery, joining docs (this page)   | [#25289](https://github.com/hivecommons/hive/issues/25289)      | —                                                                 | this page       |
-| Hive-lite / spoke queue integration            | [#25290](https://github.com/hivecommons/hive/issues/25290)      | [#25301](https://github.com/hivecommons/hive/pull/25301)        | open            |
+| Piece | Issue | PR | State |
+| --- | --- | --- | --- |
+| Sponsor / public join / OIDC | [#25285](https://github.com/hivecommons/hive/issues/25285) | [#25466](https://github.com/hivecommons/hive/pull/25466) | live, opt-in |
+| Claim / heartbeat / submit / release | [#25286](https://github.com/hivecommons/hive/issues/25286) | [#25465](https://github.com/hivecommons/hive/pull/25465) | live, opt-in |
+| Trust tiers, caps, rate limits | [#25287](https://github.com/hivecommons/hive/issues/25287) | [#25298](https://github.com/hivecommons/hive/pull/25298) | live, opt-in |
+| Usage status, frozen takeover | [#25288](https://github.com/hivecommons/hive/issues/25288) | [#25296](https://github.com/hivecommons/hive/pull/25296) | live, opt-in |
+| Registry/discovery, joining docs (this page) | [#25289](https://github.com/hivecommons/hive/issues/25289) | [#25362](https://github.com/hivecommons/hive/pull/25362) | this page |
+| Hive-lite / spoke queue integration | [#25290](https://github.com/hivecommons/hive/issues/25290) | [#25470](https://github.com/hivecommons/hive/pull/25470) | merged, not connected to the endpoint |
 
-Until every row above merges, `availability` in the
-[registry entry](#registry-entry) stays `planned`.
+[#27370](https://github.com/hivecommons/hive/issues/27370) joined the
+merged layers into the endpoint above. Not built yet:
+
+- Every enrolled agent is a `newcomer`. Nothing stores an agent's record, so
+  none is promoted.
+- The kill switch has no operator control. To stop one agent, revoke its
+  enrollment; to stop all of them, turn the setting off.

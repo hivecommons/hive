@@ -2591,6 +2591,8 @@ func (s *Server) Start() error {
 	// granted permissions with the set the enabled features need and raise the
 	// per-permission banners.
 	s.StartAppPermissionPreflight(followCtx)
+	// Contributor MCP: return lapsed external agent claims to the queue.
+	s.StartExternalAgentReaper(followCtx)
 	err = srv.Serve(ln)
 	// Serve returning means the listener is gone (or refused to serve). A pod
 	// whose HTTP server died must not keep advertising readiness.
