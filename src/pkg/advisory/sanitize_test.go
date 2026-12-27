@@ -73,6 +73,21 @@ func TestNeutralizeMentions(t *testing.T) {
 			want: "```\nreviewers: alice\n```",
 		},
 		{
+			name: "inline code span of three backticks is not a fence",
+			in:   "``` x ``` @org/team\ncc @alice",
+			want: "``` x ``` `org`/team\ncc `alice`",
+		},
+		{
+			name: "mention on an indented fence-like paragraph line",
+			in:   "note\n    ``` @org/team",
+			want: "note\n    ``` org/team",
+		},
+		{
+			name: "mention directly after a backtick in a fence",
+			in:   "```\n`x`@alice\n```",
+			want: "```\n`x`alice\n```",
+		},
+		{
 			name: "bare @ with no username untouched",
 			in:   "an @ sign alone and a trailing @",
 			want: "an @ sign alone and a trailing @",

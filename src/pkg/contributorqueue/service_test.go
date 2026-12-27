@@ -1150,6 +1150,12 @@ func TestLedgerDefusesAgentMentions(t *testing.T) {
 		}
 	}
 
+	// Three backticks closed on the same line are an inline span, not a
+	// fence, so the mention after them is live.
+	if body := ledgerBody("a/b", t0, t0.Add(time.Hour), statusBlocked, "``` x ``` @myorg/oncall"); strings.Contains(body, "@") || !strings.Contains(body, "myorg") {
+		t.Errorf("ledger = %q, want no mention after an inline span", body)
+	}
+
 	st := newStore(actionable(1))
 	s, _ := newService(st, Options{})
 	ref := Ref{repo, 1}

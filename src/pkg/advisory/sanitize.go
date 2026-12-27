@@ -38,18 +38,41 @@ func NeutralizeMentions(text string) string {
 	lines := strings.Split(text, "\n")
 	inFence := false
 	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), codeFenceMarker) {
+		if isCodeFence(line) {
+			// The line itself is rewritten too: indented under a paragraph it
+			// is ordinary text to GitHub, and a mention on it would notify.
 			inFence = !inFence
+			lines[i] = dropMentionSigns(line)
 			continue
 		}
 		if inFence {
 			// Fenced code block: dropping the @ is the only safe rewrite.
-			lines[i] = mentionPattern.ReplaceAllString(line, "$1$2")
+			lines[i] = dropMentionSigns(line)
 			continue
 		}
 		lines[i] = neutralizeLine(line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// isCodeFence reports whether line opens or closes a backtick code fence. A
+// backtick after the leading run makes it an inline code span instead
+// (CommonMark: a backtick fence's info string cannot contain backticks), and
+// text after that span is live.
+func isCodeFence(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return strings.HasPrefix(trimmed, codeFenceMarker) && !strings.Contains(strings.TrimLeft(trimmed, "`"), "`")
+}
+
+// dropMentionSigns drops the @ of every mention in line and adds no
+// backticks. It splits on backticks so that a mention directly after one,
+// which mentionPattern skips, is caught as well.
+func dropMentionSigns(line string) string {
+	segs := strings.Split(line, "`")
+	for i, seg := range segs {
+		segs[i] = mentionPattern.ReplaceAllString(seg, "$1$2")
+	}
+	return strings.Join(segs, "`")
 }
 
 // neutralizeLine applies the mention rewrite to a single non-fence line,
