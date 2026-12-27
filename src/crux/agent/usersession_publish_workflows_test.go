@@ -319,6 +319,11 @@ func TestUserSessionWorkflowsCleanScriptFollowsTheBranch(t *testing.T) {
 	w.git(ws, "reset", "-q", "--hard", "HEAD~1")
 	w.git(ws, "rebase", "-q", "side")
 	accepted("a reset and a rebase")
+	w.git(ws, "checkout", "-q", "side")
+	w.git(ws, "checkout", "-q", "-")
+	w.git(ws, "checkout", "-q", "--detach")
+	w.git(ws, "checkout", "-q", branch)
+	accepted("switching away and back")
 
 	// Another session writes the group-writable ref in place: the owner, the
 	// mode and the inode stay as they were.
@@ -333,6 +338,36 @@ func TestUserSessionWorkflowsCleanScriptFollowsTheBranch(t *testing.T) {
 	w.commitFile(ws, "two", "2\n")
 	if _, err := w.scriptErr(script, clone, ws, branch, head()); err == nil {
 		t.Error("a commit on top of a planted one passed")
+	}
+}
+
+// A write to the branch while the session has another one checked out leaves no
+// gap in the reflog: the switch back logs the planted commit as its target.
+func TestUserSessionWorkflowsCleanScriptRefusesAWriteWhileAway(t *testing.T) {
+	for name, back := range map[string]func(w *realGitWorkspace, ws, branch string){
+		"checkout": func(w *realGitWorkspace, ws, branch string) { w.git(ws, "checkout", "-q", branch) },
+		"checkout and a commit": func(w *realGitWorkspace, ws, branch string) {
+			w.git(ws, "checkout", "-q", branch)
+			w.commitFile(ws, "two", "2\n")
+		},
+		"rebase":       func(w *realGitWorkspace, ws, branch string) { w.git(ws, "rebase", "-q", "topic", branch) },
+		"symbolic-ref": func(w *realGitWorkspace, ws, branch string) { w.git(ws, "symbolic-ref", "HEAD", "refs/heads/"+branch) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRealGitWorkspace(t)
+			branch := userSessionWorktreeBranch(testSessionID)
+			ws, _ := w.add("away", branch)
+			w.commitFile(ws, "one", "1\n")
+			w.git(ws, "checkout", "-q", "-b", "topic")
+			planted := w.git(ws, "commit-tree", "-p", "HEAD", "-m", "planted", "HEAD^{tree}")
+			if err := os.WriteFile(filepath.Join(w.clone, ".git", "refs", "heads", branch), []byte(planted+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			back(w, ws, branch)
+			if _, err := w.scriptErr(userSessionPushWorkflowsCleanScript, w.clone, ws, branch, w.git(ws, "rev-parse", "HEAD")); err == nil {
+				t.Error("a branch planted while the session was away passed")
+			}
+		})
 	}
 }
 

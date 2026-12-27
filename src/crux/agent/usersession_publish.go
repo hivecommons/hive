@@ -138,7 +138,12 @@ s=$(find "$ws" -xdev ! -user "$u" -print -quit)
 //     Git adds a line for every move this worktree makes (commit, amend,
 //     rebase, merge, reset, switch). When another session writes the branch,
 //     no line is added here, so the bundled commit is not the last one, or the
-//     session's next commit starts from a commit the log never reached;
+//     session's next commit starts from a commit the log never reached. While
+//     HEAD is on another branch a write leaves no gap, so the log must also
+//     find the branch where it left it: a switch back to any other commit, and
+//     a log that does not end on the branch, are refused. (A branch the
+//     session itself moved from elsewhere is refused too.) Object names are
+//     compared as strings; awk would take some for numbers;
 //   - the session's own branch is checked out and no tracked file has an
 //     uncommitted change. The status is captured first, so a git that cannot
 //     read the worktree fails the check instead of reading as clean.
@@ -149,10 +154,17 @@ clone=$1; ws=$2; b=$3; commit=$4
 owned
 s=$(find "$a" -maxdepth 0 -perm /077)
 if [ -n "$s" ]; then echo "hive: $a is open to other sessions" >&2; exit 1; fi
-if ! awk -v want="$commit" '
-  (NR == 1 && $1 !~ /^0+$/) || (NR > 1 && $1 != last) { gap = 1; exit }
-  { last = $2 }
-  END { exit (gap || NR == 0 || last != want) }' "$a/logs/HEAD"; then
+if ! awk -v want="$commit" -v to=" to $b" '
+  BEGIN { FS = "\t"; on = 1 }
+  { split($1, f, " "); old = f[1] ""; new = f[2] "" }
+  (NR == 1 && old !~ /^0+$/) || (NR > 1 && old != last "") { bad = 1; exit }
+  { last = new }
+  $2 ~ /^checkout: moving from / {
+    on = (substr($2, length($2) - length(to) + 1) == to)
+    if (on && new != tip "") { bad = 1; exit }
+  }
+  on { tip = new }
+  END { exit (bad || NR == 0 || !on || tip != want "") }' "$a/logs/HEAD"; then
   echo "hive: $b was moved outside this worktree, or its reflog is incomplete" >&2
   exit 1
 fi
@@ -169,8 +181,7 @@ fi`
 // tier (#26983 review). The sessions group shares the clone, so without this a
 // read-write user with their own session could repoint the owner's session ref
 // and ride the owner's next publish. It says nothing about the commit the
-// branch started from or merged; the caller's clone ledger covers the other
-// sessions of the same repository. Both halves fail closed; any doubt refuses
+// branch started from or merged; the caller's session ledger covers that. Both halves fail closed; any doubt refuses
 // the tier, and the caller falls back to the contributor tier, whose token
 // GitHub fences workflow files with.
 func (r *UserSessionRuntime) sessionBranchWorkflowsOwn(ctx context.Context, org, name, id string, uid int, branch, commit string) bool {

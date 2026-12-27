@@ -10,19 +10,22 @@ import (
 	"time"
 )
 
-// The clone ledger (hivecommons/hive#26983): for each workspace repository,
-// every session that ever opened a worktree of the hive's shared clone.
+// The clone ledger (hivecommons/hive#26983): every session this hive ever
+// started, by the workspace repository it opened in ("" for none).
 //
-// All sessions of a repository can write its clone's refs, the local default
-// branch included, so an owner's session may start from, or merge, what
-// another person's session wrote there. Nothing on disk shows that
-// afterwards. A publish may therefore use the Workflows token tier only while
-// the ledger shows that no session but a hive owner's has used the clone.
-// Session records cannot show it, because they go with the session; an entry
-// here is never removed.
+// All sessions run with one shared group, so a session of any repository, or
+// of none, can write the refs of every clone, the local default branch
+// included. An owner's session may then start from, or merge, what another
+// person's session wrote there, and nothing on disk shows it afterwards. A
+// publish may therefore use the Workflows token tier only while the ledger
+// shows no session on the whole hive but hive owners'. Session records cannot
+// show it, because they go with the session; an entry here is never removed.
 const (
 	sessionClonesFileName      = "session-clones.json"
 	sessionClonesCorruptSuffix = ".corrupt-"
+	// sessionClonesLostStoreID stands for the sessions of a sessions store
+	// that could not be read.
+	sessionClonesLostStoreID = "unreadable-sessions-store"
 )
 
 // sessionCloneHistory is what the ledger knows of one repository's clone.
@@ -78,6 +81,41 @@ func openSessionCloneLedger(dir string) *sessionCloneLedger {
 	return l
 }
 
+// adopt records every session of the store the ledger does not know, as one
+// that is not an owner's alone: it is from before the ledger, or from a release
+// without it that ran in between, and may still be running or be resumed. It
+// is held even when it cannot be saved; the next open adopts it again.
+func (l *sessionCloneLedger) adopt(repoByID map[string]string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stuck != nil {
+		return nil // grants nothing anyway, and is reported by loadErr
+	}
+	known := map[string]bool{}
+	for _, h := range l.clones {
+		for id := range h.Sessions {
+			known[id] = true
+		}
+	}
+	added := false
+	for id, repo := range repoByID {
+		if known[id] {
+			continue
+		}
+		h := l.clones[repo]
+		if h == nil {
+			h = &sessionCloneHistory{Sessions: map[string]bool{}}
+			l.clones[repo] = h
+		}
+		h.Sessions[id] = false
+		added = true
+	}
+	if !added {
+		return nil
+	}
+	return l.saveLocked()
+}
+
 // add records that session id opens in repo's clone. ownerAlone says a hive
 // owner alone can use the session; cloneAbsent, that the clone is not on disk
 // yet. A session already recorded keeps what was recorded. The caller must not
@@ -97,11 +135,9 @@ func (l *sessionCloneLedger) share(repo, id string) error {
 }
 
 // change applies fn to a copy of repo's history and keeps it only once it is
-// saved. A session without a workspace repository uses no clone.
+// saved. A session without a workspace repository is recorded too: it can
+// write every clone.
 func (l *sessionCloneLedger) change(repo string, fn func(*sessionCloneHistory)) error {
-	if repo == "" {
-		return nil
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.stuck != nil {
@@ -128,19 +164,21 @@ func (l *sessionCloneLedger) change(repo string, fn func(*sessionCloneHistory)) 
 	return nil
 }
 
-// ownersOnly reports whether the ledger shows that session id, and every other
-// session that ever used repo's clone, was a hive owner's alone. A clone it
-// does not know, or whose history is incomplete, is refused.
+// ownersOnly reports whether the ledger shows that session id, which opened in
+// repo's clone, and every other session on this hive were a hive owner's alone.
+// A clone it does not know, or whose history is incomplete, is refused.
 func (l *sessionCloneLedger) ownersOnly(repo, id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	h := l.clones[repo]
-	if h == nil || !h.Complete || !h.Sessions[id] {
+	if repo == "" || h == nil || !h.Complete || !h.Sessions[id] {
 		return false
 	}
-	for _, ownerAlone := range h.Sessions {
-		if !ownerAlone {
-			return false
+	for _, other := range l.clones {
+		for _, ownerAlone := range other.Sessions {
+			if !ownerAlone {
+				return false
+			}
 		}
 	}
 	return true

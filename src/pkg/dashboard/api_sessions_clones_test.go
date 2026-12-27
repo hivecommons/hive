@@ -11,6 +11,19 @@ import (
 
 const cloneLedgerTestRepo = "acme/widgets"
 
+// createIn creates a session of c on repo ("" for no repository).
+func createIn(t *testing.T, e *sessionTestEnv, c sessionCaller, repo string) {
+	t.Helper()
+	cfg := &e.s.deps.Config.Dashboard.Sessions
+	was := cfg.WorkspaceRepo
+	cfg.WorkspaceRepo = repo
+	defer func() { cfg.WorkspaceRepo = was }()
+	id := e.create(t, c, "theirs")
+	if rec, _ := e.s.sessionStoreOrNil().get(id); rec.WorkspaceRepo != repo {
+		t.Fatalf("the session opened in %q, want %q", rec.WorkspaceRepo, repo)
+	}
+}
+
 // ownerPublishWorkflows publishes the owner's session id and returns whether
 // the push asked for the Workflows tier.
 func ownerPublishWorkflows(t *testing.T, e *sessionTestEnv, p *fakePushRuntime, id string) bool {
@@ -25,10 +38,10 @@ func ownerPublishWorkflows(t *testing.T, e *sessionTestEnv, p *fakePushRuntime, 
 	return p.workflows[before]
 }
 
-// Every session of a repository can write its shared clone, so an owner's
-// publish gets the Workflows tier only while no session but an owner's has
-// ever used that clone (#26983).
-func TestSessionPublishWorkflowsNeedsACloneOnlyOwnersUsed(t *testing.T) {
+// Every session on the hive can write every shared clone, so an owner's publish
+// gets the Workflows tier only while the hive has never had a session but an
+// owner's (#26983).
+func TestSessionPublishWorkflowsNeedsAHiveOnlyOwnersUsed(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		other func(t *testing.T, e *sessionTestEnv)
@@ -42,6 +55,15 @@ func TestSessionPublishWorkflowsNeedsACloneOnlyOwnersUsed(t *testing.T) {
 			if err := e.s.sessionStoreOrNil().remove(id); err != nil {
 				t.Fatal(err)
 			}
+		}, false},
+		{"a read-write user's session on another repository", func(t *testing.T, e *sessionTestEnv) {
+			createIn(t, e, callerRW, "acme/other")
+		}, false},
+		{"another owner's session on another repository", func(t *testing.T, e *sessionTestEnv) {
+			createIn(t, e, callerOwner2, "acme/other")
+		}, true},
+		{"a read-write user's session without a repository", func(t *testing.T, e *sessionTestEnv) {
+			createIn(t, e, callerRW, "")
 		}, false},
 		{"an owner's session shared from the start", func(t *testing.T, e *sessionTestEnv) { e.createShared(t, callerOwner2, "theirs") }, false},
 		{"an owner's session that was shared for a while", func(t *testing.T, e *sessionTestEnv) {
@@ -147,10 +169,10 @@ func TestSessionCloneLedger(t *testing.T) {
 	}
 	mustAdd(l, cloneLedgerTestRepo, "a", true, true)
 	mustAdd(l, cloneLedgerTestRepo, "b", true, false)
-	mustAdd(l, "acme/other", "c", false, true)
-	mustAdd(l, "", "d", false, true)
+	mustAdd(l, "acme/other", "c", true, true)
+	mustAdd(l, "", "d", true, false)
 
-	// It survives a restart, and another repository's sessions do not count.
+	// It survives a restart.
 	l = openSessionCloneLedger(dir)
 	if !l.ownersOnly(cloneLedgerTestRepo, "a") || !l.ownersOnly(cloneLedgerTestRepo, "b") {
 		t.Error("a clone only owners used was refused after a reload")
@@ -158,17 +180,70 @@ func TestSessionCloneLedger(t *testing.T) {
 	if l.ownersOnly(cloneLedgerTestRepo, "unrecorded") {
 		t.Error("a session the ledger does not know passed")
 	}
+	if l.ownersOnly("", "d") {
+		t.Error("a session without a repository passed")
+	}
 	if fi, err := os.Stat(l.path); err != nil || fi.Mode().Perm() != sessionsStoreFileMode {
 		t.Errorf("ledger file = %v, %v; want mode %o", fi, err, sessionsStoreFileMode)
 	}
 
 	// Sharing is for good: neither a second add nor a reload undoes it.
-	if err := l.share(cloneLedgerTestRepo, "b"); err != nil {
+	if err := l.share("acme/other", "c"); err != nil {
 		t.Fatal(err)
 	}
-	mustAdd(l, cloneLedgerTestRepo, "b", true, true)
+	mustAdd(l, "acme/other", "c", true, true)
 	if openSessionCloneLedger(dir).ownersOnly(cloneLedgerTestRepo, "a") {
-		t.Error("a clone a shared session used passed")
+		t.Error("a clone passed on a hive that has a shared session")
+	}
+}
+
+// A session in the store that the ledger does not know, from before it or from
+// a release without it that ran in between, takes the hive off the tier.
+func TestSessionCloneLedgerAdoptsUnknownSessions(t *testing.T) {
+	dir := t.TempDir()
+	l := openSessionCloneLedger(dir)
+	if err := l.add(cloneLedgerTestRepo, "a", true, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.adopt(map[string]string{"a": cloneLedgerTestRepo}); err != nil {
+		t.Fatal(err)
+	}
+	if !l.ownersOnly(cloneLedgerTestRepo, "a") {
+		t.Fatal("adopting a session the ledger knows changed it")
+	}
+	if err := l.adopt(map[string]string{"a": cloneLedgerTestRepo, "old": ""}); err != nil {
+		t.Fatal(err)
+	}
+	for name, l := range map[string]*sessionCloneLedger{"now": l, "after a restart": openSessionCloneLedger(dir)} {
+		if l.ownersOnly(cloneLedgerTestRepo, "a") {
+			t.Errorf("%s: a hive with a session nobody recorded passed", name)
+		}
+	}
+}
+
+// The store is compared with the ledger when the dashboard opens it.
+func TestSessionStoreOpenAdoptsUnknownSessions(t *testing.T) {
+	for name, store := range map[string]string{
+		"a session from before the ledger": `[{"id":"` + publishTestSessionID + `","status":"ended"}]`,
+		"an unreadable store":              `not json`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, sessionsStoreFileName), []byte(store), sessionsStoreFileMode); err != nil {
+				t.Fatal(err)
+			}
+			e := newSessionTestEnvInDir(t, dir)
+			st := e.s.sessionStoreOrNil()
+			if st == nil {
+				t.Fatal("no store")
+			}
+			if err := st.clones.add(cloneLedgerTestRepo, "new", true, true); err != nil {
+				t.Fatal(err)
+			}
+			if st.clones.ownersOnly(cloneLedgerTestRepo, "new") {
+				t.Error("an owner's new session got the Workflows tier")
+			}
+		})
 	}
 }
 

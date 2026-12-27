@@ -1075,25 +1075,24 @@ importance:
   holds; otherwise the push falls back to the contributor tier:
   - a hive owner publishes a session they created that was never shared (one
     with no recorded sharing history counts as shared);
-  - no session but a hive owner's has ever used the hive's clone of that
-    repository. Every session of a repository can write the clone's branches,
-    so an owner's session could start from, or merge, what another person's
-    session put there. The hive keeps a ledger of the sessions that used each
-    clone (`session-clones.json` in the sessions directory). A deleted session
-    stays in it, and an owner's session that is or was shared, and a jam
-    session, count as another person's. A clone made before the ledger has an
-    unknown history and is refused;
+  - the hive has never had a session but hive owners'. All sessions share one
+    group, so a session of any repository can write the branches of every
+    clone, and an owner's session could start from, or merge, what another
+    person's session put there. The hive keeps a ledger of every session it
+    started (`session-clones.json` in the sessions directory). A deleted
+    session stays in it, and an owner's session that is or was shared, a jam
+    session, and any session from before the ledger count as another person's.
+    So one session of a read-write user turns this off for the whole hive;
+  - the hive made its clone of the repository after the ledger. An older clone
+    has an unknown history;
   - the session's branch was moved only from the session's own worktree. Other
     sessions can write the branch ref, so the hive compares it with the
-    worktree's own `HEAD` reflog, which no other session can write: the reflog
+    worktree's own `HEAD` reflog, which no other session can write. The reflog
     must run without a gap from the branch's creation to the commit being
-    pushed. The worktree must also hold no file of another uid, and be on its
-    own branch with nothing uncommitted.
+    pushed, and each switch back to the branch must find it where the session
+    left it. The worktree must also hold no file of another uid, and be on its
+    own branch with no uncommitted change to a tracked file.
 
-  **What this does not cover:** the sessions group is the same for every
-  repository, so a session of *another* repository can also write this clone's
-  shared branches, such as its local default branch. An owner's session that
-  starts from or merges a branch changed that way passes these checks.
   GitHub enforces the refusal of a contributor-tier push, not the hive: on another
   forge, such as Forgejo, what the push token may change is up to how the
   operator set up that token. See

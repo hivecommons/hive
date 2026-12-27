@@ -235,6 +235,18 @@ func (s *Server) sessionStoreOrNil() *sessionStore {
 		if st.clones.loadErr != nil && s.logger != nil {
 			s.logger.Error("session clone ledger unreadable; publishes from existing clones cannot change workflow files", "error", errors.Join(st.clones.loadErr, st.clones.stuck))
 		}
+		// Every session the ledger missed counts as another person's, and so
+		// does a store that could not be read.
+		repoByID := map[string]string{}
+		for _, rec := range st.list() {
+			repoByID[rec.ID] = rec.WorkspaceRepo
+		}
+		if st.loadErr != nil {
+			repoByID[sessionClonesLostStoreID] = ""
+		}
+		if err := st.clones.adopt(repoByID); err != nil && s.logger != nil {
+			s.logger.Error("session clone ledger not saved; trying again at the next start", "error", err)
+		}
 		s.sessionStore = st
 	})
 	return s.sessionStore

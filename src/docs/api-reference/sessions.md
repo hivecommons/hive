@@ -203,8 +203,9 @@ With `"push": true` the hive pushes `refs/heads/hive-session/<id>` of the shared
 A branch that changes files under `.github/workflows/` needs a token with GitHub's Workflows permission. The hive asks for one (the `trusted` tier) only when all of these hold:
 
 - The person publishing is a hive owner, and the session was never shared. Every read-write user may type into a shared session, and unsharing it does not change that. A session created before the hive recorded sharing history counts as shared.
-- No session but a hive owner's has ever used the hive's clone of the repository, because every session of a repository can write that clone's branches. Deleted sessions count, and so do jam sessions and an owner's session that is or was shared. A clone made before this was recorded is refused.
-- The session's branch was moved only from the session's own worktree, and the worktree is clean on that branch. The hive reads this from the worktree's `HEAD` reflog, so turning reflogs off or expiring them also refuses the token.
+- The hive has never had a session but hive owners', on any repository, because every session can write the branches of every clone. Deleted sessions count, and so do jam sessions, an owner's session that is or was shared, and sessions from before this was recorded.
+- The hive made its clone of the repository after it began recording this.
+- The session's branch was moved only from the session's own worktree, and that worktree is on the branch with no uncommitted change to a tracked file. The hive reads the moves from the worktree's `HEAD` reflog. Turning reflogs off, expiring them, or moving the branch while another one is checked out (`git branch -f`) also refuses the token.
 
 Otherwise the hive uses the `contributor` tier, and GitHub refuses the push, as it also does when the hive's GitHub App does not have Workflows: write. In all cases the error says so and nothing is filed: commit or clean uncommitted work, or push the branch yourself with a login that may change workflows, then publish again.
 
