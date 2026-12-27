@@ -509,8 +509,8 @@ resolve_agent_sandbox
 # issue_lane, leaving public issue text to a relay pool: the hub's one-issue
 # and one-fixer rules, not a client-side allowlist, keep a relay and this
 # worker off the same item either way. The scanner narrows to the lane-only
-# list; every other role gets that list plus the queue and turn sources its
-# own lane may serve, so a role on an issue lane (quality, guide, ...) fails
+# list; every other role gets one fixed list of every source except
+# issue_lane, so a role on an issue lane (quality, guide, ...) fails
 # closed on issue rows the same way — the narrowing is held by the row's
 # source, not the role's name, because the launcher's `serves-issues`
 # preflight (bin/clanker-run.sh) answered for its own environment and this
@@ -2045,7 +2045,7 @@ lane_print() {
 }
 
 usage() {
-  sed -n '2,83p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,88p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # serves_issues: would this worker, as configured, claim issue_lane rows (public

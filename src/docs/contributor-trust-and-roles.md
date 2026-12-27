@@ -224,9 +224,8 @@ reviewer role runs `bin/reviewer-farm.sh worker <id>`, a role whose hive lane is
 `ci_queue` (ci-maintainer) or `adjudication_queue` (adjudicator) runs the
 role-generic lane worker `bin/scanner-worker.sh run`, as does the scanner
 (`issue_lane`) whose turn that worker can confine, the backend is `claude` and a
-worker token is readable (`HIVE_CLANKER_ISSUE_ROLES=relay` turns this off), and
-every other role runs
-the relay through `just contribute-hive <backend> local` with `HIVE_AGENT_ROLE`
+worker token is readable (`HIVE_CLANKER_ISSUE_ROLES=relay` turns this off).
+Every other role runs the relay through `just contribute-hive <backend> local` with `HIVE_AGENT_ROLE`
 and `HIVE_CONTRIBUTOR_INSTANCE` set to `<role>-<n>` — including the issue roles
 other than the scanner, because the worker's issue turn runs one policy
 (`HIVE_SCANNER_POLICY`, default the scanner's) while the relay's payload

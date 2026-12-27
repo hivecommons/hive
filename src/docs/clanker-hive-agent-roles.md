@@ -1772,9 +1772,9 @@ The lane carries the same sources the websocket relay serves
 (`fix_review`/`fix_conflict`/`fix_ci`) and the scanner's stale-claim
 takeovers (`stale_claim`); the fixing and stale-claim rows are never served
 by `selectTask`/`selectFixTask`. The worker's REST poll defaults to every
-source wherever its agent turn is confined, and to the lane-only list
-(`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`) wherever
-it is not:
+source wherever its agent turn is confined, and drops `issue_lane` wherever
+it is not (for the scanner, to the lane-only list
+`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`):
 
 - **Confined, the default on a host**: the worker's own default launch (no
   `HIVE_SCANNER_AGENT_CMD`, the claude binary) runs every turn with the same
@@ -1796,8 +1796,7 @@ it is not:
 - **Not confined**: a custom `HIVE_SCANNER_AGENT_CMD`, another agent binary,
   a host the sandbox cannot run on, or the opt-out above. The default drops
   `issue_lane` — for the scanner the lane-only list, for any other role that
-  may sit on an issue lane the same list plus the queue and turn sources its
-  own lane serves — so issue work stays on a relay pool beside the worker,
+  may sit on an issue lane every source except `issue_lane` — so issue work stays on a relay pool beside the worker,
   the same fail-closed rule that makes the local launcher start the scanner
   as a relay wherever this worker cannot confine the turn (the launcher's
   `serves-issues` preflight answered for its own environment; the worker
