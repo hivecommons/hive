@@ -6,7 +6,7 @@ Scope: a saved relay's configuration (`profiles.yml` relay entries, `hivectl hiv
 
 ## Context
 
-Since H5 a relay with no usable quota reading is held with `quota_unmeasurable` (see [the quota guard](../src/docs/contributor-relay.md#the-contributor-quota-guard-holds-before-the-provider-refuses)). The one opt-out, `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`, is a process environment variable: a desktop client cannot set it for one relay, and it affects every relay the process runs. Relays that spend metered API credit, and relays on a local model, have no subscription window to read, so they sit held by default.
+Since H5 a relay with no usable quota reading is held with `quota_unmeasurable` when its tool is one the hive has a quota reader for; since #27409 any other tool, such as `pi`, takes work with a warning (see [the quota guard](../src/docs/contributor-relay.md#the-contributor-quota-guard-holds-before-the-provider-refuses)). The setting that overrides either default, `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit` or `=hold`, is a process environment variable: a desktop client cannot set it for one relay, and it affects every relay the process runs. Relays that spend metered API credit, and relays on a local model, have no subscription window to read, so on a tool with a quota reader they sit held by default.
 
 A relay runs in a container (docker, podman or krun). The container has its own loopback, so a model server on the contributor's machine at `127.0.0.1:11434` is unreachable from it. Host networking would reach it but removes the isolation the launcher relies on, so it is not an option.
 
@@ -67,7 +67,7 @@ A relay with a `model_server` defaults to `local` unless it says otherwise.
 
 | Kind | No quota reading | Cap |
 |---|---|---|
-| `subscription` | held with `quota_unmeasurable` (today's behavior) | not applicable |
+| `subscription` | today's behavior: held with `quota_unmeasurable` on a tool with a quota reader, admitted with a warning on any other | not applicable |
 | `pay_per_use` | admitted; `quota.source` is `budget` | `monthly_usd` if set |
 | `local` | admitted; `quota.source` is `budget` | not applicable |
 

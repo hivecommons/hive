@@ -44,8 +44,9 @@ both are already load-bearing on `v5`:
   variants of the same failure — an unreadable or unrecognized signal being
   treated as permission. `evaluateContributorQuota` in `bin/contributor-relay.js`
   encodes the corrected shape: `unknown` (a source is configured but unreadable)
-  is a HOLD, and only `unprovisioned` (no source configured at all) admits, and
-  then warns once. Capability matching must copy that distinction, not the
+  is always a HOLD, and only `unprovisioned` (no source configured at all) can
+  admit, with one warning: by default on a backend the hive has no quota reader
+  for, elsewhere only when the contributor opts in. Capability matching must copy that distinction, not the
   pre-#6951 fail-open it replaced.
 
 The rest of this page states the boundary as a set of rules that preserve those
