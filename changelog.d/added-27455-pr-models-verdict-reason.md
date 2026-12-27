@@ -1,1 +1,0 @@
-- PRs by model now says on each row why the model is Good, Mixed or Poor, in the verdict's color, instead of only when you hover over it (#27455).

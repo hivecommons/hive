@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.445.0)
+
+### Added
+
+- The admin MCP can set and clear the router aliases of the model rankings with `dashboard.effective_models`, so an owner no longer has to open Settings to credit work done through a router to the right model (#27433).
+- PRs by model now says on each row why the model is Good, Mixed or Poor, in the verdict's color, instead of only when you hover over it (#27455).
+
+### Fixed
+
+- PRs by model now compares each model with the other models only, not partly with itself, and says on the page what the comparison is for (#27459).
+- Model rankings no longer show the issue of a merged pull request as "unknown" when the hive had graded it while the pull request was open (#27519).
+
 ## 2026-12-27 (v6.444.4)
 
 ### Fixed
