@@ -1,0 +1,119 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A worker marks its issue as waiting on an outside event with a recheck date,
+// and its relay posts a second marker seconds later that repeats the same wait
+// as an owner action, or as a follow-up issue. The worker's marker holds: the
+// recheck date must still lift the block. A relay marker posted much later is
+// a new wait and still wins.
+func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
+	now := time.Date(2026, 12, 26, 21, 0, 0, 0, time.UTC)
+	prev := blockedSweepNow
+	blockedSweepNow = func() time.Time { return now }
+	t.Cleanup(func() { blockedSweepNow = prev })
+	past := now.Add(-time.Hour)
+	future := now.Add(24 * time.Hour)
+	worker := time.Date(2026, 12, 26, 16, 36, 58, 0, time.UTC)
+	const footer = "\n\n" + relayMarkerFooter
+	relayOwner := BlockedOwnerMarker("waiting on the build run") + "\nWaiting on the build run" + footer
+	relayFollowUp := "<!-- hive:blocked-on " + "issue=o/s#7 -->\nFiled for the change this issue needs there" + footer
+
+	type comment struct {
+		ID        int       `json:"id"`
+		Body      string    `json:"body"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+	comments := map[string][]comment{
+		"/repos/o/r/issues/95/comments": {
+			{1, BlockedOutsideEventMarker("the build run", past) + "\nSummary", worker},
+			{2, relayOwner, worker.Add(17 * time.Second)},
+		},
+		"/repos/o/r/issues/96/comments": {
+			{1, BlockedOutsideEventMarker("the build run", future) + "\nSummary", worker},
+			{2, relayFollowUp, worker.Add(24 * time.Second)},
+		},
+		"/repos/o/r/issues/97/comments": {
+			{1, BlockedOutsideEventMarker("the build run", past) + "\nSummary", worker.Add(-3 * time.Hour)},
+			{2, relayOwner, worker},
+		},
+	}
+	var mu sync.Mutex
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/repos/o/s/issues/7":
+			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
+			_ = json.NewEncoder(w).Encode(comments[r.URL.Path])
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
+			_, _ = io.WriteString(w, `{"id":9}`)
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
+			_, _ = io.WriteString(w, `[]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	var issues []RepoWorkIssue
+	for _, n := range []int{95, 96, 97} {
+		issues = append(issues, RepoWorkIssue{Repo: "o/r", Number: n, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked"})
+	}
+	ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: issues}}}, nil)
+
+	mu.Lock()
+	joined := strings.Join(calls, "\n")
+	mu.Unlock()
+	if !strings.Contains(joined, "DELETE /repos/o/r/issues/95/labels/blocked") {
+		t.Errorf("issue 95 was not lifted on the worker's recheck date: the relay's repeat hid it")
+	}
+	if got, want := c.blockedReasonFor("o/r", 96, ""), "blocked outside-event: the build run"; got != want {
+		t.Errorf("issue 96 reason = %q, want %q", got, want)
+	}
+	if strings.Contains(joined, "DELETE /repos/o/r/issues/97/labels/blocked") {
+		t.Errorf("issue 97 was lifted, but its relay marker is three hours newer and is a new wait")
+	}
+	if got, want := c.blockedReasonFor("o/r", 97, ""), blockedOwnerFilterReason("waiting on the build run"); got != want {
+		t.Errorf("issue 97 reason = %q, want %q", got, want)
+	}
+}
+
+// relayMarkerFooter copies the footer bin/contributor-relay.js builds inline
+// into the comments it posts itself. If the relay restyled its footer,
+// relayRepeatsOutsideEvent would silently stop seeing the relay's repeats
+// (#27305 would regress) while every Go test stayed green, so this pins the
+// spelling against the relay's source.
+func TestRelayMarkerFooterMatchesContributorRelay(t *testing.T) {
+	relay, err := os.ReadFile("../../../bin/contributor-relay.js")
+	if err != nil {
+		t.Fatalf("read bin/contributor-relay.js: %v", err)
+	}
+	// Only the two marker comments matter (the follow-up-issue one and the
+	// owner-action one); the relay puts the same footer on other texts too.
+	_, fn, ok := strings.Cut(string(relay), "\nfunction postOwnerActionMarker(")
+	if !ok {
+		t.Fatal("bin/contributor-relay.js no longer has postOwnerActionMarker; point this test at the code that posts the relay's blocked-on markers")
+	}
+	fn, _, _ = strings.Cut(fn, "\n}\n")
+	if got := strings.Count(fn, relayMarkerFooter); got != 2 {
+		t.Fatalf("postOwnerActionMarker carries the footer %q %d times, want 2 (one per marker comment); restyle the relay's footer and relayMarkerFooter together", relayMarkerFooter, got)
+	}
+}

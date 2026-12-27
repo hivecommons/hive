@@ -1,0 +1,1 @@
+- Model rankings now count fixes made before the first review, such as repairs of failing checks, so a pull request only counts as passed on the first try when it needed no fix after it was ready for review; stored results of the last 30 days are checked again in the background (#27443).

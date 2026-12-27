@@ -55,8 +55,8 @@ The rule:
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x merged / decided PRs x
   (1 - task failures / model-attributable runs) x (1 - nothing-to-ship runs /
-  those runs) x (1 - rework runs that pushed nothing / rework runs whose push
-  is known, #24302). The merge rate is part of the baseline because a model that
+  those runs) x (1 - rework runs that missed a fix / rework runs that pushed
+  or missed a fix, #24302; see [what a miss is](#runs-that-opened-no-pr-and-rework-runs-24302)). The merge rate is part of the baseline because a model that
   rejects most of the PRs it decides cannot be doing good work on the few it
   merges. It is served as `baseline`. A row with no recorded runs (hive-agent
   PRs) is compared with `baseline_first_pass`, the first-pass and merge
@@ -91,9 +91,9 @@ The rule:
   `baseline_first_pass_interval` for rows without recorded runs).
 - **Small run samples (#24701).** A run factor enters a score only once it
   rests on at least 10 runs: the failure and nothing-to-ship factors on 10
-  model-attributable runs, the rework factor on 10 rework runs whose push is
-  known. Below that the factor is left out of the row and of the baseline it
-  is compared with, so one rework run that pushed nothing cannot zero the
+  model-attributable runs, the rework factor on 10 rework runs that
+  pushed or missed a fix. Below that the factor is left out of the row and of
+  the baseline it is compared with, so one rework run that missed a fix cannot zero the
   baseline. The pooled counts behind the baseline are served as
   `baseline_counts` (`merged`, `first_pass`, `closed`, `runs`, `failed`,
   `empty`, `rework_known`, `rework_no_push`, `min_rate_denominator`). When a
@@ -115,7 +115,7 @@ The rule:
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
 words (merge rate, first-pass rate, the split of its runs when at least a
-quarter of runs failed or gave up or a rework run pushed nothing (see below),
+quarter of runs failed or gave up or a rework run missed a fix (see below),
 and the typical time to merge) and at most
 five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
 first-pass rate, median time to merge and cost per merged PR. The reason says
@@ -192,11 +192,20 @@ A row is one canonical model (spellings such as `openai-codex/gpt-6.1-sol` and `
 score = WilsonLow(first-pass merges / merged PRs)
         × (1 − WilsonHigh(failed runs / runs))
         × (1 − WilsonHigh(nothing-to-ship runs / runs))
-        × (1 − WilsonLow(rework runs that pushed nothing / rework runs with a known push))
+        × (1 − WilsonLow(rework runs that missed a fix / rework runs that pushed or missed a fix))
 ```
 
-The rework factor applies only from 10 rework runs with a known push; below
-that it is left out. Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
+A rework run missed a fix when it pushed nothing and the next rework run of the
+same pull request, by anyone, pushed one within 24 hours; any other rework run
+that pushed nothing is in neither count. The rework factor applies only from 10
+rework runs that pushed or missed a fix; below that it is left out. Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
+
+A pull request passed on the first try when nobody had to fix it after it was
+ready for review: no review asked for changes, and no commit was written
+between that moment and the merge. Work done while it was a draft, merges from
+the base branch and the changelog commits of github-actions do not count.
+Pull requests of the last 30 days that were measured before this rule are
+checked again in the background, a few per pass.
 
 A row is ranked only when it meets the sample minimums (`dashboard.effective_models.min_merged_prs`, default 5, and `min_runs`, default 0). Rows under them are listed under **Not enough data yet**. Rows with an unknown model are listed but never ranked.
 
@@ -237,15 +246,22 @@ counts, so a relay's self-report alone is never charged and records written
 before the check existed stop moving the rankings. Rework runs the
 contributor's own environment refused are left out. The score and the verdict
 interval multiply in one more factor, one minus the lower Wilson bound of
-rework runs that pushed nothing over the rework runs with a known push —
-applied only once at least 10 such runs are known, so one rework run cannot
+rework runs that missed a fix over those that pushed or missed one —
+applied only once there are at least 10 such runs, so one rework run cannot
 move a model's rank.
+
+A rework run that pushed nothing counts in `rework_no_push_runs` only when it
+missed a fix: the next rework run of the same pull request, by anyone, pushed
+one within 24 hours. In every other case nothing shows that a fix was needed
+(the checks already passed, the failure was on the base branch, a person had to
+act), so the run counts in `rework_runs` only and the rework
+factor leaves it out.
 
 The summary reason names the split instead of a single "shipped nothing"
 share, for example "...; of 40 runs: 25 opened a PR, 5 found nothing to do, 3
 asked a person, 7 gave up; 6 rework runs pushed nothing". It is shown when at
-least a quarter of runs gave up or failed, or when a rework run pushed
-nothing.
+least a quarter of runs gave up or failed, or when a rework run missed a fix;
+"pushed nothing" there counts only the runs that missed one.
 
 ## Evidence breadth
 
@@ -267,14 +283,21 @@ A concentrated row is not wrong, but its rank describes one setup, not the model
 
 Each merged PR gets a difficulty bucket. The first rule that applies decides it:
 
-1. **An explicit size or complexity label.** `complexity/simple`, `size/xs` and `size/s` are easy. `complexity/medium` and `size/m` are medium. `complexity/complex`, `size/l`, `size/xl` and `size/xxl` are hard. When a PR has several of these labels, the hardest one wins.
+1. **An explicit size or complexity label.** `complexity/simple`, `size/xs`, `size/s` and `size/m` are easy (`size/M` ends at 99 changed lines). `complexity/medium` and `size/l` are medium. `complexity/complex`, `size/xl` and `size/xxl` are hard (`size/XL` starts at 500). When a PR has several of these labels, the hardest one wins.
 2. **The diff size.** A PR is easy with at most 2 files and at most 50 changed lines (additions plus deletions), hard with 8 or more files or 400 or more lines, and medium otherwise.
 3. **An issue-type label that leans one way.** Docs, typo and dependency labels (`kind/docs`, `kind/documentation`, `kind/typo`, `kind/dependencies`, `dependencies` and similar) lean easy. `kind/feature`, `kind/refactor`, `kind/epic` and `kind/design` lean hard.
 4. Otherwise the PR is **unknown**.
 
 The diff size comes from the single-PR fetch Hive already makes for open PRs, and the attributed PR history keeps it after the PR closes. A low-priority backfill looks up merged PRs with missing sizes or labels, at most five requests per pass and five incomplete reads per PR. Temporary GitHub errors don't use up a PR's tries. While a PR's size is unavailable, its difficulty falls back to its labels or stays unknown.
 
-`difficulty_mix` gives a row's merged PRs per bucket (`easy`, `medium`, `hard`, `unknown`). The four counts add up to `merged_prs`. Buckets are computed when the rankings are read, so the thresholds can change without a migration.
+`difficulty_mix` gives a row's merged PRs per bucket (`easy`, `medium`, `hard`, `unknown`). The four counts add up to `merged_prs`. Buckets are computed when the rankings are read, so the thresholds can change without a migration. `first_pass_by_difficulty` counts the ones among them that passed on the first try. Compare models within one bucket: on small changes most models do equally well, and the differences show on large ones.
+
+An issue with at least 20 lines of program code in fenced blocks is graded
+`code_given`: the worker mostly copies the code, so the result says little about
+the model. `issue_quality_mix` counts these issues apart from `specified`,
+`partial` and `bare`, and `first_pass_by_issue_quality` counts the ones that
+passed on the first try. The grade is recorded when the work is handed out, so
+older pull requests keep the grade they had.
 
 ## Difficulty-adjusted score
 
@@ -321,7 +344,7 @@ A run whose relay or backend exposed no token counts is not a zero: it lowers `u
 ## Known limits
 
 - **Task assignment is not random.** Models got different issues, repos, contributors and time periods. The difficulty and issue-quality adjustments correct for the PR difficulty and issue-specification buckets (`sort=adjusted` and `sort=issue_quality_adjusted`), not for repo or who triaged it.
-- **Issue specification, fixer attribution, and reviewer pauses.** Each PR records its issue-specification grade (`specified`, `partial`, `bare`), who pushed fix commits after the first review (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, and hive version. Merges that needed the hive fixer are tracked via `hive_fixer_share` next to `maintainer_edit_rate` and do not earn first-pass credit for the author model. PRs reviewed during a recorded reviewer pause are marked (`reviewer_pause_delayed`) and excluded from `median_pr_to_merge_minutes` / `time_to_merge_samples`. Rankings can be filtered (`harness`, `harness_version`, `reviewer_model`, `hive_version`, `issue_quality`) and include `segments` summaries by harness version, reviewer model, hive version, and issue quality.
+- **Issue specification, fixer attribution, and reviewer pauses.** Each PR records its issue-specification grade (`code_given`, `specified`, `partial`, `bare`), who pushed fix commits after the first review (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, and hive version. Merges that needed the hive fixer are tracked via `hive_fixer_share` next to `maintainer_edit_rate` and do not earn first-pass credit for the author model. PRs reviewed during a recorded reviewer pause are marked (`reviewer_pause_delayed`) and excluded from `median_pr_to_merge_minutes` / `time_to_merge_samples`. Rankings can be filtered (`harness`, `harness_version`, `reviewer_model`, `hive_version`, `issue_quality`) and include `segments` summaries by harness version, reviewer model, hive version, and issue quality.
 - **Repo and contributor spread.** The verdict summary's per-repo baseline and the one-contributor note cover repo and contributor effects where the ranking itself does not; a row flagged as single-contributor is that model's work for one person, not a population.
 - **Difficulty is a proxy.** A large diff is not always a hard task (generated files, vendored code), and a small one is not always easy. Labels are only as good as whoever applied them. Many older PRs have no known size.
 - **The baseline includes the row itself.** Each bucket's population rate pools every model, including the one being scored, so a model with most of the PRs pulls the baseline toward its own record.

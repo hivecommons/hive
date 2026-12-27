@@ -3488,7 +3488,8 @@ function effectiveDifficultyCell(x){
 }
 function effectiveIssueQualityCell(x){
   var m=x.issue_quality_mix;if(!m)return '—';
-  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+Number(m.unknown||0)+' unknown</div>';
+  var given=Number(m.code_given||0);
+  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+(given?given+' gave the code · ':'')+Number(m.unknown||0)+' unknown</div>';
 }
 function effectiveScoreCell(x){
   var adj=effectiveModelsSort==='adjusted';

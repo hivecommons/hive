@@ -11,6 +11,39 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.5)
+
+### Fixed
+
+- Model rankings no longer count a rework run against its model when there was nothing to fix; only a run whose pull request was fixed by the next rework run within a day is charged (#27442).
+
+## 2026-12-27 (v6.443.4)
+
+### Fixed
+
+- An issue whose worker marked it as waiting on an outside event keeps its recheck date when the worker's relay repeats the wait as an owner action or a follow-up issue within ten minutes, so it goes back to the queue on that date instead of staying parked on a person ([#27305](https://github.com/hivecommons/hive/issues/27305)).
+
+## 2026-12-27 (v6.443.3)
+
+### Fixed
+
+- An interactive contributor relay no longer starts the review of its own pull requests, which it does after every fifth finished task, while it takes no new work (`hivectl relay drain`, `relay intake --stop`, the quota reserve, an expired login): the review waits for the next fifth task ([#27440](https://github.com/hivecommons/hive/issues/27440)).
+- `hivectl relay status` now lists the review of its own pull requests that an interactive relay does after every fifth finished task (in `tasks`, with `role: review_round`), so the image auto-update waits for it instead of stopping the container halfway ([#27441](https://github.com/hivecommons/hive/issues/27441)).
+- Model rankings now show how often each model passed on the first try for easy, medium and hard changes, no longer count every pull request over 100 lines as hard, and tell apart issues that already contained the code (#27444).
+- Settings saved on the dashboard are no longer lost when a config file reload is waiting for the governor pass to finish; before, the older file replaced them a few minutes after the save, with no message (#27454).
+
+## 2026-12-27 (v6.443.2)
+
+### Fixed
+
+- A pull request no longer loses one of its three rework attempts when the contributor's relay refuses the fix without starting it, because `hivectl relay intake --stop` is in force or the relay is shutting down: it goes back in the queue and is offered again after 5 minutes ([#27439](https://github.com/hivecommons/hive/issues/27439)).
+
+## 2026-12-27 (v6.443.1)
+
+### Fixed
+
+- A Cline relay with the effort `max`, `minimal` or `ultra` no longer fails every task: Cline has no such effort, so the relay leaves it out and Cline works at its own default ([#27265](https://github.com/hivecommons/hive/issues/27265)).
+
 ## 2026-12-27 (v6.443.0)
 
 ### Added
