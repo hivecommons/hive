@@ -7423,9 +7423,9 @@ const COPILOT_LAUNCH_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhi
 function requestedReasoningEffort() {
   // agy and copilot are the only backends whose effort is conditional on the model.
   if (BACKEND === 'agy') return modelFlagFor() ? agyModelEffort() : '';
-  // muse applies effort with or without a model, but only for values it takes.
+  // cline, muse and claude apply effort with or without a model, but only for values they take.
+  if (BACKEND === 'cline') return ['none', 'low', 'medium', 'high', 'xhigh'].includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   if (BACKEND === 'muse') return MUSE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  // claude likewise: --effort with or without --model, only for its own levels.
   if (BACKEND === 'claude') return CLAUDE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // copilot likewise takes only its own levels, and only with a concrete
   // model: auto picks a model per task, so the effort has nothing to attach to.
@@ -10293,7 +10293,7 @@ function buildHeadlessArgv(prompt) {
   if (!spec) return null;
   if (BACKEND === 'cline') {
     const args = ['cline-turn', '--model', MODEL];
-    if (REASONING_EFFORT) args.push('--thinking', REASONING_EFFORT);
+    if (requestedReasoningEffort()) args.push('--thinking', requestedReasoningEffort());
     return { bin: process.env.HIVE_CLINE_RUNNER || 'crux', args, input: prompt };
   }
   if (BACKEND === 'pi' && !PI_SELECTION.valid) throw new Error(PI_SELECTION.error);
