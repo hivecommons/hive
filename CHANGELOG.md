@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.20)
+
+### Changed
+
+- Two more waiting pull requests now move on their own. With `auto_merge.ci_rerun.enabled` on, the hive re-runs the failed jobs of another bot's red pull request (up to `max_per_head` times, default 2) and then waits for the bot's next run. Under `governor.labels.stage.adoption.maintainer_policy: ask`, a question about a maintainer's pull request that nobody answers for as long as the author was given ends in the hive adopting it, and one comment on the pull request and its row say when; set `never` to keep the hive off maintainers' pull requests ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+## 2026-12-27 (v6.442.19)
+
+### Fixed
+
+- `v7 Sync` pins the external Crux module to the exact tip commit of `hivecommons/crux` `main` instead of `go get crux@main`. The Go module proxy caches branch names, so a sync that ran soon after a Crux port merged built against the commit before the port and failed ([#27380](https://github.com/hivecommons/hive/issues/27380)).
+- The contributor model preference now compares idle workers of every role that can take an issue, so a worker on a preferred model that has no role is no longer passed over for an unlisted model in the scanner role ([#27391](https://github.com/hivecommons/hive/issues/27391)).
+- A scanner started with `bin/reviewer-farm.sh` no longer takes pull requests that somebody else opened. It may not push to them, so each turn ended with the pull request parked as `needs-human` for every worker. They stay on the lane for a worker that can push. Restart a running farm to pick this up. ([#27399](https://github.com/hivecommons/hive/issues/27399))
+
+## 2026-12-27 (v6.442.18)
+
+### Fixed
+
+- An agent session run through the tmux session backend keeps the last output of a command that exits ([#27382](https://github.com/hivecommons/hive/issues/27382)). tmux closes a pane as soon as its process exits, without reading what is still queued, so on a busy host the end of the output, or all of it for a short command, was missing from the capture. The pane now stays open until tmux has read everything. Starting a session just as the tmux server shuts down after its last session was killed is also retried instead of failing with `server exited unexpectedly`.
+
 ## 2026-12-27 (v6.442.17)
 
 ### Fixed

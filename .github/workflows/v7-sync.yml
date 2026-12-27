@@ -438,7 +438,9 @@ jobs:
           CRUX_TOKEN: ${{ secrets.CRUX_SYNC_TOKEN != '' && secrets.CRUX_SYNC_TOKEN || secrets.TOPUP_PUSH_TOKEN }}
         run: |
           set -euo pipefail
-          # The tree builds against whatever hivecommons/crux main carries.
+          # The tree builds against whatever hivecommons/crux main carries,
+          # pinned by commit: `go get crux@main` can return the module proxy's
+          # cached, older tip (#27380).
           # A v6 Crux delta nobody has ported there yet (the mirror retired
           # in #23890) fails the build here and nothing is pushed. That
           # stale-pin class is the common one (#23980, #24024, #24032), so a
@@ -451,7 +453,7 @@ jobs:
           : >"${build_log}"
           if ( cd src
                export GOWORK=off GOFLAGS=-mod=mod
-               go get "github.com/hivecommons/crux@main" \
+               bash ../.github/scripts/v7-sync-pin-crux.sh \
                  && go mod tidy \
                  && go build ./... >"${build_log}" 2>&1
              ); then
@@ -526,7 +528,7 @@ jobs:
               {
                 echo "## ⚠️ v6 -> v7 sync is blocked on a stale Crux pin"
                 echo ""
-                echo "The latest \`.github/workflows/v7-sync.yml\` run resolved the Crux conflicts but the resolved tree did not build: v6 added Crux API that the pinned external \`github.com/hivecommons/crux\` module lacks (\`go get crux@main\` already ran, so the delta is not ported yet). The auto-port could not complete either (the failed step is named in the run log), so nothing further was committed and this PR still points at the last clean merge."
+                echo "The latest \`.github/workflows/v7-sync.yml\` run resolved the Crux conflicts but the resolved tree did not build: v6 added Crux API that the pinned external \`github.com/hivecommons/crux\` module lacks (the pin is already at crux \`main\`'s tip, so the delta is not ported yet). The auto-port could not complete either (the failed step is named in the run log), so nothing further was committed and this PR still points at the last clean merge."
                 echo ""
                 cat /tmp/conflict-report.md
                 echo ""

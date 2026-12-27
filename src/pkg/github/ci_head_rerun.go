@@ -103,6 +103,18 @@ func (c *Client) RerunUnfinishedOptionalHead(ctx context.Context, repo string, n
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnfinishedOptional)
 }
 
+// ciRerunCauseBotPR is the cause of RerunBotPRHead.
+var ciRerunCauseBotPR = ciHeadRerunCause{label: "red CI on a bot's pull request", caller: "hive:bot_pr_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true}
+
+// RerunBotPRHead re-runs the failed jobs of the red workflow runs on a head
+// another bot opened, at most maxPerHead times each. The hive pushes nothing to
+// such a branch and the bot does not look at its CI, so the re-run is the only
+// thing that can clear a transient failure before the bot's next run. A
+// cancelled run is left as it is. It never pushes (hivecommons/hive#27329).
+func (c *Client) RerunBotPRHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
+	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseBotPR)
+}
+
 // ciRerunCauseUnassignedRunner is the cause of RerunUnassignedRunnerHead.
 var ciRerunCauseUnassignedRunner = ciHeadRerunCause{label: "optional run never got a runner", caller: "hive:unassigned_runner_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true, unassignedRunnerRed: true}
 

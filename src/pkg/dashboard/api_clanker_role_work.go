@@ -3211,7 +3211,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 				// (hivecommons/hive#26271).
 				turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
 			} else {
-				turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+				turnItem = s.laneRotationItem(role, req.Model, canonicalRepo, req.Number)
 			}
 			turn = s.laneRotationVerdict(role, username, req.Model, turnItem, time.Now())
 		}
