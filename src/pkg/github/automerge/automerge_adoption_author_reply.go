@@ -107,7 +107,7 @@ func (c *Engine) adoptionAwaitsAuthorReply(ctx context.Context, store *stagelabe
 	} else if !asks {
 		return false, false
 	}
-	if strings.TrimSpace(obs.Author) == "" || rec.NudgeStart().IsZero() {
+	if strings.TrimSpace(obs.Author) == "" || rec.TakeoverClock().Since.IsZero() {
 		// Nothing to read against: no record of the read either.
 		return false, false
 	}
@@ -115,7 +115,7 @@ func (c *Engine) adoptionAwaitsAuthorReply(ctx context.Context, store *stagelabe
 	if commentsAt, reviewsAt, ok := rec.AuthorReplyChecked(obs.HeadSHA); ok {
 		from, reviews = commentsAt, now.Sub(reviewsAt) >= authorReplyReviewsReread
 	}
-	at, where, replied, err := c.authorReplyAfter(ctx, obs, rec.NudgeStart(), from, reviews)
+	at, where, replied, err := c.authorReplyAfter(ctx, obs, rec.TakeoverClock().Since, from, reviews)
 	if err != nil {
 		if c.markAuthorReplyHoldLogged(obs, "unreadable", now) {
 			c.info("stage labels: adoption due but held, the author's replies on the PR are unreadable", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", reason, "error", err)
@@ -147,7 +147,7 @@ func (c *Engine) markAuthorReplied(store *stagelabels.Store, key string, obs sta
 		changesBy = strings.TrimSpace(stageengine.NormalizeStageDetail(obs.Detail).HumanChangeRequester)
 	}
 	store.MarkAuthorReplied(key, obs.HeadSHA, changesBy, now)
-	c.info("stage labels: adoption due but the author replied on the PR after the nudge; a person decides", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", reason, "replied_at", at, "replied_in", where, "nudged_at", rec.NudgeStart(), "person_changes_by", changesBy)
+	c.info("stage labels: adoption due but the author replied on the PR after the nudge; a person decides", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", reason, "replied_at", at, "replied_in", where, "nudged_at", rec.TakeoverClock().Since, "person_changes_by", changesBy)
 }
 
 // authorReviewBeforeAdoption is the last look before an automatic adoption
@@ -156,7 +156,7 @@ func (c *Engine) markAuthorReplied(store *stagelabels.Store, key string, obs sta
 // whatever authorReplyReviewsReread says. It reports whether the adoption is
 // held (the author reviewed after the nudge, or the reviews are unreadable).
 func (c *Engine) authorReviewBeforeAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, rec stagelabels.Record, reason string, now time.Time) bool {
-	since := rec.NudgeStart()
+	since := rec.TakeoverClock().Since
 	author := strings.TrimSpace(obs.Author)
 	if author == "" || since.IsZero() {
 		return false

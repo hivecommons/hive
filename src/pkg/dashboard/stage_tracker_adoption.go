@@ -37,7 +37,8 @@ type StageTrackerAdoption struct {
 	// BlockedBy is the hold reason ("author-is-maintainer"), "" when the
 	// engine holds nothing.
 	BlockedBy string `json:"blocked_by,omitempty"`
-	// Since is when the author was first nudged at this head.
+	// Since is when the author was first nudged at this head, or when a draft,
+	// whose author is not nudged, last moved.
 	Since *time.Time `json:"since,omitempty"`
 	// Nudges counts the nudges sent for the head.
 	Nudges int `json:"nudges"`
@@ -186,15 +187,16 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		out.Text = stageTrackerAdoptionText(it.Author, *out, now)
 		return out
 	}
-	if rec.NudgeCount == 0 || rec.NudgeStart().IsZero() {
+	started := rec.TakeoverClock()
+	if !started.Started || started.Since.IsZero() {
 		return nil
 	}
-	if it.Head != "" && rec.NudgeHead != "" && rec.NudgeHead != it.Head {
-		// The head moved since the nudge: the 072 clock restarts on the
+	if it.Head != "" && started.Head != "" && started.Head != it.Head {
+		// The head moved since the clock started: the 072 clock restarts on the
 		// next sweep; nothing to say about adoption yet.
 		return nil
 	}
-	since := rec.NudgeStart()
+	since := started.Since
 	out := &StageTrackerAdoption{Author: it.Author, Since: &since, Nudges: rec.NudgeCount, Policy: policy}
 	if presence != nil && it.Author != "" {
 		if p, ok := presence(it.Author); ok {
@@ -213,7 +215,7 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 	out.PoolOffered = poolOffered
 	head := it.Head
 	if head == "" {
-		head = rec.NudgeHead
+		head = rec.TakeoverClock().Head
 	}
 	if by := rec.AdoptionBlocked(head); by != "" {
 		out.Due, out.BlockedBy = true, by
@@ -274,7 +276,7 @@ func stageTrackerAdoptionFillPresence(a *StageTrackerAdoption, author string, pr
 func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) bool {
 	head := it.Head
 	if head == "" {
-		head = rec.NudgeHead
+		head = rec.TakeoverClock().Head
 	}
 	return rec.ForkRehomeRefused(head)
 }

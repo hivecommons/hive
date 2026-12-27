@@ -103,11 +103,15 @@ func adoptionCloseFirstCause(reason, forcedBy string) string {
 // scan still finds the adoption when the store forgot it. forcedBy is the
 // operator login behind an operator-forced adoption, "" otherwise.
 func AdoptionCloseFirstComment(obs stageObservation, hiveID string, superseding int, reason, forcedBy string) string {
+	cause := adoptionCloseFirstCause(reason, forcedBy)
+	if obs.Draft && (reason == AdoptReasonGrace || reason == AdoptReasonOffline || reason == AdoptReasonUnregistered || reason == AdoptReasonForkRefusedRehome) {
+		cause = "nothing moved this draft for the takeover wait"
+	}
 	return fmt.Sprintf("%s by=%s reason=%s mode=%s superseded_by=%d head=%s close_first=true -->\n"+
 		"Superseded by hive: re-authored as #%d with the same commits and sign-off because %s. "+
 		"This PR is closed; if #%d fails, hive reopens it.",
 		AdoptionMarkerPrefix, nonEmpty(hiveID, "hive"), reason, stagelabels.AdoptModeSupersede, superseding, obs.HeadSHA,
-		superseding, adoptionCloseFirstCause(reason, forcedBy), superseding)
+		superseding, cause, superseding)
 }
 
 // adoptionCopyFailedWhy is the plain-words clause of the reopen note.

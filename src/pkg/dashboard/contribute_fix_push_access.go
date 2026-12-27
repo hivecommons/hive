@@ -429,7 +429,13 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
 			author = rec.Author
 		}
-		if t := h.fixTakeFor(ctx, target, login, repo, it.Number, author); t != fixTakeNo {
+		t := h.fixTakeFor(ctx, target, login, repo, it.Number, author)
+		if t == fixTakeLent && it.Cause.Signature == finishDraftReason {
+			// A lent key pushes the branch and nothing else: the worker could
+			// neither mark the draft ready nor close it.
+			continue
+		}
+		if t != fixTakeNo {
 			take(it.Key(), t)
 		}
 	}
