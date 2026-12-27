@@ -1,0 +1,1 @@
+- kubejob: run Quorum as a pod (RFC 27251 slice 4) (#27345)
