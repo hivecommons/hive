@@ -241,6 +241,12 @@ rework runs that pushed nothing over the rework runs with a known push —
 applied only once at least 10 such runs are known, so one rework run cannot
 move a model's rank.
 
+A rework run that pushed nothing counts in `rework_no_push_runs` only when it
+missed a fix: the next rework run of the same pull request, by anyone, pushed
+one within 24 hours. In every other case nothing shows that a fix was needed
+(the checks already passed, the failure was on the base branch, a person had to
+act), so the run counts in `rework_runs` only.
+
 The summary reason names the split instead of a single "shipped nothing"
 share, for example "...; of 40 runs: 25 opened a PR, 5 found nothing to do, 3
 asked a person, 7 gave up; 6 rework runs pushed nothing". It is shown when at

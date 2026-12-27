@@ -93,6 +93,12 @@ too (`rework_runs`, `rework_pushed_runs`, `rework_no_push_runs`), and one that
 pushed nothing is charged by its own factor. The full rule, including how a
 push is recorded, is in the repository's `docs/model-rankings.md`.
 
+A rework run that pushed nothing counts in `rework_no_push_runs` only when it
+missed a fix: the next rework run of the same pull request, by anyone, pushed
+one within 24 hours. In every other case nothing shows that a fix was needed
+(the checks already passed, the failure was on the base branch, a person had to
+act), so the run counts in `rework_runs` only.
+
 ## Model spellings: one model, one row
 
 A model's evidence is counted under one canonical id. On top of case and

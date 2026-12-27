@@ -470,6 +470,7 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	// Rework (fix-pr) records join the scored runs (#24302); coverage
 	// describes the primary run history only.
 	runs, rotated, _ := readEffectiveModelRunsWithRework(s.effectiveModelTaskRunLogPath(), windowDur)
+	excuseReworkWithNothingToFix(runs)
 	now := time.Now()
 	opts.Now = now
 	// #22324: the PR-history window clamp must run BEFORE aggregation, so no
