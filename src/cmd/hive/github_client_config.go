@@ -324,7 +324,15 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// The ledger is the atomic guard for a `claim` request: two autoscaled
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).
-	client.SetIssueClaimCommit(issueClaimCommit(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// A lane worker's claim is not in the ledger, so it is asked for separately.
+	client.SetIssueClaimCommit(laneGuardedClaimCommit(
+		issueClaimCommit(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org), b.cfg.Project.Org,
+		func(repo string, number int) (string, bool) {
+			if b.dashSrv == nil {
+				return "", false
+			}
+			return b.dashSrv.LaneIssueHolder(repo, number)
+		}))
 	// An agent that gives an issue back with `/unclaim` frees it at once
 	// (hivecommons/hive#25645).
 	client.SetIssueClaimRelease(issueClaimRelease(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))

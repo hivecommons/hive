@@ -364,11 +364,18 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		return "", fmt.Errorf("read isolated contributor environment: %w", err)
 	}
 	// Copy only the setup-owned provider setting, not the source Hive
-	// credentials or its backend/model overrides.
-	if sourceEnv != nil {
-		if endpoint := sourceEnv.value("HIVE_LITELLM_ENDPOINT"); endpoint != "" {
-			env.set("HIVE_LITELLM_ENDPOINT", endpoint)
-		}
+	// credentials or its backend/model overrides. An address in the caller's
+	// environment wins over the saved one, because the inference key comes from
+	// that environment too and the two belong together.
+	endpoint, err := callerLiteLLMEndpoint()
+	if err != nil {
+		return "", err
+	}
+	if endpoint == "" && sourceEnv != nil {
+		endpoint = sourceEnv.value(liteLLMEndpointEnv)
+	}
+	if endpoint != "" {
+		env.set(liteLLMEndpointEnv, endpoint)
 	}
 	// Project only the selected instance's launch settings.
 	for key, value := range map[string]string{

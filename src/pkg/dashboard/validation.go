@@ -304,6 +304,32 @@ func validateGovernorThresholds(body map[string]int) error {
 	return nil
 }
 
+// governorThresholdModes are the modes whose thresholds form the
+// quiet <= busy <= surge ladder (idle has no threshold).
+var governorThresholdModes = []string{"quiet", "busy", "surge"}
+
+// governorThresholdLadder returns the thresholds a request would leave in
+// force: the supplied values, plus the stored value of every ladder mode the
+// request did not mention. Validating only what was supplied let a one-field
+// update (busy alone, above the stored surge) invert the ladder unnoticed. A
+// threshold of 0, supplied or stored, means "unset, use the scaled default";
+// it is left out, so it is never compared against an absolute value.
+func governorThresholdLadder(body map[string]int, stored map[string]config.ModeConfig) map[string]int {
+	ladder := make(map[string]int, len(governorThresholdModes))
+	for _, name := range governorThresholdModes {
+		if val, supplied := body[name]; supplied {
+			if val > 0 {
+				ladder[name] = val
+			}
+			continue
+		}
+		if mode, ok := stored[name]; ok && mode.Threshold > 0 {
+			ladder[name] = mode.Threshold
+		}
+	}
+	return ladder
+}
+
 // validateGovernorBudget validates budget configuration values.
 //
 // The #5508 sanity floor is deliberately NOT applied here. This signature

@@ -69,7 +69,6 @@ UNWIRED_ON_PURPOSE=(
   "bin/hive-clone.sh|run in CI only by the Go test TestForgejoHiveLane (src/cmd/hive/forgejo_hive_e2e_test.go, runTool), which builds the file name; no workflow step, Justfile target, hook or shell suite names it"
   "bin/hive-dashboard-upgrade-helper.sh|closed host-side executor; invoked by a live dashboard upgrade request"
   "bin/hive-merge.sh|runtime relay; needs a live hive watcher to drain the merge-request queue"
-  "bin/hive-pr-read.sh|runtime relay; needs the live hive's /api/contribute/pr-read endpoint"
   "bin/hive-prereq-check.sh|operator tool; probes the host LXC container's prerequisites"
   "bin/hive-push-branch.sh|run in CI only by the Go test TestForgejoHiveLane (src/cmd/hive/forgejo_hive_e2e_test.go, runTool), which builds the file name; no workflow step, Justfile target, hook or shell suite names it"
   "bin/hive-status.sh|runtime relay; needs the live hive's status-requests queue (#20372)"
@@ -144,9 +143,16 @@ corpus_sources=(
   "${ROOT}"/bin/*.test.sh
   "${ROOT}"/bin/*.test.js
   # bin/lib suites run in CI too (`node --test bin/lib/*.test.js`, #24949).
+  "${ROOT}"/bin/lib/test_*.sh
+  "${ROOT}"/bin/lib/*.test.sh
   "${ROOT}"/bin/lib/*.test.js
   "${ROOT}/dashboard/test"/*
 )
+# bin/lib/ suites are corpus sources for the same reason the production
+# inventory recurses into bin/lib/: CI runs `node --test bin/lib/*.test.js`
+# (#24949), and a suite that runs in CI is a place a script is legitimately
+# run from — a flat glob here once orphaned every script only a bin/lib/
+# suite exercises.
 shopt -u nullglob
 
 stripped=0
