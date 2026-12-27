@@ -163,13 +163,6 @@ func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, numb
 		claims.liftNoWork(repo, number, rec)
 		return clankerLaneNoWork{}, false
 	}
-	if ok && rec.Outcome == clankerLaneOutcomeUnmoved && s.conflictSinceTurnsSpent(repo, number, rec) {
-		// The turns were spent before there was a conflict to resolve.
-		if claims.liftNoWork(repo, number, rec) {
-			slog.Info("lane: spent-turns record lifted", "repo", repo, "pr", number, "head", rec.HeadSHA, "why", "the pull request now conflicts with its base")
-		}
-		return clankerLaneNoWork{}, false
-	}
 	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
 		return rec, ok
 	}
