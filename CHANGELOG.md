@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.4)
+
+### Fixed
+
+- An issue whose worker marked it as waiting on an outside event keeps its recheck date when the worker's relay repeats the wait as an owner action or a follow-up issue within ten minutes, so it goes back to the queue on that date instead of staying parked on a person ([#27305](https://github.com/hivecommons/hive/issues/27305)).
+
 ## 2026-12-27 (v6.443.3)
 
 ### Fixed
