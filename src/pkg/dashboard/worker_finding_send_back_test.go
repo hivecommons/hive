@@ -24,10 +24,13 @@ func TestSendBackIsOfferedOnlyWhereTheHiveTakesIt(t *testing.T) {
 		{"labeled author/clanker", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Labels = []string{"author/clanker"} }, true},
 		{"labeled with the configured name", config.AuthorLabelsConfig{Clanker: "author/relay"}, func(it *StageTrackerItem) { it.Labels = []string{"author/relay"} }, true},
 		{"the hive's own", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.hiveAuthored = true }, true},
+		{"labeled author/hive", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Labels = []string{"author/hive"} }, true},
+		{"another bot account of the hive's", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Author = "second-hive[bot]" }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := stallFallbackServer(t, &stallFallbackGH{})
 			simpleMode(s, true)
+			s.deps.GHClient.SetAdditionalBotLogins([]string{"second-hive[bot]"})
 			s.deps.Config.Governor.Labels.Author = tc.author
 			it := findingPR()
 			tc.edit(&it)
