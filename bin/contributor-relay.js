@@ -3724,8 +3724,8 @@ function relayQuotaStatus() {
 }
 
 // relayTaskTable lists every task this relay holds, keyed by task id (#24846
-// H13): the primary task and each parallel fix session, with whether it runs
-// or is frozen. current_task stays in the status file for older readers.
+// H13): the primary task or the relay's own review round, and each parallel fix
+// session, with whether it runs or is frozen. current_task stays the primary task.
 function statusTaskID(task) {
   return task && typeof task.task_id === 'string' && task.task_id.length <= 256 && !/\s/.test(task.task_id) ? task.task_id : null;
 }
@@ -3737,14 +3737,14 @@ function relayTaskTable() {
     role,
     hive: hub ? canonicalHiveID(hub.sourceURL) : null,
     repository: currentTaskRepository(task),
-    issue: Number.isSafeInteger(task.number) ? task.number : null,
+    issue: Number.isSafeInteger(task.number) && !task.synthetic ? task.number : null,
     started_at: startedAt,
     state: held ? 'paused' : 'running',
     paused_at: held ? held.paused_at : null,
     hold_deadline: held ? held.hold_deadline : null,
   });
-  if (currentTask && !currentTask.synthetic) {
-    rows.push(row(currentTask, currentTask._hub, 'primary', currentTaskStartedAt || new Date().toISOString(),
+  if (currentTask) {
+    rows.push(row(currentTask, currentTask._hub, currentTask.synthetic ? 'review_round' : 'primary', currentTaskStartedAt || new Date(taskAssignedAt || Date.now()).toISOString(),
       pausedTaskIsCurrent() ? heldPause() : null));
   }
   for (const entry of parallelFixes.values()) {
