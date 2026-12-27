@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.5)
+
+### Fixed
+
+- Model rankings no longer count a rework run against its model when there was nothing to fix; only a run whose pull request was fixed by the next rework run within a day is charged (#27442).
+
 ## 2026-12-27 (v6.443.4)
 
 ### Fixed
