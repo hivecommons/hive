@@ -9,6 +9,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -253,6 +254,13 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 				// A worker already reported that this head needs no push.
 				continue
 			}
+		}
+		if stageReasonChangesRequested(ai.Record.Reason) &&
+			review.HumanApprovalFor(h.directionRequestsStore(), h.canonicalRepoKey(repo), number, ai.Record.TakeoverClock().Head) != nil {
+			// A person approved this head after the review asked for changes,
+			// so nobody owes a push. The record stays at 072 until the next
+			// stage pass reads the approval.
+			continue
 		}
 		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {
 			// This relay's contributor cannot push the PR's branch: asking
