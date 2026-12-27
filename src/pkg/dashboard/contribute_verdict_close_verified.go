@@ -32,7 +32,16 @@ import (
 //   - the report comes from a worker the hive already trusts to act
 //     unattended: one of the hive's own identities, a worker running under an
 //     owner's account, or a contributor at the trusted tier or above (the
-//     same tier table the role floors use, trustTierRank);
+//     same tier table the role floors use, trustTierRank) — and the login it
+//     comes as is a proven identity: either the server resolved the login
+//     itself (the lane release path, resolveVerifiedContributorIdentity) or
+//     the contributor profile behind it carries GitHubVerifiedAt, the proof
+//     reissue-token's GitHub-token validation writes. The WS relay path's
+//     only handshake credential is the registration token, whose login is
+//     self-asserted at the unauthenticated register endpoint, so a login
+//     that is neither resolved nor verified is a name anybody could have
+//     registered — including an owner's or the hive's own — and triggers
+//     nothing, however well its report is cited;
 //   - at least one of the merged pull requests it names mentions this issue
 //     (ghpkg.PRTextReferencesIssue);
 //   - the report names at least one pull request, every pull request it names
@@ -41,16 +50,19 @@ import (
 //   - the issue has no unticked task-list box and no open sub-issue;
 //   - the issue wears no label that asks for a person (needs-human, a hold,
 //     the hive's own question labels, stage/045-needs-decision, human-only);
-//   - the issue check-run hold the settle check enforced still holds
+//   - the issue check-run hold the settle check enforced applies here too
 //     (verdictHeldForIssueCheckRun, hivecommons/hive#23245): a later run of
 //     the issue's referenced check workflow that still failed after the
 //     cited merges is evidence the issue is not done, and a report that the
-//     issue closes on the next green run waits for that run.
+//     issue closes on the next green run waits for that run. The hold is
+//     enforced on what could be read, exactly as the settle check enforces
+//     it: a check-run lookup that errors does not by itself keep the ask.
 //
-// The close is a settlement like the settle check's: what the report cited is
-// recorded in the claim ledger first (one merged claim per cited pull
-// request, hivecommons/hive#7871), so a reopened issue does not start churn
-// and partial-coverage accounting from nothing.
+// The close is a settlement like the settle check's: what the report cited
+// is recorded in the claim ledger first (a merged claim for every cited pull
+// request, hivecommons/hive#7871; the ledger keeps one claim per issue, so
+// the last cited pull request wins), so a reopened issue does not start
+// churn and partial-coverage accounting from nothing.
 //
 // Anything else, including a number that cannot be read, keeps today's
 // behaviour: the owner is asked. hub.close_on_verified_report switches it
@@ -74,16 +86,36 @@ func verifiedCloseTrusted(hiveIdentity, owner bool, tier string) bool {
 }
 
 // verifiedCloseReporterTrusted applies it to the login that reported.
-func (h *ContributeWSHub) verifiedCloseReporterTrusted(reporter string) bool {
+// reporterProven says the server resolved that login itself: the lane release
+// path hands the close an identity that came from
+// resolveVerifiedContributorIdentity (a session the auth middleware
+// validated, or a GitHub token checked against the API). The WS relay path
+// passes false — its only handshake credential is the registration token,
+// whose login is self-asserted at the unauthenticated register endpoint
+// (api_contribute.go) — so there the proof is the contributor profile's
+// GitHubVerifiedAt, set only by reissue-token's GitHub-token validation
+// (contribute_profiles.go). A login that is neither server-resolved nor
+// GitHub-verified is a name anybody could have registered, including an
+// owner's or the hive's own: no branch of the trust rule runs for it, and
+// the owner is asked.
+func (h *ContributeWSHub) verifiedCloseReporterTrusted(reporter string, reporterProven bool) bool {
 	reporter = strings.TrimSpace(reporter)
 	if h == nil || h.server == nil || reporter == "" {
 		return false
 	}
-	hive := h.server.deps != nil && h.server.deps.GHClient != nil && h.server.deps.GHClient.IsHiveAuthorLogin(reporter)
 	tier := ""
-	if p, err := loadContributorProfile(reporter); err == nil && p != nil {
+	proven := reporterProven
+	// The profile is read by the login it is filed under and must name the
+	// same login back (the guard findContributorByVerifiedLogin uses), so a
+	// hand-edited file cannot lend another login its tier or its proof.
+	if p, err := loadContributorProfile(reporter); err == nil && p != nil && strings.EqualFold(strings.TrimSpace(p.GitHubUsername), reporter) {
 		tier = p.TrustTier
+		proven = proven || strings.TrimSpace(p.GitHubVerifiedAt) != ""
 	}
+	if !proven {
+		return false
+	}
+	hive := h.server.deps != nil && h.server.deps.GHClient != nil && h.server.deps.GHClient.IsHiveAuthorLogin(reporter)
 	return verifiedCloseTrusted(hive, h.server.isOwnerLogin(reporter), tier)
 }
 
@@ -192,8 +224,10 @@ func (h *ContributeWSHub) closeVerifiedReportEnabled() bool {
 // left" report holds up (see the top of this file). It reports whether it
 // closed the issue, and otherwise why not ("" when the setting is off or
 // nothing could be read). dispatchedAt and reporter are the task's, as for the
-// settle check. It runs off the request, like the settle check.
-func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, reason string, dispatchedAt time.Time, reporter string) (closed bool, refusal string) {
+// settle check; reporterProven says the server resolved the reporter's login
+// itself (verifiedCloseReporterTrusted). It runs off the request, like the
+// settle check.
+func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, reason string, dispatchedAt time.Time, reporter string, reporterProven bool) (closed bool, refusal string) {
 	if !h.closeVerifiedReportEnabled() || number <= 0 || strings.TrimSpace(reason) == "" {
 		return false, ""
 	}
@@ -207,8 +241,8 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 	}
 	// Before any forge read: an untrusted report costs nothing and closes
 	// nothing.
-	if !h.verifiedCloseReporterTrusted(reporter) {
-		return log("the report is not from the hive, an owner's worker or a contributor at the " + verifiedCloseMinTier + " tier or above")
+	if !h.verifiedCloseReporterTrusted(reporter, reporterProven) {
+		return log("the report is not from a worker the hive trusts (the hive, an owner's worker, or a contributor at the " + verifiedCloseMinTier + " tier or above) or its login is not a proven identity (no GitHubVerifiedAt)")
 	}
 	forge := h.verifiedCloseForge
 	if forge == nil {
@@ -280,10 +314,11 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 		return log("the report says the issue closes on a later green run, and that run has not been seen yet")
 	}
 	// What the report cited is recorded exactly as the settle check records
-	// it (hivecommons/hive#7871): one merged claim per cited pull request, so
-	// a reopened issue does not start churn and partial-coverage accounting
-	// from nothing. A record that fails keeps the ask rather than closing
-	// without the ledger.
+	// it (hivecommons/hive#7871): a merged claim for every cited pull
+	// request — the ledger keeps one claim per issue, so the last cited
+	// pull request wins — so a reopened issue does not start churn and
+	// partial-coverage accounting from nothing. A record that fails keeps
+	// the ask rather than closing without the ledger.
 	if record := h.server.deps.RecordIssueClaim; record != nil {
 		for _, c := range cited {
 			if !c.PullRequest || !c.Merged {
@@ -324,11 +359,14 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 // settleThenCloseVerified is what a "nothing is left" report on an issue
 // starts: the close above, and when that does not apply the older settle
 // check, which records what the report cites and asks the owner.
-func (h *ContributeWSHub) settleThenCloseVerified(repo string, number int, reason, reasonKind string, evidence *VerdictEvidence, dispatchedAt time.Time, reporter string) string {
+// reporterProven says the server resolved the reporter's login itself
+// (verifiedCloseReporterTrusted): true from the lane release path, false from
+// the WS relay path, whose registration login is self-asserted.
+func (h *ContributeWSHub) settleThenCloseVerified(repo string, number int, reason, reasonKind string, evidence *VerdictEvidence, dispatchedAt time.Time, reporter string, reporterProven bool) string {
 	if h == nil {
 		return ""
 	}
-	if closed, _ := h.closeIssueOnVerifiedReport(repo, number, reason, dispatchedAt, reporter); closed {
+	if closed, _ := h.closeIssueOnVerifiedReport(repo, number, reason, dispatchedAt, reporter, reporterProven); closed {
 		return verdictDispositionAlreadyDoneClosed
 	}
 	return h.settleIssueFromVerdictWithEvidence(repo, number, reason, reasonKind, evidence, dispatchedAt, reporter)

@@ -6977,9 +6977,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// repo — not what settled it, and recording that as a
 				// settlement would be the wrong fact in the claim ledger.
 				if verdict == completionVerdictNoWorkNeeded {
+					// reporterProven=false: the WS relay's only handshake
+					// credential is the registration token, whose login is
+					// self-asserted at the unauthenticated register endpoint,
+					// so the close demands the profile's GitHubVerifiedAt
+					// before this username counts as anybody (verifiedCloseReporterTrusted).
 					go h.settleThenCloseVerified(completedTask.Repo, completedTask.Number,
 						verdictReason, msg.VerdictReasonKind, msg.Evidence,
-						taskAssignedAt, s.contributor.profile.GitHubUsername)
+						taskAssignedAt, s.contributor.profile.GitHubUsername, false)
 				}
 				// A blocked verdict that names its blocker (owner/repo#N, #N, an
 				// issue or PR URL) is recorded as a native "blocked by" link or a

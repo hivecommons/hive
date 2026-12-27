@@ -304,8 +304,14 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	reason := strings.TrimSpace(req.Reason)
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
-		// Off the request: it reads the forge several times.
-		go s.contributeHub.settleThenCloseVerified(repo, req.Number, reason, "", nil, time.Now(), login)
+		// reporterProven=true: the release endpoint resolved this login with
+		// resolveVerifiedContributorIdentity (a session the auth middleware
+		// validated, or a GitHub token checked against the API), so it is a
+		// server-verified identity, not the self-asserted WS registration
+		// login the close otherwise demands GitHubVerifiedAt for
+		// (verifiedCloseReporterTrusted). Off the request: it reads the forge
+		// several times.
+		go s.contributeHub.settleThenCloseVerified(repo, req.Number, reason, "", nil, time.Now(), login, true)
 	}
 	if outcome == completionVerdictBlocked {
 		if blocker := s.parkLaneIssueOnBlocker(repo, req.Number, reason); blocker != "" {

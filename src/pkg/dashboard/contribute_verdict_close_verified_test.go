@@ -134,8 +134,14 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 	}
 	setup := func(t *testing.T, f *verifiedCloseFake) *ContributeWSHub {
 		setupContributeEnv(t)
-		for login, tier := range map[string]string{"alice": "trusted", "newbie": "newcomer", "carol": "contributor"} {
-			if err := saveContributorProfile(&ContributorProfile{GitHubUsername: login, ContributorID: "c-" + login, TrustTier: tier}); err != nil {
+		// alice is the WS-path reporter: trusted AND GitHub-verified, the
+		// proof the self-asserted registration login needs.
+		for _, p := range []*ContributorProfile{
+			{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted", GitHubVerifiedAt: "2026-12-01T00:00:00Z"},
+			{GitHubUsername: "newbie", ContributorID: "c-newbie", TrustTier: "newcomer"},
+			{GitHubUsername: "carol", ContributorID: "c-carol", TrustTier: "contributor"},
+		} {
+			if err := saveContributorProfile(p); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -148,7 +154,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 	t.Run("closes, with the evidence in one comment", func(t *testing.T) {
 		f := forge()
 		hub := setup(t, f)
-		if got := hub.settleThenCloseVerified("myorg/repo1", 7, report, "", nil, time.Now(), "alice"); got != verdictDispositionAlreadyDoneClosed {
+		if got := hub.settleThenCloseVerified("myorg/repo1", 7, report, "", nil, time.Now(), "alice", false); got != verdictDispositionAlreadyDoneClosed {
 			t.Fatalf("disposition = %q, want closed", got)
 		}
 		if len(f.closed) != 1 || f.closed[0] != "myorg/repo1#7" || len(f.comments) != 1 {
@@ -168,7 +174,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		hub := setup(t, f)
 		off := false
 		hub.server.deps.Config.Hub.CloseOnVerifiedReport = &off
-		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); closed || f.reads != 0 || len(f.closed) != 0 {
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false); closed || f.reads != 0 || len(f.closed) != 0 {
 			t.Fatalf("closed=%v reads=%d closes=%v with the setting off", closed, f.reads, f.closed)
 		}
 	})
@@ -177,7 +183,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.issue.Labels = append(f.issue.Labels, "needs-human")
 		hub := setup(t, f)
-		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice")
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false)
 		if closed || len(f.closed) != 0 || !strings.Contains(why, "needs-human") {
 			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
 		}
@@ -187,7 +193,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.cited["myorg/repo1#41"] = ghpkg.CitedItem{Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, State: "open"}
 		hub := setup(t, f)
-		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); closed || len(f.closed) != 0 || why != "#41 is still open" {
+		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false); closed || len(f.closed) != 0 || why != "#41 is still open" {
 			t.Fatalf("closed=%v why=%q", closed, why)
 		}
 	})
@@ -195,7 +201,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 	t.Run("a report that names no pull request reads nothing", func(t *testing.T) {
 		f := forge()
 		hub := setup(t, f)
-		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, "all of it merged", time.Now(), "alice"); closed || f.reads != 0 {
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, "all of it merged", time.Now(), "alice", false); closed || f.reads != 0 {
 			t.Fatalf("closed=%v reads=%d", closed, f.reads)
 		}
 	})
@@ -204,7 +210,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.closeErr = errors.New("reporter confirmation required")
 		hub := setup(t, f)
-		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); closed || !strings.Contains(why, "reporter confirmation required") {
+		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false); closed || !strings.Contains(why, "reporter confirmation required") {
 			t.Fatalf("closed=%v why=%q", closed, why)
 		}
 	})
@@ -213,7 +219,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.closeErr = errors.Join(errVerifiedCloseCommentFailed, errors.New("boom"))
 		hub := setup(t, f)
-		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); !closed {
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false); !closed {
 			t.Fatal("want closed")
 		}
 	})
@@ -227,7 +233,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		hub.issueCheckRunVerifier = func(context.Context, string, int, time.Time) (ghpkg.IssueCheckRunOutcome, error) {
 			return ghpkg.IssueCheckRunOutcome{State: ghpkg.IssueCheckRunFailed}, nil
 		}
-		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice")
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false)
 		if closed || len(f.closed) != 0 || !strings.Contains(why, "still failed") {
 			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
 		}
@@ -242,7 +248,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 			return ghpkg.IssueCheckRunOutcome{State: ghpkg.IssueCheckRunNone}, nil
 		}
 		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7,
-			"merged PR #41 resolves this; the issue will close on the next green run", time.Now(), "alice")
+			"merged PR #41 resolves this; the issue will close on the next green run", time.Now(), "alice", false)
 		if closed || len(f.closed) != 0 || !strings.Contains(why, "green run") {
 			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
 		}
@@ -261,7 +267,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 			return nil
 		}
 		const report2 = "merged PR #41 and merged PR #42 already resolve this"
-		if got := hub.settleThenCloseVerified("myorg/repo1", 7, report2, "", nil, time.Now(), "alice"); got != verdictDispositionAlreadyDoneClosed {
+		if got := hub.settleThenCloseVerified("myorg/repo1", 7, report2, "", nil, time.Now(), "alice", false); got != verdictDispositionAlreadyDoneClosed {
 			t.Fatalf("disposition = %q, want closed", got)
 		}
 		if len(recorded) != 2 {
@@ -279,8 +285,24 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		hub := setup(t, f)
 		hub.server.deps.RecordIssueClaim = func(ghpkg.IssueClaim) error { return errors.New("ledger down") }
-		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice")
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false)
 		if closed || len(f.closed) != 0 || !strings.Contains(why, "recording the claim") {
+			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
+		}
+	})
+
+	// The settle check's open-sub-issue hold (verdictHeldForOpenChildren)
+	// holds the verified close too: the row keeps the ask.
+	t.Run("an open sub-issue keeps the ask", func(t *testing.T) {
+		f := forge()
+		hub := setup(t, f)
+		s := hub.server
+		s.statusMu.Lock()
+		s.status = &StatusPayload{Repos: []FrontendRepo{{Full: "myorg/repo1",
+			ActionableIssues: []any{map[string]any{"number": 7, "children": map[string]any{"total": 2, "completed": 1}}}}}}
+		s.statusMu.Unlock()
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice", false)
+		if closed || len(f.closed) != 0 || !strings.Contains(why, "sub-issue") {
 			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
 		}
 	})
@@ -316,7 +338,9 @@ func TestVerifiedCloseTrusted(t *testing.T) {
 
 // Reporter tier x whether a cited pull request names the issue x the existing
 // conditions: only a trusted reporter, a mention and every existing condition
-// together close the issue. Every other row keeps the ask.
+// together close the issue. Every other row keeps the ask. alice and
+// owner-login carry the GitHubVerifiedAt proof the WS relay path's
+// self-asserted login needs (TestVerifiedCloseNeedsAProvenReporterLogin).
 func TestVerifiedCloseNeedsTrustAMentionAndEveryCondition(t *testing.T) {
 	const report = "merged PR #41 already covers all of it"
 	conditions := []struct {
@@ -344,8 +368,13 @@ func TestVerifiedCloseNeedsTrustAMentionAndEveryCondition(t *testing.T) {
 				name := "reporter=" + who.login + " mentions=" + map[bool]string{true: "yes", false: "no"}[mentions] + " " + cond.name
 				t.Run(name, func(t *testing.T) {
 					setupContributeEnv(t)
-					for login, tier := range map[string]string{"alice": "trusted", "newbie": "newcomer", "carol": "contributor"} {
-						if err := saveContributorProfile(&ContributorProfile{GitHubUsername: login, ContributorID: "c-" + login, TrustTier: tier}); err != nil {
+					for _, p := range []*ContributorProfile{
+						{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted", GitHubVerifiedAt: "2026-12-01T00:00:00Z"},
+						{GitHubUsername: "owner-login", ContributorID: "c-owner-login", GitHubVerifiedAt: "2026-12-01T00:00:00Z"},
+						{GitHubUsername: "newbie", ContributorID: "c-newbie", TrustTier: "newcomer"},
+						{GitHubUsername: "carol", ContributorID: "c-carol", TrustTier: "contributor"},
+					} {
+						if err := saveContributorProfile(p); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -361,7 +390,7 @@ func TestVerifiedCloseNeedsTrustAMentionAndEveryCondition(t *testing.T) {
 					s.deps.Config.Dashboard.AuthorizedUsers = []string{"owner-login"}
 					hub.verifiedCloseForge = f
 					want := who.trusted && mentions && cond.ok
-					closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), who.login)
+					closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), who.login, false)
 					if closed != want || (len(f.closed) == 1) != want {
 						t.Fatalf("closed=%v (forge closes %v, why %q), want %v", closed, f.closed, why, want)
 					}
@@ -374,5 +403,65 @@ func TestVerifiedCloseNeedsTrustAMentionAndEveryCondition(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// The login a report comes as must be a proven identity before any branch of
+// the trust rule runs. The WS relay path hands the close a username that is
+// self-asserted at the unauthenticated register endpoint, so without a proof
+// anybody could register an owner's login — or the hive's own — and close
+// issues with a well-cited report. There the proof is the profile's
+// GitHubVerifiedAt; the lane release path's login was resolved by the server
+// (resolveVerifiedContributorIdentity) and needs no profile.
+func TestVerifiedCloseNeedsAProvenReporterLogin(t *testing.T) {
+	const report = "merged PR #41 already covers all of it"
+	cases := []struct {
+		name    string
+		login   string
+		profile *ContributorProfile // nil: no profile on disk
+		proven  bool                // the server resolved the login itself
+		owner   bool                // dashboard.authorized_users names the login
+		want    bool
+	}{
+		{name: "a trusted tier whose login is only self-asserted keeps the ask", login: "alice",
+			profile: &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"}},
+		{name: "an owner's login that was only self-asserted keeps the ask", login: "owner-login", owner: true,
+			profile: &ContributorProfile{GitHubUsername: "owner-login", ContributorID: "c-owner"}},
+		{name: "a trusted tier that proved its login with GitHubVerifiedAt closes", login: "alice",
+			profile: &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted", GitHubVerifiedAt: "2026-12-01T00:00:00Z"},
+			want:    true},
+		{name: "an owner's login that proved it with GitHubVerifiedAt closes", login: "owner-login", owner: true,
+			profile: &ContributorProfile{GitHubUsername: "owner-login", ContributorID: "c-owner", GitHubVerifiedAt: "2026-12-01T00:00:00Z"},
+			want:    true},
+		{name: "a server-resolved owner's login needs no profile", login: "owner-login", owner: true, proven: true, want: true},
+		{name: "a server-resolved stranger is still not trusted", login: "stranger", proven: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupContributeEnv(t)
+			if tc.profile != nil {
+				if err := saveContributorProfile(tc.profile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := &verifiedCloseFake{issue: ghpkg.IssueCloseFacts{State: "open", Labels: []string{"kind/bug"}},
+				cited: map[string]ghpkg.CitedItem{"myorg/repo1#41": {Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, Merged: true, State: "closed", Body: "Fixes #7"}}}
+			s, hub, _ := issueFindingServer(t, &stallFallbackGH{})
+			s.deps.GHClient = nil
+			if tc.owner {
+				s.deps.Config.Dashboard.AuthorizedUsers = []string{"owner-login"}
+			}
+			hub.verifiedCloseForge = f
+			closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), tc.login, tc.proven)
+			if closed != tc.want || (len(f.closed) == 1) != tc.want {
+				t.Fatalf("closed=%v (forge closes %v, why %q), want %v", closed, f.closed, why, tc.want)
+			}
+			if !tc.want && f.reads != 0 {
+				t.Fatalf("an unproven report cost %d forge reads", f.reads)
+			}
+			if !tc.want && why == "" {
+				t.Fatal("no reason given for keeping the ask")
+			}
+		})
 	}
 }
