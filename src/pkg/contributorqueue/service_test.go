@@ -1155,6 +1155,10 @@ func TestLedgerDefusesAgentMentions(t *testing.T) {
 	if body := ledgerBody("a/b", t0, t0.Add(time.Hour), statusBlocked, "``` x ``` @myorg/oncall"); strings.Contains(body, "@") || !strings.Contains(body, "myorg") {
 		t.Errorf("ledger = %q, want no mention after an inline span", body)
 	}
+	// Defusing the first mention of a chain must not expose the next.
+	if body := ledgerBody("a/b", t0, t0.Add(time.Hour), statusBlocked, "ask @a@b@victim"); strings.Contains(body, "@") || !strings.Contains(body, "victim") {
+		t.Errorf("ledger = %q, want no mention left of a chain", body)
+	}
 
 	st := newStore(actionable(1))
 	s, _ := newService(st, Options{})

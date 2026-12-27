@@ -12,7 +12,10 @@ import (
 // preceding slash is excluded so an @ inside a URL path is never rewritten.
 // The username part follows GitHub's rules: alphanumeric with interior
 // hyphens, never starting or ending with a hyphen.
-var mentionPattern = regexp.MustCompile("(^|[^A-Za-z0-9`/])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)")
+//
+// A chain (@a@b, @@a) is one match: rewriting only its first mention would
+// expose the next one.
+var mentionPattern = regexp.MustCompile("(^|[^A-Za-z0-9`/])((?:@+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)")
 
 const codeFenceMarker = "```"
 
@@ -23,7 +26,8 @@ const codeFenceMarker = "```"
 // (see llm-d-incubation/llm-d-fast-model-actuation#580).
 //
 // Outside code, "@username" becomes "`username`": it renders cleanly, stays
-// greppable, and never triggers a notification. Inside inline code spans and
+// greppable, and never triggers a notification. The names of a chain such as
+// "@a@b" are separated by spaces. Inside inline code spans and
 // fenced code blocks only the "@" is dropped (backtick-wrapping there would
 // corrupt the span), which still guarantees the invariant that the final body
 // contains no mention-position "@username" anywhere.
@@ -70,9 +74,21 @@ func isCodeFence(line string) bool {
 func dropMentionSigns(line string) string {
 	segs := strings.Split(line, "`")
 	for i, seg := range segs {
-		segs[i] = mentionPattern.ReplaceAllString(seg, "$1$2")
+		segs[i] = rewriteMentions(seg, "")
 	}
 	return strings.Join(segs, "`")
+}
+
+// rewriteMentions replaces every mention in seg with its bare name between two
+// copies of quote.
+func rewriteMentions(seg, quote string) string {
+	return mentionPattern.ReplaceAllStringFunc(seg, func(match string) string {
+		// Up to the first @ is the character before the mention. When that is
+		// itself an @ (x@@a), it goes too.
+		at := strings.Index(match, "@")
+		names := strings.FieldsFunc(match[at:], func(r rune) bool { return r == '@' })
+		return match[:at] + quote + strings.Join(names, quote+" "+quote) + quote
+	})
 }
 
 // neutralizeLine applies the mention rewrite to a single non-fence line,
@@ -87,9 +103,9 @@ func neutralizeLine(line string) string {
 	segs := strings.Split(line, "`")
 	for i, seg := range segs {
 		if i%2 == 0 {
-			segs[i] = mentionPattern.ReplaceAllString(seg, "$1`$2`")
+			segs[i] = rewriteMentions(seg, "`")
 		} else {
-			segs[i] = mentionPattern.ReplaceAllString(seg, "$1$2")
+			segs[i] = rewriteMentions(seg, "")
 		}
 	}
 	return strings.Join(segs, "`")

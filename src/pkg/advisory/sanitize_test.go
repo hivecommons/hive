@@ -88,6 +88,21 @@ func TestNeutralizeMentions(t *testing.T) {
 			want: "```\n`x`alice\n```",
 		},
 		{
+			name: "chained mentions",
+			in:   "ask @a@b@victim, @@alice or x@@bob",
+			want: "ask `a` `b` `victim`, `alice` or x`bob`",
+		},
+		{
+			name: "chained mentions inside an inline code span",
+			in:   "`@a@b` and `@@alice`",
+			want: "`a b` and `alice`",
+		},
+		{
+			name: "chained mentions on an indented fence-like paragraph line",
+			in:   "note\n    ``` @@alice @a@b",
+			want: "note\n    ``` alice a b",
+		},
+		{
 			name: "bare @ with no username untouched",
 			in:   "an @ sign alone and a trailing @",
 			want: "an @ sign alone and a trailing @",
