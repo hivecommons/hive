@@ -182,7 +182,8 @@
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
       const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
+      const baselineNote = 'Each model is compared with how the other models did in the same repos over the same period (the baseline). Failed and rework runs are compared across the whole hive, not per repo. Some repos are stricter than others, so a rate like “70% on the first try” means little by itself. The comparison shows whether a model does better or worse than you would normally get here.';
+      return `<div class="gov-pr-verdicts"><div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(baselineNote)}</div>${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }

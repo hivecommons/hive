@@ -73,6 +73,19 @@ The rule:
   single-repo hive the per-repo baseline is the pooled one. The baseline a row
   was compared with is served on the row as `baseline_interval`; the top-level
   `baseline` and `baseline_interval` stay the hive-wide pool, for display.
+- **Only the other models.** A row's own PRs and runs are left out of the
+  baseline it is compared with. Otherwise a model with half of the hive's PRs
+  would mostly be compared with itself. Where the other models have fewer than
+  10 merged PRs in a repo, or fewer than 10 runs, there is too little to
+  compare with, so that part of the baseline keeps every model. The whole
+  baseline does when the other models' low bound is 0. The served
+  `baseline`, `baseline_interval` and `baseline_counts` also keep every model.
+  A larger sample alone is never Good: the row must also beat the other
+  models' rates counted over as many PRs and runs as all models have together.
+- **Why a baseline.** A rate means little by itself, because some repos are
+  stricter than others. Comparing with the same repos over the same period
+  shows whether a model does better or worse than this hive normally gets. It
+  says nothing about how good the model is elsewhere.
 - **One contributor.** A row whose PRs come from one contributor, or more
   than the concentration threshold (see [Evidence breadth](#evidence-breadth))
   from one, mostly measures that contributor's habits and choice of work, not
@@ -130,7 +143,8 @@ Each row also carries `verdict_why` (#24950): the rule that decided its
 verdict, as a plain sentence (`text`) and the numbers behind it (`data`).
 `code` is the deciding rule and `codes` every rule that applies, in this
 order: `good` (even its lowest likely score is above the baseline's lowest),
-`mixed_overlap` (its range overlaps the baseline's), `mixed_concentrated`
+`mixed_overlap` (its range overlaps the baseline's, or its lead could come
+from its larger sample alone), `mixed_concentrated`
 (most of its PRs come from one contributor, so it cannot be Good;
 `would_be_good` is set when its numbers alone would be), `poor` (even its
 highest likely score is below the baseline's lowest), `not_enough_data`
@@ -347,7 +361,7 @@ A run whose relay or backend exposed no token counts is not a zero: it lowers `u
 - **Issue specification, fixer attribution, and reviewer pauses.** Each PR records its issue-specification grade (`code_given`, `specified`, `partial`, `bare`), who pushed fix commits after the first review (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, and hive version. Merges that needed the hive fixer are tracked via `hive_fixer_share` next to `maintainer_edit_rate` and do not earn first-pass credit for the author model. PRs reviewed during a recorded reviewer pause are marked (`reviewer_pause_delayed`) and excluded from `median_pr_to_merge_minutes` / `time_to_merge_samples`. Rankings can be filtered (`harness`, `harness_version`, `reviewer_model`, `hive_version`, `issue_quality`) and include `segments` summaries by harness version, reviewer model, hive version, and issue quality.
 - **Repo and contributor spread.** The verdict summary's per-repo baseline and the one-contributor note cover repo and contributor effects where the ranking itself does not; a row flagged as single-contributor is that model's work for one person, not a population.
 - **Difficulty is a proxy.** A large diff is not always a hard task (generated files, vendored code), and a small one is not always easy. Labels are only as good as whoever applied them. Many older PRs have no known size.
-- **The baseline includes the row itself.** Each bucket's population rate pools every model, including the one being scored, so a model with most of the PRs pulls the baseline toward its own record.
+- **The adjusted scores compare a row partly with itself.** Each bucket's population rate in the difficulty and issue-quality adjustments pools every model, including the one being scored, so a model with most of the PRs pulls that rate toward its own record. The Good, Mixed and Poor verdicts leave the row out of its baseline (see "Only the other models" above).
 - **Self-reported fields.** Model, effort and configuration come from attribution trailers and relay reports, and contributors' run logs are only as complete as the relay that wrote them.
 - **Small samples.** Wilson bounds and tiers make the uncertainty visible but do not remove it. A row just over the minimum sample usually shares a tier with most others.
 - **Coverage.** Closed PRs and runs reach back only as far as the stored history and the rotated run log. The `coverage` block on both responses says when a window asks for more than is kept.

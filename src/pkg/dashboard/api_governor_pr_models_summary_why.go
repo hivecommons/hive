@@ -65,6 +65,9 @@ type prModelVerdictWhyInput struct {
 	baseLow      float64
 	baseHigh     float64
 	repoBaseline bool
+	// sampleLow is set on a row above baseLow that is Mixed because its lead
+	// could come from its larger sample alone: the low bound it did not beat.
+	sampleLow float64
 }
 
 func prModelSummaryRange(low, high float64) string {
@@ -141,11 +144,17 @@ func prModelVerdictWhyFor(in prModelVerdictWhyInput) governorPRModelVerdictWhy {
 	default:
 		w.Codes = []string{prModelWhyMixedOverlap}
 		w.Text = "Not clearly better or worse than the baseline yet: its likely range overlaps the baseline's. More PRs narrow the range."
+		if in.sampleLow > 0 {
+			w.Text = "Not clearly better than the baseline yet: its lead could come from its larger sample alone."
+		}
 		if r.Concentrated {
 			w.Codes = append(w.Codes, prModelWhyMixedConcentrated)
 			w.Text = fmt.Sprintf("Not clearly better than the baseline yet, and %s, so it cannot be Good. More PRs narrow the range.", concentration)
 		}
 		data = append(data, fmt.Sprintf("score %s vs baseline %s for %s", prModelSummaryRange(in.low, in.high), prModelSummaryRange(in.baseLow, in.baseHigh), scope))
+		if in.sampleLow > 0 {
+			data = append(data, fmt.Sprintf("lowest likely score %.3f not above %.3f, the baseline's lowest at the sample size of all models together", in.low, in.sampleLow))
+		}
 	}
 	data = append(data, merged)
 	w.Code = w.Codes[0]
