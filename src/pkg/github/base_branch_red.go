@@ -262,4 +262,5 @@ func (c *Client) enrichBaseBranchRed(ctx context.Context, prs []PullRequest) {
 		key := baseKey{owner, repoName, pr.BaseRef}
 		return baseRed[key], baseStates[key]
 	})
+	c.enrichDerivedBaseRed(ctx, prs)
 }
