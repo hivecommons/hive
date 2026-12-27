@@ -156,6 +156,31 @@ func AutoAdoption(rec stagelabels.Record, head string, clock AdoptionClock, now 
 	return v
 }
 
+// AskTakeoverAt is when the hive takes a maintainer's pull request over under
+// maintainer_policy: ask because the owner did not answer: the question gets
+// the same wait the author got, counted from when it was put. ok is false when
+// no unanswered question stands on head (hivecommons/hive#27329). The sweep and
+// the tracker read this one function.
+func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, presence ContributorPresence, hasPresence bool) (at time.Time, ok bool) {
+	asked, ok := rec.AdoptionAskOpen(head)
+	if !ok {
+		return time.Time{}, false
+	}
+	wait := clock.afterUnregistered()
+	switch {
+	case !hasPresence:
+		wait = clock.graceOffline()
+		if rec.NudgeOnline {
+			wait = clock.graceOnline()
+		}
+	case presence.Registered && presence.Online:
+		wait = clock.graceOnline()
+	case presence.Registered:
+		wait = clock.afterOffline()
+	}
+	return asked.Add(wait), true
+}
+
 // cappedSince is where an offline wait counts from: the later of start
 // and the last heartbeat, but a heartbeat buys at most one window past
 // start.

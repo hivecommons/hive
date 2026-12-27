@@ -231,7 +231,7 @@ func assertForkWorkflowUpdateNudgePosted(t *testing.T, h *adoptHarness) {
 
 // An agent's fork-workflow-update PR is never left at 072 with nobody
 // asked. When no fork escalation can arm (adoption off, the nudge off, or
-// maintainer_policy holding a maintainer's agent PR), the stage record's
+// maintainer_policy: never holding a maintainer's agent PR), the stage record's
 // own clock moves a head nobody updated back to the 085 hand-off after the
 // 072 dwell spent at 072; on this approved, green head the human route
 // parks it at 085 with today's entry comment naming the update.
@@ -253,11 +253,6 @@ func TestForkWorkflowUpdateAgentPRFallsBackTo085AfterDwell(t *testing.T) {
 		}},
 		{name: "maintainer_policy never", nudged: true, policy: func() StageLabelPolicy {
 			p := maintainerPolicyWith(config.AdoptionMaintainerPolicyNever)
-			p.NudgeWithholdWhenAdopting = true
-			return p
-		}},
-		{name: "maintainer_policy ask", nudged: true, policy: func() StageLabelPolicy {
-			p := maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk)
 			p.NudgeWithholdWhenAdopting = true
 			return p
 		}},
@@ -338,6 +333,50 @@ func TestForkWorkflowUpdateAgentPRFallsBackTo085AfterDwell(t *testing.T) {
 			observeFWU(h, forkPR(7, "bbb", "stage/085-needs-decision", "role/contributor", "author/clanker"), fwuApprove)
 			stageIs(stagelabels.ReturnedToContributor, "new head")
 		})
+	}
+}
+
+// Under maintainer_policy: ask the same head does not reach that fallback:
+// the owner is asked, and with no answer the hive takes the editable fork over
+// as it does under adopt (hivecommons/hive#27329).
+func TestForkWorkflowUpdateAgentPRUnderAskIsAdoptedWhenUnanswered(t *testing.T) {
+	p := maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk)
+	p.NudgeWithholdWhenAdopting = true
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
+	defer done()
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	h.adopt.permissions = map[string]string{"mallory": "admin"}
+	h.adopt.allowMaintainerEdits(7, true)
+	h.adopt.compareFiles = []string{forkUpdateWorkflowFile}
+	h.e.checkSummary = greenChecks
+	key := stageKey("acme", "widget", 7)
+	returned := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+	pass := func(after time.Duration) stagelabels.Record {
+		t.Helper()
+		h.clock.advance(after)
+		observeFWU(h, forkPR(7, "aaa", returned...), fwuApprove)
+		rec, _ := h.e.stageStoreOrShared().Get(key)
+		return rec
+	}
+
+	observeFWU(h, forkPR(7, "aaa"), fwuApprove)
+	assertForkWorkflowUpdateNudgePosted(t, h)
+	if rec := pass(30 * time.Minute); rec.Stage != stagelabels.ReturnedToContributor || rec.AdoptAskedHead != "aaa" || rec.AdoptedHead != "" {
+		t.Fatalf("the owner must be asked before anything is adopted: %+v", rec)
+	}
+	if asks := adoptionAskComments(h.api); len(asks) != 1 {
+		t.Fatalf("question comments = %v, want one", asks)
+	}
+	// Unanswered: the first pass declines the fork's own branch, the next
+	// one moves the work to the hive's copy.
+	pass(defaultAdoptAfterOffline + time.Minute)
+	if rec := pass(5 * time.Minute); rec.Stage != stagelabels.AdoptedByHive {
+		t.Fatalf("stage %s, want %s: %+v", rec.Stage, stagelabels.AdoptedByHive, rec)
+	}
+	for _, c := range h.api.comments {
+		if strings.HasPrefix(c, stagelabels.DecisionCommentMarker) {
+			t.Fatalf("handed to a person as well:\n%s", c)
+		}
 	}
 }
 

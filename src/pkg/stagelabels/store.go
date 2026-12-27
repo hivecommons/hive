@@ -741,6 +741,13 @@ type Record struct {
 	// and what bounds a relay that keeps coming back. omitzero, so a PR with
 	// no direction persists exactly the bytes it did before.
 	AuthorDirection AuthorDirection `json:"author_direction,omitzero"`
+	// AdoptAskedHead / AdoptAskedAt / AdoptAskAnswered are the question
+	// maintainer_policy: ask puts to the owner about this head, when it was
+	// put, and whether the owner answered with something other than Adopt
+	// (adoption_ask.go, hivecommons/hive#27329).
+	AdoptAskedHead   string    `json:"adopt_asked_head,omitempty"`
+	AdoptAskedAt     time.Time `json:"adopt_asked_at,omitzero"`
+	AdoptAskAnswered bool      `json:"adopt_ask_answered,omitempty"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or
