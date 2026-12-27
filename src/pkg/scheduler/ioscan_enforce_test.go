@@ -912,11 +912,19 @@ func TestClassifierAuthErrorRecoveryOnNextPass(t *testing.T) {
 // setting and the verdict-length lever, not tell the operator to check the
 // model is served (#27514).
 func TestClassifierFailClosedTimeoutHint(t *testing.T) {
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		// Hang until the client's request timeout cancels the context.
-		<-r.Context().Done()
+		// Hang until the client's request timeout cancels the context. The
+		// server only notices the disconnect once the body has been read;
+		// release unblocks the handler regardless, so srv.Close cannot hang.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
 	}))
 	defer srv.Close()
+	defer close(release)
 	classifier, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
 		Endpoint: srv.URL, APIKey: "sk-test", Model: "judge-1", Timeout: 100 * time.Millisecond,
 	})
