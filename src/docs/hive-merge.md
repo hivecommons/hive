@@ -1750,7 +1750,9 @@ yielded at; a pull request parked for a person therefore does not take the
 slot back from one that can use it, and takes it only when nobody else is
 waiting. After that time it stands in line as if it had been opened when it yielded:
 every ready member opened before that has its turn first, and none opened
-later passes it. A new head clears that. The order among
+later passes it. Its priority class does not count while that lasts, so two
+priority items cannot keep the slot between them; a priority item that has not
+yielded still leads. A new head clears that. The order among
 ready members is one comparator (`preparationTicketLess` in
 `automerge_merge_train_front.go`), the priority class first, then the oldest
 pull request, then arrival, then the lowest number. The priority class is

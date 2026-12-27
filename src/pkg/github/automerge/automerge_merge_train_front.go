@@ -246,10 +246,14 @@ const preparationYieldMemory = 24 * time.Hour
 // up at its current head stands in line as if it had been opened at that
 // moment: every member opened before that has its turn first, and none opened
 // later passes it. Without it the two oldest members that cannot merge in time
-// took turns with the slot, and nobody behind them ever had it.
+// took turns with the slot, and nobody behind them ever had it. Its priority
+// class has had its turn too: the class is compared before the opening time, so
+// two priority members would still take turns ahead of every ordinary one
+// (hivecommons/hive#27404).
 func preparationTurn(st *basePreparation, cand preparationCandidate) preparationCandidate {
 	if y, ok := st.Yields[cand.Number]; ok && y.Head == cand.Head && y.At.After(cand.Created) {
 		cand.Created = y.At
+		cand.Priority = mergeTrainClassOrdinary
 	}
 	return cand
 }
