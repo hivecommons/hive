@@ -216,7 +216,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
 		}
-		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision &&
+		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision && !simple.parked() &&
 			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
 			rules = append(rules, conflictRuleActionableIdle)
 		}
@@ -243,6 +243,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 	}
 	stageTrackerKeepOwnAsks(resp.Items, own)
+	stageTrackerPointAtAskingBlocker(resp.Items)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -783,6 +784,8 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 		return "Waiting for a permission only a maintainer can give."
 	case blocker == mergeBlockerBlocked, slices.Contains(it.Modifiers, modBlocked):
 		return github.BlockedReasonUnknown
+	case stageTrackerTracksOpenChildren(it):
+		return stageTrackerOpenChildrenWhy(it)
 	}
 	return ""
 }
