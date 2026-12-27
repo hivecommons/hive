@@ -1843,9 +1843,9 @@ function readContributorQuotaReading({ quiet = false } = {}) {
   // (hivecommons/hive#24538). A default file that DOES exist is read like any
   // other: a torn or state:"unknown" reading still HOLDS (fail-closed), so the
   // publisher writing a failed-probe `unknown` still guards, and only a
-  // genuinely absent route is `unprovisioned`. The one exception is a `stale` default reading with no fresh
-  // marker: no live publisher will ever refresh it, so it is an absent route
-  // too (hivecommons/hive#22729).
+  // genuinely absent route is `unprovisioned`. The one exception is a `stale`
+  // default reading with no fresh marker: no live publisher will ever refresh
+  // it, so it is an absent route too (hivecommons/hive#22729).
   if (QUOTA_POOL_DIR) {
     const publishedFile = quotaPublishedReadingFile();
     if (publishedFile && quotaBackendSupported) {
