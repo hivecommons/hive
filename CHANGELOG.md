@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.441.1)
+
+### Changed
+
+- Hive's Quorum client and its health checks no longer route through `HTTP_PROXY`, so the per-boot bearer token and meeting content always go straight to Quorum; nothing changes for today's loopback Quorum, and this prepares running Quorum in its own pod ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
+### Fixed
+
+- Tagged Release now creates the ephemeral `release-gate/v<version>` scratch ref through the GitHub API, at the release-line commit the release commit is built on, before pushing the release commit onto it — the push updates an existing ref instead of creating a new one, so GitHub's workflow-file check no longer times out and a release is no longer wedged at the scratch-push step ([#27069](https://github.com/hivecommons/hive/issues/27069)).
+- A hive agent can no longer claim an issue that a lane worker already holds; before, both worked it, opened two pull requests, and the issue could be parked as if two workers had given up. ([#27288](https://github.com/hivecommons/hive/issues/27288))
+
 ## 2026-12-27 (v6.441.0)
 
 ### Added
