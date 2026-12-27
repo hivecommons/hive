@@ -76,6 +76,9 @@ func stageTrackerSetBlockedWhy(items []StageTrackerItem, now time.Time) {
 		if it.blockedCycle {
 			it.blockedWhy = blockedCycleSentence(it.Repo, direct[len(direct)-1])
 		}
+		if it.blockedReasonUnread && github.BlockedReasonMissing(it.blockedWhy) {
+			it.blockedWhy = simpleBlockedUnreadWhy
+		}
 	}
 }
 

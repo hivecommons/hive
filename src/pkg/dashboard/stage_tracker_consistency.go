@@ -499,6 +499,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case red:
 			out.Fact = simpleFactRed
 		}
+	case pr && it.baseRedWait != "" && !conflict && question == "":
+		// Red only because its base is: no worker can fix it and nobody
+		// decides. The blocked marker below says what it waits for.
+		ready = true
+		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case pr && laneConflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
 	case pr && red && !stranded:
@@ -763,6 +768,8 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 	switch {
 	case it.Kind == "issue" && it.blockedWhy != "":
 		return it.blockedWhy
+	case it.Kind == "pr" && it.baseRedWait != "":
+		return it.baseRedWait
 	case len(it.ChangesRequestedBy) > 0 && blocker == mergeBlockerChanges:
 		return simpleOldRequest(it)
 	case it.BlockedOnPR != nil || len(it.BlockedOn) > 0:

@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.6)
+
+### Fixed
+
+- The Activity Monitor no longer scrolls by itself: in Safari a re-render of the page left the reader at the top of the dashboard a few minutes after load, and in every browser a refresh that re-sorted rows across the screen could jump the page several hundred pixels. Both are held in place now. ([#27337](https://github.com/hivecommons/hive/issues/27337))
+
+## 2026-12-27 (v6.442.5)
+
+### Changed
+
+- The hive now closes an issue itself when a worker it already trusts (one of the hive's own identities, a worker under an owner's account, or a contributor at the `trusted` tier or above) whose login is a proven identity — resolved by the hive's own lanes, or proved with `/api/contribute/reissue-token` — reports that nothing is left: the report must name merged pull requests, at least one of which mentions the issue, and the issue must have no unticked task-list box, no open sub-issue and no label that asks for a person. `hub.close_on_verified_report` (on by default) switches it off; a report from anyone else still asks the owner. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+- In the simple workflow, a pull request that is red only because its base branch is red is no longer offered to workers or put to the owner: its row says it waits for the base, and the existing base refresh updates it when the base is green again. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+
+### Fixed
+
+- On an issue done in parts, the hive now counts worker turns from the latest merged part, not the oldest, so it no longer asks a person "2 workers in a row left this without a pull request" after workers shipped parts of it. ([#27290](https://github.com/hivecommons/hive/issues/27290))
+
+## 2026-12-27 (v6.442.4)
+
+### Fixed
+
+- The Activity Monitor no longer shows a pull request as "Review · passed" or in the merge queue while a check on the same head is red: the row reads PR in progress, red, and when the workers' turns are spent its question names the failing checks. On a base branch with no required checks CI now reads red or green from the checks on the head instead of "unknown", and an advisory job that was cancelled or timed out (the mutation score) no longer counts as red. ([#27321](https://github.com/hivecommons/hive/issues/27321))
+- A pull request that reads *PR waiting* now always has an owner and a deadline: the row carries `pr_wait` (on offer to a worker, waiting for a contributor with the takeover time, waiting for a named outside thing with a re-check time, or held), and `consistency.by_rule` counts any row in none of these, or past its deadline, as `pr-waiting-without-owner-or-deadline`. In the simple workflow a draft the hive or an owner's account opened is offered to workers to finish or close once nothing has moved it for `hub.pr_wait_own_draft_idle` (default `30m`), and a head on which a worker found nothing to change and every check passed reads *Review* with the hive as its next mover instead of *waiting for a person* ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
 ## 2026-12-27 (v6.442.3)
 
 ### Security

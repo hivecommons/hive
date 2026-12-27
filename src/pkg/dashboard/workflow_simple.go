@@ -129,6 +129,11 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 			return held(simpleHeldReview)
 		}
 	}
+	// Red only because its base is: no worker can fix it, and nobody is asked
+	// (workflow_simple_base_red.go).
+	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
+		return authorOwnedLaneVerdict{withheldReason: fixingWithheldBaseRed, detail: wait}
+	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
 	}
@@ -346,7 +351,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 			}
 			return false
 		}
-		if !s.simpleReworkUnheld(it, now) {
+		if !s.simpleReworkUnheld(it, now) || s.simpleAwaitsCIRerun(it, now) {
 			return false
 		}
 		if !standing {
@@ -365,7 +370,9 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		}
 		// The ledger says this needs-human is the hive's own, so the
 		// adjudicator's clearance can lift it (liftStallFallbackNeedsHuman).
-		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), config.SimpleWorkflowMaxUnmovedTurns, now)
+		// The outcome rides along, so the settled lift can tell a finding a
+		// new green head answers from one only a person can.
+		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), rec.Outcome, config.SimpleWorkflowMaxUnmovedTurns, now)
 		store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 		if standing {
 			claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {
