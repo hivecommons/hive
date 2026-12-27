@@ -1,1 +1,0 @@
-- `hivectl relay status` now lists the review of its own pull requests that an interactive relay does after every fifth finished task (in `tasks`, with `role: review_round`), so the image auto-update waits for it instead of stopping the container halfway ([#27441](https://github.com/hivecommons/hive/issues/27441)).

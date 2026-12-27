@@ -1,1 +1,0 @@
-- Settings saved on the dashboard are no longer lost when a config file reload is waiting for the governor pass to finish; before, the older file replaced them a few minutes after the save, with no message (#27454).
