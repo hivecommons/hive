@@ -613,9 +613,29 @@ func TestDuplicateSibling_OtherRepoIsNotADuplicate(t *testing.T) {
 		{"same files in the same repo", child(494, "o/second", "[scanner] Teach the gate about piped text", "Fix hooks/guard.py and tests/guard_test.py."), 494, "files"},
 	}
 	for _, tt := range tests {
-		got, why := duplicateSibling([]subIssueRef{tt.ref}, nil, "o/r", 1482, request)
-		if got.Number != tt.wantNum || why != tt.wantWhy {
-			t.Errorf("%s: got #%d (%q), want #%d (%q)", tt.name, got.Number, why, tt.wantNum, tt.wantWhy)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			got, why := duplicateSibling([]subIssueRef{tt.ref}, nil, "o/r", 1482, request)
+			if got.Number != tt.wantNum || why != tt.wantWhy {
+				t.Fatalf("got #%d (%q), want #%d (%q)", got.Number, why, tt.wantNum, tt.wantWhy)
+			}
+		})
+	}
+}
+
+// A request may name its repo without the owner. The sibling comparison uses
+// the full name, so a duplicate in that repo is still found.
+func TestPriorBreakdownChildren_BareRepoNameFindsTheDuplicate(t *testing.T) {
+	sibling := agentChild(1495, "scanner", time.Now().Add(-2*time.Minute))
+	sibling.Title = "[scanner] Local HTTPS quote fixtures with a test CA"
+	_, srv := newBreakdownServer(t, []subIssueRef{sibling})
+
+	block, err := issueTestClient(t, srv.URL).priorBreakdownChildren(context.Background(), IssueRequest{
+		Repo: "r", Title: sibling.Title, Agent: "scanner", Parent: 1482, Body: "Part of #1482",
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block.Sibling.Number != 1495 || block.SiblingWhy != "title" {
+		t.Fatalf("sibling = #%d (%q), want #1495 (\"title\")", block.Sibling.Number, block.SiblingWhy)
 	}
 }
