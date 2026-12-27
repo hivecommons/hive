@@ -1,1 +1,0 @@
-- A pull request is no longer held back because an issue it closes or refers to is `blocked` waiting for that same pull request; the hive merges it, which ends the wait, instead of asking a maintainer to remove the label by hand ([#27065](https://github.com/hivecommons/hive/issues/27065)).
