@@ -197,6 +197,15 @@ func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, numb
 	return clankerLaneNoWork{}, false
 }
 
+// conflictSinceTurnsSpent reports that the head rec was written for conflicts
+// with its base now and did not when its worker turns were spent. A record
+// with no Seen is from a build that did not keep it: it lifts once, and the
+// next one says what it saw.
+func (s *Server) conflictSinceTurnsSpent(repo string, number int, rec clankerLaneNoWork) bool {
+	pr, listed := s.listedPR(repo, number)
+	return listed && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) && prConflictsWithBase(pr) && (rec.Seen == nil || !rec.Seen.Conflict)
+}
+
 // changeNoWork applies fn to the record for repo#number if it is still rec's:
 // the same head and time.
 func (st *clankerLaneClaimStore) changeNoWork(repo string, number int, rec clankerLaneNoWork, fn func(key string, cur clankerLaneNoWork)) bool {

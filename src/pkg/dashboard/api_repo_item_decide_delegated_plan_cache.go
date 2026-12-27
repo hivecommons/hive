@@ -259,7 +259,7 @@ func (s *Server) delegatedPlanBoardState(repoFull string, number int) string {
 		return ""
 	}
 	if rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repoFull, number)); ok {
-		parts = append(parts, rec.Stage.Label(), rec.Reason, rec.NudgeHead)
+		parts = append(parts, rec.Stage.Label(), rec.Reason, rec.TakeoverClock().Head)
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])

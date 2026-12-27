@@ -120,8 +120,11 @@ type rotationItem struct {
 	// window. Zero means no window.
 	Since time.Time
 	// OtherRoles are the other roles whose waiting workers could take the
-	// item too, for the model preference. Set for an issue only.
+	// item too, for the model preference. Empty for a review.
 	OtherRoles []string
+	// OtherWorkers names the workers of OtherRoles that could push to the
+	// pull request; the item is kept for no other. nil (an issue) = any.
+	OtherWorkers map[string]bool
 }
 
 // rotationAsk is one worker saying "I am idle and eligible; give me work".
@@ -193,7 +196,11 @@ type rotationGrant struct {
 	// item's reservation the grant gave up, under releasedKey.
 	consumed, released *rotationReservation
 	releasedKey        string
-	valid              bool
+	// dropped are the keeps other roles held on the granted item, keyed by
+	// role, that the grant ended; Undo puts back the ones still worth
+	// keeping when the hand-out does not reach the worker.
+	dropped map[string]*rotationReservation
+	valid   bool
 }
 
 // rotationContributor is one contributor's durable place in a lane's rotation.
@@ -621,7 +628,10 @@ func (r *contributorRotation) Decide(role, login string, item rotationItem, cfg 
 			if other == nil {
 				continue
 			}
-			for _, w := range other.workers {
+			for key, w := range other.workers {
+				if item.OtherWorkers != nil && !item.OtherWorkers[key] {
+					continue
+				}
 				if w.rank >= rank || (next.login != "" && (w.rank > next.rank ||
 					(w.rank == next.rank && (lane != other || w.login >= next.login)))) {
 					continue
@@ -690,12 +700,36 @@ func (r *contributorRotation) keptInOtherRoleLocked(item rotationItem, rank int,
 			r.changedLocked()
 		}
 		if res := lane.reserved[item.Key]; res != nil && !res.continuity && res.rank < rank {
+			if !keptWorkerCouldTake(lane, res.login, item.OtherWorkers) {
+				// A rework is kept for a relay that could push the fix. The
+				// reservation kept it for a contributor none of whose workers
+				// in that role the probe counted able to: it withholds
+				// nothing here, and the asker may have the item.
+				continue
+			}
 			// A less preferred model waited on it: see Decide.
 			res.preferred = true
 			return res
 		}
 	}
 	return nil
+}
+
+// keptWorkerCouldTake reports whether login still has a worker in lane that
+// could take the item: one the across-roles probe counted able to push, when
+// it ran (a rework; an empty count means no relay could, so nothing is
+// kept); any worker when it did not (an issue, or a rework with no other
+// role to compare — a nil map).
+func keptWorkerCouldTake(lane *rotationLane, login string, canPush map[string]bool) bool {
+	if canPush == nil {
+		return true
+	}
+	for key, w := range lane.workers {
+		if canPush[key] && w.login == login {
+			return true
+		}
+	}
+	return false
 }
 
 // preferenceRestsLocked reports whether a preferred worker of any role left
@@ -711,18 +745,23 @@ func (r *contributorRotation) preferenceRestsLocked(key string, now time.Time) b
 }
 
 // dropInOtherRolesLocked ends what other roles keep of an item role just
-// took, and gives those turns back.
-func (r *contributorRotation) dropInOtherRolesLocked(role, key string) {
+// took, gives those turns back, and returns what it ended, keyed by role, so
+// a grant whose hand-out does not reach the worker can put the keeps back. A
+// review of the same pull request is other work and stays kept.
+func (r *contributorRotation) dropInOtherRolesLocked(role string, item rotationItem) map[string]*rotationReservation {
+	dropped := map[string]*rotationReservation{}
 	for name, lane := range r.lanes {
-		res := lane.reserved[key]
-		if name == role || res == nil {
+		res := lane.reserved[item.Key]
+		if name == role || res == nil || res.item.Source != item.Source {
 			continue
 		}
-		delete(lane.reserved, key)
+		delete(lane.reserved, item.Key)
+		dropped[name] = res
 		if c := lane.contributor(res.login); res.spent != 0 && c.Served == res.spent {
 			c.Served = res.prevServed
 		}
 	}
+	return dropped
 }
 
 // Grant books one hand-out: the contributor's turn is spent (unless a
@@ -742,8 +781,8 @@ func (r *contributorRotation) Grant(role, worker, login string, item rotationIte
 		role: role, login: login, worker: worker, itemKey: item.Key, continuity: continuity,
 		prevServed: c.Served, prevLastGivenAt: c.LastGivenAt, stamp: lane.workers[worker], valid: true,
 	}
-	if item.Source == clankerLaneSourceIssue {
-		r.dropInOtherRolesLocked(role, item.Key)
+	if item.Source != rotationSourceReview {
+		g.dropped = r.dropInOtherRolesLocked(role, item)
 	}
 	res := lane.reserved[item.Key]
 	if res != nil {
@@ -809,7 +848,8 @@ func (l *rotationLane) oldestTurnReservationLocked(login string, worker *rotatio
 // Undo reverses a Grant whose hand-out never reached the worker: the
 // contributor gets its count back, its place too unless a later hand-out
 // moved it since, the reservations the grant used up stand again for what is
-// left of their bound, and the worker waits again.
+// left of their bound — the keeps other roles held on the item included —
+// and the worker waits again.
 func (r *contributorRotation) Undo(g rotationGrant) {
 	if r == nil || !g.valid {
 		return
@@ -839,6 +879,14 @@ func (r *contributorRotation) Undo(g rotationGrant) {
 	if g.released != nil {
 		if _, taken := lane.reserved[g.releasedKey]; !taken {
 			lane.reserved[g.releasedKey] = g.released
+		}
+	}
+	// The keeps the grant ended in other roles stand again for what is left
+	// of their bound, unless somebody else's keep replaced them meanwhile.
+	for name, res := range g.dropped {
+		other := r.laneLocked(name)
+		if _, taken := other.reserved[g.itemKey]; !taken {
+			other.reserved[g.itemKey] = res
 		}
 	}
 	if lane.LastWorked != nil && g.itemKey != "" {

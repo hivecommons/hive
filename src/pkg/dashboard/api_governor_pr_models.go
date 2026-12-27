@@ -332,13 +332,18 @@ type governorPRModelEffectiveness struct {
 
 	// Evidence breadth, difficulty, adjusted score and tier: the same values
 	// as the contributeEffectiveModelRow fields of the same names (#22314).
-	DistinctContributors         int                       `json:"distinct_contributors,omitempty"`
-	DistinctRepos                int                       `json:"distinct_repos,omitempty"`
-	DistinctConfigurations       int                       `json:"distinct_configurations,omitempty"`
-	TopContributorShare          float64                   `json:"top_contributor_share,omitempty"`
-	TopConfigurationShare        float64                   `json:"top_configuration_share,omitempty"`
-	Concentrated                 bool                      `json:"concentrated,omitempty"`
-	DifficultyMix                *effectiveDifficultyMix   `json:"difficulty_mix,omitempty"`
+	DistinctContributors   int                     `json:"distinct_contributors,omitempty"`
+	DistinctRepos          int                     `json:"distinct_repos,omitempty"`
+	DistinctConfigurations int                     `json:"distinct_configurations,omitempty"`
+	TopContributorShare    float64                 `json:"top_contributor_share,omitempty"`
+	TopConfigurationShare  float64                 `json:"top_configuration_share,omitempty"`
+	Concentrated           bool                    `json:"concentrated,omitempty"`
+	DifficultyMix          *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
+	// FirstPassByDifficulty and FirstPassByIssueQuality count the merged PRs
+	// of each mix that needed no fix, so models can be compared on the same
+	// kind of work.
+	FirstPassByDifficulty        *effectiveDifficultyMix   `json:"first_pass_by_difficulty,omitempty"`
+	FirstPassByIssueQuality      *effectiveIssueQualityMix `json:"first_pass_by_issue_quality,omitempty"`
 	AdjustedScore                float64                   `json:"adjusted_score,omitempty"`
 	DifficultyFactor             float64                   `json:"difficulty_factor,omitempty"`
 	AdjustedFallback             bool                      `json:"adjusted_fallback,omitempty"`
@@ -422,6 +427,7 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	// Rework (fix-pr) records join the scored runs (#24302); coverage
 	// describes the primary run history only.
 	runs, rotated, _ := readEffectiveModelRunsWithRework(s.effectiveModelTaskRunLogPath(), windowDur)
+	excuseReworkWithNothingToFix(runs)
 	now := time.Now()
 	opts.Now = now
 	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), primaryTaskRuns(runs), rotated, now)
@@ -801,6 +807,8 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		TopConfigurationShare:        row.TopConfigurationShare,
 		Concentrated:                 row.Concentrated,
 		DifficultyMix:                row.DifficultyMix,
+		FirstPassByDifficulty:        row.FirstPassByDifficulty,
+		FirstPassByIssueQuality:      row.FirstPassByIssueQuality,
 		AdjustedScore:                row.AdjustedScore,
 		DifficultyFactor:             row.DifficultyFactor,
 		AdjustedFallback:             row.AdjustedFallback,

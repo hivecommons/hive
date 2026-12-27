@@ -226,10 +226,10 @@ func stageTrackerPushOnHead(it StageTrackerItem, rec stagelabels.Record) bool {
 // relabel necessarily lands. A newly evaluated author hold starts its own wait;
 // that current-head request must not be released by an older nudge.
 func stageTrackerAuthorPushSatisfied(it StageTrackerItem, stage stagelabels.Stage, rec stagelabels.Record) bool {
-	if it.Kind != "pr" || !stage.WaitsOnPush() || it.Head == "" || rec.NudgeHead == "" || strings.EqualFold(it.Head, rec.NudgeHead) {
+	if it.Kind != "pr" || !stage.WaitsOnPush() || it.Head == "" || rec.TakeoverClock().Head == "" || strings.EqualFold(it.Head, rec.TakeoverClock().Head) {
 		return false
 	}
-	if strings.EqualFold(rec.ActivityHead, it.Head) && !rec.WaitingOnHive && rec.WaitingPushSince.After(rec.NudgeStart()) {
+	if strings.EqualFold(rec.ActivityHead, it.Head) && !rec.WaitingOnHive && rec.WaitingPushSince.After(rec.TakeoverClock().Since) {
 		return false
 	}
 	return true
