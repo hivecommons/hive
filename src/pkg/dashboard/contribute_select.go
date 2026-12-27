@@ -2299,6 +2299,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		assignment.BundleKeys = bundleKeys
 	}
+	if chosenDraft != nil {
+		assignment.FinishPR = chosenDraft.Number
+	}
 	// One issue, one worker (#26157): the lane's claim endpoint decides under
 	// the same lock, so a lane claim and this assignment of one issue at the
 	// same instant cannot both be granted. A lane worker that claimed the
@@ -2372,6 +2375,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			"reason="+taskUnavailableLeasePersistFailed+": "+err.Error())
 		return h.taskUnavailable(taskUnavailableLeasePersistFailed)
 	}
+	h.setLeaseFinishPR(identityOf(c), taskID, assignment.FinishPR)
 	if chosen.bundle != nil {
 		h.logger.Info("[contribute-ws] bundle claim: root assigned with its work package",
 			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,
