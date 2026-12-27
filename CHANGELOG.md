@@ -11,6 +11,37 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.10)
+
+### Fixed
+
+- Reloading the dashboard returns to the Activity Monitor row you were reading, on the same page of the list and at the same height on screen, or to its nearest neighbour when the row is gone; when none of the remembered rows is on the page the reload lands on, the head of the list is shown and other pages are not searched. This includes the reload Safari does by itself when a tab uses a lot of memory; before, the page landed at the top or the end. ([#27352](https://github.com/hivecommons/hive/issues/27352))
+
+## 2026-12-27 (v6.442.9)
+
+### Fixed
+
+- A contributor relay keeps the whole reason of a long `HIVE_VERDICT` line that the terminal wrapped, so the comment on the issue is complete and an issue that waits on a pull request named at the end is no longer parked on its owner ([#27306](https://github.com/hivecommons/hive/issues/27306)).
+
+## 2026-12-27 (v6.442.8)
+
+### Fixed
+
+- A meetings call no longer fails with "mcp session expired" when Quorum is restarted or replaced while hive is opening its session; hive now opens a session on the new Quorum and sends the call there ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
+## 2026-12-27 (v6.442.7)
+
+### Fixed
+
+- In the simple workflow the hive now takes its own `needs-human` off a pull request once the reason is gone (a new head is green, or the failed check passed on a re-run) — but only for the worker reports a green head answers (`no_work_needed`, `unmoved`, `not_writable`); a `superseded` or `blocked` report keeps asking until a person decides; with `auto_merge.ci_rerun` on, the hive re-runs the red CI before it asks ([#27272](https://github.com/hivecommons/hive/issues/27272)).
+- After a restart the Activity Monitor no longer asks "Blocked, and nobody recorded why." on a blocked issue whose marker is in a comment: the row keeps the reason its stage record holds, waits quietly while the blocked sweep has not read the issue again, and an outside-event wait that comes back to the owner after 60 days says how long it has waited and for what. ([#27354](https://github.com/hivecommons/hive/issues/27354))
+
+## 2026-12-27 (v6.442.6)
+
+### Fixed
+
+- The Activity Monitor no longer scrolls by itself: in Safari a re-render of the page left the reader at the top of the dashboard a few minutes after load, and in every browser a refresh that re-sorted rows across the screen could jump the page several hundred pixels. Both are held in place now. ([#27337](https://github.com/hivecommons/hive/issues/27337))
+
 ## 2026-12-27 (v6.442.5)
 
 ### Changed
