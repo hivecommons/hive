@@ -1,0 +1,1 @@
+- OpenHands relays now use the provider and API key saved by running `openhands` once: hive looks for `~/.openhands/agent_settings.json`, the file OpenHands writes, and no longer for `settings.json` ([#27264](https://github.com/hivecommons/hive/issues/27264)).

@@ -1,0 +1,1 @@
+- A pull request that still waits for the adjudicator no longer reads **Needs decision** in the Activity Monitor and no longer counts in *Your turn*: it reads *Review*, its hover says when it becomes your turn, and the buttons appear only then ([#27274](https://github.com/hivecommons/hive/issues/27274)).

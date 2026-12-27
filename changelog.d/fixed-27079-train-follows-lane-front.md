@@ -1,0 +1,1 @@
+- On a `hive-serialized` repository the merge train now puts the serialized lane's front pull request first. The two used to pick different pull requests, and each waited for the other until the 60-minute front timeout ([#27079](https://github.com/hivecommons/hive/issues/27079)).

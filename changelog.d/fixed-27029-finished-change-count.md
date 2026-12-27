@@ -1,0 +1,1 @@
+- In the simple workflow, an issue is no longer sent to its owner for turns from before an agent finished the change: when the hive makes that agent's pull request wait for an open one that edits the same files, the count of turns starts over, so `needs-human` does not block the finished work ([#27029](https://github.com/hivecommons/hive/issues/27029)).

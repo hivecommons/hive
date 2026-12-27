@@ -1,0 +1,1 @@
+- The "Show who got work" button in the Hub settings now carries an experience tier like the settings next to it, which also clears a dashboard check that failed on every pull request. ([#27293](https://github.com/hivecommons/hive/issues/27293))

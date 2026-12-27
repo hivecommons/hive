@@ -1,0 +1,1 @@
+- A priority pull request that gave up the refresh slot of its base now waits its turn like any other until its head changes, so two priority pull requests that cannot merge in time no longer swap the slot between them while ordinary ones wait (hivecommons/hive#27404).

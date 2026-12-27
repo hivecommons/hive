@@ -1,0 +1,1 @@
+- The review-request watcher no longer retries a review for 24 hours when its target is not a pull request the hive can read, such as an issue number or a deleted pull request ([#27119](https://github.com/hivecommons/hive/issues/27119)). It sets the request aside as `.failed` on the first confirmed 404 and tells the agent why.

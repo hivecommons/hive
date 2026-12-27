@@ -1,0 +1,1 @@
+- A fork pull request that waits on a maintainer-run check now gets the base merged in before the run instead of after it, once the merge queue has rejected it, so a maintainer no longer runs the check on a commit the queue will refuse ([#27041](https://github.com/hivecommons/hive/issues/27041)).

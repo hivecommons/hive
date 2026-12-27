@@ -1,0 +1,1 @@
+- The `config-review-verdict-without-dispatch` dashboard alert no longer fires on a hive below ACMM level 6, where the contributor lane skips every repository and can hold nothing; it is raised only while the lane evaluates at least one repository ([#27108](https://github.com/hivecommons/hive/issues/27108)).

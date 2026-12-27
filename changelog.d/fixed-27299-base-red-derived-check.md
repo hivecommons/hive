@@ -1,0 +1,1 @@
+- While the base branch is red on a test shard, a pull request whose `coverage` check fails only to report that shard is now held as `base-branch-red` instead of being sent back to its author, so workers are no longer handed a failure they cannot fix ([#27299](https://github.com/hivecommons/hive/issues/27299)).

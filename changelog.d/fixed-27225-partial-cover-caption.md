@@ -1,0 +1,1 @@
+- The Activity Monitor no longer says a pull request covers an issue when it only does part of it: the row now reads "addresses part of this issue" or "Partially covered by" also after the pull request has a stage ([#27225](https://github.com/hivecommons/hive/issues/27225)).

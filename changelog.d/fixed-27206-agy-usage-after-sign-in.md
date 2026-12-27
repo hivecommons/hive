@@ -1,0 +1,1 @@
+- A contributor relay on agy picks up a new sign-in within about 30 seconds instead of up to five minutes, and its quota reading now says `no_credentials` for a signed-out agy and `timeout` for a slow one, where both used to be `probe_failed`; notices agy prints beside its answer no longer spoil the reading ([#27206](https://github.com/hivecommons/hive/issues/27206)).
