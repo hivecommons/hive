@@ -66,11 +66,12 @@ function load(tab) {
     _stageTrackerFilter: page.filter,
   };
   const names = Object.keys(env);
-  page.api = new Function(...names, `var _hashScrollPending = false, _stageTrackerMenu = null, _stageTrackerSig = '';
+  page.api = new Function(...names, `var _hashScrollPending = false, _stageTrackerMenu = null, _stageTrackerSig = '', _stageTracker = null;
     ${SRC}
     initHamReloadPlace();
     return { parse: hamReloadPlaceParse, owns: hamReloadPlaceOwns, page: hamReloadPlacePage, pending: () => _hamReloadPlacePending,
-      capture: hamViewPinCapture, live: () => { _stageTrackerSig = 'x'; }, nav: on => { _hashScrollPending = on; } };`)(...names.map(n => env[n]));
+      capture: hamViewPinCapture, live: () => { _stageTrackerSig = 'x'; _stageTracker = { status: 'ok', items: [] }; },
+      init: () => { _stageTrackerSig = 'i'; _stageTracker = { status: 'initializing' }; }, nav: on => { _hashScrollPending = on; } };`)(...names.map(n => env[n]));
   page.fire = type => { for (const fn of Array.from(page.on[type] || [])) fn({ type }); };
   page.run = (ms, step) => { for (let t = 0; t < ms; t += step || 50) { page.now += step || 50; page.frames.splice(0).forEach(fn => fn()); } };
   page.draw = (rows, live) => { page.rows = rows; if (live) page.api.live(); };
@@ -133,6 +134,33 @@ test('no stored row is left: the head of the monitor, and only after the live pa
   p.run(3500);
   assert.deepStrictEqual(p.sections, ['activity-monitor-section']);
   assert.strictEqual(p.api.owns(), false);
+});
+
+test('a render that clamps the page number does not lose the stored page while the restore is pending', () => {
+  const p = load(readTab());
+  p.draw(keys(60)); // the cached payload
+  p.run(50);
+  p.filter.page = 1; // the stars and the viewer login have not arrived: nothing matched, the render clamped
+  p.run(50);
+  assert.strictEqual(p.filter.page, 2);
+  p.fire('keydown'); // the reader's input ends the restore
+  p.filter.page = 1;
+  p.run(50);
+  assert.strictEqual(p.filter.page, 1, 'after the restore the page is the reader\'s again');
+});
+
+test('a live payload that is still initializing proves nothing: no row list was received', () => {
+  const p = load(readTab());
+  p.draw(keys(60)); // the cached payload
+  p.run(50);
+  p.api.init(); // the server answered 'initializing': the skeleton is still drawn
+  p.run(4000);
+  assert.strictEqual(p.api.pending(), true);
+  assert.deepStrictEqual(p.sections, []);
+  p.draw(keys(60), true); // a payload with a row list
+  p.run(3500);
+  assert.strictEqual(p.api.pending(), false);
+  assert.strictEqual(p.topOf('o/r/issue#21'), 130);
 });
 
 test('the reader\'s own input ends the restore', () => {

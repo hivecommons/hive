@@ -11,8 +11,9 @@
     // open, not only when it closes, because a tab the browser kills gets no
     // pagehide. After the reload the first of them the tracker draws is put
     // back at its offset, and held there while the rest of the page loads;
-    // then the view pin has it. When none of them is left, the page goes to
-    // the head of the monitor. The reader's first own input ends all of it.
+    // then the view pin has it. When none of them is drawn on the page the
+    // reload lands on, the page goes to the head of the monitor; other
+    // pages are not searched. The reader's first own input ends all of it.
     const HAM_RELOAD_PLACE_KEY = 'hive.tracker.place';
     const HAM_RELOAD_PLACE_SAVE_DELAY_MS = 250;
     // The list also changes under a reader who does not scroll.
@@ -81,6 +82,10 @@
     function hamReloadPlacePage() {
       if (_hamReloadPlacePending) _stageTrackerFilter.page = _hamReloadPlace.page;
     }
+    // ... and again on every frame while the restore is pending: a render
+    // that runs before the stars or the viewer login arrived matches
+    // nothing and clamps the page number back to 1 (renderStageTracker
+    // writes the clamped filter back), which would lose the stored page.
 
     // Put the first stored row that is drawn at its offset. False when none is.
     function hamReloadPlaceApply() {
@@ -102,12 +107,16 @@
     }
     function hamReloadPlaceFrame() {
       if (!_hamReloadPlacePending) return;
+      if (_hamReloadPlace) _stageTrackerFilter.page = _hamReloadPlace.page;
       const c = _hamReloadPlaceClock, now = performance.now();
       const spent = c.last ? Math.min(HAM_RELOAD_PLACE_FRAME_MAX_MS, now - c.last) : 0;
       c.last = now;
       // Rows drawn from the cached payload count as soon as they are there;
-      // only the live payload can say that a row is gone.
-      const live = !!_stageTrackerSig;
+      // only a live payload with a row list can say that a row is gone: one
+      // that answers 'initializing', or without an items array, still draws
+      // the skeleton and proves nothing (renderStageTracker).
+      const payload = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
+      const live = !!_stageTrackerSig && !!payload && payload.status !== 'initializing' && Array.isArray(payload.items);
       if (live) c.held += spent; else c.waited += spent;
       const found = hamReloadPlaceApply();
       // The first status frame's navigation still suspends the pin.
