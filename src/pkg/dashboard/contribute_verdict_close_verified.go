@@ -34,7 +34,17 @@ import (
 //   - the report does not say that work is left;
 //   - the issue has no unticked task-list box and no open sub-issue;
 //   - the issue wears no label that asks for a person (needs-human, a hold,
-//     the hive's own question labels, stage/045-needs-decision, human-only).
+//     the hive's own question labels, stage/045-needs-decision, human-only);
+//   - the issue check-run hold the settle check enforced still holds
+//     (verdictHeldForIssueCheckRun, hivecommons/hive#23245): a later run of
+//     the issue's referenced check workflow that still failed after the
+//     cited merges is evidence the issue is not done, and a report that the
+//     issue closes on the next green run waits for that run.
+//
+// The close is a settlement like the settle check's: what the report cited is
+// recorded in the claim ledger first (one merged claim per cited pull
+// request, hivecommons/hive#7871), so a reopened issue does not start churn
+// and partial-coverage accounting from nothing.
 //
 // Anything else, including a number that cannot be read, keeps today's
 // behaviour: the owner is asked. hub.close_on_verified_report switches it
@@ -143,8 +153,9 @@ func (h *ContributeWSHub) closeVerifiedReportEnabled() bool {
 // closeIssueOnVerifiedReport closes repo#number when a worker's "nothing is
 // left" report holds up (see the top of this file). It reports whether it
 // closed the issue, and otherwise why not ("" when the setting is off or
-// nothing could be read). It runs off the request, like the settle check.
-func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, reason string) (closed bool, refusal string) {
+// nothing could be read). dispatchedAt and reporter are the task's, as for the
+// settle check. It runs off the request, like the settle check.
+func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, reason string, dispatchedAt time.Time, reporter string) (closed bool, refusal string) {
 	if !h.closeVerifiedReportEnabled() || number <= 0 || strings.TrimSpace(reason) == "" {
 		return false, ""
 	}
@@ -199,6 +210,58 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 	if held, _ := h.verdictHeldForOpenChildren(ctx, full, number, strings.Join(evidence, ", "), false); held {
 		return log("a sub-issue is still open, or the sub-issues could not be read")
 	}
+	// The issue check-run hold the settle check enforced for every verified
+	// merged-PR claim (contribute_verdict_check_run.go, hivecommons/hive#23245):
+	// a later run of the issue's referenced check workflow that still failed
+	// after the cited merges is evidence the issue is not done, and a report
+	// that the issue closes on the next green run waits for that run. The
+	// claim anchors "later" at the newest merge among the cited pull
+	// requests, so a run only counts when it is after all of them.
+	claim := ghpkg.IssueClaim{Repo: full, Issue: number, MergedPR: true}
+	for _, c := range cited {
+		if !c.PullRequest || !c.Merged {
+			continue
+		}
+		if claim.PRNumber == 0 {
+			claim.PRNumber, claim.PRRepo = c.Number, c.Repo
+		}
+		if c.MergedAt.After(claim.MergedAt) {
+			claim.MergedAt = c.MergedAt
+		}
+	}
+	if held, disposition := h.verdictHeldForIssueCheckRun(ctx, full, number, reason, claim, reporter, dispatchedAt, false); held {
+		if disposition == verdictDispositionAlreadyDoneCheckFailed {
+			return log("a later run of the issue's referenced check still failed after the cited merge")
+		}
+		return log("the report says the issue closes on a later green run, and that run has not been seen yet")
+	}
+	// What the report cited is recorded exactly as the settle check records
+	// it (hivecommons/hive#7871): one merged claim per cited pull request, so
+	// a reopened issue does not start churn and partial-coverage accounting
+	// from nothing. A record that fails keeps the ask rather than closing
+	// without the ledger.
+	if record := h.server.deps.RecordIssueClaim; record != nil {
+		for _, c := range cited {
+			if !c.PullRequest || !c.Merged {
+				continue
+			}
+			if err := record(ghpkg.IssueClaim{
+				Repo: full, Issue: number,
+				PRNumber: c.Number, PRRepo: c.Repo, PRURL: c.PRURL, PRAuthor: c.PRAuthor,
+				ObservedAt: time.Now(), MergedPR: true, MergedAt: c.MergedAt,
+				Source: ghpkg.ClaimSourceVerdict, SourceReporter: reporter,
+			}); err != nil {
+				return log("recording the claim for " + ghpkg.BlockedRef{Repo: c.Repo, Number: c.Number}.From(repo) + " failed: " + err.Error())
+			}
+		}
+	}
+	// A verified merged claim is what the already-done label stands for, so
+	// an earlier unverified verdict's pending cleanup must not take the label
+	// off now, and the issue wears the claim label the settle path adds.
+	h.dropUnverifiedAlreadyDoneCleanup(full, number)
+	if err := h.markIssuePRClaim(ctx, full, number, claim); err != nil && err != ghpkg.ErrNoGitHubClient && h.logger != nil {
+		h.logger.Warn("[contribute-ws] verified report: claim label failed", "repo", full, "number", number, "error", err.Error())
+	}
 	if err := forge.CloseVerified(ctx, full, number, verifiedCloseComment(evidence, reason)); errors.Is(err, errVerifiedCloseCommentFailed) {
 		if h.logger != nil {
 			h.logger.Warn("[contribute-ws] verified report: closed the issue, but the comment failed", "repo", full, "number", number, "error", err.Error())
@@ -221,7 +284,7 @@ func (h *ContributeWSHub) settleThenCloseVerified(repo string, number int, reaso
 	if h == nil {
 		return ""
 	}
-	if closed, _ := h.closeIssueOnVerifiedReport(repo, number, reason); closed {
+	if closed, _ := h.closeIssueOnVerifiedReport(repo, number, reason, dispatchedAt, reporter); closed {
 		return verdictDispositionAlreadyDoneClosed
 	}
 	return h.settleIssueFromVerdictWithEvidence(repo, number, reason, reasonKind, evidence, dispatchedAt, reporter)

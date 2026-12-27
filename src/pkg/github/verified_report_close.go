@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Reads for closing an issue on a worker's verified "nothing is left" report
@@ -23,6 +24,12 @@ type CitedItem struct {
 	PullRequest bool
 	Merged      bool
 	State       string
+	// MergedAt, PRAuthor and PRURL are read only for a pull request; the claim
+	// the close records in the ledger carries them, and MergedAt anchors the
+	// issue check-run hold ("a later run failed after the merge").
+	MergedAt time.Time
+	PRAuthor string
+	PRURL    string
 }
 
 // String is owner/repo#N.
@@ -57,6 +64,9 @@ func (c *Client) CitedItem(ctx context.Context, repo string, number int) (CitedI
 		return out, fmt.Errorf("reading pull request %s: %w", out, err)
 	}
 	out.Merged = pr.GetMerged() || !pr.GetMergedAt().IsZero()
+	out.MergedAt = pr.GetMergedAt().Time
+	out.PRAuthor = safeGetLogin(pr.GetUser())
+	out.PRURL = pr.GetHTMLURL()
 	return out, nil
 }
 

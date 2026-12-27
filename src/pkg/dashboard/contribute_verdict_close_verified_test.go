@@ -148,7 +148,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		hub := setup(t, f)
 		off := false
 		hub.server.deps.Config.Hub.CloseOnVerifiedReport = &off
-		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); closed || f.reads != 0 || len(f.closed) != 0 {
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); closed || f.reads != 0 || len(f.closed) != 0 {
 			t.Fatalf("closed=%v reads=%d closes=%v with the setting off", closed, f.reads, f.closed)
 		}
 	})
@@ -157,7 +157,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.issue.Labels = append(f.issue.Labels, "needs-human")
 		hub := setup(t, f)
-		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report)
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice")
 		if closed || len(f.closed) != 0 || !strings.Contains(why, "needs-human") {
 			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
 		}
@@ -167,7 +167,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.cited["myorg/repo1#41"] = ghpkg.CitedItem{Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, State: "open"}
 		hub := setup(t, f)
-		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); closed || len(f.closed) != 0 || why != "#41 is still open" {
+		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); closed || len(f.closed) != 0 || why != "#41 is still open" {
 			t.Fatalf("closed=%v why=%q", closed, why)
 		}
 	})
@@ -175,7 +175,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 	t.Run("a report that names no pull request reads nothing", func(t *testing.T) {
 		f := forge()
 		hub := setup(t, f)
-		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, "all of it merged"); closed || f.reads != 0 {
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, "all of it merged", time.Now(), "alice"); closed || f.reads != 0 {
 			t.Fatalf("closed=%v reads=%d", closed, f.reads)
 		}
 	})
@@ -184,7 +184,7 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.closeErr = errors.New("reporter confirmation required")
 		hub := setup(t, f)
-		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); closed || !strings.Contains(why, "reporter confirmation required") {
+		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); closed || !strings.Contains(why, "reporter confirmation required") {
 			t.Fatalf("closed=%v why=%q", closed, why)
 		}
 	})
@@ -193,8 +193,75 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 		f := forge()
 		f.closeErr = errors.Join(errVerifiedCloseCommentFailed, errors.New("boom"))
 		hub := setup(t, f)
-		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); !closed {
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice"); !closed {
 			t.Fatal("want closed")
+		}
+	})
+
+	// The settle check refused to record a claim or close when a later run of
+	// the issue's referenced check workflow still failed
+	// (hivecommons/hive#23245); the verified close holds the same line.
+	t.Run("a check run that still fails after the merge keeps the ask", func(t *testing.T) {
+		f := forge()
+		hub := setup(t, f)
+		hub.issueCheckRunVerifier = func(context.Context, string, int, time.Time) (ghpkg.IssueCheckRunOutcome, error) {
+			return ghpkg.IssueCheckRunOutcome{State: ghpkg.IssueCheckRunFailed}, nil
+		}
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice")
+		if closed || len(f.closed) != 0 || !strings.Contains(why, "still failed") {
+			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
+		}
+	})
+
+	// A report that the issue closes on the next green run waits for that run
+	// instead of closing on the worker's word.
+	t.Run("a report that awaits the next green run keeps the ask", func(t *testing.T) {
+		f := forge()
+		hub := setup(t, f)
+		hub.issueCheckRunVerifier = func(context.Context, string, int, time.Time) (ghpkg.IssueCheckRunOutcome, error) {
+			return ghpkg.IssueCheckRunOutcome{State: ghpkg.IssueCheckRunNone}, nil
+		}
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7,
+			"merged PR #41 resolves this; the issue will close on the next green run", time.Now(), "alice")
+		if closed || len(f.closed) != 0 || !strings.Contains(why, "green run") {
+			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
+		}
+	})
+
+	// The close is a settlement: every cited merged pull request is recorded
+	// in the claim ledger first, so a reopened issue does not start churn and
+	// partial-coverage accounting from nothing (hivecommons/hive#7871).
+	t.Run("records one merged claim per cited pull request before closing", func(t *testing.T) {
+		f := forge()
+		f.cited["myorg/repo1#42"] = ghpkg.CitedItem{Repo: "myorg/repo1", Number: 42, Found: true, PullRequest: true, Merged: true, State: "closed"}
+		hub := setup(t, f)
+		var recorded []ghpkg.IssueClaim
+		hub.server.deps.RecordIssueClaim = func(c ghpkg.IssueClaim) error {
+			recorded = append(recorded, c)
+			return nil
+		}
+		const report2 = "merged PR #41 and merged PR #42 already resolve this"
+		if got := hub.settleThenCloseVerified("myorg/repo1", 7, report2, "", nil, time.Now(), "alice"); got != verdictDispositionAlreadyDoneClosed {
+			t.Fatalf("disposition = %q, want closed", got)
+		}
+		if len(recorded) != 2 {
+			t.Fatalf("recorded %v, want one claim per cited pull request", recorded)
+		}
+		for _, c := range recorded {
+			if c.Repo != "myorg/repo1" || c.Issue != 7 || !c.MergedPR || c.Source != ghpkg.ClaimSourceVerdict || c.SourceReporter != "alice" ||
+				(c.PRNumber != 41 && c.PRNumber != 42) {
+				t.Fatalf("claim = %+v", c)
+			}
+		}
+	})
+
+	t.Run("a claim record that fails keeps the ask", func(t *testing.T) {
+		f := forge()
+		hub := setup(t, f)
+		hub.server.deps.RecordIssueClaim = func(ghpkg.IssueClaim) error { return errors.New("ledger down") }
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), "alice")
+		if closed || len(f.closed) != 0 || !strings.Contains(why, "recording the claim") {
+			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
 		}
 	})
 }

@@ -62,17 +62,60 @@ var baseRedRefRE = regexp.MustCompile(`(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9
 func simpleBaseRedSays(report, baseRef string) (says bool, ref string) {
 	// The text is only matched, never shown, so it is lowercased once and
 	// rewritten with plain replacements: no pattern is compiled per call, and
-	// "Default branch" is covered exactly like "default branch".
+	// "Default branch" is covered exactly like "default branch". The base
+	// ref's own name is replaced only as a whole token (baseRedWholeWord), so
+	// "fails on v6-only code paths too" is not rewritten into a sentence that
+	// names the base branch.
 	text := strings.ToLower(strings.Join(strings.Fields(report), " "))
 	text = strings.ReplaceAll(text, "default branch", "base branch")
 	if base := strings.TrimSpace(strings.ToLower(baseRef)); base != "" {
 		text = strings.ReplaceAll(text, "`"+base+"`", "base branch")
-		text = strings.ReplaceAll(text, base, "base branch")
+		text = baseRedWholeWord(text, base)
 	}
 	if !baseRedSaysRE.MatchString(text) {
 		return false, ""
 	}
 	return true, baseRedRefRE.FindString(report)
+}
+
+// baseRedWholeWord replaces every whole-token occurrence of base (both
+// arguments already lowercased) with "base branch". A base name inside a
+// larger token — "v6-only", "notv6" — is left alone: the report did not name
+// the base branch, and rewriting it would make baseRedSaysRE match a sentence
+// about something else. Hyphens and underscores count as token characters
+// here, unlike a regexp \b, because a suffix like "-only" makes a different
+// word.
+func baseRedWholeWord(text, base string) string {
+	if base == "" {
+		return text
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(text, base)
+		if i < 0 {
+			b.WriteString(text)
+			return b.String()
+		}
+		end := i + len(base)
+		if baseRedTokenByte(text, i-1) || baseRedTokenByte(text, end) {
+			// Part of a larger token: keep it and continue after it.
+			b.WriteString(text[:end])
+		} else {
+			b.WriteString(text[:i])
+			b.WriteString("base branch")
+		}
+		text = text[end:]
+	}
+}
+
+// baseRedTokenByte reports whether the byte at i is part of the token around
+// it; an index past either end is not.
+func baseRedTokenByte(text string, i int) bool {
+	if i < 0 || i >= len(text) {
+		return false
+	}
+	c := text[i]
+	return c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 // baseRedCovers reports that every check failing on a head is red on its base:

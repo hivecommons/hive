@@ -29,7 +29,8 @@ func TestCitedItemAndIssueCloseFacts(t *testing.T) {
 		case "/repos/o/r/issues/5": // a merged pull request
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 5, "state": "closed", "pull_request": map[string]any{"url": "x"}})
 		case "/repos/o/r/pulls/5":
-			_ = json.NewEncoder(w).Encode(map[string]any{"number": 5, "state": "closed", "merged": true})
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 5, "state": "closed", "merged": true,
+				"merged_at": "2026-12-27T00:00:00Z", "user": map[string]any{"login": "alice"}, "html_url": "https://example.test/pr/5"})
 		case "/repos/o/r/issues/6": // closed without merging
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 6, "state": "closed", "pull_request": map[string]any{"url": "x"}})
 		case "/repos/o/r/pulls/6":
@@ -52,6 +53,10 @@ func TestCitedItemAndIssueCloseFacts(t *testing.T) {
 		if err != nil || got.Found != tc.found || got.PullRequest != tc.isPR || got.Merged != tc.wantMerge || got.String() != "o/r#"+string(rune('0'+tc.number)) {
 			t.Errorf("CitedItem(%d) = %+v, %v", tc.number, got, err)
 		}
+	}
+	merged, err := c.CitedItem(ctx, "o/r", 5)
+	if err != nil || merged.PRAuthor != "alice" || merged.PRURL != "https://example.test/pr/5" || merged.MergedAt.IsZero() {
+		t.Fatalf("CitedItem(5) = %+v, %v, want the merge time, author and URL read", merged, err)
 	}
 	facts, err := c.IssueCloseFacts(ctx, "o/r", 7)
 	if err != nil || facts.State != "open" || facts.Title != "T" || UncheckedTaskBoxes(facts.Body) != 1 || len(facts.Labels) != 2 || facts.PullRequest {
