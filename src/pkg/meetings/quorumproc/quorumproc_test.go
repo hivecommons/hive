@@ -516,26 +516,23 @@ func TestSuperviseFollowsNewEndpoint(t *testing.T) {
 	first, second := quorum("first"), quorum("second")
 
 	opts, _ := fastOpts(t, "")
-	s, err := New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Stop()
-
+	// The child-process fields of Options are unused here: NewWithStart is
+	// the seam a pod runner plugs into (#27251).
+	opts.Listen, opts.Binary, opts.RuntimeDir = "", "", ""
 	firstExit := make(chan error, 1)
 	secondStopped := make(chan struct{})
 	starts := 0
-	s.start = func(context.Context) (*instance, error) {
+	s, err := NewWithStart(opts, func(context.Context) (*Instance, error) {
 		starts++
 		switch starts {
 		case 1:
-			return &instance{baseURL: first.URL, token: "first", exited: firstExit, stop: func() {}}, nil
+			return &Instance{BaseURL: first.URL, Token: "first", Exited: firstExit, Stop: func() {}}, nil
 		case 2:
 			return nil, errors.New("no room for the pod")
 		default:
-			return &instance{baseURL: second.URL, token: "second", exited: make(chan error), stop: func() { close(secondStopped) }}, nil
+			return &Instance{BaseURL: second.URL, Token: "second", Exited: make(chan error), Stop: func() { close(secondStopped) }}, nil
 		}
-	}
+	})
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -559,4 +556,29 @@ func TestSuperviseFollowsNewEndpoint(t *testing.T) {
 	default:
 		t.Fatal("Stop must stop the running instance")
 	}
+}
+
+// TestNewWithStartRequiresStart pins the pod-mode seam (#27251): the
+// constructor refuses a nil starter, and a supervisor built from one needs
+// none of the child-process options — a failed start surfaces through the
+// loop's status like a child that cannot start.
+func TestNewWithStartRequiresStart(t *testing.T) {
+	if _, err := NewWithStart(Options{}, nil); err == nil {
+		t.Fatal("NewWithStart must refuse a nil start function")
+	}
+	opts, _ := fastOpts(t, "")
+	opts.Listen, opts.Binary, opts.RuntimeDir = "", "", ""
+	s, err := NewWithStart(opts, func(context.Context) (*Instance, error) {
+		return nil, errors.New("no room for the pod")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the failed start to be recorded", func() bool {
+		return strings.Contains(s.Status().LastErr, "no room for the pod")
+	})
 }
