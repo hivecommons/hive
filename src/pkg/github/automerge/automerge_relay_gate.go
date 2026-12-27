@@ -103,7 +103,7 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 	trusted := c.currentTrustedAuthorPolicy()
 	if decision := c.trustedAuthorDecision(author, trusted.RequireRole); decision.Allowed {
 		c.info("merge relay lane gate: trusted-author role admits PR", "repo", displayRepo, "pr", number, "author", author, "role", decision.Role)
-		return c.relayCurrentBaseRefusal(ctx, displayRepo, owner, repo, author, pr, stageLaneTrusted, trusted.repoAllowed(displayRepo))
+		return c.relayCurrentBaseRefusal(ctx, displayRepo, owner, repo, author, pr, stageLaneTrusted, c.trustedSweepTakes(trusted, owner, repo))
 	}
 	policy := c.currentContributorLanePolicy()
 	switch {

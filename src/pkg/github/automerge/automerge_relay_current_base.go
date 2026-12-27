@@ -3,6 +3,7 @@ package automerge
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	gh "github.com/google/go-github/v72/github"
 )
@@ -32,4 +33,25 @@ func (c *Engine) relayCurrentBaseRefusal(ctx context.Context, displayRepo, owner
 	}
 	return RelayMergeRefusalPrefix + " for @" + author + "'s PR: " + reason +
 		" (auto_merge.require_current_base: the head must contain the current base; the auto-merge sweep updates the branch and merges it itself once CI passes)", nil
+}
+
+// trustedSweepTakes reports whether the trusted-author sweep takes owner/repo
+// under policy. The sweep walks the configured repository names
+// (activeRepos, which may spell a same-org repository bare, "widget" for
+// "acme/widget") and asks the policy's allow-list about that spelling,
+// while the relay holds the request's owner/repo. Asking about the
+// configured name keeps the two in agreement: a restricted
+// trusted_authors.repos list otherwise reads as not-taking the repository
+// (skipping the current-base gate) when the relay spells it owner/repo and
+// the configuration spells it bare — or the reverse, refusing a pull
+// request no lane would refresh. A repository the hive does not configure
+// is not taken: no sweep ever refreshes its heads.
+func (c *Engine) trustedSweepTakes(policy TrustedAuthorPolicy, owner, repo string) bool {
+	for _, configured := range c.activeRepos() {
+		o, r := c.transport.SplitRepo(configured)
+		if strings.EqualFold(o, owner) && strings.EqualFold(r, repo) {
+			return policy.repoAllowed(configured)
+		}
+	}
+	return false
 }

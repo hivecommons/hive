@@ -19,6 +19,8 @@ func TestRelayMergeRefusalRequiresTheCurrentBase(t *testing.T) {
 		optIn        bool
 		laneOff      bool
 		behindBy     int
+		trustedRepos map[string]bool
+		displayRepo  string
 		wantRefused  bool
 		wantCompares int
 	}{
@@ -30,6 +32,12 @@ func TestRelayMergeRefusalRequiresTheCurrentBase(t *testing.T) {
 		{name: "trusted author head passes with the setting off", author: trustedLogin, behindBy: 15},
 		{name: "hive-authored head passes when no lane would refresh it", author: testHiveAppBotLogin, optIn: true, laneOff: true, behindBy: 15},
 		{name: "trusted author head passes when no lane would refresh it", author: trustedLogin, optIn: true, laneOff: true, behindBy: 15},
+		// The relay spells the repository owner/repo (hive-merge's --repo),
+		// the sweep asks the allow-list about the configured name, which may
+		// be bare for a same-org repository: the gate must follow the sweep's
+		// spelling, not the request's.
+		{name: "trusted author head refused with a bare allow-list spelling", author: trustedLogin, optIn: true, behindBy: 15, trustedRepos: map[string]bool{"widget": true}, displayRepo: "acme/widget", wantRefused: true, wantCompares: 1},
+		{name: "trusted author head passes when only the request's spelling is allowed", author: trustedLogin, optIn: true, behindBy: 15, trustedRepos: map[string]bool{"acme/widget": true}, displayRepo: "acme/widget"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -37,12 +45,16 @@ func TestRelayMergeRefusalRequiresTheCurrentBase(t *testing.T) {
 			fx.author = tc.author
 			fx.baseRef = "main"
 			fx.behindBy = tc.behindBy
+			displayRepo := tc.displayRepo
+			if displayRepo == "" {
+				displayRepo = "widget"
+			}
 			engine, _ := relayGateEngine(t, &fx, defaultContributorLanePolicy(), Options{
 				RequireCurrentBase: func(repo string) bool {
 					return tc.optIn && strings.EqualFold(repo, "acme/widget")
 				},
 				TrustedAuthorPolicy: func() TrustedAuthorPolicy {
-					return TrustedAuthorPolicy{Enabled: !tc.laneOff, RequireRole: "merger"}
+					return TrustedAuthorPolicy{Enabled: !tc.laneOff, RequireRole: "merger", Repos: tc.trustedRepos}
 				},
 				TrustedAuthorizer: func(login, requireRole string) TrustedAuthorDecision {
 					return TrustedAuthorDecision{Allowed: login == trustedLogin && requireRole == "merger", Role: "owner"}
@@ -52,7 +64,7 @@ func TestRelayMergeRefusalRequiresTheCurrentBase(t *testing.T) {
 				t.Cleanup(engine.markSelfAuthoredLaneRunning())
 			}
 
-			refusal, err := engine.RelayMergeRefusal(context.Background(), "widget", 7, "sha7")
+			refusal, err := engine.RelayMergeRefusal(context.Background(), displayRepo, 7, "sha7")
 			if err != nil {
 				t.Fatalf("err = %v", err)
 			}
