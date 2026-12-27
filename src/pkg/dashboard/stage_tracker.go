@@ -785,6 +785,11 @@ type StageTrackerItem struct {
 	// sentence made of it (stage_tracker_blocked_why.go).
 	blockedWait github.BlockedWait
 	blockedWhy  string
+	// blockedOpenRefs is how many open issues and pull requests that sentence
+	// names, and blockedCycle that the issue and what it waits for wait for
+	// each other (stage_tracker_quiet_wait.go).
+	blockedOpenRefs int
+	blockedCycle    bool
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
