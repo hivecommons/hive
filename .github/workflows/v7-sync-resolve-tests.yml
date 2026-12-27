@@ -12,6 +12,7 @@ on:
     paths:
       - '.github/scripts/v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-stale-pin.sh'
+      - '.github/scripts/v7-sync-pin-crux.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-gap-guard.sh'
       - '.github/scripts/test-v7-sync-gap-guard.sh'
@@ -22,6 +23,7 @@ on:
     paths:
       - '.github/scripts/v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-stale-pin.sh'
+      - '.github/scripts/v7-sync-pin-crux.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-gap-guard.sh'
       - '.github/scripts/test-v7-sync-gap-guard.sh'
