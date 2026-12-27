@@ -1,1 +1,0 @@
-- Model rankings no longer show the issue of a merged pull request as "unknown" when the hive had graded it while the pull request was open (#27519).
