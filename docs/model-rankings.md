@@ -73,6 +73,18 @@ The rule:
   single-repo hive the per-repo baseline is the pooled one. The baseline a row
   was compared with is served on the row as `baseline_interval`; the top-level
   `baseline` and `baseline_interval` stay the hive-wide pool, for display.
+- **Only the other models.** A row's own PRs and runs are left out of the
+  baseline it is compared with. Otherwise a model with half of the hive's PRs
+  would mostly be compared with itself. Where the other models have fewer than
+  10 merged PRs in a repo, or fewer than 10 runs, there is too little to
+  compare with, so that part of the baseline keeps every model. The served
+  `baseline`, `baseline_interval` and `baseline_counts` also keep every model.
+  A larger sample alone is never Good: the row must also beat the other
+  models' rates counted over as many PRs and runs as all models have together.
+- **Why a baseline.** A rate means little by itself, because some repos are
+  stricter than others. Comparing with the same repos over the same period
+  shows whether a model does better or worse than this hive normally gets. It
+  says nothing about how good the model is elsewhere.
 - **One contributor.** A row whose PRs come from one contributor, or more
   than the concentration threshold (see [Evidence breadth](#evidence-breadth))
   from one, mostly measures that contributor's habits and choice of work, not
