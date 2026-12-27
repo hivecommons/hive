@@ -7,7 +7,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 )
 
-// hivecommons/hive#27289: the row offered Send back, and the hive answered 409
+// hivecommons/hive#27395: the row offered Send back, and the hive answered 409
 // because it did not open the pull request.
 func TestSendBackIsOfferedOnlyWhereTheHiveTakesIt(t *testing.T) {
 	registered := func(it *StageTrackerItem) {
