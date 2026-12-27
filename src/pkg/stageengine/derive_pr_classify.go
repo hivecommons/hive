@@ -348,7 +348,10 @@ var stageNeedsHumanReasons = map[string]bool{
 	autoMergeReasonSentinelDecision:   true,
 	autoMergeReasonIntentUnauthorized: true, autoMergeReasonIntentEvidence: true,
 	autoMergeReasonWorkflowPermission: true, autoMergeReasonForkWorkflowUpdate: true,
-	"approval-desk-withheld": true, "author-permission-missing": true, "fork-non-member": true,
+	// GitHub shows an older commit than the branch has. No retry cures it:
+	// a person closes and reopens the pull request.
+	prstage.AutoMergeReasonHeadOutOfSync: true,
+	"approval-desk-withheld":             true, "author-permission-missing": true, "fork-non-member": true,
 	"label:needs-human": true, "exempt-label": true,
 	autoMergeReasonNoAppBotLogin: true, "self-authorization-hold-released": true,
 	// GitHub refused the merge for a reason no retry cures: branch

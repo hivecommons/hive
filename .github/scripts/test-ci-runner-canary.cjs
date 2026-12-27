@@ -85,3 +85,37 @@ test('completed and running jobs do not raise the alarm', async () => {
     { status: 'in_progress', created_at: ago(20) },
   ]), []);
 });
+
+// Runs the watchdog on a clock that sleep() moves, with canary jobs whose
+// state depends on the minutes passed, and returns its outputs.
+async function watchdogOutputs(canariesAt) {
+  let clock = now;
+  const outputs = {};
+  const github = {
+    rest: { actions: { listWorkflowRunsForRepo: 'runs', listJobsForWorkflowRun: 'jobs' } },
+    paginate: async endpoint => endpoint === 'runs' ? [] : canariesAt((clock - now) / 60_000),
+  };
+  await new AsyncFunction('github', 'context', 'core', 'process', 'Date', 'setTimeout', script)(
+    github, { repo: { owner: 'test', repo: 'test' }, runId: 2 },
+    { info() {}, warning() {}, setOutput: (name, value) => { outputs[name] = value; }, setFailed() {} },
+    { env: { CANARY_PICKUP_MINUTES: '10', CANARY_FINISH_MINUTES: '10', QUEUE_STALL_MINUTES: '15', QUEUE_ZOMBIE_HOURS: '6' } },
+    class extends Date { static now() { return clock; } },
+    (resolve, ms) => { clock += ms; resolve(); },
+  );
+  return outputs;
+}
+
+// 2026-12-25: both pools died and every canary job stayed queued.
+test('canary jobs no runner picks up are reported as a failed canary', async () => {
+  const outputs = await watchdogOutputs(() => [1, 2, 3, 4].map(n => ({ name: `canary (${n})`, status: 'queued' })));
+  assert.equal(outputs.canary_result, 'failure');
+  assert.match(outputs.failures, /4\/4 canary job\(s\) not picked up by a runner within 10 minutes/);
+});
+
+test('the canary result is read after the jobs finish', async () => {
+  const canariesFinishing = conclusion => minutes => [minutes < 3
+    ? { name: 'canary (1)', status: 'in_progress', conclusion: null }
+    : { name: 'canary (1)', status: 'completed', conclusion }];
+  assert.equal((await watchdogOutputs(canariesFinishing('success'))).canary_result, 'success');
+  assert.equal((await watchdogOutputs(canariesFinishing('failure'))).canary_result, 'failure');
+});

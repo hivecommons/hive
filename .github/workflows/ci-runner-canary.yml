@@ -18,6 +18,8 @@ name: CI runner canary
 #             integrity (a `.complete` marker with no binary, or with `bin/node` but
 #             no `bin/npm`, #10505), the dind
 #             socket, and free disk.
+# The watchdog also reads the canary jobs' results and hands them to `report`,
+# which must never `needs:` a canary: a job no runner picks up stays queued.
 # Both report into one deduplicated issue labelled `ci-runner-canary`, which
 # is closed again automatically on the next green run.
 #
@@ -36,6 +38,8 @@ concurrency:
 
 env:
   CANARY_PICKUP_MINUTES: "10"
+  # Longer than the canary jobs' own timeout-minutes (8).
+  CANARY_FINISH_MINUTES: "10"
   QUEUE_STALL_MINUTES: "15"
   # Older than this and still queued is a GitHub-side zombie (runs from
   # 2026-08-06 were found queued on 2026-10-02, uncancellable), not a pool
@@ -188,12 +192,13 @@ jobs:
   watchdog:
     if: vars.HIVE_CI_RUNNER_CANARY != 'off'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       actions: read
       contents: read
     outputs:
       failures: ${{ steps.watch.outputs.failures }}
+      canary_result: ${{ steps.watch.outputs.canary_result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,6 +210,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CANARY_PICKUP_MINUTES: ${{ env.CANARY_PICKUP_MINUTES }}
+          CANARY_FINISH_MINUTES: ${{ env.CANARY_FINISH_MINUTES }}
           QUEUE_STALL_MINUTES: ${{ env.QUEUE_STALL_MINUTES }}
           QUEUE_ZOMBIE_HOURS: ${{ env.QUEUE_ZOMBIE_HOURS }}
         with:
@@ -216,6 +222,7 @@ jobs:
           script: |
             const {owner, repo} = context.repo;
             const pickupMs = Number(process.env.CANARY_PICKUP_MINUTES) * 60_000;
+            const finishMs = Number(process.env.CANARY_FINISH_MINUTES) * 60_000;
             const stallMs = Number(process.env.QUEUE_STALL_MINUTES) * 60_000;
             const zombieMs = Number(process.env.QUEUE_ZOMBIE_HOURS) * 3_600_000;
             const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -262,12 +269,12 @@ jobs:
             }
 
             // 2. This run's own canary jobs must start on a self-hosted runner.
+            const canaryJobs = async () => (await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+              {owner, repo, run_id: context.runId, per_page: 100})).filter(j => j.name.startsWith('canary'));
             const deadline = Date.now() + pickupMs;
             let canaries = [];
             while (Date.now() < deadline) {
-              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
-                {owner, repo, run_id: context.runId, per_page: 100});
-              canaries = jobs.filter(j => j.name.startsWith('canary'));
+              canaries = await canaryJobs();
               if (canaries.length > 0 && canaries.every(j => j.status !== 'queued')) break;
               await sleep(30_000);
             }
@@ -276,12 +283,23 @@ jobs:
             if (canaries.length === 0) failures.push('no canary jobs found in this run');
             if (stuck.length > 0) failures.push(`${stuck.length}/${canaries.length} canary job(s) not picked up by a runner within ${process.env.CANARY_PICKUP_MINUTES} minutes`);
 
+            // 3. Read the canaries' own result here. `report` must not `needs:`
+            //    them: a job no runner picks up stays queued, so a dead pool
+            //    would keep the report from ever starting.
+            const finishBy = Date.now() + finishMs;
+            while (stuck.length === 0 && canaries.some(j => j.status !== 'completed') && Date.now() < finishBy) {
+              await sleep(30_000);
+              canaries = await canaryJobs();
+            }
+            const canaryOk = canaries.length > 0 && canaries.every(j => j.conclusion === 'success');
+            core.setOutput('canary_result', canaryOk ? 'success' : 'failure');
+
             core.setOutput('failures', JSON.stringify(failures));
             if (failures.length > 0) core.setFailed(failures.join('\n'));
 
   report:
     if: always() && vars.HIVE_CI_RUNNER_CANARY != 'off'
-    needs: [canary, watchdog]
+    needs: [watchdog]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -291,7 +309,7 @@ jobs:
       - name: Open, update or close the tracking issue
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          CANARY_RESULT: ${{ needs.canary.result }}
+          CANARY_RESULT: ${{ needs.watchdog.outputs.canary_result }}
           WATCHDOG_RESULT: ${{ needs.watchdog.result }}
           WATCHDOG_FAILURES: ${{ needs.watchdog.outputs.failures }}
         with:

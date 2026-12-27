@@ -91,7 +91,11 @@ func TestOpsTabHasAdminControlsMarkup(t *testing.T) {
 		`/agent-role-grants`,
 		`Agent roles`,
 		`&middot; as '+esc(c.role)`,
-		`HIVE_AGENT_ROLE=scanner`,
+		// The onboarding copy block names the role env var and its ClanKeR grant
+		// gate (#26319): a relay asking for a role is refused at connect unless
+		// its login holds a grant for it.
+		`HIVE_AGENT_ROLE=&lt;role&gt;`,
+		`ClankeR grant for that role`,
 		// Themed confirm modal (never native window.confirm).
 		`id="admin-confirm-back"`,
 		`function adminConfirm(`,

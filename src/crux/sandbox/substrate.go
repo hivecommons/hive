@@ -395,7 +395,10 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 			return
 		}
 		if l.Options.SnapshotOnIdle && ctx.Err() == nil {
-			if err := control.SuspendActor(live(), ref, substrateapi.DurabilityMode_DURABILITY_MODE_ASYNCHRONOUS); err == nil {
+			if err := control.SuspendActor(live(), ref, substrateapi.DurabilityMode_DURABILITY_MODE_ASYNCHRONOUS); err != nil {
+				l.Options.logger().Warn("substrate: suspending actor failed; deleting it instead",
+					"agent", spec.Name, "actor", name, "atespace", ref.Atespace, "error", err)
+			} else {
 				kicks.update(kick, func(i *SubstrateActorInfo) {
 					i.State, i.Suspended, i.Done = SubstrateStateSuspended, true, true
 				})
@@ -431,6 +434,10 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 			// A failed delete — actor or template — stays in the ledger for
 			// the next start.
 			ledger.remove(ref, l.Options.logger())
+		}
+		if !substrateGone(delErr) || !substrateGone(tplErr) {
+			l.Options.logger().Warn("substrate: deleting actor after kick",
+				"agent", spec.Name, "actor", name, "atespace", ref.Atespace, "error", errors.Join(delErr, tplErr))
 		}
 	}
 

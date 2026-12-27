@@ -237,8 +237,8 @@ func TestSandboxReadSearchRefusalPointsAtFallback(t *testing.T) {
 	tc, _ := h.connect(t, user, "api.github.com:443")
 	resp := roundTrip(t, tc, "GET", "api.github.com", "/search/issues?q=token", nil)
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "gh issue list -R OWNER/REPO") {
-		t.Fatalf("search = %d %q, want 403 naming the gh issue/pr list fallback", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "gh api repos/OWNER/REPO/issues") || strings.Contains(string(body), "gh issue list") {
+		t.Fatalf("search = %d %q, want 403 naming the REST issue list fallback", resp.StatusCode, body)
 	}
 }
 

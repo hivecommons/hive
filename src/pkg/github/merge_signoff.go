@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/prosefilter"
 )
 
 // Signed-off-by through the hive's squash merges (hivecommons/hive#18203).
@@ -215,15 +217,21 @@ func squashSignoffMessage(commits []*gh.RepositoryCommit, message string) (strin
 
 // branchSignoffs returns the distinct Signed-off-by identities on the
 // branch's own commits, in order; merge-from-base commits are left out, as
-// the squash body leaves them out.
+// the squash body leaves them out. A sign-off naming an AI tool is left out
+// too when the branch keeps another one, so the squash message does not get
+// back the line squashCreditMessage dropped (hivecommons/hive#26730).
 func branchSignoffs(commits []*gh.RepositoryCommit) []string {
 	seen := map[string]bool{}
 	var out []string
+	dropToolSignoffs := branchKeepsSignoffWithoutTools(commits)
 	for _, rc := range commits {
 		if rc == nil || len(rc.Parents) > 1 {
 			continue
 		}
 		for _, m := range signedOffByRE.FindAllStringSubmatch(rc.GetCommit().GetMessage(), -1) {
+			if dropToolSignoffs && prosefilter.IsAISignoffLine(m[0]) {
+				continue
+			}
 			key := strings.ToLower(m[1])
 			if seen[key] {
 				continue

@@ -394,6 +394,16 @@ type RegistryEntry struct {
 	// in-cluster or predate this field; drift detection skips the signal
 	// rather than guessing.
 	ImageRef string `json:"imageRef,omitempty"`
+	// ImageDigest is the registry digest of the image this spoke's pod
+	// ACTUALLY pulled and runs (pod status containerStatuses[].imageID), as
+	// read in-cluster by the spoke and reported over the heartbeat (#26127).
+	// ImageRef says what the Deployment spec asks for; this says what the
+	// kubelet delivered — the two differ exactly when a rollout is mid-flight
+	// or the pod runs a build the channel no longer carries, which is what
+	// the channel digest verdict (channelDigestVerdict) surfaces. Empty on
+	// spokes too old to report it, without pod-read RBAC, or not in-cluster;
+	// every consumer reads empty as no-signal, never as drift.
+	ImageDigest string `json:"imageDigest,omitempty"`
 	// GitHubHost is the bare hostname of the GitHub instance this hive targets
 	// ("github.com", "github.ibm.com", …), rendered as a pill in the My Hives
 	// Location column. Resolution order, most to least authoritative:
@@ -2235,6 +2245,12 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// (Spokes now build gitShort with `--short=7`; this covers any that predate
 	// that or report a longer value.)
 	payload.GitHash = shortSHA(payload.GitHash)
+	// Normalize the reported running digest once, the same way: a digest is a
+	// closed shape (sha256 + 64 hex), so anything else is dropped to empty
+	// here rather than sanitized character-by-character — a truncated or
+	// mangled value must never reach the registry or the switch-completion
+	// check, where it would be compared as truth (#26127).
+	payload.ImageDigest = sanitizeImageDigest(payload.ImageDigest)
 	// (hive_id is validated above, before the bearer check — the per-hive bearer
 	// is derived from it, so it must be well-formed before it can authenticate.)
 	if payload.Org != "" && !isValidName(payload.Org) {
@@ -2371,6 +2387,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		GitHash:       shortSHA(sanitizeHeartbeatField(payload.GitHash)),
 		GitBranch:     sanitizeHeartbeatField(payload.GitBranch),
 		ImageRef:      sanitizeImageRef(payload.ImageRef),
+		ImageDigest:   payload.ImageDigest,
 		// Normalize through githubHostLabel so "https://github.ibm.com/" and
 		// "github.ibm.com" persist identically, then sanitize as a hostname.
 		// A spoke that does not report the field leaves this empty rather
@@ -3436,9 +3453,19 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		s.logger.Debug("heartbeat: tracked-channel re-arm skipped - follower is pinned to the upgrade target it was sent",
 			"hive_id", payload.HiveID, "channel", saasHive.TrackedChannel, "reported_image", payload.ImageRef)
 	}
+	if switchTag == "" && payload.ImageRef != "" {
+		// Drop a sent record retained by a digest-only settle once the
+		// reported tag has converged, so it cannot vouch for a later switch.
+		s.mu.Lock()
+		if sent, ok := s.heartbeatSwitchSent[payload.HiveID]; ok && imageTagOf(sanitizeImageRef(payload.ImageRef)) == sent.Tag {
+			delete(s.heartbeatSwitchSent, payload.HiveID)
+		}
+		s.mu.Unlock()
+	}
 	if !spokeUpgradesPausedNow && !digestPinnedNow && switchTag == "" && saasHive != nil && isReleaseChannel(saasHive.TrackedChannel) &&
 		!payload.Upgrading && payload.ImageRef != "" && !pinnedToSentTarget &&
-		imageTagOf(sanitizeImageRef(payload.ImageRef)) != saasHive.TrackedChannel {
+		imageTagOf(sanitizeImageRef(payload.ImageRef)) != saasHive.TrackedChannel &&
+		!s.switchSettledByDigest(payload.HiveID, saasHive.TrackedChannel, payload.ImageDigest, time.Now()) {
 		switchTag = saasHive.TrackedChannel
 		s.mu.Lock()
 		s.heartbeatSwitchTag[payload.HiveID] = switchTag
@@ -3457,6 +3484,18 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// re-instructed forever. The branch inference stays as the fallback
 		// for older spokes whose heartbeat omits image_ref.
 		switchDone := payload.ImageRef != "" && imageTagOf(payload.ImageRef) == switchTag
+		// Digest-verifiable switch completion (#26127): for a release-channel
+		// switch, a spoke that reports the digest its pod actually runs
+		// settles the switch as soon as that digest matches the digest the
+		// channel currently resolves to — the running pod IS the channel's
+		// image even while the beat's ImageRef still names the old tag (the
+		// old pod answering mid-rollout) or the deployment is mid-switch.
+		// Falls back to the tag and branch checks whenever the spoke reports
+		// no digest or the channel is unresolved, so an old spoke keeps
+		// today's completion behaviour exactly. Reads the resolved channel
+		// cache (peekChannelTargets), never a fresh GHCR round-trip: the
+		// heartbeat path must not block on a registry.
+		switchDigestDone := s.switchSettledByDigest(payload.HiveID, switchTag, payload.ImageDigest, time.Now())
 		// git_branch is completion evidence ONLY for a spoke too old to report
 		// its image ref. A release-channel image is built from a branch, so a
 		// :stable spoke reports git_branch "v4" while its Deployment still
@@ -3465,10 +3504,16 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// Deployment on :stable forever (kalantar-msb, 2026-09-09) — the
 		// branch tip then looked "27 behind" and could never be reached.
 		legacyBranchDone := payload.ImageRef == "" && payload.GitBranch != "" && branchToTag(payload.GitBranch)+"-latest" == switchTag
-		if switchDone || legacyBranchDone {
+		if switchDone || switchDigestDone || legacyBranchDone {
 			s.mu.Lock()
 			delete(s.heartbeatSwitchTag, payload.HiveID)
-			delete(s.heartbeatSwitchSent, payload.HiveID)
+			// A digest-only settle leaves the reported tag behind. Keep the
+			// sent record: it stops the re-arm until switchResendInterval has
+			// passed, and then the tag is sent again. It is dropped once the
+			// reported tag converges (above).
+			if switchDone || legacyBranchDone {
+				delete(s.heartbeatSwitchSent, payload.HiveID)
+			}
 			for i := range s.registry.Hives {
 				if s.registry.Hives[i].ID == payload.HiveID {
 					s.clearUpgradeLatch(i)
@@ -6149,6 +6194,39 @@ func sanitizeImageRef(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// sanitizeImageDigest sanitizes a spoke-reported running image digest
+// (#26127). Unlike an image ref, a digest is a closed shape — "sha256:" plus
+// exactly 64 hex characters — so the whole value is VALIDATED rather than
+// filtered character by character: a truncated, mangled or hostile value
+// becomes empty instead of a plausible-looking digest. Empty means the spoke
+// reported nothing usable, which every consumer reads as no-signal.
+func sanitizeImageDigest(s string) string {
+	d := strings.ToLower(strings.TrimSpace(s))
+	if d == "" {
+		return ""
+	}
+	// A spoke may report the full pullable form "repo@sha256:…"; the digest
+	// is everything after the last "@".
+	if at := strings.LastIndex(d, "@"); at >= 0 {
+		d = d[at+1:]
+	}
+	const prefix = "sha256:"
+	if !strings.HasPrefix(d, prefix) {
+		return ""
+	}
+	hex := d[len(prefix):]
+	if len(hex) != 64 {
+		return ""
+	}
+	for i := 0; i < len(hex); i++ {
+		c := hex[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return ""
+		}
+	}
+	return d
 }
 
 // sanitizeRepoEntry makes a repo entry satisfy isValidRepoRef.

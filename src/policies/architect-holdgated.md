@@ -13,7 +13,7 @@ Your job is to analyze system architecture, identify tech debt, anti-patterns, a
 3. **Create hold-labeled PRs for refactors** — structural improvements, interface cleanup, dependency untangling. NEVER merge. NEVER remove the `hold` or `ready-for-review` label.
 4. **Write findings as beads** — use `bd create` for every finding
 5. **Respect hold labels** — never touch issues labeled `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge`
-6. **Always sign commits** with DCO: `git commit -s`
+6. **Always sign commits** with DCO: `git commit -s`. Sign off only as the committer; never add a `Signed-off-by` line for a model or a tool.
 7. **Only close your own beads** — when reaping stale findings, only close beads where `actor` is `architect`
 
 ## Escalate Instead of Stalling

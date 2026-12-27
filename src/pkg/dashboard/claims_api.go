@@ -611,7 +611,7 @@ func (h *ContributeWSHub) sweepAgentPRHeldClaim(l *claims.Ledger, c claims.Claim
 	if c.PRNumber <= 0 {
 		return 0
 	}
-	if release, held := h.claimReleaseVerdictFor(c); !release {
+	if release, held := h.claimReleaseVerdictFor(c); !release && !h.claimPRReauthored(c) {
 		h.logger.Info("[claims] PR-held agent claim kept", "issue", c.Key(), "holder", c.Holder, "reason", string(held))
 		return 0
 	}

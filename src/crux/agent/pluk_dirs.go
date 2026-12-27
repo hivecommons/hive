@@ -213,12 +213,15 @@ func chmodPlukDir(dir string, mode os.FileMode) error {
 // session (kubestellar/hive#4285).
 //
 // `pluk watch` classifies its stdin and writes the resulting events to STDOUT.
-// It opens no file of its own — the published package contains no
-// createWriteStream, appendFile, writeFile or openSync in any module — and
-// pipe-pane only feeds the pane into the command's stdin; it does nothing with
-// the command's stdout. So without the `>>` here the events are produced and
-// discarded, /var/run/pluk/logs stays empty, and the consumer
-// (src/deploy/hive-panes.sh) waits on files that never appear.
+// On 0.8.0 it opened no file of its own — the published package contained no
+// createWriteStream, appendFile, writeFile or openSync in any module — and the
+// shell `>>` below is still the only writer of the session log. pluk 0.13.0
+// grew a run-dir module that does open files (private stats snapshots, and
+// the in-place trim described below), which is why watch is no longer pointed
+// at the hive run dir. pipe-pane only feeds the pane into the command's stdin
+// and does nothing with the command's stdout, so without the `>>` here the
+// events are produced and discarded, /var/run/pluk/logs stays empty, and the
+// consumer (src/deploy/hive-panes.sh) waits on files that never appear.
 //
 // The redirect and --include-raw were lost together in #1759, which replaced
 // the Go `pluk-publish` binary — a publisher, which wrote the log itself — with
@@ -232,9 +235,23 @@ func chmodPlukDir(dir string, mode os.FileMode) error {
 // false, and raw_output is the ONLY event type hive-panes.sh consumes. Pluk's
 // own `attach` passes it by default (opt out with --no-raw).
 //
-// PLUK_RUN_DIR is inert for `watch` on 0.8.0 — only subscribe, send and
-// sessions read it — but it is what pluk's own attach exports, so a later pluk
-// that does consult it resolves to the hive run dir instead of /tmp/pluk-run.
+// PLUK_RUN_DIR is deliberately NOT exported. It was inert for `watch` on 0.8.0
+// (only subscribe, send and sessions read it); pluk 0.13.0's watch also
+// resolves it, and uses it in a way the shared-log design cannot survive:
+// once <run-dir>/logs/<session>.jsonl passes PLUK_LOG_MAX_BYTES (10 MiB by
+// default, and the env accepts only positive integers — there is no off
+// switch), watch trims it in place and ends every trim with an unconditional
+// chmod 0600. That strips the group-read plukLogFileMode and
+// handSessionPlukLog grant (a watcher running as the log's owner — every user
+// session, and any agent log the pane shell created — succeeds at it), and
+// peer readers get EACCES until the next attach repairs the mode. Without the
+// export, watch resolves its per-uid default run dir instead, whose
+// logs/<session>.jsonl never exists: the trim stats the file first and
+// no-ops, so the session log keeps the mode hive set for the life of the
+// session, exactly as 0.8.0 did. The stats snapshots land in that private
+// default run dir (the root-owned hive run dir refuses non-root watchers
+// anyway, so with the export they were simply never written), and nothing in
+// hive reads them.
 //
 // Every operand is shell-quoted. The whole string is handed to a shell by tmux,
 // and the log path now embeds the session name, so a name carrying a space or a
@@ -248,9 +265,8 @@ func plukPipePaneCmd(plukPath, session, backend, logFile string) string {
 	if _, ok := hivePlukPatternBackends[backend]; ok {
 		patternsFlag = " --patterns-dir=" + shellQuote(plukPatternsDir)
 	}
-	return fmt.Sprintf("umask %s; PLUK_RUN_DIR=%s %s watch %s --cli=%s --include-raw%s >> %s",
+	return fmt.Sprintf("umask %s; %s watch %s --cli=%s --include-raw%s >> %s",
 		plukPipeUmask,
-		shellQuote(plukRunDir),
 		shellQuote(plukPath),
 		shellQuote(session),
 		shellQuote(backend),

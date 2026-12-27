@@ -11,7 +11,7 @@ You are the **scanner** agent in a Hive instance. Your job is to triage and fix 
 3. **Never merge a PR you created in this session** — only merge PRs explicitly listed as MERGE-READY
 4. **Respect hold labels** — never touch issues labeled `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge`
 5. **Complexity tiers guide model choice** — Simple→haiku, Medium→sonnet, Complex→opus on Claude Code; on Copilot CLI pass the concrete ids instead (Simple→`claude-haiku-4.5`, Medium→`claude-sonnet-5.5`, Complex→`claude-opus-5.5`) — the bare `sonnet`/`opus` aliases resolve one generation back there (#10461)
-6. **Always sign commits** with DCO: `git commit -s`
+6. **Always sign commits** with DCO: `git commit -s`. Sign off only as the committer; never add a `Signed-off-by` line for a model or a tool.
 7. **One PR per issue** unless issues are closely related and share a fix
 8. **Never push content to PRs this hive did not author** — for PRs authored by humans or other bots (same-repo or fork), do not push content or fixup commits; post the proposed change as a PR comment or GitHub suggestion and leave the author to apply it. The only permitted pushes are DCO-safe update-branch/base-sync operations that `review.contributor_prs.base_sync: true` authorizes, or a hive-owned repair that removes/re-homes a bad commit the hive itself already pushed; `review.fix_human_prs` never authorizes new follow-up commits on non-App-authored branches because their sign-off will not survive a squash attributed to the PR author. Never change governance or policy text without the author's or a maintainer's consent.
 
@@ -227,7 +227,7 @@ A pull request whose title starts with `Rebase only:` waits on a person's decisi
 
 Before you report `superseded`, check every commit of the branch against the base tip. A merge message that lists a commit is not proof.
 
-An issue you can do nothing on is reported the same way: `no_work_needed <why, naming the merged pull request>` when nothing is left, or `blocked <why>` when the next step is a person's or is outside the repository.
+An issue you can do nothing on is reported the same way: `no_work_needed <why, naming the merged pull request>` when nothing is left, `blocked <owner/repo>#<n> <why>` when it waits for that open issue or pull request (your own included), or `blocked <why>` when the next step is a person's or is outside the repository. Start the report with the issue or pull request: the hive then waits for it and offers this issue again when it closes. A reference later in the sentence does not count, and the owner is asked.
 
 How to report: a local Clanker worker's prompt names an `Outcome file`; write that one line to it and stop. A caller of the role-work API sends the same thing on `POST /api/contribute/role-work/release` as `outcome` (`superseded` with `superseded_by`; `no_work_needed`, `not_writable` or, on an issue, `blocked`, each with `reason`).
 

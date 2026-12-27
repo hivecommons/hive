@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -41,8 +42,13 @@ type SpecToolRule struct {
 }
 
 type SpecTools struct {
-	Preset string         `yaml:"preset,omitempty" json:"preset,omitempty"`
-	Rules  []SpecToolRule `yaml:"rules,omitempty" json:"rules,omitempty"`
+	Preset string `yaml:"preset,omitempty" json:"preset,omitempty"`
+	// Allow is the built-in tool allowlist (hivecommons/hive#26696):
+	// the agent's CLI starts with only the tools it names. Plain tool
+	// names only — MCP tools and rule patterns are rejected by
+	// validateSpecTools.
+	Allow []string       `yaml:"allow,omitempty" json:"allow,omitempty"`
+	Rules []SpecToolRule `yaml:"rules,omitempty" json:"rules,omitempty"`
 }
 
 type SpecData struct {
@@ -135,6 +141,28 @@ func validateSpecTools(tools *SpecTools) error {
 	if !validPresets[tools.Preset] {
 		return fmt.Errorf("skillreg: agent spec tools.preset %q is invalid", tools.Preset)
 	}
+	for i, name := range tools.Allow {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("skillreg: agent spec tools.allow[%d]: tool name is required", i)
+		}
+		if strings.HasPrefix(name, "mcp__") {
+			return fmt.Errorf("skillreg: agent spec tools.allow[%d]: %q is an MCP tool; allow governs built-in tools only (use rules for MCP tools)", i, name)
+		}
+		if strings.Contains(name, "(") {
+			return fmt.Errorf("skillreg: agent spec tools.allow[%d]: %q is a rule pattern, not a tool name; put Bash(command:*) patterns in tools.rules", i, name)
+		}
+		// Case-insensitive to match the launch-side drop in
+		// claudeAllowToolName: a case variant that passed here would be
+		// dropped at launch and the agent would start with the CLI's
+		// FULL default tool set, the opposite of the allowlist.
+		if strings.EqualFold(name, "default") {
+			return fmt.Errorf("skillreg: agent spec tools.allow[%d]: %q restores the CLI's default tool set; omit allow for that", i, name)
+		}
+		if !specToolNameRe.MatchString(name) {
+			return fmt.Errorf("skillreg: agent spec tools.allow[%d]: %q is not a plain tool name (letters, digits and underscores, starting with a letter)", i, name)
+		}
+	}
 	validActions := map[string]bool{"allow": true, "deny": true}
 	for i, rule := range tools.Rules {
 		if strings.TrimSpace(rule.Pattern) == "" {
@@ -146,6 +174,11 @@ func validateSpecTools(tools *SpecTools) error {
 	}
 	return nil
 }
+
+// specToolNameRe matches a plain built-in tool name (Read, Edit, Bash, …).
+// Same shape rule as pkg/config's validateToolsAllow; duplicated because the
+// two modules cannot import each other, the way validPresets above already is.
+var specToolNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 func LoadAgentSpec(path string) (*SpecData, error) {
 	resolved, err := ResolveAgentSpecPath(path)

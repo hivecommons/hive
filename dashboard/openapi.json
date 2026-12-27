@@ -16665,6 +16665,13 @@
                   "contribute_reject_unknown_models": {
                     "type": "boolean"
                   },
+                  "contribute_model_preference": {
+                    "type": "array",
+                    "description": "Who is offered contributor work first, by model: one group per entry, the most preferred first, patterns separated by spaces. Empty clears it.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "contribute_skip_assigned_to_others": {
                     "type": "boolean"
                   },
@@ -16754,6 +16761,10 @@
                   "simple_parked_fix": {
                     "type": "boolean",
                     "description": "hub.simple_parked_fix: in the simple workflow, offer a pull request that waits on a person's decision to workers for its red checks alone and show its row as PR in progress with the decision deferred; the question and needs-human stay, and a security hand-off or owner-only park is never offered (default true, no effect in detailed mode)."
+                  },
+                  "close_on_verified_report": {
+                    "type": "boolean",
+                    "description": "hub.close_on_verified_report: when a worker the hive trusts (a hive identity, an owner's account, or a contributor at the trusted tier or above, whose login is a proven identity — resolved by the hive's own lanes or carrying GitHubVerifiedAt) reports that nothing is left on an issue, at least one pull request it cites mentions the issue, every pull request it cites is merged and in the same organization, the report does not say work is left, and no later run of a check the issue references still fails after the cited merges, close the issue as completed with a comment listing what was checked, provided it has no unticked task-list box, no open sub-issue and no label that asks for a person (default true)."
                   },
                   "priority_items_enabled": {
                     "type": "boolean",
@@ -17925,6 +17936,119 @@
           },
           "500": {
             "description": "The change could not be saved; nothing is changed"
+          }
+        }
+      }
+    },
+    "/api/config/model-preference": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Contributor model preference: who waits and who got work",
+        "description": "The groups of hub.contribute_model_preference in order, the contributor workers waiting for work with their model and group, the items kept for one of them, and the last 50 hand-outs since the hive started. group 1 is the most preferred; 0 is a model in no group. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Model preference activity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "groups": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "turn_pass_after_s": {
+                      "type": "integer"
+                    },
+                    "waiting": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "integer"
+                          },
+                          "asked_at": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "kept": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          },
+                          "item": {
+                            "type": "string"
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "integer"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "until": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "recent": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
           }
         }
       }

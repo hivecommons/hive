@@ -51,6 +51,13 @@ function loadSkins(overrides) {
   const root = makeEl('hive-dashboard-root');
   sections.forEach((s) => { s.classList._el = s; root.appendChild(s); });
   const documentElement = makeEl('html');
+  // Sidebar entries for the sections the pin tests exercise.
+  const navItems = ['overview-section', 'faq-section'].map((id) => {
+    const nav = makeEl('nav-' + id);
+    nav.attrs['data-section'] = id;
+    nav.classList._el = nav;
+    return nav;
+  });
   const calls = { spans: [], prefs: [], marked: [], locked: [] };
   const state = {
     window: {},
@@ -59,6 +66,11 @@ function loadSkins(overrides) {
       documentElement,
       head: { appendChild: () => {} },
       getElementById: (id) => (id === 'hive-dashboard-root' ? root : (sections.find((s) => s.id === id) || null)),
+      querySelector: (sel) => {
+        const nav = sel.match(/^\.oc-nav-item\[data-section="(.+)"\]$/);
+        if (nav) return navItems.find((n) => n.attrs['data-section'] === nav[1]) || null;
+        return null;
+      },
       createElement: () => makeEl('made'),
       addEventListener: () => {},
       dispatchEvent: () => true,
@@ -84,8 +96,9 @@ function loadSkins(overrides) {
   };
   const ctx = vm.createContext(Object.assign(state, overrides || {}));
   state.window.hiveSkinState = null;
-  vm.runInContext(read('skins.js') + '\nthis.applyLayout = window.hiveSkinApplyLayout; this.hiveSkinSectionHidden = window.hiveSkinSectionHidden; this.hiveSkinRevealSection = window.hiveSkinRevealSection; this.skinState = window.hiveSkinState; this.refresh = window.hiveSkinRefresh;', ctx);
+  vm.runInContext(read('skins.js') + '\nthis.applyLayout = window.hiveSkinApplyLayout; this.hiveSkinSectionHidden = window.hiveSkinSectionHidden; this.hiveSkinRevealSection = window.hiveSkinRevealSection; this.hiveSkinPinnedSection = window.hiveSkinPinnedSection; this.skinState = window.hiveSkinState; this.refresh = window.hiveSkinRefresh;', ctx);
   ctx.sections = sections;
+  ctx.navItems = navItems;
   ctx.root = root;
   ctx.calls = calls;
   return ctx;
@@ -188,4 +201,37 @@ test('an explicit click reveals a section an only-view skin hides, for the sessi
   // Revealing a section the skin already shows is a no-op, so the caller does
   // not show a misleading "hidden by skin" message.
   assert.equal(ctx.hiveSkinRevealSection('overview-section'), false);
+});
+
+// Regression (#27061): basic-view leads with customers-section, but the
+// experience layer's level and tier matrix hides customers-section from
+// beginner viewers, so the skin's lead section never showed. A layout may
+// pin a section past that layer: the pin lifts the layer's hide from the
+// section and its sidebar entry, survives re-applies, and clears when a
+// layout without it applies.
+test('a layout pin lifts the experience layer hide from the pinned section and its sidebar entry', () => {
+  const ctx = loadSkins();
+  ctx.skinState.payload = { effective: { id: 'hive/basic-view', name: 'Basic View' } };
+  const faq = ctx.sections.find((s) => s.id === 'faq-section');
+  const navFaq = ctx.navItems.find((n) => n.attrs['data-section'] === 'faq-section');
+  // The experience layer (js/experience.js) hid both before the skin payload
+  // arrived — the status frame usually wins that race.
+  faq.classList.add('xp-section-hidden');
+  navFaq.classList.add('xp-nav-hidden');
+
+  // A layout that only pins still applies the pin.
+  ctx.applyLayout({ pin: ['faq-section'] });
+  assert.equal(ctx.hiveSkinPinnedSection('faq-section'), true, 'the pin must be recorded');
+  assert.equal(faq.classList.contains('xp-section-hidden'), false, 'the pinned section must lose the experience hide');
+  assert.equal(navFaq.classList.contains('xp-nav-hidden'), false, 'the pinned section keeps its sidebar entry');
+  assert.equal(ctx.hiveSkinPinnedSection('governor'), false, 'unpinned sections are unaffected');
+
+  // A later apply keeps the pin: this is the skin's standing choice.
+  ctx.applyLayout({ pin: ['faq-section'], order: ['overview-section', 'faq-section'] });
+  assert.equal(ctx.hiveSkinPinnedSection('faq-section'), true);
+
+  // A layout without a pin clears it, so the experience layer owns the
+  // section again.
+  ctx.applyLayout({ order: ['overview-section'] });
+  assert.equal(ctx.hiveSkinPinnedSection('faq-section'), false, 'a layout without a pin must clear it');
 });

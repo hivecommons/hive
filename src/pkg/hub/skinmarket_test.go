@@ -492,6 +492,110 @@ func TestSkinRankTrendingAndTop(t *testing.T) {
 
 // --- routes ---
 
+func TestSkinMarketplaceStorefrontWrites(t *testing.T) {
+	s := skinTestHub(t)
+	const origin = "https://skins.example.test"
+	t.Setenv(skinStorefrontOriginEnv, origin)
+	t.Setenv(skinBlockedWordsEnv, "")
+	const catalogue = "/api/marketplace/skins"
+	const skinPath = catalogue + "/clubanderson/honey-amp"
+	for _, route := range []struct {
+		name, method, path, body, user string
+		wantStatus                     int
+	}{
+		{"publish", http.MethodPost, catalogue, mktSkinJSON(t, "1.0.0"), "clubanderson", http.StatusCreated},
+		{"rate", http.MethodPut, skinPath + "/rating", `{"stars":5}`, "someuser", http.StatusOK},
+		{"vote", http.MethodPut, skinPath + "/vote", "", "someuser", http.StatusOK},
+		{"remove vote", http.MethodDelete, skinPath + "/vote", "", "someuser", http.StatusOK},
+		{"report", http.MethodPost, skinPath + "/report", `{"version":"1.0.0","reason":"spam"}`, "someuser", http.StatusOK},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			token := s.skinCSRFToken(route.user)
+			for _, tt := range []struct {
+				name, origin, token, authorization string
+				wantStatus                         int
+			}{
+				{"missing token", origin, "", "", http.StatusForbidden},
+				{"wrong token", origin, "wrong", "", http.StatusForbidden},
+				{"authorization header without token", origin, "", "Basic invalid", http.StatusForbidden},
+				{"lookalike origin", origin + ".evil.test", token, "", http.StatusForbidden},
+				{"default origin when overridden", skinStorefrontOriginDefault, token, "", http.StatusForbidden},
+				{"configured origin with token", origin, token, "", route.wantStatus},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					req := skinUserReq(route.method, route.path, route.body, route.user)
+					req.Header.Set("Origin", tt.origin)
+					req.Header.Set("X-Hive-CSRF", tt.token)
+					if tt.authorization != "" {
+						req.Header.Set("Authorization", tt.authorization)
+					}
+					rec := skinDo(s, req)
+					if rec.Code != tt.wantStatus {
+						t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body)
+					}
+					if rec.Header().Get("Access-Control-Allow-Origin") != origin ||
+						rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+						t.Errorf("unexpected response CORS headers: %v", rec.Header())
+					}
+				})
+			}
+		})
+	}
+
+	// Promote shares publish auth but the storefront exception ends at publish.
+	req := skinUserReq(http.MethodPost, skinPath+"/1.0.0/promote", "", "clubanderson")
+	req.Header.Set("Origin", origin)
+	rec := skinDo(s, skinCSRFHeader(s, req, "clubanderson"))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "CSRF check failed") {
+		t.Fatalf("unexpected promote response: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSkinMarketplaceStorefrontPreflight(t *testing.T) {
+	s := skinTestHub(t)
+	t.Setenv(skinStorefrontOriginEnv, "")
+	const origin = skinStorefrontOriginDefault
+	const catalogue = "/api/marketplace/skins"
+	const skinPath = catalogue + "/clubanderson/honey-amp"
+	for _, tt := range []struct {
+		name, path, origin, method, allowMethods string
+		wantStatus                               int
+	}{
+		{"publish", catalogue, origin, http.MethodPost, "POST", http.StatusNoContent},
+		{"rate", skinPath + "/rating", origin, http.MethodPut, "PUT", http.StatusNoContent},
+		{"vote", skinPath + "/vote", origin, http.MethodPut, "PUT, DELETE", http.StatusNoContent},
+		{"remove vote", skinPath + "/vote", origin, http.MethodDelete, "PUT, DELETE", http.StatusNoContent},
+		{"report", skinPath + "/report", origin, http.MethodPost, "POST", http.StatusNoContent},
+		{"wrong origin", skinPath + "/vote", origin + ".evil.test", http.MethodPut, "", http.StatusForbidden},
+		{"wrong scheme", skinPath + "/vote", "http://docs.hivecommons.dev", http.MethodPut, "", http.StatusForbidden},
+		{"wrong method", skinPath + "/vote", origin, http.MethodPost, "", http.StatusForbidden},
+		{"promote", skinPath + "/1.0.0/promote", origin, http.MethodPost, "", http.StatusMethodNotAllowed},
+		{"installs", catalogue + "/installs", origin, http.MethodPost, "", http.StatusMethodNotAllowed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := skinReq(http.MethodOptions, tt.path, "")
+			req.Header.Set("Origin", tt.origin)
+			req.Header.Set("Access-Control-Request-Method", tt.method)
+			req.Header.Set("Access-Control-Request-Headers", "content-type,x-hive-csrf")
+			rec := skinDo(s, req)
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.wantStatus, rec.Body)
+			}
+			var wantOrigin, wantCredentials, wantHeaders string
+			if tt.wantStatus == http.StatusNoContent {
+				wantOrigin, wantCredentials, wantHeaders = origin, "true", "Content-Type, X-Hive-CSRF"
+			}
+			headers := rec.Header()
+			if headers.Get("Access-Control-Allow-Origin") != wantOrigin ||
+				headers.Get("Access-Control-Allow-Credentials") != wantCredentials ||
+				headers.Get("Access-Control-Allow-Methods") != tt.allowMethods ||
+				headers.Get("Access-Control-Allow-Headers") != wantHeaders {
+				t.Errorf("unexpected preflight headers: %v", headers)
+			}
+		})
+	}
+}
+
 func TestSkinMarketplacePublishViaSpokeAndSession(t *testing.T) {
 	s := skinTestHub(t)
 

@@ -32,7 +32,11 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	if s == nil || !slices.Contains(simpleStages, s.Stage) {
 		t.Fatalf("%s: resolved to %+v, want one of the seven columns", name, s)
 	}
-	if s.NeedsDecision && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed && s.nextStep == nil || s.Marker != "") {
+	// A red head no worker is offered again asks at PR in progress, with the
+	// red checks named: it never reads Review while CI is red
+	// (hivecommons/hive#27321).
+	redAsk := s.Stage == simpleStagePR && stageTrackerRedOnHead(it) && strings.HasPrefix(s.Why, simpleRedLead)
+	if s.NeedsDecision && !redAsk && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed && s.nextStep == nil || s.Marker != "") {
 		t.Fatalf("%s: a decision is asked while a worker or a hold has the item: %+v", name, *s)
 	}
 	if s.Marker == simpleMarkerBlocked && s.Stage == simpleStageMerge {
@@ -43,6 +47,10 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	}
 	if s.PR == 0 && it.WaitingOnYou != s.NeedsDecision {
 		t.Fatalf("%s: waiting_on_you=%v, needs_decision=%v", name, it.WaitingOnYou, s.NeedsDecision)
+	}
+	if it.Kind == "pr" && it.Stage < stageTrackerHumanGateTerminal && !slices.Contains(it.Modifiers, "merged") && stageTrackerRedOnHead(it) &&
+		(s.Stage == simpleStageReview || s.Stage == simpleStageMerge) {
+		t.Fatalf("%s: a PR with a red check on its head reads %q · %q, want %q", name, s.Stage, s.Fact, simpleStagePR)
 	}
 	if it.Kind == "pr" && it.Stage < stageTrackerHumanGateTerminal && !slices.Contains(it.Modifiers, "merged") &&
 		(it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase)) && s.Stage != simpleStagePR &&
@@ -132,7 +140,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it := consistencyPR(70, "failing", "changes_requested")
 				it.hiveFixStalled, it.hiveFixStalledHead, it.NeedsHuman, it.Ownership = "The fixer ran out of attempts", consistencyHead, true, person
 				return it
-			}(), stage: simpleStageReview, decision: true, rule: conflictRuleHumanAndWorker},
+			}(), stage: simpleStagePR, fact: simpleFactRed, decision: true, rule: conflictRuleHumanAndWorker},
 		{name: "returned to a contributor who went offline",
 			item: func() StageTrackerItem {
 				it := consistencyPR(72, "passing", "changes_requested")
@@ -165,7 +173,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.baseConflict, it.NeedsHuman, it.Ownership = true, true, person
 				it.DecisionNeeded = &StageTrackerDecision{Question: "Who signs off?", Options: []StageTrackerDecisionOption{decisionOption(decisionActionDirection, "Give direction", true, "")}}
 				return it
-			}(), stage: simpleStageReview, decision: true, rule: conflictRuleConflictInReview},
+			}(), stage: simpleStagePR, fact: simpleFactConflicts, decision: true, rule: conflictRuleConflictInReview},
 		{name: "CI running outranks a review", item: consistencyPR(50, "running", "reviewing"), stage: simpleStageCI},
 		{name: "an old change request on an approved head is a person's to answer (hive#26167)",
 			item: func() StageTrackerItem {
@@ -186,12 +194,12 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.Modifiers = []string{modHold}
 				return it
 			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
-		{name: "nor one still waiting for a base-refresh slot",
+		{name: "one still waiting for a base-refresh slot waits in the merge queue",
 			item: func() StageTrackerItem {
 				it := consistencyPR(50, "passing", "approved")
 				it.Reason = baseRefreshSlotsInUse
 				return it
-			}(), stage: simpleStageReview, fact: simpleFactTrainSlot},
+			}(), stage: simpleStageMerge, fact: simpleFactTrainSlot},
 		{name: "a slot wait recorded for an older head says nothing",
 			item: func() StageTrackerItem {
 				it := consistencyPR(80, "passing", "approved")
@@ -212,10 +220,19 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
 				return it
 			}(), stage: simpleStageReview, decision: true},
+		{name: "a PR parked on its own filed-for-help issue names the park on the chevron (hivecommons/hive#26992)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "passing", reviewStateNotStarted)
+				it.FiledForHelp, it.FiledForHelpIssue = "guide", 134
+				it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
+				it.DecisionNeeded = &StageTrackerDecision{Question: "guide, which opened this PR, filed #134 without claiming it, so the hive holds this PR for someone else. Let guide work on #134?",
+					Options: []StageTrackerDecisionOption{decisionOption(decisionActionReleaseFiledForHelp, "Let guide work on this", true, "")}}
+				return it
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactFiledForHelp},
 		{name: "a review that has not started is still owed when nobody is asked",
 			item: consistencyPR(50, "passing", reviewStateNotStarted), stage: simpleStageReview},
 		{name: "blocked on another issue",
-			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, decision: true, fact: simpleFactBlocked},
+			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, fact: simpleFactBlocked, marker: simpleMarkerBlocked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -44,6 +44,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.reviewFeedbackSweep.acknowledgeRules":               {Class: NotificationClassStatus},
 	"main.reviewFeedbackSweep.answerCommandRequests":          {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).markAlreadyDoneIssue":       {Class: NotificationClassStatus},
+	"dashboard.ghVerifiedCloseForge.CloseVerified":            {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseGateParkLabel":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseToolingBlockedLabel": {Class: NotificationClassStatus},
 	"dashboard.(*Server).armRebaseThenMerge":                  {Class: NotificationClassStatus},
@@ -158,6 +159,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.reviewFeedbackSweep.rerequestStaleApprovals":      {Class: NotificationClassRequiredReview},
 
 	// protocol_command: machine-consumed comments.
+	"dashboard.(*Server).parkLaneIssueOnBlocker":         {Class: NotificationClassProtocolCommand},
 	"dashboard.postClaimComment":                         {Class: NotificationClassProtocolCommand},
 	"github.(*Client).PostClaimNote":                     {Class: NotificationClassProtocolCommand},
 	"github.(*Client).reportOperatorPullRequestApproval": {Class: NotificationClassProtocolCommand},

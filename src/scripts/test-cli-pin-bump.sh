@@ -48,6 +48,7 @@ ARG PI_VERSION=0.84.1
 ARG BOBSHELL_VERSION=1.0.6
 ARG BOBSHELL_SHA256_AMD64=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 ARG BOBSHELL_SHA256_ARM64=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+ARG PLUK_VERSION=0.8.0
 RUN echo "${CLAUDE_CODE_VERSION}"
 DF
   cat > "$TMP/Dockerfile.contributor" <<'DF'
@@ -102,7 +103,7 @@ arg() { grep -E "^ARG $2=" "$TMP/$1" | cut -d= -f2-; }
 echo "-- list / current --"
 make_fixtures
 run list
-[ "$OUT" = "$(printf 'claude\ncodex\ncopilot\npi\ngoose\nagy\nomp\nmuse\nbob\ngh')" ] && pass "list prints the ten CLIs in matrix order" || fail "list" "$OUT"
+[ "$OUT" = "$(printf 'claude\ncodex\ncopilot\npi\ngoose\nagy\nomp\nmuse\nbob\ngh\npluk')" ] && pass "list prints the eleven CLIs in matrix order" || fail "list" "$OUT"
 run current claude; [ "$OUT" = "2.1.226" ] && pass "current claude reads the hub pin" || fail "current claude" "$OUT"
 run current agy;    [ "$OUT" = "1.1.19" ]  && pass "current agy reads the hub version (not the build)" || fail "current agy" "$OUT"
 run current nope;   [ $RC -ne 0 ] && pass "current rejects an unknown CLI" || fail "unknown cli accepted"
@@ -134,6 +135,11 @@ run apply gh "$TMP/gh.kv"
 [ "$(arg runner.Dockerfile GITHUB_CLI_VERSION)" = "2.102.0" ] \
   && [ "$(arg runner.Dockerfile GITHUB_CLI_SHA256_AMD64)" = "$SHA256_A" ] && [ "$(arg runner.Dockerfile GITHUB_CLI_SHA256_ARM64)" = "$SHA256_B" ] \
   && pass "gh also bumps the runner image GITHUB_CLI_VERSION and per-arch digests" || fail "gh runner apply" "$ERR"
+printf 'VERSION=0.13.0\n' > "$TMP/pluk.kv"
+run apply pluk "$TMP/pluk.kv"
+[ $RC -eq 0 ] && [ "$(arg Dockerfile PLUK_VERSION)" = "0.13.0" ] \
+  && ! grep -q PLUK_VERSION "$TMP/Dockerfile.contributor" \
+  && pass "pluk moves the hub pin only (the contributor image installs no pluk)" || fail "pluk apply" "$ERR"
 printf 'VERSION=1.2.9\nBUILD=5905287731871744\nSHA256_AMD64=%s\nSHA256_ARM64=%s\nSHA512_AMD64=%s\nSHA512_ARM64=%s\n' \
   "$SHA256_A" "$SHA256_B" "$SHA512_C" "$SHA512_D" > "$TMP/agy.kv"
 run apply agy "$TMP/agy.kv"
@@ -186,6 +192,7 @@ case "$url" in
   *"/@anthropic-ai/claude-code/latest") printf '{"version":"%s"}' "${STUB_CLAUDE_VERSION:-2.1.280}" > "$out" ;;
   *"/@openai/codex/latest") printf '{"version":"0.153.4"}' > "$out" ;;
   *"/@github/copilot/latest") printf '{"version":"1.0.117"}' > "$out" ;;
+  *"/@hivecommons/pluk/latest") printf '{"version":"%s"}' "${STUB_PLUK_VERSION:-0.14.0}" > "$out" ;;
   "https://api.github.com/repos/aaif-goose/goose/releases/latest") printf '{"tag_name":"v1.53.0"}' > "$out" ;;
   "https://github.com/aaif-goose/goose/releases/download/v1.53.0/goose-x86_64-unknown-linux-gnu.tar.gz") printf 'goose-amd64' > "$out" ;;
   "https://github.com/aaif-goose/goose/releases/download/v1.53.0/goose-aarch64-unknown-linux-gnu.tar.gz") printf 'goose-arm64' > "$out" ;;
@@ -235,6 +242,17 @@ STUB_CLAUDE_VERSION=2.2.0 run bump claude
 run bump codex
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=0.153.4\nNEW=0.153.4\nMAJOR=false\nCHANGED=false')" ] \
   && pass "bump reports CHANGED=false when the pin is already current" || fail "bump codex" "$OUT $ERR"
+make_fixtures
+run bump pluk
+[ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=0.8.0\nNEW=0.14.0\nMAJOR=false\nCHANGED=true')" ] \
+  && [ "$(arg Dockerfile PLUK_VERSION)" = "0.14.0" ] \
+  && ! grep -q PLUK_VERSION "$TMP/Dockerfile.contributor" \
+  && pass "pluk minor bump applies to the hub Dockerfile only" || fail "bump pluk" "$OUT $ERR"
+make_fixtures
+HIVE_PIN_PATCH_ELIGIBLE= STUB_PLUK_VERSION=0.8.1 run bump pluk
+[ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=0.8.0\nNEW=0.8.1\nMAJOR=false\nCHANGED=false\nSKIPPED=patch')" ] \
+  && [ "$(arg Dockerfile PLUK_VERSION)" = "0.8.0" ] \
+  && pass "pluk patch-only bump is skipped (not patch-eligible)" || fail "pluk patch skip" "$OUT $ERR"
 make_fixtures
 sed -i.bak 's/^ARG CLAUDE_CODE_VERSION=.*/ARG CLAUDE_CODE_VERSION=1.9.9/' "$TMP/Dockerfile"
 STUB_CLAUDE_VERSION=2.1.280 run bump claude

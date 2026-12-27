@@ -1,13 +1,13 @@
 package dashboard
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/gfi"
-	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -158,9 +158,48 @@ func stageTrackerRedOnHead(it StageTrackerItem) bool {
 
 // stageTrackerActivityRed is the row's own reading of a red CI activity.
 // Without a known required set the state stays "unknown" beside a red check; a
-// red one the merge policy counts is still a push somebody owes.
+// red one the merge policy counts is still a push somebody owes. Where the
+// base requires no check by name the activity itself says "failing"
+// (stageTrackerCountHeadChecks), so the row, the gate and the lanes read one
+// answer.
+// A merge policy's verdict (github.IsPolicyVerdictCheck: tide,
+// native-queue-policy) is red for a reason no push answers, so it alone never
+// makes the row red, with or without needs-human.
 func stageTrackerActivityRed(ci StageTrackerActivity) bool {
-	return ci.State == "failing" || (ci.State == "unknown" && slices.ContainsFunc(ci.ChecksFailing, func(name string) bool { return !github.IsIgnorableCICheck(name) }))
+	return ci.State == "failing" || (ci.State == "unknown" && len(stageTrackerRealRedChecks(ci.ChecksFailing)) > 0)
+}
+
+// simpleRedChecksNamed is how many failing checks a red row's question names.
+const simpleRedChecksNamed = 3
+
+// stageTrackerRedChecks names the checks that make ci red, the real failures
+// first and alone when there are any.
+func stageTrackerRedChecks(ci StageTrackerActivity) []string {
+	if tests := stageTrackerRealRedChecks(ci.ChecksFailing); len(tests) > 0 {
+		return tests
+	}
+	// A required check that is red names itself in Blocker alone.
+	return stageTrackerRealRedChecks([]string{ci.Blocker})
+}
+
+// simpleRedLead opens every question a row asks while CI is red on its head:
+// "CI is red on this head (build-and-test, coverage and 3 more)."
+const simpleRedLead = "CI is red on this head"
+
+// simpleRedWhy puts the red checks before the question a red row asks, so the
+// owner reads why the pull request cannot move before what is asked of them.
+func simpleRedWhy(ci StageTrackerActivity, why string) string {
+	why = strings.TrimSpace(why)
+	if strings.HasPrefix(why, simpleRedLead) {
+		return why
+	}
+	lead, names := simpleRedLead, stageTrackerRedChecks(ci)
+	if len(names) > simpleRedChecksNamed {
+		lead += fmt.Sprintf(" (%s and %d more)", strings.Join(names[:simpleRedChecksNamed], ", "), len(names)-simpleRedChecksNamed)
+	} else if len(names) > 0 {
+		lead += " (" + strings.Join(names, ", ") + ")"
+	}
+	return strings.TrimSpace(lead + ". " + why)
 }
 
 // parkedFixKept is the question the park keeps for a person, in the row's own

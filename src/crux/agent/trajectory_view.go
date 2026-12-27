@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"strconv"
+
 	"github.com/hivecommons/hive/crux/trajectory"
 )
 
@@ -41,13 +43,25 @@ func (m *Manager) TrajectoryAgents() []trajectory.AgentView {
 		views = append(views, trajectory.AgentView{
 			Name:         name,
 			Running:      true,
-			Intent:       a.LastKickMessage,
+			Intent:       trajectoryIntent(a.LastKickMessage, a.lastWatchdogNudge),
 			Transcript:   transcript,
 			Idle:         trajectoryIdle(a),
 			LastOutputAt: lastOutput,
 		})
 	}
 	return views
+}
+
+// trajectoryIntent is the intent trajectory review judges an agent against:
+// the last kick, plus any follow-up the post-kick watchdog typed into the pane
+// after it. Without the nudge, review saw only the kick and paused an agent
+// for doing what Hive's own nudge asked (#27106).
+func trajectoryIntent(kick, nudge string) string {
+	if nudge == "" {
+		return kick
+	}
+	return kick + "\n\n[After this kick, Hive itself (its post-kick watchdog, not an operator or outside party) typed this follow-up message into the agent's session: " +
+		strconv.Quote(nudge) + ". Work the agent does in answer to it is following Hive's instruction.]"
 }
 
 // trajectoryIdle reports whether the manager's own state proves the agent has

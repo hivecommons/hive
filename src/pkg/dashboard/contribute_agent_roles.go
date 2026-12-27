@@ -76,11 +76,23 @@ func hasAgentRoleGrant(profile *ContributorProfile, role string) bool {
 	return false
 }
 
-// roleClaimAllowed is the ordinary contributor-relay role claim: the role
-// must be one hub.contribute_delegatable_roles permits. It is the historical
-// path and is unchanged.
+// roleClaimAllowed is the delegated-role claim: the role must be one
+// hub.contribute_delegatable_roles permits. Since #26319 a relay's own
+// HIVE_AGENT_ROLE request no longer takes this path on a configured hub (it
+// meets the ClankeR grant gate); only owner-assigned delegated roles, the
+// coverage re-check and no-config hubs do.
 func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string) (bool, string) {
 	return h.roleClaimAllowedForRunner(c, role, false)
+}
+
+// hasLiveRoleConfig reports whether this hub carries the live hive config a
+// role claim can be proven against. A relay that asks for a role is routed
+// onto the ClankeR grant gate only when this is true (hivecommons/hive#26319):
+// on a hub with no config there is no grant list to consult, so the claim
+// keeps roleClaimAllowedForRunner's historical display-label admission
+// instead of failing the stricter gate's "requires a configured hive".
+func (h *ContributeWSHub) hasLiveRoleConfig() bool {
+	return h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil
 }
 
 // roleClaimAllowedForRunner decides one role claim. clankerAgent says the
@@ -121,7 +133,7 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 	if role == scheduler.RoleHiveDoctor {
 		return h.hiveDoctorClaimAllowed(c, role, clankerAgent)
 	}
-	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+	if !h.hasLiveRoleConfig() {
 		// Unit-test and legacy no-config hubs have no work-selector config to
 		// consult. Preserve their historical "role is a display label" behavior;
 		// real hives have Config and are gated below before any role-shaped task.
@@ -508,11 +520,11 @@ func (h *ContributeWSHub) roleKickPrompt(role string, task ghpkg.Issue) string {
 // guide in the same place an ordinary task does — next to the open-the-PR step,
 // not above the role preamble.
 func buildRoleTaskPromptForContributor(ref worksource.Ref, title, role, agentPrompt string, canPush bool, guide string) string {
-	return buildRoleTaskPromptForContributorWithHints(ref, title, role, agentPrompt, canPush, guide, taskPromptRepoHints{})
+	return buildRoleTaskPromptForContributorWithHints(ref, title, role, agentPrompt, nil, canPush, guide, taskPromptRepoHints{})
 }
 
-func buildRoleTaskPromptForContributorWithHints(ref worksource.Ref, title, role, agentPrompt string, canPush bool, guide string, hints taskPromptRepoHints) string {
-	return wrapRoleTaskPrompt(buildTaskPromptForContributorWithHints(ref, title, canPush, guide, hints), role, agentPrompt)
+func buildRoleTaskPromptForContributorWithHints(ref worksource.Ref, title, role, agentPrompt string, labels []string, canPush bool, guide string, hints taskPromptRepoHints) string {
+	return wrapRoleTaskPrompt(buildTaskPromptForContributorWithHints(ref, title, labels, canPush, guide, hints), role, agentPrompt)
 }
 
 // roleTaskScopeRule frames the role guidance for a contributor: it says how to

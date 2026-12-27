@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -35,15 +36,41 @@ const (
 	rebaseMergeFollowedMax  = 6
 )
 
-// rebaseMergeStore is the follow-through store (swapped in tests).
-var rebaseMergeStore = func() *rebasemerge.Store { return rebasemerge.Shared() }
+// The three seams below (follow-through store, attempts ledger, clock) are
+// held in atomic pointers, mirroring runCodexModelProbe: the stall-fallback
+// sweep and the follow-through ticker read them from background goroutines
+// that outlive the test which started them, so a plain package var races a
+// later test's swap (the dashboard shuffle caught the pair — a leaked sweep
+// reading rebaseMergeStore while useRebaseMergeStore wrote it).
+
+// rebaseMergeStore is the follow-through store (swapped in tests via
+// setRebaseMergeStore).
+var rebaseMergeStoreSeam atomic.Pointer[func() *rebasemerge.Store]
+
+func init() { setRebaseMergeStore(rebasemerge.Shared) }
+
+func setRebaseMergeStore(fn func() *rebasemerge.Store) { rebaseMergeStoreSeam.Store(&fn) }
+
+func rebaseMergeStore() *rebasemerge.Store { return (*rebaseMergeStoreSeam.Load())() }
 
 // rebaseAttemptsStore is the fixer's rebase loop-guard ledger (the router
-// in cmd/hive writes it); tests swap it.
-var rebaseAttemptsStore = func() *rebasemerge.Attempts { return rebasemerge.SharedAttempts() }
+// in cmd/hive writes it); tests swap it via setRebaseAttemptsStore.
+var rebaseAttemptsStoreSeam atomic.Pointer[func() *rebasemerge.Attempts]
 
-// rebaseMergeNow is the clock (swapped in tests).
-var rebaseMergeNow = time.Now
+func init() { setRebaseAttemptsStore(rebasemerge.SharedAttempts) }
+
+func setRebaseAttemptsStore(fn func() *rebasemerge.Attempts) { rebaseAttemptsStoreSeam.Store(&fn) }
+
+func rebaseAttemptsStore() *rebasemerge.Attempts { return (*rebaseAttemptsStoreSeam.Load())() }
+
+// rebaseMergeNow is the clock (swapped in tests via setRebaseMergeNow).
+var rebaseMergeNowSeam atomic.Pointer[func() time.Time]
+
+func init() { setRebaseMergeNow(time.Now) }
+
+func setRebaseMergeNow(fn func() time.Time) { rebaseMergeNowSeam.Store(&fn) }
+
+func rebaseMergeNow() time.Time { return (*rebaseMergeNowSeam.Load())() }
 
 // rebaseMergeFollowThroughLabel / Consequence are the option text the
 // decision menu shows instead of "Merge PR…" when the

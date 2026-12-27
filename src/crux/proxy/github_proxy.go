@@ -144,6 +144,11 @@ type GitHubProxy struct {
 	// reviewGuard holds the ownership seams for review-thread replies and
 	// own-comment deletes on the hive's own PRs (#19096, review_thread.go).
 	reviewGuard reviewGuardState
+	// reviewQuarantine holds the post-refusal PR write quarantine
+	// (#27102, review_thread_quarantine.go): an agent whose review-thread
+	// write was refused on a PR may not write to that PR again for a window
+	// that outlasts the rest of the kick. Zero value is usable.
+	reviewQuarantine reviewRefusalQuarantine
 
 	// repoPaused reports whether a repo ("owner/repo", as ExtractRepo yields it)
 	// is under an operator pause (#6203). Guarded because the dashboard can
@@ -176,6 +181,21 @@ type GitHubProxy struct {
 	writeSurfaceMu       sync.RWMutex
 	writeSurfaceEnforced func(agent string) bool
 	writeRefusedAudit    func(agent, kind, method, path, repo string)
+
+	// issueListingBlocked reports whether an agent's lane is under
+	// read_surface.block_issue_listing (#26696): its requests that enumerate
+	// open issues are refused. Nil (the default) refuses nothing. See
+	// issue_listing.go.
+	issueListingMu      sync.RWMutex
+	issueListingBlocked func(agent string) bool
+
+	// prListingBlocked reports whether an agent's lane is under
+	// read_surface.block_pr_listing (#27104): its requests that enumerate
+	// open pull requests are refused, except the exact lookup
+	// hive-baseline-check.sh makes. Nil (the default) refuses nothing. See
+	// pr_listing.go.
+	prListingMu      sync.RWMutex
+	prListingBlocked func(agent string) bool
 
 	// tunnelEgressAudit is the OBSERVATION-ONLY sink for uninspected egress
 	// (hivecommons/hive#21080): one metadata row per tunnelled CONNECT and per

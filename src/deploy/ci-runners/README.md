@@ -14,6 +14,122 @@ silently lose it.
 | Controller | ARC v2 `gha-runner-scale-set` (`actions.github.com/v1alpha1`) |
 | Runner labels | `["self-hosted","linux","openshift","hive"]` |
 
+## Runbook: CI queue grows and no self-hosted job starts
+
+Every job that asks for a self-hosted label (`hive-runners-lke`,
+`hive-runners-oke`) sits in `queued`, the run queue keeps growing, and
+GitHub-hosted jobs still run. The `ci-runner-canary` issue opens with canary
+jobs "not picked up by a runner".
+
+### Symptom check
+
+On the runner cluster (repeat on each one):
+
+```console
+kubectl get autoscalingrunnersets -A
+kubectl get autoscalingrunnerset <name> -n <namespace> -o yaml   # read .status
+kubectl get autoscalinglisteners -A
+kubectl get pods -A | grep -e runner -e listener
+```
+
+It is this failure when all four hold:
+
+- the runner set's status phase is `Outdated`;
+- there is no listener for the runner set (no `AutoscalingListener` object and
+  no listener pod next to the controller);
+- there are zero runner pods, although jobs are waiting;
+- the `CURRENT` / `RUNNING` counts in the first command are stale: they do not
+  move while the queue grows.
+
+If the runner set is not `Outdated` and its listener is running, this is a
+different failure: see the node pool, cache and disk checks in
+[`lke/README.md`](lke/README.md) and [`oke/README.md`](oke/README.md).
+
+### Cause
+
+GitHub rejects runner versions it has deprecated. The runner version is baked
+into the runner image (`RUNNER_BASE_IMAGE` in `Dockerfile`), and the ephemeral
+runners do not update themselves. When GitHub refuses the version, the runner
+scale set controller (`gha-runner-scale-set` 0.14.2) marks the runner set
+`Outdated` and removes its listener, its ephemeral runner set and its scale set
+registration. That is by design, and it stays down until the runner set spec
+changes. Restarting the controller or deleting pods does not bring it back.
+
+First seen on 2026-12-25 (#27017): the image was on actions/runner v2.337.0,
+released four months earlier. No self-hosted job started for about three hours
+and about 880 runs queued.
+
+### Fix
+
+1. Find the newest runner release and its base image tag
+   (`summerwind/actions-runner:v<version>-ubuntu-24.04`):
+
+   ```console
+   gh api repos/actions/runner/releases/latest --jq .tag_name
+   docker manifest inspect summerwind/actions-runner:v<version>-ubuntu-24.04
+   ```
+
+2. Build and push the runner image on that base. This runs on a GitHub-hosted
+   runner, so it works while the pool is down:
+
+   ```console
+   gh workflow run ci-runner-image.yml --repo hivecommons/hive \
+     -f runner_base_image=summerwind/actions-runner:v<version>-ubuntu-24.04 \
+     -f tag_suffix=toolchain-bake-3
+   ```
+
+3. Confirm the tag on GHCR (the job summary prints it with its digest):
+
+   ```console
+   docker manifest inspect ghcr.io/hivecommons/hive-ci-runner:v<version>-ubuntu-24.04-toolchain-bake-3
+   ```
+
+4. On the runner cluster, upgrade each runner set release to the new tag.
+   `helm list -A` shows each release's namespace and chart version. The
+   releases are `hive-runners-lke`, `hive-runners-lke-canary`,
+   `hive-runners-oke` and `testbed-runners-oke`:
+
+   ```console
+   helm get values <release> -n <namespace> -o yaml > <release>-values.yaml
+   # set every `image: ghcr.io/hivecommons/hive-ci-runner:...` line to the new tag
+   helm upgrade <release> -n <namespace> \
+     oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set --version <chart version> \
+     -f <release>-values.yaml
+   ```
+
+   The image change is the spec change the controller is waiting for: it
+   registers the scale set again and starts a listener, and runner pods appear
+   as queued jobs are assigned. Re-run the symptom check; the phase is no
+   longer `Outdated` and the queue starts to drain within a few minutes.
+
+5. Update the checked-in pins in one pull request, so the next person who
+   applies the files here does not put the runners back on the rejected
+   version: the `image:` lines in `lke/hive-runners-lke-values.yaml`,
+   `lke/hive-runners-lke-b-values.yaml`, `oke/hive-runners-oke-values.yaml`,
+   `runner-image-patch.yaml` and
+   `autoscalingrunnerset-ephemeral-storage-patch.yaml`, the
+   `ARG RUNNER_BASE_IMAGE` default in `Dockerfile`, the `runner_base_image`
+   default in `.github/workflows/ci-runner-image.yml`, and the examples in
+   this file.
+
+### Early warning
+
+`.github/workflows/ci-runner-version.yml` runs daily on a GitHub-hosted runner.
+`.github/scripts/check-ci-runner-version.py` reads the runner version pinned
+in the files above (the oldest one, if they disagree) and compares it with the
+published `actions/runner` releases. It opens one issue, titled "CI runner
+image pins an actions/runner version that is falling behind", with these steps
+filled in, when the pin is more than one minor version behind the newest
+release or a newer release has been out for more than 21 days. It edits that
+issue in place on later runs and closes it once the checked-in pin is current
+again. Repository variables, all optional:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `HIVE_CI_RUNNER_VERSION_GUARD` | on | `off` disables the workflow. |
+| `HIVE_CI_RUNNER_MAX_MINOR_LAG` | `1` | Minor versions the pin may trail the newest release. |
+| `HIVE_CI_RUNNER_MAX_BEHIND_DAYS` | `21` | Days a newer release may be out before the alert. |
+
 ## Incident: node-local ephemeral-storage exhaustion (#9377)
 
 On 2026-09-28, many self-hosted jobs failed before checkout at **Set up job**
@@ -145,13 +261,13 @@ with the job's own `GITHUB_TOKEN`, so no personal GHCR write access is needed.
 
 ```console
 gh workflow run ci-runner-image.yml --ref v5 \
-  -f runner_base_image=summerwind/actions-runner:v2.337.0-ubuntu-24.04 \
-  -f tag_suffix=toolchain-gh-1
+  -f runner_base_image=summerwind/actions-runner:v2.339.1-ubuntu-24.04 \
+  -f tag_suffix=toolchain-bake-3
 gh run watch   # the job summary prints the pushed tag, its digest, and the apply commands
 ```
 
 The pushed tag is `<runner version>-<tag_suffix>`, e.g.
-`ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1`, and
+`ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3`, and
 the workflow refuses to overwrite a tag that already exists — bump
 `tag_suffix` for every rebuild on the same base. The same workflow also runs
 on any PR that touches the Dockerfile, build-only, as the gate that keeps a
@@ -179,10 +295,10 @@ laptop with `docker` and GHCR write access:
 ```console
 cd "$(git rev-parse --show-toplevel)"
 docker build -f src/deploy/ci-runners/Dockerfile \
-  --build-arg RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.337.0-ubuntu-24.04 \
-  -t ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1 \
+  --build-arg RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04 \
+  -t ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3 \
   src/deploy/ci-runners
-docker push ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+docker push ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
 ```
 
 ### Apply
@@ -191,10 +307,9 @@ This is the step CI cannot do — it needs `vllm-d` cluster access. Nothing in
 this repository can perform it, and until it is done the runners keep the old
 image and CI keeps hitting the mirrors (#7398).
 
-`runner-image-patch.yaml` already names the next rollout tag
-`ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1`, so the
-patch applies as-is after the workflow publishes that tag; if you pushed a
-newer tag, set it there first. Then:
+`runner-image-patch.yaml` already names the published tag
+`ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3`, so the
+patch applies as-is; if you pushed a newer tag, set it there first. Then:
 
 ```console
 kubectl -n arc-systems patch runnerdeployment hivecommons-hive-runners \
@@ -365,7 +480,7 @@ on hosted runners, or after a `go.mod` bump past the baked Go, the original
 steps run unchanged. Nothing rolls automatically.
 
 Rebuild: dispatch `ci-runner-image.yml` with a new `tag_suffix`
-(default `toolchain-bake-1`; tags are immutable). Keep `GO_VERSION` in the
+(default `toolchain-bake-3`; tags are immutable). Keep `GO_VERSION` in the
 Dockerfile equal to `src/go.mod` when rebuilding.
 
 Canary on a separate scale set (production pool untouched), then measure with

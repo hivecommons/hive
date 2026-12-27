@@ -9,10 +9,10 @@ import (
 )
 
 // Admin MCP call observability (hivecommons/hive#26057). Every tools/call
-// the HTTP endpoint answers leaves a record — Warn when it answered an RPC
-// error, Info otherwise, with the tool name, the RPC error code and the
-// duration — and is counted on the handler's CallCounters, which the
-// dashboard's /metrics writer exposes as hive_admin_mcp_tool_calls_total.
+// the HTTP endpoint answers leaves a record — Info for success or an
+// expected no-change response, Warn for other RPC errors — with the tool
+// name, RPC error code and duration. The dashboard's /metrics writer
+// exposes the handler's CallCounters as hive_admin_mcp_tool_calls_total.
 // A JSON-RPC error answers HTTP 200, so without this record the dashboard
 // request log cannot tell a failing admin tool call from a working one.
 //
@@ -26,6 +26,7 @@ const (
 	OutcomeSuccess        = "success"
 	OutcomeInvalidRequest = "invalid_request"
 	OutcomeForbidden      = "forbidden"
+	OutcomeNoChange       = "no_change"
 	OutcomeError          = "error"
 )
 
@@ -65,6 +66,9 @@ func outcomeOf(rpcErr *rpcError) string {
 	if rpcErr == nil {
 		return OutcomeSuccess
 	}
+	if rpcErr.noChange {
+		return OutcomeNoChange
+	}
 	return outcomeClass(rpcErr.Code)
 }
 
@@ -102,7 +106,7 @@ func toolCounterLabel(tool string) string {
 }
 
 // Record counts one answered tools/call. The tool label is bounded by
-// toolCounterLabel; the outcome by outcomeClass.
+// toolCounterLabel; the outcome by outcomeOf.
 func (c *CallCounters) Record(tool, outcome string) {
 	if c == nil {
 		return
@@ -136,21 +140,25 @@ func (c *CallCounters) Snapshot() []CallCounterSample {
 }
 
 // observeCall records one answered admin MCP request. Every tools/call
-// leaves a log record — Warn when it answered an RPC error, Info otherwise —
-// and is counted per tool and outcome class. Other methods are logged only
-// when they failed: their successes are the dashboard request log's
-// business. The error text is what toolErr already scrubbed for the caller.
+// leaves a log record and is counted per tool and outcome class. Other
+// methods are logged only on failure. The error text is what toolErr
+// already scrubbed for the caller.
 func (h *Handler) observeCall(method, tool string, rpcErr *rpcError, d time.Duration) {
 	if method != "tools/call" && rpcErr == nil {
 		return
 	}
+	outcome := outcomeOf(rpcErr)
 	level, msg := slog.LevelInfo, "admin mcp call"
 	attrs := []slog.Attr{slog.String("method", method)}
 	if tool != "" {
 		attrs = append(attrs, slog.String("tool", logTool(tool)))
 	}
 	if rpcErr != nil {
-		level, msg = slog.LevelWarn, "admin mcp call failed"
+		if outcome == OutcomeNoChange {
+			msg = "admin mcp call had nothing to change"
+		} else {
+			level, msg = slog.LevelWarn, "admin mcp call failed"
+		}
 		attrs = append(attrs, slog.Int("code", rpcErr.Code), slog.String("error", rpcErr.Message))
 	}
 	attrs = append(attrs, slog.Float64("duration_ms", float64(d.Microseconds())/1000))
@@ -158,6 +166,6 @@ func (h *Handler) observeCall(method, tool string, rpcErr *rpcError, d time.Dura
 		h.Logger.LogAttrs(context.Background(), level, msg, attrs...)
 	}
 	if method == "tools/call" {
-		h.Counters.Record(tool, outcomeOf(rpcErr))
+		h.Counters.Record(tool, outcome)
 	}
 }

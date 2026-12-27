@@ -121,6 +121,35 @@ func TestOwnerAssignReviewerSetsClankerOnLiveConnection(t *testing.T) {
 	}
 }
 
+// An owner re-point of a live relay from an owner-assigned ClanKeR role to a
+// delegated role (quality) also leaves the ClanKeR path at once. This is the
+// wasByOwner arm of the leave-ClankeR case alone: "none" exercises it only
+// together with the wasClanker arm, so without this test a negated
+// wasByOwner is indistinguishable (mutation verdict on #26392, and
+// hivecommons/hive#26319 for the gate the relay was admitted through).
+func TestOwnerRepointFromClankerRoleToDelegatedRoleLeavesClankerPath(t *testing.T) {
+	hub, _ := clankerReviewTestHub(t)
+	conn := clankerReviewerConn(hub, "c1", "", false, capClankerReviewV1)
+	hub.SetAssignedAgentRole("c-alice", "reviewer", nil)
+	conn.mu.Lock()
+	gotClanker, gotByOwner, gotRole := conn.clankerAgent, conn.clankerAgentByOwner, conn.role
+	conn.mu.Unlock()
+	if !gotClanker || !gotByOwner || gotRole != "reviewer" {
+		t.Fatalf("after assigning reviewer: clanker=%v byOwner=%v role=%q", gotClanker, gotByOwner, gotRole)
+	}
+	// quality is a delegated role, not an owner-assignable ClanKeR role, and
+	// alice holds no quality grant: the live-Clanker arm would refuse the move
+	// and keep the relay on reviewer, so only the owner-assignment arm can
+	// take it off the ClanKeR path here.
+	hub.SetAssignedAgentRole("c-alice", "quality", nil)
+	conn.mu.Lock()
+	gotClanker, gotByOwner, gotRole = conn.clankerAgent, conn.clankerAgentByOwner, conn.role
+	conn.mu.Unlock()
+	if gotClanker || gotByOwner || gotRole != "quality" {
+		t.Fatalf("after repointing to quality: clanker=%v byOwner=%v role=%q, want delegated quality off the ClanKeR path", gotClanker, gotByOwner, gotRole)
+	}
+}
+
 func TestOwnerAssignedReviewerWithoutGrantFallsBackOnConnect(t *testing.T) {
 	setupContributeEnv(t)
 	token := "tok-" + randomHex(8)

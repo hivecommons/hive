@@ -70,6 +70,7 @@ func applyAgentSpecConfig(cfg config.AgentConfig) (config.AgentConfig, string, b
 	if spec.Tools != nil {
 		cfg.Tools = &config.ToolsConfig{
 			Preset: spec.Tools.Preset,
+			Allow:  append([]string(nil), spec.Tools.Allow...),
 			Rules:  make([]config.ToolRule, 0, len(spec.Tools.Rules)),
 		}
 		for _, rule := range spec.Tools.Rules {

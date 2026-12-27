@@ -789,6 +789,79 @@ else
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
+# A model's sign-off beside the author's own (hivecommons/hive#26730): the
+# human sign-off used to be enough for the commit to pass, and the squash then
+# carried the model's line onto the protected branch.
+git checkout -q -b toolsignoff "$base_sha"
+echo ts1 > ts1.txt
+git add ts1.txt
+GIT_AUTHOR_NAME='Real Human' GIT_AUTHOR_EMAIL='human@example.com' \
+  git commit -q -m "worker change" \
+  -m "Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" \
+  -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Real Human <human@example.com>"
+toolsignoff_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(bash "$CHECKER" "$base_sha" toolsignoff 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] &&
+   printf '%s\n' "$output" | grep -qF "FAIL ${toolsignoff_sha} tool-signoff Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" &&
+   ! printf '%s\n' "$output" | grep -q "ai-attribution"; then
+  pass "a model's sign-off beside the author's own is rejected, and its co-author line is not judged"
+else
+  bad "a model's sign-off beside a human one passed (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# An agent co-author on a commit its human signed, and a person whose name
+# holds a tool's word signing off: both are welcome and stay green.
+git checkout -q -b agentcredit "$base_sha"
+echo ac1 > ac1.txt
+git add ac1.txt
+GIT_AUTHOR_NAME='Claude Dupont' GIT_AUTHOR_EMAIL='claude.dupont@example.com' \
+  git commit -q -m "credited change" \
+  -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Assisted-by: Claude Code
+Signed-off-by: Claude Dupont <claude.dupont@example.com>"
+agentcredit_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(bash "$CHECKER" "$base_sha" agentcredit 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && ! printf '%s\n' "$output" | grep -q "ai-attribution\|tool-signoff"; then
+  pass "an agent Co-authored-by and Assisted-by pass untouched by default"
+else
+  bad "a welcome agent co-author was reported or failed (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+set +e
+output=$(AI_TRAILER_CHECK_MODE=warn bash "$CHECKER" "$base_sha" agentcredit 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] &&
+   printf '%s\n' "$output" | grep -qF "WARN ${agentcredit_sha} ai-attribution Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" &&
+   printf '%s\n' "$output" | grep -qF "WARN ${agentcredit_sha} ai-attribution Assisted-by: Claude Code"; then
+  pass "AI_TRAILER_CHECK_MODE=warn reports agent attribution without changing the verdict"
+else
+  bad "warn mode did not report agent attribution (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+set +e
+output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" agentcredit 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -qF "FAIL ${agentcredit_sha} ai-attribution Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"; then
+  pass "AI_TRAILER_CHECK_MODE=fail fails agent attribution"
+else
+  bad "fail mode did not fail agent attribution (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "test-check-squash-signoff-attribution FAILED"
   exit 1

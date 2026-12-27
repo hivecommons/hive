@@ -673,6 +673,7 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 	}
 	c.trainPRSeatMembers(lane, owner, repo, members)
 	plan.groups = groupMergeTrains(members)
+	c.leadTrainsWithLaneFront(ctx, displayRepo, owner, repo, plan.groups)
 	for i := range plan.groups {
 		g := &plan.groups[i]
 		for _, n := range g.Order {

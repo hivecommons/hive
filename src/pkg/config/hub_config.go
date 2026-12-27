@@ -447,6 +447,13 @@ type HubConfig struct {
 	ContributeDenyAuthors         []string `yaml:"contribute_deny_authors"`
 	ContributeAllowModels         []string `yaml:"contribute_allow_models"`
 	ContributeRejectUnknownModels bool     `yaml:"contribute_reject_unknown_models"`
+	// ContributeModelPreference orders who is offered contributor work first.
+	// Each entry is one group, the most preferred first: model patterns
+	// (contribute_allow_models syntax) separated by spaces. An accepted model
+	// in no group comes after every group. Empty = no preference. It admits
+	// and rejects nobody. The model is what the worker reports and is not
+	// verified: a worker can claim a preferred model to be offered work first.
+	ContributeModelPreference []string `yaml:"contribute_model_preference,omitempty"`
 	// ContributeAcceptedModelNames is the readable list of accepted models
 	// shown to contributors on /contribute and in the relay's rejection
 	// message, e.g. "Claude Opus 5" (hivecommons/hive#24110). Patterns cannot
@@ -500,6 +507,24 @@ type HubConfig struct {
 	// (hivecommons/hive#26482). Unset is on; it has no effect in detailed
 	// mode. Resolved by SimpleParkedFixEnabled (workflow_mode.go).
 	SimpleParkedFix *bool `yaml:"simple_parked_fix,omitempty"`
+	// PRWaitOwnDraftIdle is how long a draft pull request the hive or one of
+	// its owners opened may go without an update before the simple workflow
+	// offers it to workers to finish or close (default 30m; "off" never
+	// offers it). Resolved by PRWaitOwnDraftIdleAfter (workflow_mode.go).
+	PRWaitOwnDraftIdle string `yaml:"pr_wait_own_draft_idle,omitempty"`
+	// PRWaitOfferLimit is how long a pull request may stay on offer with no
+	// worker taking it before the board counts it (default 30m). Resolved by
+	// EffectivePRWaitOfferLimit.
+	PRWaitOfferLimit string `yaml:"pr_wait_offer_limit,omitempty"`
+	// PRWaitRecheck is how long a pull request may wait for something outside
+	// the hive (a bot's next run, a run in progress) before the board counts
+	// it (default 1h). Resolved by EffectivePRWaitRecheck.
+	PRWaitRecheck string `yaml:"pr_wait_recheck,omitempty"`
+	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
+	// it trusts reports that nothing is left and every pull request the report
+	// cites is merged (hivecommons/hive#27312). Unset is on. Resolved by
+	// CloseOnVerifiedReportEnabled (close_verified_report.go).
+	CloseOnVerifiedReport *bool `yaml:"close_on_verified_report,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`
@@ -633,7 +658,9 @@ type HubConfig struct {
 	// backward-compatible auto-accept default via IsContributeRequireExplicitAccept().
 	ContributeRequireExplicitAccept *bool `yaml:"contribute_require_explicit_accept,omitempty"`
 	// ContributeDelegatableRoles is the hive-wide allow-list of spoke agent roles
-	// a contributor relay may request via HIVE_AGENT_ROLE / auth_response.role.
+	// an owner may assign to a contributor ("Acting as"). It does NOT govern a
+	// relay's own HIVE_AGENT_ROLE / auth_response.role request: since #26319
+	// that is checked against ClankerAgentRoles and ClankerAgentGrants.
 	// Empty means the safe default set: scanner, quality, outreach. Privileged roles
 	// (ci-maintainer, sec-check, architect) must be explicitly listed here AND
 	// granted on the contributor profile; supervisor is never delegatable.

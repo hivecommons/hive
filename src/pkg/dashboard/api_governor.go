@@ -394,6 +394,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			"contribute_deny_authors":          cfg.Hub.ContributeDenyAuthors,
 			"contribute_allow_models":          cfg.Hub.ContributeAllowModels,
 			"contribute_reject_unknown_models": cfg.Hub.ContributeRejectUnknownModels,
+			"contribute_model_preference":      cfg.Hub.ContributeModelPreference,
 			"contribute_accepted_model_names":  config.NormalizeContributeAcceptedModelNames(cfg.Hub.ContributeAcceptedModelNames),
 			"contribute_model_request_url":     cfg.Hub.ContributeModelRequestURL,
 			// #24110: where the readable names and the patterns disagree, so
@@ -607,6 +608,12 @@ func (s *Server) handleGovernorThresholds(w http.ResponseWriter, r *http.Request
 	}
 
 	if err := validateGovernorThresholds(body); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// Then the ladder the update would leave in force, so a body naming one
+	// mode is still checked against the stored thresholds of the others.
+	if err := validateGovernorThresholds(governorThresholdLadder(body, s.deps.Config.Governor.Modes)); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -2103,6 +2110,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		ContributeDenyAuthors          []string                               `json:"contribute_deny_authors"`
 		ContributeAllowModels          []string                               `json:"contribute_allow_models"`
 		ContributeRejectUnknownModels  *bool                                  `json:"contribute_reject_unknown_models"`
+		ContributeModelPreference      []string                               `json:"contribute_model_preference"`
 		ContributeAcceptedModelNames   []string                               `json:"contribute_accepted_model_names"`
 		ContributeModelRequestURL      *string                                `json:"contribute_model_request_url"`
 		ContributeMinReasoningEffort   *string                                `json:"contribute_min_reasoning_effort"`
@@ -2179,6 +2187,13 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 				jsonError(w, "contribute_min_focus_window must be a positive Go duration such as 30m", http.StatusBadRequest)
 				return
 			}
+		}
+	}
+	var modelPreference []string
+	if body.ContributeModelPreference != nil {
+		if modelPreference, err = config.NormalizeContributeModelPreference(body.ContributeModelPreference); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 	}
 	if body.Enabled != nil {
@@ -2259,6 +2274,9 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ContributeRejectUnknownModels != nil {
 		cfg.Hub.ContributeRejectUnknownModels = *body.ContributeRejectUnknownModels
+	}
+	if body.ContributeModelPreference != nil {
+		cfg.Hub.ContributeModelPreference = modelPreference
 	}
 	if body.ContributeAcceptedModelNames != nil {
 		cfg.Hub.ContributeAcceptedModelNames = config.NormalizeContributeAcceptedModelNames(body.ContributeAcceptedModelNames)

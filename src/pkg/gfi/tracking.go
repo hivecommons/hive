@@ -54,8 +54,9 @@ var (
 	// trackingMarkerRE tolerates whitespace variants of the marker.
 	trackingMarkerRE = regexp.MustCompile(`<!--\s*hive:tracking\s*-->`)
 	// trackingKeepOpenRE matches the keep-open sentence as a whole phrase,
-	// case-insensitively, so a quoted or re-flowed copy still counts.
-	trackingKeepOpenRE = regexp.MustCompile(`(?i)\bkeep\s+this\s+issue\s+open\b`)
+	// case-insensitively, so a quoted or re-flowed copy still counts. Group 1
+	// is a negation directly before it, which says the opposite.
+	trackingKeepOpenRE = regexp.MustCompile(`(?i)(\b(?:not|never|cannot|no\s+longer)\s+|n['’]t\s+)?\bkeep\s+this\s+issue\s+open\b`)
 	// ghawMarkerRE matches any gh-aw HTML comment marker, with or without a
 	// payload: `<!-- gh-aw-detection-runs -->`, `<!-- gh-aw-expires: … -->`.
 	ghawMarkerRE = regexp.MustCompile(`<!--\s*gh-aw-[a-z0-9-]+\b[^>]*-->`)
@@ -74,6 +75,17 @@ func HasTrackingMarker(text string) bool {
 // HasGHAWMarker reports whether text carries any `<!-- gh-aw-… -->` marker
 // outside code.
 func HasGHAWMarker(text string) bool { return ghawMarkerRE.MatchString(withoutCode(text)) }
+
+// hasKeepOpenSentence reports whether body carries the keep-open sentence at
+// least once without a negation directly before it.
+func hasKeepOpenSentence(body string) bool {
+	for _, m := range trackingKeepOpenRE.FindAllStringSubmatch(body, -1) {
+		if m[1] == "" {
+			return true
+		}
+	}
+	return false
+}
 
 // TrackingReason classifies an issue as a tracking/archive issue. It
 // returns "label" for TrackingLabel, "marker" for TrackingMarker in the
@@ -95,7 +107,7 @@ func TrackingReason(title string, labels []string, body string) (reason string, 
 	if HasTrackingMarker(body) {
 		return "marker", true
 	}
-	if trackingKeepOpenRE.MatchString(body) {
+	if hasKeepOpenSentence(body) {
 		return "keep-open", true
 	}
 	if HasGHAWMarker(body) {

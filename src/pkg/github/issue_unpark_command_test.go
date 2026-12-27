@@ -405,12 +405,19 @@ func directionParkedIssue(number int, comments ...unparkWireComment) unparkWireI
 }
 
 func humanComment(id int64, login, body string) unparkWireComment {
+	// One clock reading for both stamps, the way GitHub writes them at
+	// creation. Two separate unparkNow() calls can straddle a second
+	// boundary (RFC3339 truncates to whole seconds), and the sweep's
+	// "an edit is not a new instruction" check then reads the fresh
+	// comment as edited and silently skips it — a once-in-many-runs flake
+	// (hivecommons/hive#26392's github 3/3 shard, 2026-12-24).
+	now := unparkNow()
 	return unparkWireComment{
 		ID:        id,
 		Body:      body,
 		User:      wireUser{Login: login},
-		CreatedAt: unparkNow(),
-		UpdatedAt: unparkNow(),
+		CreatedAt: now,
+		UpdatedAt: now,
 		HTMLURL:   fmt.Sprintf("https://example.test/c/%d", id),
 	}
 }

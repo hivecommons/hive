@@ -23,6 +23,7 @@ Setting the variable does two things on its own, with no further merges:
 | --- | --- | --- |
 | **v4 intake gate** | `.github/workflows/v4-freeze-gate.yml` | Every PR targeting `v4` must carry `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt`; otherwise the check fails and the PR is labelled `needs-human`, which the automerge path refuses to land. |
 | **Batch-sync shutdown** | `.github/workflows/v5-topup.yml` | The `top-up` job is skipped on every trigger (release, schedule, manual) and a `frozen` job records why in the run summary. `v6-topup` (v5→v6) is unaffected by the **v4** freeze; from the v5 freeze on it takes the same disposition behind `V5_FEATURE_FREEZE` ([#26399](https://github.com/hivecommons/hive/issues/26399)). |
+| **v5 dispatch-lane gate** | `src/pkg/dashboard/contribute_freeze.go` | While the checked-in declaration names `v5`, the contribute lanes stop **dispatching** non-exempt work against this repository's `v5` ([#26399](https://github.com/hivecommons/hive/issues/26399)): a task routed there without `security`, `agent/security`, `priority/critical-urgent` or `v5-freeze-exempt` is based on the hive's development line instead, its prompt says why the issue's routing was superseded, and a `wrong_base` verdict proposing `v5` parks for a maintainer rather than writing routing memory back onto the frozen line. The declaration mirrors `V5_FEATURE_FREEZE` — the hive's App token cannot read repository variables, the same gap `.github/hive-pr-gate.json` covers for fork runs (#21074) — so the freeze marshal moves both in one ceremony: set or delete the variable, then land or revert the constant in the same change. |
 
 While the variable is unset both workflows are no-ops that pass. Unsetting it
 (`gh variable delete V4_FEATURE_FREEZE`) re-arms the cadence and disarms the
@@ -99,6 +100,14 @@ artifact** (PR, workflow run, dashboard state), never on intent.
       traffic.
 - [ ] sec-check remains pointed at v4 (security fixes stay in scope).
       Evidence: same configuration artifact.
+
+For the **v5** freeze this row is code-enforced rather than a hub-configuration
+change: `src/pkg/dashboard/contribute_freeze.go` (see the effects table above)
+moves non-exempt `v5`-routed dispatches onto the development line and keeps the
+security/critical labelled ones on `v5`, which is the sec-check half of the row
+by construction — a security-labelled issue keeps its declared line. Evidence:
+the PR carrying that file plus the first post-freeze week of `v5` history
+showing only security/critical traffic.
 
 ### 4. Dispose of the batch-sync automation
 

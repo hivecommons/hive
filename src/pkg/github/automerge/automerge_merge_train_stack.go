@@ -393,6 +393,19 @@ func (c *Engine) mergeTrainStackGate(ctx context.Context, owner, repo, base stri
 	return c.mergeTrainStackReason(status), true, nil
 }
 
+// mergeTrainStackQueuedGate is the stack's gate for the merger-queue lane,
+// which does not pass through currentBaseGate. A member the stack would let
+// merge still waits for a green, reviewed front that prepared the base, as in
+// the other lanes. stacked is false when the stack does not serve the pull
+// request; the lane then goes on as without the setting.
+func (c *Engine) mergeTrainStackQueuedGate(ctx context.Context, owner, repo, base string, number int, head string, pr *gh.PullRequest) (reason string, stacked bool, err error) {
+	reason, stacked, err = c.mergeTrainStackGate(ctx, owner, repo, base, number, head, pr, mergeTrainStackQueuedLane, false)
+	if !stacked || reason != "" || err != nil {
+		return reason, stacked, err
+	}
+	return c.preparationOwnerHoldsSuccessor(ctx, owner, repo, base, number), true, nil
+}
+
 // requiredCheckFailingPrefix starts the reason of a head whose required
 // check is red. An ejected member reads the same: its author owes a fix.
 const requiredCheckFailingPrefix = "required-check-failing:"

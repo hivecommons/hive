@@ -221,9 +221,12 @@ people's** PRs for Hive's auto-merge-on-green sweep, never its own.
 Relays can subscribe to multiple hubs by setting comma-separated `HIVE_HUB` and
 matching `HIVE_REGISTRATION_TOKEN` lists. `hivectl hives` / the TUI Hives
 overlay write those lists as **The Commons**, with a rank order and `ranked`,
-`spread` or `neediest` routing between tasks. Operators can also allow
-contributors to act as selected spoke roles with `HIVE_AGENT_ROLE` /
-**Acting as**, profile-level grant chips, and `hub.contribute_delegatable_roles`.
+`spread` or `neediest` routing between tasks. A relay that asks
+for a role with `HIVE_AGENT_ROLE` is admitted only when the role is in
+`hub.clanker_agent_roles` and the login holds a `hub.clanker_agent_grants`
+entry; otherwise a configured hub refuses it at connect. Owners can still assign a spoke role
+with **Acting as**, profile-level grant chips, and
+`hub.contribute_delegatable_roles`.
 
 See [docs/contributor-relay.md](docs/contributor-relay.md),
 [docs/contributor-trust-and-roles.md](docs/contributor-trust-and-roles.md), and

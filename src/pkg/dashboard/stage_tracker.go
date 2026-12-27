@@ -634,6 +634,10 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// baseRedWait is set by the same pass on a pull request that is red only
+	// because its base branch is: what it waits for
+	// (workflow_simple_base_red.go).
+	baseRedWait string
 	// remainderDone is set with it when the worker says nothing is left of a
 	// partly done issue: the row offers Close and "Say what is left".
 	remainderDone bool
@@ -758,6 +762,10 @@ type StageTrackerItem struct {
 	// so a run that has not settled cannot be taken over mid-run
 	// (hivecommons/hive#24922).
 	ciUnsettled bool
+	// ciGreen is the listing's settled green on the current head: no check
+	// runs, none failed and the status is success. Unexported: the "nothing
+	// to change" wording reads it (hivecommons/hive#27329).
+	ciGreen bool
 	// baseConflict is GitHub's conflict with the base (or the needs-rebase
 	// label); noChangeWait is what a row withheld as "nothing to change" waits
 	// for (stage_tracker_real_blocker.go).
@@ -785,6 +793,16 @@ type StageTrackerItem struct {
 	// sentence made of it (stage_tracker_blocked_why.go).
 	blockedWait github.BlockedWait
 	blockedWhy  string
+	// blockedOpenRefs is how many open issues and pull requests that sentence
+	// names, and blockedCycle that the issue and what it waits for wait for
+	// each other (stage_tracker_quiet_wait.go).
+	blockedOpenRefs int
+	blockedCycle    bool
+	// blockedReasonUnread: the row wears `blocked`, nothing at hand says what
+	// it waits for, and the blocked sweep has not read its comments since the
+	// hive started. It waits for that read instead of asking
+	// (stage_tracker_blocked_reason.go).
+	blockedReasonUnread bool
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
@@ -1042,6 +1060,10 @@ type StageTrackerItem struct {
 	// Reroute offer and any pending reroute or forced adoption
 	// (hivecommons/hive#15038, stage_tracker_takeover.go).
 	Takeover *StageTrackerTakeover `json:"takeover,omitempty"`
+	// PRWait is, on a pull request in progress that nobody works on, who
+	// has it and until when (stage_tracker_pr_wait.go,
+	// hivecommons/hive#27329). Absent on every other row.
+	PRWait *StageTrackerPRWait `json:"pr_wait,omitempty"`
 	// PersonTakeover is, on a person's 071 / 072 PR in a repository opted
 	// into governor.labels.stage.adoption.person_after, when the hive takes
 	// it over (hivecommons/hive#19395, stage_tracker_person_takeover.go).

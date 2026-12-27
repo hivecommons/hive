@@ -433,6 +433,12 @@ func TestMirrorHeartbeat_IgnoresAuthorityFieldsAndLogsOncePerWindow(t *testing.T
 			st, _ := MirrorHubStatusSnapshot()
 			return st.IgnoredFields == int64(authorityFieldsPerResponse*(i+1))
 		}, "ignored fields not counted for beat %d", i+1)
+		// The count lands inside postHeartbeatToMirror, before the goroutine's
+		// deferred mirrorInFlight.Store(false) runs; sending the next beat in
+		// that gap makes the guard skip it as "still in flight" (the behavior
+		// TestMirrorHeartbeat_SkipsWhileAnotherBeatInFlight proves) and the
+		// beat never arrives. Wait for the beat to be fully done first.
+		testutil.Eventually(t, mirrorTestWait, func() bool { return !mirrorInFlight.Load() }, "mirror beat %d never finished", i+1)
 	}
 
 	st, _ := MirrorHubStatusSnapshot()

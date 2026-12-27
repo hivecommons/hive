@@ -233,6 +233,12 @@
                   },
                   "type": "array"
                 },
+                "pin": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "regions": {
                   "additionalProperties": {
                     "items": {

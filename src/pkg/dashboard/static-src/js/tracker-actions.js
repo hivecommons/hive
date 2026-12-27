@@ -1308,7 +1308,12 @@
         el.style.setProperty('left', pos.left + 'px');
         el.style.setProperty('top', pos.top + 'px');
       }
-      m.onAway = e => { if (e.type !== 'pointerdown' || !el.contains(e.target)) stageTrackerCloseMenu(false); };
+      m.onAway = e => {
+        // The view pin's own correction scrolls the window to keep this row
+        // where it is, so the menu is still on its row: not a scroll away.
+        if (e.type === 'scroll' && typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
+        if (e.type !== 'pointerdown' || !el.contains(e.target)) stageTrackerCloseMenu(false);
+      };
       m.onKey = e => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stageTrackerCloseMenu(true); return; }
         if (!el.contains(e.target)) return;

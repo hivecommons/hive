@@ -303,11 +303,13 @@ func clankerCISnapshotMeta(actionable *ghpkg.ActionableResult) clankerLaneSnapsh
 	return meta
 }
 
-// clankerCIQueueItems lists the CI lane's items and the lane's total depth
-// (before the page limit), each marked with its live claim when held, and
-// how current the snapshot they came from is.
-func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkItem, int, clankerLaneSnapshotMeta) {
+// clankerCIQueueItems lists the CI lane's offerable items (before the page
+// limit), the rows a worker's nothing-to-push report withholds, and how
+// current the snapshot they came from is. Offerable is the count a scaler or
+// lane_total reads: candidates minus settled and withheld rows, pre-limit.
+func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld, int, clankerLaneSnapshotMeta) {
 	items := []clankerRoleWorkItem{}
+	withheld := []clankerRoleWorkWithheld{}
 	actionable := s.lastActionableForPRModels()
 	meta := clankerCISnapshotMeta(actionable)
 	cands := s.clankerCIQueueCandidatesFrom(actionable)
@@ -326,9 +328,20 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 		}
 		cands = open
 	}
+	offerable := 0
 	for _, c := range cands {
+		// A worker that already found nothing to push on this head
+		// (not_writable, or a red no push can fix) is named, not offered
+		// again — the same reading the fix lanes give a reported head, and
+		// the only thing that stops a CI Clanker without push rights from
+		// being handed the same red pull request every cycle.
+		if row, held := s.laneNoWorkWithheld(claims, c.repo, c.pr.Number, c.pr.HeadSHA, c.pr.Title, c.pr.URL); held {
+			withheld = append(withheld, row)
+			continue
+		}
+		offerable++
 		if len(items) >= limit {
-			break
+			continue
 		}
 		item := clankerRoleWorkItem{
 			Source:             string(clankerLaneCIQueue),
@@ -368,5 +381,5 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 		}
 		items = append(items, item)
 	}
-	return items, len(cands), meta
+	return items, withheld, offerable, meta
 }

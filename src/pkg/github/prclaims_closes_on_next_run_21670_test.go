@@ -84,7 +84,7 @@ func TestClosesOnNextRunWaits(t *testing.T) {
 		{"comment before the merge", true, at.Add(-time.Hour), mergedClaim, true},
 		{"comment after the merge", true, at.Add(time.Hour), mergedClaim, false},
 		{"not marked", false, time.Time{}, mergedClaim, false},
-		{"merged reference claim", true, time.Time{}, IssueClaim{MergedPR: true, MergedAt: at, Reference: true}, false},
+		{"merged reference claim", true, time.Time{}, IssueClaim{MergedPR: true, MergedAt: at, Reference: true}, true},
 		{"open PR claim", true, time.Time{}, IssueClaim{PRNumber: 3}, false},
 		{"no merge time: first observation", true, at.Add(-time.Hour), IssueClaim{MergedPR: true, FirstObservedAt: at}, true},
 	}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -157,5 +158,36 @@ func TestCIRunnerCanaryAcceptsSetupPythonLayout(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("broken setup-python marker was not invalidated: %v", err)
+	}
+}
+
+// 2026-12-25: both self-hosted pools died. The watchdog failed after 10
+// minutes, but `report` also needed the canary jobs, which stayed queued with
+// no runner, so it never started and no issue was opened.
+func TestCIRunnerCanaryReportDoesNotWaitForQueuedCanaries(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ci-runner-canary.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Needs   any               `yaml:"needs"`
+			Outputs map[string]string `yaml:"outputs"`
+			Steps   []struct {
+				Env map[string]string `yaml:"env"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(body, &wf); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(wf.Jobs["report"].Needs); got != "[watchdog]" {
+		t.Fatalf("report needs %s, want [watchdog]: a canary job no runner picks up stays queued and blocks the report", got)
+	}
+	if got := wf.Jobs["watchdog"].Outputs["canary_result"]; got != "${{ steps.watch.outputs.canary_result }}" {
+		t.Fatalf("watchdog output canary_result = %q", got)
+	}
+	if steps := wf.Jobs["report"].Steps; len(steps) == 0 || steps[0].Env["CANARY_RESULT"] != "${{ needs.watchdog.outputs.canary_result }}" {
+		t.Fatalf("report does not read the canary result from the watchdog: %+v", steps)
 	}
 }

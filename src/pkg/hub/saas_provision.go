@@ -3003,6 +3003,17 @@ rules:
   resources: ["deployments/scale"]
   resourceNames: ["hive"]
   verbs: ["get", "patch"]
+# Reading the spoke's OWN pod status (SelfPodImageDigest,
+# pkg/hub/spoke/self_pod_digest.go): the running container's imageID digest
+# rides the heartbeat as image_digest so the hub can verify a channel
+# follower runs the channel's current digest (#26127). get only, own
+# namespace; the pod name is generated at rollout time so it cannot be
+# scoped by resourceNames. A spoke whose Role predates this rule reports no
+# digest and the hub's verdict reads as unknown — never drift — so existing
+# hives degrade gracefully until re-provisioned.
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

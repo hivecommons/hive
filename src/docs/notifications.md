@@ -680,6 +680,7 @@ without a class. Review submissions and review requests are always counted as
 | Producer | Class | Notes |
 |---|---|---|
 | `dashboard.(*ContributeWSHub).markAlreadyDoneIssue` | `status` |  |
+| `dashboard.ghVerifiedCloseForge.CloseVerified` | `status` | The close of an issue on a worker's verified "nothing is left" report, with the comment that lists what was checked. |
 | `dashboard.(*ContributeWSHub).releaseGateParkLabel` | `status` |  |
 | `dashboard.(*ContributeWSHub).releaseToolingBlockedLabel` | `status` |  |
 | `dashboard.(*Server).armRebaseThenMerge` | `status` |  |
@@ -808,6 +809,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).postCommentOnlyReview` | `required_review` | comment-only review posting an external reviewer's verdict submitted through the contribute route |
 | `main.reviewFeedbackSweep.rerequestAddressedReviews` | `required_review` | the note listing what changed, posted with the re-request ([#19538](https://github.com/hivecommons/hive/issues/19538)) |
 | `main.reviewFeedbackSweep.rerequestStaleApprovals` | `required_review` | the note saying an approval predates the head, posted with the re-request ([#22901](https://github.com/hivecommons/hive/issues/22901)) |
+| `dashboard.(*Server).parkLaneIssueOnBlocker` | `protocol_command` | carries the blocked-on marker for the issue or pull request a lane worker's `blocked` report starts with (#26879) |
 | `dashboard.postClaimComment` | `protocol_command` |  |
 | `github.(*Client).PostClaimNote` | `protocol_command` |  |
 | `github.(*Client).reportOperatorPullRequestApproval` | `protocol_command` |  |

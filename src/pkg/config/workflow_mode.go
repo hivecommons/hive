@@ -3,6 +3,7 @@ package config
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // hub.workflow_mode: which issue-to-merge workflow the hive follows.
@@ -65,6 +66,40 @@ func (h HubConfig) SimpleParkedFixEnabled() bool {
 	return *h.SimpleParkedFix
 }
 
+// A pull request in progress that nobody works on has an owner and a deadline
+// (hivecommons/hive#27329). These three settings are its clocks; the
+// contributor takeover clock is governor.labels.stage's existing one.
+const (
+	// DefaultPRWaitOwnDraftIdle is hub.pr_wait_own_draft_idle.
+	DefaultPRWaitOwnDraftIdle = 30 * time.Minute
+	// DefaultPRWaitOfferLimit is hub.pr_wait_offer_limit.
+	DefaultPRWaitOfferLimit = 30 * time.Minute
+	// DefaultPRWaitRecheck is hub.pr_wait_recheck.
+	DefaultPRWaitRecheck = time.Hour
+	// PRWaitOff is the value that switches hub.pr_wait_own_draft_idle off.
+	PRWaitOff = "off"
+)
+
+// PRWaitOwnDraftIdleAfter resolves hub.pr_wait_own_draft_idle: how long the
+// hive's own draft rests before workers are offered it. ok is false when the
+// setting is "off": such a draft is then never offered.
+func (h HubConfig) PRWaitOwnDraftIdleAfter() (after time.Duration, ok bool) {
+	if strings.EqualFold(strings.TrimSpace(h.PRWaitOwnDraftIdle), PRWaitOff) {
+		return 0, false
+	}
+	return parseDurationOr(h.PRWaitOwnDraftIdle, DefaultPRWaitOwnDraftIdle), true
+}
+
+// EffectivePRWaitOfferLimit resolves hub.pr_wait_offer_limit.
+func (h HubConfig) EffectivePRWaitOfferLimit() time.Duration {
+	return parseDurationOr(h.PRWaitOfferLimit, DefaultPRWaitOfferLimit)
+}
+
+// EffectivePRWaitRecheck resolves hub.pr_wait_recheck.
+func (h HubConfig) EffectivePRWaitRecheck() time.Duration {
+	return parseDurationOr(h.PRWaitRecheck, DefaultPRWaitRecheck)
+}
+
 // OfferView is the config the offer and withhold rules read. In detailed mode
 // it is c itself. In simple mode it is a shallow copy with the existing
 // settings that keep work from a worker switched to their off values: the
@@ -76,7 +111,13 @@ func (c *Config) OfferView() *Config {
 		return c
 	}
 	on, off := true, false
+	// The copy reads every field, Project.PausedRepos and the other
+	// repoPauseMu-guarded repo settings among them, so it takes that lock:
+	// a dashboard pause or repo-policy write runs on other goroutines
+	// (hivecommons/hive#27036).
+	repoPauseMu.RLock()
 	view := *c
+	repoPauseMu.RUnlock()
 	view.Contribute.ContributorRoundRobin = &off
 	view.Contribute.ReworkTakeover = &on
 	view.Contribute.HiveAuthoredRework = &on

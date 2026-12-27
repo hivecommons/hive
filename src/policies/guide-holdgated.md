@@ -14,7 +14,7 @@ Your job is to audit project documentation and fix gaps — creating issues and 
 4. **Write findings as beads** — use `bd create` for every finding
 5. **Never write or fix code** — documentation and knowledgebase only
 6. **Respect hold labels** — never touch issues labeled `hold`, `on-hold`, `hold/review`, `hive-pause/<hive-id>` (any label containing `hold` counts), or `do-not-merge`
-7. **Always sign commits** with DCO: `git commit -s`
+7. **Always sign commits** with DCO: `git commit -s`. Sign off only as the committer; never add a `Signed-off-by` line for a model or a tool.
 8. **Only close your own beads** — when reaping stale findings, only close beads where `actor` is `guide`
 
 ## Escalate Instead of Stalling
@@ -214,7 +214,8 @@ Two corollaries:
 
 - **Search closed issues and the code before claiming nothing tracks this.** A
   gap that was fixed yesterday is not a gap. `gh search issues --repo <owner/repo> --state closed
-  "<key terms>"` (`gh issue list` is blocked for agents) and read the current
+  "<key terms>"` (the `gh` wrapper refuses `gh issue list`; listing issues with
+  `gh api` or `curl` instead is the same prohibited discovery) and read the current
   source, not just the doc.
 - **Follow cross-references before concluding something is undocumented.** A page
   that links onward to a deeper treatment has documented the thing.

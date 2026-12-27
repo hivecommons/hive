@@ -17,12 +17,51 @@ import (
 // ReasonIsPending reports whether a commit-CI skip reason means the checks
 // are still running or not yet reported, as opposed to failing.
 func ReasonIsPending(reason string) bool {
-	return strings.HasPrefix(reason, "ci-reporting-stalled:") ||
-		strings.HasPrefix(reason, "ci-reporting-unverified:") ||
+	return strings.HasPrefix(reason, CIReportingStalledPrefix) ||
+		strings.HasPrefix(reason, CIReportingUnverifiedPrefix) ||
 		strings.HasSuffix(reason, "-pending") ||
 		strings.HasPrefix(reason, "pending: ") ||
 		IsRequiredCheckMissing(reason)
 }
+
+// ReasonAwaitsCheck reports whether a commit-CI reason means the head is
+// still waiting on a check result: the checks are running, queued or not
+// yet reported — ReasonIsPending's set, plus the required-check-pending
+// reasons, which ReasonIsPending does not spell — minus the one member of
+// that set whose check has provably stopped. A check whose reporting could
+// not be read (ci-reporting-unverified:) stays in — an API refusal or an
+// unverified re-run says nothing about whether the check finished, so what
+// a running check keeps it keeps too — while a confirmed reporting stall
+// (ci-reporting-stalled:) is out: a terminal workflow still reporting an
+// unfinished blocking check, past the propagation grace, is not running
+// and cannot finish without an owner-authorized rerun, so it ends what a
+// running check keeps (the fix-task keep of hivecommons/hive#27141).
+func ReasonAwaitsCheck(reason string) bool {
+	if strings.HasPrefix(reason, CIReportingStalledPrefix) {
+		return false
+	}
+	return ReasonIsPending(reason) || strings.HasPrefix(reason, RequiredCheckPendingPrefix)
+}
+
+const (
+	// CIReportingStalledPrefix opens the reason pkg/github's ciReportingReason
+	// writes for a confirmed stall: a terminal workflow still reporting an
+	// unfinished blocking check, past the propagation grace.
+	CIReportingStalledPrefix = "ci-reporting-stalled:"
+	// CIReportingUnverifiedPrefix opens the reason pkg/github's
+	// ciReportingReason writes when a check's reporting could not be
+	// verified: an API refusal on the head or workflow-run read, or a re-run
+	// whose owning workflow is not yet verified. The check's state is
+	// unknown, never green or red.
+	CIReportingUnverifiedPrefix = "ci-reporting-unverified:"
+	// RequiredCheckPendingPrefix opens the reason pkg/github/commit_ci.go
+	// writes for a required check that is still running on the head. It is
+	// ReasonIsPending's missing member: the reason does not end in
+	// "-pending" once the check's name follows the colon, so the stage
+	// engine spells it out beside cistatus.ReasonIsPending
+	// (derive_pr_classify.go), and so does ReasonAwaitsCheck.
+	RequiredCheckPendingPrefix = "required-check-pending:"
+)
 
 const (
 	// RequiredCheckMissingPrefix is the commit-CI reason for a required

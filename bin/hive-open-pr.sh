@@ -40,6 +40,12 @@
 #   # every PR on main in repos whose default branch is not main
 #   # (kubestellar/hive#4928). Pass --base only to target a non-default branch
 #   # deliberately (a release line, a stacked PR).
+#   # --draft (and gh's short -d) is REFUSED with exit 2 and no request
+#   # written: the request protocol has no draft field, so it cannot be
+#   # honored, and silently dropping it opened a ready PR on a caller that
+#   # asked for a draft (hivecommons/hive#26891). Drafts are a server-side
+#   # repository policy (draft_first); open the PR ready for review and let
+#   # the hold gate and CI keep an unproven change from merging.
 #   # --handoff-why / --handoff-approach / --handoff-rejected / --handoff-repro
 #   # <text> and --handoff-files <path[,path...]> (repeatable) attach the
 #   # request's optional "handoff" object: a compact note of the reasoning
@@ -190,7 +196,24 @@ while [ $# -gt 0 ]; do
     --handoff-repro=*)    H_REPRO="${1#*=}"; shift;;
     --handoff-files=*)    H_FILES="$H_FILES,${1#*=}"; shift;;
     # Tolerate value-less flags gh accepts but we don't need.
-    --draft|--fill|--web|--no-maintainer-edit) shift;;
+    --fill|--web|--no-maintainer-edit) shift;;
+    # --draft (gh's -d) is REFUSED, not tolerated: the request this wrapper
+    # writes has no draft field, so tolerating the flag silently opened a
+    # READY PR for a caller that asked for a draft (hivecommons/hive#26891) —
+    # the same silent-flag-loss shape as the dropped --body-file. Drafts are a
+    # server-side repository policy (project.draft_first /
+    # repo_policies[].draft_first, hivecommons/hive#22937): on an opted-in repo
+    # the hive opens the PR as a draft on its own, and an agent-opened draft
+    # has no agent-side path back to ready, so honoring --draft would strand
+    # the PR outside every merge sweep. Refuse loudly and create nothing, as
+    # hive-open-issue refuses flags it cannot honor (hivecommons/hive#7400).
+    # gh also takes the boolean =value spellings. An explicit false asks for a
+    # ready PR, which is what gets opened; every other value is refused.
+    --draft=false|-d=false) shift;;
+    --draft|--draft=*|-d|-d=*)
+      echo "hive-open-pr: REFUSING --draft: the hive opens PRs ready for review; a draft cannot be requested through this wrapper." >&2
+      echo "hive-open-pr: drafts are a repository policy (draft_first) the hive applies server-side, and an agent-opened draft has no agent-side path back to ready. Re-run without --draft; the hold gate and CI keep an unproven PR from merging. No request was written." >&2
+      exit 2;;
     # `--label hold` is in every hold-gated policy template, so it arrives on
     # essentially every agent PR. The label IS applied -- server-side, by the
     # watcher's F6 block -- so warning about it is not merely noise: to an

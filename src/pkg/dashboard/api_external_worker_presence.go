@@ -630,7 +630,13 @@ func normalizeExternalWorkerItems(items []externalWorkerPresenceItem) ([]externa
 	seen := map[string]bool{}
 	for _, item := range items {
 		repo := strings.TrimSpace(item.Repo)
-		if len(repo) > externalWorkerPresenceMaxRepoLen || !externalWorkerRepoRE.MatchString(repo) {
+		// The cadence lane's turn item is addressed by a reserved repo
+		// spelling that is not an owner/name repository name (a colon cannot
+		// appear in one, which is why the spelling is reserved); a worker
+		// holding that item announces it in presence like any other claim, so
+		// exactly that spelling is accepted beside the owner/name shape. No
+		// other colon-bearing repo is: nothing else a worker can claim has one.
+		if repo != clankerCadenceTurnRepo && (len(repo) > externalWorkerPresenceMaxRepoLen || !externalWorkerRepoRE.MatchString(repo)) {
 			return nil, "each presence item needs an owner/name repo (at most " +
 				strconv.Itoa(externalWorkerPresenceMaxRepoLen) + " characters)"
 		}

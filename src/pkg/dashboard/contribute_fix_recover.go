@@ -248,6 +248,12 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			// (hivecommons/hive#26841).
 			continue
 		}
+		if h.server != nil {
+			if _, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.NudgeHead); standing {
+				// A worker already reported that this head needs no push.
+				continue
+			}
+		}
 		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {
 			// This relay's contributor cannot push the PR's branch: asking
 			// again must not spend its hand-outs. A relay that can push

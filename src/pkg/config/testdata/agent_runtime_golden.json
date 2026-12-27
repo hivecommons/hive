@@ -692,6 +692,7 @@
     ],
     "ContributeAllowModels": null,
     "ContributeRejectUnknownModels": false,
+    "ContributeModelPreference": null,
     "ContributeAcceptedModelNames": null,
     "ContributeModelRequestURL": "",
     "ContributeMinReasoningEffort": "",
@@ -701,6 +702,10 @@
     "ContributeFixLentPushMinTier": "",
     "WorkflowMode": "",
     "SimpleParkedFix": null,
+    "PRWaitOwnDraftIdle": "",
+    "PRWaitOfferLimit": "",
+    "PRWaitRecheck": "",
+    "CloseOnVerifiedReport": null,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,
@@ -974,6 +979,7 @@
     "targets": {}
   },
   "write_surface": {},
+  "read_surface": {},
   "publication": {},
   "release_sentinel": {},
   "nous": {

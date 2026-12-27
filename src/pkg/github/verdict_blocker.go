@@ -19,9 +19,11 @@ package github
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -116,8 +118,16 @@ func (c *Client) RecordVerdictBlocker(ctx context.Context, repo string, number i
 		return "", err
 	}
 	if d := c.WritebackAllowed(owner+"/"+repoName, item, writeback.KindGateComment, "blocked on "+blocker.String()); !d.Allowed {
+		noteRefusedVerdictBlocker(owner+"/"+repoName, number, blocker)
 		return "", fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
 	}
+	return c.writeVerdictBlocker(ctx, owner, repoName, number, blocker)
+}
+
+// writeVerdictBlocker is RecordVerdictBlocker's write, after the write-back
+// gate has allowed it.
+func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string, number int, blocker VerdictBlocker) (VerdictBlockerOutcome, error) {
+	bOwner, bRepo := c.splitRepo(blocker.Repo)
 	issue, _, err := c.client.Issues.Get(ctx, bOwner, bRepo, blocker.Number)
 	if err != nil {
 		return "", fmt.Errorf("reading blocker %s/%s#%d: %w", bOwner, bRepo, blocker.Number, err)
@@ -150,6 +160,51 @@ func (c *Client) RecordVerdictBlocker(ctx context.Context, repo string, number i
 	return VerdictBlockerLinked, nil
 }
 
+// refusedVerdictBlockers remembers the blocker of a blocked verdict whose
+// record the write-back gate refused, by issue. The blocked sweep, which may
+// write to an issue whose `blocked` the hive applied itself, records it there
+// instead of asking a person what the issue waits on. It is lost on a restart;
+// the sweep then asks, as it does for a verdict that named nothing.
+var refusedVerdictBlockers = struct {
+	sync.Mutex
+	m map[string]VerdictBlocker
+}{m: map[string]VerdictBlocker{}}
+
+func noteRefusedVerdictBlocker(repo string, number int, blocker VerdictBlocker) {
+	refusedVerdictBlockers.Lock()
+	defer refusedVerdictBlockers.Unlock()
+	refusedVerdictBlockers.m[blockedOnSeenKey(repo, number)] = blocker
+}
+
+func refusedVerdictBlocker(repo string, number int) (VerdictBlocker, bool) {
+	refusedVerdictBlockers.Lock()
+	defer refusedVerdictBlockers.Unlock()
+	blocker, ok := refusedVerdictBlockers.m[blockedOnSeenKey(repo, number)]
+	return blocker, ok
+}
+
+func forgetRefusedVerdictBlocker(repo string, number int) {
+	refusedVerdictBlockers.Lock()
+	defer refusedVerdictBlockers.Unlock()
+	delete(refusedVerdictBlockers.m, blockedOnSeenKey(repo, number))
+}
+
+// recordRefusedVerdictBlocker writes the blocker a worker named on an issue
+// the sweep would otherwise ask a person about. The caller has asked the
+// write-back gate. False when the blocker is closed or could not be recorded:
+// a person is asked, as before.
+func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedIssueTarget, blocker VerdictBlocker, logger *slog.Logger) bool {
+	owner, name := client.splitRepo(t.repo)
+	forgetRefusedVerdictBlocker(owner+"/"+name, t.number)
+	outcome, err := client.writeVerdictBlocker(ctx, owner, name, t.number, blocker)
+	if err != nil || outcome == VerdictBlockerClosed {
+		logger.Info("blocked sweep: the blocker a worker named was not recorded; asking a person", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome), "error", err)
+		return false
+	}
+	logger.Info("blocked sweep: recorded the blocker a worker named", "repo", t.repo, "issue", t.number, "blocker", blocker.String(), "outcome", string(outcome))
+	return true
+}
+
 // verdictBlockerMarkerComment is the comment that carries the blocked-on
 // marker for a PR a blocked verdict named.
 func verdictBlockerMarkerComment(prRepo string, pr int) string {
@@ -159,10 +214,11 @@ func verdictBlockerMarkerComment(prRepo string, pr int) string {
 
 // postBlockedOnPRMarker posts comment, which must carry BlockedOnMarker(prRepo,
 // pr), on repo#number unless a comment there already carries that marker.
-// It is the one writer of the blocked-on marker comment, shared by a relay's
-// blocked verdict (RecordVerdictBlocker) and a PR's Depends-on placement
-// (SweepBlockedPRDependencies), so the marker the blocked sweep reads is the
-// same whichever wrote it. Callers consult the write-back gate first.
+// It is shared by a relay's blocked verdict (RecordVerdictBlocker) and a PR's
+// Depends-on placement (SweepBlockedPRDependencies). A lane worker's blocked
+// report posts its own comment (dashboard's parkLaneIssueOnBlocker). All build
+// the marker with BlockedOnMarker, so the blocked sweep reads the same one
+// whichever wrote it. Callers consult the write-back gate first.
 // Reports whether a comment was posted.
 func (c *Client) postBlockedOnPRMarker(ctx context.Context, repo string, number int, prRepo string, pr int, comment string) (bool, error) {
 	marker := BlockedOnMarker(prRepo, pr)

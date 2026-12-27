@@ -65,6 +65,30 @@ func (h *ContributeWSHub) partialRemainderRefusal(repoFull string, number int, l
 	return partialRemainderPersonDetail, true
 }
 
+// partialRemainderHold is partialRemainderRefusal for one enumerated issue, with
+// the withheld reason. On a self-closing workflow issue the workflow's next run
+// says whether anything is left, not a person: the issue waits until that run
+// reports, and is work once it failed again. A merge the ledger no longer
+// remembers counts as reported on only when the workflow has commented at all.
+func (h *ContributeWSHub) partialRemainderHold(repoFull string, number int, issue map[string]any) (reason, detail string, held bool) {
+	detail, refused := h.partialRemainderRefusal(repoFull, number, stringSliceFromAny(issue["labels"]))
+	if !refused {
+		return "", "", false
+	}
+	marked, authorCommentedAt, _ := closesOnNextRunFromIssueMap(issue)
+	if !marked || detail == partialRemainderDoneDetail {
+		return withheldReasonPartiallyAddressed, detail, true
+	}
+	waits := authorCommentedAt.IsZero()
+	if claim, ok := h.partialMergeClaim(repoFull, number); ok {
+		waits = ghpkg.ClosesOnNextRunWaits(true, authorCommentedAt, claim)
+	}
+	if waits {
+		return contributorAdmissionReasonClosesOnNextRun, "", true
+	}
+	return "", "", false
+}
+
 // partialRemainderAsk is the job stated for the worker who gets such an issue,
 // naming the merged pull requests the hive remembers; "" for any other issue.
 func (h *ContributeWSHub) partialRemainderAsk(repoFull string, number int, labels []string) string {

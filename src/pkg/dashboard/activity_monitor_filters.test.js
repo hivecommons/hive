@@ -53,7 +53,11 @@ const id = it => it.repo + '#' + it.number;
 const ids = rows => Array.from(rows, id).sort();
 const plain = v => JSON.parse(JSON.stringify(v));
 
-// The stage a person reads off the drawn row: the pill, else the lit chevron.
+// The row's stage, as the chips and the counts name it: the pill, else the
+// lit chevron's stage — not its words, for a pull request nobody is on reads
+// "PR waiting" while its stage stays "PR in progress". stageTrackerSimpleWords
+// still names the stage; the row's label builder goes through it only for the
+// Merge queue branch.
 function drawnStage(it) {
   const state = it.simple;
   const pill = app.stageTrackerSimpleMarkerHtml(it, state).replace(/<button.*$/, '').replace(/<[^>]+>/g, '');

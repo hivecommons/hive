@@ -285,10 +285,12 @@ func (c *Client) collectSignedFileChanges(ctx context.Context, owner, repo, head
 // signed commit's message even when an agent's pane still carries it.
 func signedCommitMessage(commits []*gh.RepositoryCommit) (headline, body string) {
 	var parts []string
+	dropToolSignoffs := branchKeepsSignoffWithoutTools(commits)
 	for i, rc := range commits {
 		// AI tool attribution never reaches the signed commit
-		// (hivecommons/hive#20620), the same as the squash body.
-		msg, _ := prosefilter.StripAIAttribution(rc.GetCommit().GetMessage())
+		// (hivecommons/hive#20620), the same as the squash body, and neither
+		// does a tool's Signed-off-by beside a real one (hivecommons/hive#26730).
+		msg := commitMessageWithoutAITrailers(rc, dropToolSignoffs, "signed commit")
 		msg = signedTrailersBracketFree(strings.TrimSpace(msg))
 		if msg == "" {
 			continue

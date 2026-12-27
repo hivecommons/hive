@@ -407,6 +407,8 @@ agents:
     #     match: { nudge_target: scanner }
     # tools:                                # Declarative tool permissions (overrides mode)
     #   preset: full                        # advisory | issues-only | issues-prs | full
+    #   allow: [Read, Grep, Glob, Bash]     # built-in tool allowlist: the agent gets
+    #                                        #   only these tools (claude backend, #26696)
     #   rules:
     #     - pattern: "mcp__github__delete_*"
     #       action: deny

@@ -366,14 +366,17 @@ func defuseQuotedClosingRefs(message string) string {
 // exceptions: AI tool attribution (a Co-authored-by naming Claude, Copilot
 // and the like, or a "Generated with" footer) is dropped, so it never lands
 // on the default branch (hivecommons/hive#20620), and a closing keyword
-// quoted in code is defused (defuseQuotedClosingRefs).
+// quoted in code is defused (defuseQuotedClosingRefs). A Signed-off-by naming
+// an AI tool is dropped as well when a person's or a lane's sign-off stays on
+// the branch (branchKeepsSignoffWithoutTools; hivecommons/hive#26730).
 func squashCreditMessage(commits []*gh.RepositoryCommit, added []IssueAuthorCredit) string {
 	var messages []string
+	dropToolSignoffs := branchKeepsSignoffWithoutTools(commits)
 	for _, rc := range commits {
 		if rc == nil || len(rc.Parents) > 1 {
 			continue
 		}
-		msg, _ := prosefilter.StripAIAttribution(rc.GetCommit().GetMessage())
+		msg := commitMessageWithoutAITrailers(rc, dropToolSignoffs, "squash message")
 		if msg = strings.TrimSpace(defuseQuotedClosingRefs(msg)); msg != "" {
 			messages = append(messages, msg)
 		}
@@ -502,4 +505,45 @@ func (c *Client) takeMergeCredit(repo string, number int) MergeCredit {
 	credit := c.mergeCredits[key]
 	delete(c.mergeCredits, key)
 	return credit
+}
+
+// branchKeepsSignoffWithoutTools reports whether the branch's own commits
+// carry a Signed-off-by that does not name an AI tool. Only then may a tool's
+// sign-off be dropped from a message hive composes: where the tool's line is
+// the only sign-off, removing it would leave the landed commit unsigned, so
+// it stays and the DCO checks judge it.
+func branchKeepsSignoffWithoutTools(commits []*gh.RepositoryCommit) bool {
+	for _, rc := range commits {
+		if rc == nil || len(rc.Parents) > 1 {
+			continue
+		}
+		for _, line := range signedOffByRE.FindAllString(rc.GetCommit().GetMessage(), -1) {
+			if !prosefilter.IsAISignoffLine(line) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// commitMessageWithoutAITrailers is one branch commit's message as hive
+// carries it into a message it composes (surface names which: the squash
+// message or the signed commit): without AI tool attribution
+// (hivecommons/hive#20620) and, when dropToolSignoffs, without a
+// Signed-off-by naming an AI tool (hivecommons/hive#26730). Every removed
+// line is logged with the commit it came from, so a trailer that kept
+// arriving from a worker can be traced to it.
+func commitMessageWithoutAITrailers(rc *gh.RepositoryCommit, dropToolSignoffs bool, surface string) string {
+	original := rc.GetCommit().GetMessage()
+	removed := prosefilter.AIAttributionLines(original)
+	msg, _ := prosefilter.StripAIAttribution(original)
+	if dropToolSignoffs {
+		removed = append(removed, prosefilter.AISignoffLines(msg)...)
+		msg, _ = prosefilter.StripAISignoffs(msg)
+	}
+	for _, line := range removed {
+		slog.Default().Info("removed an AI tool line from a commit message hive composed",
+			slog.String("surface", surface), slog.String("commit", rc.GetSHA()), slog.String("line", line))
+	}
+	return msg
 }
