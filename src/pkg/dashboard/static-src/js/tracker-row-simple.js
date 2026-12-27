@@ -28,6 +28,9 @@
     const STAGE_TRACKER_SIMPLE_RELEASE = 'claim:release';
     const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
     const STAGE_TRACKER_SIMPLE_WHY_MAX = 90;
+    const STAGE_TRACKER_SIMPLE_WHY_LINE_MAX = 160;
+    // The approvals after which the hive merges the pull request.
+    const STAGE_TRACKER_SIMPLE_MERGES = ['decide:approve', 'decide:queue-merge', 'decide:merge-now'];
     const STAGE_TRACKER_SIMPLE_TRAIN_MIN = 2;
     const STAGE_TRACKER_SIMPLE_DATE_CHARS = 10;
 
@@ -182,9 +185,10 @@
       return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
-    function stageTrackerSimpleClip(text) {
+    function stageTrackerSimpleClip(text, max) {
+      const most = max || STAGE_TRACKER_SIMPLE_WHY_MAX;
       const t = String(text || '').replace(/\s+/g, ' ').replace(/^@[\w-]+[,:]?\s+/, '').trim();
-      return t.length > STAGE_TRACKER_SIMPLE_WHY_MAX ? t.slice(0, STAGE_TRACKER_SIMPLE_WHY_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+      return t.length > most ? t.slice(0, most - 1).replace(/\s+\S*$/, '') + '…' : t;
     }
 
     // ---- age ----
@@ -223,9 +227,23 @@
       return esc(text).replace(/(^|[\s(])((?:[\w.-]+\/[\w.-]+)?)#(\d+)\b/g, (all, lead, repo, number) => (base
         ? `${lead}<a class="ham-ref" href="${esc(base[1] + '/' + (repo || item.repo) + '/issues/' + number)}" target="_blank" rel="noopener">${repo}#${number}</a>` : all));
     }
+    // Whose answer the row waits for when it is not the reader's, else ''. A
+    // reader the page cannot name on GitHub is asked: hiding the question from
+    // the person it is for is worse than showing it to one more.
+    function stageTrackerSimpleWaitsFor(state) {
+      const who = String(state.waits_for || '');
+      const me = String((typeof window !== 'undefined' && window._hiveGitHubLogin) || '');
+      return me && who.toLowerCase() !== me.toLowerCase() ? who : '';
+    }
+    // Pure: what the row wants, in the words of its own buttons.
+    function stageTrackerSimpleAskWord(state) {
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return 'You: release the claim';
+      return state.approve && state.send_back && !state.answer ? 'You: approve or send back' : 'You: decide';
+    }
     // The only pill of a Simple row, and its buttons. They come and go
     // together: a decision nobody can press would say nothing. "Approve" is
-    // drawn where approving moves the item.
+    // drawn where approving moves the item, "Send back" where somebody can
+    // carry the note. The first button is filled, the others are outlined.
     function stageTrackerSimpleMarkerHtml(subject, state) {
       const why = esc(stageTrackerSimpleClip(state.why));
       // Why it is blocked stands beside the pill; the answer slot below shows
@@ -234,13 +252,25 @@
       if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>${reason}`;
       if (!state.needs_decision) return '';
       const ref = stageTrackerRefOf(subject);
-      const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
-      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>`;
+      const other = stageTrackerSimpleWaitsFor(state);
+      if (other) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc('Waiting for ' + other)}</span>`;
+      const button = ([id, label], i) => `<button type="button" class="ham-lead-act ham-simple-act${i ? ' ham-act-secondary' : ''}" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(stageTrackerSimpleAskWord(state))}</span>`;
       // The hive answered and could not decide: its sentence, and what the
       // owner can do. "Let hive decide" would only repeat the answer.
-      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => button(a.id, a.label)).join('')}`;
-      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button(state.approve, 'Release');
-      return `${pill}${reason}${state.approve ? button(state.approve, 'Approve') : ''}${button('decide:delegate', 'Let hive decide')}`;
+      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button([state.approve, 'Release'], 0);
+      const approve = subject.kind === 'pr' && STAGE_TRACKER_SIMPLE_MERGES.indexOf(state.approve) >= 0 ? 'Approve and merge' : 'Approve';
+      const offers = [state.approve && [state.approve, approve], state.send_back && ['decide:direction', 'Send back'], ['decide:delegate', 'Let hive decide']].filter(Boolean);
+      return `${pill}${reason}${offers.map(button).join('')}`;
+    }
+    // The line under the title that says why the reader is asked, without the
+    // server's own lead-in; the full text is its tooltip. None where the reason
+    // already stands beside the pill (blocked, or the hive's answer).
+    function stageTrackerSimpleWhyHtml(subject, state) {
+      if (!state.needs_decision || state.marker || state.blocked || state.answer || !state.why || stageTrackerSimpleWaitsFor(state)) return '';
+      const said = String(state.why).replace(/^A reviewer handed this to a person: /, '').replace(/^[\w-]+ requires human: /, '');
+      return `<p class="ham-simple-why" title="${esc(state.why)}">Why you: ${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(said, STAGE_TRACKER_SIMPLE_WHY_LINE_MAX), subject)}</p>`;
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -314,6 +344,7 @@
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(state.own ? item : subject, state) + notes)}</div>
+        ${stageTrackerSimpleWhyHtml(state.own ? item : subject, state)}
         ${stageTrackerSimpleStripRowHtml(item, subject, state, stageTrackerSimpleTrain(item, stages), key, open, nowMs)}
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;

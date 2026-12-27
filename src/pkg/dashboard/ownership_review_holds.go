@@ -650,10 +650,14 @@ func reviewDeciderWaitReason(decider string, since, now time.Time) string {
 	return "Waits on " + decider + reviewDeciderAskedPhrase + reviewDeciderDate(since, now)
 }
 
+// reviewDeciderLapsedPhrase is in every reviewDeciderLapsedReason;
+// stageTrackerAskedLogin reads it back.
+const reviewDeciderLapsedPhrase = " has not answered since "
+
 // reviewDeciderLapsedReason is the your-turn reason once the decider has had
 // the question for reviewDeciderAnswerWindow.
 func reviewDeciderLapsedReason(decider string, since, now time.Time) string {
-	return "Hive's review needs a human decision: " + decider + " has not answered since " + reviewDeciderDate(since, now)
+	return "Hive's review needs a human decision: " + decider + reviewDeciderLapsedPhrase + reviewDeciderDate(since, now)
 }
 
 // reviewDeciderWaiting reports a waiting decision reviewDeciderOwnership
@@ -717,14 +721,21 @@ func reviewQuestionDecider(question, author string, ignored func(string) bool) s
 	return ""
 }
 
-// reviewDeciderAsks returns the person a verdict's question names when the
-// verdict is a requires_human decision request (not a reject, not the fix
-// loop's cap, which keeps its question but is the owner's), or "".
-func (e ownershipEnv) reviewDeciderAsks(pr github.PullRequest, a *review.Aggregate) string {
+// reviewDeciderQuestion is the verdict's own question when it may name a
+// decider: the verdict is a requires_human decision request (not a reject, not
+// the fix loop's cap, which keeps its question but is the owner's). Otherwise
+// "". Ownership and the Simple row's waits_for both read it.
+func reviewDeciderQuestion(a *review.Aggregate) string {
 	if a == nil || a.Verdict == review.VerdictReject || !pipeline.RequiresHuman(a) || !a.DecisionRequested || review.FixCycleCapReached(*a) {
 		return ""
 	}
-	q := strings.TrimSpace(a.DecisionQuestion)
+	return strings.TrimSpace(a.DecisionQuestion)
+}
+
+// reviewDeciderAsks returns the person a verdict's question
+// (reviewDeciderQuestion) names, or "".
+func (e ownershipEnv) reviewDeciderAsks(pr github.PullRequest, a *review.Aggregate) string {
+	q := reviewDeciderQuestion(a)
 	if q == "" {
 		return ""
 	}
