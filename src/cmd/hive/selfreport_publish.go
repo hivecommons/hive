@@ -91,7 +91,8 @@ const (
 	selfReportLookupFailedMsg  = "fleet report: recovery lookup failed"
 )
 
-// Retry pacing for a report's own upstream write (#21807). The governor runs
+// Retry pacing for a report's own upstream write (#21807), shared with the
+// same fingerprint's recovery lookup (#27475). The governor runs
 // the publisher every cycle; without pacing a hub or GitHub outage
 // re-attempts every pending report on every cycle, and each fingerprint's
 // first failure logs a WARN that the log feed keys on the message alone — six

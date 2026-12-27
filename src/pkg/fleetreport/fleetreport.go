@@ -163,7 +163,7 @@ type State struct {
 }
 
 // WriteRetry is the backoff state for one fingerprint whose upstream write
-// failed (#21807). A report is never given up: the backoff is capped and the
+// or recovery lookup failed (#21807, #27475). A report is never given up: the backoff is capped and the
 // attempt repeats until it succeeds, which deletes the entry.
 type WriteRetry struct {
 	Attempts      int       `json:"attempts,omitempty"`
