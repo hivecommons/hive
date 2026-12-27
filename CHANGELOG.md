@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.438.2)
+
+### Fixed
+
+- A check that starts again on the same commit, for example after a label change, no longer drops the fix task a relay is working on or revokes its push key — including when the stage label flaps back and forth until the transition dampener refuses the move, and including a re-read of the check that cannot verify its reporting (`ci-reporting-unverified`), which says nothing about whether it finished; once the check is done — the pull request moves on from review-pending, stays there waiting only on review, moves to a newer head, or the check's reporting is confirmed stalled — the task ends and the key is revoked instead of waiting out the worker's lease (hivecommons/hive#27136).
+- `hivectl relay start` and `just contribute-hive-instance` now use a `HIVE_LITELLM_ENDPOINT` set in the environment they are started from instead of the address an earlier setup saved, so the inference key and the address belong to the same server, and a `litellm` relay prints which server it uses ([#27235](https://github.com/hivecommons/hive/issues/27235)).
+
 ## 2026-12-27 (v6.438.1)
 
 ### Changed
