@@ -397,17 +397,19 @@ Secret. Treat the files as secrets. See
 
 #### With Forager
 
-[Forager](https://github.com/hivecommons/forager) is the desktop app that runs
-a relay for you. A role setting for it is proposed in
-[hivecommons/forager#293](https://github.com/hivecommons/forager/issues/293)
-and is not in a release yet. Once it is: in the **Choose a hive** window,
-under **Before you start**, type the role into the **Agent role** box (leave
-it empty for general work) and press **Start**. Forager passes the role to
-`hivectl` as `HIVE_AGENT_ROLE` and shows it with the relay's details.
+[Forager](https://github.com/hivecommons/forager) is the Linux desktop app that
+runs a relay for you. It has no releases yet; to try a test build, follow
+[Testing Forager](https://github.com/hivecommons/forager/blob/main/docs/testing.md).
 
-Forager runs one relay at a time. Until
-[hivecommons/forager#294](https://github.com/hivecommons/forager/issues/294)
-is done, start the second and later relays with `hivectl` as shown above.
+For the first relay, in the **Choose a hive** window, under **Before you
+start**, type the role into the **Agent role (optional)** box (leave it empty
+for general work) and press **Start**. Forager passes the role to `hivectl` as
+`HIVE_AGENT_ROLE`.
+
+For a second and later relays, choose **Run more than one relay** and add each
+one with its own name and role. See
+[Run two or more ClankeRs with different roles](https://github.com/hivecommons/forager/blob/main/docs/using-forager.md#run-two-or-more-clankers-with-different-roles)
+in Forager's documentation.
 
 ### Check that each relay got its role
 

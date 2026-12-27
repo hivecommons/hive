@@ -48,6 +48,12 @@ That MCP lease is read-only and bound to the task id, contributor session identi
 
 ## Basic setup
 
+On Linux, [Forager](https://github.com/hivecommons/forager) is a desktop app
+that runs the relay for you. It is not ready for general use and has no
+releases; if you want to help test it, follow
+[Testing Forager](https://github.com/hivecommons/forager/blob/main/docs/testing.md),
+which lists what a test build needs.
+
 For a homelab service with accounts independent of the host, use the
 [published-image Compose example](../examples/contributor-isolated/README.md).
 It keeps GitHub, Codex, Hive configuration and work in a named volume and
