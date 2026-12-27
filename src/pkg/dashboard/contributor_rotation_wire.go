@@ -417,6 +417,16 @@ func (h *ContributeWSHub) rotationRelayGrant(c *ContributorConnection, item rota
 	pass.granted = true
 }
 
+// rotationUnkeep ends what is kept of an issue the live check refused.
+func (h *ContributeWSHub) rotationUnkeep(key string) {
+	if h == nil || h.server == nil {
+		return
+	}
+	if _, on := h.server.rotationConfig(); on {
+		h.server.contributorRotationStore().Unkeep(key)
+	}
+}
+
 // rotationRelaySettle closes the rotation's record of one `ready` once its
 // answer is known, and returns the answer (with a retry hint and the turn's
 // reason when the connection is waiting on other contributors).
