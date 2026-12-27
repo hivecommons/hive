@@ -29,6 +29,12 @@ import (
 // The hive now checks the report itself and closes the issue as completed when
 // all of this holds:
 //
+//   - the report comes from a worker the hive already trusts to act
+//     unattended: one of the hive's own identities, a worker running under an
+//     owner's account, or a contributor at the trusted tier or above (the
+//     same tier table the role floors use, trustTierRank);
+//   - at least one of the merged pull requests it names mentions this issue
+//     (ghpkg.PRTextReferencesIssue);
 //   - the report names at least one pull request, every pull request it names
 //     is merged, and each is in the issue's own organization;
 //   - the report does not say that work is left;
@@ -50,9 +56,36 @@ import (
 // behaviour: the owner is asked. hub.close_on_verified_report switches it
 // (on by default).
 //
-// What it cannot check is that a merged pull request is about this issue: the
-// same limit VerifySettlingRef documents. A wrong close is undone with
-// /reopen, and the comment lists exactly what was checked.
+// A mention is the only relevance check there is: the hive cannot read whether
+// a merged pull request finished the issue. That is why the report must come
+// from a trusted worker. A report from anyone else, however well cited, keeps
+// asking the owner. A wrong close is undone with /reopen, and the comment
+// lists exactly what was checked.
+
+// verifiedCloseMinTier is the contributor trust tier a report needs before the
+// hive closes an issue on it.
+const verifiedCloseMinTier = "trusted"
+
+// verifiedCloseTrusted is the trust rule: the hive itself, an owner's account,
+// or a contributor whose tier is at or above verifiedCloseMinTier in the role
+// floors' own table.
+func verifiedCloseTrusted(hiveIdentity, owner bool, tier string) bool {
+	return hiveIdentity || owner || trustTierRank[normalizeAgentRole(tier)] >= trustTierRank[verifiedCloseMinTier]
+}
+
+// verifiedCloseReporterTrusted applies it to the login that reported.
+func (h *ContributeWSHub) verifiedCloseReporterTrusted(reporter string) bool {
+	reporter = strings.TrimSpace(reporter)
+	if h == nil || h.server == nil || reporter == "" {
+		return false
+	}
+	hive := h.server.deps != nil && h.server.deps.GHClient != nil && h.server.deps.GHClient.IsHiveAuthorLogin(reporter)
+	tier := ""
+	if p, err := loadContributorProfile(reporter); err == nil && p != nil {
+		tier = p.TrustTier
+	}
+	return verifiedCloseTrusted(hive, h.server.isOwnerLogin(reporter), tier)
+}
 
 // verifiedCloseForge is what the close reads and writes on the forge. Tests
 // substitute a fixture (ContributeWSHub.verifiedCloseForge).
@@ -84,7 +117,7 @@ func verifiedCloseAsksPerson(labels []string) string {
 // verifiedCloseVerdict decides from what was read. evidence lists the merged
 // pull requests, as the comment names them; refusal says in plain words why
 // the issue is not closed, "" when it may be.
-func verifiedCloseVerdict(repo, reason string, issue ghpkg.IssueCloseFacts, cited []ghpkg.CitedItem) (evidence []string, refusal string) {
+func verifiedCloseVerdict(repo string, number int, reason string, issue ghpkg.IssueCloseFacts, cited []ghpkg.CitedItem) (evidence []string, refusal string) {
 	owner, _, _ := strings.Cut(repo, "/")
 	switch {
 	case issue.PullRequest:
@@ -103,6 +136,7 @@ func verifiedCloseVerdict(repo, reason string, issue ghpkg.IssueCloseFacts, cite
 		}
 		return nil, strconv.Itoa(n) + " task-list boxes in the issue are not ticked"
 	}
+	mentioned := false
 	for _, c := range cited {
 		name := ghpkg.BlockedRef{Repo: c.Repo, Number: c.Number}.From(repo)
 		citedOwner, _, _ := strings.Cut(c.Repo, "/")
@@ -119,9 +153,13 @@ func verifiedCloseVerdict(repo, reason string, issue ghpkg.IssueCloseFacts, cite
 			return nil, name + " was closed without merging"
 		}
 		evidence = append(evidence, name)
+		mentioned = mentioned || ghpkg.PRTextReferencesIssue(c.Title, c.Body, c.Repo, c.Number, repo, number)
 	}
 	if len(evidence) == 0 {
 		return nil, "the report names no merged pull request"
+	}
+	if !mentioned {
+		return nil, "none of the pull requests the report names mentions this issue"
 	}
 	return evidence, ""
 }
@@ -130,7 +168,7 @@ func verifiedCloseVerdict(repo, reason string, issue ghpkg.IssueCloseFacts, cite
 // It carries no mention and no link a worker wrote.
 func verifiedCloseComment(evidence []string, reason string) string {
 	var b strings.Builder
-	b.WriteString("Hive: closing this as completed. A worker reported that nothing is left, and the hive checked what it cited:\n\n")
+	b.WriteString("Hive: closing this as completed. A trusted worker reported that nothing is left, and the hive checked what it cited:\n\n")
 	for _, e := range evidence {
 		b.WriteString("- " + e + " is merged\n")
 	}
@@ -160,6 +198,15 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 		return false, ""
 	}
 	full := h.server.canonicalLaneRepo(repo)
+	// Before any forge read: an untrusted report costs nothing and closes
+	// nothing.
+	if !h.verifiedCloseReporterTrusted(reporter) {
+		if h.logger != nil {
+			h.logger.Info("[contribute-ws] verified report: issue not closed; the owner is asked", "repo", full, "number", number,
+				"reason", "the report is not from the hive, an owner's worker or a contributor at the "+verifiedCloseMinTier+" tier or above")
+		}
+		return false, "the report is from a worker below the " + verifiedCloseMinTier + " tier"
+	}
 	forge := h.verifiedCloseForge
 	if forge == nil {
 		if h.server.deps.GHClient == nil {
@@ -203,7 +250,7 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 		}
 		cited = append(cited, item)
 	}
-	evidence, refusal := verifiedCloseVerdict(full, reason, issue, cited)
+	evidence, refusal := verifiedCloseVerdict(full, number, reason, issue, cited)
 	if refusal != "" {
 		return log(refusal)
 	}

@@ -30,7 +30,7 @@ func TestCitedItemAndIssueCloseFacts(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 5, "state": "closed", "pull_request": map[string]any{"url": "x"}})
 		case "/repos/o/r/pulls/5":
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 5, "state": "closed", "merged": true,
-				"merged_at": "2026-12-27T00:00:00Z", "user": map[string]any{"login": "alice"}, "html_url": "https://example.test/pr/5"})
+				"merged_at": "2026-12-27T00:00:00Z", "user": map[string]any{"login": "alice"}, "html_url": "https://example.test/pr/5", "title": "Fix it", "body": "Refs #7"})
 		case "/repos/o/r/issues/6": // closed without merging
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 6, "state": "closed", "pull_request": map[string]any{"url": "x"}})
 		case "/repos/o/r/pulls/6":
@@ -58,6 +58,9 @@ func TestCitedItemAndIssueCloseFacts(t *testing.T) {
 	if err != nil || merged.PRAuthor != "alice" || merged.PRURL != "https://example.test/pr/5" || merged.MergedAt.IsZero() {
 		t.Fatalf("CitedItem(5) = %+v, %v, want the merge time, author and URL read", merged, err)
 	}
+	if pr, _ := c.CitedItem(ctx, "o/r", 5); pr.Title != "Fix it" || !PRTextReferencesIssue(pr.Title, pr.Body, pr.Repo, pr.Number, "o/r", 7) {
+		t.Errorf("the pull request's own text was not read: %+v", pr)
+	}
 	facts, err := c.IssueCloseFacts(ctx, "o/r", 7)
 	if err != nil || facts.State != "open" || facts.Title != "T" || UncheckedTaskBoxes(facts.Body) != 1 || len(facts.Labels) != 2 || facts.PullRequest {
 		t.Fatalf("IssueCloseFacts = %+v, %v", facts, err)
@@ -71,5 +74,33 @@ func TestCitedItemAndIssueCloseFacts(t *testing.T) {
 	}
 	if _, err := none.IssueCloseFacts(ctx, "o/r", 5); err != ErrNoGitHubClient {
 		t.Fatalf("nil client: %v", err)
+	}
+}
+
+func TestPRTextReferencesIssue(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		title, body string
+		prRepo      string
+		want        bool
+	}{
+		{"a closing keyword", "Fix the gate", "Fixes #966", "o/docs", true},
+		{"a reference keyword", "Add the claims test", "Refs #966. Adds the test.", "o/docs", true},
+		{"a parenthesised title reference", "Add the claims test (#966)", "", "o/docs", true},
+		{"another issue only", "Tag the button", "Fixes #27293", "o/docs", false},
+		{"a longer number is another issue", "x", "Refs #9661", "o/docs", false},
+		{"no text", "", "", "o/docs", false},
+		{"a sibling repository, full spelling", "Fix the paragraph", "Part of o/docs#966.", "o/benchmarks", true},
+		{"a sibling repository, the issue's address", "Fix", "See https://github.com/o/docs/issues/966 for why", "o/benchmarks", true},
+		{"a sibling repository's bare number is its own", "Fix", "Refs #966", "o/benchmarks", false},
+		{"a sibling repository naming a longer number", "Fix", "Refs o/docs#9661", "o/benchmarks", false},
+		{"a repository whose name only ends the same", "Fix", "Refs xo/docs#966", "o/benchmarks", false},
+	} {
+		if got := PRTextReferencesIssue(tc.title, tc.body, tc.prRepo, 5, "o/docs", 966); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if PRTextReferencesIssue("x", "Refs #966", "o/docs", 5, "", 966) || PRTextReferencesIssue("x", "Refs #0", "o/docs", 5, "o/docs", 0) {
+		t.Error("an unnamed issue was matched")
 	}
 }

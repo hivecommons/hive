@@ -14,8 +14,15 @@ import (
 func TestVerifiedCloseVerdict(t *testing.T) {
 	const repo = "hivecommons/docs"
 	open := ghpkg.IssueCloseFacts{State: "open", Labels: []string{"documentation", "approved-direction", "hive/partially-addressed"}, Body: "## Gate proposal\n\n- hivecommons/docs#765: wrong template"}
+	// A merged pull request whose body names the issue, in full spelling so a
+	// sibling repository's counts too.
 	merged := func(repo string, n int) ghpkg.CitedItem {
-		return ghpkg.CitedItem{Repo: repo, Number: n, Found: true, PullRequest: true, Merged: true, State: "closed"}
+		return ghpkg.CitedItem{Repo: repo, Number: n, Found: true, PullRequest: true, Merged: true, State: "closed", Title: "Add the claims test", Body: "Refs hivecommons/docs#966."}
+	}
+	silent := func(repo string, n int) ghpkg.CitedItem {
+		c := merged(repo, n)
+		c.Body = "Tags the button. Fixes #27293."
+		return c
 	}
 	with := func(edit func(*ghpkg.IssueCloseFacts)) ghpkg.IssueCloseFacts {
 		out := open
@@ -33,6 +40,13 @@ func TestVerifiedCloseVerdict(t *testing.T) {
 	}{
 		{name: "two merged pull requests, one in a sibling repository (docs#966)", issue: open,
 			cited: []ghpkg.CitedItem{merged(repo, 968), merged("hivecommons/benchmarks", 149)}, evidence: "#968, hivecommons/benchmarks#149"},
+		{name: "one of two merged pull requests mentions the issue: enough", issue: open,
+			cited: []ghpkg.CitedItem{silent(repo, 967), merged(repo, 968)}, evidence: "#967, #968"},
+		{name: "no cited pull request mentions the issue (hive#27300)", issue: open,
+			cited: []ghpkg.CitedItem{silent(repo, 967)}, refusal: "none of the pull requests the report names mentions this issue"},
+		{name: "a sibling repository's bare number is not this issue", issue: open,
+			cited:   []ghpkg.CitedItem{func() ghpkg.CitedItem { c := merged("hivecommons/benchmarks", 149); c.Body = "Refs #966"; return c }()},
+			refusal: "none of the pull requests the report names mentions this issue"},
 		{name: "an issue the report also mentions is not evidence and does not block", issue: open,
 			cited: []ghpkg.CitedItem{merged(repo, 968), {Repo: repo, Number: 765, Found: true, State: "closed"}}, evidence: "#968"},
 		{name: "unticked task-list boxes (pluk#752)", issue: with(func(i *ghpkg.IssueCloseFacts) { i.Body = "- [ ] rationguard\n- [ ] promptargs\n- [ ] pluk" }),
@@ -69,7 +83,7 @@ func TestVerifiedCloseVerdict(t *testing.T) {
 			if reason == "" {
 				reason = "merged PR #968 and merged PR hivecommons/benchmarks#149 already resolve this"
 			}
-			evidence, refusal := verifiedCloseVerdict(repo, reason, tc.issue, tc.cited)
+			evidence, refusal := verifiedCloseVerdict(repo, 966, reason, tc.issue, tc.cited)
 			if got := strings.Join(evidence, ", "); got != tc.evidence || refusal != tc.refusal {
 				t.Fatalf("evidence %q refusal %q, want %q / %q", got, refusal, tc.evidence, tc.refusal)
 			}
@@ -116,9 +130,15 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 	const report = "Already fixed on `v6` by merged PR #41 (see https://example.test/x and @someone), which landed after the failing run. No further PR is needed."
 	forge := func() *verifiedCloseFake {
 		return &verifiedCloseFake{issue: ghpkg.IssueCloseFacts{State: "open", Labels: []string{"kind/bug", "ci-failure"}},
-			cited: map[string]ghpkg.CitedItem{"myorg/repo1#41": {Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, Merged: true, State: "closed"}}}
+			cited: map[string]ghpkg.CitedItem{"myorg/repo1#41": {Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, Merged: true, State: "closed", Body: "Fixes #7"}}}
 	}
 	setup := func(t *testing.T, f *verifiedCloseFake) *ContributeWSHub {
+		setupContributeEnv(t)
+		for login, tier := range map[string]string{"alice": "trusted", "newbie": "newcomer", "carol": "contributor"} {
+			if err := saveContributorProfile(&ContributorProfile{GitHubUsername: login, ContributorID: "c-" + login, TrustTier: tier}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		s, hub, _ := issueFindingServer(t, &stallFallbackGH{})
 		s.deps.GHClient = nil // every forge call goes through the fixture
 		hub.verifiedCloseForge = f
@@ -264,4 +284,95 @@ func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
 			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
 		}
 	})
+}
+
+// Who may trigger the close: the tier table the role floors use, plus the hive
+// itself and an owner's account.
+func TestVerifiedCloseTrusted(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		hive, owner bool
+		tier        string
+		want        bool
+	}{
+		{"the hive's own identity", true, false, "", true},
+		{"a worker under an owner's account", false, true, "", true},
+		{"an owner whose profile says newcomer", false, true, "newcomer", true},
+		{"trusted", false, false, "trusted", true},
+		{"Trusted, as stored by hand", false, false, " Trusted ", true},
+		{"merger", false, false, "merger", true},
+		{"contributor", false, false, "contributor", false},
+		{"newcomer", false, false, "newcomer", false},
+		{"advisor ranks with newcomer in the role floors", false, false, "advisor", false},
+		{"revoked", false, false, "revoked", false},
+		{"no profile", false, false, "", false},
+		{"an unknown tier", false, false, "platinum", false},
+	} {
+		if got := verifiedCloseTrusted(tc.hive, tc.owner, tc.tier); got != tc.want {
+			t.Errorf("%s: trusted = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Reporter tier x whether a cited pull request names the issue x the existing
+// conditions: only a trusted reporter, a mention and every existing condition
+// together close the issue. Every other row keeps the ask.
+func TestVerifiedCloseNeedsTrustAMentionAndEveryCondition(t *testing.T) {
+	const report = "merged PR #41 already covers all of it"
+	conditions := []struct {
+		name string
+		edit func(*verifiedCloseFake)
+		ok   bool
+	}{
+		{"all hold", func(*verifiedCloseFake) {}, true},
+		{"needs-human", func(f *verifiedCloseFake) { f.issue.Labels = []string{"needs-human"} }, false},
+		{"an unticked box", func(f *verifiedCloseFake) { f.issue.Body = "- [ ] one more" }, false},
+		{"the cited pull request is open", func(f *verifiedCloseFake) {
+			c := f.cited["myorg/repo1#41"]
+			c.Merged, c.State = false, "open"
+			f.cited["myorg/repo1#41"] = c
+		}, false},
+		{"the issue is closed already", func(f *verifiedCloseFake) { f.issue.State = "closed" }, false},
+	}
+	reporters := []struct {
+		login   string
+		trusted bool
+	}{{"alice", true}, {"owner-login", true}, {"carol", false}, {"newbie", false}, {"stranger", false}, {"", false}}
+	for _, who := range reporters {
+		for _, mentions := range []bool{true, false} {
+			for _, cond := range conditions {
+				name := "reporter=" + who.login + " mentions=" + map[bool]string{true: "yes", false: "no"}[mentions] + " " + cond.name
+				t.Run(name, func(t *testing.T) {
+					setupContributeEnv(t)
+					for login, tier := range map[string]string{"alice": "trusted", "newbie": "newcomer", "carol": "contributor"} {
+						if err := saveContributorProfile(&ContributorProfile{GitHubUsername: login, ContributorID: "c-" + login, TrustTier: tier}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					body := "Tags a button. Fixes #99."
+					if mentions {
+						body = "Fixes #7"
+					}
+					f := &verifiedCloseFake{issue: ghpkg.IssueCloseFacts{State: "open", Labels: []string{"kind/bug"}},
+						cited: map[string]ghpkg.CitedItem{"myorg/repo1#41": {Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, Merged: true, State: "closed", Body: body}}}
+					cond.edit(f)
+					s, hub, _ := issueFindingServer(t, &stallFallbackGH{})
+					s.deps.GHClient = nil
+					s.deps.Config.Dashboard.AuthorizedUsers = []string{"owner-login"}
+					hub.verifiedCloseForge = f
+					want := who.trusted && mentions && cond.ok
+					closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report, time.Now(), who.login)
+					if closed != want || (len(f.closed) == 1) != want {
+						t.Fatalf("closed=%v (forge closes %v, why %q), want %v", closed, f.closed, why, want)
+					}
+					if !who.trusted && f.reads != 0 {
+						t.Fatalf("an untrusted report cost %d forge reads", f.reads)
+					}
+					if !want && why == "" {
+						t.Fatal("no reason given for keeping the ask")
+					}
+				})
+			}
+		}
+	}
 }

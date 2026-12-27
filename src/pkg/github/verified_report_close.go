@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,6 +31,10 @@ type CitedItem struct {
 	MergedAt time.Time
 	PRAuthor string
 	PRURL    string
+	// Title and Body are the pull request's own text, read for
+	// PRTextReferencesIssue. Empty for an issue.
+	Title string
+	Body  string
 }
 
 // String is owner/repo#N.
@@ -67,7 +72,31 @@ func (c *Client) CitedItem(ctx context.Context, repo string, number int) (CitedI
 	out.MergedAt = pr.GetMergedAt().Time
 	out.PRAuthor = safeGetLogin(pr.GetUser())
 	out.PRURL = pr.GetHTMLURL()
+	out.Title, out.Body = pr.GetTitle(), pr.GetBody()
 	return out, nil
+}
+
+// PRTextReferencesIssue reports whether a pull request's title or body names
+// the issue: the same reading the Activity Monitor uses to link a pull request
+// to the issues it talks about (PRReferencedIssues: a closing keyword, a
+// reference keyword, a parenthesised title reference, or a mention in the
+// first paragraph). From another repository only the full spelling counts,
+// `owner/repo#N` or the issue's URL, because a bare `#N` there is that
+// repository's own number.
+func PRTextReferencesIssue(title, body, prRepo string, prNumber int, issueRepo string, issue int) bool {
+	if issue <= 0 || strings.TrimSpace(issueRepo) == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(prRepo), strings.TrimSpace(issueRepo)) {
+		for _, ref := range PRReferencedIssues(title, body, issueRepo, prNumber) {
+			if ref.Number == issue {
+				return true
+			}
+		}
+		return false
+	}
+	full := regexp.MustCompile(`(?i)(?:^|[^\w/.-]|github\.com/)` + regexp.QuoteMeta(issueRepo) + `(?:#|/issues/)` + strconv.Itoa(issue) + `(?:[^0-9]|$)`)
+	return full.MatchString(title) || full.MatchString(body)
 }
 
 // IssueCloseFacts is what an issue says about itself before the hive closes it

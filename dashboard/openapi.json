@@ -16764,7 +16764,7 @@
                   },
                   "close_on_verified_report": {
                     "type": "boolean",
-                    "description": "hub.close_on_verified_report: when a worker reports that nothing is left on an issue and every pull request it cites is merged and in the same organization, close the issue as completed with a comment listing what was checked, provided it has no unticked task-list box, no open sub-issue and no label that asks for a person (default true)."
+                    "description": "hub.close_on_verified_report: when a worker the hive trusts (a hive identity, an owner's account, or a contributor at the trusted tier or above) reports that nothing is left on an issue, at least one pull request it cites mentions the issue, and every pull request it cites is merged and in the same organization, close the issue as completed with a comment listing what was checked, provided it has no unticked task-list box, no open sub-issue and no label that asks for a person (default true)."
                   },
                   "priority_items_enabled": {
                     "type": "boolean",
