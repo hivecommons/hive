@@ -499,8 +499,8 @@ func settledRetained(c IssueClaim, now time.Time) bool {
 // stronger evidence than "this is about it"), and within each tier a
 // hive-authored PR outranks an external one — the #3768 precedence rule, which
 // exists so the agent-side filter can never be blinded by an external PR racing
-// the map. Equal ranks let the later claim win, matching the pre-#3980 behavior
-// of a plain map assignment.
+// the map. Equal ranks let the later claim win, except between merged
+// references, where the latest merge wins (olderMergedReference).
 //
 // Within each evidential tier an OPEN PR outranks a MERGED one (#6867): an
 // open PR means someone is actively on the issue right now — the more current
@@ -535,6 +535,15 @@ func claimRank(c IssueClaim) int {
 		rank++
 	}
 	return rank
+}
+
+// olderMergedReference reports that c and existing are merged `Refs #N` claims
+// of one rank and c merged first. Partial work lands one pull request after
+// another, and the issue's claim must stand for the latest one. The scan lists
+// the newest first, so "the later insert wins" kept the oldest
+// (hivecommons/hive#26319).
+func olderMergedReference(c, existing IssueClaim) bool {
+	return c.MergedPR && c.Reference && claimRank(c) == claimRank(existing) && c.MergedAt.Before(existing.MergedAt)
 }
 
 // Key identifies the issue a claim covers.
@@ -1776,7 +1785,7 @@ func (l *ClaimLedger) insertLocked(c IssueClaim) {
 			l.claims[key] = c
 			return
 		}
-		if claimRank(c) < claimRank(existing) {
+		if claimRank(c) < claimRank(existing) || olderMergedReference(c, existing) {
 			l.rememberDisplacedLocked(key, c, existing)
 			return
 		}
