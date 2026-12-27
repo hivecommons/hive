@@ -18,7 +18,9 @@ package github
 // existing `blocked` signal on the issue: the `blocked` label plus one comment
 // carrying a `<!-- hive:blocked-on issue=… -->` (or `pr=…`) marker per open
 // blocker. ReconcileBlockedIssues then holds it while any is open and lifts
-// it, with the usual unblocked note, once all of them are settled.
+// it, with the usual unblocked note, once all of them are settled. An open
+// blocker that is itself blocked on this issue is skipped: each would wait
+// for the other (hivecommons/hive#27503).
 //
 // People win: once any comment on the issue names a blocker with a
 // blocked-on marker (a person's or the hive's own earlier placement), the
@@ -169,11 +171,11 @@ func renderPartialRemainderBlockedComment(blockers []openRemainderBlocker) strin
 	return b.String()
 }
 
-// remainderBlockerWaitsOn reports that blocker, an open issue of owner/name,
-// is itself blocked on repo#number. Blocking repo#number on it as well would
-// make each wait for the other, and neither block could ever lift. The newest
-// blocked-on comment decides, as in ReconcileBlockedIssues; a marker in the
-// issue's text counts when no comment has one.
+// remainderBlockerWaitsOn reports that blocker, an open issue or pull request
+// of owner/name, is itself blocked on repo#number. Blocking repo#number on it
+// as well would make each wait for the other, and neither block could ever
+// lift. The newest blocked-on comment decides, as in ReconcileBlockedIssues; a
+// marker in the blocker's text counts when no comment has one.
 func (c *Client) remainderBlockerWaitsOn(ctx context.Context, owner, name string, blocker *gh.Issue, repo string, number int) (bool, error) {
 	if !labelPresent(issueLabelNames(blocker.Labels), BlockedLabel) {
 		return false, nil
