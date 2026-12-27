@@ -1683,7 +1683,7 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 	result, err := ghClient.SweepSupersededOpenPRs(ctx, github.SupersessionSweepOptions{
 		MaxActions:          github.DefaultSupersessionSweepMaxActions,
-		CloseContributorPRs: supersessionCfg.CloseContributorPRsEnabled(),
+		CloseContributorPRs: supersessionCfg.CloseContributorPRs,
 		GracePeriod:         supersessionCfg.GracePeriod,
 		HumanChangeRequests: review.DefaultHumanChangeRequests(),
 		AutoCloseSuperseded: func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },

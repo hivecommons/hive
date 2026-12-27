@@ -453,8 +453,10 @@ test('Simple: the lit chevron\'s column is never narrower than its words, at any
 });
 
 // hivecommons/hive#27304: a pull request a merged one replaced, left to the
-// operator, shows the decision and its one button; the server sends the
-// question as `answer` and the close as the only action.
+// operator, shows the decision and its one button. The fix is the server's
+// (it now sends needs_decision with the question as `answer` and the close as
+// the only action; stage_tracker_waiting_for_27304_test.go fails without it).
+// This holds the rendering that payload relies on, which did not change.
 test('Simple: a superseded pull request left to the operator shows Needs decision and its close', () => {
   const question = '#26995 merged and closed the issue this pull request was for. Close this one as replaced by #26995?';
   const state = { stage: 'Review', needs_decision: true, why: question, answer: question, actions: [{ id: 'decide:close-superseded', label: 'Close as superseded by #26995' }] };

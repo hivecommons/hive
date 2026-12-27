@@ -13,7 +13,8 @@ import (
 func TestSupersessionSweep_WIPMirrorLabelIsNotAHold27304(t *testing.T) {
 	wip := []string{"size/S", wipMirrorLabel}
 
-	// First pass: the grace notice, as on any other superseded PR.
+	// close_contributor_prs on. First pass: the grace notice, as on any
+	// other superseded PR.
 	res, obs := runAutoCloseSweep(t, supersessionPRFixture{Labels: wip}, autoCloseEnabled)
 	if len(res.Commented) != 1 || res.Commented[0].Action != SupersessionActionCommentedGrace {
 		t.Fatalf("a superseded draft got no grace notice: %+v", res)
@@ -33,6 +34,28 @@ func TestSupersessionSweep_WIPMirrorLabelIsNotAHold27304(t *testing.T) {
 	}
 	if got := obs.labels[12]; len(got) != 1 || got[0] != SupersededLabel {
 		t.Fatalf("labels = %v, want %s", got, SupersededLabel)
+	}
+}
+
+// The close stays opt-in (supersession_sweep.close_contributor_prs, off by
+// default): with it off a superseded draft gets the notice and is never
+// closed, however old the notice is.
+func TestSupersessionSweep_WIPDraftIsNotClosedWithTheKnobOff27304(t *testing.T) {
+	wip := []string{"size/S", wipMirrorLabel}
+	res, obs := runAutoCloseSweep(t, supersessionPRFixture{Labels: wip}, SupersessionSweepOptions{})
+	if len(res.Commented) != 1 || len(obs.comments[12]) != 1 {
+		t.Fatalf("a superseded draft got no notice with the close off: %+v comments=%v", res, obs.comments[12])
+	}
+	if len(res.Closed) != 0 || len(obs.closed) != 0 {
+		t.Fatalf("the sweep closed a contributor draft with close_contributor_prs off: %v", obs.closed)
+	}
+	grace := graceNoticeBody(t)
+	res, obs = runAutoCloseSweep(t, supersessionPRFixture{
+		Labels:   wip,
+		Comments: []supersessionCommentFixture{noticeComment(grace, time.Now().Add(-25*time.Hour))},
+	}, SupersessionSweepOptions{})
+	if len(res.Closed) != 0 || len(obs.closed) != 0 {
+		t.Fatalf("the sweep closed a contributor draft with close_contributor_prs off: %v", obs.closed)
 	}
 }
 

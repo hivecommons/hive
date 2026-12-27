@@ -270,9 +270,8 @@ type Config struct {
 	// GoodFirstIssue is hive-curated `good first issue` advertising for
 	// contributors who bring their own coding agent. Default off.
 	GoodFirstIssue GoodFirstIssueConfig `yaml:"good_first_issue,omitempty" json:"good_first_issue,omitempty"`
-	// SupersessionSweep tunes the superseded-PR sweep. Closing a superseded
-	// human-authored PR after the grace window is on unless
-	// close_contributor_prs is set false (hivecommons/hive#27304).
+	// SupersessionSweep tunes the superseded-PR sweep. Closing human-authored
+	// PRs is opt-in (hivecommons/hive#11418); the default only comments.
 	SupersessionSweep SupersessionSweepConfig `yaml:"supersession_sweep,omitempty" json:"supersession_sweep,omitempty"`
 	// SharedCIRerun gates re-running failed jobs on PRs stamped
 	// `<!-- hive-shared-ci-<n> -->` once incident #n closes

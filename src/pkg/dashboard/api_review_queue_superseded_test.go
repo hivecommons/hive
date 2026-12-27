@@ -85,7 +85,7 @@ func TestSupersededReason(t *testing.T) {
 func TestHandleReviewQueue_Superseded(t *testing.T) {
 	useRingSupersessionAudit(t)
 	s := reviewQueueTestServer(t, filepath.Join(t.TempDir(), "review-verdicts.json"))
-	s.deps.Config.SupersessionSweep.CloseContributorPRs = nil // unset means on
+	s.deps.Config.SupersessionSweep.CloseContributorPRs = true
 	start := time.Now().Add(-2 * time.Hour).UTC()
 	s.audit.LogRecordAt(start.Format(time.RFC3339), "system", supersessionGraceAuditAction, supersessionGraceDetail("repo1", 2, "myorg/repo1#3", 9), "", "repo1", 2)
 
@@ -352,8 +352,6 @@ func TestSupersededDetectionReplay(t *testing.T) {
 func TestSupersededInboxAndDisabledGrace(t *testing.T) {
 	useRingSupersessionAudit(t)
 	s := reviewQueueTestServer(t, filepath.Join(t.TempDir(), "missing.json"))
-	off := false
-	s.deps.Config.SupersessionSweep.CloseContributorPRs = &off
 	for _, action := range []string{supersessionDetectedAuditAction, supersessionGraceAuditAction} {
 		s.audit.LogRecord("system", action, supersessionGraceDetail("repo1", 2, "myorg/repo1#3", 9), "", "repo1", 2)
 		states := s.supersededReviewStates("myorg", time.Now())
