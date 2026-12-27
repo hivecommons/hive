@@ -1,0 +1,244 @@
+package dashboard
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// A waiting pull request has an owner and a deadline (hivecommons/hive#27329).
+//
+// "PR waiting" is the Simple row of a pull request in progress that nobody is
+// working on. With idle workers on the hive that should last minutes. It
+// lasted days, because "nobody is on it" had no owner: a draft was nobody's, a
+// bot's red pull request waited for a run that was never asked for, and a
+// finished head waited for a person nobody had told.
+//
+// Every such row is therefore in exactly one of five states. Four have a
+// deadline, and the fifth is a person's hold:
+//
+//  1. offered: a hive worker may take it now, or from its deadline on (the
+//     hive's own draft still inside its idle limit).
+//  2. contributor-online: its author's relay is connected; the deadline is
+//     when the adoption clock runs out.
+//  3. contributor-offline: its author's relay is away or was never here; the
+//     deadline is the shorter offline clock.
+//  4. outside: a named thing outside the hive's workers has it (a bot's next
+//     run, a run in progress, a rebase the hive already started); the
+//     deadline is when the hive looks again.
+//  5. hold: a person held it on purpose. No deadline.
+//
+// conflictRulePRWaitUnowned counts the rows in none of them, and the rows
+// whose deadline passed with the row still waiting. It must be zero.
+
+// conflictRulePRWaitUnowned is the consistency rule's name in
+// StageTrackerConsistency.ByRule.
+const conflictRulePRWaitUnowned = "pr-waiting-without-owner-or-deadline"
+
+// The states of StageTrackerPRWait.State.
+const (
+	prWaitOffered            = "offered"
+	prWaitContributorOnline  = "contributor-online"
+	prWaitContributorOffline = "contributor-offline"
+	prWaitOutside            = "outside"
+	prWaitHold               = "hold"
+)
+
+// prWaitOverdueSlack is how long past its deadline a row may still wait
+// before it is counted: the sweeps that act on a deadline run every few
+// minutes, and a row must not be counted between two of their passes.
+const prWaitOverdueSlack = 10 * time.Minute
+
+// The owners named where the row names no login.
+const (
+	prWaitOwnerWorker = "a hive worker"
+	prWaitOwnerPerson = "a person"
+	prWaitOwnerHive   = "the hive"
+)
+
+// StageTrackerPRWait is the `pr_wait` field of a pull request in progress
+// that nobody works on.
+type StageTrackerPRWait struct {
+	// State is one of the five states, or empty when the row is in none.
+	State string `json:"state,omitempty"`
+	// Owner is who has the row meanwhile: a login, "a hive worker", "the
+	// hive" or "a person".
+	Owner string `json:"owner,omitempty"`
+	// For is what the row waits for, to follow "Waiting for".
+	For string `json:"for,omitempty"`
+	// Deadline is when the wait ends on its own. Absent on a hold.
+	Deadline *time.Time `json:"deadline,omitempty"`
+	// Then is what the hive does at the deadline.
+	Then string `json:"then,omitempty"`
+	// Overdue is true when the deadline passed more than the sweeps' slack
+	// ago and the row still waits.
+	Overdue bool `json:"overdue,omitempty"`
+}
+
+// unowned reports the rows the consistency rule counts.
+func (w *StageTrackerPRWait) unowned() bool {
+	return w != nil && w.State != prWaitHold && (w.State == "" || w.Overdue)
+}
+
+// prWaitFacts is what the classification reads besides the row.
+type prWaitFacts struct {
+	now time.Time
+	// offered: a lane offers the row to workers now.
+	offered bool
+	// inFlight names the machine step that has the row (CI on a pushed
+	// head, the hive's rebase), "" when none does.
+	inFlight string
+	// ownDraftAt is when the hive's own draft goes on offer; ownDraft is
+	// false for any other row.
+	ownDraft   bool
+	ownDraftAt time.Time
+	// offerLimit and recheck are hub.pr_wait_offer_limit and
+	// hub.pr_wait_recheck.
+	offerLimit, recheck time.Duration
+	// clock is the adoption clock (governor.labels.stage).
+	clock stageTrackerAdoptionClock
+}
+
+// stageTrackerPRWaits reports the rows the invariant is about: a pull request
+// that reads "PR in progress", asks nobody, and has nobody working on it.
+func stageTrackerPRWaits(it StageTrackerItem, simple StageTrackerSimple) bool {
+	return it.Kind == "pr" && simple.Stage == simpleStagePR && !simple.NeedsDecision && it.Work != nil && !it.Work.Active
+}
+
+// stageTrackerPRWaitOf puts a waiting pull request in its state. nil when the
+// row is not one the invariant is about.
+func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWaitFacts) *StageTrackerPRWait {
+	if !stageTrackerPRWaits(it, simple) {
+		return nil
+	}
+	quiet := stageTrackerQuietSince(it)
+	// until is a deadline counted from when the row last moved. A row that
+	// does not say when that was gets none, and is counted.
+	until := func(d time.Duration) *time.Time {
+		if quiet.IsZero() || d <= 0 {
+			return nil
+		}
+		at := quiet.Add(d)
+		return &at
+	}
+	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
+	draft := slices.Contains(it.Modifiers, modDraft)
+	out := &StageTrackerPRWait{}
+	switch {
+	case simple.Marker == simpleMarkerHold || stageTrackerOnHold(it) || it.OnHold:
+		out.State, out.Owner, out.For = prWaitHold, prWaitOwnerPerson, "the hold to come off"
+		return out
+	case f.offered:
+		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "a worker to take it; it is on offer now"
+		out.Deadline, out.Then = until(f.offerLimit), "it is counted as work no worker took"
+		if f.ownDraft && f.ownDraftAt.After(quiet) {
+			// It went on offer when its idle limit ran out, not when it
+			// last moved.
+			at := f.ownDraftAt.Add(f.offerLimit)
+			out.Deadline = &at
+		}
+	case f.ownDraft:
+		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "this draft to rest for its idle limit"
+		at := f.ownDraftAt
+		out.Deadline, out.Then = &at, "it is offered to a worker to finish or close"
+	case it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind):
+		out.State, out.Owner = prWaitOutside, nonEmpty(author, "the bot that opened it")
+		out.For = strings.TrimSuffix(out.Owner, botLoginSuffix) + "'s next run"
+		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
+	case f.inFlight != "":
+		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, f.inFlight
+		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
+	case it.noChangeWait == noChangeWaitRunning || it.noChangeWait == noChangeWaitRerun:
+		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, it.noChangeWait
+		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
+	case author != "" && it.AuthorKind != authorKindHive:
+		stageTrackerPRWaitContributor(it, author, draft, quiet, f, out)
+	default:
+		// Nobody has it and nothing ends the wait.
+	}
+	if out.Deadline != nil && f.now.After(out.Deadline.Add(prWaitOverdueSlack)) {
+		out.Overdue = true
+	}
+	return out
+}
+
+// stageTrackerPRWaitContributor fills the two contributor states: the row
+// waits for its author, and the adoption clock says until when. A pull
+// request the engine already runs a clock on (presence.adopt_at) keeps that
+// time. A draft, which the engine does not classify, is given the same clock
+// counted from when it last moved.
+func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft bool, quiet time.Time, f prWaitFacts, out *StageTrackerPRWait) {
+	p := it.Presence
+	online := p != nil && p.Kind == presenceKindClanker && p.State == presenceStateOnline
+	registered := p != nil && p.Kind == presenceKindClanker && p.State != presenceStateUnknown
+	out.Owner = author
+	out.State, out.For = prWaitContributorOffline, author+" to push"
+	if online {
+		out.State, out.For = prWaitContributorOnline, author+"'s relay, which is online, to push"
+	}
+	if draft {
+		out.For += " or mark this draft ready for review"
+	}
+	if !f.clock.Enabled {
+		// The operator switched adoption off: the hive takes nothing over,
+		// and the wait is the author's for as long as it lasts. It carries
+		// no deadline and is not counted: the setting is the operator's.
+		out.Then = "nothing: adoption is off (governor.labels.stage.adoption.enabled)"
+		return
+	}
+	out.Then = "the hive takes it over: it opens its own pull request with the author's commits and sign-off, and never pushes to the author's branch"
+	if p != nil && p.AdoptAt != nil {
+		at := *p.AdoptAt
+		out.Deadline = &at
+		return
+	}
+	wait := orDefault(f.clock.AdoptAfterUnregistered, config.DefaultAdoptAfterUnregistered)
+	switch {
+	case online:
+		wait = f.clock.GraceOnline
+	case registered:
+		wait = orDefault(f.clock.AdoptAfterOffline, config.DefaultAdoptAfterOffline)
+	}
+	if quiet.IsZero() || wait <= 0 {
+		return
+	}
+	at := quiet.Add(wait)
+	out.Deadline = &at
+}
+
+// stageTrackerPRWaitFacts reads the lane and the configuration for one row.
+func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prWaitFacts {
+	f := prWaitFacts{now: now, offerLimit: config.DefaultPRWaitOfferLimit, recheck: config.DefaultPRWaitRecheck}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return f
+	}
+	f.offerLimit, f.recheck = s.deps.Config.Hub.EffectivePRWaitOfferLimit(), s.deps.Config.Hub.EffectivePRWaitRecheck()
+	f.clock = s.stageTrackerAdoptionClock()
+	f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
+	if !s.simpleWorkflow() {
+		f.offered = s.stageTrackerPoolOffered(it)
+		return f
+	}
+	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
+	f.offered = v.admitted
+	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
+	if !v.admitted && !v.skip && inFlight && v.detail != simpleHeldFork {
+		// A fork nobody here may push to is its author's to move, or the
+		// adoption's: it is a contributor wait, not a step in flight.
+		f.inFlight = v.detail
+	}
+	return f
+}
+
+// stageTrackerSetPRWait sets `pr_wait` on a waiting pull request and reports
+// whether the consistency rule counts the row.
+func (s *Server) stageTrackerSetPRWait(it *StageTrackerItem, simple StageTrackerSimple, now time.Time) bool {
+	if !stageTrackerPRWaits(*it, simple) {
+		it.PRWait = nil
+		return false
+	}
+	it.PRWait = stageTrackerPRWaitOf(*it, simple, s.stageTrackerPRWaitFacts(*it, now))
+	return it.PRWait.unowned()
+}

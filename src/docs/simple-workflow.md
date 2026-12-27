@@ -124,6 +124,8 @@ A pull request can wait on your decision and be red, or in conflict, at the same
 
 `hub.simple_parked_fix` (default `true`, simple workflow only) switches the red-check offer and the deferred row. Set it to `false` with `PUT /api/config/governor/hub` and `{"simple_parked_fix": false}` to keep a parked pull request with a red check off every lane until you answer; a conflict is still offered as a rebase, and the row keeps asking.
 
+**The hive's own stale draft is offered too.** A draft is its author's work in progress and is offered to nobody, with one exception: a draft the hive opened, or one opened under an owner's account, that nothing has moved for `hub.pr_wait_own_draft_idle` (default `30m`, `off` to never offer it). It is unfinished work of the hive's own, so workers are offered it with the job in the title (*Finish this draft: ...*): bring it up to date, finish it and mark it ready for review, or close it with a comment naming the merged pull request that already did its work. A worker's turn restarts the idle clock, and after 5 turns on one head the row asks you instead. A contributor's draft is never offered; the adoption clock is what takes that over.
+
 Each time the hive starts offering a parked head this way it logs one line: `parked pull request offered for a mechanical fix without a person`, with `repo`, `number`, `head`, `instruction` and `kept_question`.
 
 ## What still keeps an item back

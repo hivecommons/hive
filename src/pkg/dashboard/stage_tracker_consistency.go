@@ -203,6 +203,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
 		}
+		if s.stageTrackerSetPRWait(it, simple, now) {
+			rules = append(rules, conflictRulePRWaitUnowned)
+		}
 		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision &&
 			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
 			rules = append(rules, conflictRuleActionableIdle)
@@ -447,6 +450,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// A parked pull request's conflict does not move it out of its decision.
 	laneConflict := conflict && !parked
 	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
+	// A worker found nothing to change and every check passed: the head is
+	// finished, so no fix is owed for standing at a fix stage, and it reads
+	// as a pushed head does (hivecommons/hive#27329).
+	noChangeGreen := pr && it.noChangeWait == noChangeWaitReview
+	pushed = pushed || noChangeGreen
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
 	// Parked on a person before any review began: no reviewer is coming until
