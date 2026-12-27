@@ -10820,10 +10820,10 @@ function handleFixPRInterrupt(msg, hub) {
     console.log(`fix-pr ${fixPRLabel(msg)}: queued behind the fix already accepted for the same PR`);
     return;
   }
+  if (declineFixWhileHeld(msg, hub)) return;
   noteTaskAttemptStart(hub, msg);
   if (msg.github_token) {
-    // The fix works the same repos the primary task was authorized for; a
-    // fresh task-scoped credential supersedes the primary's for both.
+    // Same repos as the primary task: the fresh credential serves both.
     injectGhToken(msg.github_token);
     tokenExpiresAt = msg.token_expires_at ? new Date(msg.token_expires_at).getTime() : null;
     tokenRefreshFailedAt = null;
@@ -11063,7 +11063,7 @@ function settlePreemptingFix(ok, reason, revoked = false) {
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
     while (deferredFixes.length) {
       const next = deferredFixes.shift();
-      if (declineObsoleteFix(next.task, next.hub)) continue;
+      if (declineObsoleteFix(next.task, next.hub) || declineFixWhileHeld(next.task, next.hub)) continue;
       preemptInteractiveSession(next.task, next.hub);
       break;
     }
@@ -19880,6 +19880,29 @@ const REFUSAL_SUBJECT = {
   token: 'registration token',
   revoked: 'account',
 };
+
+// declineFixWhileHeld hands a fix-pr back unstarted while this relay takes no
+// new work: at the quota reserve, out of provider quota, or with an expired
+// login (hivecommons/hive#27495). With no task running a fix-pr meets the
+// same three checks in the task_assign handler; one that runs beside a task, or
+// interrupts it, starts without passing there. The running task goes on.
+// Declined, not failed: nobody tried the fix.
+function declineFixWhileHeld(msg, hub) {
+  let why = quotaHoldActive() ? 'provider quota exhausted' : loginHoldActive() ? 'login expired' : '';
+  if (!why) {
+    const decision = evaluateContributorQuota(msg, undefined, { hub });
+    if (decision.admit) {
+      // As for any task: a continue-once override admits one, then it is spent.
+      if (decision.override === 'continue_once') consumeQuotaOverrideOnce();
+      return false;
+    }
+    logContributorQuotaDecision(msg, decision);
+    why = `quota guard: ${decision.reason}`;
+  }
+  console.log(`Declining fix-pr ${fixPRLabel(msg)}: this relay takes no new work now (${why}); the running task goes on`);
+  sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'local_capacity_guard' });
+  return true;
+}
 
 // refusalRemediation says how a contributor ends a lasting refusal.
 function refusalRemediation(kind) {
