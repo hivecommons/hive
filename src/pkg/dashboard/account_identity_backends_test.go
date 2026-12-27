@@ -40,7 +40,7 @@ func cliIdentityFixture(t *testing.T) (*Server, map[string]string) {
 	writeIdentityFile(t, filepath.Join(home, ".pi", "agent", "auth.json"), map[string]any{
 		"anthropic": map[string]any{"type": "api_key", "key": "pi-key-SECRET"},
 	})
-	writeIdentityFile(t, filepath.Join(home, ".openhands", "settings.json"), map[string]any{"llm_model": "openai/gpt-5", "llm_api_key": "openhands-SECRET"})
+	writeIdentityFile(t, filepath.Join(home, ".openhands", "agent_settings.json"), map[string]any{"llm": map[string]any{"model": "openai/gpt-5", "api_key": "openhands-SECRET"}})
 	writeIdentityFile(t, filepath.Join(home, ".cline", "data", "settings", "providers.json"), map[string]any{"version": 1, "providers": map[string]any{
 		"openrouter": map[string]any{"tokenSource": "manual", "settings": map[string]any{"apiKey": "cline-SECRET"}},
 	}})
@@ -253,7 +253,7 @@ func TestCLIBackendIdentityReaders(t *testing.T) {
 	}
 
 	// openhands: an empty saved key is no sign-in.
-	write(".openhands/settings.json", `{"llm_api_key":""}`)
+	write(".openhands/agent_settings.json", `{"llm":{"api_key":""}}`)
 	if got := openhandsAccountIdentity(dir); !got.empty() {
 		t.Errorf("openhands with an empty key = %+v", got)
 	}
