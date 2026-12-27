@@ -124,6 +124,29 @@ func TestPolicyVerdictAloneIsNotCIRed(t *testing.T) {
 	}
 }
 
+// The row agrees with the CI track: an approved head whose only red is the
+// policy verdict, with no needs-human on it, is not moved to PR in progress
+// and is never told "CI is red on this head (native-queue-policy)".
+func TestPolicyVerdictAloneDoesNotTurnTheRowRed(t *testing.T) {
+	ci := ciTruthCI(4, []string{ghpkg.NativeQueuePolicyCheck}, nil)
+	if stageTrackerActivityRed(*ci) || len(stageTrackerRedChecks(*ci)) != 0 {
+		t.Fatalf("policy verdict alone reads red on the row: %+v", ci)
+	}
+	unread := &StageTrackerActivity{Head: ciTruthHead, State: "unknown", ChecksFailing: []string{"tide", ghpkg.NativeQueuePolicyCheck}, ChecksFailed: 2}
+	if stageTrackerActivityRed(*unread) {
+		t.Fatal("policy verdicts alone read red with the required set unread")
+	}
+	for _, stage := range []int{trackerNumberReviewPending, stagelabels.Reviewed.Number()} {
+		it := StageTrackerItem{Repo: "hivecommons/hive", Number: 1, Kind: "pr", Head: ciTruthHead, Stage: stage, CIActivity: ci,
+			ReviewActivity: &StageTrackerActivity{Head: ciTruthHead, State: reviewStateApproved}}
+		resp := consistencyApply(it)
+		s := resp.Items[0].Simple
+		if s.Stage == simpleStagePR || s.Fact == simpleFactRed || strings.Contains(s.Why, simpleRedLead) || resp.Consistency.ByRule[conflictRuleRedPastPR] != 0 {
+			t.Fatalf("stage %d: row = %+v rules = %v, want it left where the review put it", stage, *s, resp.Consistency.ByRule)
+		}
+	}
+}
+
 // With the required set not read at all the old refusal stands: a red check
 // there may or may not gate the merge.
 func TestUnreadRequiredSetStillFailsClosed(t *testing.T) {

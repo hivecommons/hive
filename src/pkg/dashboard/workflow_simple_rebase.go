@@ -8,7 +8,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/gfi"
-	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -163,8 +162,11 @@ func stageTrackerRedOnHead(it StageTrackerItem) bool {
 // base requires no check by name the activity itself says "failing"
 // (stageTrackerCountHeadChecks), so the row, the gate and the lanes read one
 // answer.
+// A merge policy's verdict (github.IsPolicyVerdictCheck: tide,
+// native-queue-policy) is red for a reason no push answers, so it alone never
+// makes the row red, with or without needs-human.
 func stageTrackerActivityRed(ci StageTrackerActivity) bool {
-	return ci.State == "failing" || (ci.State == "unknown" && slices.ContainsFunc(ci.ChecksFailing, func(name string) bool { return !github.IsIgnorableCICheck(name) }))
+	return ci.State == "failing" || (ci.State == "unknown" && len(stageTrackerRealRedChecks(ci.ChecksFailing)) > 0)
 }
 
 // simpleRedChecksNamed is how many failing checks a red row's question names.
@@ -176,13 +178,8 @@ func stageTrackerRedChecks(ci StageTrackerActivity) []string {
 	if tests := stageTrackerRealRedChecks(ci.ChecksFailing); len(tests) > 0 {
 		return tests
 	}
-	var out []string
-	for _, name := range append([]string{ci.Blocker}, ci.ChecksFailing...) {
-		if n := strings.TrimSpace(name); n != "" && !slices.Contains(out, n) && !github.IsIgnorableCICheck(n) {
-			out = append(out, n)
-		}
-	}
-	return out
+	// A required check that is red names itself in Blocker alone.
+	return stageTrackerRealRedChecks([]string{ci.Blocker})
 }
 
 // simpleRedLead opens every question a row asks while CI is red on its head:

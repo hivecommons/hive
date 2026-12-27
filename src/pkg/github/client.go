@@ -3994,6 +3994,10 @@ func isMetaCheck(name string) bool {
 // names, e.g. "Test (chromium, shard 1)", "Test (chromium, shard 2/4)".
 var chromiumShardCheckRE = regexp.MustCompile(`(?i)^test \(chromium,\s*shard`)
 
+// advisoryMutationCheckPrefix is the lower-cased start of the advisory
+// mutation job's display name.
+const advisoryMutationCheckPrefix = "mutation score"
+
 // isIgnorableCICheck reports check runs this project's standing merge policy
 // treats as non-required: it is the superset used to decide whether a
 // check-run's COMPLETED CONCLUSION (not just its presence) is allowed to
@@ -4014,10 +4018,6 @@ var chromiumShardCheckRE = regexp.MustCompile(`(?i)^test \(chromium,\s*shard`)
 // otherwise-green, MERGEABLE PR out of the self-merge sweep (#22438,
 // #22440 — build-gate success, PR mergeable, only blocker was a cancelled
 // Playwright/Mobile shard).
-// advisoryMutationCheckPrefix is the lower-cased start of the advisory
-// mutation job's display name.
-const advisoryMutationCheckPrefix = "mutation score"
-
 func isIgnorableCICheck(name string) bool {
 	if isMetaCheck(name) {
 		return true
