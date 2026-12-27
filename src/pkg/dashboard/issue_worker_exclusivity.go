@@ -447,3 +447,8 @@ func (s *Server) markRelayIssueHolders(items []clankerRoleWorkItem, withheld []c
 		}
 	}
 }
+
+// LaneIssueHolder names the lane worker that holds repo#number.
+func (s *Server) LaneIssueHolder(repo string, number int) (string, bool) {
+	return "", false
+}

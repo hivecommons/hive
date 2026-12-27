@@ -1221,3 +1221,7 @@ func agentRelaunchReleaser(ledger func() *claims.Ledger, logger *slog.Logger) fu
 		logger.Info("issue-claims: released agent claims on relaunch", "agent", agentName, "issues", keys)
 	}
 }
+
+func laneGuardedClaimCommit(next github.IssueClaimCommit, org string, laneHolder func(repo string, number int) (string, bool)) github.IssueClaimCommit {
+	return next
+}
