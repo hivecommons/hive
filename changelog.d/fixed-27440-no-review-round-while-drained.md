@@ -1,0 +1,1 @@
+- An interactive contributor relay no longer starts the review of its own pull requests, which it does after every fifth finished task, while it takes no new work (`hivectl relay drain`, `relay intake --stop`, the quota reserve, an expired login): the review waits for the next fifth task ([#27440](https://github.com/hivecommons/hive/issues/27440)).
