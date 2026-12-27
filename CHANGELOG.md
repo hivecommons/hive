@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.9)
+
+### Fixed
+
+- A contributor pull request that carries a second author's self-signed commits is now labelled `merge-method/merge` when a maintainer approved it from the hive dashboard or with `/hive decision approve`, not only through a GitHub review, so it lands with a merge commit instead of a squash the post-merge DCO monitor rejects ([#27431](https://github.com/hivecommons/hive/issues/27431)).
+
 ## 2026-12-27 (v6.443.8)
 
 ### Fixed
