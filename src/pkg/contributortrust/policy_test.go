@@ -361,7 +361,7 @@ func TestStoppedAgentMayStillReleaseAndReportBlocked(t *testing.T) {
 
 func TestTierDerivedFromRecordOverridesAssertedTier(t *testing.T) {
 	p := newTestPolicy()
-	r := claim(TierMaintainerSponsored, LabelNeedsHuman)
+	r := claim(TierMaintainerSponsored, "security")
 	r.Record = &Record{} // brand-new agent: the asserted tier must not count
 	d := p.Authorize(r)
 	mustDeny(t, d, "need the maintainer-sponsored tier")

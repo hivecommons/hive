@@ -175,6 +175,17 @@ func TestContributorStoreReads(t *testing.T) {
 	}
 }
 
+// A comment without the ledger marker could never be found and edited again.
+func TestContributorStorePostsOnlyLedgerComments(t *testing.T) {
+	g, _, store, _ := contributorStoreFixture(t, "stage/010-actionable")
+	if _, err := store.CreateComment(context.Background(), contributorRef, "no marker"); err == nil {
+		t.Error("a comment without the ledger marker was accepted")
+	}
+	if g.writes != 0 {
+		t.Errorf("%d writes reached GitHub", g.writes)
+	}
+}
+
 func TestContributorStoreKeepsAPark(t *testing.T) {
 	g, _, store, _ := contributorStoreFixture(t, "stage/045-needs-decision")
 	if err := store.AddIssueLabels(context.Background(), contributorRef, contributorqueue.StageActionable); !errors.As(err, new(*contributorqueue.ErrHeld)) {

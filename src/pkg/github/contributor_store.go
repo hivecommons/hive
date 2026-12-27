@@ -105,7 +105,7 @@ func (s *contributorStore) ListIssues(ctx context.Context, repo, label string) (
 		if resp == nil || resp.NextPage == 0 {
 			return out, nil
 		}
-		opts.Page = resp.NextPage
+		opts.ListOptions.Page = resp.NextPage
 	}
 }
 
@@ -261,11 +261,16 @@ func (c *Client) moveContributorStage(ctx context.Context, ref contributorqueue.
 
 // CreateComment posts the claim ledger comment and returns its ID. It is
 // CreateIssueComment with the ID kept: canary-gated, scrubbed and journaled
-// the same way.
+// the same way. It posts only a body carrying the ledger marker: that marker is
+// how a later sweep finds the comment and edits it in place (UpdateComment)
+// instead of posting another.
 func (s *contributorStore) CreateComment(ctx context.Context, ref contributorqueue.Ref, body string) (int64, error) {
 	c, err := s.writer(ref.Repo)
 	if err != nil {
 		return 0, err
+	}
+	if _, _, ok := contributorqueue.ParseMarker(body); !ok {
+		return 0, fmt.Errorf("refusing to post a claim ledger comment without its marker on %s", ref)
 	}
 	if err := c.contributorCanary(ref.Repo, body); err != nil {
 		return 0, err
