@@ -424,6 +424,11 @@ resolve_agent_sandbox() {
   # The turn's writable extras: the outcome line, the cover record and the
   # cover-check gh shim all live under this worker's state directory, and a
   # turn that cannot write its outcome would silently degrade to completed.
+  # Read by claude_family_local_perm_flag_shell in the sourced
+  # config/backends.conf — a file shellcheck cannot follow (the directive
+  # above names a path that does not resolve from the repo-root cwd the
+  # ratchet lints from), so the cross-file use is invisible to it.
+  # shellcheck disable=SC2034
   HIVE_AGENT_SANDBOX_EXTRA_WRITE_ROOTS="$STATE"
   # Build caches: every compiled toolchain writes under $HOME and $TMPDIR by
   # default, which the sandbox denies — the same redirects the relay's local
@@ -456,7 +461,11 @@ resolve_agent_sandbox() {
     done
     local probe_out
     if ! probe_out="$(hive_local_sandbox_probe)"; then
-      log "agent sandbox off: a sandboxed no-op failed on this host, so every sandboxed turn would fail; the scanner default stays lane-only (use the contributor container, or set HIVE_SCANNER_AGENT_SANDBOX=0 to run unconfined by design)"
+      # The probe prints the failure it saw (the relay's preflight logs it
+      # for the same reason): the host-level cause — the AppArmor
+      # user-namespace restriction on Ubuntu, a missing capability — is
+      # what the operator has to act on, and "a no-op failed" alone hides it.
+      log "agent sandbox off: a sandboxed no-op failed on this host, so every sandboxed turn would fail; the scanner default stays lane-only (use the contributor container, or set HIVE_SCANNER_AGENT_SANDBOX=0 to run unconfined by design); the probe reported: ${probe_out:-no output}"
       return 0
     fi
   fi
