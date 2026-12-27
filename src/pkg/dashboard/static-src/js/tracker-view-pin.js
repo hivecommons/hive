@@ -248,6 +248,29 @@
     // moment the menu closes — the refresh that answers the action the menu
     // was used for does not chase the row (hivecommons/hive#27307).
     function hamViewPinCapture(keepKey) {
+      const pin = hamViewPinMeasure(keepKey);
+      hamViewPinOwn();
+      return pin;
+    }
+    // While a tracker row is pinned the pin is the one owner of the scroll
+    // position for the whole page, so the browser's own scroll anchoring
+    // stands down everywhere (html.ham-view-pinned in css/tracker.css), not
+    // only inside the monitor. With the monitor alone excluded the browser
+    // still anchors on a node outside it, and the pin cannot tell that
+    // adjustment from the viewer scrolling. Measured in WebKit after a full
+    // re-render: the browser moved the window 995px with the list on screen
+    // and then one row's height on every arrival above, each time moving the
+    // rows the reader was on (hivecommons/hive#27337). The class is only
+    // written when the answer changes.
+    let _hamViewPinOwning = false;
+    function hamViewPinOwn() {
+      const on = !!_hamViewPin;
+      if (on === _hamViewPinOwning) return;
+      _hamViewPinOwning = on;
+      const root = typeof document !== 'undefined' ? document.documentElement : null;
+      if (root && root.classList) root.classList.toggle('ham-view-pinned', on);
+    }
+    function hamViewPinMeasure(keepKey) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -314,7 +337,7 @@
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
-      if (!panel) { _hamViewPin = null; return 0; }
+      if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
       const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
       if (!hit) { hamViewPinCapture(); return 0; }
       let moved = 0;

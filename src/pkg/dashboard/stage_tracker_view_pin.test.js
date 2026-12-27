@@ -44,6 +44,7 @@ function makePage(rows, opts) {
     },
   };
   const sticky = { getBoundingClientRect: () => rect(0, STICKY_BOTTOM) };
+  page.rootClasses = [];
   const env = {
     window: {
       get innerHeight() { return page.viewH; },
@@ -54,6 +55,7 @@ function makePage(rows, opts) {
     document: {
       body: {}, activeElement: null, hidden: false,
       getElementById: id => id === 'activity-monitor-panel' ? panel : null,
+      documentElement: { classList: { toggle: (name, on) => { page.rootClasses.push((on ? '+' : '-') + name); } } },
       querySelectorAll: () => [sticky],
     },
     getComputedStyle: () => ({ position: 'sticky' }),
@@ -624,4 +626,18 @@ test('the anchor render() captures carries the mark, and restoreScrollAnchor han
   const restore = html.slice(html.indexOf('function restoreScrollAnchor(anchor)'));
   const since = restore.indexOf("if (typeof hamViewPinSince === 'function') hamViewPinSince(anchor);");
   assert.ok(since >= 0 && since < restore.indexOf('hamViewPinApply(); return; }'), 'restoreScrollAnchor applies the pin before telling it where the window was');
+});
+
+test('while a tracker row is pinned the browser\'s own scroll anchoring is off for the whole page, and back on when the list leaves the screen', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.capture();
+  assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned']);
+  // corrections and re-measures do not write the class again
+  p.above += 120; p.api.apply(); p.api.capture();
+  assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned']);
+  // the reader scrolled to a section above the list: the section anchors and the browser take over
+  p.scrollY = 0;
+  assert.strictEqual(p.api.capture(), null);
+  assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned', '-ham-view-pinned']);
+  assert.ok(/html\.ham-view-pinned \{ overflow-anchor: none; \}/.test(html), 'the class no longer turns scroll anchoring off');
 });
