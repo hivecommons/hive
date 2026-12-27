@@ -563,7 +563,8 @@ Create a Discord application with a bot, invite it to your server with permissio
 Discord audio is transcribed by the shared transcription service, which needs two more settings:
 
 - the transcribe URL, `meetings.transcribe_url` (or `HIVE_MEETINGS_TRANSCRIBE_URL`). Where the service runs in the same cluster as the hive (the `vexa-transcription` Service in the `meetings` namespace), use the in-cluster address `http://vexa-transcription.meetings.svc.cluster.local:8000`;
-- the transcription token, the service's API token. Paste it in the **Transcription token** field in **Settings, Meetings** (or set `HIVE_MEETINGS_TRANSCRIBE_TOKEN`). Hive stores it keystore-sealed at `meetings.transcribe_token_file` (`/data/secrets/meetings_transcribe_token`) and never returns it; the panel only shows whether it is set. At boot hive writes the plaintext to an owner-only file in Quorum's private runtime directory and passes it as `QUORUM_TRANSCRIBE_TOKEN_FILE`.
+- the transcription token, the service's API token. Paste it in the **Transcription token** field in **Settings, Meetings** (or set `HIVE_MEETINGS_TRANSCRIBE_TOKEN`). Hive stores it keystore-sealed at `meetings.transcribe_token_file` (`/data/secrets/meetings_transcribe_token`) and never returns it; the panel only shows whether it is set. At boot hive writes the plaintext to an owner-only file in Quorum's private runtime directory and passes it as `QUORUM_TRANSCRIBE_TOKEN_FILE`;
+- the transcription model, `meetings.transcribe_model` (or `HIVE_MEETINGS_TRANSCRIBE_MODEL`), when the transcribe URL points at an OpenAI-compatible gateway in front of a local model that must be named: hive passes it as `QUORUM_TRANSCRIBE_MODEL`, empty keeps Quorum's own default, and it needs a Quorum release after v0.7.5 (earlier bundles ignore it).
 
 Without the URL and token Discord meetings join but nothing is transcribed. All three (bot token, transcribe URL, transcription token) apply after a restart.
 
@@ -572,7 +573,8 @@ Before a Discord speaker's audio goes to the transcription service, the bundled 
 Spoken replies on Discord (Quorum v0.2.0 and later) go through a text-to-speech service, Kokoro's `/v1/audio/speech`, which needs two settings of its own:
 
 - the TTS URL, `meetings.tts_url` (or `HIVE_MEETINGS_TTS_URL`). On hive-oke the `vexa-tts` Service in the `meetings` namespace answers in-cluster at `http://vexa-tts.meetings.svc.cluster.local:8880`;
-- the TTS token. Paste it in the **TTS token** field in **Settings, Meetings** (or set `HIVE_MEETINGS_TTS_TOKEN`). Like the transcription token it is write-only: hive stores it keystore-sealed at `meetings.tts_token_file` (`/data/secrets/meetings_tts_token`), the API reports only `tts_token_set`, and at boot hive writes the plaintext to an owner-only file in Quorum's private runtime directory and passes it as `QUORUM_TTS_TOKEN_FILE`. On hive-oke the operator copies the token from the Secret `vexa-tts` in the `meetings` namespace.
+- the TTS token. Paste it in the **TTS token** field in **Settings, Meetings** (or set `HIVE_MEETINGS_TTS_TOKEN`). Like the transcription token it is write-only: hive stores it keystore-sealed at `meetings.tts_token_file` (`/data/secrets/meetings_tts_token`), the API reports only `tts_token_set`, and at boot hive writes the plaintext to an owner-only file in Quorum's private runtime directory and passes it as `QUORUM_TTS_TOKEN_FILE`. On hive-oke the operator copies the token from the Secret `vexa-tts` in the `meetings` namespace;
+- the TTS model, `meetings.tts_model` (or `HIVE_MEETINGS_TTS_MODEL`), when the TTS URL points at a gateway that must be told its model: hive passes it as `QUORUM_TTS_MODEL`, empty keeps Quorum's own default, and it needs a Quorum release after v0.7.5 (earlier bundles ignore it).
 
 Hive also passes `QUORUM_TTS_VOICE` (the persona's voice, `meetings.persona.voice`, default `af_heart`) and sends the same voice as `voice_id` on every `meeting.join`, so Betty sounds the same on Discord and on the Vexa platforms. Without the TTS URL and token, Discord replies stay in chat. Both apply after a restart.
 
@@ -596,8 +598,10 @@ Every key has an environment override that wins over `hive.yaml`. The full list 
 | `meetings.discord.token_file` | `/data/secrets/meetings_discord_token` | Keystore-sealed Discord bot token file. |
 | `meetings.transcribe_url` | none | Transcription service for Discord audio. |
 | `meetings.transcribe_token_file` | `/data/secrets/meetings_transcribe_token` | Keystore-sealed transcription service token file. |
+| `meetings.transcribe_model` | none | Model the transcription service is asked to use (`QUORUM_TRANSCRIBE_MODEL`), for an OpenAI-compatible `meetings.transcribe_url` gateway in front of a local model; empty keeps Quorum's own default. |
 | `meetings.tts_url` | none | Text-to-speech service for Discord speech (`QUORUM_TTS_URL`). |
 | `meetings.tts_token_file` | `/data/secrets/meetings_tts_token` | Keystore-sealed TTS service token file. |
+| `meetings.tts_model` | none | Model the text-to-speech service is asked to use (`QUORUM_TTS_MODEL`); empty keeps Quorum's own default. |
 | `meetings.docs_kapa.site_id` | none | kapa.ai workspace (project) id whose docs answer the persona's documentation questions about the project (`HIVE_MEETINGS_DOCS_KAPA_SITE_ID`). Per hive, so every hive in a fleet can be configured with its own; with no site id the docs source is off and nothing changes. |
 | `meetings.docs_kapa.integration_id` | none | kapa.ai HTTP API integration id the persona's questions are attributed to (`HIVE_MEETINGS_DOCS_KAPA_INTEGRATION_ID`); empty sends none. |
 | `meetings.docs_kapa.url` | `https://api.kapa.ai` | Docs API base URL; any endpoint speaking the same chat request and answer works (`HIVE_MEETINGS_DOCS_KAPA_URL`). |

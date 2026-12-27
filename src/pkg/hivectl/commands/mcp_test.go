@@ -144,7 +144,7 @@ var recipesWithoutHivectl = map[string]string{
 	"contribute-check-backend":      "checks an AI tool; the backends tools cover it",
 	"contribute-k8s":                "writes a Kubernetes manifest, not a relay on this computer",
 	"contribute-k8s-brokered":       "runs relays on Kubernetes, not on this computer",
-	"contribute-k8s-brokered-relay": "prints a brokered relay workload for Kubernetes, not a relay on this computer",
+	"contribute-k8s-brokered-relay": "prints a brokered relay's Kubernetes manifest, not a relay on this computer",
 	"contribute-mlx":                "runs a local model",
 	"contribute-mlx-serve":          "runs a local model server",
 	"contribute-mlx-setup":          "installs a local model",
