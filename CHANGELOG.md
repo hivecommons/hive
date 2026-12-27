@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.14)
+
+### Fixed
+
+- Splitting one finding into one child issue per repository works again: the relay no longer refuses a child as a duplicate because a child in another repository has the same title or file paths ([#27224](https://github.com/hivecommons/hive/issues/27224)).
+
 ## 2026-12-27 (v6.442.13)
 
 ### Fixed
