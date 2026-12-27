@@ -1,1 +1,0 @@
-- A dashboard tab left open no longer keeps the full Activity Monitor record of every pull request that merged while it was open; each record is released once its merge is known, so this part of the page's memory stops growing with the number of merges ([#27352](https://github.com/hivecommons/hive/issues/27352)).
