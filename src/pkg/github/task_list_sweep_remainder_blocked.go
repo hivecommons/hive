@@ -182,14 +182,7 @@ func (c *Client) remainderBlockerWaitsOn(ctx context.Context, owner, name string
 	if err != nil {
 		return false, err
 	}
-	refs := scan.refs
-	switch {
-	case len(refs) > 0:
-	case scan.ok:
-		refs = []blockedOnRef{{repo: scan.prRepo, number: scan.pr}}
-	case !scan.owner && !scan.outside && scan.artifact == "":
-		refs = parseBlockedOnRefs(blocker.GetBody())
-	}
+	refs, _ := scan.namedBlockers(blocker.GetBody())
 	for _, r := range refs {
 		if r.number == number && strings.EqualFold(r.repo, repo) {
 			return true, nil
