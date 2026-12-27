@@ -363,10 +363,10 @@ func TestStageBackendPerBackend(t *testing.T) {
 			backend: "openhands",
 			setup: func(t *testing.T, home string) {
 				dir := filepath.Join(home, "oh")
-				writeRelayTestFile(t, filepath.Join(dir, "settings.json"), "{}")
+				writeRelayTestFile(t, filepath.Join(dir, "agent_settings.json"), "{}")
 				t.Setenv("OPENHANDS_PERSISTENCE_DIR", dir)
 			},
-			mount: ":/home/dev/.openhands:Z", staged: ".openhands/settings.json",
+			mount: ":/home/dev/.openhands:Z", staged: ".openhands/agent_settings.json",
 		},
 		{backend: "gemini"},
 	} {

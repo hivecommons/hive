@@ -322,6 +322,40 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 	return canPush, true
 }
 
+// fixQueueRowClaimableBy reports whether login, a REST lane worker's verified
+// identity, may be handed fix-queue row repo#number: it re-reads, for that
+// login alone, the dispatch restrictions takeableFixes enforces when the
+// relay path serves the same row. A login the hub push-held from the
+// repository or the pull request is refused, and so is a login that cannot
+// push the branch with its own credential: the claim lends no key, so a REST
+// claim is always an own-login push or nothing (a relay may still be lent a
+// key where hub.contribute_fix_lent_push allows it; the nil connection here
+// makes fixTakeFor answer own-or-no). An empty login — no verified identity
+// to check for — refuses nothing, exactly as hiveAuthoredReworkPushRefusal
+// does. The read may reach GitHub; it runs before the claim's exclusion lock.
+func (h *ContributeWSHub) fixQueueRowClaimableBy(ctx context.Context, login, repo string, number int) bool {
+	if h == nil || strings.TrimSpace(login) == "" {
+		return true
+	}
+	repo = h.canonicalRepoKey(strings.TrimSpace(repo))
+	now := time.Now()
+	if _, isHeld := h.contributorRepoPushHeldLogin(login, repo, now); isHeld {
+		// The worker's login is push-held from this repository; another
+		// worker's or a relay's may still push the fix.
+		return false
+	}
+	if _, isHeld := h.contributorPushHeldLogin(login, repo, number, now); isHeld {
+		return false
+	}
+	author := ""
+	if rec, ok := h.stageStoreOrShared().Get(fixqueue.Key(repo, number)); ok {
+		author = rec.Author
+	}
+	ctx, cancel := context.WithTimeout(ctx, fixPRStateTimeout)
+	defer cancel()
+	return h.fixTakeFor(ctx, nil, login, repo, number, author) != fixTakeNo
+}
+
 // takeableFixes returns how target's relay may take each queued PR, keyed by
 // fixqueue.Item.Key(); a PR it may not take is absent. The rules, in order:
 //

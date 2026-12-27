@@ -680,7 +680,7 @@ func (c *Engine) restageAfterAdoption(ctx context.Context, reconciler stageengin
 		c.info("stage labels: adopted PR re-staged", "repo", p.obs.Display, "pr", p.obs.Number, "from", p.want.Stage.String(), "stage", tr.Outcome.Stage.String(), "superseded_by", rec.AdoptedBy)
 		// Leaving 072 in this pass: the nudge queue entry resolves now, as
 		// it would have on the next pass's 072 → 074 observation.
-		c.resolveNudge(ctx, stagelabels.Record{Stage: p.want.Stage}, true, p.obs)
+		c.resolveNudge(ctx, stagelabels.Record{Stage: p.want.Stage}, true, tr.Outcome.Stage, p.obs)
 	}
 	return nil
 }
@@ -1934,7 +1934,8 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			supersededCheckWarranted(verdict, obs) &&
 			c.closeSupersededBeforeHumanRoute(ctx, tracker, key, obs, pass, now) {
 			store.Forget(key)
-			c.resolveNudge(ctx, prevRec, hadPrev, obs)
+			// None: the PR left the ladder by closing, not a stage move.
+			c.resolveNudge(ctx, prevRec, hadPrev, stagelabels.None, obs)
 			result.ClosedSuperseded++
 			result.Skipped++
 			continue
@@ -2131,7 +2132,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		}
 		if verdict.Terminal {
 			store.Forget(key)
-			c.resolveNudge(ctx, prevRec, hadPrev, obs)
+			// None: the PR left the ladder (merged or closed), not a
+			// stage move.
+			c.resolveNudge(ctx, prevRec, hadPrev, stagelabels.None, obs)
 		} else {
 			if hadPrev && prevRec.AdoptedInPlace() {
 				// In-place adoption: a head the hive pushed keeps the
@@ -2464,10 +2467,14 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
-			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
-				c.resolveNudge(ctx, prevRec, hadPrev, obs)
-				c.withdrawNudge(ctx, store, key, obs)
-			}
+			// The pass's activity note goes in before the leave report
+			// below: the sink's keep (fixRunsWhileChecksPending in the
+			// dashboard hub) ends a kept task by reading the record's
+			// ActivityHead against the dispatch's head, so a report that
+			// outran the note would be re-kept for one pass on the stale
+			// head — the author's newer head, over which the worker could
+			// still push its old-head fix (review of
+			// hivecommons/hive#27141).
 			act := stageActivity(obs, verdict.Stage)
 			if !act.WaitingOnHive && verdict.Stage == stagelabels.ReviewPending && pass.Route != nil && pass.Route.Checks.Known && pass.Route.Checks.Pending > 0 {
 				// An admission reason decided before CI was read (no
@@ -2487,6 +2494,30 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			_, personTimed := personTakeoverApplies(obs, policy)
 			act.TrackIdle = abandonThreshold(policy, trustRec, abandonEligible) > 0 || personTimed
 			store.NoteActivity(key, act)
+			// A transition the flap dampener refused leaves the record at
+			// 072 (tr.Suppressed): the PR did not really leave, so the
+			// leave resolveNudge reports never happened. The refused move
+			// is a check not yet finished on the head the flaps were
+			// counted on — running, queued or unverified, the keep's own
+			// case and the only reason gated here — while a refused move
+			// for any other reason is a real leave the store only delayed
+			// and still reports: a confirmed ci-reporting-stalled check
+			// has stopped, so it is a real leave too. A later real move
+			// reports the gated one too: the dampener window is 30 minutes
+			// and a new head resets it (review of
+			// hivecommons/hive#27141).
+			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
+				if !tr.Suppressed || !cistatus.ReasonAwaitsCheck(obs.Reason) {
+					c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
+				}
+				c.withdrawNudge(ctx, store, key, obs)
+			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && prevRec.Stage == stagelabels.ReviewPending {
+				// A kept task whose PR moved on to 071 ends too: the check
+				// finished and the author owes work. A move straight from
+				// 072 to 071 still reports nothing — the author owes the
+				// work and the nudge stays.
+				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
+			}
 			// A flag on the record only; the stage written below is unchanged.
 			c.reconcileAbandoned(ctx, store, key, obs, policy, abandonEligible, now)
 			rec, _ := store.Get(key)

@@ -273,12 +273,17 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	// approved PR whose red was a genuine `failure` while a sibling run was
 	// still settling with Waiting, and the caller recorded a re-run it never
 	// took (the medium finding on #25815's second review).
+	unassigned := map[int64]bool{}
 	for _, run := range runs {
 		if cause.unassignedRunnerRed {
-			if !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnUnassignedRunner(ctx, owner, name, run) {
+			if cause.conclusionEligible(run.GetConclusion()) {
+				continue
+			}
+			if !c.runRedOnUnassignedRunner(ctx, owner, name, run) {
 				// A real failure is among the red runs: it needs a fix.
 				return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
 			}
+			unassigned[run.GetID()] = true
 			continue
 		}
 		if !cause.anyRed && !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
@@ -315,9 +320,14 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	var detail *CIHeadRerunDetail
 	if cause.attemptBound {
 		detail = ciHeadRerunDetail(runs)
-		if runs = ciRunsWithinAttempts(runs, cause.maxPerHead); len(runs) == 0 {
+		due, waiting := ciRunsDue(runs, cause.maxPerHead, unassigned, time.Now())
+		if len(due) == 0 && waiting {
+			return CIShutdownRerunOutcome{Waiting: true, Detail: detail}, nil
+		}
+		if len(due) == 0 {
 			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedExhausted, Detail: detail}, nil
 		}
+		runs = due
 	}
 	// The runner queue gate (#22622): on a saturated queue (the 71-queued-
 	// runs motivating case) a re-run only adds to the backlog. Checked

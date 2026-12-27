@@ -12,6 +12,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/advisory"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -152,7 +153,10 @@ type ContributorNudgeSink interface {
 	// on network I/O to the contributor.
 	Nudge(ctx context.Context, n ContributorNudge) ContributorNudgeOutcome
 	// Resolve tells the sink the PR left stage 072 (new head went green,
-	// closed, merged, adopted) so the author's queue drops it.
+	// closed, merged, adopted) so the author's queue drops it. It also
+	// reports the end of a keep: a PR whose running fix task the sink kept
+	// through a check running again on the same head no longer waits on
+	// that check, so the queue drops it then too.
 	Resolve(ctx context.Context, owner, repo string, number int)
 }
 
@@ -1062,12 +1066,68 @@ func (c *Engine) withdrawNudge(ctx context.Context, store *stagelabels.Store, ke
 }
 
 // resolveNudge tells the sink a PR that was in stage 072 last cycle has
-// left it (new head went green, closed, merged, adopted).
-func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had bool, obs stageObservation) {
-	if c.contributorNudge == nil || !had || rec.Stage != stagelabels.ReturnedToContributor {
+// left it (new head went green, closed, merged, adopted), and reports the
+// follow-up the keep owes: a PR whose running fix task the sink kept
+// because a check started again on the same head (fixRunsWhileChecksPending
+// in the dashboard hub) has stopped waiting on that check — it left
+// ReviewPending, or stays there for a reason that no longer waits on a
+// check, or the check it waits on runs on a newer head. The checks
+// finished, so the task ends and its push key is revoked instead of
+// waiting out the worker's lease, which let a worker push a new head over
+// a green or reviewed one (review of hivecommons/hive#27141). The stage
+// pass notes its activity — the PR's own head — before it calls this, so
+// the head-move report is judged against the head the pass just saw, not
+// the one the pass before it did.
+func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had bool, next stagelabels.Stage, obs stageObservation) {
+	if c.contributorNudge == nil || !had {
+		return
+	}
+	if rec.Stage != stagelabels.ReturnedToContributor && !leftReviewPendingAfterPendingCheck(rec, next, obs) {
 		return
 	}
 	c.contributorNudge.Resolve(ctx, obs.Owner, obs.Repo, obs.Number)
+}
+
+// leftReviewPendingAfterPendingCheck reports that rec sat in ReviewPending
+// only because a check started again on a head that had just left 072 (the
+// trailing hop came from 072 with a reason that waits on a check, the move
+// the sink keeps a running fix task for), and that wait is over. It is
+// over when the pass moves the PR anywhere but back to 072 (the head is as
+// red as it was, so the task goes on) or to ReviewPending itself while a
+// check still runs on the head the keep was granted for. A PR that stays
+// at ReviewPending for a reason that no longer waits on a check — a green
+// head waiting only on review reads review-gate:…, and a same-stage reason
+// change appends no hop, so the trailing hop still names the finished
+// check; a pending reason rewritten to ci-reporting-unverified after an
+// API read error still waits, while a confirmed ci-reporting-stalled check
+// has stopped without a verdict — or whose check now runs on a head the
+// keep was not granted for is reported. next is the stage the pass moved
+// the PR to, or None when the PR left the ladder entirely (merged,
+// closed); obs carries the head and reason this pass classified the PR at
+// next, which is what the stage pass writes to the record the sink reads.
+// The reason judgement is cistatus.ReasonAwaitsCheck, the same one the
+// hub's keep (fixRunsWhileChecksPending) uses, so a removal this report
+// asks for is never re-kept.
+func leftReviewPendingAfterPendingCheck(rec stagelabels.Record, next stagelabels.Stage, obs stageObservation) bool {
+	if rec.Stage != stagelabels.ReviewPending || next == stagelabels.ReturnedToContributor || len(rec.History) == 0 {
+		return false
+	}
+	hop := rec.History[len(rec.History)-1]
+	if hop.Stage != stagelabels.ReviewPending || hop.From != stagelabels.ReturnedToContributor ||
+		!cistatus.ReasonAwaitsCheck(hop.Reason) {
+		return false
+	}
+	if next != stagelabels.ReviewPending {
+		return true
+	}
+	// Still at ReviewPending: the wait goes on only while a check is not
+	// yet finished on the head the keep was granted for. The reason this
+	// pass read names what the PR now waits on, and a head other than the
+	// hop's is not the head the kept dispatch works on.
+	if !cistatus.ReasonAwaitsCheck(obs.Reason) {
+		return true
+	}
+	return hop.Head != "" && obs.HeadSHA != "" && !strings.EqualFold(obs.HeadSHA, hop.Head)
 }
 
 // TrustedHuman071MarkerPrefix opens the one comment a trusted human author

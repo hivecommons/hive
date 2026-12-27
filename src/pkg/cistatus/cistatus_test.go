@@ -34,6 +34,36 @@ func TestReasonIsPending(t *testing.T) {
 	}
 }
 
+// TestReasonAwaitsCheck: every reason ReasonIsPending counts as waiting —
+// the checks are running, queued or not yet reported — except a confirmed
+// reporting stall, whose check has provably stopped. The keep/leave
+// decision on a running fix task hangs on this split (review of
+// hivecommons/hive#27141): an unverified read must keep what a running
+// check keeps, a confirmed stall must not.
+func TestReasonAwaitsCheck(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   bool
+	}{
+		{"", false},
+		{"check-pending", true},
+		{"status-pending", true},
+		{"required-check-pending:build", true},
+		{"pending: 2 checks queued", true},
+		{"required-check-missing:e2e", true},
+		{"ci-reporting-unverified:check=\"build\" head-read: api-http-502 (permission/rate-limit/unavailable; not a CI verdict) owner-action-required", true},
+		{"ci-reporting-stalled:check=\"build\" check-id=1 owner-action-required", false},
+		{"ci-unverified", false},
+		{"check-failing: lint", false},
+		{"review-gate:awaiting-review-approval", false},
+	}
+	for _, tc := range cases {
+		if got := ReasonAwaitsCheck(tc.reason); got != tc.want {
+			t.Errorf("ReasonAwaitsCheck(%q) = %v, want %v", tc.reason, got, tc.want)
+		}
+	}
+}
+
 func TestBlockedPullRequestTargetRun(t *testing.T) {
 	cases := []struct {
 		event, conclusion string

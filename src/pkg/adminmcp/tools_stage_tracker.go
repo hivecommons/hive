@@ -89,11 +89,14 @@ func stageTrackerReadSchema() map[string]any {
 		"author_kind":     map[string]any{"type": "string", "enum": stageTrackerAuthorKinds, "description": "The monitor's Author type: a person, a contributor's clanker or the hive."},
 		"filed_by":        map[string]any{"type": "string", "description": "The monitor's Filed by: the login that opened the item."},
 		"needs_attention": map[string]any{"type": "boolean", "description": "The monitor's Needs attention: asks for a decision, stalled, held, draft, needs-human or at a human-gated stage."},
+		"starred":         map[string]any{"type": "boolean", "description": "The monitor's Starred: items you starred (true) or did not star (false). Stars are per person, so this reads yours."},
 		"your_turn":       map[string]any{"type": "string", "enum": stageTrackerYourTurnArgs, "description": "The monitor's Your turn sub-filter; waiting_on_you=true is its All."},
 		"decisions":       map[string]any{"type": "string", "enum": stageTrackerDecisionArgs, "description": "The monitor's Decisions: awaiting (asks for a decision nobody has answered), acted (a person acted on it) or stuck (an answer that was not carried out)."},
 		"age":             map[string]any{"type": "string", "enum": stageTrackerAges, "description": "The monitor's Since: older than 1h, 1d or 1w (an issue from when it was opened, a pull request from its first commit), in its stage over stage-1h or stage-1d, or stale (past the stage dwell, or stalled)."},
 		"opened_since":    map[string]any{"type": "string", "description": "Only items opened at or after this RFC3339 time, or within a duration back from now such as 90m, 24h or 7d. With sort=newest it lists what is new."},
-		"sort":            map[string]any{"type": "string", "enum": stageTrackerSortArgs, "description": "newest (most recently opened first), waiting (longest wait first, items that need attention ahead) or number (repo and number, highest first). Unset keeps the board order, furthest along first."},
+		"sort":            map[string]any{"type": "string", "enum": stageTrackerSortArgs, "description": "The monitor's Sort: furthest (the board order, furthest along first; the default), progress (latest stage first, oldest first within a stage, held last), waiting (longest wait first, items that need attention ahead), newest (most recently opened first), number (repo and number, highest first), finisher (what the hive can finish on its own, then what waits on someone else, then what needs a person) or column (items in one column first; needs column)."},
+		"column":          map[string]any{"type": "string", "enum": stageTrackerColumns, "description": "With sort=column: the column whose items come first, attention first, then longest in its stage."},
+		"group":           map[string]any{"type": "string", "enum": stageTrackerGroupArgs, "description": "The monitor's Group: keeps the items of one repository or contributor together, largest group first, in the chosen sort within each, and adds groups[] with a count and a needs-attention count over every matched item."},
 		"dir":             map[string]any{"type": "string", "enum": stageTrackerDirArgs, "description": "Direction of sort; asc reverses it. Default desc."},
 		"view":            map[string]any{"type": "string", "enum": []string{stageTrackerViewSummary, stageTrackerViewFull}, "description": "summary (default) keeps the row's fields; full keeps every field, history and activity included."},
 		"recent":          map[string]any{"type": "boolean", "description": "Also return recently_merged and recently_closed: the PRs merged or closed in the last 30 minutes, capped by limit. For merges over a longer window use merged_prs_read."},
@@ -108,6 +111,26 @@ func delegatedDecisionStatusSchema() map[string]any {
 // applied by StageTrackerReadResult so the stage counts always describe the
 // whole board.
 func StageTrackerReadPath() string { return stageTrackerPath }
+
+// StageTrackerStarsPath is the second request stage_tracker_read makes, only
+// when the caller filters by starred: the caller's own starred items.
+func StageTrackerStarsPath(args map[string]any) (string, bool) {
+	_, ok := args["starred"].(bool)
+	return "/api/stars", ok
+}
+
+// StageTrackerWithStars adds a decoded GET /api/stars answer to a decoded GET
+// /api/stage-tracker answer, for StageTrackerReadResult.
+func StageTrackerWithStars(board, stars any) any {
+	body, ok := board.(map[string]any)
+	answer, isMap := stars.(map[string]any)
+	if !ok || !isMap {
+		return board
+	}
+	out := maps.Clone(body)
+	out[stageTrackerStarredKey] = answer["stars"]
+	return out
+}
 
 // DelegatedDecisionStatusPath is the GET a "Let hive decide" job is polled at.
 func DelegatedDecisionStatusPath(args map[string]any) (string, error) {
@@ -170,6 +193,9 @@ func stageTrackerReadResultAt(data any, args map[string]any, now time.Time) (any
 	if err != nil {
 		return refuse(err.Error())
 	}
+	if filter.hasStarred {
+		filter.stars = stageTrackerStrings(body[stageTrackerStarredKey])
+	}
 	repo := stringArg(args, "repo")
 	q := strings.ToLower(stringArg(args, "q"))
 	items, _ := body["items"].([]any)
@@ -203,7 +229,8 @@ func stageTrackerReadResultAt(data any, args map[string]any, now time.Time) (any
 		}
 		rows = append(rows, item)
 	}
-	filter.order(rows)
+	filter.order(rows, items)
+	groups := filter.groupRows(rows)
 	matched := make([]any, 0, len(rows))
 	for _, item := range rows {
 		// A copy: stage_chip must not be written into the caller's board.
@@ -227,6 +254,9 @@ func stageTrackerReadResultAt(data any, args map[string]any, now time.Time) (any
 		"matched":      total,
 		"offset":       offset,
 		"view":         view,
+	}
+	if groups != nil {
+		out["groups"] = groups
 	}
 	for _, k := range []string{"hive_id", "open_issues", "open_prs", "needs_human", "on_hold", "waiting_on_human"} {
 		if v, ok := body[k]; ok {
