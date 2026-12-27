@@ -132,7 +132,10 @@ func TestModelPreferenceReworkKeepNeedsPushCapableWorker(t *testing.T) {
 	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 	rework := rotationItem{Key: "myorg/repo1#40", Repo: "myorg/repo1", Source: rotationSourceRework}
 	lane := r.laneLocked(rotationTestRole)
-	lane.workers["bob-w1"] = &rotationWorker{login: "bob", rank: 0}
+	// The worker asked now, as Ask would have booked it: a worker whose last
+	// ask is older than the bound is expired, and a keep for a contributor
+	// with no worker left withholds nothing.
+	lane.workers["bob-w1"] = &rotationWorker{login: "bob", at: now, rank: 0}
 	lane.reserved[rework.Key] = &rotationReservation{item: rework, login: "bob", at: now, until: now.Add(time.Minute), rank: 0}
 	ask := func(canPush map[string]bool) rotationVerdict {
 		item := rework
