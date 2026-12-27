@@ -815,13 +815,15 @@
               // Instant behavior (no animation on load), but still routed
               // through the settle loop: first-load layout shifts the most
               // (deferred sections, images, async fetches all land late).
-              ocScrollToAgentDetail('instant');
+              if (typeof hamReloadPlaceOwns !== 'function' || !hamReloadPlaceOwns()) ocScrollToAgentDetail('instant');
             }
           });
         } else {
           const savedSection = _ocSectionFromHash();
           if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection); });
+            // A reload that returns to a tracker row keeps that row
+            // (tracker-reload-place.js); the section is only made active.
+            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }
       } else if (_ocSelectedAgent) {

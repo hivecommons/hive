@@ -1,0 +1,1 @@
+- Reloading the dashboard returns to the Activity Monitor row you were reading, on the same page of the list and at the same height on screen, or to its nearest neighbour when the row is gone. This includes the reload Safari does by itself when a tab uses a lot of memory; before, the page landed at the top or the end. ([#27352](https://github.com/hivecommons/hive/issues/27352))
