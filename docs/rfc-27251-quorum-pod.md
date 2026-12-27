@@ -336,13 +336,14 @@ on the decisions below.
    above ("Replacement and restart"). The supervisor seam is
    `quorumproc.NewWithStart` (`src/pkg/meetings/quorumproc`), which takes any
    starter; the mode stays unreachable until slice 5. Two follow-ups from the
-   slice-1 review belong here and are not done yet: `call()` arms
-   its single retry only around the `tools/call` request, so a Quorum that
-   moves during `initialize` surfaces `errSessionExpired` for that one call
-   instead of a retry — fold a retry around `ensureInit`; and a request
-   already in flight when Quorum moves still goes to the old address (with
-   that Quorum's own token, so the pairing invariant holds), which matters
-   once a pod IP is recycled.
+   slice-1 review belong here. The first is done: `call()` used to retry only
+   around the `tools/call` request, so a Quorum that moved during `initialize`
+   surfaced `errSessionExpired` for that one call. It now opens a session on
+   the current Quorum when `ensureInit` reports the move, before any
+   `tools/call` is sent (`TestClientMovedDuringInitialize`). The second is
+   still open: a request already in flight when Quorum moves still goes to
+   the old address (with that Quorum's own token, so the pairing invariant
+   holds), which matters once a pod IP is recycled.
 5. **Config, gate and documentation.** `meetings.quorum.mode`, the gate at boot
    and on every write, and the operator guide. The mode becomes reachable only
    here.

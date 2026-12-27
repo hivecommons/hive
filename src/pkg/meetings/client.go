@@ -295,6 +295,11 @@ func (c *Client) Call(ctx context.Context, tool string, args, out any) error {
 
 func (c *Client) call(ctx context.Context, tool string, args, out any, beforeDispatch func() error) error {
 	ep, err := c.ensureInit(ctx)
+	if errors.Is(err, errSessionExpired) {
+		// Quorum moved while the session was being opened. No tools/call
+		// has been sent yet, so open one on the Quorum that is current now.
+		ep, err = c.initialize(ctx)
+	}
 	if err != nil {
 		return err
 	}
