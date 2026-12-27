@@ -1584,6 +1584,7 @@
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
     #activity-monitor-section { overflow-anchor: none; }
+    html.ham-view-pinned { overflow-anchor: none; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
     :root {
       --ham-tab-w: 30px;
@@ -36612,6 +36613,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
         if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (firstLoad) stageTrackerApplyUrlFilter();
+        if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -78520,7 +78522,7 @@ function burnAreaChart() {
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null, pin: typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -78584,7 +78586,10 @@ function burnAreaChart() {
       // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
       // one owner of the scroll position. It holds the row against its own
       // remembered target, so applying this anchor too would count the same
-      // shift twice.
+      // shift twice. It is told where the window was when this anchor was
+      // captured: the re-render in between can leave the window somewhere
+      // else (WebKit resets it to 0), and that is not the viewer scrolling.
+      if (typeof hamViewPinSince === 'function') hamViewPinSince(anchor);
       if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinApply(); return; }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
@@ -78846,13 +78851,15 @@ function burnAreaChart() {
               // Instant behavior (no animation on load), but still routed
               // through the settle loop: first-load layout shifts the most
               // (deferred sections, images, async fetches all land late).
-              ocScrollToAgentDetail('instant');
+              if (typeof hamReloadPlaceOwns !== 'function' || !hamReloadPlaceOwns()) ocScrollToAgentDetail('instant');
             }
           });
         } else {
           const savedSection = _ocSectionFromHash();
           if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection); });
+            // A reload that returns to a tracker row keeps that row
+            // (tracker-reload-place.js); the section is only made active.
+            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }
       } else if (_ocSelectedAgent) {
@@ -80286,11 +80293,19 @@ function burnAreaChart() {
     // A data refresh can re-sort the list (a row was acted on and sorted to
     // the top, a sort key changed): following a row that changed order
     // against its neighbours would drag the whole view after it, so such a
-    // row is skipped for the first candidate that stayed in place, unless
-    // it is the row with its menu open, which is followed wherever the
-    // refresh put it. A row that only grew or shrank did not change order
-    // and is still followed.
-    function hamViewPinDelta(cands, topOf, scrolled) {
+    // row is skipped for the candidate that stayed in place.
+    // That includes the row the viewer pressed, focused or left the pointer
+    // on: a row action changes the row's state, the refresh that follows the
+    // result toast re-sorts it (often to the head of the list), and following
+    // it there threw the reader thousands of pixels away from where they
+    // were (hivecommons/hive#27307). Only the row an open row menu hangs on
+    // (held) is followed wherever the refresh put it, so the menu stays on
+    // its row. A row that only grew or shrank did not change order and is
+    // still followed.
+    // Rows whose positions changed by the same amount, to within this many
+    // pixels, moved together (layout rounds each row to a fraction of one).
+    const HAM_VIEW_PIN_TOGETHER_PX = 2;
+    function hamViewPinDelta(cands, topOf, scrolled, view) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
@@ -80322,8 +80337,32 @@ function burnAreaChart() {
           stayed.splice(worst, 1);
         }
       }
-      const hit = stayed[0];
-      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
+      const off = Number(scrolled) || 0;
+      // How far a row is from where it was, the viewer's own scrolling netted out.
+      const shift = a => a.top - (a.c.top - off);
+      let hit = stayed[0];
+      // A re-sort alone is not a reason to scroll. When rows sort from the
+      // screen to above its first rows, those first rows stayed in order and
+      // are pushed down by what landed above them: holding them scrolls the
+      // page by that much and moves everything below, which had not moved.
+      // Measured on a replay of a live hive with nobody touching the page:
+      // three rows sorted above the two at the head of the screen, the six
+      // rows under them stood still, and the page scrolled 261px down to
+      // hold the two (463px up before #27307, which followed one of the
+      // three). So after a re-sort, when more of the rows on screen have not
+      // moved at all than would be held by following the anchor, the page is
+      // left where it is and the first of those rows becomes the anchor
+      // (hivecommons/hive#27337). view is the part of the viewport the list
+      // shows in ({ top, bottom }); without it every candidate counts.
+      if (stayed.length < live.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX) {
+        const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
+        const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
+        const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
+        const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        if (still.length > held.length) hit = still[0];
+      }
+      return { key: hit.c.key, delta: shift(hit) };
     }
 
     function hamViewPinPanel() {
@@ -80403,6 +80442,29 @@ function burnAreaChart() {
     // moment the menu closes — the refresh that answers the action the menu
     // was used for does not chase the row (hivecommons/hive#27307).
     function hamViewPinCapture(keepKey) {
+      const pin = hamViewPinMeasure(keepKey);
+      hamViewPinOwn();
+      return pin;
+    }
+    // While a tracker row is pinned the pin is the one owner of the scroll
+    // position for the whole page, so the browser's own scroll anchoring
+    // stands down everywhere (html.ham-view-pinned in css/tracker.css), not
+    // only inside the monitor. With the monitor alone excluded the browser
+    // still anchors on a node outside it, and the pin cannot tell that
+    // adjustment from the viewer scrolling. Measured in WebKit after a full
+    // re-render: the browser moved the window 995px with the list on screen
+    // and then one row's height on every arrival above, each time moving the
+    // rows the reader was on (hivecommons/hive#27337). The class is only
+    // written when the answer changes.
+    let _hamViewPinOwning = false;
+    function hamViewPinOwn() {
+      const on = !!_hamViewPin;
+      if (on === _hamViewPinOwning) return;
+      _hamViewPinOwning = on;
+      const root = typeof document !== 'undefined' ? document.documentElement : null;
+      if (root && root.classList) root.classList.toggle('ham-view-pinned', on);
+    }
+    function hamViewPinMeasure(keepKey) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -80422,6 +80484,30 @@ function burnAreaChart() {
     // True while a tracker row is the viewer's anchor: the section anchors
     // (captureScrollAnchor, the scroll stabilizer) stand down for it.
     function hamViewPinActive() { return !!_hamViewPin; }
+    // The pin as it stands, for a caller that notes where the window is at
+    // the start of its own work (captureScrollAnchor) and hands that back in
+    // hamViewPinSince when the work is done.
+    function hamViewPinCurrent() { return _hamViewPin; }
+    // mark is { scrollY, pin } from the start of the caller's task. The
+    // viewer cannot scroll in the middle of a task, so if the window is
+    // somewhere else now the browser put it there, and that is a shift to
+    // correct like any other, not scrolling to be left alone. Measured in
+    // WebKit: while a full status frame re-renders the page the window is
+    // reset to 0 (Chromium keeps its offset), the pin read those 10,000px
+    // as the viewer's own scrolling, and the reader was left at the top of
+    // the dashboard (hivecommons/hive#27337). The pin's baseline is moved by
+    // what the browser did, so the next correction undoes it. Only while the
+    // pin is still the one the mark was taken with: a correction since then
+    // has measured afresh. Returns the pixels the browser moved the window.
+    function hamViewPinSince(mark) {
+      const pin = _hamViewPin;
+      if (!pin || !mark || mark.pin !== pin || !Number.isFinite(mark.scrollY)) return 0;
+      mark.pin = null;
+      const forced = window.scrollY - mark.scrollY;
+      if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
+      pin.scrollY += forced;
+      return forced;
+    }
     // True for the scroll event the pin's own correction produced. The row
     // menu closes on a window scroll; a correction keeps the row (and so the
     // menu on it) exactly where it was, so it is not a reason to close.
@@ -80445,8 +80531,8 @@ function burnAreaChart() {
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
-      if (!panel) { _hamViewPin = null; return 0; }
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
+      if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
       if (!hit) { hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
@@ -80553,6 +80639,161 @@ function burnAreaChart() {
     if (typeof document !== 'undefined') {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamViewPin);
       else queueMicrotask(initHamViewPin);
+    }
+    // ── Activity Monitor reload place ───────────────────────────────────
+    // A reload returns to the row the reader was on (hivecommons/hive#27352).
+    // Safari reloads a tab by itself when it uses a lot of memory, and the
+    // browser's own scroll restoration cannot help here: it runs while the
+    // list is still a skeleton, so WebKit lands at the top of the page and
+    // Chromium at the end of the short document.
+    //
+    // While a tracker row is on screen, the view pin's candidates (row key,
+    // owner/repo/kind#number, and offset from the top of the viewport, best
+    // first) are kept in sessionStorage. They are written while the page is
+    // open, not only when it closes, because a tab the browser kills gets no
+    // pagehide. After the reload the first of them the tracker draws is put
+    // back at its offset, and held there while the rest of the page loads;
+    // then the view pin has it. When none of them is drawn on the page the
+    // reload lands on, the page goes to the head of the monitor; other
+    // pages are not searched. The reader's first own input ends all of it.
+    const HAM_RELOAD_PLACE_KEY = 'hive.tracker.place';
+    const HAM_RELOAD_PLACE_SAVE_DELAY_MS = 250;
+    // The list also changes under a reader who does not scroll.
+    const HAM_RELOAD_PLACE_SAVE_EVERY_MS = 5000;
+    // How long the row is held after the first live payload is drawn: the
+    // sections above the monitor fill in over the first seconds.
+    const HAM_RELOAD_PLACE_SETTLE_MS = 3000;
+    // Give up when no live payload has arrived after this long.
+    const HAM_RELOAD_PLACE_WAIT_MS = 30000;
+    // Both are counted in drawn frames, each worth at most this much, so a
+    // tab that reloads in the background still restores when it is shown.
+    const HAM_RELOAD_PLACE_FRAME_MAX_MS = 100;
+    const HAM_RELOAD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    let _hamReloadPlace = null;
+    let _hamReloadPlacePending = false;
+    let _hamReloadPlaceClock = { last: 0, waited: 0, held: 0 };
+    let _hamReloadPlaceSaveTimer = 0;
+    let _hamReloadPlaceSaved = '';
+
+    // Pure: the stored place, or null when it is missing, malformed or was
+    // written for another address (a deep link opened in the same tab says
+    // where to go itself).
+    function hamReloadPlaceParse(text, url) {
+      let p = null;
+      try { p = JSON.parse(text || 'null'); } catch (e) { return null; }
+      if (!p || typeof p !== 'object' || p.url !== url || !Array.isArray(p.rows)) return null;
+      const rows = p.rows.filter(r => r && typeof r.key === 'string' && r.key && Number.isFinite(r.top)).map(r => ({ key: r.key, top: r.top }));
+      return rows.length ? { url, page: Math.max(1, Math.floor(Number(p.page)) || 1), rows } : null;
+    }
+    // Pure: what to store for a view pin, or '' when no tracker row is being
+    // read. Offsets are brought up to date with what the window scrolled
+    // since the pin was measured.
+    function hamReloadPlaceText(pin, scrollY, page, url) {
+      if (!pin || !pin.cands || !pin.cands.length || !(scrollY > 0)) return '';
+      const off = scrollY - pin.scrollY;
+      return JSON.stringify({ url, page: Number(page) || 1, rows: pin.cands.map(c => ({ key: c.key, top: Math.round((c.top - off) * 10) / 10 })) });
+    }
+
+    // Only while a place is stored is the browser's restoration switched off;
+    // the setting belongs to the history entry, so it is already in force
+    // when the reload starts. Everywhere else the browser keeps doing it.
+    function hamReloadPlaceBrowser(mode) {
+      try { if ('scrollRestoration' in history && history.scrollRestoration !== mode) history.scrollRestoration = mode; } catch (e) { /* not allowed here */ }
+    }
+    function hamReloadPlaceSave() {
+      if (_hamReloadPlaceSaveTimer) { clearTimeout(_hamReloadPlaceSaveTimer); _hamReloadPlaceSaveTimer = 0; }
+      // Still on the way back to the stored place: do not write over it.
+      if (_hamReloadPlacePending) return;
+      const text = hamReloadPlaceText(hamViewPinCurrent(), window.scrollY, _stageTrackerFilter.page, window.location.href);
+      if (text === _hamReloadPlaceSaved) return;
+      try {
+        if (text) sessionStorage.setItem(HAM_RELOAD_PLACE_KEY, text); else sessionStorage.removeItem(HAM_RELOAD_PLACE_KEY);
+        _hamReloadPlaceSaved = text;
+        hamReloadPlaceBrowser(text ? 'manual' : 'auto');
+      } catch (e) { /* private mode / quota */ }
+    }
+    function hamReloadPlaceQueueSave() {
+      if (!_hamReloadPlaceSaveTimer) _hamReloadPlaceSaveTimer = setTimeout(hamReloadPlaceSave, HAM_RELOAD_PLACE_SAVE_DELAY_MS);
+    }
+
+    // True when this load goes back to a row: the first status frame's
+    // scroll to the section or agent in the address (refresh.js) stands down.
+    function hamReloadPlaceOwns() { return !!_hamReloadPlace; }
+    // The page number is not part of the saved filter, so the row's page is
+    // put back here, once, after the first load read the filter.
+    function hamReloadPlacePage() {
+      if (_hamReloadPlacePending) _stageTrackerFilter.page = _hamReloadPlace.page;
+    }
+    // ... and again on every frame while the restore is pending: a render
+    // that runs before the stars or the viewer login arrived matches
+    // nothing and clamps the page number back to 1 (renderStageTracker
+    // writes the clamped filter back), which would lose the stored page.
+
+    // Put the first stored row that is drawn at its offset. False when none is.
+    function hamReloadPlaceApply() {
+      const panel = hamViewPinPanel();
+      const hit = panel ? hamViewPinDelta(_hamReloadPlace.rows, key => hamViewPinRowTop(panel, key), 0) : null;
+      if (!hit) return false;
+      if (Math.abs(hit.delta) >= 1) {
+        window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
+        // The pin measures afresh, or it would hold the rows where they were.
+        hamViewPinCapture();
+      }
+      return true;
+    }
+    function hamReloadPlaceEnd() {
+      if (!_hamReloadPlacePending) return;
+      _hamReloadPlacePending = false;
+      HAM_RELOAD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, hamReloadPlaceEnd, true));
+      hamReloadPlaceQueueSave();
+    }
+    function hamReloadPlaceFrame() {
+      if (!_hamReloadPlacePending) return;
+      if (_hamReloadPlace) _stageTrackerFilter.page = _hamReloadPlace.page;
+      const c = _hamReloadPlaceClock, now = performance.now();
+      const spent = c.last ? Math.min(HAM_RELOAD_PLACE_FRAME_MAX_MS, now - c.last) : 0;
+      c.last = now;
+      // Rows drawn from the cached payload count as soon as they are there;
+      // only a live payload with a row list can say that a row is gone: one
+      // that answers 'initializing', or without an items array, still draws
+      // the skeleton and proves nothing (renderStageTracker).
+      const payload = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
+      const live = !!_stageTrackerSig && !!payload && payload.status !== 'initializing' && Array.isArray(payload.items);
+      if (live) c.held += spent; else c.waited += spent;
+      const found = hamReloadPlaceApply();
+      // The first status frame's navigation still suspends the pin.
+      const navigating = typeof _hashScrollPending !== 'undefined' && _hashScrollPending;
+      if (c.held >= HAM_RELOAD_PLACE_SETTLE_MS && !navigating) {
+        hamReloadPlaceEnd();
+        if (!found) { _hamReloadPlace = null; ocScrollSectionIntoView('activity-monitor-section'); }
+        return;
+      }
+      if (c.waited >= HAM_RELOAD_PLACE_WAIT_MS) { hamReloadPlaceEnd(); return; }
+      requestAnimationFrame(hamReloadPlaceFrame);
+    }
+
+    function initHamReloadPlace() {
+      // A kiosk is a broadcast surface that nobody scrolls.
+      if (window.HIVE_KIOSK) return;
+      let text = '';
+      try { text = sessionStorage.getItem(HAM_RELOAD_PLACE_KEY) || ''; } catch (e) { /* storage denied */ }
+      _hamReloadPlace = hamReloadPlaceParse(text, window.location.href);
+      _hamReloadPlaceSaved = text;
+      hamReloadPlaceBrowser(_hamReloadPlace ? 'manual' : 'auto');
+      if (_hamReloadPlace) {
+        _hamReloadPlacePending = true;
+        HAM_RELOAD_PLACE_INPUTS.forEach(t => window.addEventListener(t, hamReloadPlaceEnd, { capture: true, passive: true }));
+        requestAnimationFrame(hamReloadPlaceFrame);
+      }
+      window.addEventListener('scroll', hamReloadPlaceQueueSave, { passive: true });
+      window.addEventListener('pagehide', hamReloadPlaceSave);
+      document.addEventListener('visibilitychange', function() { if (document.hidden) hamReloadPlaceSave(); });
+      dashboardSetInterval('tracker-reload-place', hamReloadPlaceSave, HAM_RELOAD_PLACE_SAVE_EVERY_MS);
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamReloadPlace);
+      else queueMicrotask(initHamReloadPlace);
     }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the

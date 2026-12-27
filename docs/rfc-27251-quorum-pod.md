@@ -1,7 +1,8 @@
 # RFC #27251: Run Quorum in its own pod
 
-Status: proposed. Only slices 1 (split the supervisor) and 2 (no proxy for
-Quorum calls) are implemented. The decisions belong on
+Status: proposed. Slices 1 (split the supervisor), 2 (no proxy for Quorum
+calls) and 4 (the pod runner) are implemented; slice 3 waits on #27252, and
+slices 5 and 6 wait on the decisions below. The decisions belong on
 [#27251](https://github.com/hivecommons/hive/issues/27251); per the
 [RFC process](../src/docs/rfc-process.md), the issue is where they are made
 and this page is the design record behind them. It checks the proposal against
@@ -51,7 +52,7 @@ open:
 | Supervisor seam | `quorumSupervisor` in `src/cmd/hive/meetingswire.go` | Yes, since slice 1: the client reads `Endpoint()` on every call, so it follows a pod's address. |
 | Hive's own image, by digest | `resolveHiveImagePlan` in `src/crux/kubejob/relays.go` | Yes. |
 | Roles | `sandbox-job-rbac.yaml`, `sandbox-job-copy-rbac.yaml` | Yes, no new verb. |
-| Orphan sweep | `src/crux/kubejob/sweep.go` | No. It skips Jobs whose agent label does not end in `-sandbox` or `-verify`. |
+| Orphan sweep | `src/crux/kubejob/sweep.go` | No. It skips Jobs whose agent label does not end in `-sandbox` or `-verify`. Since slice 4 that is enough: the pod runner's boot takeover lists `hive-quorum-*` Jobs itself and removes the stale ones, so the sweep never needs to know about them. |
 | Listen validation | `validateMeetingsListen` in `src/pkg/config/meetings_config.go` | Keep it for the child-process mode. Pod mode does not use `listen`. |
 
 ## The gate
@@ -149,12 +150,25 @@ recover the token of a running Quorum, so it replaces it:
    Jobs, the new one waits for it, and the claim is held across the whole
    delete-and-create sequence, because list-then-create is not atomic and two
    processes would otherwise each create a Job on the same bot token. Then list
-   Jobs with hive's `managed-by` label and delete every `hive-quorum-*`. The
-   claim mechanism, and any RBAC it needs, is decided in slice 4; a new verb
-   there would change the roles row in "What exists today", and refusing pod
-   mode while two hive processes overlap is the fallback if no claim is
-   acceptable. The plain `src/deploy/k8s` Deployment uses `Recreate`, so its
-   pods never overlap.
+   Jobs with hive's `managed-by` label and delete every `hive-quorum-*`.
+
+   The claim (decided in slice 4, `src/crux/kubejob/quorumpod.go`): the Job
+   NAME is the claim. It is derived from the hive id, so it is the same for
+   every manager of one spoke, and the API server admits only one Job per
+   name — the create itself is atomic, which holds the claim across the whole
+   delete-and-create sequence. The manager annotation
+   (`hive.kubestellar.io/quorum-manager`) names the hive pod holding it, as
+   `<pod name>/<pod uid>`. A starting process lists `hive-quorum-*` Jobs and,
+   for each: its own earlier Job goes (the token went with its Secret); a Job
+   whose manager pod no longer exists, or whose uid differs, is stale and
+   goes; a Job whose manager still lives is waited for, never deleted, and a
+   start that still finds it after the takeover timeout defers with an error
+   naming the manager (the supervisor retries). A create that loses the race
+   (HTTP 409) reads the winner's annotation and defers the same way, so two
+   managers never delete-and-create against each other. This needs no RBAC
+   verb the kick launcher does not already hold, so the roles row in "What
+   exists today" stands. The plain `src/deploy/k8s` Deployment uses
+   `Recreate`, so its pods never overlap.
 2. Wait until their pods are gone. Quorum holds a Discord gateway session, and
    a second one on the same bot token would receive the same `/hive join`.
 3. Create, resume and dial the new Job, then update the client's address.
@@ -315,13 +329,21 @@ on the decisions below.
 4. **The pod runner.** The manifest, the Secret, the policy, and replacement on
    boot and failure, against a fake API server. This slice also decides the
    ownership claim that keeps a surge rollout to one manager, and any RBAC it
-   needs. Two follow-ups from the slice-1 review belong here: `call()` arms
-   its single retry only around the `tools/call` request, so a Quorum that
-   moves during `initialize` surfaces `errSessionExpired` for that one call
-   instead of a retry — fold a retry around `ensureInit`; and a request
-   already in flight when Quorum moves still goes to the old address (with
-   that Quorum's own token, so the pairing invariant holds), which matters
-   once a pod IP is recycled.
+   needs. Done: `Launcher.StartQuorumPod` in `src/crux/kubejob/quorumpod.go`
+   builds the suspended Job, its owned Secret and ingress-only policy, resumes
+   it and dials the pod IP; `QuorumPod` watches the Job and stops by deleting
+   it and waiting out its pods; the takeover and the name-as-claim are decided
+   above ("Replacement and restart"). The supervisor seam is
+   `quorumproc.NewWithStart` (`src/pkg/meetings/quorumproc`), which takes any
+   starter; the mode stays unreachable until slice 5. Two follow-ups from the
+   slice-1 review belong here. The first is done: `call()` used to retry only
+   around the `tools/call` request, so a Quorum that moved during `initialize`
+   surfaced `errSessionExpired` for that one call. It now opens a session on
+   the current Quorum when `ensureInit` reports the move, before any
+   `tools/call` is sent (`TestClientMovedDuringInitialize`). The second is
+   still open: a request already in flight when Quorum moves still goes to
+   the old address (with that Quorum's own token, so the pairing invariant
+   holds), which matters once a pod IP is recycled.
 5. **Config, gate and documentation.** `meetings.quorum.mode`, the gate at boot
    and on every write, and the operator guide. The mode becomes reachable only
    here.
