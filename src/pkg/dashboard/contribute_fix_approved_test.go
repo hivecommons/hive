@@ -23,6 +23,8 @@ func TestFixRecoverLeavesAnApprovedHeadAlone(t *testing.T) {
 		{"approval on this head answers the review", askedForChanges, head, review.HumanChangeRequestKindApprove, 0},
 		{"approval on an older head", askedForChanges, "older1", review.HumanChangeRequestKindApprove, 1},
 		{"instruction to change this head", askedForChanges, head, review.HumanChangeRequestKindChanges, 1},
+		{"approval does not clear a GitHub review in the contributor lane", reworkReasonLaneChanges, head, review.HumanChangeRequestKindApprove, 1},
+		{"approval does not clear a maintainer's GitHub review", stagelabels.LaneReasonHumanChangesRequested, head, review.HumanChangeRequestKindApprove, 1},
 		{"approval does not fix a conflict", "conflicting", head, review.HumanChangeRequestKindApprove, 1},
 	} {
 		hub, _, store := reworkHub(t)

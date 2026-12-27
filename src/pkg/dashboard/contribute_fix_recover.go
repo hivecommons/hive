@@ -255,11 +255,12 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 				continue
 			}
 		}
-		if stageReasonChangesRequested(ai.Record.Reason) &&
+		if reasonIsReviewerVerdict(ai.Record.Reason) &&
 			review.HumanApprovalFor(h.directionRequestsStore(), h.canonicalRepoKey(repo), number, ai.Record.TakeoverClock().Head) != nil {
-			// A person approved this head after the review asked for changes,
-			// so nobody owes a push. The record stays at 072 until the next
-			// stage pass reads the approval.
+			// A person approved this head over the reviewer's verdict, so
+			// nobody owes a push. The record stays at 072 until the next
+			// stage pass reads the approval. A person's standing GitHub
+			// review still blocks the merge, so that ask is requeued.
 			continue
 		}
 		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {
