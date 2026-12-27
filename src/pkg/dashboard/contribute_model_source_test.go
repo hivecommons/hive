@@ -91,21 +91,26 @@ func authWithModelSource(t *testing.T, s *Server, ts *httptest.Server, username,
 	return conn, reg
 }
 
-// settleReadLoop proves the read loop has finished dispatching a frame — and
-// with it every side effect that frame's handler performs — before the caller
-// moves on (#26292). Frames dispatch sequentially on the read loop, so a pong
-// for a ping sent after a terminal frame's run record was observed proves the
-// frame's handler has returned. Without the barrier, a handler preempted
-// between its run-record append and its profile save (both in
-// handleTaskComplete/handleTaskFailed, in that order) resumes after the next
-// loop iteration's setupWSTest has switched HIVE_CONTRIBUTORS_DIR to a fresh
-// directory; the profile save resolves the store through the env var at call
-// time, so it writes this iteration's profile clone — same username, prior
-// contributor id, prior token hash — into the fresh directory. The next
-// iteration's register then answers "Already registered" with no token (or the
-// handshake rejects the mismatched hash), which reads as a fast, sporadic
-// "no live connection" only on loaded runners, where the preemption window is
-// wide enough to hit. A deterministic barrier, not a fixed sleep.
+// settleReadLoop proves the read loop is idle before the caller moves on:
+// since #26207 only the liveness frames (ping/pong) are handled on the read
+// goroutine, so a pong for a ping sent after a terminal frame's run record
+// was observed proves the read loop has drained — NOT that the terminal
+// frame's handler has returned, because that frame runs on the connection's
+// worker goroutine (ws_inbox.go). A worker preempted between its run-record
+// append and its profile save (both in handleTaskComplete/handleTaskFailed,
+// in that order) resumes after a later setupWSTest has switched
+// HIVE_CONTRIBUTORS_DIR to a fresh directory; the profile save resolves the
+// store through the env var at call time, so it writes the earlier case's
+// profile clone — same username, prior contributor id, prior token hash —
+// into the fresh directory. The next case's register then answers "Already
+// registered" with no token (or the handshake rejects the mismatched hash),
+// which reads as a fast, sporadic "no live connection" only on loaded
+// runners, where the preemption window is wide enough to hit. What
+// serializes that save against the next case's env switch is the subtest
+// teardown (hub Close, then waiting for every HandleWS — and with it its
+// worker — to unwind) running before t.Setenv restores the previous
+// directory: one subtest per case, never a flat loop reusing one username
+// (#27022). This barrier covers only what stays on the read loop.
 func settleReadLoop(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
 	const barrierSeq = 4242
@@ -232,52 +237,60 @@ func TestTerminalFrameStatusPreservesRecordedEvidence(t *testing.T) {
 		{"status lands beside preserved evidence", "", "http_403", "gpt-6.1-terra", "http_403"},
 		{"status updates on change", "http_403", "alias_ambiguous", "gpt-6.1-terra", "alias_ambiguous"},
 	} {
-		path := scratchRunLog(t)
-		s, ts := setupWSTest(t)
-		user := "terminalmodelstatus"
-		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra", tc.authStatus)
-		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-		holder.mu.Lock()
-		holder.currentTask = &WSTaskAssign{TaskID: "t-status-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
-		holder.mu.Unlock()
-		if err := conn.WriteJSON(WSMessage{
-			Type: "task_complete", Result: "completed", TaskID: "t-status-alias",
-			ModelSource: modelSourceRouterAlias, ResolvedModelStatus: tc.frameStatus,
-		}); err != nil {
-			t.Fatalf("%s: send task_complete: %v", tc.name, err)
-		}
-		var rec *TaskRunRecord
-		waitFor(t, func() bool {
-			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
-			if err != nil {
-				return false
+		// One subtest per case: its cleanups (hub Close, then waiting for
+		// every HandleWS — and with it the connection's worker — to unwind)
+		// run before the next case points HIVE_CONTRIBUTORS_DIR at a fresh
+		// dir. In one flat loop the previous case's task_complete handler
+		// could still be between its run-record append and its profile save
+		// (settleReadLoop's pong cannot see the worker, see its comment) and
+		// save this same user's profile into the next case's dir, whose
+		// register then answered "Already registered" with no token
+		// (hivecommons/hive#27022, the #26292 window again).
+		t.Run(tc.name, func(t *testing.T) {
+			path := scratchRunLog(t)
+			s, ts := setupWSTest(t)
+			user := "terminalmodelstatus"
+			conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra", tc.authStatus)
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			holder.mu.Lock()
+			holder.currentTask = &WSTaskAssign{TaskID: "t-status-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
+			holder.mu.Unlock()
+			if err := conn.WriteJSON(WSMessage{
+				Type: "task_complete", Result: "completed", TaskID: "t-status-alias",
+				ModelSource: modelSourceRouterAlias, ResolvedModelStatus: tc.frameStatus,
+			}); err != nil {
+				t.Fatalf("%s: send task_complete: %v", tc.name, err)
 			}
-			for i := range recs {
-				if recs[i].TaskID == "t-status-alias" {
-					rec = &recs[i]
-					return true
+			var rec *TaskRunRecord
+			waitFor(t, func() bool {
+				recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+				if err != nil {
+					return false
 				}
+				for i := range recs {
+					if recs[i].TaskID == "t-status-alias" {
+						rec = &recs[i]
+						return true
+					}
+				}
+				return false
+			}, "status run record")
+			settleReadLoop(t, conn)
+			holder.mu.Lock()
+			gotStatus, profStatus, profResolved := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus, holder.profile.ResolvedModel
+			holder.mu.Unlock()
+			if gotStatus != tc.wantStatus || profStatus != tc.wantStatus {
+				t.Errorf("%s: conn/profile status = %q/%q, want %q", tc.name, gotStatus, profStatus, tc.wantStatus)
 			}
-			return false
-		}, "status run record")
-		// The terminal frame's handler may still be between its run-record
-		// append and its profile save; settle it before this iteration's
-		// contributors dir stops being the env dir (#26292).
-		settleReadLoop(t, conn)
-		holder.mu.Lock()
-		gotStatus, profStatus, profResolved := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus, holder.profile.ResolvedModel
-		holder.mu.Unlock()
-		if gotStatus != tc.wantStatus || profStatus != tc.wantStatus {
-			t.Errorf("%s: conn/profile status = %q/%q, want %q", tc.name, gotStatus, profStatus, tc.wantStatus)
-		}
-		if profResolved != tc.wantResolved || rec.ResolvedModel != tc.wantResolved {
-			t.Errorf("%s: recorded evidence not preserved: profile %q run %q, want %q", tc.name, profResolved, rec.ResolvedModel, tc.wantResolved)
-		}
-		if rec.ResolvedModelStatus != tc.wantStatus {
-			t.Errorf("%s: booked status = %q, want %q", tc.name, rec.ResolvedModelStatus, tc.wantStatus)
-		}
-		conn.Close()
-		ts.Close()
+			if profResolved != tc.wantResolved || rec.ResolvedModel != tc.wantResolved {
+				t.Errorf("%s: recorded evidence not preserved: profile %q run %q, want %q", tc.name, profResolved, rec.ResolvedModel, tc.wantResolved)
+			}
+			if rec.ResolvedModelStatus != tc.wantStatus {
+				t.Errorf("%s: booked status = %q, want %q", tc.name, rec.ResolvedModelStatus, tc.wantStatus)
+			}
+			conn.Close()
+			ts.Close()
+		})
 	}
 }
 
@@ -396,7 +409,8 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 				return false
 			}, "terminal run record")
 			// The terminal frame's handler may still be between its run-record
-			// append and its profile save; settle it before this iteration's
+			// append and its profile save. This only drains the read loop; the
+			// subtest teardown is what waits for the handler before the
 			// contributors dir stops being the env dir (#26292).
 			settleReadLoop(t, conn)
 			if rec.Outcome != tc.wantOutcome {
@@ -515,12 +529,14 @@ func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
 			t.Errorf("%s: profile provenance = %q/%q, want %q/%q", user, profSrc, profRes, modelSourceRouterAlias, wantResolved)
 		}
 
-		// No run record may exist once the frame is fully handled. Frames
-		// dispatch sequentially on the read loop, so round-tripping a
-		// ping past the task_failed proves its handler has returned
-		// (and with it any run-ledger write it would have made) — a
-		// deterministic barrier, not a fixed sleep.
-		settleReadLoop(t, conn)
+		// No run record may exist once the frame is fully handled. The
+		// task_failed handler runs on the connection's worker goroutine
+		// (ws_inbox.go), which a ping round-trip does not wait for, so
+		// close the socket and wait for HandleWS to return: its
+		// stopInbound blocks until the worker has finished the handler,
+		// and with it any run-ledger write it would have made.
+		conn.Close()
+		s.contributeHub.handlers.Wait()
 		recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
 		if err != nil {
 			t.Fatalf("%s: read run log: %v", user, err)
