@@ -397,17 +397,24 @@ Secret. Treat the files as secrets. See
 
 #### With Forager
 
-[Forager](https://github.com/hivecommons/forager) is the desktop app that runs
-a relay for you. A role setting for it is proposed in
-[hivecommons/forager#293](https://github.com/hivecommons/forager/issues/293)
-and is not in a release yet. Once it is: in the **Choose a hive** window,
-under **Before you start**, type the role into the **Agent role** box (leave
-it empty for general work) and press **Start**. Forager passes the role to
-`hivectl` as `HIVE_AGENT_ROLE` and shows it with the relay's details.
+[Forager](https://github.com/hivecommons/forager) is a Linux desktop app that
+runs relays for you. It has no releases yet. What follows applies to its test
+builds, which [Testing Forager](https://github.com/hivecommons/forager/blob/main/docs/testing.md)
+shows how to install, and to builds from source.
 
-Forager runs one relay at a time. Until
-[hivecommons/forager#294](https://github.com/hivecommons/forager/issues/294)
-is done, start the second and later relays with `hivectl` as shown above.
+- **The first relay.** On the **Choose a hive** screen, under **Before you
+  start**, type the role into the **Agent role** box (leave it empty for
+  general work) and press **Start**. Forager remembers the role for that hive
+  and passes it to `hivectl` as `HIVE_AGENT_ROLE` each time it starts the
+  relay. A role you change while the relay runs is used at its next start.
+- **The second and later relays.** On the same screen, choose **Run more than
+  one relay**. On the **Your relays** screen, add a relay with its own name,
+  role, model and effort, then press **Start** on its row. To change
+  its role, remove the relay and add it again. The screen also lists named
+  relays of that hive that you started with `hivectl` as shown above.
+
+Forager's own guide has the details:
+[Run two or more ClankeRs with different roles](https://github.com/hivecommons/forager/blob/main/docs/using-forager.md#run-two-or-more-clankers-with-different-roles).
 
 ### Check that each relay got its role
 
