@@ -2841,11 +2841,23 @@ contribute-hive backend="" mode="docker": check-version
           ;;
         openhands)
           # OpenHands keeps provider credentials in agent_settings.json under
-          # OPENHANDS_PERSISTENCE_DIR (default ~/.openhands). Stage it when
-          # present; LLM_* env vars are forwarded separately below.
+          # OPENHANDS_PERSISTENCE_DIR (default ~/.openhands). Stage ONLY that
+          # file, never the directory: ~/.openhands also holds conversations/,
+          # a full JSON transcript of every session the contributor has run
+          # on this machine (src/crux/agent/repeat_failure_openhands.go
+          # parses it) — the same transcript exposure #7836 closed for
+          # ~/.claude (#27282). LLM_* env vars are forwarded separately below.
           OPENHANDS_DIR="${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}"
           if [ -f "${OPENHANDS_DIR}/agent_settings.json" ]; then
-            stage_copy "${OPENHANDS_DIR}" ".openhands"
+            mkdir -p "${CLI_STAGE}/.openhands"
+            if cp -p "${OPENHANDS_DIR}/agent_settings.json" "${CLI_STAGE}/.openhands/agent_settings.json" 2>/dev/null; then
+              echo "Staged:    agent_settings.json from ${OPENHANDS_DIR} (allowlist: agent_settings.json; conversations/ stays on the host)"
+            else
+              # A failed copy must not be silent (#27285 review): the launch
+              # still mounts the (empty) staged directory, so say so rather
+              # than let the contributor discover an unauthenticated run.
+              echo "Staged:    nothing from ${OPENHANDS_DIR} (agent_settings.json could not be copied: the container starts without the saved setup)"
+            fi
             CLI_MOUNTS="-v ${CLI_STAGE}/.openhands:/home/dev/.openhands${VOLSUF}"
           fi
           ;;
@@ -3982,6 +3994,19 @@ contribute-k8s-brokered namespace="hive-clanker":
     #!/usr/bin/env bash
     set -euo pipefail
     exec bash "{{justfile_directory()}}/bin/clanker-brokered-k8s.sh" "{{namespace}}"
+
+# Generate a BROKERED contributor relay workload (hivecommons/hive#26330; the
+# relay half of src/docs/clanker-isolation.md): a broker pod whose relay
+# container keeps the websocket and every credential, and task pods that run
+# the coding CLI holding none. Opt-in; a relay that does not set
+# HIVE_CONTRIBUTOR_REMOTE_TASKS=1 is unchanged. Reads HIVE_HUB and
+# HIVE_BROKER_MODEL_URL; see bin/clanker-relay-brokered-k8s.sh.
+# Usage: just contribute-k8s-brokered-relay            (default namespace: hive-clanker)
+#        just contribute-k8s-brokered-relay my-namespace >manifests.yaml
+contribute-k8s-brokered-relay namespace="hive-clanker":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec bash "{{justfile_directory()}}/bin/clanker-relay-brokered-k8s.sh" "{{namespace}}"
 
 # Print ONE Kubernetes worker manifest for a Clanker agent role, parametrised
 # by the role (hivecommons/hive#26319 step 8: one worker manifest template for
