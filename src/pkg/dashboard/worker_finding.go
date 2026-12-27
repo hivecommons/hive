@@ -437,7 +437,11 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
-			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) {
+			// A "blocked" report on an issue the board already shows waiting for
+			// an open issue or pull request asks nobody: the hive offers the
+			// issue again when that is done (hivecommons/hive#27312).
+			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) &&
+				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}

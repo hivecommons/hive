@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.441.1)
+
+### Changed
+
+- Hive's Quorum client and its health checks no longer route through `HTTP_PROXY`, so the per-boot bearer token and meeting content always go straight to Quorum; nothing changes for today's loopback Quorum, and this prepares running Quorum in its own pod ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
+### Fixed
+
+- Tagged Release now creates the ephemeral `release-gate/v<version>` scratch ref through the GitHub API, at the release-line commit the release commit is built on, before pushing the release commit onto it — the push updates an existing ref instead of creating a new one, so GitHub's workflow-file check no longer times out and a release is no longer wedged at the scratch-push step ([#27069](https://github.com/hivecommons/hive/issues/27069)).
+- A hive agent can no longer claim an issue that a lane worker already holds; before, both worked it, opened two pull requests, and the issue could be parked as if two workers had given up. ([#27288](https://github.com/hivecommons/hive/issues/27288))
+
+## 2026-12-27 (v6.441.0)
+
+### Added
+
+- Added an opt-in brokered contributor relay (`just contribute-k8s-brokered-relay`, `HIVE_CONTRIBUTOR_REMOTE_TASKS=1`): the hub websocket and every credential stay in a broker pod while each task's coding CLI runs in a task pod that holds none, using GitHub and the model only through the broker, scoped to the task's repositories ([#26330](https://github.com/hivecommons/hive/issues/26330)). It runs GitHub work only and declines Forgejo assignments (`forgejo_remote_tasks`).
+
+### Fixed
+
+- A lane worker keeps its claim when the hive only withholds the issue, for example while the worker's own pull request is open; before, the claim was released as if the issue had closed. ([#27287](https://github.com/hivecommons/hive/issues/27287))
+
+### Security
+
+- OpenHands relays no longer copy the whole `~/.openhands` into the agent container: `just contribute-hive openhands` and `hivectl relay start` stage only `agent_settings.json`, so `~/.openhands/conversations` — a full JSON transcript of every session the contributor has run on the machine — stays on the host and out of reach of an `--always-approve` agent working on third-party repositories, the same exposure #7836 closed for `~/.claude` ([#27282](https://github.com/hivecommons/hive/issues/27282)).
+
+## 2026-12-27 (v6.440.2)
+
+### Fixed
+
+- `hivectl hives add <hive> --relay <name> --backend bob` no longer asks for a model, because Bob picks its own and a made-up one was reported to the hub as Bob's, and starting that relay ignores an `AGENT_MODEL` exported in the shell; an older hivectl cannot read a profiles file with such a relay ([#27258](https://github.com/hivecommons/hive/issues/27258)).
+- The "Show who got work" button in the Hub settings now carries an experience tier like the settings next to it, which also clears a dashboard check that failed on every pull request. ([#27293](https://github.com/hivecommons/hive/issues/27293))
+
 ## 2026-12-27 (v6.440.1)
 
 ### Fixed

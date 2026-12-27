@@ -455,3 +455,47 @@ func TestMeetingsSettingsDurableURLs(t *testing.T) {
 		t.Fatalf("env override %+v", got)
 	}
 }
+
+// TestMeetingsSettingsServiceModels covers meetings.transcribe_model and
+// meetings.tts_model (hivecommons/hive#27113): saved to hive.yaml like the
+// service URLs, cleared by an empty string (Quorum then keeps its own
+// default), and shadowed by their env overrides, which the response reports.
+func TestMeetingsSettingsServiceModels(t *testing.T) {
+	s, deps := apiServer(t)
+	rec := meetingsOwnerPost(s, "/api/meetings/settings", `{"transcribe_model":"whisper-large-v3","tts_model":"kokoro-v1_0"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("post = %d %s", rec.Code, rec.Body.String())
+	}
+	var got MeetingsSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TranscribeModel != "whisper-large-v3" || got.TTSModel != "kokoro-v1_0" {
+		t.Fatalf("response %+v", got)
+	}
+	if !got.RestartRequired {
+		t.Fatal("saving a model must report restart_required")
+	}
+	if deps.Config.Meetings.TranscribeModel != "whisper-large-v3" || deps.Config.Meetings.TTSModel != "kokoro-v1_0" {
+		t.Fatalf("config not persisted: %+v", deps.Config.Meetings)
+	}
+	if got.Effective["meetings.transcribe_model"] != "whisper-large-v3" || got.Effective["meetings.tts_model"] != "kokoro-v1_0" {
+		t.Fatalf("effective models: %+v", got.Effective)
+	}
+	// An empty string clears a saved model, so Quorum keeps its own default.
+	if rec := meetingsOwnerPost(s, "/api/meetings/settings", `{"tts_model":""}`); rec.Code != http.StatusOK {
+		t.Fatalf("clear = %d %s", rec.Code, rec.Body.String())
+	}
+	if deps.Config.Meetings.TTSModel != "" {
+		t.Fatalf("tts model not cleared: %q", deps.Config.Meetings.TTSModel)
+	}
+	// Env wins over the saved value, and the response says so.
+	t.Setenv("HIVE_MEETINGS_TRANSCRIBE_MODEL", "env-whisper-model")
+	rec = doOwnerGet(s, "/api/meetings/settings")
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TranscribeModel != "env-whisper-model" || !got.TranscribeModelEnvOverride {
+		t.Fatalf("env override %+v", got)
+	}
+}
