@@ -220,6 +220,7 @@
           "StrictAttribution": null,
           "AutoMerge": null,
           "MaintainerPolicy": "",
+          "AskWait": "",
           "CloseSuperseded": "",
           "PersonAfter": "",
           "PersonGrace": "",
