@@ -3,6 +3,7 @@ package ailogin
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,47 @@ exit 1
 	}
 	if !strings.Contains(loginErr.Detail, "Couldn't log in") {
 		t.Errorf("Detail = %q, want claude's own message", loginErr.Detail)
+	}
+}
+
+// TestRunSucceedsWhenTheCodeArrivesAfterClaudeSignedIn: claude signed in by
+// itself and exited just before the pasted code was written to it. The write
+// fails, but the login is there. The background sleep keeps claude's output
+// open, so Run cannot see the exit there before the code arrives.
+func TestRunSucceedsWhenTheCodeArrivesAfterClaudeSignedIn(t *testing.T) {
+	login, dir := writeFakeCLIScript(t, `#!/bin/sh
+printf 'https://claude.ai/oauth/authorize?z-own\n'
+printf 'Paste code here if prompted > '
+dir=$(dirname "$0")
+printf '{"claudeAiOauth":{"accessToken":"a","expiresAt":1700000600000}}' > "$dir/credentials.json"
+printf '{"oauthAccount":{"emailAddress":"user@example.com"}}' > "$dir/claude.json"
+sleep 5 </dev/null 2>/dev/null &
+: > "$dir/exiting"
+exit 0
+`)
+	ctx, cancel := context.WithTimeout(context.Background(), childEndsDeadline)
+	defer cancel()
+	codeIn, codeOut := io.Pipe()
+	defer codeIn.Close()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(dir, "exiting")); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		// The marker is the script's last step before it exits.
+		time.Sleep(500 * time.Millisecond)
+		_, _ = io.WriteString(codeOut, "late-code\n")
+	}()
+
+	var stream collectEvents
+	result, err := login.Run(ctx, codeIn, stream.emit)
+	if err != nil {
+		t.Fatalf("Run() with a code that came after claude signed in = %v, want no error", err)
+	}
+	if !result.OK || result.Account != "user@example.com" {
+		t.Errorf("result = %+v, want OK with account user@example.com", result)
 	}
 }
 
