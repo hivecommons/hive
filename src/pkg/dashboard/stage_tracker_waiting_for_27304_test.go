@@ -28,7 +28,7 @@ func TestSupersededPRAwaitingOperatorAsksOnTheSimpleRow27304(t *testing.T) {
 	cases := map[string]func(*StageTrackerItem){
 		"draft":            func(*StageTrackerItem) {},
 		"ready for review": func(it *StageTrackerItem) { it.Modifiers = nil },
-		"draft, red":       func(it *StageTrackerItem) { it.CIActivity = consistencyActivity("failed") },
+		"draft, red":       func(it *StageTrackerItem) { it.CIActivity = consistencyActivity("failing") },
 		"draft, conflicts": func(it *StageTrackerItem) { it.baseConflict = true },
 		"draft, fix stage": func(it *StageTrackerItem) { it.Stage = trackerNumberFixing },
 		"parked at 085":    func(it *StageTrackerItem) { it.Stage = trackerNumberNeedsDecision },
