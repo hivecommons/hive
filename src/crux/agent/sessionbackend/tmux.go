@@ -28,6 +28,53 @@ func NewTmux() *TmuxBackend {
 
 func (b *TmuxBackend) Kind() Kind { return KindTmux }
 
+// drainOnExit is the sh script every pane runs its argv under. tmux closes
+// a pane's PTY as soon as it reaps the pane's process, without reading what
+// is still queued there, so a command run as that process loses its last
+// output whenever the server is slow to read it (hivecommons/hive#27382).
+// The script outlives the command until the terminal answers a status query
+// (DSR 5): tmux parses the PTY in order, so the answer means everything
+// written before the query is on the screen. The wait is capped at 2s of
+// silence (stty time 20). Interrupts reach the command, not the script,
+// and the command's exit status is passed on.
+const drainOnExit = `trap : INT QUIT
+(exec "$@")
+st=$?
+trap '' INT QUIT TTIN TTOU
+exec 2>/dev/null
+if old=$(stty -g) && stty -icanon -echo min 0 time 20; then
+  printf '\033[5n'
+  while r=$(dd bs=256 count=1) && [ -n "$r" ]; do
+    case $r in *"[0n"*) break ;; esac
+  done
+  stty "$old"
+fi
+exit "$st"`
+
+// A server whose last session was just killed exits, and drops a client
+// that connected meanwhile. The new session was never created, and the next
+// attempt starts a fresh server.
+const (
+	serverExitedMsg    = "server exited"
+	newSessionAttempts = 10
+	newSessionBackoff  = 20 * time.Millisecond
+)
+
+// newSession runs a new-session command list, retrying while it lands on a
+// server that is exiting.
+func (b *TmuxBackend) newSession(args []string) error {
+	for attempt := 1; ; attempt++ {
+		out, err := b.cmd(args...).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		if attempt == newSessionAttempts || !strings.Contains(string(out), serverExitedMsg) {
+			return fmt.Errorf("tmux new-session: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		time.Sleep(newSessionBackoff)
+	}
+}
+
 // cmd runs tmux on the private socket with a scrubbed client
 // environment. The client that starts the server seeds the server's
 // global environment, which every pane inherits on top of its -e pairs,
@@ -87,12 +134,11 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 	for _, kv := range scrubbedEnv(opts.Env) {
 		args = append(args, "-e", kv)
 	}
-	// Run argv directly (no shell) so Kill/exit semantics match the PTY
-	// backend.
-	args = append(args, "--")
+	// argv is passed as positional parameters, never parsed by the shell.
+	args = append(args, "--", "sh", "-c", drainOnExit, "sh")
 	args = append(args, opts.Argv...)
-	if out, err := b.cmd(args...).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("tmux new-session: %w: %s", err, strings.TrimSpace(string(out)))
+	if err := b.newSession(args); err != nil {
+		return nil, err
 	}
 	return &tmuxSession{backend: b, id: id, lastAt: time.Now()}, nil
 }
