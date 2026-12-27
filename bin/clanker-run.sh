@@ -19,13 +19,19 @@
 #   tion_queue adjudication_queue (adjudicator): the relay is REFUSED work for
 #              those lanes (agent_role_no_work_lane), so the lane worker is
 #              their only runnable entry point.
-#   issue_lane bin/scanner-worker.sh run as well (scanner and the other issue
-#              roles, hivecommons/hive#26319), only while the worker answers
+#   issue_lane bin/scanner-worker.sh run as well, for the SCANNER only
+#              (hivecommons/hive#26319), and only while the worker answers
 #              `serves-issues` (its turn is confined: Claude's native sandbox,
 #              the contributor container or the broker), the backend is claude
 #              and a worker token is readable. Otherwise the relay, whose local
-#              mode confines the turn. HIVE_CLANKER_ISSUE_ROLES=relay keeps
-#              every issue role on the relay.
+#              mode confines the turn. The other issue roles (quality, guide,
+#              ...) always keep the relay: its task payload carries the role's
+#              own prompt, while the worker's issue turn runs ONE policy
+#              (HIVE_SCANNER_POLICY, default the scanner's) — a local fleet of
+#              another issue role runs bin/scanner-worker.sh directly with
+#              HIVE_SCANNER_ROLE and that role's policy.
+#              HIVE_CLANKER_ISSUE_ROLES=relay keeps the scanner on the relay
+#              too.
 #   <other>    the relay, through `just contribute-hive <backend> local`, with
 #              HIVE_AGENT_ROLE=<role> and HIVE_CONTRIBUTOR_INSTANCE=<role>-<n>.
 #
@@ -52,12 +58,14 @@
 # every instance it started, and leaves the rest of the set alone.
 #
 # Configuration (environment):
-#   HIVE_CLANKER_ISSUE_ROLES      entry point for issue_lane roles: lane
-#                                 (default, subject to the conditions above)
-#                                 or relay
+#   HIVE_CLANKER_ISSUE_ROLES      entry point for the scanner's issue_lane
+#                                 work: lane (default, subject to the
+#                                 conditions above) or relay. The other issue
+#                                 roles always run the relay (the worker's
+#                                 issue turn runs one policy, the scanner's)
 #   HIVE_CLANKER_BACKEND          relay backend (default claude; --backend
 #                                 overrides it). A backend other than claude
-#                                 keeps issue roles on the relay. Lane-worker
+#                                 keeps the scanner on the relay. Lane-worker
 #                                 roles ignore it: their agent is picked by
 #                                 the worker itself (HIVE_SCANNER_AGENT_BIN,
 #                                 default claude, or HIVE_SCANNER_AGENT_CMD),
@@ -287,15 +295,23 @@ worker_token_readable() {
 }
 
 # issue_role_on_lane ROLE - may this issue_lane role start the lane worker? The
-# worker itself answers whether its turn is confined; any other answer,
-# including a worker that does not know the question, keeps the relay.
+# scanner only: the worker's issue turn runs ONE policy (HIVE_SCANNER_POLICY,
+# default the scanner's own), so another issue role would silently run scanner
+# behaviour on the lane, while the relay's task payload carries the role's own
+# prompt — that role keeps the relay until the worker can take a per-role
+# policy (a local fleet of one runs bin/scanner-worker.sh directly with
+# HIVE_SCANNER_ROLE and HIVE_SCANNER_POLICY). For the scanner, the worker
+# itself answers whether its turn is confined; any other answer, including a
+# worker that does not know the question, keeps the relay.
 issue_role_on_lane() {
   local role="$1" state answer=no
   if printf '%s\n' "$ISSUE_LANE_CACHE" | grep -q "^$role:"; then
     printf '%s\n' "$ISSUE_LANE_CACHE" | grep -qx "$role:yes"
     return
   fi
-  if [[ "$ISSUE_ROLES" == "lane" && "$BACKEND" == "claude" ]] && worker_token_readable; then
+  if [[ "$role" != "scanner" ]]; then
+    log "$role: the lane worker's issue turn runs the scanner's policy, so this role keeps the relay (run bin/scanner-worker.sh directly with HIVE_SCANNER_ROLE and HIVE_SCANNER_POLICY for a local fleet of it)" >&2
+  elif [[ "$ISSUE_ROLES" == "lane" && "$BACKEND" == "claude" ]] && worker_token_readable; then
     state="$(lane_state_dir "$(instance_of "$role" 1)")"
     mkdir -p "$state" "$LOG_DIR"
     if env "HIVE_SCANNER_ROLE=$role" "HIVE_SCANNER_WORKER_STATE=$state" \

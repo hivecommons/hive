@@ -222,12 +222,15 @@ bin/clanker-run.sh --stop --all
 Each group runs the existing entry point rather than a second worker loop: the
 reviewer role runs `bin/reviewer-farm.sh worker <id>`, a role whose hive lane is
 `ci_queue` (ci-maintainer) or `adjudication_queue` (adjudicator) runs the
-role-generic lane worker `bin/scanner-worker.sh run`, as does an issue role
+role-generic lane worker `bin/scanner-worker.sh run`, as does the scanner
 (`issue_lane`) whose turn that worker can confine, the backend is `claude` and a
 worker token is readable (`HIVE_CLANKER_ISSUE_ROLES=relay` turns this off), and
 every other role runs
 the relay through `just contribute-hive <backend> local` with `HIVE_AGENT_ROLE`
-and `HIVE_CONTRIBUTOR_INSTANCE` set to `<role>-<n>`. The launcher reads each
+and `HIVE_CONTRIBUTOR_INSTANCE` set to `<role>-<n>` — including the issue roles
+other than the scanner, because the worker's issue turn runs one policy
+(`HIVE_SCANNER_POLICY`, default the scanner's) while the relay's payload
+carries the role's own prompt. The launcher reads each
 role's lane from the hive once per role, best-effort; when the lane cannot be
 read the role falls back to the relay (the reviewer keeps the farm). A start
 refuses to double-start an instance whose own pid record is live (the relay's

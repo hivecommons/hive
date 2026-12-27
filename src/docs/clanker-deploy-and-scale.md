@@ -131,9 +131,12 @@ HIVE_AGENT_ROLE=scanner just contribute-hive claude local
 ```
 
 `bin/clanker-run.sh` starts several runners at once and gives each its own
-instance name (the reviewer as farm workers; the scanner and other issue roles
-as lane workers where the worker can confine an issue turn, else as relays, and
-`HIVE_CLANKER_ISSUE_ROLES=relay` always as relays):
+instance name (the reviewer as farm workers; the scanner as a lane worker
+where the worker can confine an issue turn, the backend is `claude` and a
+worker token is readable, else as a relay, and `HIVE_CLANKER_ISSUE_ROLES=relay`
+always as a relay; the other issue roles always as relays, because the
+worker's issue turn runs one policy while the relay's payload carries the
+role's own prompt):
 
 ```bash
 bin/clanker-run.sh --role reviewer --count 2 --role scanner --count 2
@@ -226,8 +229,9 @@ A layout that works: one Deployment per role, one worker per pod.
   pod runs one worker. The role picks the turn adapter — `reviewer` runs the
   reviewer farm's worker loop, every other role the role-generic lane worker
   (`bin/scanner-worker.sh run`; a pod runs no relay, so every role works the
-  lane pull directly — locally `bin/clanker-run.sh` starts a relay for the
-  issue roles instead) — so the same command covers the whole fleet:
+  lane pull directly — locally `bin/clanker-run.sh` starts the scanner on the
+  lane worker too, wherever its turn is confined, and keeps every other issue
+  role on the relay) — so the same command covers the whole fleet:
 
   ```bash
   HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh scanner >scanner.yaml
