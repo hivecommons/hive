@@ -1146,7 +1146,8 @@ when self-reporting is enabled, as a `[selfreport]` issue.
   exists on GitHub; the owning call site reconciles it on its next pass, or
   the op resolves once the request behind it is removed. A watcher retrying
   a doomed request keeps the op pinned, so fix the request first. An
-  `issue_create` op still refused after 1h is expired to NotApplied by the
+  `issue_create`, `issue_comment`, `label_mutation`, `review_submit` or
+  `branch_update` op still refused after 1h is expired to NotApplied by the
   boundary itself and the report clears.
 - **`unclassified_error_repeated`** — any WARN/ERROR line repeated five times
   in ten minutes. The report's message is the normalised line; grep the log

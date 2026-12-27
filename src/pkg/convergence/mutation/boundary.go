@@ -88,12 +88,21 @@ type Boundary struct {
 // (hivecommons/hive#27122). A retry after expiry re-observes external state
 // first: a review that actually landed is reconciled Applied and replays as
 // idempotent success, so the expiry cannot duplicate it.
+//
+// Branch updates are listed because every branch_update caller settles an
+// Unknown op from the live ref on the same call that was refused, but the
+// boundary reports before the caller gets to: a caller retrying hourly was
+// reported stuck on each retry of an op it then resolved
+// (hivecommons/hive#27521). A retry after expiry is safe: update-branch on a
+// current branch is refused rather than merged twice, and an integration
+// promotion is a compare-and-swap on the destination's expected SHA.
 func DefaultUnresolvedTTLs() map[string]time.Duration {
 	return map[string]time.Duration{
 		effects.KindIssueCreate:   effects.DefaultUnresolvedTTL,
 		effects.KindIssueComment:  effects.DefaultUnresolvedTTL,
 		effects.KindLabelMutation: effects.DefaultUnresolvedTTL,
 		effects.KindReviewSubmit:  effects.DefaultUnresolvedTTL,
+		effects.KindBranchUpdate:  effects.DefaultUnresolvedTTL,
 	}
 }
 
