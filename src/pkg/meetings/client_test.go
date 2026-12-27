@@ -28,6 +28,7 @@ type fakeQuorumServer struct {
 	events     map[string][]string
 	inits      int
 	afterSeq   string
+	onInit     func() // runs after an initialize is answered
 }
 
 func newFakeQuorumServer(t *testing.T) (*fakeQuorumServer, *httptest.Server) {
@@ -99,6 +100,9 @@ func (f *fakeQuorumServer) serveMCP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(mcpSessionHeader, "s1")
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26"}}`, req.ID)
+		if f.onInit != nil {
+			f.onInit()
+		}
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/call":
@@ -503,5 +507,25 @@ func TestClientMovedBeforeDispatch(t *testing.T) {
 	}
 	if len(oldQ.calls) != 0 || len(newQ.calls) != 1 {
 		t.Fatalf("old calls %v, new calls %v", oldQ.calls, newQ.calls)
+	}
+}
+
+// TestClientMovedDuringInitialize covers a move while the session is being
+// opened: the initialize reaches the old Quorum, which is replaced before the
+// initialized notification goes out. The call opens a session on the new
+// Quorum and goes there, instead of failing with errSessionExpired.
+func TestClientMovedDuringInitialize(t *testing.T) {
+	oldQ, oldSrv := newFakeQuorumServer(t)
+	newQ, newSrv := newFakeQuorumServer(t)
+	oldQ.token, newQ.token = "old-token", "new-token"
+	where := &movingQuorum{base: oldSrv.URL, token: "old-token"}
+	oldQ.onInit = func() { where.move(newSrv.URL, "new-token") }
+	c := NewClientFunc(where.endpoint, nil)
+	if err := c.ChatPost(context.Background(), "q1", "a"); err != nil {
+		t.Fatalf("ChatPost across a move during initialize: %v", err)
+	}
+	if oldQ.inits != 1 || len(oldQ.calls) != 0 || newQ.inits != 1 || len(newQ.calls) != 1 {
+		t.Fatalf("old: %d inits, calls %v; new: %d inits, calls %v",
+			oldQ.inits, oldQ.calls, newQ.inits, newQ.calls)
 	}
 }

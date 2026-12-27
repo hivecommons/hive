@@ -79,6 +79,10 @@ const (
 	// both waits on a person and is somebody's work. The row reads PR in
 	// progress with the decision deferred.
 	conflictRuleDecisionDeferred = "needs-decision-while-mechanical-fix-offered"
+	// The signals put a pull request in Review or the merge queue while a check
+	// on its head is red. The row reads PR in progress, red
+	// (stage_tracker_ci_truth.go); the count names the producers to fix.
+	conflictRuleRedPastPR = "ci-red-but-shown-past-pr"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -124,7 +128,9 @@ type StageTrackerSimple struct {
 	// Stage is one of the seven column names.
 	Stage string `json:"stage"`
 	// NeedsDecision is true when a person's answer is the thing owed; the
-	// row then always offers one. Never true while a worker owes a step.
+	// row then always offers one. Never true while a worker owes a step. On
+	// a pull request whose head is red and that no worker is offered again it
+	// is true at "PR in progress": the question names the red checks.
 	NeedsDecision bool `json:"needs_decision"`
 	// Fact is one short qualifier of the column: "conflicts", "red",
 	// "passed", "12/14".
@@ -209,6 +215,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
+		}
+		if s.stageTrackerSetPRWait(it, simple, now) {
+			rules = append(rules, conflictRulePRWaitUnowned)
 		}
 		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision && !simple.parked() &&
 			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
@@ -402,7 +411,10 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 // hold; a conflict, a red check or a fix owed (PR in progress); CI running;
 // a review running or owed; and then the review has passed, so either a
 // person is asked or the item is in the merge queue. A red check or a fix
-// that no worker will ever pick up is a person's to decide, not a worker's.
+// that no worker will ever pick up is a person's to decide, not a worker's:
+// the row then asks, and still reads PR in progress, red, with the failing
+// checks named in the question. No row reads Review or Merge queue while a
+// check on its head is red (stageTrackerKeepRedInPR).
 func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) {
 	pr := it.Kind == "pr"
 	stage := it.Stage
@@ -456,6 +468,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// A parked pull request's conflict does not move it out of its decision.
 	laneConflict := conflict && !parked
 	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
+	// A worker found nothing to change and every check passed: the head is
+	// finished, so no fix is owed for standing at a fix stage, and it reads
+	// as a pushed head does (hivecommons/hive#27329).
+	noChangeGreen := pr && it.noChangeWait == noChangeWaitReview
+	pushed = pushed || noChangeGreen
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
 	// Parked on a person before any review began: no reviewer is coming until
@@ -482,6 +499,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case red:
 			out.Fact = simpleFactRed
 		}
+	case pr && it.baseRedWait != "" && !conflict && question == "":
+		// Red only because its base is: no worker can fix it and nobody
+		// decides. The blocked marker below says what it waits for.
+		ready = true
+		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case pr && laneConflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
 	case pr && red && !stranded:
@@ -586,6 +608,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	}
 
+	// Last, so nothing above can undo it: a head with a red check is in the
+	// PR-work stage whatever the review said (stage_tracker_ci_truth.go).
+	redRewritten := stageTrackerKeepRedInPR(&out, ci, pr, red, conflict, terminal)
+
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
 	note := func(rule string, hit bool) {
@@ -606,6 +632,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleMergeBlocked, pr && queuedButBlocked)
 	note(conflictRuleStalledInReview, inReview && slices.Contains(it.Modifiers, modStalled))
 	note(conflictRuleDecisionDeferred, deferred && !terminal)
+	note(conflictRuleRedPastPR, redRewritten)
 	return out, rules
 }
 
@@ -741,6 +768,8 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 	switch {
 	case it.Kind == "issue" && it.blockedWhy != "":
 		return it.blockedWhy
+	case it.Kind == "pr" && it.baseRedWait != "":
+		return it.baseRedWait
 	case len(it.ChangesRequestedBy) > 0 && blocker == mergeBlockerChanges:
 		return simpleOldRequest(it)
 	case it.BlockedOnPR != nil || len(it.BlockedOn) > 0:

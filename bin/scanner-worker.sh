@@ -23,15 +23,21 @@
 # a relay is working answers `held` by name, and a relay is never handed an
 # item a lane worker holds), so a fleet can be relays, workers or both and a
 # second consumer on the same queue costs a pass-over, never double work.
-# What still differs per channel is the sandbox: the relay's local mode
-# sandboxes a turn on public issue text and this worker does not yet (the
-# same reason bin/clanker-run.sh starts the issue roles as relays,
-# hivecommons/hive#27099 review), so for ROLE=scanner this poll defaults to
-# the lane-only sources below and leaves issue_lane to a relay pool.
-# HIVE_SCANNER_REST_SOURCES widens it: `*` is every source, for a scanner
-# pool with no relay beside it (bin/clanker-worker-k8s.sh pins it, because a
-# pod runs no relay). Every other role's lane
-# is served by this poll alone, so those roles default to `*`.
+# What still differs per channel is the sandbox, and only where no boundary
+# exists: the relay's local mode confines a turn on public issue text with
+# Claude Code's native OS sandbox, and this worker's default launch now does
+# the same (resolve_agent_sandbox below, hivecommons/hive#26319) — the same
+# posture `just contribute-hive claude local` gives the relay, granted on the
+# workspace, this worker's agent cwd, the build cache and this worker's state
+# directory. Inside the contributor container and in broker mode the
+# deployment is the boundary and the flags stay off. So for ROLE=scanner this
+# poll defaults to every source wherever the turn is confined (sandbox,
+# container, broker) and to the lane-only sources below where it is not (a
+# custom HIVE_SCANNER_AGENT_CMD, another binary, a host the sandbox cannot
+# run on, the operator's opt-out), leaving issue_lane to a relay pool there.
+# HIVE_SCANNER_REST_SOURCES widens or narrows it by hand either way. Every
+# other role's lane is served by this poll alone, so those roles default to
+# `*`.
 #
 # Priority is the hive's. The lane arrives already ranked, and this worker
 # keeps the hive's priority tiers (end_user, priority_tier) in ARRAY ORDER. It
@@ -94,17 +100,35 @@
 #                                `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`
 #                                (rework, the board's stage-070 fixing rows
 #                                and the scanner's stale-claim takeovers —
-#                                the sources the websocket cannot serve),
-#                                because the lane worker has no sandbox for
-#                                public issue text while the relay's local
-#                                mode does, so issue work stays on a relay
-#                                pool beside this worker. `*` means every
-#                                source: set it for a scanner pool with no
-#                                relay beside it (a lone worker pool is then
-#                                the whole scanner fleet; the k8s template
-#                                pins it). Every role other than scanner
-#                                defaults to `*` (no websocket shares its
-#                                lane).
+#                                the sources the websocket cannot serve)
+#                                WHEN this worker's agent turn runs behind no
+#                                boundary (no sandbox, not the contributor
+#                                container, no broker), so issue work stays
+#                                on a relay pool beside this worker; `*`
+#                                (every source) when it does, because the
+#                                turn is then confined the way the relay's
+#                                local mode confines it and the two channels
+#                                collapse into this one. Every role other
+#                                than scanner defaults to `*` (no websocket
+#                                shares its lane).
+#   HIVE_SCANNER_AGENT_SANDBOX   `1` (default) launches the default agent
+#                                turn (no HIVE_SCANNER_AGENT_CMD, claude
+#                                binary, a host — not the contributor
+#                                container, not broker mode) with Claude
+#                                Code's native OS sandbox, the same posture
+#                                `just contribute-hive claude local` gives
+#                                the relay: filesystem writes confined to
+#                                HIVE_WORKSPACE_DIR, the worker's agent cwd,
+#                                the build cache and the worker's state
+#                                directory; host-state commands denied;
+#                                dontAsk. `0` keeps the launch exactly as it
+#                                was (and the scanner's source default
+#                                lane-only — unless the contributor container
+#                                or the broker is already the boundary, where
+#                                it stays every source). The relay local
+#                                mode's own escape hatch
+#                                HIVE_CLAUDE_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX=1
+#                                does the same.
 #   HIVE_SCANNER_REPOS           optional comma-separated allowlist of repos
 #                                (owner/name, or owner/* for every repository
 #                                of an owner, the spelling the credential
@@ -205,6 +229,14 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
 
+# The backend posture tables (claude_family_local_perm_flag_shell, the
+# container marker) and the local-sandbox probe the relay's local mode
+# preflights with — both consumed by resolve_agent_sandbox below.
+# shellcheck source=../config/backends.conf
+source "$ROOT_DIR/config/backends.conf"
+# shellcheck source=contributor-local-relay.sh
+source "$ROOT_DIR/bin/contributor-local-relay.sh"
+
 # The agent's own commit attribution (hivecommons/hive#26730). By default it
 # stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
 # an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
@@ -290,8 +322,12 @@ COVER_FILE="$STATE/turn-cover"
 GH_SHIM_DIR="$STATE/gh-shim"
 PR_COVER_CHECK="${HIVE_SCANNER_PR_COVER_CHECK:-1}"
 # The lane `source` of an issue (a pull request row is rework or fix work,
-# which pushes to an existing head and opens nothing).
-LANE_SOURCE_ISSUE="issues"
+# which pushes to an existing head and opens nothing). The hive tags its
+# issue rows `issue_lane` (clankerLaneSourceIssue,
+# src/pkg/dashboard/api_clanker_role_work.go); an earlier spelling ("issues")
+# matched no row the hive sends, which left the pre-create cover check dead
+# against a live hive (hivecommons/hive#26319).
+LANE_SOURCE_ISSUE="issue_lane"
 AGENT_ENV=()
 HELD_SUMMARY_FILE="$STATE/held-summary"
 POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
@@ -310,22 +346,168 @@ else
 fi
 LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
 POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
-# Lane-only by default for the scanner: the contribution websocket serves
-# issues (selectTask) and the fix queue (selectFixTask) to relays, whose
-# local mode sandboxes the turn; this worker's agent turn is not sandboxed
-# yet, so issue_lane stays off its default poll (hivecommons/hive#27099
-# review — the same reason bin/clanker-run.sh starts the issue roles as
-# relays). An operator running this worker with no relay beside it widens to
-# `*` (all lane sources, the k8s template's pin) and the two channels
-# collapse into this one; the hub's one-issue and one-fixer rules keep a
-# relay and this worker from double-pulling either way.
-REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim"
-# Only the scanner shares its lane with a websocket relay. Every other role's
-# lane is served by this poll alone, so nothing is left out of it.
-if [[ "$ROLE" != "scanner" ]]; then
-  REST_SOURCES_DEFAULT="*"
+
+# log is SIGHUP-safe: it appends with an O_APPEND open on every call instead of
+# holding a pipe or a descriptor from the terminal that started it. A closed
+# terminal therefore cannot truncate the log or make the next write fail.
+# Defined before the sandbox resolution, which logs why it did not engage.
+log() {
+  local line
+  line="$(printf '%s [scanner-worker:%s] %s' "$(date '+%Y-%m-%dT%H:%M:%S')" "$WORKER_ID" "$*")"
+  printf '%s\n' "$line" || true
+  if [[ -n "${LOG_FILE:-}" ]]; then
+    printf '%s\n' "$line" >>"$LOG_FILE" 2>/dev/null || true
+  fi
+}
+
+# ── the agent turn's sandbox (hivecommons/hive#26319) ────────────────────────
+# The log lines this block writes are the worker's first: the log directory
+# is otherwise created by the run/start commands, after module load.
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+# The relay's local mode confines a turn on public issue text with Claude
+# Code's native OS sandbox; this worker's one-shot launch had none, which is
+# why bin/clanker-run.sh kept the issue roles on the relay and the scanner's
+# source default lane-only (hivecommons/hive#27099 review). When the DEFAULT
+# launch (no HIVE_SCANNER_AGENT_CMD) runs the claude binary on a host, every
+# turn now runs with the same posture `just contribute-hive claude local`
+# gives the relay, resolved once here: the native sandbox (writes confined to
+# the workspace, this worker's agent cwd, the build cache and this worker's
+# state directory — the outcome file, the cover record and the gh shim live
+# there), the host-state deny-list and dontAsk. Fail-safe by construction:
+# every reason not to confine leaves the launch exactly as it was and the
+# scanner's source default lane-only, with one log line saying why.
+AGENT_SANDBOX=0
+AGENT_SANDBOX_ARGS=()
+AGENT_SANDBOX_ENV=()
+
+# agent_turn_confined: a boundary this worker did not build still surrounds
+# the turn — the credential broker (src/docs/clanker-isolation.md) or the
+# contributor container (the root-owned marker src/Dockerfile.contributor
+# bakes in, read by codex_inside_contributor_container).
+agent_turn_confined() {
+  clanker_broker_enabled && return 0
+  codex_inside_contributor_container && return 0
+  return 1
+}
+
+# resolve_agent_sandbox sets AGENT_SANDBOX=1 and fills AGENT_SANDBOX_ARGS /
+# AGENT_SANDBOX_ENV when the default launch can run confined, and leaves both
+# empty otherwise. Never fatal: a worker that cannot confine its turns still
+# serves its lane-only default safely.
+resolve_agent_sandbox() {
+  AGENT_SANDBOX=0
+  AGENT_SANDBOX_ARGS=()
+  AGENT_SANDBOX_ENV=()
+  # A custom launch command is the operator's posture, whatever it is.
+  [[ -z "${HIVE_SCANNER_AGENT_CMD:-}" ]] || return 0
+  [[ "$(basename "${HIVE_SCANNER_AGENT_BIN:-claude}")" == "claude" ]] || return 0
+  # The broker and the contributor container are boundaries of their own;
+  # adding the native sandbox inside either would only add a way to fail.
+  clanker_broker_enabled && return 0
+  codex_inside_contributor_container && return 0
+  # The operator's opt-out, then the relay local mode's own escape hatch
+  # (config/backends.conf honours it inside the posture builder too).
+  case "$(printf '%s' "${HIVE_SCANNER_AGENT_SANDBOX:-1}" | tr '[:upper:]' '[:lower:]')" in
+    0|false|no|off) return 0 ;;
+  esac
+  is_truthy "${HIVE_CLAUDE_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX:-}" && return 0
+
+  # The three roots the posture grants — the same defaults the relay's local
+  # mode uses (Justfile contribute-hive local branch), so a host running both
+  # a relay and this worker shares one workspace and one build cache. The
+  # agent cwd is per worker: two instances never share a scratch directory.
+  HIVE_WORKSPACE_DIR="${HIVE_WORKSPACE_DIR:-$HOME/workspace}"
+  HIVE_AGENT_CWD="${HIVE_AGENT_CWD:-$STATE/agent-cwd}"
+  HIVE_AGENT_CACHE_DIR="${HIVE_AGENT_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hive/agent-build}"
+  if ! mkdir -p "$HIVE_WORKSPACE_DIR" "$HIVE_AGENT_CWD" "$HIVE_AGENT_CACHE_DIR" 2>/dev/null; then
+    log "agent sandbox off: cannot create the sandbox roots; the scanner default stays lane-only"
+    return 0
+  fi
+  # The turn's writable extras: the outcome line, the cover record and the
+  # cover-check gh shim all live under this worker's state directory, and a
+  # turn that cannot write its outcome would silently degrade to completed.
+  # Read by claude_family_local_perm_flag_shell in the sourced
+  # config/backends.conf — a file shellcheck cannot follow (the directive
+  # above names a path that does not resolve from the repo-root cwd the
+  # ratchet lints from), so the cross-file use is invisible to it.
+  # shellcheck disable=SC2034
+  HIVE_AGENT_SANDBOX_EXTRA_WRITE_ROOTS="$STATE"
+  # Build caches: every compiled toolchain writes under $HOME and $TMPDIR by
+  # default, which the sandbox denies — the same redirects the relay's local
+  # mode puts on its launch line, scoped to the agent's environment only.
+  AGENT_SANDBOX_ENV=(
+    "HIVE_WORKSPACE_DIR=$HIVE_WORKSPACE_DIR"
+    "HIVE_AGENT_CWD=$HIVE_AGENT_CWD"
+    "HIVE_AGENT_CACHE_DIR=$HIVE_AGENT_CACHE_DIR"
+    "GOCACHE=$HIVE_AGENT_CACHE_DIR/go-build"
+    "GOMODCACHE=$HIVE_AGENT_CACHE_DIR/go-mod"
+    "GOTMPDIR=$HIVE_AGENT_CACHE_DIR/tmp"
+    "TMPDIR=$HIVE_AGENT_CACHE_DIR/tmp"
+    "CCACHE_DIR=$HIVE_AGENT_CACHE_DIR/ccache"
+  )
+  mkdir -p "$HIVE_AGENT_CACHE_DIR/go-build" "$HIVE_AGENT_CACHE_DIR/go-mod" \
+    "$HIVE_AGENT_CACHE_DIR/tmp" "$HIVE_AGENT_CACHE_DIR/ccache" 2>/dev/null || true
+
+  # Claude Code hard-fails internally when its native sandbox cannot start,
+  # so a turn launched with the posture on a host that cannot run it would
+  # fail every time. Preflight the same way the relay's local mode does
+  # (dependency names on Linux, then one sandboxed no-op), before the first
+  # claim is taken.
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    local dep
+    for dep in bwrap socat; do
+      if ! command -v "$dep" >/dev/null 2>&1; then
+        log "agent sandbox off: $dep is not installed and Claude's native sandbox needs it; the scanner default stays lane-only (install bubblewrap and socat, or set HIVE_SCANNER_AGENT_SANDBOX=0 to run unconfined by design)"
+        return 0
+      fi
+    done
+    local probe_out
+    if ! probe_out="$(hive_local_sandbox_probe)"; then
+      # The probe prints the failure it saw (the relay's preflight logs it
+      # for the same reason): the host-level cause — the AppArmor
+      # user-namespace restriction on Ubuntu, a missing capability — is
+      # what the operator has to act on, and "a no-op failed" alone hides it.
+      log "agent sandbox off: a sandboxed no-op failed on this host, so every sandboxed turn would fail; the scanner default stays lane-only (use the contributor container, or set HIVE_SCANNER_AGENT_SANDBOX=0 to run unconfined by design); the probe reported: ${probe_out:-no output}"
+      return 0
+    fi
+  fi
+
+  local posture
+  if ! posture="$(claude_family_local_perm_flag_shell)"; then
+    log "agent sandbox off: the sandbox posture could not be built; the scanner default stays lane-only"
+    return 0
+  fi
+  # The _shell variant emits one shell-escaped line for a tmux send-keys
+  # consumer; eval parses it into argv with the quoting intact.
+  eval "AGENT_SANDBOX_ARGS=( $posture )"
+  AGENT_SANDBOX=1
+  log "agent sandbox on: every turn runs with Claude's native OS sandbox (writes confined to $HIVE_WORKSPACE_DIR, $HIVE_AGENT_CWD, $HIVE_AGENT_CACHE_DIR and $STATE)"
+}
+resolve_agent_sandbox
+
+# One book, one default where a boundary exists. The scanner is the only role
+# whose lane a websocket relay also serves, and the relay's local mode
+# confines its turns; wherever this worker's own turn is confined the same
+# way (sandbox on) or already behind a deployment boundary (container,
+# broker), every source is the default and the two channels collapse into
+# this one. With no boundary — a custom launch command, another binary, a
+# host the sandbox cannot run on, the operator's opt-out — the scanner's
+# default stays the lane-only list, leaving public issue text to a relay
+# pool: the hub's one-issue and one-fixer rules, not a client-side allowlist,
+# keep a relay and this worker off the same item either way.
+REST_SOURCES_DEFAULT="*"
+if [[ "$ROLE" == "scanner" && "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
+  REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim"
 fi
 REST_SOURCES="${HIVE_SCANNER_REST_SOURCES:-$REST_SOURCES_DEFAULT}"
+# An operator who widens to every source by hand while no boundary surrounds
+# the turn gets one warning, not a refusal: the pin is deliberate and may sit
+# in front of a boundary this worker cannot see (a custom launch command, a
+# disposable host).
+if [[ "$ROLE" == "scanner" && "$REST_SOURCES" == "*" ]] \
+  && [[ "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
+  log "HIVE_SCANNER_REST_SOURCES='*' with no boundary around this worker's agent turn: issue turns run unconfined on public issue text (a custom HIVE_SCANNER_AGENT_CMD may confine its own turns — this worker cannot see it)"
+fi
 # Optional comma-separated allowlist of owner/name repos (lane_rows).
 REPOS="${HIVE_SCANNER_REPOS:-}"
 # Presence heartbeat: announce each worker to the hive for its whole life, not
@@ -358,18 +540,6 @@ set_http_code() { printf '%s\n' "$1" >"$HTTP_CODE_FILE" 2>/dev/null || true; }
 # Every one-shot command that reads a code leaves the file behind; drop it on
 # exit. run_loop's own EXIT trap calls cleanup_worker, which removes it too.
 trap 'rm -f "$HTTP_CODE_FILE"' EXIT
-
-# log is SIGHUP-safe: it appends with an O_APPEND open on every call instead of
-# holding a pipe or a descriptor from the terminal that started it. A closed
-# terminal therefore cannot truncate the log or make the next write fail.
-log() {
-  local line
-  line="$(printf '%s [scanner-worker:%s] %s' "$(date '+%Y-%m-%dT%H:%M:%S')" "$WORKER_ID" "$*")"
-  printf '%s\n' "$line" || true
-  if [[ -n "${LOG_FILE:-}" ]]; then
-    printf '%s\n' "$line" >>"$LOG_FILE" 2>/dev/null || true
-  fi
-}
 
 # ── presence: the same registration the reviewer farm makes ─────────────────
 # The hive's "All agents" panel reads POST /api/contribute/worker-presence.
@@ -1062,15 +1232,49 @@ run_agent() {
   # renewer and releases the claim.
   #
   # AGENT_ENV is the pre-create cover check's environment for a claimed issue
-  # (prepare_cover_check); empty for every other item.
+  # (prepare_cover_check); empty for every other item. AGENT_SANDBOX_ENV is
+  # the sandbox's roots and build-cache redirects (resolve_agent_sandbox),
+  # present only when the default launch runs confined.
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
     env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
       "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
     agent_attribution_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
-      ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"} -p "$prompt" &
+    local -a launch_args=()
+    if [[ "$AGENT_SANDBOX" == "1" ]]; then
+      launch_args=(${AGENT_SANDBOX_ARGS[@]+"${AGENT_SANDBOX_ARGS[@]}"})
+      if [[ ${#AGENT_ATTRIBUTION_ARGS[@]} -gt 0 ]]; then
+        # One --settings flag, not two: fold the attribution keys into the
+        # sandbox settings JSON instead of passing a second --settings the
+        # CLI may not layer. Idempotent — the folded keys are constants.
+        local i merged
+        for ((i = 0; i < ${#launch_args[@]}; i++)); do
+          if [[ "${launch_args[$i]}" == "--settings" && $((i + 1)) -lt ${#launch_args[@]} ]]; then
+            if merged="$(jq -cn --argjson s "${launch_args[$((i + 1))]}" \
+              '$s * {attribution:{commit:"",pr:""},includeCoAuthoredBy:false}' 2>/dev/null)"; then
+              launch_args[$((i + 1))]="$merged"
+            fi
+          fi
+        done
+      fi
+    else
+      launch_args=(${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"})
+    fi
+    # The sandbox grants the agent cwd as a writable root; a sandboxed turn
+    # starts there (the same cd the relay's local-mode pane does), so
+    # relative paths and scratch files land inside the boundary. exec keeps
+    # $! the launched process itself, not a wrapper subshell.
+    if [[ "$AGENT_SANDBOX" == "1" && -n "${HIVE_AGENT_CWD:-}" ]]; then
+      ( cd "$HIVE_AGENT_CWD" && exec env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+        ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+        "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
+        ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" ) &
+    else
+      env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+        ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+        "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
+        ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" &
+    fi
   fi
   AGENT_PID=$!
   printf '%s\n' "$AGENT_PID" >"$AGENT_PID_FILE" 2>/dev/null || true
@@ -1403,10 +1607,12 @@ one_cycle() {
     return 0
   fi
   # The lane may carry sources this poll's allowlist
-  # (HIVE_SCANNER_REST_SOURCES, lane-only by default for the scanner) narrows
-  # out — issue work left to a websocket relay pool beside this worker. The
-  # hub's one-issue and one-fixer rules keep the two channels from
-  # double-pulling whatever the allowlist says.
+  # (HIVE_SCANNER_REST_SOURCES; the scanner's default is every source
+  # wherever its turn is confined and the lane-only list where it is not —
+  # see resolve_agent_sandbox above) narrows out — issue work left to a
+  # websocket relay pool beside this worker. The hub's one-issue and
+  # one-fixer rules keep the two channels from double-pulling whatever the
+  # allowlist says.
   rows="$(lane_rows "$(lane_claims_order <<<"$lane")")"
   candidates="$(printf '%s' "$rows" | grep -c . 2>/dev/null || true)"
   [[ -n "$candidates" ]] || candidates=0

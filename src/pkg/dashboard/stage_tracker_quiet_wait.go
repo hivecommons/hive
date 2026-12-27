@@ -21,8 +21,11 @@ import (
 //
 //   - the blocker is closed or merged and the block is still on,
 //   - the issues wait for each other in a circle,
-//   - the wait is older than blockedWaitAskAfter,
-//   - nothing recorded says what it waits for, or
+//   - the wait is older than blockedWaitAskAfter (an issue or pull request)
+//     or blockedOutsideWaitAskAfter (an outside event),
+//   - nothing recorded says what it waits for, unless the hive restarted and
+//     has not read the issue's comments again yet
+//     (stage_tracker_blocked_reason.go), or
 //   - it waits for the owner (the owner-action marker).
 //
 // A blocker that itself needs a decision is named on the waiting row; the
@@ -33,6 +36,17 @@ import (
 // already has (laneBlockerWaitLimit, hivecommons/hive#26991), so both kinds
 // of wait come back to the owner after the same time.
 const blockedWaitAskAfter = laneBlockerWaitLimit
+
+// blockedOutsideWaitAskAfter is the same for an outside event. Nobody in the
+// project can bring such an event about and it often takes months, so the
+// owner is asked much later than for an issue: only whether to keep waiting.
+const blockedOutsideWaitAskAfter = 60 * 24 * time.Hour
+
+// stageTrackerOutsideWaitOverdue reports a wait for an outside event that is
+// older than blockedOutsideWaitAskAfter.
+func stageTrackerOutsideWaitOverdue(it StageTrackerItem, now time.Time) bool {
+	return it.StageSince != nil && !it.StageSince.IsZero() && now.Sub(*it.StageSince) >= blockedOutsideWaitAskAfter
+}
 
 // stageTrackerTracksOpenChildren reports a parent or tracker issue with a
 // child issue still open: it moves when they close.
@@ -92,9 +106,12 @@ func stageTrackerWaitEndsByItself(it StageTrackerItem, now time.Time) bool {
 	case it.BlockedOnPR != nil || len(it.BlockedOn) > 0:
 		return false
 	case it.BlockedOutsideReason != "":
-		return true
+		return !stageTrackerOutsideWaitOverdue(it, now)
 	case stageTrackerIssueBlocked(it):
-		return false // the `blocked` label and nothing that says why
+		// The `blocked` label and nothing that says why. Right after a
+		// restart that only means the hive has not read the issue's comments
+		// again: it waits for that read and asks nobody.
+		return it.blockedReasonUnread
 	}
 	return stageTrackerTracksOpenChildren(it)
 }
@@ -110,6 +127,8 @@ func stageTrackerUnhealthyWaitWhy(it StageTrackerItem, why string, now time.Time
 	case it.BlockedOnPR != nil && it.BlockedOnPR.State == blockedOnPRStateClosed:
 		return why + " That pull request was closed without merging."
 	case stageTrackerBlockedOnOpenItem(it) && stageTrackerBlockedWaitOverdue(it, now):
+		return why + fmt.Sprintf(" It has waited %d days.", int(now.Sub(*it.StageSince)/(24*time.Hour)))
+	case it.BlockedOnPR == nil && len(it.BlockedOn) == 0 && it.BlockedOutsideReason != "" && stageTrackerOutsideWaitOverdue(it, now):
 		return why + fmt.Sprintf(" It has waited %d days.", int(now.Sub(*it.StageSince)/(24*time.Hour)))
 	}
 	return why
