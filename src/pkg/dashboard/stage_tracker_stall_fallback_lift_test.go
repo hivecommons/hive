@@ -168,11 +168,12 @@ func TestAdjudicatorClearedHeadReviewerIdentity(t *testing.T) {
 }
 
 // liftForge is the forge stand-in for liftStallFallbackNeedsHuman: the PR's
-// reviews and timeline, and a record of the needs-human removals.
+// reviews, timeline and comments, and a record of the needs-human removals.
 type liftForge struct {
 	mu       sync.Mutex
 	reviews  []map[string]any
 	timeline []map[string]any
+	comments []map[string]any
 	deletes  int
 }
 
@@ -191,6 +192,7 @@ func (f *liftForge) server(t *testing.T) *httptest.Server {
 	}
 	mux.HandleFunc("/repos/myorg/repo1/pulls/7/reviews", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, f.reviews) })
 	mux.HandleFunc("/repos/myorg/repo1/issues/7/timeline", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, f.timeline) })
+	mux.HandleFunc("/repos/myorg/repo1/issues/7/comments", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, f.comments) })
 	mux.HandleFunc("/repos/myorg/repo1/issues/7/labels/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			f.mu.Lock()

@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/gfi"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -27,7 +28,8 @@ import (
 const simpleCIRerunWait = time.Hour
 
 // simpleAwaitsCIRerun reports a head whose worker found nothing to change, whose
-// CI is red, and whose red runs the stage pass may still re-run by itself.
+// CI is red, and whose red runs the stage pass may still re-run by itself or is
+// re-running now.
 func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
 	if it.Kind != "pr" || !s.ciRerunEnabled() || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
 		return false
@@ -41,7 +43,11 @@ func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
 		return false
 	}
 	sig := clankerLaneHeadSignalsOf(pr)
-	return len(sig.Checks) > 0 && sig.Checks[0] == "failure" && len(sig.ChangesRequestedBy) == 0
+	if len(sig.ChangesRequestedBy) > 0 {
+		return false
+	}
+	// While checks run sig.Checks is empty, even with one red again already.
+	return pr.CIChecksRunning || (len(sig.Checks) > 0 && sig.Checks[0] == "failure")
 }
 
 // checksCutOff names the finished checks on pr's head that ended without a
@@ -95,7 +101,7 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 		return false
 	}
 	// Somebody else's question stands on the pull request too.
-	for _, label := range []string{ownershipLabelReviewerHandoff, ownershipLabelReviewerRecommendClose, delegatedecision.LabelNeedsOwner, gfi.SkipHumanOnly} {
+	for _, label := range []string{ownershipLabelReviewerHandoff, ownershipLabelReviewerRecommendClose, delegatedecision.LabelNeedsOwner, gfi.SkipHumanOnly, prstage.SupersessionPendingLabel} {
 		if hasLabelFold(it.Labels, label) {
 			return false
 		}
@@ -103,9 +109,10 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 	if it.SentinelAlert || stageTrackerReworkDefects(it).any() {
 		return false
 	}
-	if a := it.ReviewActivity; a != nil && slices.ContainsFunc(a.Perspectives, func(p StageTrackerPerspective) bool {
+	// The review as a whole can ask for a person while every perspective approves.
+	if a := it.ReviewActivity; a != nil && (a.State == reviewStateHumanDecision || slices.ContainsFunc(a.Perspectives, func(p StageTrackerPerspective) bool {
 		return !strings.EqualFold(p.Verdict, string(review.VerdictApprove))
-	}) {
+	})) {
 		return false
 	}
 	repo := s.canonicalLaneRepo(it.Repo)
@@ -137,6 +144,15 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 	// The escalation ledger asked for the label too while it was already on,
 	// which leaves no event on GitHub's timeline.
 	if at, ok := escalation.Load(ownershipEscalationLedgerPath).LabelAppliedAt(it.Repo, it.Number); ok && at.After(rec.StallAt) {
+		return false
+	}
+	// Neither does a person's send-to-human: its comment is the only trace.
+	handedOff, err := gh.HasReviewLoopHandOffNotice(ctx, it.Repo, it.Number)
+	if err != nil {
+		s.logger.Warn("simple workflow: settled park not lifted: reading the comments failed", "repo", it.Repo, "number", it.Number, "error", err)
+		return false
+	}
+	if handedOff {
 		return false
 	}
 	events, err := gh.IssueTimelineSince(ctx, it.Repo, it.Number, rec.StallAt)

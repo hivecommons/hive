@@ -7,6 +7,7 @@ import (
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -95,6 +96,16 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 		{"a review perspective asks a person", func(p *settledPark) {
 			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, Perspectives: []StageTrackerPerspective{{Name: "security", Verdict: "requires_human"}}}
 		}, 0},
+		{"the review asks a person though every perspective approves", func(p *settledPark) {
+			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, State: "human_decision", Perspectives: []StageTrackerPerspective{{Name: "security", Verdict: "approve"}}}
+		}, 0},
+		{"every perspective approves", func(p *settledPark) {
+			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, State: "approved", Perspectives: []StageTrackerPerspective{{Name: "security", Verdict: "approve"}}}
+		}, 1},
+		{"a person sent it to a human while the label was on", func(p *settledPark) {
+			p.forge.comments = []map[string]any{{"id": 1, "body": ghpkg.ReviewLoopHandOffMarker + "\n## Sent to a human", "user": map[string]any{"login": lift305App, "type": "Bot"}}}
+		}, 0},
+		{"a supersession question is open", func(p *settledPark) { p.it.Labels = append(p.it.Labels, prstage.SupersessionPendingLabel) }, 0},
 		{"the adjudicator handed it off", func(p *settledPark) { p.it.Labels = append(p.it.Labels, "reviewer-handoff") }, 0},
 		{"parked for another reason", func(p *settledPark) { p.it.Reason = "sentinel-decision" }, 0},
 		{"on hold", func(p *settledPark) { p.it.OnHold = true }, 0},
@@ -154,14 +165,17 @@ func TestNoWorkRecordLiftsWhenACancelledCheckTurnsGreen(t *testing.T) {
 // the re-run had its time.
 func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		rerun bool
-		after time.Duration
-		parks bool
+		name    string
+		rerun   bool
+		running bool // one check is red again while the others still run
+		after   time.Duration
+		parks   bool
 	}{
-		{"re-runs on, just reported", true, time.Minute, false},
-		{"re-runs on, an hour later", true, 61 * time.Minute, true},
-		{"re-runs off", false, time.Minute, true},
+		{"re-runs on, just reported", true, false, time.Minute, false},
+		{"re-runs on, the re-run is going", true, true, 30 * time.Minute, false},
+		{"re-runs on, an hour later", true, false, 61 * time.Minute, true},
+		{"re-runs on, still going an hour later", true, true, 61 * time.Minute, true},
+		{"re-runs off", false, false, time.Minute, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &stallFallbackGH{}
@@ -178,6 +192,8 @@ func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
 			if !s.clankerLaneClaims().recordNoWork(it.Repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeNoWorkNeeded, Seen: &seen}) {
 				t.Fatal("setup: record refused")
 			}
+			pr.CIChecksRunning = tc.running
+			setListedPR(s, pr)
 			now := time.Now().Add(tc.after)
 			items := []StageTrackerItem{it}
 			s.stageTrackerApplyWorkerFindings(items, now)
