@@ -60,6 +60,9 @@ type Client struct {
 	// blocked sweep read from a comment marker (blockedReasonFor,
 	// hivecommons/hive#26504). Zero value ready.
 	blockedOutsideReasons sync.Map
+	// blockedScans records which blocked issues the sweep has read the
+	// comments of since the process started (issue_blocked_unread.go).
+	blockedScans blockedScanMemory
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
