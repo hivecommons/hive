@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -23,16 +25,22 @@ import (
 // project.reference_repos.
 //
 // Refused, for a repository in neither list:
-//   - REST paths under /repos/<owner>/<repo>, whichever client sends them;
+//   - REST paths under /repos/<owner>/<repo>, whichever client sends them,
+//     with or without the /api/v3 prefix of a GitHub Enterprise host;
 //   - git smart HTTP (info/refs, git-upload-pack): git fetch and clone;
 //   - a repo:<owner>/<repo> qualifier in GET /search/issues, /search/code or
 //     /search/commits;
-//   - a GraphQL `repository(owner:, name:)` field at any depth, and a
-//     GraphQL `search(query:)` whose query carries such a qualifier.
+//   - a GraphQL `repository(owner:, name:)` field at any depth (or
+//     `repository(name:)` directly under an organization or user), and a
+//     GraphQL `search(query:)` whose query carries such a qualifier;
+//   - a GraphQL `search` not confined to named repositories whose selection
+//     goes beyond openSearchFields. The hits are in repositories the request
+//     does not name, and a selection set can descend from a hit into file
+//     contents, which a REST search cannot.
 //
 // Deliberately still allowed:
-//   - a search that names no repository (keyword search; the duplicate
-//     lookup docs/policy-enforcement.md keeps);
+//   - a search that names no repository (keyword search), over GraphQL
+//     with the fields in openSearchFields;
 //   - paths that name a repository only by numeric id (/repositories/<id>),
 //     GraphQL `node`/`resource` lookups, org- and user-level reads: the
 //     repository is not in the request, so the proxy cannot judge it;
@@ -46,10 +54,56 @@ var (
 	// unlistedSearchPath is the REST search endpoints that take repo:
 	// qualifiers.
 	unlistedSearchPath = regexp.MustCompile(`(?i)^(?:/api/v3)?/search/(?:issues|code|commits)/?$`)
+	// unlistedRESTRepoPath is a REST path under one repository. ExtractRepo
+	// does not know the /api/v3 prefix of a GitHub Enterprise host.
+	unlistedRESTRepoPath = regexp.MustCompile(`(?i)^(?:/api/v3)?/repos/([^/]+/[^/]+)`)
+	// unlistedGraphQLPath is the GraphQL endpoint, /api/graphql on a GitHub
+	// Enterprise host.
+	unlistedGraphQLPath = regexp.MustCompile(`(?i)^(?:/api)?/graphql/?$`)
 	// gitSmartHTTPNoSuffix is a git smart HTTP path without the .git suffix,
 	// which github.com accepts too (`git clone https://github.com/o/r`).
 	gitSmartHTTPNoSuffix = regexp.MustCompile(`^/([^/]+)/([^/]+?)(?:\.git)?/(?:info/refs|git-upload-pack)$`)
 )
+
+const (
+	// unlistedGraphQLMaxDepth and unlistedGraphQLMaxFields bound the walk of
+	// a GraphQL document. One that exceeds either is refused, not half read.
+	unlistedGraphQLMaxDepth  = 32
+	unlistedGraphQLMaxFields = 20000
+)
+
+// openSearchFields is what a GraphQL search that is not confined to named
+// repositories may select: the paging fields, and roughly the metadata a REST
+// keyword search returns for a hit. The names are allowed at any depth below
+// the search, so none may lead to repository contents, comments or another
+// list of repositories.
+var openSearchFields = map[string]bool{
+	// The search connection.
+	"nodes": true, "edges": true, "node": true, "cursor": true,
+	"pageInfo": true, "hasNextPage": true, "hasPreviousPage": true,
+	"startCursor": true, "endCursor": true,
+	"issueCount": true, "repositoryCount": true, "discussionCount": true,
+	"userCount": true, "wikiCount": true,
+	// Objects whose fields are held to this list too.
+	"author": true, "owner": true, "repository": true, "labels": true,
+	"primaryLanguage": true,
+	// Scalars.
+	"__typename": true, "id": true, "databaseId": true, "number": true,
+	"title": true, "body": true, "bodyText": true, "url": true,
+	"state": true, "stateReason": true, "isDraft": true, "closed": true,
+	"merged": true, "createdAt": true, "updatedAt": true, "closedAt": true,
+	"mergedAt": true, "pushedAt": true, "login": true, "name": true,
+	"nameWithOwner": true, "description": true, "color": true,
+	"homepageUrl": true, "stargazerCount": true, "forkCount": true,
+	"isPrivate": true, "isFork": true, "isArchived": true,
+	"visibility": true, "totalCount": true,
+}
+
+// openSearchReason is the agent-facing directive for a GraphQL search that
+// could read field from repositories the request does not name.
+func openSearchReason(field string) string {
+	return "this GraphQL search is not confined to named repositories and selects `" + field + "`, which could read from a repository in neither project.repos nor project.reference_repos (read_surface.block_unlisted_repos). Select only metadata such as number, title, url and repository { nameWithOwner }, or confine an issue, discussion or repository search with repo:<owner>/<repo> qualifiers for listed repositories and no OR or NOT."
+}
 
 // unlistedRepoReason is the agent-facing directive for a refused read.
 func unlistedRepoReason(repo string) string {
@@ -82,6 +136,9 @@ func restReadRepos(method, path, rawQuery string) (repos []string, ok bool) {
 			repos = append(repos, r...)
 		}
 		return repos, true
+	}
+	if m := unlistedRESTRepoPath.FindStringSubmatch(path); m != nil {
+		return []string{unescapeSlug(m[1])}, true
 	}
 	if repo := ExtractRepo(path); repo != "" {
 		return []string{repo}, true
@@ -118,55 +175,103 @@ func searchRepoQualifiers(q string) ([]string, bool) {
 	return repos, true
 }
 
+// searchConfined reports whether a GraphQL search returns only hits from the
+// repositories its repo: qualifiers name (repos). OR and NOT can widen a query
+// past its qualifiers, and a USER search does not honour them.
+func searchConfined(searchType, q string, repos []string) bool {
+	if len(repos) == 0 {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(searchType, "ISSUE"), searchType == "DISCUSSION", searchType == "REPOSITORY":
+	default:
+		return false
+	}
+	for _, tok := range splitSearchQuery(q) {
+		if strings.EqualFold(tok, "OR") || strings.EqualFold(tok, "NOT") {
+			return false
+		}
+	}
+	return true
+}
+
 // graphQLReadRepos returns the repositories a GraphQL document names: every
 // `repository(owner:, name:)` field at any depth of the operation GitHub
-// runs, and every repo: qualifier in a `search(query:)` argument. ok is false
-// when the body cannot be read or a repository argument is not a literal
-// the proxy can resolve (fail closed).
-func graphQLReadRepos(body []byte) (repos []string, ok bool) {
+// runs, and every repo: qualifier in a `search(query:)` argument. openField is
+// a field outside openSearchFields selected under a search that is not
+// confined to such repositories, or "". ok is false when the body cannot be
+// read or a repository argument is not a literal the proxy can resolve (fail
+// closed).
+func graphQLReadRepos(body []byte) (repos []string, openField string, ok bool) {
 	g := parseScopedGraphQL(body)
 	if g == nil {
-		return nil, false
+		return nil, "", false
 	}
 	ok = true
-	var walk func(ast.SelectionSet, int)
-	walk = func(set ast.SelectionSet, depth int) {
-		if depth > 32 || !ok {
+	visited := 0
+	// owner is the login of the organization or user the set is selected
+	// on, and open whether the set is under an unconfined search.
+	var walk func(set ast.SelectionSet, depth int, owner string, open bool)
+	walk = func(set ast.SelectionSet, depth int, owner string, open bool) {
+		if len(set) == 0 || !ok {
+			return
+		}
+		if depth > unlistedGraphQLMaxDepth {
+			ok = false
 			return
 		}
 		for _, f := range g.fields(set, 0) {
+			if visited++; visited > unlistedGraphQLMaxFields {
+				ok = false
+			}
+			if !ok {
+				return
+			}
+			if open && openField == "" && !openSearchFields[f.Name] {
+				openField = f.Name
+			}
+			childOwner, childOpen := "", open
 			switch f.Name {
+			case "organization", "user", "repositoryOwner":
+				childOwner, _ = g.args(f)["login"].(string)
 			case "repository":
-				// Only Query.repository takes owner and name; a
-				// `repository` sub-selection of an issue or pull request
-				// carries no arguments and names the parent's repository,
-				// which the query reached some other way.
+				// Query.repository takes owner and name;
+				// RepositoryOwner.repository takes only name, and the
+				// enclosing field names the owner. A `repository`
+				// sub-selection of an issue or pull request carries no
+				// arguments and names the parent's repository, which the
+				// query reached some other way.
 				if len(f.Arguments) == 0 {
 					break
 				}
 				args := g.args(f)
-				owner, _ := args["owner"].(string)
+				repoOwner := owner
+				if v, has := args["owner"]; has {
+					repoOwner, _ = v.(string)
+				}
 				name, _ := args["name"].(string)
-				if !validGraphQLRepo(owner + "/" + name) {
+				if !validGraphQLRepo(repoOwner + "/" + name) {
 					ok = false
 					return
 				}
-				repos = append(repos, owner+"/"+name)
+				repos = append(repos, repoOwner+"/"+name)
 			case "search":
-				if q, isString := g.args(f)["query"].(string); isString {
-					r, readable := searchRepoQualifiers(q)
-					if !readable {
-						ok = false
-						return
-					}
-					repos = append(repos, r...)
+				args := g.args(f)
+				q, _ := args["query"].(string)
+				searchType, _ := args["type"].(string)
+				named, readable := searchRepoQualifiers(q)
+				if !readable {
+					ok = false
+					return
 				}
+				repos = append(repos, named...)
+				childOpen = open || !searchConfined(searchType, q, named)
 			}
-			walk(f.SelectionSet, depth+1)
+			walk(f.SelectionSet, depth+1, childOwner, childOpen)
 		}
 	}
-	walk(g.op.SelectionSet, 0)
-	return repos, ok
+	walk(g.op.SelectionSet, 0, "", false)
+	return repos, openField, ok
 }
 
 // repoListedForReads reports whether repo may be read by a lane under
@@ -191,6 +296,19 @@ func (p *GitHubProxy) repoListedForReads(listed func(string) bool, repo string) 
 	return v, ok
 }
 
+// unlistedRepoLane reports whether agent's lane is under
+// read_surface.block_unlisted_repos. ok is false when the predicate panicked
+// or timed out.
+func (p *GitHubProxy) unlistedRepoLane(agent string) (listed, ok bool) {
+	p.unlistedRepoMu.RLock()
+	blocked := p.unlistedRepoBlocked
+	p.unlistedRepoMu.RUnlock()
+	if blocked == nil || agent == "" || agent == internalCallerName {
+		return false, true
+	}
+	return p.callPolicyPredicate("read_surface.block_unlisted_repos", func() bool { return blocked(agent) })
+}
+
 // unlistedRepoReadRefusal reports whether agent's lane may not make a read
 // that names repos (readable false: the request could not be read). The
 // lane predicate is asked first; a lane not listed is never refused, also
@@ -200,13 +318,7 @@ func (p *GitHubProxy) unlistedRepoReadRefusal(agent string, repos []string, read
 	if readable && len(repos) == 0 {
 		return "", false
 	}
-	p.unlistedRepoMu.RLock()
-	blocked, listed := p.unlistedRepoBlocked, p.unlistedRepoListed
-	p.unlistedRepoMu.RUnlock()
-	if blocked == nil || agent == "" || agent == internalCallerName {
-		return "", false
-	}
-	refused, ok := p.callPolicyPredicate("read_surface.block_unlisted_repos", func() bool { return blocked(agent) })
+	refused, ok := p.unlistedRepoLane(agent)
 	if !ok {
 		return unlistedRepoUnknownReason, true
 	}
@@ -216,6 +328,9 @@ func (p *GitHubProxy) unlistedRepoReadRefusal(agent string, repos []string, read
 	if !readable {
 		return unlistedRepoUnknownReason, true
 	}
+	p.unlistedRepoMu.RLock()
+	listed := p.unlistedRepoListed
+	p.unlistedRepoMu.RUnlock()
 	sorted := append([]string(nil), repos...)
 	sort.Strings(sorted)
 	for _, repo := range sorted {
@@ -241,7 +356,9 @@ func (p *GitHubProxy) restUnlistedRepoReadRefusal(agent string, req *http.Reques
 }
 
 // graphQLUnlistedRepoReadRefusal is unlistedRepoReadRefusal for a GraphQL
-// body. The document is parsed only for a listed lane.
+// body, and also refuses a search that could read from repositories the
+// document does not name. The document is parsed only when the policy is
+// installed.
 func (p *GitHubProxy) graphQLUnlistedRepoReadRefusal(agent string, body []byte) (string, bool) {
 	if agent == "" || agent == internalCallerName {
 		return "", false
@@ -252,8 +369,49 @@ func (p *GitHubProxy) graphQLUnlistedRepoReadRefusal(agent string, body []byte) 
 	if !installed {
 		return "", false
 	}
-	repos, readable := graphQLReadRepos(body)
-	return p.unlistedRepoReadRefusal(agent, repos, readable)
+	repos, openField, readable := graphQLReadRepos(body)
+	if reason, refused := p.unlistedRepoReadRefusal(agent, repos, readable); refused {
+		return reason, true
+	}
+	if openField == "" {
+		return "", false
+	}
+	lane, ok := p.unlistedRepoLane(agent)
+	if !ok {
+		return unlistedRepoUnknownReason, true
+	}
+	if !lane {
+		return "", false
+	}
+	return openSearchReason(openField), true
+}
+
+// relayUnlistedRepoReadRefusal is the gate for relayLanePushGuarded, which
+// does not run the GraphQL gates of the full chain: on a GitHub Enterprise
+// host the relay carries the API too. The body of a GraphQL request is
+// buffered and restored for a listed lane only; one over graphQLBodyLimit is
+// refused.
+func (p *GitHubProxy) relayUnlistedRepoReadRefusal(agent string, req *http.Request) (string, bool) {
+	if req.Method != http.MethodPost || req.Body == nil || !unlistedGraphQLPath.MatchString(repoScopePath(req)) {
+		return p.restUnlistedRepoReadRefusal(agent, req)
+	}
+	lane, ok := p.unlistedRepoLane(agent)
+	if !ok {
+		return unlistedRepoUnknownReason, true
+	}
+	if !lane {
+		return "", false
+	}
+	body, err := io.ReadAll(io.LimitReader(req.Body, graphQLBodyLimit+1))
+	if err != nil || len(body) > graphQLBodyLimit {
+		return unlistedRepoUnknownReason, true
+	}
+	if reason := graphQLBodyAmbiguity(req, body); reason != "" {
+		return reason, true
+	}
+	_ = req.Body.Close()
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	return p.graphQLUnlistedRepoReadRefusal(agent, body)
 }
 
 // SetUnlistedRepoReadPolicy installs read_surface.block_unlisted_repos

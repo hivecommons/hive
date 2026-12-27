@@ -165,17 +165,24 @@ read_surface:
 - **Refused,** for a repository in neither `project.repos` nor
   `project.reference_repos` ([#27484](https://github.com/hivecommons/hive/issues/27484)):
   REST reads under `/repos/{owner}/{repo}` from any client (`gh api`, `curl`,
-  `gh repo view`); git fetch and clone (`info/refs`, `git-upload-pack`),
+  `gh repo view`), with or without the `/api/v3` prefix of a GitHub Enterprise
+  host; git fetch and clone (`info/refs`, `git-upload-pack`),
   with or without the `.git` suffix; a `repo:<owner>/<repo>` qualifier in
   `GET /search/issues`, `/search/code` or `/search/commits`; and a GraphQL
   query that selects `repository(owner:, name:)` at any depth, or a `search`
-  whose query carries such a qualifier. A GraphQL document the proxy cannot
+  whose query carries such a qualifier. A GraphQL `search` that is not
+  confined to named repositories (no `repo:` qualifier, an `OR` or `NOT`, or a
+  user search) may select only metadata such as number, title, body, URL,
+  labels and `repository { nameWithOwner }`; any other field, for example
+  `object` or `comments`, is refused, because it could read from an unlisted
+  repository the query never names. A GraphQL document the proxy cannot
   read, or a `repository` field whose owner or name it cannot resolve, is
   refused too.
 - **Still works:** every read of the listed repositories, the hive owner's
-  fork of a reference repository, a search that names no repository
-  (keyword search, including the duplicate lookup above), and the hive's own
-  traffic. Writes are governed by the repo filter and `reference_repos`, as
+  fork of a reference repository, the duplicate lookup above in a listed
+  repository, a keyword search that names no repository (over GraphQL, with
+  metadata fields only), the hive's own traffic, and a caller the proxy cannot
+  name. Writes are governed by the repo filter and `reference_repos`, as
   before.
 - **To let the lane read a repository,** list it under
   `project.reference_repos`. That is the operator's decision; the refusal
@@ -189,7 +196,9 @@ refused.
 
 - Reads that do not name the repository: `/repositories/{id}/...`, GraphQL
   `node`/`resource` lookups, and org- or user-level reads such as
-  `/orgs/{org}/repos`.
+  `/orgs/{org}/repos` or GraphQL `organization { repositories }`.
+- GraphQL selections that walk from a listed repository to another one, such
+  as its `parent`, `forks` or `owner { repositories }`.
 - `org:` and `user:` search qualifiers, and owner wildcards in
   `reference_repos`: each repository is listed by name.
 - Traffic that never reaches the proxy's inspection: the hosts the issue gate

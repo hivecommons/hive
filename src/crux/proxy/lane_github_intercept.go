@@ -110,8 +110,9 @@ func (p *GitHubProxy) relayLanePushGuarded(client, upstream net.Conn, host, agen
 		return
 	}
 	// read_surface.block_unlisted_repos (#27484): git fetch and clone of a
-	// repository in neither project.repos nor project.reference_repos.
-	if reason, refused := p.restUnlistedRepoReadRefusal(agentName, req); refused {
+	// repository in neither project.repos nor project.reference_repos, and
+	// on a GitHub Enterprise host its REST and GraphQL reads.
+	if reason, refused := p.relayUnlistedRepoReadRefusal(agentName, req); refused {
 		_ = client.SetReadDeadline(time.Time{})
 		p.recordViolation(agentName, req.Method, reason)
 		p.writeLanePushRefusal(client, agentName, req.Method, reason, DenyReasonUnlistedRepo)

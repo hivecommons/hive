@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,6 +24,9 @@ func TestRESTReadRepos(t *testing.T) {
 		ok                        bool
 	}{
 		{"the reported tree read", "GET", "/repos/pub/image/git/trees/main", "recursive=1", []string{"pub/image"}, true},
+		{"GHE tree read", "GET", "/api/v3/repos/pub/image/git/trees/main", "", []string{"pub/image"}, true},
+		{"GHE repo metadata", "GET", "/api/v3/repos/pub/image", "", []string{"pub/image"}, true},
+		{"GHE write is not a read", "POST", "/api/v3/repos/pub/image/issues", "", nil, true},
 		{"repo metadata", "GET", "/repos/pub/image", "", []string{"pub/image"}, true},
 		{"git info/refs", "GET", "/pub/image.git/info/refs", "service=git-upload-pack", []string{"pub/image"}, true},
 		{"git upload-pack", "POST", "/pub/image.git/git-upload-pack", "", []string{"pub/image"}, true},
@@ -61,6 +65,10 @@ func TestGraphQLReadRepos(t *testing.T) {
 		{"search qualifier", `query($q:String!){search(type:ISSUE,query:$q,first:9){issueCount}}`, map[string]any{"q": "repo:pub/image x"}, []string{"pub/image"}, true},
 		{"keyword search", `{search(type:REPOSITORY,query:"kubernetes",first:9){repositoryCount}}`, nil, nil, true},
 		{"missing variable", `query($o:String!){repository(owner:$o,name:"r"){id}}`, nil, nil, false},
+		{"organization repository", `{organization(login:"pub"){repository(name:"image"){id}}}`, nil, []string{"pub/image"}, true},
+		{"user repository in a fragment", `query($l:String!){user(login:$l){... on User{repository(name:"image"){id}}}}`, map[string]any{"l": "pub"}, []string{"pub/image"}, true},
+		{"owner not named", `{viewer{repository(name:"image"){id}}}`, nil, nil, false},
+		{"too deep to read", strings.Repeat("{relay", 40) + `{repository(owner:"pub",name:"image"){id}}` + strings.Repeat("}", 40), nil, nil, false},
 		{"viewer only", `{viewer{login}}`, nil, nil, true},
 	}
 	for _, tc := range cases {
@@ -72,14 +80,53 @@ func TestGraphQLReadRepos(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, ok := graphQLReadRepos(body)
+		got, _, ok := graphQLReadRepos(body)
 		sort.Strings(got)
 		if ok != tc.ok || (tc.ok && !reflect.DeepEqual(got, tc.want)) {
 			t.Errorf("%s: graphQLReadRepos = %v, %v; want %v, %v", tc.name, got, ok, tc.want, tc.ok)
 		}
 	}
-	if _, ok := graphQLReadRepos([]byte("not json")); ok {
+	if _, _, ok := graphQLReadRepos([]byte("not json")); ok {
 		t.Error("an unreadable body must fail closed")
+	}
+}
+
+// A search not confined to named repositories may select metadata only: its
+// hits can be in any repository, and the selection can descend into contents.
+func TestGraphQLUnlistedRepoReadRefusal_OpenSearch(t *testing.T) {
+	const blob = `object(expression:"HEAD:Dockerfile"){... on Blob{text}}`
+	cases := []struct {
+		name, query string
+		refused     string // the field the refusal names; "" when allowed
+	}{
+		{"repository contents", `{search(type:REPOSITORY,query:"image",first:1){nodes{... on Repository{` + blob + `}}}}`, "object"},
+		{"contents through an issue", `{search(type:ISSUE,query:"image",first:1){edges{node{... on Issue{repository{` + blob + `}}}}}}`, "object"},
+		{"contents through a named fragment", `fragment F on Repository{name x:` + blob + `} query{search(type:REPOSITORY,query:"image",first:1){nodes{...F}}}`, "object"},
+		{"repositories of an owner", `{search(type:USER,query:"pub",first:1){nodes{... on User{repositories(first:1){nodes{name}}}}}}`, "repositories"},
+		{"OR widens the qualifier", `{search(type:ISSUE,query:"repo:org/repo x OR image",first:1){nodes{... on Issue{repository{` + blob + `}}}}}`, "object"},
+		{"NOT inverts the qualifier", `{search(type:ISSUE,query:"NOT repo:org/repo",first:1){nodes{... on Issue{comments(first:1){nodes{body}}}}}}`, "comments"},
+		{"user search ignores the qualifier", `{search(type:USER,query:"repo:org/repo",first:1){nodes{... on User{repositories(first:1){totalCount}}}}}`, "repositories"},
+		{"metadata", `{search(type:ISSUE,query:"image",first:9){issueCount pageInfo{endCursor} nodes{__typename ... on Issue{number title url author{login} labels(first:3){nodes{name}} repository{nameWithOwner}}}}}`, ""},
+		{"confined to a listed repo", `{search(type:ISSUE,query:"repo:org/repo is:pr image",first:1){nodes{... on PullRequest{files(first:9){nodes{path}}}}}}`, ""},
+	}
+	p := newTestProxy()
+	p.SetUnlistedRepoReadPolicy(enforceOnly("sec-check"), listedOnly("org/repo"))
+	for _, tc := range cases {
+		body, err := json.Marshal(map[string]any{"query": tc.query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reason, refused := p.graphQLUnlistedRepoReadRefusal("sec-check", body)
+		want := ""
+		if tc.refused != "" {
+			want = openSearchReason(tc.refused)
+		}
+		if refused != (tc.refused != "") || reason != want {
+			t.Errorf("%s: refusal = %v %q; want %q", tc.name, refused, reason, want)
+		}
+		if reason, refused := p.graphQLUnlistedRepoReadRefusal("scanner", body); refused {
+			t.Errorf("%s: an unlisted lane was refused: %q", tc.name, reason)
+		}
 	}
 }
 
@@ -206,5 +253,52 @@ func TestRelayLanePushGuarded_UnlistedRepoFetchRefused(t *testing.T) {
 	raw := readRefusal(t, clientConn)
 	if !strings.Contains(raw, "403") || !strings.Contains(raw, "reason="+DenyReasonUnlistedRepo) {
 		t.Fatalf("want a 403 with reason=%s, got:\n%s", DenyReasonUnlistedRepo, raw)
+	}
+}
+
+// On a GitHub Enterprise host the relay carries the API too: REST reads under
+// /api/v3 and GraphQL at /api/graphql are held to the same policy.
+func TestRelayLanePushGuarded_UnlistedRepoGHEAPIRefused(t *testing.T) {
+	RegisterGitHubHost(gheGuardTestHost)
+	t.Cleanup(func() { unregisterGitHubHost(gheGuardTestHost) })
+	post := func(body string) string {
+		return fmt.Sprintf("POST /api/graphql HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", gheGuardTestHost, len(body), body)
+	}
+	for name, request := range map[string]string{
+		"rest":        "GET /api/v3/repos/pub/image/git/trees/main?recursive=1 HTTP/1.1\r\nHost: " + gheGuardTestHost + "\r\n\r\n",
+		"graphql":     post(`{"query":"{repository(owner:\"pub\",name:\"image\"){id}}"}`),
+		"open search": post(`{"query":"{search(type:REPOSITORY,query:\"image\",first:1){nodes{... on Repository{object(expression:\"HEAD:x\"){id}}}}}"}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newTestProxy()
+			p.SetUnlistedRepoReadPolicy(enforceOnly("scanner"), listedOnly("org/repo"))
+			client, _, _ := gheGuardRelay(t, p)
+			go func() { _, _ = fmt.Fprint(client, request) }()
+			raw := readRefusal(t, client)
+			if !strings.Contains(raw, "403") || !strings.Contains(raw, "reason="+DenyReasonUnlistedRepo) {
+				t.Fatalf("want a 403 with reason=%s, got:\n%s", DenyReasonUnlistedRepo, raw)
+			}
+		})
+	}
+}
+
+// A GraphQL read the gate allows reaches the enterprise host with its body.
+func TestRelayLanePushGuarded_ListedRepoGHEGraphQLRelayed(t *testing.T) {
+	RegisterGitHubHost(gheGuardTestHost)
+	t.Cleanup(func() { unregisterGitHubHost(gheGuardTestHost) })
+	p := newTestProxy()
+	p.SetUnlistedRepoReadPolicy(enforceOnly("scanner"), listedOnly("org/repo"))
+	client, upstream, _ := gheGuardRelay(t, p)
+	want := `{"query":"{repository(owner:\"org\",name:\"repo\"){id}}"}`
+	go func() {
+		_, _ = fmt.Fprintf(client, "POST /api/graphql HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", gheGuardTestHost, len(want), want)
+	}()
+	req, err := http.ReadRequest(bufio.NewReader(upstream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(req.Body)
+	if err != nil || string(got) != want {
+		t.Fatalf("forwarded body = %q, %v; want %q", got, err, want)
 	}
 }
