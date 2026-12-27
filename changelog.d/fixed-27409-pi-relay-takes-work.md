@@ -1,0 +1,1 @@
+- A contributor relay on Pi, or on any other tool the hive has no quota reader for, takes work again by default and warns that it runs without quota protection; since v6.270.0 it was held as `quota_unmeasurable`. Set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold` to keep the hold. ([#27409](https://github.com/hivecommons/hive/issues/27409))
