@@ -1,1 +1,0 @@
-- The Activity Monitor no longer scrolls by itself: in Safari a re-render of the page left the reader at the top of the dashboard a few minutes after load, and in every browser a refresh that re-sorted rows across the screen could jump the page several hundred pixels. Both are held in place now. ([#27337](https://github.com/hivecommons/hive/issues/27337))
