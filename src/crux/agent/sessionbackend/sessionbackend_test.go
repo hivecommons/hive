@@ -199,6 +199,30 @@ func TestTmuxConformance(t *testing.T) {
 	conformance(t, NewTmux())
 }
 
+// tmux up to 3.6 drops output still queued on the pty when it reaps the pane
+// process (#27382). A burst right before the exit keeps the queue full, and
+// repeating it gives the race several chances. The exit status must stay the
+// command's own.
+func TestTmuxExitKeepsFinalOutput(t *testing.T) {
+	b := NewTmux()
+	for i := range 10 {
+		s := spawnIdle(t, b, SpawnOptions{ID: fmt.Sprintf("exit-burst-%d", i), Argv: []string{"sh", "-c",
+			"i=0; while [ $i -lt 500 ]; do i=$((i+1)); echo row-$i; done; echo final-line; exit 7"}})
+		deadline := time.Now().Add(10 * time.Second)
+		for !s.Exited() && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		out, err := s.Capture()
+		if err != nil || !strings.Contains(out, "final-line") {
+			t.Fatalf("run %d: Capture after exit = %q, %v; want final-line retained", i, out, err)
+		}
+		status, err := b.cmd("list-panes", "-t", s.ID(), "-F", "#{pane_dead_status}").Output()
+		if got := strings.TrimSpace(string(status)); err != nil || got != "7" {
+			t.Fatalf("run %d: pane exit status = %q, %v; want 7", i, got, err)
+		}
+	}
+}
+
 func TestLibghosttySelection(t *testing.T) {
 	b, err := New("libghostty")
 	if err != nil {

@@ -49,6 +49,27 @@ func tmuxClientEnv() []string {
 	return env
 }
 
+// drainOnExit runs argv ("$@") as the pane's foreground program and holds
+// the pane open until tmux has read everything argv wrote. tmux up to 3.6
+// closes the pty as soon as it reaps the pane process, without reading what
+// is still queued, so a program that prints and exits can lose its last
+// output (#27382). The cursor position report is the barrier: tmux parses
+// the pty in order, so its reply means all earlier output is on the screen.
+// The read is bounded at 2s of silence in case no reply comes. /dev/tty is
+// reopened because argv may have left O_NONBLOCK on the inherited
+// descriptors. The exit status is argv's; the INT/QUIT traps keep a C-c
+// meant for argv from ending the wrapper before the drain.
+const drainOnExit = `trap : INT QUIT
+(exec "$@")
+rc=$?
+{
+	stty raw -echo min 0 time 20 && printf '\033[6n' &&
+	while r=$(dd bs=64 count=1) && [ -n "$r" ]; do
+		case $r in *R) break ;; esac
+	done
+} 2>/dev/null </dev/tty >/dev/tty
+exit $rc`
+
 type tmuxSession struct {
 	backend *TmuxBackend
 	id      string
@@ -87,9 +108,10 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 	for _, kv := range scrubbedEnv(opts.Env) {
 		args = append(args, "-e", kv)
 	}
-	// Run argv directly (no shell) so Kill/exit semantics match the PTY
-	// backend.
-	args = append(args, "--")
+	// argv is passed as positional parameters, never parsed by the shell,
+	// and shares the pane's process group, so Kill's hangup and its exit
+	// status match the PTY backend.
+	args = append(args, "--", "/bin/sh", "-c", drainOnExit, "sh")
 	args = append(args, opts.Argv...)
 	if out, err := b.cmd(args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("tmux new-session: %w: %s", err, strings.TrimSpace(string(out)))

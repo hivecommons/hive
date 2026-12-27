@@ -1,0 +1,1 @@
+- The tmux session backend keeps the last output of a command that prints and exits at once; tmux could close the terminal before reading it, leaving an empty capture ([#27382](https://github.com/hivecommons/hive/issues/27382)).
