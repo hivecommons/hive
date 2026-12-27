@@ -1218,8 +1218,13 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 			if err := os.MkdirAll(dst, 0o700); err != nil {
 				return nil, err
 			}
+			// A failed copy must not be silent (#27285 review): the launch
+			// still mounts the (empty) staged directory, so say so rather
+			// than let the contributor discover an unauthenticated run.
 			if relayStageCopyFile(filepath.Join(dir, "agent_settings.json"), filepath.Join(dst, "agent_settings.json")) {
 				fmt.Fprintf(p.stderr, "Staged:    agent_settings.json from %s (allowlist: agent_settings.json; conversations/ stays on the host)\n", dir)
+			} else {
+				fmt.Fprintf(p.stderr, "Staged:    nothing from %s (agent_settings.json could not be copied: the container starts without the saved setup)\n", dir)
 			}
 			mount(".openhands", "/home/dev/.openhands")
 		}

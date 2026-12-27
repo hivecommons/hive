@@ -2852,6 +2852,11 @@ contribute-hive backend="" mode="docker": check-version
             mkdir -p "${CLI_STAGE}/.openhands"
             if cp -p "${OPENHANDS_DIR}/agent_settings.json" "${CLI_STAGE}/.openhands/agent_settings.json" 2>/dev/null; then
               echo "Staged:    agent_settings.json from ${OPENHANDS_DIR} (allowlist: agent_settings.json; conversations/ stays on the host)"
+            else
+              # A failed copy must not be silent (#27285 review): the launch
+              # still mounts the (empty) staged directory, so say so rather
+              # than let the contributor discover an unauthenticated run.
+              echo "Staged:    nothing from ${OPENHANDS_DIR} (agent_settings.json could not be copied: the container starts without the saved setup)"
             fi
             CLI_MOUNTS="-v ${CLI_STAGE}/.openhands:/home/dev/.openhands${VOLSUF}"
           fi
