@@ -611,6 +611,12 @@ func (s *Server) handleGovernorThresholds(w http.ResponseWriter, r *http.Request
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Then the ladder the update would leave in force, so a body naming one
+	// mode is still checked against the stored thresholds of the others.
+	if err := validateGovernorThresholds(governorThresholdLadder(body, s.deps.Config.Governor.Modes)); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	for modeName, threshold := range body {
 		if mode, ok := s.deps.Config.Governor.Modes[modeName]; ok {
