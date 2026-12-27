@@ -78,13 +78,23 @@ type Client struct {
 }
 
 // NewClient returns a client for base (http://127.0.0.1:8765) with the
-// per-boot bearer token. A nil hc uses a client without a timeout; calls
-// are bounded by their context.
+// per-boot bearer token. A nil hc uses a client without a timeout and
+// without a proxy; calls are bounded by their context.
 func NewClient(base, token string, hc *http.Client) *Client {
 	if hc == nil {
-		hc = &http.Client{}
+		hc = &http.Client{Transport: noProxyTransport()}
 	}
 	return &Client{base: strings.TrimRight(base, "/"), token: token, http: hc}
+}
+
+// noProxyTransport is Go's default transport with the proxy turned off.
+// Every call carries the bearer token and meeting content in clear text,
+// so it must go straight to Quorum: Go exempts loopback from HTTP_PROXY,
+// but not a pod IP, which is where Quorum listens in pod mode (#27251).
+func noProxyTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
 }
 
 type rpcError struct {

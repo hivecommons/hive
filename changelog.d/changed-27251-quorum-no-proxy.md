@@ -1,0 +1,1 @@
+- Hive's Quorum client and its health checks no longer route through `HTTP_PROXY`, so the per-boot bearer token and meeting content always go straight to Quorum; nothing changes for today's loopback Quorum, and this prepares running Quorum in its own pod ([#27251](https://github.com/hivecommons/hive/issues/27251)).

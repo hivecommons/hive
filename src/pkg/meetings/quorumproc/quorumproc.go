@@ -220,7 +220,7 @@ func New(opts Options) (*Supervisor, error) {
 		argv:     argv,
 		token:    token,
 		dir:      dir,
-		client:   &http.Client{Timeout: opts.HealthTimeout},
+		client:   &http.Client{Timeout: opts.HealthTimeout, Transport: noProxyTransport()},
 		logger:   logger,
 		healthCh: make(chan struct{}),
 	}
@@ -595,4 +595,13 @@ func (w *logWriter) emit(line []byte) {
 	if s := strings.TrimSpace(string(line)); s != "" {
 		w.logger.Info("[meetings] quorum", "stream", w.stream, "line", s)
 	}
+}
+
+// noProxyTransport is Go's default transport with the proxy turned off, so
+// health checks go straight to Quorum and never to HTTP_PROXY. Go exempts
+// loopback already; a pod IP is not exempt (#27251).
+func noProxyTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
 }
