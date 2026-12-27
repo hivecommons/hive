@@ -15,7 +15,7 @@ than on vendor evals. Design discussion: hivecommons/hive#17694.
 
 One record per PR per role, conforming to
 [`schema/result.schema.json`](https://github.com/hivecommons/benchmarks/blob/main/schema/result.schema.json)
-(vendored in `pkg/evidence/benchmarks/testdata/`):
+(vendored in `src/pkg/evidence/benchmarks/result.schema.json`):
 
 | Field | Source |
 |---|---|
