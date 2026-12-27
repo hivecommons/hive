@@ -1315,11 +1315,21 @@ func (a AutoMergeConfig) HumanMergeOwnerApprovalFor(repo string) bool {
 // already closed by a different merged PR (hivecommons/hive#11418).
 type SupersessionSweepConfig struct {
 	// CloseContributorPRs authorizes closing superseded human-authored PRs
-	// after the grace window. Default off.
-	CloseContributorPRs bool `yaml:"close_contributor_prs,omitempty" json:"close_contributor_prs,omitempty"`
+	// after the grace window. It is *bool so unset means on: once a merged
+	// PR has closed the issue there is nothing left for a person to decide,
+	// and leaving the close opt-in left such PRs open for an operator to
+	// close by hand (hivecommons/hive#27304). Set
+	// `supersession_sweep.close_contributor_prs: false` to turn it off; read
+	// it through CloseContributorPRsEnabled.
+	CloseContributorPRs *bool `yaml:"close_contributor_prs,omitempty" json:"close_contributor_prs,omitempty"`
 	// GracePeriod is how long a human-authored PR stays open after the
 	// supersession notice. Non-positive means the sweep default.
 	GracePeriod time.Duration `yaml:"grace_period,omitempty" json:"grace_period,omitempty"`
+}
+
+// CloseContributorPRsEnabled resolves CloseContributorPRs (unset means on).
+func (c SupersessionSweepConfig) CloseContributorPRsEnabled() bool {
+	return c.CloseContributorPRs == nil || *c.CloseContributorPRs
 }
 
 // SharedCIRerunConfig gates the shared-CI rerun sweep

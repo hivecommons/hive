@@ -148,7 +148,7 @@ func (s *Server) supersededReviewStates(org string, now time.Time) map[string]gh
 		return map[string]ghpkg.ReviewQueueSuperseded{}
 	}
 	states := supersededGraceStates(s.supersessionAuditEntries(now), org, s.supersessionGracePeriod())
-	autoClose := s.deps != nil && s.deps.Config != nil && s.deps.Config.SupersessionSweep.CloseContributorPRs
+	autoClose := s.deps != nil && s.deps.Config != nil && s.deps.Config.SupersessionSweep.CloseContributorPRsEnabled()
 	if !autoClose {
 		for key, info := range states {
 			info.GraceStartedAt, info.GraceEndsAt = time.Time{}, time.Time{}

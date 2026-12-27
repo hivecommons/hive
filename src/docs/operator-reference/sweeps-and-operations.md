@@ -77,10 +77,21 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
   The notice names the files the merged PR did not touch. Once the notice is
   on the PR, the sweep re-escalates only when the notice changes (a different
   merged PR or reason); clearing the label for an unchanged notice sticks.
+- **A draft is swept like any other PR.** A hold label (`hold`,
+  `do-not-merge/hold`, a configured hold label) or an exempt label stops the
+  sweep from writing on a superseded PR; the detection is still recorded and
+  the activity monitor row asks the operator, with **Close as superseded by
+  #N** as its lead action. `do-not-merge/work-in-progress` is not such a
+  hold: prow puts it on every draft, and it says the PR must not merge, not
+  that it must stay open after a merged PR closed its issue. Before
+  hivecommons/hive#27304 it counted as one, so a superseded draft got no
+  notice and no close and waited for an operator who was never asked.
 - **Human-authored PRs** get the notice and are surfaced to operators in the
-  dashboard Review Queue and inbox (below); they are never closed automatically
-  unless `supersession_sweep.close_contributor_prs` is set (and the repo is at L6).
-  With it set, the sweep closes the PR only when **all** of these hold: every
+  dashboard Review Queue and inbox (below). At L6 the sweep then closes them
+  after the grace window, unless `supersession_sweep.close_contributor_prs`
+  is set to `false`; below L6, or with it off, they are never closed
+  automatically and a person decides.
+  The sweep closes the PR only when **all** of these hold: every
   file it touches was also touched by the merged PR; it is
   `size/XS`–`size/M` (or under 100 changed lines when unlabeled);
   the author has no unresolved review threads; review threads could be read;
@@ -119,7 +130,7 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, but are never closed automatically. |
+| `supersession_sweep.close_contributor_prs` | `true` (unset) | At ACMM L6, closes a superseded human-authored PR once the grace window has passed with no reply and every guard above holds: the merged PR already closed its issue, so nothing is left to decide. `false`: such PRs get the notice and a Review Queue close/keep-open decision, but are never closed automatically. The default was `false` before hivecommons/hive#27304. |
 | `supersession_sweep.grace_period` | `24h` (`DefaultSupersessionGracePeriod`) when 0/unset | How long a human-authored PR stays open after the grace-window notice. Changing it rewrites the notice and restarts the window. |
 
 ## Stage labels (`governor.labels.stage`)
