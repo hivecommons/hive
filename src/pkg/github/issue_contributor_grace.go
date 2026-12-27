@@ -26,6 +26,11 @@ var ownerGraceAssociations = map[string]bool{
 	"COLLABORATOR": true,
 }
 
+// graceAnswerTTL is how long ContributorGraceGuard remembers an answer that can
+// still change: a refusal, or a read that failed. A variable so tests can
+// shrink it.
+var graceAnswerTTL = time.Minute
+
 // botLoginSuffix is the suffix the REST API appends to a GitHub App's login.
 const botLoginSuffix = "[bot]"
 
