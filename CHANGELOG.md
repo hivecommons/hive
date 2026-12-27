@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.9)
+
+### Fixed
+
+- A contributor relay keeps the whole reason of a long `HIVE_VERDICT` line that the terminal wrapped, so the comment on the issue is complete and an issue that waits on a pull request named at the end is no longer parked on its owner ([#27306](https://github.com/hivecommons/hive/issues/27306)).
+
+## 2026-12-27 (v6.442.8)
+
+### Fixed
+
+- A meetings call no longer fails with "mcp session expired" when Quorum is restarted or replaced while hive is opening its session; hive now opens a session on the new Quorum and sends the call there ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
 ## 2026-12-27 (v6.442.7)
 
 ### Fixed
