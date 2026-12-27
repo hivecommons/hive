@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.10)
+
+### Fixed
+
+- Reloading the dashboard returns to the Activity Monitor row you were reading, on the same page of the list and at the same height on screen, or to its nearest neighbour when the row is gone; when none of the remembered rows is on the page the reload lands on, the head of the list is shown and other pages are not searched. This includes the reload Safari does by itself when a tab uses a lot of memory; before, the page landed at the top or the end. ([#27352](https://github.com/hivecommons/hive/issues/27352))
+
 ## 2026-12-27 (v6.442.9)
 
 ### Fixed
