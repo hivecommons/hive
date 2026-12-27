@@ -201,3 +201,10 @@ func (c *Client) prFiledForHelpHeldOverlap(ctx context.Context, owner, repo, bas
 	}
 	return "", "", ""
 }
+
+// prRequestHeldOverlap is the held-issue check of a pull request request: the
+// request is refused when prFiledForHelpHeldOverlap finds an issue its branch
+// overlaps with.
+func (c *Client) prRequestHeldOverlap(ctx context.Context, owner, repo string, req PRRequest, released func(createdAt time.Time) bool) (target, filer, file string) {
+	return c.prFiledForHelpHeldOverlap(ctx, owner, repo, req.Base, req.Head, req.Agent, released)
+}
