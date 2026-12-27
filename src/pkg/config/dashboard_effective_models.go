@@ -20,4 +20,8 @@ type DashboardEffectiveModelsConfig struct {
 	// (unset, the default) keeps weighting off and every score unchanged;
 	// ?half_life= overrides it per request.
 	HalfLifeDays int `yaml:"half_life_days,omitempty" json:"half_life_days,omitempty"`
+	// RouterAliases names the model behind a router alias, as confirmed by an
+	// owner: alias -> model. The rankings count every run and PR recorded under
+	// the alias for that model, unless the relay recorded the real one.
+	RouterAliases map[string]string `yaml:"router_aliases,omitempty" json:"router_aliases,omitempty"`
 }

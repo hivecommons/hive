@@ -135,8 +135,9 @@ type rotationAsk struct {
 	// hive never learns that it took nothing, so each new ask says it took
 	// none of what was reserved for its contributor before its previous ask.
 	Polls bool
-	// Rank is the worker's place in the model preference.
-	Rank int
+	// Rank is the worker's place in the model preference, Model what it runs.
+	Rank  int
+	Model string
 }
 
 // rotationVerdict is the answer for one (asker, item).
@@ -220,6 +221,7 @@ type rotationWorker struct {
 	sources map[string]bool
 	repo    func(string) bool
 	rank    int
+	model   string
 }
 
 func (w *rotationWorker) covers(item rotationItem) bool {
@@ -256,6 +258,9 @@ type rotationFile struct {
 type contributorRotation struct {
 	mu    sync.Mutex
 	lanes map[string]*rotationLane
+	// recent is the last hand-outs made while a model preference was set,
+	// oldest first; in memory only.
+	recent []modelPreferenceHandOut
 	// path is the state file; "" keeps the rotation in memory only.
 	path string
 }
@@ -403,7 +408,7 @@ func (r *contributorRotation) Ask(ask rotationAsk, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	lane := r.laneLocked(ask.Role)
-	w := &rotationWorker{login: login, at: now, repo: ask.Repo, rank: ask.Rank}
+	w := &rotationWorker{login: login, at: now, repo: ask.Repo, rank: ask.Rank, model: ask.Model}
 	if ask.Sources != nil {
 		w.sources = map[string]bool{}
 		for _, s := range ask.Sources {

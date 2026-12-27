@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.440.0)
+
+### Added
+
+- The contributor model preference can now be changed from the admin MCP (`contribute.admission`), and Settings > Hub and `settings_read` section `model_preference` show who is waiting, what is kept for whom, and which model got each recent item ([#27177](https://github.com/hivecommons/hive/issues/27177)).
+
+### Fixed
+
+- A pull request whose agent filed its issue for help is no longer held for an owner because of the claim the hive keeps for that same pull request, and the Activity Monitor now says that approving such a pull request releases it ([#27273](https://github.com/hivecommons/hive/issues/27273)).
+- A pull request that still waits for the adjudicator no longer reads **Needs decision** in the Activity Monitor and no longer counts in *Your turn*: it reads *Review*, its hover says when it becomes your turn, and the buttons appear only then ([#27274](https://github.com/hivecommons/hive/issues/27274)).
+
+## 2026-12-27 (v6.439.0)
+
+### Added
+
+- Owners can now say which model a router alias serves (Settings > Dashboard, `dashboard.effective_models.router_aliases`), so runs and pull requests already recorded under that alias are ranked under the real model ([#27170](https://github.com/hivecommons/hive/issues/27170)).
+
+### Changed
+
+- The scanner's one queue is one book, not one default: `bin/scanner-worker.sh`'s REST poll keeps the lane-only sources (`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`) as its default for the scanner, because the lane worker's agent turn has no sandbox for public issue text while the relay's local mode does — the same reason `bin/clanker-run.sh` starts the issue roles as relays; the hub's one-issue and one-PR-one-fixer rules, not a client-side allowlist, are what keep a relay and a worker off the same item, so `HIVE_SCANNER_REST_SOURCES=*` safely widens a worker pool that has no relay beside it (every role other than scanner already defaulted to `*`, and `bin/clanker-worker-k8s.sh` pins `*` for the scanner because a pod runs no relay — a pin this change restores). The lane's claim endpoint now admits the fix queue's own rows (`fix_ci`/`fix_review` with no stage) it lists to workers, which before were answered `not_in_lane` on every poll and served only by a relay's `selectFixTask`; the claim applies the fix queue's own dispatch restrictions to the claiming worker's login (a row bound to its author by a recorded direction is withheld as `author_direction` and admitted only to the author — unless a fixer already reported nothing to push on its head, which the relay path refuses the author too — and a row the login is push-held from or cannot push with its own credential is refused, since the claim lends no key), and the worker's prompt carries the matching push path for these rows — work on the existing pull request's own head branch, no second pull request. `bin/clanker-run.sh` still starts a sandboxed relay for the issue roles, and no longer overrides an existing `scanner-token` file with the reviewer token (file or exported value) (#26319).
+
+### Fixed
+
+- OpenHands relays now use the provider and API key saved by running `openhands` once: hive looks for `~/.openhands/agent_settings.json`, the file OpenHands writes, and no longer for `settings.json` ([#27264](https://github.com/hivecommons/hive/issues/27264)).
+
+## 2026-12-27 (v6.438.2)
+
+### Fixed
+
+- A check that starts again on the same commit, for example after a label change, no longer drops the fix task a relay is working on or revokes its push key — including when the stage label flaps back and forth until the transition dampener refuses the move, and including a re-read of the check that cannot verify its reporting (`ci-reporting-unverified`), which says nothing about whether it finished; once the check is done — the pull request moves on from review-pending, stays there waiting only on review, moves to a newer head, or the check's reporting is confirmed stalled — the task ends and the key is revoked instead of waiting out the worker's lease (hivecommons/hive#27136).
+- `hivectl relay start` and `just contribute-hive-instance` now use a `HIVE_LITELLM_ENDPOINT` set in the environment they are started from instead of the address an earlier setup saved, so the inference key and the address belong to the same server, and a `litellm` relay prints which server it uses ([#27235](https://github.com/hivecommons/hive/issues/27235)).
+
 ## 2026-12-27 (v6.438.1)
 
 ### Changed

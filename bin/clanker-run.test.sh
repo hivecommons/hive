@@ -545,6 +545,118 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
+# ── 13. an issue-lane role keeps the sandboxed relay ───────────────────────
+# hivecommons/hive#26319: the relay's local mode sandboxes turns on public
+# issue text and the lane worker does not yet, so the launcher must not move
+# the scanner (or any issue role) to the lane worker.
+iss_dir="$tmp/issue-lane"
+mkdir -p "$iss_dir"
+cat >"$iss_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-work":
+            data = json.dumps({"role": "scanner", "lane": "issue_lane", "total": 0, "items": []}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$iss_dir/paths"
+python3 -I "$iss_dir/stub.py" "$iss_dir/port" "$iss_dir/paths" &
+iss_stub_pid=$!
+pids+=("$iss_stub_pid")
+for _ in $(seq 1 50); do [[ -s "$iss_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$iss_dir/port" ]]; then
+  bad "the issue-lane stub hive did not start"
+else
+  out13="$(HIVE_URL="http://127.0.0.1:$(cat "$iss_dir/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role scanner --count 1 2>&1)"
+  if wait_for "$(relay_record scanner-1)"; then
+    ok "an issue-lane role (scanner) starts the relay"
+    pids+=("$(record_pid "$(relay_record scanner-1)")")
+  else
+    bad "an issue-lane role did not start the relay: $out13"
+  fi
+  if [[ ! -e "$(lane_record scanner-1)" ]]; then
+    ok "an issue-lane role starts no lane worker"
+  else
+    bad "an issue-lane role started a lane worker"
+  fi
+  if grep -q '^mechanism=relay$' "$HIVE_CLANKER_STATE/instances/scanner-1" 2>/dev/null; then
+    ok "the scanner instance record names the relay mechanism"
+  else
+    bad "the scanner instance record does not name the mechanism: $(cat "$HIVE_CLANKER_STATE/instances/scanner-1" 2>/dev/null)"
+  fi
+  "$LAUNCHER" --stop --role scanner --count 1 >/dev/null 2>&1
+fi
+kill "$iss_stub_pid" 2>/dev/null || true
+wait "$iss_stub_pid" 2>/dev/null || true
+
+# ── 14. which token file a lane worker is handed ───────────────────────────
+# A scanner-token file must not be overridden by the reviewer-token path.
+env_stub="$tmp/scanner-worker-env-stub.sh"
+cat >"$env_stub" <<'STUB'
+#!/bin/bash
+mkdir -p "$HIVE_SCANNER_WORKER_STATE"
+printf '%s\n' "${HIVE_SCANNER_TOKEN_FILE:-unset}" > "$HIVE_SCANNER_WORKER_STATE/token-file-seen"
+STUB
+chmod +x "$env_stub"
+# token_seen CASE REVIEWER_TOKEN FILE... - start a cadence-lane worker in a
+# fresh HOME holding the named token files (with HIVE_REVIEWER_TOKEN exported
+# when REVIEWER_TOKEN is non-empty) and print the HIVE_SCANNER_TOKEN_FILE it
+# was handed.
+token_seen() {
+  local home="$tmp/token-$1" exported="$2" f seen
+  shift 2
+  mkdir -p "$home/.config/hive"
+  for f in "$@"; do printf 'tok\n' >"$home/.config/hive/$f"; done
+  seen="$home/state/lane-workers/strategist-1/token-file-seen"
+  env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE -u HIVE_REVIEWER_TOKEN_FILE \
+    HIVE_REVIEWER_TOKEN="$exported" \
+    HOME="$home" HIVE_CLANKER_STATE="$home/state" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_URL="http://127.0.0.1:$(cat "$tok_dir/port")" \
+    HIVE_CLANKER_LANE_WORKER="$env_stub" "$LAUNCHER" --role strategist >/dev/null 2>&1
+  wait_for "$seen" || { echo "not started"; return 0; }
+  sed "s|$home/||" "$seen"
+}
+tok_dir="$tmp/token-hive"
+mkdir -p "$tok_dir"
+sed 's/"lane": "issue_lane"/"lane": "cadence"/' "$iss_dir/stub.py" >"$tok_dir/stub.py"
+python3 -I "$tok_dir/stub.py" "$tok_dir/port" "$tok_dir/paths" &
+tok_stub_pid=$!
+pids+=("$tok_stub_pid")
+for _ in $(seq 1 50); do [[ -s "$tok_dir/port" ]] && break; sleep 0.1; done
+got="$(token_seen scanner-only '' scanner-token)"
+if [[ "$got" == "unset" ]]; then ok "a scanner-token file is left as the worker's default"; else bad "scanner-token only: worker handed $got"; fi
+got="$(token_seen both '' scanner-token reviewer-token)"
+if [[ "$got" == "unset" ]]; then ok "a scanner-token file wins over a reviewer-token file"; else bad "both files: worker handed $got"; fi
+got="$(token_seen reviewer-only '' reviewer-token)"
+if [[ "$got" == ".config/hive/reviewer-token" ]]; then ok "a lone reviewer-token file is bridged"; else bad "reviewer-token only: worker handed $got"; fi
+# An exported reviewer token follows the same rule as the file bridge: it is
+# not handed to the worker over a scanner-token file the worker would read on
+# its own, and it is bridged into the worker's state when no scanner token
+# exists.
+got="$(token_seen exported-over-file reviewer-tok scanner-token)"
+if [[ "$got" == "unset" ]]; then ok "an exported reviewer token is not bridged over a scanner-token file"; else bad "exported reviewer token + scanner-token: worker handed $got"; fi
+got="$(token_seen exported-alone reviewer-tok)"
+if [[ "$got" == "state/lane-workers/strategist-1/token" ]]; then ok "an exported reviewer token is bridged into the worker's state"; else bad "exported reviewer token alone: worker handed $got"; fi
+kill "$tok_stub_pid" 2>/dev/null || true
+wait "$tok_stub_pid" 2>/dev/null || true
+
 # -- Producer entry point and Drain mode (hivecommons/hive#26131) --------------
 # bin/producer-entrypoint.sh is the one-shot producer turn a scheduler runs per
 # role. It must ask the hive before a turn and start NOTHING while Drain mode

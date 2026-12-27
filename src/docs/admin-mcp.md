@@ -583,7 +583,11 @@ The sections:
   `until`, `reason`, `saved_count`, `set_by`, `set_at`, `producers`, and
   `exempt`),
   `upstream_watch`, `linear_agent`,
-  `compliance_status`, `classifier_stats`, `watchdog_activity`.
+  `compliance_status`, `classifier_stats`, `watchdog_activity`,
+  `model_preference` (who is offered contributor work first: the groups, the
+  waiting workers with their model and group, the items kept for one of them,
+  and the last 50 hand-outs; group 1 is the most preferred, 0 is a model in no
+  group).
 - **PR notifications:** `pr_notifications` spans the three endpoints the
   panel reads and nests each answer: `events` (the hive-wide switch and
   tuning, owner only), `prefs` (your own per-event channels, repo, stage,
@@ -2331,6 +2335,11 @@ and reasoning effort floor (Governor → Hub) through the owner-only
   `model_request_url` to set an absolute HTTP or HTTPS request link, or
   pass `""` to restore the default link. Both settings affect the notice
   only.
+- Use `model_preference` to replace the order in which models are offered
+  work: one group per entry, the most preferred first, patterns separated by
+  spaces. `[]` clears it. The preview lists which recent models fall in which
+  group. It applies at the next hand-out and admits or rejects nobody. Read
+  the result with `settings_read` section `model_preference`.
 - The preview reads `settings_read` section `governor` and shows each field
   before and after. It says when a change has no effect: an allowlist with
   `reject_unknown_models` off rejects nobody. It lists display names that

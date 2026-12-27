@@ -268,10 +268,21 @@ func waitingElsewhereCode(reasonCode, reason string) Ownership {
 // (not yet recorded) names the adjudicator only.
 func adjudicatorWaitReason(escalatedAt time.Time) string {
 	if escalatedAt.IsZero() {
-		return "Waiting for the adjudicator"
+		return adjudicatorWaitPhrase
 	}
-	return fmt.Sprintf("Waiting for the adjudicator (escalated %s); your turn at %s if it doesn't act",
+	return fmt.Sprintf(adjudicatorWaitPhrase+" (escalated %s); your turn at %s if it doesn't act",
 		escalatedAt.UTC().Format(ownershipClockFormat), escalatedAt.Add(ownershipAdjudicatorWait).UTC().Format(ownershipClockFormat))
+}
+
+// adjudicatorWaitPhrase opens every reason adjudicatorWaitReason returns;
+// adjudicatorWaiting reads it back, as reviewDeciderWaiting does for a named
+// person's wait.
+const adjudicatorWaitPhrase = "Waiting for the adjudicator"
+
+// adjudicatorWaiting reports a pull request the adjudicator still has: nobody
+// is asked until it answers or its time runs out.
+func adjudicatorWaiting(o *Ownership) bool {
+	return o != nil && o.WaitingElsewhere && !o.YourTurn && strings.HasPrefix(o.Reason, adjudicatorWaitPhrase)
 }
 
 // ownershipClockFormat renders a UTC clock time the way the issue reports
