@@ -49,7 +49,8 @@ checks prerequisites; it does not prove that a credential authenticates.
 For each assignment, `bin/contributor-relay.js` launches
 `goose run --no-session -t "<task prompt>"` as a child process and uses its
 exit status to report completion or failure to the hub. Goose selects its
-model from `GOOSE_MODEL` on this path. Headless mode needs no attached TTY.
+model from `GOOSE_MODEL` on this path; when `AGENT_MODEL` is set, the container
+puts that value in `GOOSE_MODEL` first. Headless mode needs no attached TTY.
 The hub controls assignment and contributor trust; an agent must still obey
 Hive's write gates and must not merge its own PR.
 
