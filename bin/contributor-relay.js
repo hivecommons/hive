@@ -17614,7 +17614,15 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       reposShippedSinceReview.push(completedRepo);
     }
   }
-  const reviewPrompt = (tasksCompletedCount % PR_REVIEW_EVERY_N === 0 && prsShippedSinceReview > 0)
+  const reviewDue = tasksCompletedCount % PR_REVIEW_EVERY_N === 0 && prsShippedSinceReview > 0;
+  // The round is new work, so it starts only when this relay may ask for new
+  // work: the same holds as for a `ready` in sendTo(). An intake stop for one
+  // hive holds the whole round, because authorizedRepos does not say which hive
+  // a repository came from. The counters are kept, so the next round has these PRs.
+  const reviewHeld = reviewDue && (relayDrained || shuttingDown || hubs.some(hubIntakeStopped) ||
+    quotaHoldActive() || loginHoldActive() ||
+    !evaluateContributorQuota(null, readContributorQuotaReading(), { baseReserveOnly: true }).admit);
+  const reviewPrompt = reviewDue && !reviewHeld
     ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN)
     : '';
   if (reviewPrompt) {
@@ -17624,16 +17632,9 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       `checking open PRs in ${authorizedRepos.size} authorized repo(s): ${Array.from(authorizedRepos).join(', ')}`);
     prsShippedSinceReview = 0;
     reposShippedSinceReview = [];
-    // `synthetic: true` is the explicit half of isLocalOnlyTask() (#5715):
-    // this object is built HERE, by us, and no hub holds a lease for it. The
-    // `pr-review-` id prefix says the same thing and is what survives a
-    // round-trip through HIVE_TASK_FILE, but stating it on the object is what
-    // makes the property legible at the one place it becomes true.
-    //
-    // `repo` is the most recent repo we actually shipped to (#6664) rather
-    // than "whichever repo the fifth task happened to be in". It is local
-    // bookkeeping — taskKey() and the log line — and the review itself is not
-    // scoped to it.
+    // `synthetic: true` is the explicit half of isLocalOnlyTask() (#5715): no
+    // hub holds a lease for this task. `repo` is the repo we last shipped to
+    // (#6664), for taskKey() and the log; the review is not scoped to it.
     const reviewRepo = shippedRepos[shippedRepos.length - 1] || completedRepo;
     currentTask = { task_id: `${LOCAL_TASK_ID_PREFIX}${Date.now()}`, kind: 'review', repo: reviewRepo, number: 0, title: 'Review open PRs for comments', synthetic: true };
     writeRelayStatus();
@@ -17644,12 +17645,11 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
     console.log('Standby mode: task complete; remaining connected without requesting ordinary work');
   } else {
     if (tasksCompletedCount % PR_REVIEW_EVERY_N === 0) {
-      // Say why the cycle did not run. Silence here reads as "the review
-      // cadence is broken"; it is doing exactly what it should. Name the
-      // actual reason: "no PRs shipped" and "no repo authorized" are
-      // different states and an operator debugging a quiet cycle needs to
-      // know which one they are in.
-      const reason = prsShippedSinceReview > 0
+      // Say why the cycle did not run: an operator debugging a quiet cycle
+      // needs to know which of these states they are in.
+      const reason = reviewHeld
+        ? 'this relay takes no new work now (drain, intake stop, quota or login hold), so its PRs wait for the next cycle'
+        : prsShippedSinceReview > 0
         ? `no hub has assigned work for any repository in this session, so there is no authorized scope to review (#6908)`
         : `no PRs shipped since the last review, so there is nothing new to follow up on (#6664)`;
       console.log(`Skipping the PR review cycle at ${tasksCompletedCount} completions — ${reason}`);
