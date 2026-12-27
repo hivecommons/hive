@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.444.4)
+
+### Fixed
+
+- A branch update GitHub refuses outright (a merge conflict, an already current branch, a missing permission, a rate limit) is now journaled as not applied instead of `Unknown`, so repeating it is no longer refused pending reconciliation and self-reported as `effect_ledger_op_stuck` on every retry. A genuinely ambiguous branch update is now held to the same 1h expiry as issue, label and review writes before it can be reported ([#27521](https://github.com/hivecommons/hive/issues/27521)).
+
 ## 2026-12-27 (v6.444.3)
 
 ### Fixed
