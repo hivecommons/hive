@@ -1,0 +1,200 @@
+package dashboard
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// The reports of hivecommons/hive#27312 and the ones that must keep asking.
+func TestVerifiedCloseVerdict(t *testing.T) {
+	const repo = "hivecommons/docs"
+	open := ghpkg.IssueCloseFacts{State: "open", Labels: []string{"documentation", "approved-direction", "hive/partially-addressed"}, Body: "## Gate proposal\n\n- hivecommons/docs#765: wrong template"}
+	merged := func(repo string, n int) ghpkg.CitedItem {
+		return ghpkg.CitedItem{Repo: repo, Number: n, Found: true, PullRequest: true, Merged: true, State: "closed"}
+	}
+	with := func(edit func(*ghpkg.IssueCloseFacts)) ghpkg.IssueCloseFacts {
+		out := open
+		out.Labels = append([]string(nil), open.Labels...)
+		edit(&out)
+		return out
+	}
+	for _, tc := range []struct {
+		name     string
+		reason   string
+		issue    ghpkg.IssueCloseFacts
+		cited    []ghpkg.CitedItem
+		evidence string
+		refusal  string
+	}{
+		{name: "two merged pull requests, one in a sibling repository (docs#966)", issue: open,
+			cited: []ghpkg.CitedItem{merged(repo, 968), merged("hivecommons/benchmarks", 149)}, evidence: "#968, hivecommons/benchmarks#149"},
+		{name: "an issue the report also mentions is not evidence and does not block", issue: open,
+			cited: []ghpkg.CitedItem{merged(repo, 968), {Repo: repo, Number: 765, Found: true, State: "closed"}}, evidence: "#968"},
+		{name: "unticked task-list boxes (pluk#752)", issue: with(func(i *ghpkg.IssueCloseFacts) { i.Body = "- [ ] rationguard\n- [ ] promptargs\n- [ ] pluk" }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "3 task-list boxes in the issue are not ticked"},
+		{name: "one unticked box", issue: with(func(i *ghpkg.IssueCloseFacts) { i.Body = "- [x] a\n- [ ] b" }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "one task-list box in the issue is not ticked"},
+		{name: "needs-human", issue: with(func(i *ghpkg.IssueCloseFacts) { i.Labels = append(i.Labels, "needs-human") }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "the issue wears the needs-human label, which asks for a person"},
+		{name: "parked for a decision", issue: with(func(i *ghpkg.IssueCloseFacts) { i.Labels = append(i.Labels, "stage/045-needs-decision") }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "the issue wears the stage/045-needs-decision label, which asks for a person"},
+		{name: "on hold", issue: with(func(i *ghpkg.IssueCloseFacts) { i.Labels = append(i.Labels, "hold") }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "the issue wears the hold label, which asks for a person"},
+		{name: "the hive's own question label", issue: with(func(i *ghpkg.IssueCloseFacts) { i.Labels = append(i.Labels, "decision-needed") }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "the issue wears the decision-needed label, which asks for a person"},
+		{name: "one cited pull request is still open", issue: open,
+			cited: []ghpkg.CitedItem{merged(repo, 968), {Repo: repo, Number: 970, Found: true, PullRequest: true, State: "open"}}, refusal: "#970 is still open"},
+		{name: "one cited pull request was closed without merging", issue: open,
+			cited: []ghpkg.CitedItem{merged(repo, 968), {Repo: repo, Number: 583, Found: true, PullRequest: true, State: "closed"}}, refusal: "#583 was closed without merging"},
+		{name: "a pull request in another organization", issue: open,
+			cited: []ghpkg.CitedItem{merged("elsewhere/docs", 5)}, refusal: "elsewhere/docs#5 is in another organization"},
+		{name: "a number that names nothing", issue: open,
+			cited: []ghpkg.CitedItem{{Repo: repo, Number: 99999}}, refusal: "#99999 could not be read"},
+		{name: "only issues are cited", issue: open,
+			cited: []ghpkg.CitedItem{{Repo: repo, Number: 765, Found: true, State: "closed"}}, refusal: "the report names no merged pull request"},
+		{name: "the report says work is left", reason: "merged PR #968 covers the test; what remains is the vexa part", issue: open,
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "the report itself says work is left"},
+		{name: "already closed", issue: with(func(i *ghpkg.IssueCloseFacts) { i.State = "closed" }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "the issue is not open"},
+		{name: "a pull request is never closed this way", issue: with(func(i *ghpkg.IssueCloseFacts) { i.PullRequest = true }),
+			cited: []ghpkg.CitedItem{merged(repo, 968)}, refusal: "it is a pull request, not an issue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reason := tc.reason
+			if reason == "" {
+				reason = "merged PR #968 and merged PR hivecommons/benchmarks#149 already resolve this"
+			}
+			evidence, refusal := verifiedCloseVerdict(repo, reason, tc.issue, tc.cited)
+			if got := strings.Join(evidence, ", "); got != tc.evidence || refusal != tc.refusal {
+				t.Fatalf("evidence %q refusal %q, want %q / %q", got, refusal, tc.evidence, tc.refusal)
+			}
+		})
+	}
+}
+
+// verifiedCloseFake is the forge of one issue and the numbers a report cites.
+type verifiedCloseFake struct {
+	issue    ghpkg.IssueCloseFacts
+	cited    map[string]ghpkg.CitedItem
+	closeErr error
+	reads    int
+	closed   []string
+	comments []string
+}
+
+func (f *verifiedCloseFake) IssueCloseFacts(context.Context, string, int) (ghpkg.IssueCloseFacts, error) {
+	f.reads++
+	return f.issue, nil
+}
+
+func (f *verifiedCloseFake) CitedItem(_ context.Context, repo string, number int) (ghpkg.CitedItem, error) {
+	f.reads++
+	item, ok := f.cited[ghpkg.CitedItem{Repo: repo, Number: number}.String()]
+	if !ok {
+		return ghpkg.CitedItem{Repo: repo, Number: number}, nil
+	}
+	return item, nil
+}
+
+func (f *verifiedCloseFake) CloseVerified(_ context.Context, repo string, number int, comment string) error {
+	if f.closeErr != nil {
+		return f.closeErr
+	}
+	f.closed = append(f.closed, ghpkg.CitedItem{Repo: repo, Number: number}.String())
+	f.comments = append(f.comments, comment)
+	return nil
+}
+
+// hivecommons/hive#27300: the fix merged two minutes after the task was handed
+// out. The settle check refused it for that and the owner pressed Close.
+func TestAVerifiedNothingLeftReportClosesTheIssue(t *testing.T) {
+	const report = "Already fixed on `v6` by merged PR #41 (see https://example.test/x and @someone), which landed after the failing run. No further PR is needed."
+	forge := func() *verifiedCloseFake {
+		return &verifiedCloseFake{issue: ghpkg.IssueCloseFacts{State: "open", Labels: []string{"kind/bug", "ci-failure"}},
+			cited: map[string]ghpkg.CitedItem{"myorg/repo1#41": {Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, Merged: true, State: "closed"}}}
+	}
+	setup := func(t *testing.T, f *verifiedCloseFake) *ContributeWSHub {
+		s, hub, _ := issueFindingServer(t, &stallFallbackGH{})
+		s.deps.GHClient = nil // every forge call goes through the fixture
+		hub.verifiedCloseForge = f
+		return hub
+	}
+
+	t.Run("closes, with the evidence in one comment", func(t *testing.T) {
+		f := forge()
+		hub := setup(t, f)
+		if got := hub.settleThenCloseVerified("myorg/repo1", 7, report, "", nil, time.Now(), "alice"); got != verdictDispositionAlreadyDoneClosed {
+			t.Fatalf("disposition = %q, want closed", got)
+		}
+		if len(f.closed) != 1 || f.closed[0] != "myorg/repo1#7" || len(f.comments) != 1 {
+			t.Fatalf("closed %v comments %v", f.closed, f.comments)
+		}
+		c := f.comments[0]
+		if !strings.Contains(c, "- #41 is merged") || !strings.Contains(c, "closing this as completed") || !strings.Contains(c, "/reopen") {
+			t.Fatalf("comment = %q", c)
+		}
+		if strings.Contains(c, "@") || strings.ContainsAny(c, "\u2014\u2013") || strings.Contains(c, "http") {
+			t.Fatalf("comment carries a mention, a long dash or a worker's link: %q", c)
+		}
+	})
+
+	t.Run("switched off: nothing is read and nothing is closed", func(t *testing.T) {
+		f := forge()
+		hub := setup(t, f)
+		off := false
+		hub.server.deps.Config.Hub.CloseOnVerifiedReport = &off
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); closed || f.reads != 0 || len(f.closed) != 0 {
+			t.Fatalf("closed=%v reads=%d closes=%v with the setting off", closed, f.reads, f.closed)
+		}
+	})
+
+	t.Run("a label that asks for a person keeps the ask", func(t *testing.T) {
+		f := forge()
+		f.issue.Labels = append(f.issue.Labels, "needs-human")
+		hub := setup(t, f)
+		closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report)
+		if closed || len(f.closed) != 0 || !strings.Contains(why, "needs-human") {
+			t.Fatalf("closed=%v why=%q closes=%v", closed, why, f.closed)
+		}
+	})
+
+	t.Run("a cited pull request that is not merged keeps the ask", func(t *testing.T) {
+		f := forge()
+		f.cited["myorg/repo1#41"] = ghpkg.CitedItem{Repo: "myorg/repo1", Number: 41, Found: true, PullRequest: true, State: "open"}
+		hub := setup(t, f)
+		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); closed || len(f.closed) != 0 || why != "#41 is still open" {
+			t.Fatalf("closed=%v why=%q", closed, why)
+		}
+	})
+
+	t.Run("a report that names no pull request reads nothing", func(t *testing.T) {
+		f := forge()
+		hub := setup(t, f)
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, "all of it merged"); closed || f.reads != 0 {
+			t.Fatalf("closed=%v reads=%d", closed, f.reads)
+		}
+	})
+
+	t.Run("the close gate's refusal keeps the ask", func(t *testing.T) {
+		f := forge()
+		f.closeErr = errors.New("reporter confirmation required")
+		hub := setup(t, f)
+		if closed, why := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); closed || !strings.Contains(why, "reporter confirmation required") {
+			t.Fatalf("closed=%v why=%q", closed, why)
+		}
+	})
+
+	t.Run("closed although its comment failed is still closed", func(t *testing.T) {
+		f := forge()
+		f.closeErr = errors.Join(errVerifiedCloseCommentFailed, errors.New("boom"))
+		hub := setup(t, f)
+		if closed, _ := hub.closeIssueOnVerifiedReport("myorg/repo1", 7, report); !closed {
+			t.Fatal("want closed")
+		}
+	})
+}

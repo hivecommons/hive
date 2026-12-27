@@ -305,7 +305,7 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
 		// Off the request: it reads the forge several times.
-		go s.contributeHub.settleIssueFromVerdict(repo, req.Number, reason, time.Now(), login)
+		go s.contributeHub.settleThenCloseVerified(repo, req.Number, reason, "", nil, time.Now(), login)
 	}
 	if outcome == completionVerdictBlocked {
 		if blocker := s.parkLaneIssueOnBlocker(repo, req.Number, reason); blocker != "" {
@@ -418,6 +418,11 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			// asking.
 			if deferQuestion && v.parkedFix != "" && v.withheldReason != completionVerdictNeedsDecision && !parkedPersonOnly(*it) {
 				it.ParkedFix = v.parkedFix
+			}
+			// Red only because its base is: the row says what it waits for. A
+			// pull request parked on a person keeps its own question.
+			if v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
+				it.baseRedWait = v.detail
 			}
 		}
 		if it.LiveHolder != nil {

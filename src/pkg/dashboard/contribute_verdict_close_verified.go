@@ -1,0 +1,256 @@
+package dashboard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/escalation"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
+)
+
+// Close an issue on a worker's verified "nothing is left" (hivecommons/hive#27312).
+//
+// A worker looks at an issue, finds every part of it merged, and says so with
+// the pull requests that did the work. Until now the row then asked the owner
+// "A worker says nothing is left. Close it?", and the owner pressed Close after
+// reading the same pull request numbers. Three of those on 2026-12-27:
+// hivecommons/hive#27300 (the fix merged two minutes after the task was handed
+// out, so the settle check refused it as "merged after dispatch"),
+// hivecommons/docs#966 (partly addressed, which the hive never closes by
+// itself) and hivecommons/pluk#752.
+//
+// The hive now checks the report itself and closes the issue as completed when
+// all of this holds:
+//
+//   - the report names at least one pull request, every pull request it names
+//     is merged, and each is in the issue's own organization;
+//   - the report does not say that work is left;
+//   - the issue has no unticked task-list box and no open sub-issue;
+//   - the issue wears no label that asks for a person (needs-human, a hold,
+//     the hive's own question labels, stage/045-needs-decision, human-only).
+//
+// Anything else, including a number that cannot be read, keeps today's
+// behaviour: the owner is asked. hub.close_on_verified_report switches it
+// (on by default).
+//
+// What it cannot check is that a merged pull request is about this issue: the
+// same limit VerifySettlingRef documents. A wrong close is undone with
+// /reopen, and the comment lists exactly what was checked.
+
+// verifiedCloseForge is what the close reads and writes on the forge. Tests
+// substitute a fixture (ContributeWSHub.verifiedCloseForge).
+type verifiedCloseForge interface {
+	IssueCloseFacts(ctx context.Context, repo string, number int) (ghpkg.IssueCloseFacts, error)
+	CitedItem(ctx context.Context, repo string, number int) (ghpkg.CitedItem, error)
+	// CloseVerified closes the issue as completed and posts comment. It
+	// returns the close gate's refusal unchanged.
+	CloseVerified(ctx context.Context, repo string, number int, comment string) error
+}
+
+// humanOnlyLabel marks an issue only a person works.
+const humanOnlyLabel = "human-only"
+
+// verifiedCloseAsksPerson is the label on an issue that asks for a person, ""
+// when none does.
+func verifiedCloseAsksPerson(labels []string) string {
+	for _, l := range labels {
+		name := strings.TrimSpace(l)
+		switch {
+		case escalation.HasNeedsHumanLabel([]string{name}),
+			ghpkg.HasHoldLabel([]string{name}),
+			ghpkg.IsHiveGateLabel(name),
+			strings.EqualFold(name, humanOnlyLabel),
+			strings.EqualFold(name, stagelabels.IssueNeedsDecision.Label()):
+			return name
+		}
+	}
+	return ""
+}
+
+// verifiedCloseVerdict decides from what was read. evidence lists the merged
+// pull requests, as the comment names them; refusal says in plain words why
+// the issue is not closed, "" when it may be.
+func verifiedCloseVerdict(repo, reason string, issue ghpkg.IssueCloseFacts, cited []ghpkg.CitedItem) (evidence []string, refusal string) {
+	owner, _, _ := strings.Cut(repo, "/")
+	switch {
+	case issue.PullRequest:
+		return nil, "it is a pull request, not an issue"
+	case issue.State != "open":
+		return nil, "the issue is not open"
+	case workLeftPattern.MatchString(reason):
+		return nil, "the report itself says work is left"
+	}
+	if label := verifiedCloseAsksPerson(issue.Labels); label != "" {
+		return nil, "the issue wears the " + label + " label, which asks for a person"
+	}
+	if n := ghpkg.UncheckedTaskBoxes(issue.Body); n > 0 {
+		if n == 1 {
+			return nil, "one task-list box in the issue is not ticked"
+		}
+		return nil, strconv.Itoa(n) + " task-list boxes in the issue are not ticked"
+	}
+	for _, c := range cited {
+		name := ghpkg.BlockedRef{Repo: c.Repo, Number: c.Number}.From(repo)
+		citedOwner, _, _ := strings.Cut(c.Repo, "/")
+		switch {
+		case !strings.EqualFold(citedOwner, owner):
+			return nil, name + " is in another organization"
+		case !c.Found:
+			return nil, name + " could not be read"
+		case !c.PullRequest:
+			continue // an issue the report mentions is not evidence either way
+		case !c.Merged && c.State == "open":
+			return nil, name + " is still open"
+		case !c.Merged:
+			return nil, name + " was closed without merging"
+		}
+		evidence = append(evidence, name)
+	}
+	if len(evidence) == 0 {
+		return nil, "the report names no merged pull request"
+	}
+	return evidence, ""
+}
+
+// verifiedCloseComment is the hive's comment on an issue it closes this way.
+// It carries no mention and no link a worker wrote.
+func verifiedCloseComment(evidence []string, reason string) string {
+	var b strings.Builder
+	b.WriteString("Hive: closing this as completed. A worker reported that nothing is left, and the hive checked what it cited:\n\n")
+	for _, e := range evidence {
+		b.WriteString("- " + e + " is merged\n")
+	}
+	b.WriteString("\nThe issue has no unticked task-list box, no open sub-issue and no label that asks for a person.")
+	if note := strings.ReplaceAll(workerFindingText(reason), "<", "&lt;"); note != "" {
+		b.WriteString(" The worker said: " + note + ".")
+	}
+	b.WriteString("\n\nIf work remains, reopen the issue or comment `/reopen` and say what is left.")
+	return b.String()
+}
+
+// closeVerifiedReportEnabled resolves hub.close_on_verified_report.
+func (h *ContributeWSHub) closeVerifiedReportEnabled() bool {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return false
+	}
+	return h.server.deps.Config.Hub.CloseOnVerifiedReportEnabled()
+}
+
+// closeIssueOnVerifiedReport closes repo#number when a worker's "nothing is
+// left" report holds up (see the top of this file). It reports whether it
+// closed the issue, and otherwise why not ("" when the setting is off or
+// nothing could be read). It runs off the request, like the settle check.
+func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, reason string) (closed bool, refusal string) {
+	if !h.closeVerifiedReportEnabled() || number <= 0 || strings.TrimSpace(reason) == "" {
+		return false, ""
+	}
+	full := h.server.canonicalLaneRepo(repo)
+	forge := h.verifiedCloseForge
+	if forge == nil {
+		if h.server.deps.GHClient == nil {
+			return false, ""
+		}
+		forge = ghVerifiedCloseForge{h.server.deps.GHClient}
+	}
+	var refs []ghpkg.SettlingRef
+	for _, r := range ghpkg.ParseSettlingRefs(reason, full, number) {
+		if r.Number > 0 {
+			refs = append(refs, r)
+		}
+	}
+	log := func(why string) (bool, string) {
+		if h.logger != nil {
+			h.logger.Info("[contribute-ws] verified report: issue not closed; the owner is asked", "repo", full, "number", number, "reason", why)
+		}
+		return false, why
+	}
+	if len(refs) == 0 {
+		return log("the report names no pull request")
+	}
+	if detail, paused := h.server.repoWritesPaused(full); paused {
+		return log("repository writes are paused: " + detail)
+	}
+	ctx := h.server.deps.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, verdictSettleTimeout)
+	defer cancel()
+	issue, err := forge.IssueCloseFacts(ctx, full, number)
+	if err != nil {
+		return log("the issue could not be read: " + err.Error())
+	}
+	cited := make([]ghpkg.CitedItem, 0, len(refs))
+	for _, r := range refs {
+		item, err := forge.CitedItem(ctx, r.Repo, r.Number)
+		if err != nil {
+			return log(r.String() + " could not be read: " + err.Error())
+		}
+		cited = append(cited, item)
+	}
+	evidence, refusal := verifiedCloseVerdict(full, reason, issue, cited)
+	if refusal != "" {
+		return log(refusal)
+	}
+	if held, _ := h.verdictHeldForOpenChildren(ctx, full, number, strings.Join(evidence, ", "), false); held {
+		return log("a sub-issue is still open, or the sub-issues could not be read")
+	}
+	if err := forge.CloseVerified(ctx, full, number, verifiedCloseComment(evidence, reason)); errors.Is(err, errVerifiedCloseCommentFailed) {
+		if h.logger != nil {
+			h.logger.Warn("[contribute-ws] verified report: closed the issue, but the comment failed", "repo", full, "number", number, "error", err.Error())
+		}
+	} else if err != nil {
+		return log("the close was refused: " + err.Error())
+	}
+	if h.logger != nil {
+		h.logger.Info("[contribute-ws] verified report: closed the issue as completed", "repo", full, "number", number, "evidence", evidence)
+	}
+	h.clearNoWorkVerdict(repo, number)
+	h.server.laneSnapshots().invalidate()
+	return true, ""
+}
+
+// settleThenCloseVerified is what a "nothing is left" report on an issue
+// starts: the close above, and when that does not apply the older settle
+// check, which records what the report cites and asks the owner.
+func (h *ContributeWSHub) settleThenCloseVerified(repo string, number int, reason, reasonKind string, evidence *VerdictEvidence, dispatchedAt time.Time, reporter string) string {
+	if h == nil {
+		return ""
+	}
+	if closed, _ := h.closeIssueOnVerifiedReport(repo, number, reason); closed {
+		return verdictDispositionAlreadyDoneClosed
+	}
+	return h.settleIssueFromVerdictWithEvidence(repo, number, reason, reasonKind, evidence, dispatchedAt, reporter)
+}
+
+// ghVerifiedCloseForge is the live forge.
+type ghVerifiedCloseForge struct{ *ghpkg.Client }
+
+func (f ghVerifiedCloseForge) CloseVerified(ctx context.Context, repo string, number int, comment string) error {
+	item, err := f.WritebackItemForNumber(ctx, repo, number)
+	if err != nil {
+		return err
+	}
+	if d := f.WritebackAllowed(repo, item, writeback.KindIssueClose, "close issue a worker's verified report says is done"); !d.Allowed {
+		return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
+	}
+	// Close first: a comment that says "closing" on an issue the close gate
+	// then keeps open would be wrong.
+	if err := f.CloseIssue(ctx, repo, number, ghpkg.IssueCloseOptions{StateReason: ghpkg.IssueStateReasonCompleted}); err != nil { // writeback:gated
+		return err
+	}
+	if err := f.CreateIssueComment(ctx, repo, number, comment); err != nil { // writeback:solicited the worker's own report on this item
+		return errors.Join(errVerifiedCloseCommentFailed, err)
+	}
+	return nil
+}
+
+// errVerifiedCloseCommentFailed marks a close that went through without its
+// comment.
+var errVerifiedCloseCommentFailed = errors.New("the issue is closed, but the comment could not be posted")

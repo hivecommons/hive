@@ -16762,6 +16762,10 @@
                     "type": "boolean",
                     "description": "hub.simple_parked_fix: in the simple workflow, offer a pull request that waits on a person's decision to workers for its red checks alone and show its row as PR in progress with the decision deferred; the question and needs-human stay, and a security hand-off or owner-only park is never offered (default true, no effect in detailed mode)."
                   },
+                  "close_on_verified_report": {
+                    "type": "boolean",
+                    "description": "hub.close_on_verified_report: when a worker reports that nothing is left on an issue and every pull request it cites is merged and in the same organization, close the issue as completed with a comment listing what was checked, provided it has no unticked task-list box, no open sub-issue and no label that asks for a person (default true)."
+                  },
                   "priority_items_enabled": {
                     "type": "boolean",
                     "description": "hub.priority_items.enabled: hand out priority items first (default true)."

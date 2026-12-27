@@ -520,6 +520,11 @@ type HubConfig struct {
 	// the hive (a bot's next run, a run in progress) before the board counts
 	// it (default 1h). Resolved by EffectivePRWaitRecheck.
 	PRWaitRecheck string `yaml:"pr_wait_recheck,omitempty"`
+	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
+	// reports that nothing is left and every pull request the report cites is
+	// merged (hivecommons/hive#27312). Unset is on. Resolved by
+	// CloseOnVerifiedReportEnabled (close_verified_report.go).
+	CloseOnVerifiedReport *bool `yaml:"close_on_verified_report,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`
