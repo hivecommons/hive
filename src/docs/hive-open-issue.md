@@ -714,6 +714,9 @@ the linked issue — but only while someone else has taken the issue (a claim,
 an assignment, or another open pull request for it, drafts included); with
 no other taker the park holds the PR for nobody, so the merge gates release
 it on their own, and when GitHub cannot be read, nothing merges on that pass.
+The claim Hive keeps for that same pull request, after a relay finished the
+issue with it, is not another taker. A person's approve on the pull request's
+current head also releases it.
 A pull request naming several issues its agent filed for help stays parked
 while any one of them is taken, and a hold or blocked label on a marked
 issue parks it the same way

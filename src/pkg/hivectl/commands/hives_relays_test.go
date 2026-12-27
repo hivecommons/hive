@@ -107,6 +107,35 @@ func TestHivesAddRelayNotesAnUncheckableHub(t *testing.T) {
 	}
 }
 
+// Bob picks its own model, so its relay has none to save.
+func TestHivesAddRelayForBobNeedsNoModel(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHives())
+	withRelayDeps(t, h, "bob", "claude")
+
+	if err := h.run(t, "", "hives", "add", "acme", "--relay", "acme-bob", "--backend", "bob"); err != nil {
+		t.Fatalf("hives add --relay for bob: %v", err)
+	}
+	if !strings.Contains(h.out.String(), "(bob, -, effort -)") {
+		t.Errorf("the receipt does not show the missing model as -:\n%s", h.out.String())
+	}
+	// Read back from the saved file, which is validated too.
+	if _, relay := h.profiles(t).FindRelay("acme-bob"); relay == nil || relay.Backend != "bob" || relay.Model != "" {
+		t.Fatalf("saved relay = %+v, want bob without a model", relay)
+	}
+	if err := h.run(t, "", "hives", "list"); err != nil {
+		t.Fatalf("hives list: %v", err)
+	}
+	if out := h.out.String(); !strings.Contains(out, "acme-bob on acme: bob, -, effort -") {
+		t.Errorf("hives list does not show the missing model as -:\n%s", out)
+	}
+
+	err := h.run(t, "", "hives", "add", "acme", "--relay", "acme-claude", "--backend", "claude")
+	if err == nil || !strings.Contains(err.Error(), `relay "acme-claude" needs a model`) {
+		t.Errorf("a claude relay without a model: err = %v, want it to say that it needs a model", err)
+	}
+}
+
 func TestHivesAddRelayRefusals(t *testing.T) {
 	cases := []struct {
 		name     string

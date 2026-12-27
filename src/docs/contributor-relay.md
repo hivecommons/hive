@@ -1454,8 +1454,9 @@ never registers again. Its name is an instance name: unique across all profiles
 and relays, case-insensitively, using letters, digits, `-`, `_` and `.`.
 
 From the Hives overlay (`just contribute-tui`), select a Hive and press `n`.
-The form takes a name, a backend, a model and an optional effort
-(`none|minimal|low|medium|high|xhigh|max|ultra`). It accepts only backends
+The form takes a name, a backend, a model (optional for `bob`, which picks its
+own) and an optional effort (`none|minimal|low|medium|high|xhigh|max|ultra`).
+It accepts only backends
 this machine has passed `just contribute-check <backend>` for, including the
 one `contribute-setup` configured. Before saving, it asks the Hive's
 `/api/contribute/check` whether its model allow-list
@@ -1482,8 +1483,9 @@ Each relay projects its own `AGENT_BACKEND`, `AGENT_MODEL` and
 name as `HIVE_SESSION`, so two relays under one account hold separate task
 slots on the Hive. `contribute-hive-instance` gives these projected values
 precedence over an `AGENT_MODEL` or `AGENT_REASONING_EFFORT` exported in your
-shell, for profiles and relays alike. Two relays on one Hive pull from the
-same queue; the Hive schedules them as it schedules any two relays.
+shell, for profiles and relays alike. A `bob` relay with no saved model ignores
+an exported `AGENT_MODEL` too, because Bob picks its own. Two relays on one
+Hive pull from the same queue; the Hive schedules them as it schedules any two relays.
 
 #### Files, limits, and troubleshooting
 
@@ -2005,6 +2007,26 @@ The /contribute page shows an **accepted models** notice on its Onboarding tab, 
 The launchers ask the hive the same question before they start anything, through `GET /api/contribute/check`. If every configured hive refuses the model or effort, nothing is started and the terminal shows the accepted models and the request link. A hive that cannot answer, or a relay with no model set yet, gets a note and starts as usual; the check at connect time still applies. The relay sends each hive its own registration token with the question, so a contributor with a model exception is not stopped. `just contribute-setup` only warns, because an exception can be granted only to someone who has registered.
 
 This is the admin's quality floor: a hive doing subtle refactors can require `claude-opus*`/`claude-sonnet*`, while a hive full of `good-first-issue` label work can accept anything, including local Ollama models.
+
+### Model preference
+
+`hub.contribute_model_preference` puts contributors on some models ahead of others for tasks and rework:
+
+```yaml
+hub:
+  contribute_model_preference:
+    - claude-opus-5* claude-fable-5*
+    - claude-sonnet-5* gpt-6*-sol*
+```
+
+- When a worker asks for an item and a worker on a more preferred model is idle, the item is kept for that worker, at most `contribute.round_robin_turn_pass_after` (90 seconds by default). The asker goes on to the next item. If the preferred worker does not take it, anyone may, and it is not kept for a preferred model again for 10 minutes.
+- Only one item is kept per idle worker, so with more work than idle workers everybody still gets some.
+- Among equally preferred models nothing changes: the contributor round-robin decides when it is on, and the first to ask wins when it is off.
+- It works in both workflows. The simple workflow switches the round-robin off but keeps this preference. In the detailed workflow a pull request's own contributor still has its window first.
+- Priority items are never kept back, and reviews are not affected.
+- A role-work (REST) worker sends its model as `model` on the lane listing and on the claim. Without it, the worker counts as not listed.
+
+While a preference is set, the hive log has one line per hand-out, `work handed out by model preference`, with the item, the login, the model and its `rank` (0 is the first group). **Settings → Hub → Model preference → Show who got work** lists the waiting workers, the items kept for one of them and the last 50 hand-outs since the hive started. Group 1 is the most preferred; group 0 is outside the preference, which is where a reviewer-lane worker reads, since it reports no model and reviews are not kept by the preference. The admin MCP reads the same list with `settings_read` section `model_preference` and changes the setting with `contribute.admission`.
 
 ### Minimum reasoning effort
 
