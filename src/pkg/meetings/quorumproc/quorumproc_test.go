@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -178,6 +179,8 @@ func TestNewArgvAndDefaults(t *testing.T) {
 
 func TestRuntimeFilesAndEnv(t *testing.T) {
 	t.Setenv("QUORUM_CHAT_MAX_CHARS", "1500")
+	// Hive-owned: an inherited value must not bring back a second notice.
+	t.Setenv("QUORUM_JOIN_NOTICE", "An inherited notice.")
 	env := map[string]string{"PATH": "/bin", "HIVE_GITHUB_TOKEN": "ghp_secret", "HTTPS_PROXY": "http://proxy"}
 	s, err := New(Options{
 		Listen:          "127.0.0.1:8765",
@@ -214,6 +217,7 @@ func TestRuntimeFilesAndEnv(t *testing.T) {
 		"QUORUM_VEXA_URL": "https://vexa", "QUORUM_TRANSCRIBE_URL": "http://whisper", "QUORUM_CHAT_MAX_CHARS": "1500",
 		"QUORUM_TTS_URL": "http://kokoro:8880", "QUORUM_TTS_VOICE": "af_heart",
 		"QUORUM_TRANSCRIBE_MODEL": "whisper-large-v3", "QUORUM_TTS_MODEL": "kokoro-v1_0",
+		"QUORUM_JOIN_NOTICE": "off",
 	} {
 		if got[k] != want {
 			t.Errorf("%s = %q, want %q", k, got[k], want)
@@ -259,6 +263,9 @@ func TestOptionalEnvOmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Stop()
+	if !slices.Contains(s.Env(), "QUORUM_JOIN_NOTICE=off") {
+		t.Error("QUORUM_JOIN_NOTICE=off must be set without any option: hive posts its own consent notice")
+	}
 	for _, kv := range s.Env() {
 		for _, k := range []string{"QUORUM_VEXA_URL=", "QUORUM_VEXA_API_KEY_FILE=", "QUORUM_DISCORD_TOKEN_FILE=", "QUORUM_TRANSCRIBE_URL=", "QUORUM_TRANSCRIBE_TOKEN_FILE=", "QUORUM_TTS_URL=", "QUORUM_TTS_TOKEN_FILE=", "QUORUM_TTS_VOICE=", "QUORUM_TRANSCRIBE_MODEL=", "QUORUM_TTS_MODEL="} {
 			if strings.HasPrefix(kv, k) {

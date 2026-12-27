@@ -622,7 +622,7 @@ Every key has an environment override that wins over `hive.yaml`. The full list 
 | `meetings.budget.max_tokens_per_day` | `2000000` | Hive-wide daily ceiling. |
 | `meetings.budget.max_intents_per_meeting` | `500` | Intents per meeting when Spek reports no usage. |
 | `meetings.retention_days` | `30` | Days a transcript is kept after the meeting ends. |
-| `meetings.consent_text` | see above | Consent notice, at most 2000 characters. |
+| `meetings.consent_text` | see above | Consent notice, at most 2000 characters. The only join notice: hive always runs Quorum with `QUORUM_JOIN_NOTICE=off`, so Quorum's own default notice (v0.8.0 and later) is never posted next to it. |
 | `meetings.companion_consent` | none | Companion consent notice variant (`HIVE_MEETINGS_COMPANION_CONSENT`): empty is the default listening-only notice; `recording-fixture` serves the variant that also names recording retention and fixture use (kept after the call, reused with names removed as a CC BY 4.0 test fixture), with its own notice version. |
 | `meetings.data_dir` | `/data/meetings` | Meeting records and transcripts. |
 | `meetings.llm.mode` | `auto` | `auto`, `openai`, `anthropic`, `agent-backend`, `claude-cli` or `none` (`HIVE_MEETINGS_LLM_MODE`). |

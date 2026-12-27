@@ -325,6 +325,10 @@ func (s *Supervisor) writeRuntimeFiles() error {
 		return err
 	}
 	env = append(env, "QUORUM_LISTEN="+s.opts.Listen, "QUORUM_TOKEN_FILE="+tokenPath)
+	// Hive posts its own notice (meetings.consent_text), so Quorum's default
+	// join notice (v0.8.0 and later) stays off whatever hive's environment
+	// says: one notice, configured in one place (#27499).
+	env = append(env, "QUORUM_JOIN_NOTICE=off")
 	if s.opts.VexaURL != "" {
 		env = append(env, "QUORUM_VEXA_URL="+s.opts.VexaURL)
 	}
