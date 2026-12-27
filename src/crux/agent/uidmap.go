@@ -203,7 +203,7 @@ func LoadUIDMap(path string) (*UIDMap, error) {
 // dropped, so that logs at WARN (hivecommons/hive#27405). It returns the loaded
 // map and the path it came from, or nil and the override path when no usable
 // map exists.
-func loadManagerUIDMap(logger *slog.Logger, overridePath string, overrideSet bool, sharedUIDReadToken string) (*UIDMap, string) {
+func loadManagerUIDMap(logger *slog.Logger, overridePath string, overrideSet bool, sharedUIDReadToken bool) (*UIDMap, string) {
 	loadPath := UIDMapPath
 	if overrideSet && overridePath != "" {
 		loadPath = overridePath
