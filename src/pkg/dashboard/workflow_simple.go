@@ -129,6 +129,11 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 			return held(simpleHeldReview)
 		}
 	}
+	// Red only because its base is: no worker can fix it, and nobody is asked
+	// (workflow_simple_base_red.go).
+	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
+		return authorOwnedLaneVerdict{withheldReason: fixingWithheldBaseRed, detail: wait}
+	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
 	}
