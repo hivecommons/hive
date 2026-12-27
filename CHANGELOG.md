@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.2)
+
+### Fixed
+
+- A pull request no longer loses one of its three rework attempts when the contributor's relay refuses the fix without starting it, because `hivectl relay intake --stop` is in force or the relay is shutting down: it goes back in the queue and is offered again after 5 minutes ([#27439](https://github.com/hivecommons/hive/issues/27439)).
+
 ## 2026-12-27 (v6.443.1)
 
 ### Fixed
