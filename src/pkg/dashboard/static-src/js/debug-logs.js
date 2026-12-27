@@ -703,7 +703,7 @@
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;')
         .replace(/`/g, '&#96;')
-        .replace(/\n/g, ' ')
+        .replace(/\r\n/g, '\n')
         .replace(/\r/g, '');
     }
     function escBlock(s) {
