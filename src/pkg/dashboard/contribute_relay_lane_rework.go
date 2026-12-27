@@ -273,6 +273,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			}
 			continue
 		}
+		if row.FinishDraft {
+			// A relay already works the issue this draft covers.
+			if _, worked := h.draftIssueWorker(repo, row.Number); worked {
+				filtered[filterReworkClaimed]++
+				continue
+			}
+		}
 		if config.RepoMatchesAny(repo, row.Repo, cfg.Hub.DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++
 			continue

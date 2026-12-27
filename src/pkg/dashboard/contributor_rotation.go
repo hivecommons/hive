@@ -366,6 +366,29 @@ func (l *rotationLane) releaseLocked(key string, res *rotationReservation) {
 	}
 }
 
+// Unkeep ends what every role keeps of an item that cannot be handed to
+// anybody now, gives those turns back, and forgets that a preferred model left
+// it untaken: it was never on offer.
+func (r *contributorRotation) Unkeep(key string) {
+	if r == nil || key == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, lane := range r.lanes {
+		delete(lane.preferenceDone, key)
+		res := lane.reserved[key]
+		if res == nil {
+			continue
+		}
+		delete(lane.reserved, key)
+		if c := lane.contributor(res.login); res.spent != 0 && c.Served == res.spent {
+			c.Served = res.prevServed
+			r.changedLocked()
+		}
+	}
+}
+
 // expireLocked drops workers that have not asked within the bound, lapses the
 // reservations past theirs and forgets finished continuity windows. It
 // reports whether durable state changed.
