@@ -741,6 +741,22 @@ type Record struct {
 	// and what bounds a relay that keeps coming back. omitzero, so a PR with
 	// no direction persists exactly the bytes it did before.
 	AuthorDirection AuthorDirection `json:"author_direction,omitzero"`
+	// AdoptAskedHead / AdoptAskedAt / AdoptAskAnswered are the question
+	// maintainer_policy: ask puts to the owner about this head, when it was
+	// put, and whether the owner answered with something other than Adopt
+	// (adoption_ask.go, hivecommons/hive#27329).
+	AdoptAskedHead   string    `json:"adopt_asked_head,omitempty"`
+	AdoptAskedAt     time.Time `json:"adopt_asked_at,omitzero"`
+	AdoptAskAnswered bool      `json:"adopt_ask_answered,omitempty"`
+	// DraftTakeoverHead is the head of a contributor's draft the takeover
+	// clock ran out on (draft_takeover.go, hivecommons/hive#27329).
+	// DraftMovedAt is when that draft last moved, and DraftAuthorOnline
+	// whether its author's relay was online when the clock ran out. They are
+	// not the Nudge* fields because nobody was nudged; read either through
+	// TakeoverClock.
+	DraftTakeoverHead string    `json:"draft_takeover_head,omitempty"`
+	DraftMovedAt      time.Time `json:"draft_moved_at,omitzero"`
+	DraftAuthorOnline bool      `json:"draft_author_online,omitempty"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or

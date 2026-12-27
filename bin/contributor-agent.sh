@@ -776,6 +776,10 @@ if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "
   exit 1
 fi
 
+# goose gets no --model flag: it reads GOOSE_MODEL. The relay reports
+# AGENT_MODEL to the hub first, so that is the model goose has to run.
+if [[ "$AGENT_BACKEND" == "goose" && -n "${AGENT_MODEL:-}" ]]; then GOOSE_MODEL="$AGENT_MODEL"; fi
+
 # Check the settings the CLI and relay will inherit before either starts.
 # Direct container and Kubernetes launches have no host preflight.
 export GOOSE_MODEL

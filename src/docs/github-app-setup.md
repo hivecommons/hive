@@ -221,7 +221,8 @@ files the fleet report above.
 ### Optional shared-CI recovery
 
 The bounded re-run of `auto_merge.ci_rerun` (off by default; optional runs that
-timed out, red runs on a head a worker found nothing to change on, an optional
+timed out, red runs on a head a worker found nothing to change on, red runs on
+another bot's pull request, an optional
 run that ended `failure` only because GitHub never gave its jobs a runner, and
 an optional run GitHub cancelled at a job's own time limit once every cancelled
 job carries GitHub's time-limit annotation and ran the `timeout-minutes` its
@@ -232,6 +233,8 @@ and a person re-runs the jobs. The never-got-a-runner case is the exception:
 a refusal can be answered before the hive has read the run's jobs, so it cannot
 tell that run from a real failure, and the row stays the failed optional run
 (`ci-failed-run:`) for a person, with no `unauthorized:rerun-ci` park or note.
+Another bot's pull request is not part of that exception: any red run on it may
+be re-run, so a refusal there does park it as `unauthorized:rerun-ci`.
 
 The shared-CI rerun sweep (`shared_ci_rerun.enabled`, default on) can inspect
 failed runs with Actions read, but `rerun-failed-jobs` requires **Actions: Read

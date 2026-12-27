@@ -488,7 +488,7 @@ used to admit the PR:
 | Lane reason (examples) | Stage |
 |---|---|
 | merged / `closed` / `gone` | terminal: every hive-owned label removed, timing forgotten |
-| `draft` | no stage (stale stage removed) |
+| `draft` | no stage (stale stage removed). In the simple workflow, a contributor's draft that nothing moved for the adoption wait reads `072` with reason `draft-idle` and is adopted in the same pass ([#27329](https://github.com/hivecommons/hive/issues/27329)) |
 | `contributor-lane:no-verdict`, `review-gate:no-review-bundle`, `review-gate:awaiting-review-approval`, CI pending with no verdict | `050-review-pending` |
 | CI pending, verdict approve | `060-reviewed` |
 | CI green, verdict approve, no modifier, yet the lane stopped on a reason no stage claims or tripped on a transient error (`review-state-check`, `linked-issue-check`, a failed native merge-queue read `native-merge-queue-read` when the last good queue read did not park the head on the queue's answer, …) | `080-awaiting-merge-admission` (weak opinion: any lane's definite stage wins) |
@@ -1310,7 +1310,17 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    notes `author-is-maintainer`, the activity monitor row reads
    "waiting on @author (maintainer, offline 26h) — adopt?" and its menu
    offers **Adopt now**, which sets `adoption/supersede` (the owner-delegate's
-   own request label) so the next sweep adopts as `contributor-offline`;
+   own request label) so the next sweep adopts as `contributor-offline`.
+   The question has a deadline: unanswered for the same wait the author had
+   (`adoption.after_offline`, `adoption.after_unregistered` or
+   `contributor_grace_online`, counted from when it was asked), the hive
+   adopts the PR (hivecommons/hive#27329). One comment per head
+   (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
+   time and how to answer; the clock starts only once that comment is posted.
+   Releasing it to the fix queue or rerouting it answers the question for
+   that head. A `hold` label stops the adoption only while it is on: it does
+   not answer the question or stop the clock, so if the hold comes off after
+   the takeover time, the next sweep adopts the PR without asking again;
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.
    Under every setting a human-authored PR (no `author/clanker`) is never
@@ -1513,7 +1523,8 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      for `adoption.after_unregistered` (15m). A `mode=queued` nudge (the
      task waits server-side) counts as offline, not online;
    - nothing holds it: no `hold` / `do-not-merge`, not person-authored, and
-     `maintainer_policy` is `adopt` (the default) or the owner answered `ask`.
+     `maintainer_policy` is `adopt` (the default), or the owner answered `ask` or left
+     it unanswered for its whole wait.
    The adoption log line carries `trigger=automatic:<reason>`
    (`operator-forced` / `operator-requested` for the manual paths); the
    tracker's 072 pill reads `… — hive adopts it in 3m unless a new head

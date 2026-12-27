@@ -366,6 +366,11 @@ type PRPassFacts struct {
 	AuthorKindByRegistry bool `json:"-"`
 	HeadChecksGreen      bool `json:"-"`
 	AuthorUpdateLapsed   bool `json:",omitempty"`
+	// DraftTakeover says the takeover clock ran out on a contributor's draft
+	// at this head, so the draft is staged at 072 for the adoption to act on
+	// (SplitByAuthorKind) instead of having no stage. Evidence only when set,
+	// like AuthorUpdateLapsed (hivecommons/hive#27329).
+	DraftTakeover bool `json:",omitempty"`
 	// Route is the human-route evidence (stagelabels.RouteHuman's input)
 	// when the resolved opinion was a hand-off (085/090); nil otherwise.
 	Route *stagelabels.Evidence

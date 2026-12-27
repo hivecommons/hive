@@ -5,7 +5,7 @@ package automerge
 // hivecommons/hive#26444).
 //
 // The stage pass already re-runs a cancelled required check on an approved
-// head (automerge_cancelled_check_rerun.go). Three waits were left to a
+// head (automerge_cancelled_check_rerun.go). These waits were left to a
 // person who was never told:
 //
 //   - A worker looked at a red head and reported that nothing needs to
@@ -17,11 +17,16 @@ package automerge
 //     a runner. The merge gate holds on it like on a real failure.
 //   - A required check name no job produces, for example after a matrix rename.
 //     The head read "required check missing" forever, as if CI were slow.
+//   - Another bot's pull request (a dependency bump, a workflow's deploy pin)
+//     went red. The hive pushes nothing to it and the bot does not read its
+//     CI, so a transient failure stood until the bot's next run
+//     (hivecommons/hive#27329). A head still red after its re-runs waits for
+//     that run, as before; it is not parked for a person here.
 //
-// The first three are re-run at most auto_merge.ci_rerun.max_per_head times, and
-// only where auto_merge.ci_rerun.enabled is set: it is off by default. A
+// All but the missing check are re-run at most auto_merge.ci_rerun.max_per_head
+// times, and only where auto_merge.ci_rerun.enabled is set: it is off by default. A
 // cancelled run is re-run only for an optional run GitHub says hit a job's time
-// limit, never for a no-change report; a head other cancelled runs hold back is
+// limit, never for a no-change report or a bot's pull request; a head other cancelled runs hold back is
 // parked with them named.
 // While a re-run is going the pull request reads as CI pending. Once the
 // budget is spent, or where GitHub refuses the re-run, it is parked at 085
@@ -71,6 +76,12 @@ type ciUnassignedRunnerTransport interface {
 	RerunUnassignedRunnerHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
 }
 
+// ciBotPRTransport is the optional transport hook for re-running the red runs
+// of another bot's pull request (hgithub.Client, ci_head_rerun.go).
+type ciBotPRTransport interface {
+	RerunBotPRHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
+}
+
 const workflowRunActionRequired = "action_required"
 
 func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
@@ -97,16 +108,17 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	fullRepo := obs.Owner + "/" + obs.Repo
 	red := classifyCIReason(obs.Reason) == ciReasonRed
 	unfinished, isUnfinished := prstage.UnfinishedRuns(obs.Reason)
-	noChange := !isUnfinished && policy.NoChangeReported != nil &&
-		(red || strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")) &&
+	failedRun := strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")
+	noChange := !isUnfinished && policy.NoChangeReported != nil && (red || failedRun) &&
 		policy.NoChangeReported(fullRepo, obs.Number, obs.HeadSHA)
 	// An optional run that ended `failure` may have failed only because
 	// GitHub never gave its jobs a runner. Only the transport can tell, so it
 	// is asked for every failed-run hold (hivecommons/hive#26444).
 	unassigned, canAskUnassigned := c.transport.(ciUnassignedRunnerTransport)
-	maybeUnassigned := canAskUnassigned && !isUnfinished && !noChange &&
-		strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")
-	if !isUnfinished && !noChange && !maybeUnassigned {
+	maybeUnassigned := canAskUnassigned && !isUnfinished && !noChange && failedRun
+	botHook, canRerunBot := c.transport.(ciBotPRTransport)
+	botPR := canRerunBot && !isUnfinished && !noChange && (red || failedRun) && c.otherBotsPR(*obs)
+	if !isUnfinished && !noChange && !maybeUnassigned && !botPR {
 		// Also on a red head: once a no-change record lifts, the red is a
 		// fixer's again and the missing permission is not what blocks it.
 		c.clearRerunUnauthorized(ctx, obs)
@@ -122,7 +134,12 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	if isUnfinished {
 		rerun, cause = hook.RerunUnfinishedOptionalHead, "unfinished optional run"
 	}
+	if botPR {
+		rerun, cause = botHook.RerunBotPRHead, "another bot's pull request"
+	}
 	if maybeUnassigned {
+		// Asked first on a bot's pull request too: a run that never got a
+		// runner has its own spacing and bound.
 		rerun, cause = unassigned.RerunUnassignedRunnerHead, "optional run never got a runner"
 	}
 	out, err := rerun(ctx, fullRepo, obs.Number, obs.HeadSHA, obs.Author, policy.MaxPerHead)
@@ -133,7 +150,24 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	if maybeUnassigned && !out.Rerun && !out.Waiting && out.Skipped != hgithub.CIRerunSkippedExhausted && out.Skipped != hgithub.CIRerunSkippedCancelled {
 		// A real failure, a refused re-run or a closed write-back gate: the
 		// row stays the failed optional run it was, for a person.
+		if !botPR {
+			c.clearRerunUnauthorized(ctx, obs)
+			return false, ""
+		}
+		cause = "another bot's pull request"
+		out, err = botHook.RerunBotPRHead(ctx, fullRepo, obs.Number, obs.HeadSHA, obs.Author, policy.MaxPerHead)
+		if err != nil {
+			c.warn("stage labels: CI re-run could not be attempted", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "error", err)
+			return false, ""
+		}
+		maybeUnassigned = false
+	}
+	if botPR && !maybeUnassigned && !out.Rerun && !out.Waiting && out.Skipped != hgithub.CIRerunSkippedForbidden {
+		// The budget is spent, only cancelled runs are left, or the
+		// write-back gate is closed: the row stays red and waits for the
+		// bot's next run, which replaces the head.
 		c.clearRerunUnauthorized(ctx, obs)
+		c.debug("stage labels: CI re-run not taken", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "skipped", out.Skipped)
 		return false, ""
 	}
 	switch {
@@ -166,6 +200,14 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	}
 	c.debug("stage labels: CI re-run not taken", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "skipped", out.Skipped)
 	return false, ""
+}
+
+// otherBotsPR reports a pull request another bot opened and the hive did not
+// adopt. The pass settles the author kind only after the re-runs, so it is
+// read here: an App-posted contributor agent has a relay to fix its own.
+func (c *Engine) otherBotsPR(obs stageObservation) bool {
+	obs.AuthorKind = c.stageAuthorKind(obs, c.stagePolicy(), false)
+	return c.nonHiveBotAuthor(obs, nil) != ""
 }
 
 // observationPR is the part of a pull request the unauthorized mark reads.

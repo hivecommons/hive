@@ -51,8 +51,10 @@ type preparationCandidate struct {
 }
 
 // preparationYield records that a front gave up the refresh slot: at which
-// head, why and when. While it is recent and the head is unchanged the
-// member rejoins behind the other ready members (hivecommons/hive#26258).
+// head, why and when. While the head is unchanged the member rejoins behind
+// the ready members (hivecommons/hive#26258): all of them while the yield is
+// recent, and after that the ones opened before it yielded, whatever its
+// priority class (preparationTurn).
 type preparationYield struct {
 	Head   string    `json:"head"`
 	Reason string    `json:"reason"`

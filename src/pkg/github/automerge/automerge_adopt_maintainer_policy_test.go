@@ -1,6 +1,7 @@
 package automerge
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -183,5 +184,124 @@ func TestMaintainerPolicyNeverHoldsWithoutAsking(t *testing.T) {
 	}
 	if got := rec.AdoptionBlocked("aaa"); got != stagelabels.AdoptBlockedAuthorMaintainer {
 		t.Fatalf("never should still record why for the row: %q (%+v)", got, rec)
+	}
+}
+
+// ask is "tell me first", not "wait for me forever" (hivecommons/hive#27329):
+// the question gets the wait the author got, and then the hive adopts. An
+// answer, or a hold recorded under never, starts no such clock.
+func TestMaintainerPolicyAskAdoptsWhenUnanswered(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		before  string // the policy the first due pass runs under
+		answer  func(*stagelabels.Store, string, time.Time)
+		adopted bool
+	}{
+		{name: "unanswered", before: config.AdoptionMaintainerPolicyAsk, adopted: true},
+		{name: "released to the fix queue", before: config.AdoptionMaintainerPolicyAsk, answer: func(s *stagelabels.Store, key string, _ time.Time) { s.AnswerAdoptionAsk(key) }},
+		{name: "rerouted", before: config.AdoptionMaintainerPolicyAsk, answer: func(s *stagelabels.Store, key string, now time.Time) {
+			s.NoteReroute(key, "aaa", "zoe", "owner", "", now)
+		}},
+		{name: "held under never, not asked yet", before: config.AdoptionMaintainerPolicyNever},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := tc.before
+			h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, maintainerPolicyWith(policy))
+			defer done()
+			h.e.stageLabelPolicy = func() StageLabelPolicy { return maintainerPolicyWith(policy) }
+			h.adopt.permissions = map[string]string{"mallory": "admin"}
+			h.adopt.allowMaintainerEdits(7, true)
+			key, store := stageKey("acme", "widget", 7), h.e.stageStoreOrShared()
+			pass := func(after time.Duration) stagelabels.Record {
+				h.clock.advance(after)
+				h.observe(adoptPR(7, "aaa", maintainerLabels072, "role/contributor", "author/clanker"), "check-failing:unit")
+				rec, _ := store.Get(key)
+				return rec
+			}
+			h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+			if rec := pass(2 * time.Hour); rec.AdoptionBlocked("aaa") != stagelabels.AdoptBlockedAuthorMaintainer {
+				t.Fatalf("setup: not held: %+v", rec)
+			}
+			policy = config.AdoptionMaintainerPolicyAsk
+			if tc.answer != nil {
+				tc.answer(store, key, h.clock.now().Add(time.Minute))
+			}
+			if rec := pass(defaultAdoptAfterOffline - time.Minute); rec.AdoptedHead != "" {
+				t.Fatalf("adopted before the question's wait ran out: %+v", rec)
+			}
+			if rec := pass(2 * time.Minute); (rec.AdoptedHead == "aaa") != tc.adopted {
+				t.Fatalf("adopted head %q, want adopted=%v: %+v", rec.AdoptedHead, tc.adopted, rec)
+			}
+		})
+	}
+}
+
+func adoptionAskComments(api *stageAPI) []string {
+	var out []string
+	for _, c := range api.comments {
+		if strings.HasPrefix(c, AdoptionAskMarker) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// The question is put on the pull request once per head, naming the takeover
+// time, and its clock starts only when the comment landed
+// (hivecommons/hive#27329).
+func TestMaintainerPolicyAskTellsTheOwnerOncePerHead(t *testing.T) {
+	policy := config.AdoptionMaintainerPolicyAsk
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, maintainerPolicyWith(policy))
+	defer done()
+	h.e.stageLabelPolicy = func() StageLabelPolicy { return maintainerPolicyWith(policy) }
+	h.api.statefulComments = true
+	h.adopt.permissions = map[string]string{"mallory": "admin"}
+	h.adopt.allowMaintainerEdits(7, true)
+	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+	key := stageKey("acme", "widget", 7)
+	pass := func(after time.Duration) stagelabels.Record {
+		h.clock.advance(after)
+		pr := adoptPR(7, "aaa", maintainerLabels072, "role/contributor", "author/clanker")
+		h.e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "check-failing:unit", false, nil)
+		h.e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+		// A comment that fails to post is this pass's error, not the test's.
+		_, _ = h.e.ApplyStageLabels(t.Context())
+		rec, _ := h.e.stageStoreOrShared().Get(key)
+		return rec
+	}
+	h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+
+	h.api.failComments, h.api.failCommentsOn = 1, AdoptionAskMarker
+	if rec := pass(2 * time.Hour); rec.AdoptAskedHead != "" || len(adoptionAskComments(h.api)) != 0 {
+		t.Fatalf("clock started on a question nobody was told: %+v", rec)
+	}
+	rec := pass(defaultAdoptAfterOffline + time.Minute)
+	asks := adoptionAskComments(h.api)
+	if rec.AdoptedHead != "" || rec.AdoptAskedHead != "aaa" || len(asks) != 1 {
+		t.Fatalf("question not put on the retry: %+v, comments %v", rec, asks)
+	}
+	if at := h.clock.now().Add(defaultAdoptAfterOffline).UTC().Format(markerHistoryTimeLayout); !strings.Contains(asks[0], at) || !strings.Contains(asks[0], "@mallory") {
+		t.Fatalf("question does not tell @mallory the takeover time %s:\n%s", at, asks[0])
+	}
+	if pass(time.Minute); len(adoptionAskComments(h.api)) != 1 {
+		t.Fatalf("question repeated on the same head: %v", h.api.comments)
+	}
+
+	// Switched to never and back, the clock restarts: the comment is edited
+	// to the new time instead of being posted again.
+	policy = config.AdoptionMaintainerPolicyNever
+	if rec := pass(time.Minute); rec.AdoptAskedHead != "" {
+		t.Fatalf("question kept under never: %+v", rec)
+	}
+	policy = config.AdoptionMaintainerPolicyAsk
+	for _, c := range h.api.posted[7] {
+		if body, _ := c["body"].(string); strings.HasPrefix(body, AdoptionAskMarker) {
+			h.adopt.issueComments = map[int][]map[string]any{7: {c}}
+		}
+	}
+	pass(time.Minute)
+	at := h.clock.now().Add(defaultAdoptAfterOffline).UTC().Format(markerHistoryTimeLayout)
+	if n := len(h.api.commentEdits); len(adoptionAskComments(h.api)) != 1 || n == 0 || !strings.Contains(h.api.commentEdits[n-1], at) {
+		t.Fatalf("question not moved to %s: comments %v, edits %v", at, h.api.comments, h.api.commentEdits)
 	}
 }

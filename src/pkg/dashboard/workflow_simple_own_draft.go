@@ -23,11 +23,17 @@ import (
 // has moved for hub.pr_wait_own_draft_idle is therefore offered to workers like
 // any other rework, with the job in its title: finish it and mark it ready, or
 // close it when its work is already merged. A contributor's draft is never
-// offered this way: the adoption clock is what takes that over.
+// offered this way: the adoption clock is what takes that over
+// (pkg/github/automerge/automerge_draft_takeover.go), and the hive's copy of it
+// is then a draft of the hive's own.
 
 // finishDraftAsk is the whole job, put before the title because every worker,
 // farm or relay, is shown the title.
 const finishDraftAsk = "Finish this draft: read what is on its branch, bring it up to date with its base, finish the work and mark it ready for review; or close it with a comment naming the merged pull request that already did its work"
+
+// finishDraftReason is the fix-queue reason of such a draft handed to a relay:
+// a draft has no stage record, so no recorded reason describes it.
+const finishDraftReason = "own-draft-idle"
 
 // finishDraftTitle is the title a worker is given for such a draft.
 func finishDraftTitle(title string) string {
@@ -107,6 +113,9 @@ type ownDraftTurn struct {
 	Head  string
 	Count int
 	At    time.Time
+	// prevAt is At before the last booked turn, and droppedAt when the fix
+	// queue dropped a hand-out no worker got (unbook).
+	prevAt, droppedAt time.Time
 }
 
 type ownDraftTurnBook struct {
@@ -143,8 +152,29 @@ func (b *ownDraftTurnBook) book(repo string, number int, head string, now time.T
 		turn = ownDraftTurn{Head: head}
 	}
 	turn.Count++
-	turn.At = now
+	turn.prevAt, turn.At = turn.At, now
 	b.turns[key] = turn
+}
+
+// unbook takes back the last turn on head: the fix queue dropped the hand-out
+// before a worker got it. The draft's idle clock stands where it stood, and the
+// row rests for laneReworkDropWait (recentlyDropped).
+func (b *ownDraftTurnBook) unbook(repo string, number int, head string, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := authorOwnedLaneItemKey(repo, number)
+	turn, ok := b.turns[key]
+	if !ok || !strings.EqualFold(turn.Head, head) || turn.Count <= 0 {
+		return
+	}
+	turn.Count--
+	turn.At, turn.droppedAt = turn.prevAt, now
+	b.turns[key] = turn
+}
+
+func (b *ownDraftTurnBook) recentlyDropped(repo string, number int, head string, now time.Time) bool {
+	turn, ok := b.last(repo, number, head)
+	return ok && !turn.droppedAt.IsZero() && now.Sub(turn.droppedAt) < laneReworkDropWait
 }
 
 // simpleBookOwnDraftTurn books the turn a lane claim starts on a pull request

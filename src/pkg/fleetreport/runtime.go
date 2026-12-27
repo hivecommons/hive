@@ -243,6 +243,20 @@ const (
 	// successful mint — the token refresh tick runs every 40m by default — so
 	// only an outage that outlives a refresh is filed upstream.
 	forgeUnreachableSustained = time.Hour
+	// forgeUnreachableSandboxIdleClear ends a forge_unreachable condition
+	// observed by a failed sandbox kick after this much quiet. Those
+	// conditions are keyed "forge_unreachable|repo|phase"
+	// (crux/agent auditSandboxFailed) and have no clear site: the mint
+	// recovery paths clear by agent name, and a later successful kick for the
+	// same repo never clears the key. Without an idle clear the 1h persistence
+	// gate above files every single clone-token mint blip an hour after it
+	// happened, reachability long since restored (hivecommons/hive#27365).
+	// 30m matches proxyUpstreamIdleClear, the egress-blip quiet gap, and stays
+	// under forgeUnreachableSustained so a blip can never age into a report:
+	// Evidence() idle-clears before it qualifies. A real outage keeps failing
+	// kicks, each observation refreshing the condition's LastSeen, and still
+	// files after the hour.
+	forgeUnreachableSandboxIdleClear = 30 * time.Minute
 	// hub5xxStreak is how many consecutive 5xx answers from the hub (the
 	// condition is cleared on the next accepted request) make it reportable,
 	// so a single blip during a hub rollout is not filed upstream.
@@ -267,6 +281,16 @@ const (
 	// grow memory without limit.
 	maxTrackedConditions = 256
 )
+
+// forgeUnreachableSandboxKeyPrefix is the key prefix of the forge_unreachable
+// conditions a failed sandbox kick observes: crux/agent's auditSandboxFailed
+// keys them "forge_unreachable|repo|phase", which no agent name looks like, so
+// the class's IdleClear reaches exactly those keys and leaves the per-agent
+// mint conditions (keyed by agent name, cleared by the next successful mint)
+// on their explicit clear. crux may not import this package, so the key shape
+// is pinned on the crux side by crux/agent
+// TestAuditSandboxFailedForgeKeyPrefixStable.
+const forgeUnreachableSandboxKeyPrefix = ClassForgeUnreachable + "|"
 
 // ClassSpec describes one runtime error class.
 type ClassSpec struct {
@@ -380,7 +404,7 @@ var Classes = map[string]ClassSpec{
 	ClassIssueClaimEffectFailed:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"issue-claims: github side effect failed"}},
 	ClassSpekStreamUnavailable:       {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"[spektacular] stream child exited; restarting", "[spektacular] stream child keeps exiting; giving up", "[spektacular] stream child did not restart"}},
 	ClassTranscriptScanSlow:          {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"transcript activity scan outlived its interval"}},
-	ClassForgeUnreachable:            {Component: "network", Severity: "medium", MinCount: 1, MinDuration: forgeUnreachableSustained, Keywords: []string{"github host unreachable", "forge unreachable"}},
+	ClassForgeUnreachable:            {Component: "network", Severity: "medium", MinCount: 1, MinDuration: forgeUnreachableSustained, IdleClear: forgeUnreachableSandboxIdleClear, IdleClearKeyPrefix: forgeUnreachableSandboxKeyPrefix, Keywords: []string{"github host unreachable", "forge unreachable"}},
 	ClassHubHeartbeatUnprovisioned:   {Component: "agent-runtime", Severity: "medium", MinCount: 1, IdleClear: 3 * time.Hour, LogFed: true, Keywords: []string{"hub heartbeat rejected: hive id is not provisioned"}},
 	ClassGitHubAppAlertsPermission:   {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"scoped token mint with vulnerability_alerts:read failed; retrying without it"}},
 	ClassGitHubAppStatusesPermission: {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"could not set the prow/lgtm commit status: the github app lacks the statuses: write permission", "pr-gate: verify pr contents is missing on recent heads: the github app lacks the statuses: write permission"}},
@@ -688,7 +712,15 @@ func (t *RuntimeTracker) Evidence() []Evidence {
 			continue
 		}
 		if spec.IdleClear > 0 && strings.HasPrefix(c.Key, spec.IdleClearKeyPrefix) && now.Sub(c.LastSeen) >= spec.IdleClear {
-			t.clearLocked(ck, c, now)
+			// Only a condition that qualified while it was live has a
+			// recovery to record. Re-judging it here, as an explicit Clear
+			// does, would count the quiet gap itself towards MinDuration
+			// and turn a dropped blip into a "cleared" outage (#27365).
+			if c.qualified {
+				t.clearLocked(ck, c, now)
+			} else {
+				delete(t.conds, ck)
+			}
 			continue
 		}
 		if !t.qualifiesLocked(c, now) {

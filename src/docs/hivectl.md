@@ -730,6 +730,12 @@ the sign-in completes or is interrupted (the root `--timeout` does not apply
 to the browser round-trip), and ends every run with a `done` event —
 `ok:false` and a fixed error summary when the flow failed.
 
+`done` can come without a code being sent: `claude auth login` also accepts an
+approval on a localhost page, and it can give up by itself. Keep reading the
+stream while you wait for the person, and stop asking for the code when `done`
+arrives. hivectl starts Claude Code with `BROWSER=true`, so Claude Code opens no
+page of its own beside the `open_url` link.
+
 Details worth knowing:
 
 - **Credentials land where the relay launcher stages from.** Claude Code

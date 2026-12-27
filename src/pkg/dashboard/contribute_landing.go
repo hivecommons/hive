@@ -6384,10 +6384,13 @@ function clankerBodySections(blocks){
 // ccOpenPanes exactly as the inline code did.
 function clankerCardHTML(c){
   var user=c.github_username||c.contributor_id||'contributor agent';
-  // Row key: the data-clanker attribute and the pane's open-state key. Declared
-  // first because the pane block below reads it; a later var left it undefined
+  // Row key: the data-clanker attribute, and paneKey's fallback. Both are declared
+  // first because the pane block below reads paneKey; a later var left it undefined
   // there, so an open pane closed on every 4-second poll.
   var key=(c.github_username||c.contributor_id||'').toLowerCase();
+  // Open panels are remembered per relay: one person can have many connected.
+  // Hubs older than relay_key fall back to the person.
+  var paneKey=c.relay_key||key;
   var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
   // Trust tier is now surfaced as a compact medallion beside the identity (below),
   // so drop it from the middot sub-line to avoid duplicating the same string.
@@ -6438,7 +6441,7 @@ function clankerCardHTML(c){
   // this snapshot since #2547 and was never drawn. Plus a link that fills the
   // run-history lookup below with this login, which is where the record of
   // EVERY run (not just the last failure) lives.
-  var failLine=clankerFailureLine(c.last_failure,key);
+  var failLine=clankerFailureLine(c.last_failure,paneKey);
   var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
   // #22612: console history stays reachable after a handoff, revocation or
   // reconnect; the read itself is read-write/owner gated server-side.
@@ -6447,13 +6450,13 @@ function clankerCardHTML(c){
   // "Relay details" disclosure, whose open state survives the fleet poll
   // through ccOpenPanes like the agent pane. Run history stays visible.
   var relayBody=clankerReworkDetailLine(c)+capsLine+knowLine+interestsLine+consLink;
-  var relayKey=key+':relay';
+  var relayKey=paneKey+':relay';
   var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
   var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
   // The agent's terminal, as the relay last reported it, while a task is in
   // flight. Server-gated: the field is absent for a viewer the hub does not
   // admit, and then nothing renders — no "sign in" nag on every row.
-  var paneBlock=clankerPaneBlock(c.pane_tail,key);
+  var paneBlock=clankerPaneBlock(c.pane_tail,paneKey);
   // #2534: owner/read-write get per-contributor admin actions wired to the
   // EXISTING endpoints — set trust tier / promote (PUT /api/contributors/{id}/trust),
   // revoke (POST .../revoke), remove (DELETE .../{id}). Hidden for read viewers.
@@ -6479,7 +6482,7 @@ function clankerCardHTML(c){
     // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
     // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
     // confirm dialogs), whose open state survives the poll.
-    var menuKey=key+':menu';
+    var menuKey=paneKey+':menu';
     var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
       '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
       '<div class="clanker-menu-items">'+requeueBtn+

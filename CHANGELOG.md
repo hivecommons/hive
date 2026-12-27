@@ -11,6 +11,102 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.22)
+
+### Fixed
+
+- A pull request the hive parked after 5 worker turns is offered to workers again when it starts to conflict with its base afterwards, instead of waiting for a person to send it back. ([#27386](https://github.com/hivecommons/hive/issues/27386))
+- Settings text boxes that take one entry per line show saved entries on separate lines again; before, the box showed them as one line and the next edit saved them as one entry ([#27389](https://github.com/hivecommons/hive/issues/27389)).
+- A changes-requested review now answers a pull request the hive parked after its worker turns ran out: the hive takes its own `needs-human` off and offers the pull request to workers again, instead of ignoring the review. ([#27396](https://github.com/hivecommons/hive/issues/27396))
+- A priority pull request that gave up the refresh slot of its base now waits its turn like any other until its head changes, so two priority pull requests that cannot merge in time no longer swap the slot between them while ordinary ones wait (hivecommons/hive#27404).
+- A UID map that exists but is corrupt or unreadable now logs a warning with the path and cause, instead of only reporting that no UID map was found before agents share the dev UID ([#27405](https://github.com/hivecommons/hive/issues/27405)).
+
+## 2026-12-27 (v6.442.21)
+
+### Fixed
+
+- A pull request that gave up the refresh slot of its base now waits until every pull request opened before that moment had its turn, so two pull requests can no longer swap the slot between them for hours while approved ones wait (hivecommons/hive#27268).
+
+## 2026-12-27 (v6.442.20)
+
+### Changed
+
+- Two more waiting pull requests now move on their own. With `auto_merge.ci_rerun.enabled` on, the hive re-runs the failed jobs of another bot's red pull request (up to `max_per_head` times, default 2) and then waits for the bot's next run. Under `governor.labels.stage.adoption.maintainer_policy: ask`, a question about a maintainer's pull request that nobody answers for as long as the author was given ends in the hive adopting it, and one comment on the pull request and its row say when; set `never` to keep the hive off maintainers' pull requests ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+## 2026-12-27 (v6.442.19)
+
+### Fixed
+
+- `v7 Sync` pins the external Crux module to the exact tip commit of `hivecommons/crux` `main` instead of `go get crux@main`. The Go module proxy caches branch names, so a sync that ran soon after a Crux port merged built against the commit before the port and failed ([#27380](https://github.com/hivecommons/hive/issues/27380)).
+- The contributor model preference now compares idle workers of every role that can take an issue, so a worker on a preferred model that has no role is no longer passed over for an unlisted model in the scanner role ([#27391](https://github.com/hivecommons/hive/issues/27391)).
+- A scanner started with `bin/reviewer-farm.sh` no longer takes pull requests that somebody else opened. It may not push to them, so each turn ended with the pull request parked as `needs-human` for every worker. They stay on the lane for a worker that can push. Restart a running farm to pick this up. ([#27399](https://github.com/hivecommons/hive/issues/27399))
+
+## 2026-12-27 (v6.442.18)
+
+### Fixed
+
+- An agent session run through the tmux session backend keeps the last output of a command that exits ([#27382](https://github.com/hivecommons/hive/issues/27382)). tmux closes a pane as soon as its process exits, without reading what is still queued, so on a busy host the end of the output, or all of it for a short command, was missing from the capture. The pane now stays open until tmux has read everything. Starting a session just as the tmux server shuts down after its last session was killed is also retried instead of failing with `server exited unexpectedly`.
+
+## 2026-12-27 (v6.442.17)
+
+### Fixed
+
+- A Goose contributor in a container now runs the model in `AGENT_MODEL`, the one the hub is told; until now Goose kept the model of its own setup, or `phi4` without one ([#27229](https://github.com/hivecommons/hive/issues/27229)).
+
+## 2026-12-27 (v6.442.16)
+
+### Fixed
+
+- The `v7 Sync` conflict resolver no longer refuses a v6 → v7 forward-merge while v7 still carries `changelog.d` fragments that v6's releases have already consumed, and no longer lets the merge silently delete them: v7's unconsumed fragments are kept and restored so its own releases compile them, which unblocks the sync line ([#27380](https://github.com/hivecommons/hive/issues/27380)).
+
+## 2026-12-27 (v6.442.15)
+
+### Fixed
+
+- A dashboard tab left open no longer accumulates one size-watcher (and the detached summary element it still references) for every full redraw of the agent detail pane; the summary's height persistence now reuses a single watcher across redraws, so this part of the page's memory stops growing with detail redraws ([#27352](https://github.com/hivecommons/hive/issues/27352)).
+
+## 2026-12-27 (v6.442.14)
+
+### Fixed
+
+- Splitting one finding into one child issue per repository works again: the relay no longer refuses a child as a duplicate because a child in another repository has the same title or file paths ([#27224](https://github.com/hivecommons/hive/issues/27224)).
+
+## 2026-12-27 (v6.442.13)
+
+### Fixed
+
+- A dashboard tab left open no longer keeps the full Activity Monitor record of every pull request that merged while it was open; each record is released once its merge is known, so this part of the page's memory stops growing with the number of merges ([#27352](https://github.com/hivecommons/hive/issues/27352)).
+
+## 2026-12-27 (v6.442.12)
+
+### Fixed
+
+- On Operations, opening "Relay details", the agent pane, a failure or the "⋯" menu on one contributor card no longer opens it on every other relay the same person has connected (hivecommons/hive#27220).
+
+## 2026-12-27 (v6.442.11)
+
+### Fixed
+
+- A single failed sandbox kick whose clone-token mint timed out is no longer filed an hour later as a sustained `forge_unreachable` self-report. That condition is keyed per repo and phase and nothing ever cleared it, so the 1h persistence gate qualified on age alone; it now idle-clears after 30 quiet minutes, while an egress outage that keeps failing kicks still files after the hour ([#27365](https://github.com/hivecommons/hive/issues/27365)).
+
+## 2026-12-27 (v6.442.10)
+
+### Fixed
+
+- Reloading the dashboard returns to the Activity Monitor row you were reading, on the same page of the list and at the same height on screen, or to its nearest neighbour when the row is gone; when none of the remembered rows is on the page the reload lands on, the head of the list is shown and other pages are not searched. This includes the reload Safari does by itself when a tab uses a lot of memory; before, the page landed at the top or the end. ([#27352](https://github.com/hivecommons/hive/issues/27352))
+
+## 2026-12-27 (v6.442.9)
+
+### Fixed
+
+- A contributor relay keeps the whole reason of a long `HIVE_VERDICT` line that the terminal wrapped, so the comment on the issue is complete and an issue that waits on a pull request named at the end is no longer parked on its owner ([#27306](https://github.com/hivecommons/hive/issues/27306)).
+
+## 2026-12-27 (v6.442.8)
+
+### Fixed
+
+- A meetings call no longer fails with "mcp session expired" when Quorum is restarted or replaced while hive is opening its session; hive now opens a session on the new Quorum and sends the call there ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
 ## 2026-12-27 (v6.442.7)
 
 ### Fixed

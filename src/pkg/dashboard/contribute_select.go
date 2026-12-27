@@ -1258,6 +1258,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		stage          string
 		labels         []string
 		lane           string
+		// issue is the enumeration's record, for the role match of the model
+		// preference (rotationOtherRoles).
+		issue map[string]any
 		// issueRank is the ONE actionable-issue rank (end-user, priority tier,
 		// priority label, age) github.RankActionableIssues sorts by. The lane
 		// endpoint reuses the same key (unclaimed_order.go), so a relay and a
@@ -1844,6 +1847,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				// hive#2393 item 8). They're already computed for filtering above.
 				labels:    labels,
 				lane:      lane,
+				issue:     issue,
 				issueRank: actionableIssueRankFromMap(issue),
 				// "Own work" is the only #2390 signal available today: the
 				// candidate was authored by the connected contributor. When the
@@ -2168,7 +2172,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// or claim: it passed this ready's hold filter, so the hold is its
 		// own) is its work in progress, not new work: it is not rotated.
 		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
-			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref,
+			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issue,
 				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
 				filtered[turn.Reason]++
 				continue
