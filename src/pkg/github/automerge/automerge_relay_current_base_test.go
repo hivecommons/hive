@@ -18,6 +18,7 @@ func TestRelayMergeRefusalRequiresTheCurrentBase(t *testing.T) {
 		author       string
 		optIn        bool
 		laneOff      bool
+		autoMergeOff bool
 		behindBy     int
 		trustedRepos map[string]bool
 		displayRepo  string
@@ -32,6 +33,12 @@ func TestRelayMergeRefusalRequiresTheCurrentBase(t *testing.T) {
 		{name: "trusted author head passes with the setting off", author: trustedLogin, behindBy: 15},
 		{name: "hive-authored head passes when no lane would refresh it", author: testHiveAppBotLogin, optIn: true, laneOff: true, behindBy: 15},
 		{name: "trusted author head passes when no lane would refresh it", author: trustedLogin, optIn: true, laneOff: true, behindBy: 15},
+		// A repo whose auto-merge is switched off
+		// (project.repo_policies[].auto_merge: false) is skipped by both
+		// sweeps, so no lane refreshes the head either: the hold must not
+		// promise a refresh that will not come.
+		{name: "hive-authored head passes when the repo's auto-merge is off", author: testHiveAppBotLogin, optIn: true, autoMergeOff: true, behindBy: 15},
+		{name: "trusted author head passes when the repo's auto-merge is off", author: trustedLogin, optIn: true, autoMergeOff: true, behindBy: 15},
 		// The relay spells the repository owner/repo (hive-merge's --repo),
 		// the sweep asks the allow-list about the configured name, which may
 		// be bare for a same-org repository: the gate must follow the sweep's
@@ -52,6 +59,9 @@ func TestRelayMergeRefusalRequiresTheCurrentBase(t *testing.T) {
 			engine, _ := relayGateEngine(t, &fx, defaultContributorLanePolicy(), Options{
 				RequireCurrentBase: func(repo string) bool {
 					return tc.optIn && strings.EqualFold(repo, "acme/widget")
+				},
+				RepoAutoMergeEnabled: func(repo string) bool {
+					return !tc.autoMergeOff && strings.EqualFold(repo, "acme/widget")
 				},
 				TrustedAuthorPolicy: func() TrustedAuthorPolicy {
 					return TrustedAuthorPolicy{Enabled: !tc.laneOff, RequireRole: "merger", Repos: tc.trustedRepos}
