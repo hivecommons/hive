@@ -1,1 +1,0 @@
-- The contributor model preference now compares idle relays of every role for a pull request's rework too, so a returned pull request is no longer handed to an unlisted model in one role while a relay on a preferred model that could push the fix waits in another ([#27426](https://github.com/hivecommons/hive/issues/27426)).
