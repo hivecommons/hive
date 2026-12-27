@@ -1584,6 +1584,7 @@
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
     #activity-monitor-section { overflow-anchor: none; }
+    html.ham-view-pinned { overflow-anchor: none; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
     :root {
       --ham-tab-w: 30px;
@@ -78520,7 +78521,7 @@ function burnAreaChart() {
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null, pin: typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -78584,7 +78585,10 @@ function burnAreaChart() {
       // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
       // one owner of the scroll position. It holds the row against its own
       // remembered target, so applying this anchor too would count the same
-      // shift twice.
+      // shift twice. It is told where the window was when this anchor was
+      // captured: the re-render in between can leave the window somewhere
+      // else (WebKit resets it to 0), and that is not the viewer scrolling.
+      if (typeof hamViewPinSince === 'function') hamViewPinSince(anchor);
       if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinApply(); return; }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
@@ -80286,11 +80290,19 @@ function burnAreaChart() {
     // A data refresh can re-sort the list (a row was acted on and sorted to
     // the top, a sort key changed): following a row that changed order
     // against its neighbours would drag the whole view after it, so such a
-    // row is skipped for the first candidate that stayed in place, unless
-    // it is the row with its menu open, which is followed wherever the
-    // refresh put it. A row that only grew or shrank did not change order
-    // and is still followed.
-    function hamViewPinDelta(cands, topOf, scrolled) {
+    // row is skipped for the candidate that stayed in place.
+    // That includes the row the viewer pressed, focused or left the pointer
+    // on: a row action changes the row's state, the refresh that follows the
+    // result toast re-sorts it (often to the head of the list), and following
+    // it there threw the reader thousands of pixels away from where they
+    // were (hivecommons/hive#27307). Only the row an open row menu hangs on
+    // (held) is followed wherever the refresh put it, so the menu stays on
+    // its row. A row that only grew or shrank did not change order and is
+    // still followed.
+    // Rows whose positions changed by the same amount, to within this many
+    // pixels, moved together (layout rounds each row to a fraction of one).
+    const HAM_VIEW_PIN_TOGETHER_PX = 2;
+    function hamViewPinDelta(cands, topOf, scrolled, view) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
@@ -80322,8 +80334,32 @@ function burnAreaChart() {
           stayed.splice(worst, 1);
         }
       }
-      const hit = stayed[0];
-      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
+      const off = Number(scrolled) || 0;
+      // How far a row is from where it was, the viewer's own scrolling netted out.
+      const shift = a => a.top - (a.c.top - off);
+      let hit = stayed[0];
+      // A re-sort alone is not a reason to scroll. When rows sort from the
+      // screen to above its first rows, those first rows stayed in order and
+      // are pushed down by what landed above them: holding them scrolls the
+      // page by that much and moves everything below, which had not moved.
+      // Measured on a replay of a live hive with nobody touching the page:
+      // three rows sorted above the two at the head of the screen, the six
+      // rows under them stood still, and the page scrolled 261px down to
+      // hold the two (463px up before #27307, which followed one of the
+      // three). So after a re-sort, when more of the rows on screen have not
+      // moved at all than would be held by following the anchor, the page is
+      // left where it is and the first of those rows becomes the anchor
+      // (hivecommons/hive#27337). view is the part of the viewport the list
+      // shows in ({ top, bottom }); without it every candidate counts.
+      if (stayed.length < live.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX) {
+        const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
+        const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
+        const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
+        const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        if (still.length > held.length) hit = still[0];
+      }
+      return { key: hit.c.key, delta: shift(hit) };
     }
 
     function hamViewPinPanel() {
@@ -80403,6 +80439,29 @@ function burnAreaChart() {
     // moment the menu closes — the refresh that answers the action the menu
     // was used for does not chase the row (hivecommons/hive#27307).
     function hamViewPinCapture(keepKey) {
+      const pin = hamViewPinMeasure(keepKey);
+      hamViewPinOwn();
+      return pin;
+    }
+    // While a tracker row is pinned the pin is the one owner of the scroll
+    // position for the whole page, so the browser's own scroll anchoring
+    // stands down everywhere (html.ham-view-pinned in css/tracker.css), not
+    // only inside the monitor. With the monitor alone excluded the browser
+    // still anchors on a node outside it, and the pin cannot tell that
+    // adjustment from the viewer scrolling. Measured in WebKit after a full
+    // re-render: the browser moved the window 995px with the list on screen
+    // and then one row's height on every arrival above, each time moving the
+    // rows the reader was on (hivecommons/hive#27337). The class is only
+    // written when the answer changes.
+    let _hamViewPinOwning = false;
+    function hamViewPinOwn() {
+      const on = !!_hamViewPin;
+      if (on === _hamViewPinOwning) return;
+      _hamViewPinOwning = on;
+      const root = typeof document !== 'undefined' ? document.documentElement : null;
+      if (root && root.classList) root.classList.toggle('ham-view-pinned', on);
+    }
+    function hamViewPinMeasure(keepKey) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -80422,6 +80481,30 @@ function burnAreaChart() {
     // True while a tracker row is the viewer's anchor: the section anchors
     // (captureScrollAnchor, the scroll stabilizer) stand down for it.
     function hamViewPinActive() { return !!_hamViewPin; }
+    // The pin as it stands, for a caller that notes where the window is at
+    // the start of its own work (captureScrollAnchor) and hands that back in
+    // hamViewPinSince when the work is done.
+    function hamViewPinCurrent() { return _hamViewPin; }
+    // mark is { scrollY, pin } from the start of the caller's task. The
+    // viewer cannot scroll in the middle of a task, so if the window is
+    // somewhere else now the browser put it there, and that is a shift to
+    // correct like any other, not scrolling to be left alone. Measured in
+    // WebKit: while a full status frame re-renders the page the window is
+    // reset to 0 (Chromium keeps its offset), the pin read those 10,000px
+    // as the viewer's own scrolling, and the reader was left at the top of
+    // the dashboard (hivecommons/hive#27337). The pin's baseline is moved by
+    // what the browser did, so the next correction undoes it. Only while the
+    // pin is still the one the mark was taken with: a correction since then
+    // has measured afresh. Returns the pixels the browser moved the window.
+    function hamViewPinSince(mark) {
+      const pin = _hamViewPin;
+      if (!pin || !mark || mark.pin !== pin || !Number.isFinite(mark.scrollY)) return 0;
+      mark.pin = null;
+      const forced = window.scrollY - mark.scrollY;
+      if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
+      pin.scrollY += forced;
+      return forced;
+    }
     // True for the scroll event the pin's own correction produced. The row
     // menu closes on a window scroll; a correction keeps the row (and so the
     // menu on it) exactly where it was, so it is not a reason to close.
@@ -80445,8 +80528,8 @@ function burnAreaChart() {
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
-      if (!panel) { _hamViewPin = null; return 0; }
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
+      if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
       if (!hit) { hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;

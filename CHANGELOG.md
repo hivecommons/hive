@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.5)
+
+### Changed
+
+- The hive now closes an issue itself when a worker it already trusts (one of the hive's own identities, a worker under an owner's account, or a contributor at the `trusted` tier or above) whose login is a proven identity — resolved by the hive's own lanes, or proved with `/api/contribute/reissue-token` — reports that nothing is left: the report must name merged pull requests, at least one of which mentions the issue, and the issue must have no unticked task-list box, no open sub-issue and no label that asks for a person. `hub.close_on_verified_report` (on by default) switches it off; a report from anyone else still asks the owner. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+- In the simple workflow, a pull request that is red only because its base branch is red is no longer offered to workers or put to the owner: its row says it waits for the base, and the existing base refresh updates it when the base is green again. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+
+### Fixed
+
+- On an issue done in parts, the hive now counts worker turns from the latest merged part, not the oldest, so it no longer asks a person "2 workers in a row left this without a pull request" after workers shipped parts of it. ([#27290](https://github.com/hivecommons/hive/issues/27290))
+
 ## 2026-12-27 (v6.442.4)
 
 ### Fixed
