@@ -448,7 +448,16 @@ func (s *Server) markRelayIssueHolders(items []clankerRoleWorkItem, withheld []c
 	}
 }
 
-// LaneIssueHolder names the lane worker that holds repo#number.
+// LaneIssueHolder names the lane worker that holds a live fix claim on
+// repo#number, for the claim paths outside this package (the agent claim
+// gate).
 func (s *Server) LaneIssueHolder(repo string, number int) (string, bool) {
-	return "", false
+	if s == nil || number <= 0 {
+		return "", false
+	}
+	claim, held := laneFixClaimOn(s.clankerLaneClaims().liveFixClaims(), repo, number)
+	if !held {
+		return "", false
+	}
+	return laneIssueHoldName(claim), true
 }
