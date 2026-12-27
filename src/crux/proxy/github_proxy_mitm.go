@@ -186,9 +186,12 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				}
 				// A read of a repository in neither project.repos nor
 				// project.reference_repos, from a lane under
-				// read_surface.block_unlisted_repos (#27484).
-				if !blocked && (host == "" || IsGitHubHost(host)) {
-					if reason, refused := p.restUnlistedRepoReadRefusal(agentName, req); refused {
+				// read_surface.block_unlisted_repos (#27484). The GraphQL
+				// branch below judges a /graphql body, but does not match
+				// the /api/graphql of a GitHub Enterprise host, so that
+				// body is judged here.
+				if !blocked && !IsGraphQLPath(req.URL.Path) && (host == "" || IsGitHubHost(host)) {
+					if reason, refused := p.requestUnlistedRepoReadRefusal(agentName, req); refused {
 						blocked = true
 						blockReason = reason
 						blockCode = DenyReasonUnlistedRepo

@@ -302,3 +302,46 @@ func TestRelayLanePushGuarded_ListedRepoGHEGraphQLRelayed(t *testing.T) {
 		t.Fatalf("forwarded body = %q, %v; want %q", got, err, want)
 	}
 }
+
+// The full chain holds a GitHub Enterprise host's REST and GraphQL reads to
+// the policy too: its GraphQL branch matches only /graphql, not /api/graphql.
+func TestProxyHTTPHost_UnlistedRepoGHEAPIRefused(t *testing.T) {
+	RegisterGitHubHost(gheGuardTestHost)
+	t.Cleanup(func() { unregisterGitHubHost(gheGuardTestHost) })
+	post := func(body string) string {
+		return fmt.Sprintf("POST /api/graphql HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", gheGuardTestHost, len(body), body)
+	}
+	for _, tc := range []struct {
+		name, request string
+		unlisted      bool // refused by this gate, not by another one
+	}{
+		{"rest", "GET /api/v3/repos/pub/image/contents/x HTTP/1.1\r\nHost: " + gheGuardTestHost + "\r\n\r\n", true},
+		{"graphql", post(`{"query":"{repository(owner:\"pub\",name:\"image\"){id}}"}`), true},
+		{"open search", post(`{"query":"{search(type:REPOSITORY,query:\"image\",first:1){nodes{... on Repository{object(expression:\"HEAD:x\"){id}}}}}"}`), true},
+		{"unreadable", post(`not json`), true},
+		// The mode table has no rule for POST /api/graphql, so the chain
+		// still refuses this one, but not as an unlisted repository.
+		{"graphql listed repo", post(`{"query":"{repository(owner:\"org\",name:\"repo\"){id}}"}`), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestProxy()
+			p.SetUnlistedRepoReadPolicy(enforceOnly("sec-check"), listedOnly("org/repo"))
+			client, proxyClient := net.Pipe()
+			upstream, proxyUpstream := net.Pipe()
+			defer client.Close()
+			defer upstream.Close()
+			_ = client.SetDeadline(time.Now().Add(laneRelayTestTimeout))
+
+			go p.proxyHTTPHost(proxyClient, proxyUpstream, gheGuardTestHost, "sec-check", agent.ModeIssuesPRsMerge, agent.AgentCapabilities{})
+			go func() { _, _ = fmt.Fprint(client, tc.request) }()
+
+			raw := readRefusal(t, client)
+			if !strings.Contains(raw, "403") {
+				t.Fatalf("want a 403, got:\n%s", raw)
+			}
+			if got := strings.Contains(raw, "reason="+DenyReasonUnlistedRepo); got != tc.unlisted {
+				t.Errorf("reason=%s present = %v, want %v:\n%s", DenyReasonUnlistedRepo, got, tc.unlisted, raw)
+			}
+		})
+	}
+}

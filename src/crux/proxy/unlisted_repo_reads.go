@@ -386,12 +386,13 @@ func (p *GitHubProxy) graphQLUnlistedRepoReadRefusal(agent string, body []byte) 
 	return openSearchReason(openField), true
 }
 
-// relayUnlistedRepoReadRefusal is the gate for relayLanePushGuarded, which
-// does not run the GraphQL gates of the full chain: on a GitHub Enterprise
-// host the relay carries the API too. The body of a GraphQL request is
-// buffered and restored for a listed lane only; one over graphQLBodyLimit is
-// refused.
-func (p *GitHubProxy) relayUnlistedRepoReadRefusal(agent string, req *http.Request) (string, bool) {
+// requestUnlistedRepoReadRefusal is the gate for a request whose GraphQL body
+// no other gate has read: every request in relayLanePushGuarded, which on a
+// GitHub Enterprise host carries the API too, and in the full chain every
+// request but a POST to /graphql, whose branch does not match a GitHub
+// Enterprise host's /api/graphql. The body of a GraphQL request is buffered
+// and restored for a listed lane only; one over graphQLBodyLimit is refused.
+func (p *GitHubProxy) requestUnlistedRepoReadRefusal(agent string, req *http.Request) (string, bool) {
 	if req.Method != http.MethodPost || req.Body == nil || !unlistedGraphQLPath.MatchString(repoScopePath(req)) {
 		return p.restUnlistedRepoReadRefusal(agent, req)
 	}
