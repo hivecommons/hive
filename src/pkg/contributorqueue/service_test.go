@@ -1140,6 +1140,31 @@ func TestSubmitWritesTheCanonicalPRURL(t *testing.T) {
 	}
 }
 
+// The hive's App posts the ledger comment, so no text an agent supplies may
+// notify anyone from it: not a claim note, and not a submit's summary or tests.
+func TestLedgerDefusesAgentMentions(t *testing.T) {
+	for _, status := range []ledgerStatus{statusClaimed, statusHeartbeat, statusBlocked, statusReleased} {
+		body := ledgerBody("a/b", t0, t0.Add(time.Hour), status, "ask @myorg/oncall, or `@kellyaa`")
+		if strings.Contains(body, "@") || !strings.Contains(body, "myorg") || !strings.Contains(body, "kellyaa") {
+			t.Errorf("%s ledger = %q, want the names kept and no mention", status, body)
+		}
+	}
+
+	st := newStore(actionable(1))
+	s, _ := newService(st, Options{})
+	ref := Ref{repo, 1}
+	prURL := "https://github.com/" + repo + "/pull/9"
+	st.prs[prURL] = PullRequest{Repo: repo, Number: 9, URL: prURL, Title: "fix", Body: "Fixes #1", State: "open", Author: "hanthor"}
+	mustClaim(t, s, muse, ref)
+	if _, err := s.Submit(context.Background(), muse, ref, prURL, "cc @myorg/oncall", "run by @kellyaa"); err != nil {
+		t.Fatalf("submit err = %v", err)
+	}
+	ledger := st.ledger(ref)
+	if strings.Contains(ledger, "@") || !strings.Contains(ledger, "myorg") || !strings.Contains(ledger, "kellyaa") {
+		t.Errorf("ledger = %q, want the names kept and no mention", ledger)
+	}
+}
+
 // A claim is ordered against a person's by the marker's own start instant, not
 // by comment position: the hive edits one long-lived ledger comment in place,
 // so a person claiming mid-hold keeps an older index than the agent's ledger.
