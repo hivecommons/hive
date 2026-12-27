@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.18)
+
+### Fixed
+
+- An agent session run through the tmux session backend keeps the last output of a command that exits ([#27382](https://github.com/hivecommons/hive/issues/27382)). tmux closes a pane as soon as its process exits, without reading what is still queued, so on a busy host the end of the output, or all of it for a short command, was missing from the capture. The pane now stays open until tmux has read everything. Starting a session just as the tmux server shuts down after its last session was killed is also retried instead of failing with `server exited unexpectedly`.
+
 ## 2026-12-27 (v6.442.17)
 
 ### Fixed
