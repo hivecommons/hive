@@ -42,6 +42,7 @@ type quorumAPI struct {
 	jobList     string            // body for the jobs list
 	jobs        map[string]string // job name -> GET body
 	conflict    bool              // POST jobs answers 409
+	postJob     int               // non-zero: POST jobs answers it (a 500, not a 409)
 	onJobGet    func(name string) // called (under mu) on every GET job
 	jobGets     int
 
@@ -52,14 +53,25 @@ type quorumAPI struct {
 	patches []string
 	deletes []string
 	podIP   string
+
+	// orphanPods is background propagation half-done: a Job gone from the
+	// API whose pod is still listed. It maps job name -> polls the pod is
+	// still served for.
+	orphanPods map[string]int
+	// podListPolls counts GETs of the pods list; createdAtPoll is its value
+	// when the Job was POSTed (-1 before).
+	podListPolls  int
+	createdAtPoll int
 }
 
 func newQuorumAPI() *quorumAPI {
 	return &quorumAPI{
-		managerPods: map[string]string{},
-		jobs:        map[string]string{},
-		jobList:     `{"items":[]}`,
-		podIP:       quorumTestIP,
+		managerPods:   map[string]string{},
+		jobs:          map[string]string{},
+		jobList:       `{"items":[]}`,
+		podIP:         quorumTestIP,
+		orphanPods:    map[string]int{},
+		createdAtPoll: -1,
 	}
 }
 
@@ -78,6 +90,11 @@ func (f *quorumAPI) handler(t *testing.T) http.HandlerFunc {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/jobs"):
 			_, _ = w.Write([]byte(f.jobList))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/jobs"):
+			if f.postJob != 0 {
+				w.WriteHeader(f.postJob)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"internal error"}`))
+				return
+			}
 			if f.conflict {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = w.Write([]byte(`{"kind":"Status","message":"jobs.batch ` + quorumTestJob + ` already exists"}`))
@@ -95,9 +112,14 @@ func (f *quorumAPI) handler(t *testing.T) http.HandlerFunc {
 			}
 			md, _ := m["metadata"].(map[string]any)
 			name, _ := md["name"].(string)
+			anno, _ := md["annotations"].(map[string]any)
+			manager, _ := anno[quorumManagerAnnotation].(string)
 			f.created = append(f.created, m)
 			f.order = append(f.order, "job")
-			f.jobs[name] = quorumJobActive
+			f.createdAtPoll = f.podListPolls
+			// The GET body carries the manager annotation, as the API server
+			// returns the Job as it was created.
+			f.jobs[name] = `{"metadata":{"annotations":{` + fmt.Sprintf("%q", quorumManagerAnnotation) + `:` + fmt.Sprintf("%q", manager) + `}},"status":{"active":1}}`
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"metadata":{"name":` + fmt.Sprintf("%q", name) + `,"uid":"quorum-uid-1"}}`))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/jobs/"):
@@ -150,8 +172,15 @@ func (f *quorumAPI) handler(t *testing.T) http.HandlerFunc {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pods"):
 			// The pods list answers for the Job the selector names: an IP
 			// once it exists and has one, nothing before that or after its
-			// delete.
+			// delete — unless the Job is in orphanPods, gone from the API
+			// while its pod is still terminating (background propagation).
+			f.podListPolls++
 			_, job, ok := strings.Cut(r.URL.Query().Get("labelSelector"), "=")
+			if left := f.orphanPods[job]; left > 0 {
+				f.orphanPods[job] = left - 1
+				_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"quorum-orphan-1"},"status":{"podIP":"10.9.9.9"}}]}`))
+				return
+			}
 			if ok && f.podIP != "" {
 				if _, exists := f.jobs[job]; exists {
 					_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"quorum-pod-1"},"status":{"podIP":"` + f.podIP + `"}}]}`))
@@ -268,7 +297,7 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 	}
 
 	podSpec := podSpecOf(t, manifest)
-	if auto, _ := podSpec["automountServiceAccountToken"].(bool); !auto {
+	if auto, ok := podSpec["automountServiceAccountToken"].(bool); !ok || auto {
 		t.Error("automountServiceAccountToken must be false; nothing in the Quorum pod calls the Kubernetes API")
 	}
 	tmplMeta := manifest["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)
@@ -558,5 +587,104 @@ func TestQuorumPodValidatesOptions(t *testing.T) {
 	opts.StartTimeout = -time.Second
 	if _, err := l.StartQuorumPod(quorumCtx(t), opts); err == nil || !strings.Contains(err.Error(), "negative") {
 		t.Fatalf("err = %v, want a negative-timeout refusal", err)
+	}
+}
+
+// TestQuorumPodWaitsForOrphanedPodOfGoneJob (#27251): a delete propagates in
+// the background, so a Job can be gone from the API while its pod is still
+// terminating — here the old manager deleted its Job just before the takeover
+// listed, so the list names nothing. The start still waits that pod out before
+// creating the replacement, so two Quorums never share one Discord bot token.
+func TestQuorumPodWaitsForOrphanedPodOfGoneJob(t *testing.T) {
+	api := newQuorumAPI()
+	api.selfPod = quorumSelfPod
+	api.jobList = `{"items":[]}`
+	api.orphanPods[quorumTestJob] = 3
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	pod, err := newLauncher(srv, Options{}).StartQuorumPod(quorumCtx(t), quorumPodOptions())
+	if err != nil {
+		t.Fatalf("StartQuorumPod: %v", err)
+	}
+	defer pod.Stop()
+	if api.createdAtPoll < 3 {
+		t.Errorf("the Job was created after %d pods-list polls, want at least 3: the orphaned pod of the deleted Job is waited out first", api.createdAtPoll)
+	}
+	if got := pod.BaseURL(); got != "http://"+quorumTestIP+":8477" {
+		t.Errorf("BaseURL = %s, want the new pod's IP, not the orphan's", got)
+	}
+}
+
+// TestQuorumPodStartTimeoutDeletesJob (#27251): a start whose pod never gets
+// an IP returns no instance, so nothing would call Stop — and the Job is
+// resumed by then. The start deletes it itself, so a pod holding the Discord
+// bot token does not run on after the start gave up.
+func TestQuorumPodStartTimeoutDeletesJob(t *testing.T) {
+	api := newQuorumAPI()
+	api.selfPod = quorumSelfPod
+	api.podIP = ""
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	opts := quorumPodOptions()
+	opts.StartTimeout = 30 * time.Millisecond
+	_, err := newLauncher(srv, Options{}).StartQuorumPod(quorumCtx(t), opts)
+	if err == nil || !strings.Contains(err.Error(), "did not get an IP") {
+		t.Fatalf("err = %v, want a start timeout", err)
+	}
+	if got := fmt.Sprint(api.deletes); !strings.Contains(got, "/jobs/"+quorumTestJob) {
+		t.Errorf("deletes = %s, want the resumed Job deleted after the start gave up", got)
+	}
+}
+
+// TestQuorumPodFailedCreateDeletesOnlyItsOwnJob (#27251): a 500 from the
+// create does not prove the name was free — another manager may have taken the
+// claim after the takeover listed. The failed start deletes only a Job this
+// process owns, never the live owner's.
+func TestQuorumPodFailedCreateDeletesOnlyItsOwnJob(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		manager string
+		wantDel bool
+	}{
+		{name: "another manager's job is spared", manager: "hive-other/other-uid"},
+		{name: "this process's own job is deleted", manager: testSelfPod + "/self-uid-1", wantDel: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := newQuorumAPI()
+			api.selfPod = quorumSelfPod
+			api.postJob = http.StatusInternalServerError
+			api.jobs[quorumTestJob] = `{"metadata":{"annotations":{` + fmt.Sprintf("%q", quorumManagerAnnotation) + `:"` + tt.manager + `"}},"status":{"active":1}}`
+			srv := httptest.NewServer(api.handler(t))
+			defer srv.Close()
+			_, err := newLauncher(srv, Options{}).StartQuorumPod(quorumCtx(t), quorumPodOptions())
+			if err == nil || !strings.Contains(err.Error(), "creating the quorum job") {
+				t.Fatalf("err = %v, want a create failure", err)
+			}
+			got := fmt.Sprint(api.deletes)
+			if tt.wantDel && !strings.Contains(got, "/jobs/"+quorumTestJob) {
+				t.Errorf("deletes = %s, want this process's own Job deleted", got)
+			}
+			if !tt.wantDel && got != "[]" {
+				t.Errorf("deletes = %s, want none: the Job belongs to another manager", got)
+			}
+		})
+	}
+}
+
+// TestQuorumPodRefusesCustomRelayImage: the Quorum pod runs the pinned bundle
+// from the hive image, and a configured relay_image may be the small
+// relay-only image, which does not carry it. The start is refused before any
+// object is created.
+func TestQuorumPodRefusesCustomRelayImage(t *testing.T) {
+	api := newQuorumAPI()
+	api.selfPod = quorumSelfPod
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	_, err := newLauncher(srv, Options{RelayImage: "registry.example/relay-only:latest"}).StartQuorumPod(quorumCtx(t), quorumPodOptions())
+	if err == nil || !strings.Contains(err.Error(), "relay_image") {
+		t.Fatalf("err = %v, want a refusal naming relay_image", err)
+	}
+	if len(api.created) != 0 {
+		t.Errorf("created %d Jobs, want none", len(api.created))
 	}
 }

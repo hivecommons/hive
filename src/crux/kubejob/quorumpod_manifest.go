@@ -38,6 +38,13 @@ func (l *Launcher) resolveQuorumPod(ctx context.Context, ns string, opts QuorumP
 	if room := jobNameMax - len(quorumJobPrefix); len(id) > room {
 		id = strings.TrimRight(id[:room], "-")
 	}
+	// The Quorum pod runs the pinned bundle (quorumBundle) from the hive
+	// image. A configured relay_image may be the small relay-only image,
+	// which does not carry the bundle, so only hive's own image may supply
+	// the pod; RelayImageNone is refused below, after the plan resolves.
+	if custom := strings.TrimSpace(l.Options.RelayImage); custom != "" && custom != RelayImageHive && custom != RelayImageNone {
+		return nil, fmt.Errorf("kubejob: quorum pod runs Quorum from the hive image, so relay_image cannot be the custom image %q; leave relay_image unset or set it to %q", custom, RelayImageHive)
+	}
 	image, err := l.resolveHiveImagePlan(ctx, ns)
 	if err != nil {
 		return nil, err

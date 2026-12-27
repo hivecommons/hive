@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -197,6 +198,17 @@ func (l *Launcher) StartQuorumPod(ctx context.Context, opts QuorumPodOptions) (*
 	}
 	ip, err := l.waitQuorumPodIP(ctx, ns, plan)
 	if err != nil {
+		// The Job is resumed by now, and no instance is returned, so nothing
+		// would call Stop: a pod holding the Discord bot token would run
+		// until a later start replaced it, which never happens if hive is
+		// scaled down or the mode is turned off. Delete it on a fresh
+		// context, as createQuorumPod's fail does; the next start's takeover
+		// waits out its pod before creating a replacement.
+		dctx, cancel := context.WithTimeout(context.Background(), plan.opts.podGoneTimeout()+requestTimeout)
+		defer cancel()
+		if derr := l.delete(dctx, quorumJobPath(ns, plan.name)); derr != nil && !isNotFound(derr) {
+			slog.Warn("kubejob: could not delete the quorum job whose pod never got an IP; the next start replaces it", "job", plan.name, "err", derr)
+		}
 		return nil, err
 	}
 	q := &QuorumPod{
@@ -377,10 +389,32 @@ func (l *Launcher) takeOverQuorum(ctx context.Context, ns string, plan *quorumPo
 			}
 		}
 	}
+	gctx, cancel := context.WithTimeout(ctx, plan.opts.podGoneTimeout())
+	defer cancel()
 	for _, name := range removed {
-		if err := l.waitQuorumPodsGone(ctx, ns, name, interval); err != nil {
+		if err := l.waitQuorumPodsGone(gctx, ns, name, interval); err != nil {
 			return err
 		}
+	}
+	if !slices.Contains(removed, plan.name) {
+		gone, err := l.quorumJobGone(ctx, ns, plan.name)
+		if err != nil {
+			return err
+		}
+		if gone {
+			// No Job holds the name, but a delete propagates in the
+			// background (kubejob.go), so a pod of a just-deleted Job may
+			// still be terminating — one the list above never saw, because
+			// its manager deleted it moments before, and the claim, the Job
+			// name, is the same for every manager. Wait it out, so a
+			// replacement never starts beside it and two Quorums never share
+			// one Discord bot token.
+			if err := l.waitQuorumPodsGone(gctx, ns, plan.name, interval); err != nil {
+				return err
+			}
+		}
+		// A Job that does hold the name owns its pod; the create defers to
+		// its manager on the conflict (HTTP 409).
 	}
 	return nil
 }
@@ -467,6 +501,13 @@ func (l *Launcher) createQuorumPod(ctx context.Context, ns string, plan *quorumP
 	fail := func(err error) error {
 		dctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 		defer cancel()
+		// A timeout, 429 or 500 from the create does not prove the name was
+		// free: another manager may have taken it after takeOverQuorum
+		// listed. Delete only a Job this process owns; a live owner's is left
+		// to its manager, and a stale one goes at the next start's takeover.
+		if !l.quorumJobOwnedByManager(dctx, ns, plan.name, plan.manager) {
+			return err
+		}
 		if derr := l.delete(dctx, quorumJobPath(ns, plan.name)); derr != nil && !isNotFound(derr) {
 			slog.Warn("kubejob: could not delete the suspended quorum job after a failed create; the next start replaces it", "job", plan.name, "err", derr)
 		}
@@ -508,6 +549,23 @@ func (l *Launcher) createQuorumPod(ctx context.Context, ns string, plan *quorumP
 		return fail(fmt.Errorf("kubejob: resuming the quorum job %s (needs the patch verb on jobs; bind the %s Role from %s): %w", plan.name, copyRoleName, copyRoleFile, err))
 	}
 	return nil
+}
+
+// quorumJobOwnedByManager reports whether the named Job exists and carries
+// this manager's annotation. A Job that cannot be read is reported as not
+// ours: the caller leaves it alone, and the next start's takeover replaces it
+// if it is stale.
+func (l *Launcher) quorumJobOwnedByManager(ctx context.Context, ns, name, manager string) bool {
+	raw, err := l.do(ctx, http.MethodGet, quorumJobPath(ns, name), nil)
+	if err != nil {
+		return false
+	}
+	var job struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	return json.Unmarshal(raw, &job) == nil && job.Metadata.Annotations[quorumManagerAnnotation] == manager
 }
 
 // deferToQuorumOwner explains a create that found the Job already there.
