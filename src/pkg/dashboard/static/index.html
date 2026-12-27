@@ -96294,6 +96294,8 @@ function burnAreaChart() {
           <label for="hub-model-preference">Model preference ${yamlHint('hub.contribute_model_preference[]')} ${settingHelpMark('contributor-relay', '', 'Model preference', `Which contributors are offered tasks and rework first, by model. One group per line, the most preferred first; separate the patterns in a group with spaces. Same patterns as Allowed Models. Accepted models in no group come last and still get work. Empty = no preference.`)}</label>
           <textarea id="hub-model-preference" rows="3" placeholder="claude-opus-5* claude-fable-5*\nclaude-sonnet-5* gpt-6*-sol*" data-change-action="setContributeModelPreferenceFromText" data-arg-types="v">${esc(modelPreferenceText)}</textarea>
           <div class="config-hint">An item waits at most the round-robin turn bound (90 seconds by default) for a preferred worker that is idle, then anyone may take it.</div>
+          <button class="hv-btn btn-secondary btn-sm" data-action="loadModelPreferenceActivity">Show who got work</button>
+          <div id="hub-model-preference-activity" class="config-hint" aria-live="polite"></div>
         </div>
 
         <div class="config-field">
@@ -96871,6 +96873,40 @@ function burnAreaChart() {
       _configState.data.hub.snapshot_frame_ancestors = origins;
       markDirty('hub', 'snapshot_frame_ancestors', origins);
       renderConfigTab('Hub');
+    }
+
+    // modelPreferenceActivityHTML renders GET /api/config/model-preference: the
+    // waiting workers, the items kept for one of them and the last hand-outs.
+    function modelPreferenceActivityHTML(data) {
+      const group = function(n) { return n > 0 ? 'group ' + n : 'not listed'; };
+      const when = function(t) { return t ? formatDashboardDateTime(t) : '—'; };
+      const table = function(title, heads, rows, empty) {
+        if (!rows.length) return '<div class="mt-2"><strong>' + title + '</strong>: ' + empty + '</div>';
+        return '<div class="mt-2"><strong>' + title + '</strong></div><table class="hv-upstream-watch-table"><thead><tr>' +
+          heads.map(function(h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
+          rows.map(function(cells) { return '<tr>' + cells.map(function(c) { return '<td>' + esc(String(c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
+          '</tbody></table>';
+      };
+      return table('Waiting for work', ['Contributor', 'Role', 'Model', 'Preference'],
+        (data.waiting || []).map(function(w) { return [w.login, w.role || 'none', w.model || 'not reported', group(w.group)]; }), 'nobody') +
+        table('Kept for a waiting worker', ['Item', 'Contributor', 'Preference', 'Until'],
+          (data.kept || []).map(function(k) { return [k.item, k.login, group(k.group), when(k.until)]; }), 'nothing') +
+        table('Last hand-outs', ['When', 'Item', 'Contributor', 'Model', 'Preference'],
+          (data.recent || []).map(function(r) { return [when(r.at), r.repo + '#' + r.number, r.login, r.model || 'not reported', group(r.group)]; }),
+          'none since the hive started or the preference was set');
+    }
+
+    async function loadModelPreferenceActivity() {
+      const out = document.getElementById('hub-model-preference-activity');
+      if (!out) return;
+      out.textContent = 'Loading…';
+      try {
+        const res = await fetch('/api/config/model-preference');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        out.innerHTML = modelPreferenceActivityHTML(await res.json());
+      } catch (err) {
+        out.textContent = 'Could not load who got work: ' + err.message;
+      }
     }
 
     function setContributeModelPreferenceFromText(value) {
