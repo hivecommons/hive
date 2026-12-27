@@ -2105,11 +2105,17 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				approved := obs.Detail.HumanApprover != "" && obs.Detail.HumanApprovalHead == obs.HeadSHA
 				election := mergerCommitElection(stats, role, approved, policy, stageRepoFullName(obs))
 				_, mergersConfigured := c.isTrustedMerger("")
-				if election.Refused == mergeCommitRefusedRole && mergersConfigured && obs.HeadSHA != "" && !(obs.Detail.ReviewsKnown && obs.Detail.Reviews == 0) {
+				if election.Refused == mergeCommitRefusedRole && mergersConfigured && obs.HeadSHA != "" {
 					// No lane asked for the approval on this head yet:
 					// read it once here rather than leave a PR a
 					// maintainer already approved waiting on nothing.
-					if login, ok := c.latestTrustedHumanApproval(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA); ok {
+					// Every head-bound form the lane treats as a trusted
+					// approval counts (mergerApprovalForHead), not only a
+					// GitHub review: a maintainer approving a multi-author
+					// contributor PR from the dashboard leaves no review,
+					// and a review-only read refused elections the anchors
+					// allow (hivecommons/hive#27431).
+					if login, ok := c.mergerApprovalForHead(ctx, obs, obs.Detail.ReviewsKnown && obs.Detail.Reviews == 0); ok {
 						obs.Detail.HumanApprover, obs.Detail.HumanApprovalHead = login, obs.HeadSHA
 						election = mergerCommitElection(stats, role, true, policy, stageRepoFullName(obs))
 					}

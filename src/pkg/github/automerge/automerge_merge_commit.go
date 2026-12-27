@@ -40,6 +40,9 @@ import (
 //     attribution check pass the head (mergerCommitElection — the trust
 //     anchor is the role or a trusted human approval of exactly this head,
 //     never the commit's author login, which is contributor-controlled);
+//     that approval is read in every head-bound form the lane honours
+//     (mergerApprovalForHead), not only as a GitHub review
+//     (hivecommons/hive#27431);
 //   - the attribution check (.github/workflows/dco-squash-attribution.yml)
 //     reads the label and accepts a self-signed commit under it, bot or
 //     human;
@@ -138,6 +141,34 @@ func mergerCommitElection(stats dcoStats, role stagelabels.Role, approvedHead bo
 		return mergeCommitDecision{Refused: mergeCommitRefusedRole}
 	}
 	return mergeCommitDecision{Elected: true}
+}
+
+// mergerApprovalForHead is the trusted approval of exactly this head the
+// #24908 merge-commit election accepts when the author's role alone does
+// not admit one: the same person's decision on the head the rest of the
+// lane honours (humanDecisionForHead) — an APPROVED review that reaches
+// the head, an operator admission or recorded `/hive decision approve`,
+// or the dashboard's head-bound Approve comment. A maintainer approving a
+// multi-author contributor PR from the dashboard leaves no GitHub review
+// (prow restricts the `/lgtm` the dashboard posts as the App to
+// collaborators), so a review-only read refused elections the anchors
+// allow and the squash landed the very shape the post-merge monitor then
+// rejects with pr-commit-not-by-pr-author (hivecommons/hive#27431). Every
+// source is bound to exactly this head and trusted-merger-checked, so the
+// anchor mergerCommitElection names is unchanged. skipReviews keeps the
+// old cost guard for the review read alone: a head whose reviews are
+// known and empty has no review to find, while its comment- and
+// record-backed approvals are still read.
+func (c *Engine) mergerApprovalForHead(ctx context.Context, obs stageObservation, skipReviews bool) (string, bool) {
+	if !skipReviews {
+		if login, ok := c.latestTrustedHumanApproval(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA); ok {
+			return login, true
+		}
+	}
+	if login := c.operatorAdmission(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA); login != "" {
+		return login, true
+	}
+	return c.dashboardApprovalForHead(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
 }
 
 // signoffHiveCaused reports whether the hive, not the PR author, put the
