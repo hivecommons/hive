@@ -3694,6 +3694,11 @@ contribute-hive-instance profile backend="" mode="docker":
     fi
     # contribute-hive lets the environment override contributor.env; a relay's
     # own model and effort must not be replaced by whatever this shell exports.
+    # Bob picks its own model: with none saved, the shell's must not stand in,
+    # or the relay reports it to the hub as Bob's.
+    if [[ -z "{{backend}}" || "{{backend}}" == "bob" ]] && grep -qx 'AGENT_BACKEND=bob' "${INSTANCE_DIR}/contributor.env"; then
+      unset AGENT_MODEL
+    fi
     while IFS='=' read -r _key _value; do
       case "$_key" in
         AGENT_MODEL|AGENT_REASONING_EFFORT) export "${_key}=${_value}" ;;

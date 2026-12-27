@@ -280,7 +280,7 @@
           <label for="hub-model-preference">Model preference ${yamlHint('hub.contribute_model_preference[]')} ${settingHelpMark('contributor-relay', '', 'Model preference', `Which contributors are offered tasks and rework first, by model. One group per line, the most preferred first; separate the patterns in a group with spaces. Same patterns as Allowed Models. Accepted models in no group come last and still get work. Empty = no preference.`)}</label>
           <textarea id="hub-model-preference" rows="3" placeholder="claude-opus-5* claude-fable-5*\nclaude-sonnet-5* gpt-6*-sol*" data-change-action="setContributeModelPreferenceFromText" data-arg-types="v">${esc(modelPreferenceText)}</textarea>
           <div class="config-hint">An item waits at most the round-robin turn bound (90 seconds by default) for a preferred worker that is idle, then anyone may take it.</div>
-          <button class="hv-btn btn-secondary btn-sm" data-action="loadModelPreferenceActivity">Show who got work</button>
+          <button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="loadModelPreferenceActivity">Show who got work</button>
           <div id="hub-model-preference-activity" class="config-hint" aria-live="polite"></div>
         </div>
 

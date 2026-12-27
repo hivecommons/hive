@@ -193,9 +193,6 @@ So, in practice:
   refuses the run. Post `/hive approve` as a comment instead.
 - **Approve as a `maintain` or `admin` user.** A `write` user's approval
   un-parks the issue and the hive dispatches, but the applier refuses it.
-  Known limitation: the applier currently reads the legacy `permission` field,
-  which reports `maintain` as `write`, so only `admin` passes until
-  [#22371](https://github.com/hivecommons/hive/issues/22371) lands.
 - **Do not edit the diff after approving.** The applier hashes the diff it
   finds at `comment_url` now. If the hash differs from the one the hive sent,
   the run fails.
