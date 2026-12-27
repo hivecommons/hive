@@ -1,0 +1,1 @@
+- The activity monitor no longer scrolls by itself when a refresh re-sorts rows across the screen: the view pin anchors on the rows that did not move instead of following a re-sorted row, so only the re-sorted rows change place on screen. ([#27337](https://github.com/hivecommons/hive/issues/27337))

@@ -289,6 +289,45 @@ test('the row the viewer is holding is followed even when the refresh re-sorts i
   assert.strictEqual(p.topOf('o/r/issue#11'), pin.cands[0].top);
 });
 
+test('a refresh that re-sorts rows across the head of the screen does not scroll', () => {
+  // Three rows sorting above the two rows at the top of the screen (or back
+  // below them) swap order with those two just as much as those two swap
+  // with the three, so order cannot say which side moved (#27337). The rows
+  // that did not move are the anchor: the view stays where it is and only
+  // the re-sorted rows change place on screen.
+  const rows = keys(40).map(r => Object.assign(r, { h: 60 }));
+  const p = makePage(rows, { scrollY: 5000 + 10 * 60 - STICKY_BOTTOM });
+  p.api.capture();
+  const top11 = p.topOf('o/r/issue#11'), top16 = p.topOf('o/r/issue#16');
+  const moving = p.rows.splice(12, 3); // the rows reading #13..#15, below the top two
+  p.rows.splice(10, 0, moving[0], moving[1], moving[2]);
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'a re-sort is not a reason to scroll');
+  assert.strictEqual(p.topOf('o/r/issue#16'), top16, 'the rows that stayed together keep their place');
+  assert.strictEqual(p.topOf('o/r/issue#11'), top11 + 180, 'the re-sorted rows change place on screen');
+  // and sorting the group back below the top two is not a reason either
+  const back = p.rows.splice(10, 3);
+  p.rows.splice(12, 0, back[0], back[1], back[2]);
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, []);
+  assert.strictEqual(p.topOf('o/r/issue#11'), top11);
+  assert.strictEqual(p.topOf('o/r/issue#16'), top16);
+});
+
+test('a row arriving at the head of the screen still shifts the view with the rows being read', () => {
+  // The rows that did not move have to be on screen to read: rows above the
+  // viewport staying put while every readable row is pushed down is an
+  // arrival at the head of the screen, and the pin counteracts it.
+  const rows = keys(40).map(r => Object.assign(r, { h: 60 }));
+  const p = makePage(rows, { scrollY: 5000 + 10 * 60 - STICKY_BOTTOM });
+  p.api.capture();
+  const top11 = p.topOf('o/r/issue#11');
+  p.rows.splice(10, 0, { key: 'o/r/pr#900', h: 60 });
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [60]);
+  assert.strictEqual(p.topOf('o/r/issue#11'), top11, 'the row being read keeps its place on screen');
+});
+
 test('a row that only grows is still followed: growing does not change order', () => {
   const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
   const pin = p.api.capture();

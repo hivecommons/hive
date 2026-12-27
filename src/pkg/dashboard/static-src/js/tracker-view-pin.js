@@ -23,13 +23,18 @@
     // screen. It remembers where a short list of rows sits (the row under
     // the pointer, focus or open menu first, then the visible rows top to
     // bottom, then their nearest neighbours), and after anything changes it
-    // puts the first of them that still exists back at the same viewport
-    // offset. Positions are compared net of the viewer's own scrolling, so
-    // wheel, touch momentum and keyboard scrolling are never fought: a row's
+    // puts the first of the rows that stayed together back at the same
+    // viewport offset. Positions are compared net of the viewer's own
+    // scrolling, so wheel, touch momentum and keyboard scrolling are never
+    // fought: a row's
     // target moves with every pixel the window scrolled since the capture.
     // Native scroll anchoring is turned off for the section in CSS
     // (overflow-anchor: none) so the two never double-count.
     const HAM_VIEW_PIN_MIN_DELTA_PX = 0.5;
+    // Two candidates displaced by less than this stayed together across a
+    // change. Sub-pixel layout and whole-pixel window scrolling never add up
+    // to a row's height, while a re-sorted row moves by at least one.
+    const HAM_VIEW_PIN_TOGETHER_PX = 4;
     // Neighbours kept on each side of the visible rows: the rows that take
     // over as the anchor when every visible row has left the page.
     const HAM_VIEW_PIN_NEIGHBOURS = 6;
@@ -73,7 +78,10 @@
       for (const r of (prefer ? [prefer] : []).concat(order)) {
         if (seen[r.key]) continue;
         seen[r.key] = true;
-        out.push({ key: r.key, top: r.top, held: r === prefer });
+        // read: a row the viewer could be reading — fully shown below the
+        // sticky chrome when the pin was taken. Only such a row can say the
+        // list did not move under the viewer (hamViewPinDelta).
+        out.push({ key: r.key, top: r.top, held: r === prefer, read: whole.indexOf(r) >= 0 });
       }
       return out;
     }
@@ -84,24 +92,38 @@
     // window has scrolled since the capture, which moves the target with it.
     // null when no candidate survives (nothing to anchor to: leave the
     // scroll position alone).
-    // A data refresh can re-sort the list (a row was acted on and sorted to
-    // the top, a sort key changed): following a row that changed order
-    // against most of its neighbours would drag the whole view after it, so
-    // such a row is skipped for the next candidate that stayed in place —
-    // unless it is the row the viewer is holding (open menu, focus, pointer),
-    // which is followed wherever the refresh put it. A row that only grew or
-    // shrank did not change order and is still followed.
+    // A data refresh can re-sort the list (a row was acted on and sorted
+    // elsewhere, a sort key changed). Which rows moved is not in their
+    // order: when a group of rows sorts across the head of the screen, every
+    // row on either side swapped with the other side just as much, and
+    // following either one scrolls the view by the distance the group was
+    // re-sorted by (#27337). What the rows did is in their displacements:
+    // the candidates pushed by the same amount are the rows that stayed
+    // together, and the anchor is the first row the viewer could be reading
+    // that did not move at all — a re-sorted row changes place on screen,
+    // the rows around it keep theirs — unless it is the row the viewer is
+    // holding (open menu, focus, pointer), which is followed wherever the
+    // refresh put it. When every readable row moved (rows were added,
+    // removed or re-ordered above the reading position) the largest group
+    // that moved together is the anchor instead — the candidate order picks
+    // between groups of a size — and a list where no two candidates moved
+    // alike is left to the first of them.
     function hamViewPinDelta(cands, topOf, scrolled) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
-        if (top != null) live.push({ c, top });
-        if (live.length >= 5) break;
+        if (top != null) live.push({ c, top, d: top - (c.top - (Number(scrolled) || 0)) });
       }
       if (!live.length) return null;
-      const jumped = a => live.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length * 2 > live.length - 1;
-      const hit = live[0].c.held ? live[0] : live.find(a => !jumped(a)) || live[0];
-      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
+      if (live[0].c.held) return { key: live[0].c.key, delta: live[0].d };
+      const stayed = live.find(a => a.c.read && Math.abs(a.d) <= HAM_VIEW_PIN_TOGETHER_PX);
+      if (stayed) return { key: stayed.c.key, delta: stayed.d };
+      let hit = live[0], size = 0;
+      for (const a of live) {
+        const n = live.filter(b => Math.abs(b.d - a.d) <= HAM_VIEW_PIN_TOGETHER_PX).length;
+        if (n > size) { hit = a; size = n; }
+      }
+      return { key: hit.c.key, delta: hit.d };
     }
 
     function hamViewPinPanel() {
