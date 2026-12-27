@@ -1,0 +1,1 @@
+- The contributor model preference now compares idle workers of every role that can take an issue, so a worker on a preferred model that has no role is no longer passed over for an unlisted model in the scanner role ([#27391](https://github.com/hivecommons/hive/issues/27391)).

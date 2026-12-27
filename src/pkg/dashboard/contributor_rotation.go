@@ -119,6 +119,9 @@ type rotationItem struct {
 	// Since is when the PR came back for rework: the start of the continuity
 	// window. Zero means no window.
 	Since time.Time
+	// OtherRoles are the other roles whose waiting workers could take the
+	// item too, for the model preference. Set for an issue only.
+	OtherRoles []string
 }
 
 // rotationAsk is one worker saying "I am idle and eligible; give me work".
@@ -573,12 +576,15 @@ func (r *contributorRotation) Decide(role, login string, item rotationItem, cfg 
 	if item.Urgent {
 		return rotationVerdict{}
 	}
+	if kept := r.keptInOtherRoleLocked(item, rank, cfg.TurnPassAfter, now); kept != nil {
+		return kept.verdict()
+	}
 
 	// Rotation: a waiting worker on a more preferred model is next, the
 	// asker's own contributor included; among equally preferred ones, the
 	// waiting contributor served least recently.
 	mine := lane.served(login)
-	_, rested := lane.preferenceDone[item.Key]
+	rested := r.preferenceRestsLocked(item.Key, now)
 	type waiting struct {
 		login string
 		rank  int
@@ -607,6 +613,25 @@ func (r *contributorRotation) Decide(role, login string, item rotationItem, cfg 
 			next = other
 		}
 	}
+	// A waiting worker of another role goes first only on a better model than
+	// the asker's and than this role's own next: roles share no turns.
+	if !rested {
+		for _, name := range item.OtherRoles {
+			other := r.lanes[name]
+			if other == nil {
+				continue
+			}
+			for _, w := range other.workers {
+				if w.rank >= rank || (next.login != "" && (w.rank > next.rank ||
+					(w.rank == next.rank && (lane != other || w.login >= next.login)))) {
+					continue
+				}
+				if other.spareAtRankLocked(w.login, w.rank, item, cfg.TurnPassAfter, now) > 0 {
+					next, lane = waiting{w.login, w.rank}, other
+				}
+			}
+		}
+	}
 	if next.login == "" {
 		return rotationVerdict{}
 	}
@@ -625,6 +650,81 @@ func (r *contributorRotation) Decide(role, login string, item rotationItem, cfg 
 	return res.verdict()
 }
 
+// rolesAhead lists, in order, the roles other than role that have a waiting
+// worker, or an item kept for one, on a more preferred model than rank.
+func (r *contributorRotation) rolesAhead(role string, rank int) []string {
+	if r == nil || rank == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for name, lane := range r.lanes {
+		if name == role {
+			continue
+		}
+		ahead := false
+		for _, w := range lane.workers {
+			ahead = ahead || w.rank < rank
+		}
+		for _, res := range lane.reserved {
+			ahead = ahead || res.rank < rank
+		}
+		if ahead {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// keptInOtherRoleLocked returns the reservation that keeps item for a worker
+// of another role on a more preferred model than rank, or nil.
+func (r *contributorRotation) keptInOtherRoleLocked(item rotationItem, rank int, bound time.Duration, now time.Time) *rotationReservation {
+	for _, name := range item.OtherRoles {
+		lane := r.lanes[name]
+		if lane == nil {
+			continue
+		}
+		if lane.expireLocked(bound, now) {
+			r.changedLocked()
+		}
+		if res := lane.reserved[item.Key]; res != nil && !res.continuity && res.rank < rank {
+			// A less preferred model waited on it: see Decide.
+			res.preferred = true
+			return res
+		}
+	}
+	return nil
+}
+
+// preferenceRestsLocked reports whether a preferred worker of any role left
+// the item untaken within rotationPreferenceRest: an item waits for a
+// preferred model once, not once per role.
+func (r *contributorRotation) preferenceRestsLocked(key string, now time.Time) bool {
+	for _, lane := range r.lanes {
+		if end, ok := lane.preferenceDone[key]; ok && now.Before(end) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropInOtherRolesLocked ends what other roles keep of an item role just
+// took, and gives those turns back.
+func (r *contributorRotation) dropInOtherRolesLocked(role, key string) {
+	for name, lane := range r.lanes {
+		res := lane.reserved[key]
+		if name == role || res == nil {
+			continue
+		}
+		delete(lane.reserved, key)
+		if c := lane.contributor(res.login); res.spent != 0 && c.Served == res.spent {
+			c.Served = res.prevServed
+		}
+	}
+}
+
 // Grant books one hand-out: the contributor's turn is spent (unless a
 // reservation already spent it, or this is continuity), the worker stops
 // waiting, and a PR remembers who works it. The returned grant undoes it when
@@ -641,6 +741,9 @@ func (r *contributorRotation) Grant(role, worker, login string, item rotationIte
 	g := rotationGrant{
 		role: role, login: login, worker: worker, itemKey: item.Key, continuity: continuity,
 		prevServed: c.Served, prevLastGivenAt: c.LastGivenAt, stamp: lane.workers[worker], valid: true,
+	}
+	if item.Source == clankerLaneSourceIssue {
+		r.dropInOtherRolesLocked(role, item.Key)
 	}
 	res := lane.reserved[item.Key]
 	if res != nil {
