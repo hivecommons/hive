@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -445,7 +446,7 @@ func TestSuperviseRestartsUnhealthyChild(t *testing.T) {
 }
 
 func TestCheckBadURL(t *testing.T) {
-	s := &Supervisor{opts: Options{Listen: "bad host:1"}, client: http.DefaultClient}
+	s := &Supervisor{baseURL: "http://bad host:1", client: http.DefaultClient}
 	if err := s.check(context.Background()); err == nil {
 		t.Fatal("want an error for an unparseable URL")
 	}
@@ -492,5 +493,67 @@ func TestHealthClientSkipsProxy(t *testing.T) {
 	}
 	if s.client.Timeout != s.opts.HealthTimeout {
 		t.Fatalf("health timeout = %v, want %v", s.client.Timeout, s.opts.HealthTimeout)
+	}
+}
+
+// TestSuperviseFollowsNewEndpoint pins that the supervision loop does not
+// depend on a child process: it supervises whatever start returns, and after a
+// restart the health check and callers use the new instance's address and token
+// together (#27251).
+func TestSuperviseFollowsNewEndpoint(t *testing.T) {
+	quorum := func(token string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				w.WriteHeader(http.StatusUnauthorized)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	first, second := quorum("first"), quorum("second")
+
+	opts, _ := fastOpts(t, "")
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+
+	firstExit := make(chan error, 1)
+	secondStopped := make(chan struct{})
+	starts := 0
+	s.start = func(context.Context) (*instance, error) {
+		starts++
+		switch starts {
+		case 1:
+			return &instance{baseURL: first.URL, token: "first", exited: firstExit, stop: func() {}}, nil
+		case 2:
+			return nil, errors.New("no room for the pod")
+		default:
+			return &instance{baseURL: second.URL, token: "second", exited: make(chan error), stop: func() { close(secondStopped) }}, nil
+		}
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first instance healthy", s.Healthy)
+	if base, token := s.Endpoint(); base != first.URL || token != "first" {
+		t.Fatalf("endpoint = %s %s, want the first instance", base, token)
+	}
+
+	firstExit <- errors.New("pod failed")
+	waitFor(t, "second instance healthy", func() bool { return s.Healthy() && s.Status().Restarts == 2 })
+	if base, token := s.Endpoint(); base != second.URL || token != "second" {
+		t.Fatalf("endpoint = %s %s, want the second instance", base, token)
+	}
+	if st := s.Status(); st.BaseURL != second.URL || !strings.Contains(st.LastErr, "no room for the pod") {
+		t.Fatalf("status = %+v", st)
+	}
+
+	s.Stop()
+	select {
+	case <-secondStopped:
+	default:
+		t.Fatal("Stop must stop the running instance")
 	}
 }

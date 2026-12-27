@@ -13,7 +13,8 @@
 //
 // The supervisor starts the child, polls GET /healthz, restarts the child
 // with exponential backoff when it exits or stops answering, and stops it on
-// shutdown.
+// shutdown. The supervision loop knows Quorum only as an instance (an address,
+// a token, an exit and a stop); startChild is what makes that a child process.
 package quorumproc
 
 import (
@@ -133,17 +134,35 @@ type Options struct {
 	Getenv func(string) string
 }
 
-// Supervisor owns one Quorum child.
+// instance is one running Quorum, however it was started.
+type instance struct {
+	// baseURL and token are where this Quorum answers and its bearer token.
+	baseURL string
+	token   string
+	// exited delivers one value when Quorum ends on its own.
+	exited <-chan error
+	// stop ends Quorum and returns once it is gone. It is called at most
+	// once, and not after exited delivered.
+	stop func()
+}
+
+// Supervisor owns one Quorum.
 type Supervisor struct {
 	opts   Options
 	argv   []string
-	token  string
 	dir    string
 	env    []string
 	client *http.Client
 	logger *slog.Logger
+	// start starts one Quorum. New sets startChild.
+	start func(ctx context.Context) (*instance, error)
+	// childToken is the per-boot token handed to every child.
+	childToken string
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// baseURL and token are the current instance's; they change together.
+	baseURL  string
+	token    string
 	envMu    sync.RWMutex
 	healthy  bool
 	restarts int
@@ -216,14 +235,17 @@ func New(opts Options) (*Supervisor, error) {
 		return nil, fmt.Errorf("quorumproc: creating runtime dir: %w", err)
 	}
 	s := &Supervisor{
-		opts:     opts,
-		argv:     argv,
-		token:    token,
-		dir:      dir,
-		client:   &http.Client{Timeout: opts.HealthTimeout, Transport: noProxyTransport()},
-		logger:   logger,
-		healthCh: make(chan struct{}),
+		opts:       opts,
+		argv:       argv,
+		childToken: token,
+		baseURL:    "http://" + opts.Listen,
+		token:      token,
+		dir:        dir,
+		client:     &http.Client{Timeout: opts.HealthTimeout, Transport: noProxyTransport()},
+		logger:     logger,
+		healthCh:   make(chan struct{}),
 	}
+	s.start = s.startChild
 	if err := s.writeRuntimeFiles(); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
@@ -261,7 +283,7 @@ func (s *Supervisor) writeRuntimeFiles() error {
 		}
 		return path, nil
 	}
-	tokenPath, err := write(tokenFileName, s.token)
+	tokenPath, err := write(tokenFileName, s.childToken)
 	if err != nil {
 		return err
 	}
@@ -312,11 +334,32 @@ func (s *Supervisor) writeRuntimeFiles() error {
 	return nil
 }
 
-// BaseURL is the Quorum base URL (http://<listen>).
-func (s *Supervisor) BaseURL() string { return "http://" + s.opts.Listen }
+// Endpoint returns the current Quorum's base URL and bearer token as one pair.
+// Both can change when Quorum is restarted, so callers must ask again for each
+// request instead of keeping them. The token is a secret; never log it.
+func (s *Supervisor) Endpoint() (baseURL, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.baseURL, s.token
+}
 
-// Token is the per-boot bearer token. A secret; never log it.
-func (s *Supervisor) Token() string { return s.token }
+func (s *Supervisor) setEndpoint(baseURL, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.baseURL, s.token = baseURL, token
+}
+
+// BaseURL is the current Quorum's base URL (http://<listen> for a child).
+func (s *Supervisor) BaseURL() string {
+	baseURL, _ := s.Endpoint()
+	return baseURL
+}
+
+// Token is the current Quorum's bearer token. A secret; never log it.
+func (s *Supervisor) Token() string {
+	_, token := s.Endpoint()
+	return token
+}
 
 // TokenFile is the path of the 0600 token file.
 func (s *Supervisor) TokenFile() string { return filepath.Join(s.dir, tokenFileName) }
@@ -333,7 +376,7 @@ func (s *Supervisor) Env() []string {
 func (s *Supervisor) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Status{Healthy: s.healthy, Restarts: s.restarts, LastErr: s.lastErr, BaseURL: s.BaseURL()}
+	return Status{Healthy: s.healthy, Restarts: s.restarts, LastErr: s.lastErr, BaseURL: s.baseURL}
 }
 
 // Healthy reports whether the last health check passed.
@@ -431,12 +474,10 @@ func (s *Supervisor) loop(ctx context.Context) {
 	}
 }
 
-// runOnce starts one child and supervises it until it exits, stops answering
-// health checks, or ctx ends. It returns when the child became healthy (zero
-// if never) and why it stopped.
-func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
+// startChild runs Quorum as a child process of hive.
+func (s *Supervisor) startChild(context.Context) (*instance, error) {
 	if err := s.ensureRuntimeFiles(); err != nil {
-		return time.Time{}, fmt.Errorf("preparing quorum runtime: %w", err)
+		return nil, fmt.Errorf("preparing quorum runtime: %w", err)
 	}
 	s.envMu.RLock()
 	env := append([]string(nil), s.env...)
@@ -447,7 +488,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 	cmd.Stdout = &logWriter{logger: s.logger, stream: "stdout"}
 	cmd.Stderr = &logWriter{logger: s.logger, stream: "stderr"}
 	if err := cmd.Start(); err != nil {
-		return time.Time{}, fmt.Errorf("starting quorum: %w", err)
+		return nil, fmt.Errorf("starting quorum: %w", err)
 	}
 	s.logger.Info("[meetings] quorum child started", "pid", cmd.Process.Pid, "listen", s.opts.Listen)
 	exited := make(chan error, 1)
@@ -462,6 +503,18 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			<-exited
 		}
 	}
+	return &instance{baseURL: "http://" + s.opts.Listen, token: s.childToken, exited: exited, stop: stop}, nil
+}
+
+// runOnce starts one Quorum and supervises it until it exits, stops answering
+// health checks, or ctx ends. It returns when Quorum became healthy (zero
+// if never) and why it stopped.
+func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
+	inst, err := s.start(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	s.setEndpoint(inst.baseURL, inst.token)
 
 	var healthySince time.Time
 	failures := 0
@@ -471,9 +524,9 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 	for {
 		select {
 		case <-ctx.Done():
-			stop()
+			inst.stop()
 			return healthySince, nil
-		case err := <-exited:
+		case err := <-inst.exited:
 			return healthySince, fmt.Errorf("quorum exited: %v", err)
 		case <-tick.C:
 			err := s.check(ctx)
@@ -481,7 +534,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 				failures = 0
 				if healthySince.IsZero() {
 					healthySince = time.Now()
-					s.logger.Info("[meetings] quorum healthy", "listen", s.opts.Listen)
+					s.logger.Info("[meetings] quorum healthy", "url", inst.baseURL)
 					tick.Reset(s.opts.HealthInterval)
 				}
 				s.setHealthy(true)
@@ -489,7 +542,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			}
 			if healthySince.IsZero() {
 				if time.Now().After(startDeadline) {
-					stop()
+					inst.stop()
 					return time.Time{}, fmt.Errorf("quorum not healthy within %s: %w", s.opts.StartupTimeout, err)
 				}
 				continue
@@ -497,7 +550,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			s.setHealthy(false)
 			failures++
 			if failures >= s.opts.UnhealthyThreshold {
-				stop()
+				inst.stop()
 				return healthySince, fmt.Errorf("quorum failed %d health checks: %w", failures, err)
 			}
 		}
@@ -546,11 +599,12 @@ func (s *Supervisor) healthPollInterval() time.Duration {
 }
 
 func (s *Supervisor) check(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.BaseURL()+"/healthz", nil)
+	baseURL, token := s.Endpoint()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/healthz", nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err

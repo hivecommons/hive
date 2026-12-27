@@ -30,8 +30,7 @@ import (
 type quorumSupervisor interface {
 	Start(ctx context.Context) error
 	Stop()
-	BaseURL() string
-	Token() string
+	Endpoint() (baseURL, token string)
 }
 
 // newQuorumSupervisor is the constructor seam; tests replace it.
@@ -133,7 +132,7 @@ func wireMeetingsManager(cfg *config.Config, sup quorumSupervisor, audit func(us
 	}
 	mgr, err := meetings.NewManager(meetings.Options{
 		Store:       store,
-		Quorum:      meetings.NewClient(sup.BaseURL(), sup.Token(), nil),
+		Quorum:      meetings.NewClientFunc(sup.Endpoint, nil),
 		BotName:     cfg.Meetings.BotNameOrDefault(),
 		ConsentText: cfg.Meetings.ConsentTextOrDefault(),
 		// The companion consent notice variant (meetings.companion_consent):
