@@ -226,8 +226,17 @@ func TestParkedRedRowDefersItsQuestionAndAsksItAgain(t *testing.T) {
 	asks := func(name string, it StageTrackerItem) {
 		t.Helper()
 		got, simple, _ := row(it)
-		if got.ParkedFix != "" || !simple.NeedsDecision || simple.Stage != simpleStageReview || !strings.Contains(simple.Why, parkedQuestion) {
-			t.Fatalf("%s: parked_fix = %q row = %+v, want Review asking %q", name, got.ParkedFix, simple, parkedQuestion)
+		// A head that is still red asks from PR in progress, with the red
+		// checks named first: never from Review (hivecommons/hive#27321).
+		stage := simpleStageReview
+		if stageTrackerRedOnHead(got) {
+			stage = simpleStagePR
+			if !strings.HasPrefix(simple.Why, simpleRedLead) {
+				t.Fatalf("%s: why = %q, want the red checks named first", name, simple.Why)
+			}
+		}
+		if got.ParkedFix != "" || !simple.NeedsDecision || simple.Stage != stage || !strings.Contains(simple.Why, parkedQuestion) {
+			t.Fatalf("%s: parked_fix = %q row = %+v, want %s asking %q", name, got.ParkedFix, simple, stage, parkedQuestion)
 		}
 		if got.DecisionNeeded == nil || got.DecisionNeeded.Question != parkedQuestion || got.workerFinding != "" {
 			t.Fatalf("%s: the row's own question was replaced: %+v / %q", name, got.DecisionNeeded, got.workerFinding)

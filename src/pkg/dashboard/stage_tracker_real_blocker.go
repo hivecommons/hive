@@ -22,6 +22,10 @@ const (
 	noChangeWaitRunning = "CI is running again"
 	noChangeWaitRerun   = "waiting for the hive to re-run its CI"
 	noChangeWaitPerson  = "waiting for a person to re-run or look at its CI"
+	// noChangeWaitReview: every check on the head passed, so nothing is left
+	// for a fixer or for a person's re-run. The head goes to review and then
+	// to the merge gate (hivecommons/hive#27329).
+	noChangeWaitReview = "every check on it passed, so it goes to review and then the merge gate"
 )
 
 // humanizeRealBlockerReason words the reasons of the bounded CI re-run and of
@@ -93,8 +97,16 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 			wait = noChangeWaitRunning
 		case it.ciRed && s.ciRerunEnabled():
 			wait = noChangeWaitRerun
+		case it.ciGreen:
+			// Green and nothing to change is a finished head, not a wait
+			// for a person: a row said "waiting for a person to re-run or
+			// look at its CI" over 88 passed checks.
+			wait = noChangeWaitReview
 		}
 		it.Caption = "Nothing to change at this head, a worker reported; withheld from fixers, " + wait
+		if wait == noChangeWaitReview {
+			it.Caption = "Nothing to change at this head, a worker reported; " + wait
+		}
 		if rec.Reason != "" {
 			it.Caption += ". Its note: " + rec.Reason
 		}

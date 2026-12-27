@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/relaystats"
 )
 
@@ -62,6 +64,35 @@ func TestClassifySandboxFailureMintMessageStable(t *testing.T) {
 }
 
 const forgeUnreachableMessageKeyword = "github host unreachable"
+
+// TestAuditSandboxFailedForgeKeyPrefixStable pins the condition key a failed
+// sandbox kick observes for a clone-token mint deadline:
+// "forge_unreachable|repo|phase" (empty phase — the mint fails before any
+// timeout phase exists). pkg/fleetreport scopes the class's idle clear, which
+// keeps a single such blip from being filed as a sustained outage an hour
+// later (hivecommons/hive#27365), to exactly that prefix
+// (TestForgeUnreachableIdleClearPrefixMatchesSandboxKey); crux may not import
+// pkg/fleetreport, so the key half of the contract is pinned here.
+func TestAuditSandboxFailedForgeKeyPrefixStable(t *testing.T) {
+	relaystats.Reset()
+	t.Cleanup(relaystats.Reset)
+	t.Setenv("HIVE_WORK_DIR", t.TempDir())
+	m := NewManager(map[string]config.AgentConfig{
+		"worker": makeAgentConfig("claude", "sonnet"),
+	}, discardLogger(), ProjectContext{})
+	rec := recordConditions(t, m)
+	m.auditSandboxFailed("worker", errors.New("minting clone token: creating scoped token for tier reviewer: context deadline exceeded"), false, "", "torch-spyre/spyre-inference")
+	obs := rec.observations(crux.ClassForgeUnreachable)
+	if len(obs) != 1 {
+		t.Fatalf("forge_unreachable observations = %+v, want one", obs)
+	}
+	if !strings.HasPrefix(obs[0].Key, "forge_unreachable|") {
+		t.Fatalf("key %q lacks the prefix fleetreport's idle clear is scoped to", obs[0].Key)
+	}
+	if obs[0].Key != "forge_unreachable|torch-spyre/spyre-inference|" {
+		t.Fatalf("key = %q, want class|repo|phase with an empty phase for a mint failure", obs[0].Key)
+	}
+}
 
 func TestSandboxFailureDiagnosticsCarriesRelayCountsAndBoundsTail(t *testing.T) {
 	relaystats.Reset()
