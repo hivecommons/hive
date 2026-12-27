@@ -149,9 +149,11 @@ type sessionBranchPusher interface {
 // never shared. Every read-write user may type into a shared session, so its
 // branch is not the owner's word alone, and unsharing it does not change what
 // could have been written while it was (#26983). A record from before
-// NeverShared was kept has no sharing history, so it is refused too.
-func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord) bool {
-	return actor.owner && !rec.Shared && rec.NeverShared
+// NeverShared was kept has no sharing history, so it is refused too. The
+// repository's sessions also share one clone, so the clone ledger must show
+// that no session but an owner's ever used it (api_sessions_clones.go).
+func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord, clones *sessionCloneLedger) bool {
+	return actor.owner && !rec.Shared && rec.NeverShared && clones.ownersOnly(rec.WorkspaceRepo, rec.ID)
 }
 
 // sessionPushedBranch is the branch a publish pushed.
@@ -379,7 +381,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	if body.Push {
 		branch := sessionBranch(rec.ID)
 		var commit string
-		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, sessionMayPushWorkflows(actor, rec)); err == nil {
+		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, sessionMayPushWorkflows(actor, rec, st.clones)); err == nil {
 			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)

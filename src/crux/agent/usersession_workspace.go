@@ -22,7 +22,7 @@ import (
 // own git worktree of it:
 //
 //	<workspace root>/<org>/<repo>                     the clone, root:<sessions gid> 2770, files g+rw
-//	<workspace root>/.sessions/<id>/<org>/<repo>      the session's worktree, <session uid>:<sessions gid> 2770
+//	<workspace root>/.sessions/<id>/<org>/<repo>      the session's worktree, <session uid>:<sessions gid> 2700
 //
 // where the workspace root defaults to <sandbox root>/workspace (hive-owned,
 // 0711, like the sandbox root itself). The clone is cloned once, by the hive,
@@ -95,7 +95,7 @@ const (
 	// the project) or removal.
 	userSessionWorktreeTimeout = 10 * time.Minute
 	// userSessionWorktreeStagingMode is the mode the hive creates an empty
-	// worktree directory with, before root hands it to the session as 2770.
+	// worktree directory with, before root hands it to the session as 2700.
 	userSessionWorktreeStagingMode = 0o700
 	// userSessionWorktreeAddedLine is what userSessionWorktreeAddScript prints
 	// when it added a fresh worktree (and not when the session's worktree was
@@ -432,7 +432,7 @@ func (r *UserSessionRuntime) spekInit(spec crux.UserSessionSpec, uid int, ws str
 // opened in a workspace. No safe.directory is set: the session's worktree,
 // its .git file and its entry under the clone's worktrees/ are all the
 // session's own, so git's ownership check passes on its own, and it keeps
-// refusing a .git another uid swapped in (the worktree is group-writable).
+// refusing a .git another uid swapped in.
 func userSessionWorkspaceEnvPairs(workspace string) [][2]string {
 	if workspace == "" {
 		return nil

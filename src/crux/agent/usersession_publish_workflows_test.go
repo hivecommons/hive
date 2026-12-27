@@ -74,15 +74,15 @@ func TestUserSessionPushSessionBranchExplainsWorkflowRefusal(t *testing.T) {
 
 // The Workflows tier is not the caller's alone to grant: the sessions group
 // shares the clone, so the runtime keeps the tier only when it can show the
-// session's branch and worktree are its own uid's work alone, and pushes at
+// session's branch was moved only from its own closed worktree, and pushes at
 // the contributor tier when it cannot.
 func TestUserSessionPushSessionBranchWorkflowsNeedsOwnBranch(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		script string
 	}{
-		{"branch or worktree not the session's own uid's work", userSessionPushWorkflowsOwnScript},
-		{"worktree not clean on its own branch", userSessionPushWorkflowsCleanScript},
+		{"branch or worktree another session could have written", userSessionPushWorkflowsOwnScript},
+		{"branch moved elsewhere, or worktree not clean on it", userSessionPushWorkflowsCleanScript},
 	} {
 		f := newPushFixture(t)
 		f.priv.failOn = tc.script
@@ -133,12 +133,23 @@ func TestUserSessionPushSessionBranchWorkflowsCheck(t *testing.T) {
 	if want := userSessionSpec(testSessionUID); clean[0].user != want {
 		t.Errorf("the clean check ran as %q, want %q", clean[0].user, want)
 	}
-	if want := []string{clone, ws, branch}; !slices.Equal(clean[0].argv[4:], want) {
+	if want := []string{clone, ws, branch, testPushCommit}; !slices.Equal(clean[0].argv[4:], want) {
 		t.Errorf("the clean check took %v, want %v", clean[0].argv[4:], want)
 	}
 	if f.mintedByCheck {
 		t.Error("the token was minted before the provenance check ran")
 	}
+}
+
+// commitFile commits one file in a worktree the way a person does.
+func (w *realGitWorkspace) commitFile(ws, name, content string) string {
+	w.t.Helper()
+	if err := os.WriteFile(filepath.Join(ws, name), []byte(content), 0o644); err != nil {
+		w.t.Fatal(err)
+	}
+	w.git(ws, "add", name)
+	w.git(ws, "commit", "-qm", "change "+name)
+	return w.git(ws, "rev-parse", "HEAD")
 }
 
 // The ownership script itself, run for real against a shared clone made the
@@ -147,48 +158,78 @@ func TestUserSessionWorkflowsOwnScript(t *testing.T) {
 	w := newRealGitWorkspace(t)
 	branch := userSessionWorktreeBranch(testSessionID)
 	ws, _ := w.add("own", branch)
-	commit := w.git(ws, "rev-parse", "HEAD")
-	// The fixture has a single commit, so make another one that no ref names.
-	otherCommit := w.git(ws, "commit-tree", "-p", "HEAD", "-m", "other", "HEAD^{tree}")
+	first := w.git(ws, "rev-parse", "HEAD")
 	ref := "refs/heads/" + branch
 	refFile := filepath.Join(w.clone, ".git", ref)
 	me := strconv.Itoa(os.Getuid())
 	other := strconv.Itoa(os.Getuid() + 1)
 	script, clone := userSessionPushWorkflowsOwnScript, w.clone
 
-	w.script(script, clone, ref, me, commit, ws) // the session's own work alone
+	w.script(script, clone, ref, me, first, ws)
 
-	if _, err := w.scriptErr(script, clone, ref, me, otherCommit, ws); err == nil {
-		t.Error("a ref naming a commit other than the bundled one passed")
+	// An ordinary commit makes git write the ref group-writable; the session
+	// must still pass, or no session that did any work ever would.
+	commit := w.commitFile(ws, "work.txt", "work\n")
+	if m := modeOf(t, refFile); m.Perm()&0o020 == 0 {
+		t.Fatalf("the ref is %v after a commit; this test no longer covers a group-writable one", m)
 	}
-	if _, err := w.scriptErr(script, clone, ref, other, commit, ws); err == nil {
-		t.Error("a worktree with an inode another uid wrote passed")
-	}
-	readme := filepath.Join(ws, "README")
-	if err := os.Chmod(readme, 0o664); err != nil {
+	// So does a file the hive's hand-over scripts leave group-writable.
+	if err := os.MkdirAll(filepath.Join(ws, userSessionOutboundDir), 0o770); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.scriptErr(script, clone, ref, me, commit, ws); err == nil {
-		t.Error("a group-writable worktree file passed")
-	}
-	if err := os.Chmod(readme, 0o644); err != nil {
+	handover := filepath.Join(ws, userSessionOutboundDir, ".gitignore")
+	if err := os.WriteFile(handover, []byte("*\n"), 0o660); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(refFile, 0o664); err != nil {
+	if err := os.Chmod(handover, 0o660); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.scriptErr(script, clone, ref, me, commit, ws); err == nil {
-		t.Error("a group-writable ref passed")
+	w.script(script, clone, ref, me, commit, ws)
+
+	refused := func(what string, args ...string) {
+		t.Helper()
+		if _, err := w.scriptErr(script, args...); err == nil {
+			t.Errorf("%s passed", what)
+		}
 	}
-	if err := os.Chmod(refFile, 0o644); err != nil {
+	refused("a ref naming a commit other than the bundled one", clone, ref, me, first, ws)
+	refused("a ref and worktree of another uid", clone, ref, other, commit, ws)
+	refused("a missing worktree", clone, ref, me, commit, ws+"-gone")
+	if err := os.Chmod(ws, 0o770); err != nil {
 		t.Fatal(err)
 	}
+	refused("a worktree other sessions can write", clone, ref, me, commit, ws)
+	if err := os.Chmod(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.script(script, clone, ref, me, commit, ws)
+
+	aside := filepath.Join(w.dir, "ref-aside")
+	if err := os.Rename(refFile, aside); err != nil {
+		t.Fatal(err)
+	}
+	refused("a ref with no loose file", clone, ref, me, commit, ws)
+	if err := os.Symlink(aside, refFile); err != nil {
+		t.Fatal(err)
+	}
+	refused("a symlinked ref", clone, ref, me, commit, ws)
+
+	// The same for the directory the session branches are in.
 	if err := os.Remove(refFile); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.scriptErr(script, clone, ref, me, commit, ws); err == nil {
-		t.Error("a ref with no loose file passed")
+	if err := os.Rename(aside, refFile); err != nil {
+		t.Fatal(err)
 	}
+	w.script(script, clone, ref, me, commit, ws)
+	dir := filepath.Dir(refFile)
+	if err := os.Rename(dir, dir+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir+"-moved", dir); err != nil {
+		t.Fatal(err)
+	}
+	refused("a ref below a symlinked directory", clone, ref, me, commit, ws)
 }
 
 // The clean script itself: the session's own worktree, on its own branch,
@@ -198,23 +239,26 @@ func TestUserSessionWorkflowsCleanScript(t *testing.T) {
 	branch := userSessionWorktreeBranch(testSecondSessionID)
 	ws, _ := w.add("clean", branch)
 	script, clone := userSessionPushWorkflowsCleanScript, w.clone
+	commit := w.commitFile(ws, "work.txt", "work\n")
+	refused := func(what string) {
+		t.Helper()
+		if _, err := w.scriptErr(script, clone, ws, branch, commit); err == nil {
+			t.Errorf("%s passed", what)
+		}
+	}
 
-	w.script(script, clone, ws, branch)
+	w.script(script, clone, ws, branch, commit)
 
 	// An untracked file alone changes nothing a push carries.
 	if err := os.WriteFile(filepath.Join(ws, "untracked.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	w.script(script, clone, ws, branch)
+	w.script(script, clone, ws, branch, commit)
 
-	// An uncommitted change to a tracked file: a file another session planted
-	// and removed after the owner's session committed it leaves exactly this.
 	if err := os.WriteFile(filepath.Join(ws, "README"), []byte("changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.scriptErr(script, clone, ws, branch); err == nil {
-		t.Error("a worktree with uncommitted changes to tracked files passed")
-	}
+	refused("a worktree with uncommitted changes to tracked files")
 	w.git(ws, "checkout", "-q", "--", "README")
 
 	// A status git cannot read is a doubt, not a clean worktree.
@@ -226,17 +270,164 @@ func TestUserSessionWorkflowsCleanScript(t *testing.T) {
 	if err := os.WriteFile(index, []byte("not an index"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.scriptErr(script, clone, ws, branch); err == nil {
-		t.Error("a worktree whose status git cannot read passed")
-	}
+	refused("a worktree whose status git cannot read")
 	if err := os.WriteFile(index, good, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	w.script(script, clone, ws, branch)
+	w.script(script, clone, ws, branch, commit)
+
+	// The index and the reflog are only the session's while the entry is closed.
+	entry := w.git(ws, "rev-parse", "--absolute-git-dir")
+	if err := os.Chmod(entry, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	refused("a worktree entry other sessions can reach")
+	// A resume closes it again.
+	w.add("clean", branch)
+	w.script(script, clone, ws, branch, commit)
 
 	// A worktree on another branch says nothing about the session's own.
 	w.git(ws, "checkout", "-q", "-b", "another")
-	if _, err := w.scriptErr(script, clone, ws, branch); err == nil {
-		t.Error("a worktree on another branch passed")
+	refused("a worktree on another branch")
+}
+
+// The reflog test: whatever the session does to its branch in its own worktree
+// passes, and a branch moved from anywhere else does not, even once the
+// session has committed on top of it.
+func TestUserSessionWorkflowsCleanScriptFollowsTheBranch(t *testing.T) {
+	w := newRealGitWorkspace(t)
+	branch := userSessionWorktreeBranch(testSessionID)
+	ws, _ := w.add("follow", branch)
+	script, clone := userSessionPushWorkflowsCleanScript, w.clone
+	head := func() string { return w.git(ws, "rev-parse", "HEAD") }
+	accepted := func(after string) {
+		t.Helper()
+		if out, err := w.scriptErr(script, clone, ws, branch, head()); err != nil {
+			t.Errorf("refused after %s: %v: %s", after, err, out)
+		}
+	}
+
+	accepted("the worktree was added")
+	w.commitFile(ws, "one", "1\n")
+	w.git(ws, "commit", "-q", "--amend", "-m", "amended")
+	accepted("an amend")
+	w.git(ws, "checkout", "-q", "-b", "side", "HEAD~1")
+	w.commitFile(ws, "side", "s\n")
+	w.git(ws, "checkout", "-q", branch)
+	w.git(ws, "merge", "-q", "--no-edit", "side")
+	accepted("a merge")
+	w.git(ws, "reset", "-q", "--hard", "HEAD~1")
+	w.git(ws, "rebase", "-q", "side")
+	accepted("a reset and a rebase")
+
+	// Another session writes the group-writable ref in place: the owner, the
+	// mode and the inode stay as they were.
+	refFile := filepath.Join(clone, ".git", "refs", "heads", branch)
+	planted := w.git(ws, "commit-tree", "-p", "HEAD", "-m", "planted", "HEAD^{tree}")
+	if err := os.WriteFile(refFile, []byte(planted+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.scriptErr(script, clone, ws, branch, planted); err == nil {
+		t.Error("a branch another session repointed passed")
+	}
+	w.commitFile(ws, "two", "2\n")
+	if _, err := w.scriptErr(script, clone, ws, branch, head()); err == nil {
+		t.Error("a commit on top of a planted one passed")
+	}
+}
+
+// A branch kept without a worktree could have been moved by anyone meanwhile,
+// so a worktree added for it later never passes.
+func TestUserSessionWorkflowsCleanScriptRefusesAKeptBranch(t *testing.T) {
+	w := newRealGitWorkspace(t)
+	branch := userSessionWorktreeBranch(testSessionID)
+	ws, _ := w.add("kept", branch)
+	w.commitFile(ws, "one", "1\n")
+	if out := w.remove(ws, branch); !strings.Contains(out, "kept branch "+branch) {
+		t.Fatalf("the branch was not kept: %q", out)
+	}
+	ws, _ = w.add("kept", branch)
+	for _, after := range []string{"the add", "a commit"} {
+		if _, err := w.scriptErr(userSessionPushWorkflowsCleanScript, w.clone, ws, branch, w.git(ws, "rev-parse", "HEAD")); err == nil {
+			t.Errorf("a re-added kept branch passed after %s", after)
+		}
+		w.commitFile(ws, "two", "2\n")
+	}
+}
+
+// Closing the worktree and its entry must not close what sessions share: the
+// objects, refs and reflogs a session adds to the clone stay group-writable,
+// and git still works beside an entry it cannot read.
+func TestUserSessionClosedWorktreeKeepsTheCloneShared(t *testing.T) {
+	w := newRealGitWorkspace(t)
+	own := filepath.Join(w.dir, "handed")
+	if err := os.Mkdir(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	me, gid := strconv.Itoa(os.Getuid()), strconv.Itoa(os.Getgid())
+	w.script(userSessionWorktreeOwnScript, own, me, gid, me)
+	if m := modeOf(t, own); m.Perm() != 0o700 {
+		t.Errorf("a handed-over worktree is %v, want 0700", m)
+	}
+	// A resume closes a worktree an earlier release left group-writable.
+	if err := os.Chmod(own, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	w.script(userSessionWorktreeOwnScript, own, me, gid, me)
+	if m := modeOf(t, own); m.Perm() != 0o700 {
+		t.Errorf("a resumed worktree is %v, want 0700", m)
+	}
+
+	ws, _ := w.add("a", "hive-session/aaaa")
+	sharedDirs := func() []string {
+		var dirs []string
+		for _, root := range []string{"objects", "refs/heads", "logs/refs/heads"} {
+			err := filepath.WalkDir(filepath.Join(w.clone, ".git", root), func(p string, d os.DirEntry, err error) error {
+				if err == nil && d.IsDir() {
+					dirs = append(dirs, p)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dirs
+	}
+	before := sharedDirs()
+	w.git(ws, "checkout", "-q", "-b", "topic/one")
+	w.commitFile(ws, "a", "a\n")
+	added := 0
+	for _, dir := range sharedDirs() {
+		if slices.Contains(before, dir) {
+			continue
+		}
+		added++
+		if m := modeOf(t, dir); m.Perm()&0o020 == 0 {
+			t.Errorf("%s is %v: other sessions cannot write in it", dir, m)
+		}
+	}
+	if added == 0 {
+		t.Error("the commit added no directory to the clone; this test checks nothing")
+	}
+
+	entry := w.git(ws, "rev-parse", "--absolute-git-dir")
+	if m := modeOf(t, entry); m.Perm() != 0o700 {
+		t.Errorf("worktree entry %s is %v, want 0700", entry, m)
+	}
+	if os.Getuid() == 0 {
+		return // root reads it whatever the mode
+	}
+	if err := os.Chmod(entry, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(entry, 0o700) })
+	second, _ := w.add("b", "hive-session/bbbb")
+	w.commitFile(second, "b", "b\n")
+	if err := os.Chmod(entry, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.git(ws, "status", "--porcelain"); got != "" {
+		t.Errorf("the closed worktree changed: %q", got)
 	}
 }

@@ -35,13 +35,12 @@ import (
 //     fresh bare repository in a 0700 directory of its own, with object
 //     checks on. Nothing of the session's repository, config or hooks is read;
 //  3. when the caller asks for the Workflows tier, the hive next shows that
-//     the session's branch and worktree are its own uid's work alone
-//     (userSessionPushWorkflowsOwnScript and ...CleanScript). The sessions
-//     group shares the clone, so another session's uid can write this
-//     session's ref and worktree, and without this check a read-write user
-//     with their own session on the same repository could repoint the owner's
-//     session ref or edit the owner's worktree and ride the owner's next
-//     publish (#26983 review). When the hive cannot show it, the tier is
+//     the session's branch was moved only from the session's own worktree,
+//     which no other session can write (userSessionPushWorkflowsOwnScript and
+//     ...CleanScript). The sessions group shares the clone, so another
+//     session's uid can write this session's ref, and without this check a
+//     read-write user with their own session could repoint the owner's session
+//     ref and ride the owner's next publish (#26983 review). When the hive cannot show it, the tier is
 //     refused and the push continues as a contributor push, whose token
 //     GitHub fences workflow files with;
 //  4. only then is the token minted (pushbroker.TokenMinter, scoped to the
@@ -90,53 +89,73 @@ var userSessionCommitPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64}
 var errUserSessionBundleTooLarge = fmt.Errorf("the session branch bundle is larger than %d bytes", userSessionPushMaxBundleBytes)
 
 // userSessionPushWorkflowsOwnScript (run as root) is one half of the Workflows
-// tier's provenance check: $1 the clone, $2 the session's ref, $3 the session
-// uid, $4 the commit the hive fetched from the session's bundle, $5 the
-// worktree. It runs no git, reads no config and executes nothing the session
-// wrote; it reads plain file metadata and the one ref, and fails unless it can
-// show the branch and the worktree are the session's own uid's work alone:
+// tier's check: $1 the clone, $2 the session's ref, $3 the session uid, $4 the
+// commit the hive fetched from the session's bundle, $5 the worktree. It runs
+// no git, reads no config and executes nothing the session wrote; it reads
+// plain file metadata and the one ref, and fails unless:
 //
-//   - the ref is a loose file (session branches are never packed, and no
-//     session uid can write packed-refs), a regular file owned by the session
-//     uid, closed to group and world writes, and still naming exactly the
-//     commit that was bundled. Replacing a ref leaves the replacing uid on
-//     the new inode and only root can change an inode's owner, so a ref the
-//     session uid owns, naming the bundled commit, was not repointed by
-//     another session's uid;
-//   - the worktree and everything under it is owned by the session uid, and
-//     no regular file in it is group- or world-writable. The worktree
-//     directory is group-writable by design (the sessions group shares the
-//     clone), so another session can put files in it or replace the owner's,
-//     but every inode it writes carries its own uid, which it can neither
-//     forge nor shed, and it cannot edit the owner's files in place unless
-//     the owner made them group-writable.
+//   - the ref is a loose, regular file owned by the session uid that still
+//     names the bundled commit. It is opened once, and the path, the owner and
+//     the content are all read from that one descriptor, so it cannot be
+//     swapped between two of the tests; a symlink anywhere on the path makes
+//     the descriptor's own path differ. Its mode is not tested: git writes it
+//     group-writable on every commit (the clone's sharedRepository=group), so
+//     another session can write it in place. The reflog test of the other half
+//     is what catches that;
+//   - the worktree directory is closed to group and world writes, and nothing
+//     in it is owned by another uid. The modes inside it do not matter while
+//     the directory is closed (the hive's own hand-over scripts make files
+//     there group-writable).
 const userSessionPushWorkflowsOwnScript = `set -e
 c=$1; ref=$2; u=$3; commit=$4; ws=$5
-gd=$c/.git
-[ -d "$c" ] && [ ! -L "$c" ]
-[ -d "$ws" ] && [ ! -L "$ws" ]
+[ ! -L "$c" ]
+[ -d "$c/.git" ]
+[ ! -L "$ws" ]
+[ -d "$ws" ]
+gd=$(cd -P -- "$c/.git" && pwd -P)
 f="$gd/$ref"
-[ -f "$f" ] && [ ! -L "$f" ]
-[ "$(stat -c %u -- "$f")" = "$u" ]
-[ -z "$(find "$f" -perm /022 -print -quit)" ]
-[ "$(cat -- "$f")" = "$commit" ]
-[ -z "$(find "$ws" -xdev ! -user "$u" -print -quit)" ]
-[ -z "$(find "$ws" -xdev -type f -perm /022 -print -quit)" ]`
+[ ! -L "$f" ]
+[ -f "$f" ]
+exec 3< "$f"
+[ "$(readlink /proc/self/fd/3)" = "$f" ]
+[ "$(stat -L -c '%u %F' /proc/self/fd/3)" = "$u regular file" ]
+[ "$(cat <&3)" = "$commit" ]
+exec 3<&-
+s=$(find "$ws" -maxdepth 0 -perm /022)
+[ -z "$s" ]
+s=$(find "$ws" -xdev ! -user "$u" -print -quit)
+[ -z "$s" ]`
 
 // userSessionPushWorkflowsCleanScript (run as the session uid:sessions gid) is
-// the other half: $1 the clone, $2 the worktree, $3 the session branch. It
-// re-establishes through the worktree scripts' owned check that this is the
-// session's own worktree of that clone, then that the session's own branch is
-// checked out and no tracked file has an uncommitted change: a file another
-// session planted and removed after the owner's session committed it leaves
-// no foreign inode behind, only a change the owner has not committed. The
-// status is captured first, so a git that cannot read the worktree fails the
-// check instead of reading as clean.
+// the other half: $1 the clone, $2 the worktree, $3 the session branch, $4 the
+// bundled commit. It re-establishes through the worktree scripts' owned check
+// that this is the session's own worktree of that clone, then that:
+//
+//   - the worktree's entry in the clone is closed to every other uid, so its
+//     index and its HEAD reflog are this uid's work;
+//   - that reflog runs without a gap from the branch's creation to the bundled
+//     commit: it starts at nothing, and each move starts where the last ended.
+//     Git adds a line for every move this worktree makes (commit, amend,
+//     rebase, merge, reset, switch). When another session writes the branch,
+//     no line is added here, so the bundled commit is not the last one, or the
+//     session's next commit starts from a commit the log never reached;
+//   - the session's own branch is checked out and no tracked file has an
+//     uncommitted change. The status is captured first, so a git that cannot
+//     read the worktree fails the check instead of reading as clean.
 const userSessionPushWorkflowsCleanScript = `set -e
-clone=$1; ws=$2; b=$3
+clone=$1; ws=$2; b=$3; commit=$4
 ` + userSessionWorktreeGit + `
 [ -d "$clone/.git" ]
 owned
+s=$(find "$a" -maxdepth 0 -perm /077)
+if [ -n "$s" ]; then echo "hive: $a is open to other sessions" >&2; exit 1; fi
+if ! awk -v want="$commit" '
+  (NR == 1 && $1 !~ /^0+$/) || (NR > 1 && $1 != last) { gap = 1; exit }
+  { last = $2 }
+  END { exit (gap || NR == 0 || last != want) }' "$a/logs/HEAD"; then
+  echo "hive: $b was moved outside this worktree, or its reflog is incomplete" >&2
+  exit 1
+fi
 [ "$(g -C "$ws" symbolic-ref -q HEAD)" = "refs/heads/$b" ]
 s=$(g -C "$ws" status --porcelain) || exit 1
 if printf '%s\n' "$s" | grep -q '^[^?]'; then
@@ -145,23 +164,25 @@ if printf '%s\n' "$s" | grep -q '^[^?]'; then
 fi`
 
 // sessionBranchWorkflowsOwn reports whether the hive can show that session
-// id's branch and worktree are its own uid's work alone, the runtime's
-// condition for minting the Workflows tier (#26983 review): the sessions group
-// shares the clone, so without this a read-write user with their own session
-// on the same repository could repoint the owner's session ref or edit the
-// owner's worktree and ride the owner's next publish. Both halves fail closed;
-// any doubt refuses the tier, and the caller falls back to the contributor
-// tier, whose token GitHub fences workflow files with.
+// id's branch was moved only from its own worktree, and that no other session
+// could write that worktree: the runtime's condition for minting the Workflows
+// tier (#26983 review). The sessions group shares the clone, so without this a
+// read-write user with their own session could repoint the owner's session ref
+// and ride the owner's next publish. It says nothing about the commit the
+// branch started from or merged; the caller's clone ledger covers the other
+// sessions of the same repository. Both halves fail closed; any doubt refuses
+// the tier, and the caller falls back to the contributor tier, whose token
+// GitHub fences workflow files with.
 func (r *UserSessionRuntime) sessionBranchWorkflowsOwn(ctx context.Context, org, name, id string, uid int, branch, commit string) bool {
 	clone := userSessionWorkspaceDir(org, name)
 	ws := userSessionWorktreeDir(id, org, name)
 	ref := "refs/heads/" + branch
 	if out, err := r.priv(ctx, userSessionRootSpec, nil, "sh", "-c", userSessionPushWorkflowsOwnScript, "sh", clone, ref, strconv.Itoa(uid), commit, ws); err != nil {
-		r.logger.Warn("session branch push: Workflows tier refused: the session's branch or worktree is not its own uid's work alone", "id", id, "repo", org+"/"+name, "error", outputErr("checking who wrote the session's branch and worktree", err, out).Error())
+		r.logger.Warn("session branch push: Workflows tier refused: another session could have written the session's branch or worktree", "id", id, "repo", org+"/"+name, "error", outputErr("checking who wrote the session's branch and worktree", err, out).Error())
 		return false
 	}
-	if out, err := r.priv(ctx, userSessionSpec(uid), nil, "sh", "-c", userSessionPushWorkflowsCleanScript, "sh", clone, ws, branch); err != nil {
-		r.logger.Warn("session branch push: Workflows tier refused: the session's worktree is not clean on its own branch", "id", id, "repo", org+"/"+name, "error", outputErr("checking the session's worktree", err, out).Error())
+	if out, err := r.priv(ctx, userSessionSpec(uid), nil, "sh", "-c", userSessionPushWorkflowsCleanScript, "sh", clone, ws, branch, commit); err != nil {
+		r.logger.Warn("session branch push: Workflows tier refused: the session's branch was not moved by its own worktree alone, or the worktree is not clean on it", "id", id, "repo", org+"/"+name, "error", outputErr("checking the session's worktree", err, out).Error())
 		return false
 	}
 	return true
@@ -230,11 +251,11 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 //
 // workflows lets the push carry changes under .github/workflows/: it mints a
 // trusted-tier token instead of a contributor one. The caller passes true only
-// for a hive owner publishing a session that was never shared, and the runtime
-// itself then refuses the tier unless it can show the session's branch and
-// worktree are its own uid's work alone (sessionBranchWorkflowsOwn), because
-// every session of one repository shares its clone; a refused tier falls back
-// to the contributor one.
+// for a hive owner publishing a session that was never shared, from a clone no
+// session but an owner's ever used. The runtime itself then refuses the tier
+// unless it can show the session's branch was moved only from its own worktree
+// (sessionBranchWorkflowsOwn); a refused tier falls back to the contributor
+// one.
 func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", err
@@ -314,8 +335,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 
 	// 3. The Workflows tier needs more than the caller's say-so (see the top
 	//    of this file): the runtime refuses it unless it can show the branch
-	//    and the worktree it came from are the session's own uid's work
-	//    alone, and the push then continues at the contributor tier.
+	//    was moved only from the session's own worktree, and the push then continues at the contributor tier.
 	if workflows && !r.sessionBranchWorkflowsOwn(ctx, org, name, id, uid, branch, commit) {
 		workflows = false
 	}
@@ -349,7 +369,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	if err != nil {
 		err = outputErr("git push "+branch+" to "+repo, err, out)
 		if userSessionWorkflowRefusalPattern.Match(out) {
-			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared, whose branch and worktree the session's own uid alone wrote (a clean worktree on its own branch, a loose ref that uid owns naming the commit pushed), and its GitHub App has the Workflows: write permission. Commit or clean uncommitted work first, or push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
+			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared, no session but a hive owner's has ever used this hive's clone of the repository, the session's branch was moved only from its own clean worktree, and the hive's GitHub App has the Workflows: write permission. Commit or clean uncommitted work first, or push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
 		}
 		return "", err
 	}

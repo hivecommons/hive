@@ -232,6 +232,9 @@ func (s *Server) sessionStoreOrNil() *sessionStore {
 			_ = os.Rename(st.path, fmt.Sprintf("%s%s%d", st.path, sessionsStoreCorruptSuffix, time.Now().Unix()))
 			st.loadErr = err
 		}
+		if st.clones.loadErr != nil && s.logger != nil {
+			s.logger.Error("session clone ledger unreadable; publishes from existing clones cannot change workflow files", "error", errors.Join(st.clones.loadErr, st.clones.stuck))
+		}
 		s.sessionStore = st
 	})
 	return s.sessionStore
@@ -708,6 +711,14 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 	rec := sessionRecord{ID: id, Name: body.Name, Group: body.Group, Vendor: vendor.ID, Creator: actor.user, CreatedAt: now, LastActivity: now, Status: sessionStatusPreparing, UIDSlot: st.freeSlot(), Shared: body.Shared, NeverShared: !body.Shared,
 		WorkspaceRepo: repo, Workspace: rt.SessionWorkspaceDir(id, repo), Output: output, Message: s.sessionPreparingMessage(rt, repo, vendor.Label),
 		KeyboardHolder: actor.user, KeyboardSince: now}
+	// Recorded first: a session the ledger does not know must never start.
+	if err := st.clones.add(repo, id, actor.owner && !body.Shared, sessionCloneAbsent(rt, repo)); err != nil {
+		if s.logger != nil {
+			s.logger.Error("sessions: create refused", "id", id, "error", err)
+		}
+		jsonError(w, "could not save the session", http.StatusInternalServerError)
+		return
+	}
 	s.setSessionStartInFlightLocked(id, true)
 	if err := st.put(rec); err != nil {
 		s.setSessionStartInFlightLocked(id, false)
@@ -991,6 +1002,16 @@ func (s *Server) handleSessionPatch(w http.ResponseWriter, r *http.Request) {
 	if body.Shared != nil {
 		shared = *body.Shared
 	}
+	// The clone ledger learns of the sharing before anyone can use it.
+	if shared {
+		if err := st.clones.share(rec.WorkspaceRepo, rec.ID); err != nil {
+			if s.logger != nil {
+				s.logger.Error("sessions: sharing refused", "id", rec.ID, "error", err)
+			}
+			jsonError(w, "could not save the session", http.StatusInternalServerError)
+			return
+		}
+	}
 	notFinished := false
 	updated, _, err := st.update(rec.ID, func(x *sessionRecord) {
 		// Re-check against the live record: a resume may have landed since rec
@@ -1238,6 +1259,15 @@ func (s *Server) handleSessionResume(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	message := s.sessionPreparingMessage(rt, rec.WorkspaceRepo, vendorLabel)
+	// A session from before the clone ledger uses the clone again, and its
+	// record does not say whether an owner created it.
+	if err := st.clones.add(rec.WorkspaceRepo, rec.ID, false, sessionCloneAbsent(rt, rec.WorkspaceRepo)); err != nil {
+		if s.logger != nil {
+			s.logger.Error("sessions: resume refused", "id", rec.ID, "error", err)
+		}
+		jsonError(w, "could not save the session", http.StatusInternalServerError)
+		return
+	}
 	// Whoever resumes the session holds its keyboard.
 	updated, found, err := st.updatePersisted(rec.ID, func(x *sessionRecord) {
 		x.Status, x.LastActivity, x.Message, x.Error = sessionStatusPreparing, now, message, ""

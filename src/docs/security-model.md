@@ -835,7 +835,7 @@ importance:
   `<workspace>/.sessions/<id>/<org>/<repo>` on branch `hive-session/<id>`: the
   hive makes the directory under hive-owned `0711` parents, root only hands
   that one empty directory (never one another session already owns) to
-  `<session uid>:<gid> 2770`, and the session uid itself runs
+  `<session uid>:<gid> 2700`, and the session uid itself runs
   `git worktree add`. Git never runs as root in the clone. `spektacular init`
   runs in the session's worktree as the session uid.
 - **The shared clone's git config and hooks are locked.** Before any session
@@ -853,10 +853,10 @@ importance:
   add its own entry, but the sticky bit stops it from renaming or replacing
   anything root or another session owns there. A session's entry under
   `.git/worktrees/` is created with no group write, even while
-  `git worktree add` is still checking it out. A session's pane gets no
+  `git worktree add` is still checking it out, and is then closed to every
+  other uid (`0700`). A session's pane gets no
   `safe.directory`, because its worktree is its own; git's ownership check
-  therefore refuses a `.git` that another uid swapped into the
-  group-writable worktree. As a result, **one session can no longer plant a
+  therefore refuses a `.git` that another uid swapped in. As a result, **one session can no longer plant a
   config entry, hook, filter driver, `core.fsmonitor` or alias that runs as
   another session's uid**, whether in that person's own git or in the git the
   hive runs for them. The hive's own git always passes
@@ -866,8 +866,9 @@ importance:
   entry's `commondir` are the session's own and lead back to the clone; if
   they don't, the scripts refuse. What stays shared is data, not code: any
   session can still read, write or delete the shared objects and refs, and a
-  branch another session made. A worktree is group-writable, so another
-  session can edit or delete its files. The worktree keeps one person's
+  branch another session made. A worktree is closed to every other session
+  (`2700`; one made by an earlier release is closed when its session is
+  resumed). The worktree keeps one person's
   working tree, checked-out branch and spek workflow state (`.spektacular/`)
   apart from another's; it is not a defence against a session that sets out
   to corrupt shared data. The lock also costs these, by design: writes to the
@@ -1070,18 +1071,30 @@ importance:
   uid can read. No authenticated git ever runs in the session-writable clone
   or worktree, so a planted hook, config entry, URL rewrite, credential
   helper or symlink cannot capture the token or redirect the push.
-  The token asks for GitHub's Workflows permission only when a hive owner
-  publishes a session that was never shared (one with no recorded sharing
-  history counts as shared) and the hive can show that the session's branch
-  and worktree are its own uid's work alone: the loose branch ref is owned by
-  that uid and still names the commit that was bundled, every file in the
-  worktree is that uid's and none is group-writable, and the worktree is
-  clean on its own branch. That check exists because every session of a
-  repository shares its clone through the sessions group, so another session
-  can write a session's branch ref or worktree; without the check a
-  read-write user with their own session on the same repository could ride an
-  owner's publish. When the hive cannot show it, the push falls back to the
-  contributor tier. GitHub enforces that refusal, not the hive: on another
+  The token asks for GitHub's Workflows permission only when all of this
+  holds; otherwise the push falls back to the contributor tier:
+  - a hive owner publishes a session they created that was never shared (one
+    with no recorded sharing history counts as shared);
+  - no session but a hive owner's has ever used the hive's clone of that
+    repository. Every session of a repository can write the clone's branches,
+    so an owner's session could start from, or merge, what another person's
+    session put there. The hive keeps a ledger of the sessions that used each
+    clone (`session-clones.json` in the sessions directory). A deleted session
+    stays in it, and an owner's session that is or was shared, and a jam
+    session, count as another person's. A clone made before the ledger has an
+    unknown history and is refused;
+  - the session's branch was moved only from the session's own worktree. Other
+    sessions can write the branch ref, so the hive compares it with the
+    worktree's own `HEAD` reflog, which no other session can write: the reflog
+    must run without a gap from the branch's creation to the commit being
+    pushed. The worktree must also hold no file of another uid, and be on its
+    own branch with nothing uncommitted.
+
+  **What this does not cover:** the sessions group is the same for every
+  repository, so a session of *another* repository can also write this clone's
+  shared branches, such as its local default branch. An owner's session that
+  starts from or merges a branch changed that way passes these checks.
+  GitHub enforces the refusal of a contributor-tier push, not the hive: on another
   forge, such as Forgejo, what the push token may change is up to how the
   operator set up that token. See
   [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).

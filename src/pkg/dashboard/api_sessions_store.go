@@ -128,6 +128,9 @@ type sessionStore struct {
 	// closing holds shutdown claims while a terminal is being killed or
 	// confirmed gone. Guarded by the server's sessionsMu.
 	closing map[string]bool
+	// clones is the ledger of which sessions ever used each shared clone
+	// (api_sessions_clones.go). It has its own lock and file.
+	clones *sessionCloneLedger
 }
 
 // claimDelete marks id as having a delete job; false when it already has one.
@@ -187,7 +190,7 @@ func sessionsDir() string {
 // openSessionStore loads the store at dir/sessions.json; a missing file is an
 // empty store.
 func openSessionStore(dir string) (*sessionStore, error) {
-	st := &sessionStore{path: filepath.Join(dir, sessionsStoreFileName), sessions: map[string]*sessionRecord{}}
+	st := &sessionStore{path: filepath.Join(dir, sessionsStoreFileName), sessions: map[string]*sessionRecord{}, clones: openSessionCloneLedger(dir)}
 	data, err := os.ReadFile(st.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return st, nil
