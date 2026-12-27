@@ -80299,11 +80299,12 @@ function burnAreaChart() {
     // elsewhere, a sort key changed). The row the viewer is on — the one
     // they pressed, focused or left the pointer on, or the last one a
     // correction anchored on — is followed while the refresh did not
-    // re-sort it, told by it having changed order against none of the
-    // other survivors: whatever pushed it, a row above it growing or
-    // arriving, is corrected so it stays where the viewer is looking
-    // (hivecommons/hive#27342), and once a refresh re-sorts it, it is set
-    // aside like any other row (hivecommons/hive#27307). For the rest,
+    // re-sort it, told by the worst-first removal below leaving it among
+    // the rows that stayed in order: whatever pushed it, a row above it
+    // growing, arriving or sorting above it, is corrected so it stays
+    // where the viewer is looking (hivecommons/hive#27342), and once a
+    // refresh re-sorts it, it is set aside like any other row
+    // (hivecommons/hive#27307). For the rest,
     // which rows moved is not in their order: when a group of rows sorts
     // across the head of the screen, every row on either side swapped
     // with the other side just as much, and following either one scrolls
@@ -80328,12 +80329,32 @@ function burnAreaChart() {
       if (!live.length) return null;
       if (live[0].c.held) return { key: live[0].c.key, delta: live[0].d };
       // The row the viewer is on is kept where it is while the refresh did
-      // not re-sort it: it changed order against none of the other
-      // survivors. A row that only shifted — something above it grew or
-      // arrived — is still the row they are on; a row that the refresh
-      // re-sorted is not chased (hivecommons/hive#27307, #27342).
-      const reSorted = a => live.some(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top));
-      if (live[0].c.preferred && !reSorted(live[0])) return { key: live[0].c.key, delta: live[0].d };
+      // not re-sort it — and whether it did is not told by another row
+      // crossing it: a row another's re-sort pushed past changed order
+      // against that mover alone, while the mover crossed every candidate
+      // between its old place and its new one. v6's worst-first removal
+      // decides: again and again set aside the candidate that changed
+      // order against the most others (the later one on a tie) until the
+      // ones left are all in the order they were captured in. The
+      // preferred row that survives it was pushed, not moved — something
+      // above it grew, arrived or sorted above it — and is followed so it
+      // stays where the viewer is looking (hivecommons/hive#27342,
+      // #27337's review); the one that does not survive was the mover and
+      // is not chased (hivecommons/hive#27307).
+      if (live[0].c.preferred) {
+        const kept = live.slice();
+        while (kept.indexOf(live[0]) >= 0) {
+          let worst = -1, most = 0;
+          for (let i = 0; i < kept.length; i++) {
+            const a = kept[i];
+            const n = kept.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length;
+            if (n > 0 && n >= most) { most = n; worst = i; }
+          }
+          if (worst < 0) break;
+          kept.splice(worst, 1);
+        }
+        if (kept.indexOf(live[0]) >= 0) return { key: live[0].c.key, delta: live[0].d };
+      }
       const stayed = live.find(a => a.c.read && Math.abs(a.d) <= HAM_VIEW_PIN_TOGETHER_PX);
       if (stayed) return { key: stayed.c.key, delta: stayed.d };
       // Every readable row moved: the anchor is the largest group displaced

@@ -314,6 +314,27 @@ test('a refresh that re-sorts rows across the head of the screen does not scroll
   assert.strictEqual(p.topOf('o/r/issue#16'), top16);
 });
 
+test('the row under the pointer is still followed when another row is re-sorted above it', () => {
+  // The preferred row is set aside only when it is the row that moved. A
+  // row from below sorting to above the pointer's row pushes it down by
+  // one row's worth: the mover changed order against every candidate
+  // between its old and new place, the pushed row against the mover alone,
+  // so v6's worst-first removal sets the mover aside and the pushed row
+  // survives — followed, like a row above it growing or arriving (#27342).
+  // Taking any crossing for the preferred row having moved let it slide
+  // out from under the pointer (this change's review).
+  const p = makePage(keys(12), { scrollY: 5000 - STICKY_BOTTOM });
+  p.hoverKey = 'o/r/issue#4';
+  const pin = p.api.capture();
+  assert.strictEqual(pin.cands[0].key, 'o/r/issue#4', 'the hovered row leads');
+  const before = p.topOf('o/r/issue#4');
+  // the last readable row sorts to between the second and the third
+  p.rows.splice(2, 0, p.rows.splice(7, 1)[0]);
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [80], 'the push of the re-sorted row is counteracted');
+  assert.strictEqual(p.topOf('o/r/issue#4'), before, 'the row under the pointer keeps its place on screen');
+});
+
 test('a row arriving at the head of the screen still shifts the view with the rows being read', () => {
   // The rows that did not move have to be on screen to read: rows above the
   // viewport staying put while every readable row is pushed down is an
