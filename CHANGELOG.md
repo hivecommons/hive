@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.12)
+
+### Fixed
+
+- Approving a parked pull request with `/hive decision approve` no longer sends it straight back to a worker: the rework queue now skips a pull request whose current commit a person has approved when the only thing it was returned for is the hive reviewer's verdict (a person's standing GitHub review that requests changes still sends it back), so the pull request goes on to merge instead of being parked again ([#27474](https://github.com/hivecommons/hive/issues/27474)).
+
 ## 2026-12-27 (v6.443.11)
 
 ### Fixed
