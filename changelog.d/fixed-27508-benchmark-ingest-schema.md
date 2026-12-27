@@ -1,1 +1,0 @@
-- The hub now checks each benchmark record against the published schema at ingest and rejects only the invalid ones, logging the record id and failing field, so one bad record from one hive no longer stops the leaderboard deploy for every hive ([#27508](https://github.com/hivecommons/hive/issues/27508)).
