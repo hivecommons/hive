@@ -183,7 +183,7 @@ func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]a
 //
 //  0. operator hold (#queue-hold) — parked, surfaced, never offered;
 //  1. umbrella / owner-only exclusion (#19078), then the tracker hold, then
-//     the rest of a partly done issue (partialRemainderRefusal);
+//     the rest of a partly done issue (partialRemainderHold);
 //  2. remembered live-gate refusal (#23488);
 //  3. completion cooldown, live no_work_needed verdict, failure cooldown;
 //  4. live issue hold (#23609) — a contributor is on it right now;
@@ -233,9 +233,11 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		return admissionOutcome{withheld: &w}
 	}
 	labels := stringSliceFromAny(issue["labels"])
-	if detail, refused := h.partialRemainderRefusal(repo.Full, ref.Number, labels); refused {
-		w := newWithheldItem(cand, withheldReasonPartiallyAddressed)
-		w.Detail = detail
+	if reason, detail, held := h.partialRemainderHold(repo.Full, ref.Number, issue); held {
+		w := newWithheldItem(cand, reason)
+		if detail != "" {
+			w.Detail = detail
+		}
 		return admissionOutcome{withheld: &w}
 	}
 	// The live assign gate refused this item on a recent read and the
@@ -366,6 +368,10 @@ func withheldFilteredKey(reason string) string {
 		return filterExcluded
 	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim, withheldReasonInPodAdjudicator:
 		return filterInFlight
+	case withheldReasonAuthorDirection:
+		// The row waits for one named contributor's own machinery, the
+		// same class of hold an owner_working row is.
+		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
 	case withheldReasonNoWorkNeeded, withheldReasonPRSuperseded, withheldReasonPRNoWorkNeeded:
@@ -490,6 +496,11 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "reported superseded"
 	case withheldReasonPRNoWorkNeeded:
 		return "nothing to push at this head"
+	case withheldReasonAuthorDirection:
+		if w.ClaimedBy != "" {
+			return "direction for @" + strings.TrimPrefix(w.ClaimedBy, "@")
+		}
+		return "author's recorded direction"
 	case withheldReasonMergeTrainWaits:
 		return "waiting member of a merge train"
 	case withheldReasonAdjudicated:

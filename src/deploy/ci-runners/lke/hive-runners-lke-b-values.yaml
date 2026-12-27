@@ -63,7 +63,7 @@ template:
         whenUnsatisfiable: ScheduleAnyway
     initContainers:
       - name: stage-runner
-        image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+        image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
         command:
           - bash
           - -c
@@ -92,7 +92,7 @@ template:
       # fresh node populates the node-local tool cache once under a node-wide
       # flock before any job starts.
       - name: warm-toolcache
-        image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+        image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
         command:
           - bash
           - -ec
@@ -135,7 +135,7 @@ template:
             name: toolcache
     containers:
       - name: runner
-        image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+        image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
         command: ["/home/runner/run.sh"]
         workingDir: /home/runner
         env:

@@ -75,9 +75,11 @@
 #                                   it spawns, so `start --role scanner` and
 #                                   this variable are equivalent entry points.
 #                                   A role whose lane the hive reports as
-#                                   adjudication_queue (adjudicator) is
-#                                   handed to scanner-worker.sh, which runs
-#                                   the adjudication contract.
+#                                   adjudication_queue (adjudicator) or
+#                                   ci_queue (ci-maintainer) is handed to
+#                                   scanner-worker.sh, which runs that lane's
+#                                   own turn contract (an adjudication
+#                                   verdict, a CI fix pushed to the head).
 #   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
 #                                   (owner/name or owner/*). Empty (default)
 #                                   means every repo in the queue.
@@ -142,6 +144,23 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # (fall back to the local ledger when the hub claim cannot be relied on).
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
+
+# The agent's own commit attribution (hivecommons/hive#26730). By default it
+# stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
+# an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
+# that turn its commit trailer and pull request footer off on its command
+# line, because a local worker's settings file is not the hive's to write:
+# agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude
+# binary and leaves it empty otherwise.
+# shellcheck source=bin/lib/git-identity.sh
+source "$ROOT_DIR/bin/lib/git-identity.sh"
+AGENT_ATTRIBUTION_ARGS=()
+agent_attribution_args() {
+  AGENT_ATTRIBUTION_ARGS=()
+  [[ "$(basename "$1")" == "claude" ]] || return 0
+  strip_ai_coauthors_enabled || return 0
+  AGENT_ATTRIBUTION_ARGS=(--settings "$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS")
+}
 
 CONFIG_FILE="${HIVE_REVIEWER_FARM_CONFIG:-$HOME/.config/hive/reviewer-farm.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
@@ -795,7 +814,10 @@ reviewable_rows() {
     # The row carries the head (set for a PR item, empty for an issue) and
     # the title/url/source the prompt names; build_scanner_prompt branches
     # on the head to read the item as what it is.
-    jq -r --arg repos "${REPOS:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
+    # A pull request somebody else opened is left on the lane: the prompt lets
+    # this farm push only to its own login's, so a turn here could only end as
+    # not_writable, which parks the pull request for every other worker too.
+    jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
       ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
       | .items[]?
       | select(((.claimed_by // "") == "")
@@ -804,6 +826,8 @@ reviewable_rows() {
       | select(($allow | length) == 0
           or (.repo as $r | any($allow[]; . == $r
               or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
+      | select((.head_sha // "") == "" or $self == "" or (.author // "") == ""
+          or (.author | ascii_downcase) == ($self | ascii_downcase))
       | [.repo, (.number|tostring), (.head_sha // ""),
          ((.title // "") | gsub("[\\n\\r]"; " ")),
          ((.url // "") | gsub("[\\n\\r]"; " ")),
@@ -962,6 +986,8 @@ Hard rules:
 - Deliver the change as a pull request from the contributor identity, signed off
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
+- Sign off only as the committer (git commit -s does that); never add a
+  Signed-off-by line for a model or a tool.
 - For a pull-request item, commit to its branch only when the PR was authored
   by this farm's own login (${SELF_LOGIN:-unknown}) — the lane hands
   author-owned rework to the owner's workers for exactly that, and a commit
@@ -1294,9 +1320,11 @@ run_review() {
       -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
       "$HIVE_REVIEWER_FARM_AGENT_CMD" "$prompt" <&0 &
   else
+    agent_attribution_args "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
     env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
       -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" -p "$prompt" <&0 &
+      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" \
+      ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"} -p "$prompt" <&0 &
   fi
   AGENT_PID=$!
   wait "$AGENT_PID" || rc=$?
@@ -1828,8 +1856,13 @@ on_worker_signal() {
   exit 143
 }
 
-# The lane kind the hive reports for an adjudicator role (role-work `lane`).
+# The lane kinds the hive reports for roles whose work is never a review turn
+# (role-work `lane`): an adjudicator delivers a verdict, a ci-maintainer pushes
+# a fix to the pull request's own head, and a cadence-lane producer's turn is
+# the lane's one item (hivecommons/hive#26319 step 5).
 ADJUDICATION_LANE_KIND="adjudication_queue"
+CI_LANE_KIND="ci_queue"
+CADENCE_LANE_KIND="cadence"
 FARM_LANE_KIND=""
 
 # farm_lane_kind prints the lane kind the hive resolves for this farm's role,
@@ -1846,7 +1879,7 @@ farm_lane_kind() {
 # the environment or its file, never on a command line.
 hand_over_to_lane_worker() {
   local id="$1" once_arg=()
-  log "worker $id: role $ROLE works the adjudication lane, not the review queue; handing over to scanner-worker.sh"
+  log "worker $id: role $ROLE works the ${FARM_LANE_KIND:-lane worker} lane, not the review queue; handing over to scanner-worker.sh"
   trap - EXIT INT TERM
   export HIVE_SCANNER_ROLE="$ROLE"
   export HIVE_SCANNER_WORKER_ID="$id"
@@ -1926,13 +1959,15 @@ run_worker() {
       nap "$POLL_SEC"
       continue
     fi
-    # A role whose lane is the adjudication queue does not review: it is
-    # handed to the lane worker, which runs the adjudication contract. Asked
-    # once the hive answers (a refused gate answers nothing, so it is asked
-    # again next cycle); never asked for the reviewer role itself.
+    # A role whose lane is the adjudication or CI queue, or the cadence
+    # lane, does not review: it is handed to the lane worker, which runs that
+    # lane's own turn contract (an adjudication verdict, a CI fix pushed to
+    # the head, a producer turn). Asked once the hive answers (a refused gate
+    # answers nothing, so it is asked again next cycle); never asked for the
+    # reviewer role itself.
     if [[ "$ROLE" != "reviewer" && -z "$FARM_LANE_KIND" ]]; then
       FARM_LANE_KIND="$(farm_lane_kind || true)"
-      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" ]]; then
+      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" || "$FARM_LANE_KIND" == "$CI_LANE_KIND" || "$FARM_LANE_KIND" == "$CADENCE_LANE_KIND" ]]; then
         hand_over_to_lane_worker "$id"
       fi
     fi

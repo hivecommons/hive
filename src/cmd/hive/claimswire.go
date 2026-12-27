@@ -1182,6 +1182,8 @@ func ledgerClaimLookup(ledger func() *claims.Ledger) func(repo string, number in
 			Hive:      c.Hive,
 			Tier:      c.Tier,
 			Verified:  c.Verified,
+			PRRepo:    c.PRRepo,
+			PRNumber:  c.PRNumber,
 		}, true
 	}
 }
@@ -1217,5 +1219,20 @@ func agentRelaunchReleaser(ledger func() *claims.Ledger, logger *slog.Logger) fu
 			keys = append(keys, c.Key())
 		}
 		logger.Info("issue-claims: released agent claims on relaunch", "agent", agentName, "issues", keys)
+	}
+}
+
+// laneGuardedClaimCommit refuses an agent's claim on an issue a lane worker
+// holds, before the ledger records it: one issue, one worker, whichever way it
+// was taken. laneHolder names the holder of owner/repo#number.
+func laneGuardedClaimCommit(next github.IssueClaimCommit, org string, laneHolder func(repo string, number int) (string, bool)) github.IssueClaimCommit {
+	if next == nil || laneHolder == nil {
+		return next
+	}
+	return func(ctx context.Context, repo string, number int, agent string) (bool, string, error) {
+		if holder, held := laneHolder(qualifyClaimRepo(org, repo), number); held {
+			return false, "", &github.IssueClaimRefusalError{Reason: "issue is already being worked: " + holder}
+		}
+		return next(ctx, repo, number, agent)
 	}
 }

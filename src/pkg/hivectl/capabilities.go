@@ -87,9 +87,17 @@ const (
 	// `relay supervise` process, and `relay status` reports that supervisor
 	// (#24866).
 	FeatureRelayStart = "relay.start"
+	// FeatureRelayCopies means `relay start --count` keeps several copies of
+	// one saved relay running, and `relay stop --only` stops the relay without
+	// stopping its copies.
+	FeatureRelayCopies = "relay.copies"
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
+	// FeatureRelayStatusQuotaCause means that quota also carries the reading's
+	// state and, while there is no percentage, the cause (quota.state,
+	// quota.cause).
+	FeatureRelayStatusQuotaCause = "relay.status_quota_cause"
 	// FeatureRelayStatusImagePull means `relay status` reports the pull of the
 	// contributor image as image_pull while a relay is starting, with layer and
 	// byte counts when they are known.
@@ -191,7 +199,7 @@ func Features() []string {
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost, FeatureHivesStats, FeatureHivesLeaderboardOptOut, FeatureHivesWaiting,
 		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl, FeatureRelayBudgetDeclaration, FeatureRelayTaskPark, FeatureHivesModelServer,
-		FeatureHivesListModel, FeatureRelayStatusImagePull,
+		FeatureHivesListModel, FeatureRelayStatusImagePull, FeatureRelayCopies, FeatureRelayStatusQuotaCause,
 	}
 	sort.Strings(features)
 	return features

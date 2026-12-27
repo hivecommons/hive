@@ -261,8 +261,8 @@ contribute-check-backend backend="claude":
           echo "  export ANTHROPIC_API_KEY=sk-...   # inference key, if required"
           exit 1
         fi
-        if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
-          echo "NOTE: ANTHROPIC_API_KEY not set — assuming your proxy accepts unauthenticated inference."
+        if [[ -z "${ANTHROPIC_API_KEY:-}" && -z "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
+          echo "NOTE: ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN not set — assuming your proxy accepts unauthenticated inference."
         fi
         echo "LiteLLM endpoint: ${HIVE_LITELLM_ENDPOINT}"
         echo "  Claude Code will run with ANTHROPIC_BASE_URL=${HIVE_LITELLM_ENDPOINT}"
@@ -433,12 +433,12 @@ contribute-check-backend backend="claude":
           echo "  Headless only: openhands --headless -t \"<prompt>\" --always-approve --override-with-envs"
           echo "  Model:  export AGENT_MODEL=provider/model (any litellm model id; forwarded as LLM_MODEL)"
           echo "  Auth:   export LLM_API_KEY=... (and LLM_BASE_URL for an OpenAI-compatible gateway),"
-          echo "          or run 'openhands' once interactively (credential stored at ~/.openhands/settings.json)"
+          echo "          or run 'openhands' once interactively (credential stored at ~/.openhands/agent_settings.json)"
           echo "  openhands has NO sandbox on this path (its Docker sandbox exists only behind 'openhands serve');"
           echo "  local mode refuses to launch without HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1."
-          echo "  Note: the contributor image does not ship openhands (needs Python 3.12; the image is bookworm/3.11)."
-          if [[ -z "${LLM_API_KEY:-}" && ! -s "${OPENHANDS_PERSISTENCE_DIR:-$HOME/.openhands}/settings.json" ]]; then
-            echo "  WARNING: no LLM_API_KEY and no ~/.openhands/settings.json — openhands will fail at task time."
+          echo "  Note: container mode uses the openhands in the contributor image, not this one."
+          if [[ -z "${LLM_API_KEY:-}" && ! -s "${OPENHANDS_PERSISTENCE_DIR:-$HOME/.openhands}/agent_settings.json" ]]; then
+            echo "  WARNING: no LLM_API_KEY and no ~/.openhands/agent_settings.json — openhands will fail at task time."
           fi
         else
           echo "ERROR: openhands CLI not found. Install: uv tool install openhands --python 3.12 (https://docs.openhands.dev/openhands/usage/cli/installation)"
@@ -1407,11 +1407,12 @@ contribute-hive backend="" mode="docker": check-version
         fi
       fi
     fi
-    # opencode runs headless only (HEADLESS_ONLY_BACKENDS in
-    # bin/contributor-relay.js, the container entrypoint): the host side must
-    # agree, in container mode too, or it offers a `tmux attach` to a container
-    # with no session and takes the interactive krun branch.
-    if [[ "$BACKEND" == "opencode" ]]; then
+    # opencode and openhands run headless only: opencode is in
+    # HEADLESS_ONLY_BACKENDS in bin/contributor-relay.js, and the container
+    # entrypoint forces both. The host side must agree, in container mode too,
+    # or it offers a `tmux attach` to a container with no session and takes
+    # the interactive krun branch.
+    if [[ "$BACKEND" == "opencode" || "$BACKEND" == "openhands" ]]; then
       export CONTRIBUTOR_MODE=headless
     fi
     # MLX-only launch override: preserve an explicit selection over saved profiles.
@@ -1831,6 +1832,9 @@ contribute-hive backend="" mode="docker": check-version
         if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
           LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_API_KEY=$(printf %q "$ANTHROPIC_API_KEY")"
         fi
+        if [[ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
+          LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_AUTH_TOKEN=$(printf %q "$ANTHROPIC_AUTH_TOKEN")"
+        fi
         if [[ -n "${AGENT_MODEL:-}" ]]; then
           PERM_FLAG="${PERM_FLAG} --model ${AGENT_MODEL}"
         fi
@@ -1958,6 +1962,22 @@ contribute-hive backend="" mode="docker": check-version
         echo "Git identity: ${GIT_AUTHOR_NAME:-$(git -C "$HIVE_WORKSPACE_DIR" config --get user.name 2>/dev/null)} <${GIT_AUTHOR_EMAIL:-$(git -C "$HIVE_WORKSPACE_DIR" config --get user.email 2>/dev/null)}>"
       elif [[ -z "$(git -C "$HIVE_WORKSPACE_DIR" config --get user.email 2>/dev/null)" && -z "${GIT_AUTHOR_EMAIL:-}" ]]; then
         echo "WARNING: no git identity configured and the GitHub account could not be read (gh api user); the agent's commits will fail until user.name/user.email are set." >&2
+      fi
+      # Commit sign-off (hivecommons/hive#26730). Local mode has no container
+      # to put a commit-msg hook in and must not touch the host's git config,
+      # so the worker git hooks travel the same way as the identity above: as
+      # GIT_CONFIG_* variables on the launch line and exported for the relay's
+      # headless children. They remove a tool's or a model's Signed-off-by at
+      # commit time, refuse a push that still carries one, and then run the
+      # repository's own hooks.
+      if _HOOK_ENV="$(agent_git_hooks_env "${SCRIPT_DIR}/lib/agent-git-hook.sh" "$HIVE_AGENT_CACHE_DIR/git-hooks")"; then
+        while IFS= read -r _kv; do
+          [[ -n "$_kv" ]] || continue
+          export "$_kv"
+          BUILD_CACHE_ENV="$BUILD_CACHE_ENV ${_kv%%=*}=$(printf %q "${_kv#*=}")"
+        done <<< "$_HOOK_ENV"
+      else
+        echo "WARNING: the worker git hooks could not be installed; a model's Signed-off-by will not be removed (hivecommons/hive#26730)." >&2
       fi
       export AGENT_LAUNCH_CMD="${LITELLM_ENV:+$LITELLM_ENV }${BUILD_CACHE_ENV}${PERM_ENV:+ $PERM_ENV} $CMD${PERM_FLAG:+ $PERM_FLAG}${SELECTION_FLAGS:+ $SELECTION_FLAGS}"
 
@@ -2820,12 +2840,24 @@ contribute-hive backend="" mode="docker": check-version
           fi
           ;;
         openhands)
-          # OpenHands keeps provider credentials in settings.json under
-          # OPENHANDS_PERSISTENCE_DIR (default ~/.openhands). Stage it when
-          # present; LLM_* env vars are forwarded separately below.
+          # OpenHands keeps provider credentials in agent_settings.json under
+          # OPENHANDS_PERSISTENCE_DIR (default ~/.openhands). Stage ONLY that
+          # file, never the directory: ~/.openhands also holds conversations/,
+          # a full JSON transcript of every session the contributor has run
+          # on this machine (src/crux/agent/repeat_failure_openhands.go
+          # parses it) — the same transcript exposure #7836 closed for
+          # ~/.claude (#27282). LLM_* env vars are forwarded separately below.
           OPENHANDS_DIR="${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}"
-          if [ -f "${OPENHANDS_DIR}/settings.json" ]; then
-            stage_copy "${OPENHANDS_DIR}" ".openhands"
+          if [ -f "${OPENHANDS_DIR}/agent_settings.json" ]; then
+            mkdir -p "${CLI_STAGE}/.openhands"
+            if cp -p "${OPENHANDS_DIR}/agent_settings.json" "${CLI_STAGE}/.openhands/agent_settings.json" 2>/dev/null; then
+              echo "Staged:    agent_settings.json from ${OPENHANDS_DIR} (allowlist: agent_settings.json; conversations/ stays on the host)"
+            else
+              # A failed copy must not be silent (#27285 review): the launch
+              # still mounts the (empty) staged directory, so say so rather
+              # than let the contributor discover an unauthenticated run.
+              echo "Staged:    nothing from ${OPENHANDS_DIR} (agent_settings.json could not be copied: the container starts without the saved setup)"
+            fi
             CLI_MOUNTS="-v ${CLI_STAGE}/.openhands:/home/dev/.openhands${VOLSUF}"
           fi
           ;;
@@ -2887,6 +2919,9 @@ contribute-hive backend="" mode="docker": check-version
         for name in ANTHROPIC_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY OPENAI_HOST OPENAI_BASE_PATH GOOGLE_API_KEY GEMINI_API_KEY OLLAMA_API_KEY DATABRICKS_TOKEN OMNIGENT_API_KEY GOOSE_API_KEY GOOSE_PROVIDER GOOSE_MODEL KIRO_API_KEY BOB_API_KEY BOBSHELL_API_KEY HIVE_LITELLM_ENDPOINT HIVE_LITELLM_API_KEY KILO_AUTH_CONTENT KILO_CONFIG_CONTENT KILO_API_KEY KILO_ORG_ID META_API_KEY LLM_API_KEY LLM_BASE_URL LLM_MODEL; do
           add_provider_env "$name"
         done
+        # For a server that takes a bearer token only (vLLM --api-key). Not for
+        # claude: there it would replace the contributor's own sign-in.
+        if [[ "$BACKEND" == "litellm" ]]; then add_provider_env ANTHROPIC_AUTH_TOKEN; fi
       fi
       # contributor.env has already been sourced with export enabled, so
       # projected reserves take precedence and absent keys keep shell values.
@@ -3671,6 +3706,11 @@ contribute-hive-instance profile backend="" mode="docker":
     fi
     # contribute-hive lets the environment override contributor.env; a relay's
     # own model and effort must not be replaced by whatever this shell exports.
+    # Bob picks its own model: with none saved, the shell's must not stand in,
+    # or the relay reports it to the hub as Bob's.
+    if [[ -z "{{backend}}" || "{{backend}}" == "bob" ]] && grep -qx 'AGENT_BACKEND=bob' "${INSTANCE_DIR}/contributor.env"; then
+      unset AGENT_MODEL
+    fi
     while IFS='=' read -r _key _value; do
       case "$_key" in
         AGENT_MODEL|AGENT_REASONING_EFFORT) export "${_key}=${_value}" ;;
@@ -3695,6 +3735,11 @@ contribute-relays profile count="1":
 # Ctrl-C stops the view, not the relays.
 contribute-logs profile tail="20":
     @./bin/hivectl-bootstrap.sh relay logs "{{profile}}" --tail "{{tail}}"
+
+# List every relay running on this machine, copies included, with its state and
+# current task.
+contribute-list:
+    @./bin/hivectl-bootstrap.sh relay list
 
 # Check hub status and your contributor profile
 contribute-status instance="":
@@ -3860,6 +3905,7 @@ contribute-stop instance="":
       # Every recorded instance has its own record; stop them all.
       if hive_stop_local_relays "$INSTANCE_CONFIG_DIR"; then STOPPED=true; fi
       $STOPPED && echo "Stopped instance {{instance}}." || echo "Instance {{instance}} is not running."
+      hive_report_running_copies "$INSTANCE"
       exit 0
     fi
     # Stop contributor containers under whichever runtimes are installed.
@@ -3948,6 +3994,42 @@ contribute-k8s-brokered namespace="hive-clanker":
     #!/usr/bin/env bash
     set -euo pipefail
     exec bash "{{justfile_directory()}}/bin/clanker-brokered-k8s.sh" "{{namespace}}"
+
+# Generate a BROKERED contributor relay workload (hivecommons/hive#26330; the
+# relay half of src/docs/clanker-isolation.md): a broker pod whose relay
+# container keeps the websocket and every credential, and task pods that run
+# the coding CLI holding none. Opt-in; a relay that does not set
+# HIVE_CONTRIBUTOR_REMOTE_TASKS=1 is unchanged. Reads HIVE_HUB and
+# HIVE_BROKER_MODEL_URL; see bin/clanker-relay-brokered-k8s.sh.
+# Usage: just contribute-k8s-brokered-relay            (default namespace: hive-clanker)
+#        just contribute-k8s-brokered-relay my-namespace >manifests.yaml
+contribute-k8s-brokered-relay namespace="hive-clanker":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec bash "{{justfile_directory()}}/bin/clanker-relay-brokered-k8s.sh" "{{namespace}}"
+
+# Print ONE Kubernetes worker manifest for a Clanker agent role, parametrised
+# by the role (hivecommons/hive#26319 step 8: one worker manifest template for
+# every role). The role picks the turn adapter: reviewer runs the reviewer
+# farm's worker loop, every other role the role-generic lane worker
+# (bin/scanner-worker.sh run - a pod runs no relay, so every role works the
+# lane pull directly; locally bin/clanker-run.sh starts a relay for the issue
+# roles instead), and HIVE_CLANKER_WORKER_KIND=producer emits the one-shot
+# producer turn (bin/producer-entrypoint.sh) as a CronJob instead. The
+# lane/farm pods run bin/clanker-worker-entrypoint.sh in front of the worker
+# loop to stage the agent turn's GitHub credential. The Deployment is named
+# and labelled the way src/deploy/clanker-autoscaler expects, so the autoscaler
+# can own its replica count. Reads HIVE_URL (required) and the
+# HIVE_CLANKER_WORKER_* settings; the Secret is yours, never generated. See
+# bin/clanker-worker-k8s.sh and src/docs/clanker-deploy-and-scale.md.
+# Usage: just clanker-worker-k8s scanner                   (default namespace: hive-clankers)
+#        HIVE_CLANKER_WORKER_REPLICAS=2 just clanker-worker-k8s reviewer >reviewer.yaml
+#        HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/repo \
+#            just clanker-worker-k8s quality >quality.yaml
+clanker-worker-k8s role namespace="hive-clankers":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec bash "{{justfile_directory()}}/bin/clanker-worker-k8s.sh" "{{role}}" "{{namespace}}"
 
 # Generate a runnable K8s contributor workload (Namespace + ConfigMap + Secret + Deployment)
 # Usage: just contribute-k8s                          (default namespace: hive-contributor)
@@ -4244,14 +4326,19 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
           fi
           ;;
         litellm)
-          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${ANTHROPIC_API_KEY:-}" ]]; then
+          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
             add_cred "HIVE_LITELLM_ENDPOINT" "$(b64 "${HIVE_LITELLM_ENDPOINT}")"
-            add_cred "ANTHROPIC_API_KEY" "$(b64 "${ANTHROPIC_API_KEY}")"
+            if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
+              add_cred "ANTHROPIC_API_KEY" "$(b64 "${ANTHROPIC_API_KEY}")"
+            fi
+            if [[ -n "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
+              add_cred "ANTHROPIC_AUTH_TOKEN" "$(b64 "${ANTHROPIC_AUTH_TOKEN}")"
+            fi
             if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
               add_cred "HIVE_LITELLM_API_KEY" "$(b64 "${HIVE_LITELLM_API_KEY}")"
             fi
           else
-            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and an ANTHROPIC_API_KEY for inference set in this shell when generating."
+            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and an ANTHROPIC_API_KEY (or an ANTHROPIC_AUTH_TOKEN, for a server that takes a bearer token) for inference set in this shell when generating."
           fi
           ;;
         goose)

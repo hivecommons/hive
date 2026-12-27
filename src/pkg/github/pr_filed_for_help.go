@@ -14,6 +14,16 @@ import (
 	"github.com/hivecommons/hive/pkg/claims"
 )
 
+// FiledForHelpMark is one work target that the PR's agent filed for someone
+// else: the target as owner/repo#N, the filer named by its marker, and the
+// issue the marker was read from (so a caller deciding per target need not
+// fetch it again).
+type FiledForHelpMark struct {
+	Target string
+	Filer  string
+	Issue  *gh.Issue
+}
+
 // PRFiledForHelpTarget finds a work target that the PR's agent filed for
 // someone else. Read live bodies: removing the marker is the maintainer's
 // release. released, when set, is project.filed_for_help_release_after
@@ -23,7 +33,30 @@ import (
 // filer's PR is neither refused at open nor parked at merge on it
 // (hivecommons/hive#24307). Only an explicit "closed" state releases; an
 // unknown state keeps the marker binding.
+//
+// It returns only the first marked target, in the order the text names them:
+// one target is enough to refuse a request. A caller that decides per target
+// whether to stand down — the merge gate releasing an untaken issue — must
+// use PRFiledForHelpMarks and check every mark, or a later contested target
+// would be decided by the first one (hivecommons/hive#27005).
 func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text string, agent func() string, released func(createdAt time.Time) bool, origins ...int) (target, filer string, err error) {
+	marks, err := PRFiledForHelpMarks(ctx, client, fullRepo, text, agent, released, origins...)
+	if len(marks) > 0 {
+		// The first mark found binds the request on its own, the way this
+		// function always did: a read that fails after it was found never
+		// held the request.
+		return marks[0].Target, marks[0].Filer, nil
+	}
+	return "", "", err
+}
+
+// PRFiledForHelpMarks returns every work target that the PR's agent filed
+// for someone else, in the order the text names them, with the reading rules
+// PRFiledForHelpTarget documents. A read that fails returns the marks found
+// so far together with the error: a caller deciding per target fails closed
+// on the error, while a caller that only needs one mark can still use the
+// first (hivecommons/hive#27005).
+func PRFiledForHelpMarks(ctx context.Context, client *gh.Client, fullRepo, text string, agent func() string, released func(createdAt time.Time) bool, origins ...int) ([]FiledForHelpMark, error) {
 	refs := append(ParseClaimedIssues(text, fullRepo), ParseReferencedIssues(stripMarkdownCode(text), fullRepo)...)
 	for _, n := range origins {
 		refs = append(refs, ClaimedRef{Repo: fullRepo, Issue: n})
@@ -43,6 +76,7 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 		}
 	}
 	seen := make(map[ClaimedRef]bool)
+	var marks []FiledForHelpMark
 	for _, ref := range refs {
 		key := ClaimedRef{Repo: strings.ToLower(ref.Repo), Issue: ref.Issue}
 		if seen[key] {
@@ -57,7 +91,7 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 			if githubStatusError(err, http.StatusNotFound) || githubStatusError(err, http.StatusGone) {
 				continue
 			}
-			return "", "", fmt.Errorf("checking filed-for-help marker on %s#%d: %w", ref.Repo, ref.Issue, err)
+			return marks, fmt.Errorf("checking filed-for-help marker on %s#%d: %w", ref.Repo, ref.Issue, err)
 		}
 		if issue.IsPullRequest() || strings.EqualFold(issue.GetState(), "closed") {
 			continue
@@ -65,10 +99,14 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 		// agent() can read the relay audit log: only ask once a marker is seen.
 		by := ParseFiledForHelpMarker(issue.GetBody())
 		if by != "" && FiledForHelpRefusal(by, agent(), false, 0, time.Time{}, time.Time{}) != "" && (released == nil || !released(issue.GetCreatedAt().Time)) {
-			return fmt.Sprintf("%s#%d", ref.Repo, ref.Issue), by, nil
+			marks = append(marks, FiledForHelpMark{
+				Target: fmt.Sprintf("%s#%d", ref.Repo, ref.Issue),
+				Filer:  by,
+				Issue:  issue,
+			})
 		}
 	}
-	return "", "", nil
+	return marks, nil
 }
 
 // prFiledForHelpHeldOverlap finds an open issue that agent's lane filed for

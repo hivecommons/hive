@@ -36,6 +36,35 @@ func TestOfferView(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27036: the dashboard reads the offer view on the
+// stall-fallback goroutine while a repo pause is written on another. Run under
+// -race, the copy must not race the pause write.
+func TestOfferViewDoesNotRaceARepoPause(t *testing.T) {
+	cfg := newPauseTestConfig(t, "console")
+	cfg.Hub.WorkflowMode = WorkflowModeSimple
+	// A config from Load already carries its disk state; a hand-built one
+	// gets it lazily on the first save, when recordLayerSum assigns c.disk
+	// under saveMu while OfferView copies the struct under repoPauseMu.
+	// Persist once up front so the pause writes under test never touch the
+	// field (#27072).
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			_ = cfg.OfferView()
+		}
+	}()
+	for i := 0; i < 10; i++ {
+		if _, err := cfg.SetRepoPausedAndSave("console", i%2 == 0, "alice", "freeze"); err != nil {
+			t.Fatalf("SetRepoPausedAndSave: %v", err)
+		}
+	}
+	<-done
+}
+
 func TestSimpleParkedFixEnabled(t *testing.T) {
 	on, off := true, false
 	for _, tc := range []struct {

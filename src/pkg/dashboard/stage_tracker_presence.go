@@ -97,7 +97,7 @@ func stageTrackerAutoAdoption(it StageTrackerItem, rec stagelabels.Record, hasRe
 	}
 	head := it.Head
 	if head == "" {
-		head = rec.NudgeHead
+		head = rec.TakeoverClock().Head
 	}
 	var p automerge.ContributorPresence
 	hasPresence := false
@@ -193,8 +193,8 @@ func stageTrackerPresenceFor(it StageTrackerItem, login string, stage stagelabel
 		out.LastSeen = &t
 	}
 	start := time.Time{}
-	if hasRec && rec.NudgeCount > 0 && !rec.NudgeStart().IsZero() {
-		start = rec.NudgeStart()
+	if started := rec.TakeoverClock(); hasRec && started.Started && !started.Since.IsZero() {
+		start = started.Since
 	} else if it.StageSince != nil {
 		start = *it.StageSince
 	}
@@ -211,7 +211,7 @@ func stageTrackerPresenceFor(it StageTrackerItem, login string, stage stagelabel
 	}
 	head := it.Head
 	if head == "" {
-		head = rec.NudgeHead
+		head = rec.TakeoverClock().Head
 	}
 	if hasRec && (rec.AdoptionBlocked(head) != "" || rec.ForkRehomeRefused(head)) {
 		// Held (maintainer_policy ask / never, or a fork head the hive

@@ -65,6 +65,10 @@ const (
 	// Turn transports: how the hive learned of a turn.
 	roleTurnTransportOneShot = "one_shot"
 	roleTurnTransportRelay   = "relay"
+	// roleTurnTransportLane is a turn a cadence-lane claim started
+	// (clanker_cadence_lane.go): the claim is the turn, and its release
+	// ends it.
+	roleTurnTransportLane = "lane"
 
 	// Turn phases a worker reports on POST /api/contribute/role-turn.
 	roleTurnPhaseStarted  = "started"

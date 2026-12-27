@@ -968,6 +968,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			if lane.Kind == clankerLaneCIQueue || lane.Kind == clankerLaneAdjudication {
 				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
 			}
+			// A cadence role's work is one due turn, served by the same
+			// role-work claim a lane worker makes, never the selector. The
+			// producer gate above usually answers first; this keeps the
+			// refusal true even where that gate does not apply.
+			if lane.Kind == clankerLaneCadence {
+				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is the one turn its cadence lane offers on GET /api/contribute/role-work?role=" + requestedRole + ", never issues from this selector"}
+			}
 			if lane.Kind == clankerLaneNone {
 				h.logger.Warn("[contribute-ws] refusing task: agent role has no work lane",
 					"username", identityOf(c), "role", requestedRole, "reason", lane.Reason)
@@ -1251,6 +1258,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		stage          string
 		labels         []string
 		lane           string
+		// issue is the enumeration's record, for the role match of the model
+		// preference (rotationOtherRoles).
+		issue map[string]any
 		// issueRank is the ONE actionable-issue rank (end-user, priority tier,
 		// priority label, age) github.RankActionableIssues sorts by. The lane
 		// endpoint reuses the same key (unclaimed_order.go), so a relay and a
@@ -1784,7 +1794,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				filtered[filterExcluded]++
 				return
 			}
-			if _, refused := h.partialRemainderRefusal(repo.Full, number, stringSliceFromAny(issue["labels"])); refused {
+			if _, _, held := h.partialRemainderHold(repo.Full, number, issue); held {
 				filtered[filterExcluded]++
 				return
 			}
@@ -1837,6 +1847,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				// hive#2393 item 8). They're already computed for filtering above.
 				labels:    labels,
 				lane:      lane,
+				issue:     issue,
 				issueRank: actionableIssueRankFromMap(issue),
 				// "Own work" is the only #2390 signal available today: the
 				// candidate was authored by the connected contributor. When the
@@ -2161,7 +2172,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// or claim: it passed this ready's hold filter, so the hold is its
 		// own) is its work in progress, not new work: it is not rotated.
 		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
-			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref,
+			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issue,
 				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
 				filtered[turn.Reason]++
 				continue
@@ -2182,14 +2193,17 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 					"repo", cand.repoFull, "number", cand.number, "pr", draft.Number)
 				continue
 			}
-			if draftErr == nil && draftVerdict != unfinishedDraftFresh {
+			if draftErr == nil && draftVerdict != unfinishedDraftFresh && draftVerdict != unfinishedDraftHeld {
 				chosenIdx = i
 				chosenDraft = draft
 				break
 			}
-			if draftErr != nil {
+			switch {
+			case draftErr != nil:
 				err = draftErr
-			} else {
+			case draftVerdict == unfinishedDraftHeld:
+				reason = unfinishedDraftHeldReason(*draft)
+			default:
 				reason = unfinishedDraftFreshReason(*draft)
 			}
 		}
@@ -2200,6 +2214,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			continue
 		}
 		filtered[filterLiveGate]++
+		// Nobody can be handed it now, so no preferred model left it untaken.
+		h.rotationUnkeep(cand.ref.Key())
 		if err != nil {
 			gateReason := "live issue read failed: " + truncateFailureReason(err.Error())
 			h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateErrorTTL, gateReason)
@@ -2261,6 +2277,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Repo:         chosen.repoFull,
 		Number:       chosen.number,
 		Title:        chosen.title,
+		Labels:       chosen.labels,
 		Key:          chosen.ref.Key(),
 		SourceType:   chosen.ref.SourceType,
 		ExternalID:   chosen.ref.ExternalID,
@@ -2292,6 +2309,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// same instant cannot both be granted. A lane worker that claimed the
 	// issue since the candidate scan wins, and the scan runs again.
 	unlockIssue, laneHolder := h.lockIssueForRelay(chosen.repoFull, chosen.number)
+	if laneHolder == nil && chosenDraft != nil {
+		// The draft itself may have gone out as rework since the live check.
+		if fixer, held := h.draftFixHolder(chosen.repoFull, chosenDraft.Number, time.Now()); held {
+			laneHolder = &fixer
+		}
+	}
 	if laneHolder != nil {
 		unlockIssue()
 		return h.issueLaneHeldAtCommit(c, pass, chosen.repoFull, chosen.number, chosen.ref.Key(), *laneHolder)
@@ -2460,7 +2483,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		hints.UnparkDecision = chosen.unparkDecision
 		hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 		prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
-			chosen.targetBranch, false, h.writingGuideSection(), hints)
+			chosen.targetBranch, chosen.labels, false, h.writingGuideSection(), hints)
 		if chosen.stage != "" {
 			prompt += runStageWorktreePrompt(chosen.repoFull, chosen.ref.Key(), chosen.stage, gen)
 		}
@@ -2612,7 +2635,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	hints.UnparkDecision = chosen.unparkDecision
 	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
-		chosen.targetBranch, canPush, guide, hints)
+		chosen.targetBranch, chosen.labels, canPush, guide, hints)
 	if chosenDraft != nil {
 		prompt += unfinishedDraftPromptSection(chosen.repoFull, *chosenDraft)
 	}
@@ -2691,7 +2714,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
 		// #23930: a contributor without push access works from a fork whose
 		// base branch the relay brings up to date before the agent starts.
-		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch()),
+		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch(), chosen.labels),
 		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a

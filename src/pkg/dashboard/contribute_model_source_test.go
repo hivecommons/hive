@@ -91,21 +91,26 @@ func authWithModelSource(t *testing.T, s *Server, ts *httptest.Server, username,
 	return conn, reg
 }
 
-// settleReadLoop proves the read loop has finished dispatching a frame — and
-// with it every side effect that frame's handler performs — before the caller
-// moves on (#26292). Frames dispatch sequentially on the read loop, so a pong
-// for a ping sent after a terminal frame's run record was observed proves the
-// frame's handler has returned. Without the barrier, a handler preempted
-// between its run-record append and its profile save (both in
-// handleTaskComplete/handleTaskFailed, in that order) resumes after the next
-// loop iteration's setupWSTest has switched HIVE_CONTRIBUTORS_DIR to a fresh
-// directory; the profile save resolves the store through the env var at call
-// time, so it writes this iteration's profile clone — same username, prior
-// contributor id, prior token hash — into the fresh directory. The next
-// iteration's register then answers "Already registered" with no token (or the
-// handshake rejects the mismatched hash), which reads as a fast, sporadic
-// "no live connection" only on loaded runners, where the preemption window is
-// wide enough to hit. A deterministic barrier, not a fixed sleep.
+// settleReadLoop proves the read loop is idle before the caller moves on:
+// since #26207 only the liveness frames (ping/pong) are handled on the read
+// goroutine, so a pong for a ping sent after a terminal frame's run record
+// was observed proves the read loop has drained — NOT that the terminal
+// frame's handler has returned, because that frame runs on the connection's
+// worker goroutine (ws_inbox.go). A worker preempted between its run-record
+// append and its profile save (both in handleTaskComplete/handleTaskFailed,
+// in that order) resumes after a later setupWSTest has switched
+// HIVE_CONTRIBUTORS_DIR to a fresh directory; the profile save resolves the
+// store through the env var at call time, so it writes the earlier case's
+// profile clone — same username, prior contributor id, prior token hash —
+// into the fresh directory. The next case's register then answers "Already
+// registered" with no token (or the handshake rejects the mismatched hash),
+// which reads as a fast, sporadic "no live connection" only on loaded
+// runners, where the preemption window is wide enough to hit. What
+// serializes that save against the next case's env switch is the subtest
+// teardown (hub Close, then waiting for every HandleWS — and with it its
+// worker — to unwind) running before t.Setenv restores the previous
+// directory: one subtest per case, never a flat loop reusing one username
+// (#27022). This barrier covers only what stays on the read loop.
 func settleReadLoop(t *testing.T, conn *websocket.Conn) {
 	t.Helper()
 	const barrierSeq = 4242
@@ -232,52 +237,60 @@ func TestTerminalFrameStatusPreservesRecordedEvidence(t *testing.T) {
 		{"status lands beside preserved evidence", "", "http_403", "gpt-6.1-terra", "http_403"},
 		{"status updates on change", "http_403", "alias_ambiguous", "gpt-6.1-terra", "alias_ambiguous"},
 	} {
-		path := scratchRunLog(t)
-		s, ts := setupWSTest(t)
-		user := "terminalmodelstatus"
-		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra", tc.authStatus)
-		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-		holder.mu.Lock()
-		holder.currentTask = &WSTaskAssign{TaskID: "t-status-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
-		holder.mu.Unlock()
-		if err := conn.WriteJSON(WSMessage{
-			Type: "task_complete", Result: "completed", TaskID: "t-status-alias",
-			ModelSource: modelSourceRouterAlias, ResolvedModelStatus: tc.frameStatus,
-		}); err != nil {
-			t.Fatalf("%s: send task_complete: %v", tc.name, err)
-		}
-		var rec *TaskRunRecord
-		waitFor(t, func() bool {
-			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
-			if err != nil {
-				return false
+		// One subtest per case: its cleanups (hub Close, then waiting for
+		// every HandleWS — and with it the connection's worker — to unwind)
+		// run before the next case points HIVE_CONTRIBUTORS_DIR at a fresh
+		// dir. In one flat loop the previous case's task_complete handler
+		// could still be between its run-record append and its profile save
+		// (settleReadLoop's pong cannot see the worker, see its comment) and
+		// save this same user's profile into the next case's dir, whose
+		// register then answered "Already registered" with no token
+		// (hivecommons/hive#27022, the #26292 window again).
+		t.Run(tc.name, func(t *testing.T) {
+			path := scratchRunLog(t)
+			s, ts := setupWSTest(t)
+			user := "terminalmodelstatus"
+			conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra", tc.authStatus)
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			holder.mu.Lock()
+			holder.currentTask = &WSTaskAssign{TaskID: "t-status-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
+			holder.mu.Unlock()
+			if err := conn.WriteJSON(WSMessage{
+				Type: "task_complete", Result: "completed", TaskID: "t-status-alias",
+				ModelSource: modelSourceRouterAlias, ResolvedModelStatus: tc.frameStatus,
+			}); err != nil {
+				t.Fatalf("%s: send task_complete: %v", tc.name, err)
 			}
-			for i := range recs {
-				if recs[i].TaskID == "t-status-alias" {
-					rec = &recs[i]
-					return true
+			var rec *TaskRunRecord
+			waitFor(t, func() bool {
+				recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+				if err != nil {
+					return false
 				}
+				for i := range recs {
+					if recs[i].TaskID == "t-status-alias" {
+						rec = &recs[i]
+						return true
+					}
+				}
+				return false
+			}, "status run record")
+			settleReadLoop(t, conn)
+			holder.mu.Lock()
+			gotStatus, profStatus, profResolved := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus, holder.profile.ResolvedModel
+			holder.mu.Unlock()
+			if gotStatus != tc.wantStatus || profStatus != tc.wantStatus {
+				t.Errorf("%s: conn/profile status = %q/%q, want %q", tc.name, gotStatus, profStatus, tc.wantStatus)
 			}
-			return false
-		}, "status run record")
-		// The terminal frame's handler may still be between its run-record
-		// append and its profile save; settle it before this iteration's
-		// contributors dir stops being the env dir (#26292).
-		settleReadLoop(t, conn)
-		holder.mu.Lock()
-		gotStatus, profStatus, profResolved := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus, holder.profile.ResolvedModel
-		holder.mu.Unlock()
-		if gotStatus != tc.wantStatus || profStatus != tc.wantStatus {
-			t.Errorf("%s: conn/profile status = %q/%q, want %q", tc.name, gotStatus, profStatus, tc.wantStatus)
-		}
-		if profResolved != tc.wantResolved || rec.ResolvedModel != tc.wantResolved {
-			t.Errorf("%s: recorded evidence not preserved: profile %q run %q, want %q", tc.name, profResolved, rec.ResolvedModel, tc.wantResolved)
-		}
-		if rec.ResolvedModelStatus != tc.wantStatus {
-			t.Errorf("%s: booked status = %q, want %q", tc.name, rec.ResolvedModelStatus, tc.wantStatus)
-		}
-		conn.Close()
-		ts.Close()
+			if profResolved != tc.wantResolved || rec.ResolvedModel != tc.wantResolved {
+				t.Errorf("%s: recorded evidence not preserved: profile %q run %q, want %q", tc.name, profResolved, rec.ResolvedModel, tc.wantResolved)
+			}
+			if rec.ResolvedModelStatus != tc.wantStatus {
+				t.Errorf("%s: booked status = %q, want %q", tc.name, rec.ResolvedModelStatus, tc.wantStatus)
+			}
+			conn.Close()
+			ts.Close()
+		})
 	}
 }
 
@@ -361,48 +374,57 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 		{"complete with source but no resolved keeps earlier resolved", WSMessage{Type: "task_complete", Result: "completed", ModelSource: modelSourceRouterAlias}, outcomeCompleted, "gpt-6.1-terra"},
 		{"failed with source but no resolved keeps earlier resolved", WSMessage{Type: "task_failed", Reason: "tests failed", ModelSource: modelSourceRouterAlias}, outcomeFailed, "gpt-6.1-terra"},
 	} {
-		path := scratchRunLog(t)
-		s, ts := setupWSTest(t)
-		user := "terminalmodelsrc"
-		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
-		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-		holder.mu.Lock()
-		holder.currentTask = &WSTaskAssign{TaskID: "t-terminal-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
-		holder.mu.Unlock()
-		frame := tc.frame
-		frame.TaskID = "t-terminal-alias"
-		if err := conn.WriteJSON(frame); err != nil {
-			t.Fatalf("%s: send %s: %v", tc.name, frame.Type, err)
-		}
-		var rec *TaskRunRecord
-		waitFor(t, func() bool {
-			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
-			if err != nil {
-				return false
+		// One subtest per case: its cleanups (hub Close, then waiting for every
+		// HandleWS to unwind) run before the next case points
+		// HIVE_CONTRIBUTORS_DIR at a fresh dir. In one flat loop the previous
+		// case's handler could still save this same user's profile into the
+		// next case's dir, whose register then answered "Already registered"
+		// with no token (hivecommons/hive#27022).
+		t.Run(tc.name, func(t *testing.T) {
+			path := scratchRunLog(t)
+			s, ts := setupWSTest(t)
+			user := "terminalmodelsrc"
+			conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra")
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			holder.mu.Lock()
+			holder.currentTask = &WSTaskAssign{TaskID: "t-terminal-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
+			holder.mu.Unlock()
+			frame := tc.frame
+			frame.TaskID = "t-terminal-alias"
+			if err := conn.WriteJSON(frame); err != nil {
+				t.Fatalf("%s: send %s: %v", tc.name, frame.Type, err)
 			}
-			for i := range recs {
-				if recs[i].TaskID == "t-terminal-alias" {
-					rec = &recs[i]
-					return true
+			var rec *TaskRunRecord
+			waitFor(t, func() bool {
+				recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+				if err != nil {
+					return false
 				}
+				for i := range recs {
+					if recs[i].TaskID == "t-terminal-alias" {
+						rec = &recs[i]
+						return true
+					}
+				}
+				return false
+			}, "terminal run record")
+			// The terminal frame's handler may still be between its run-record
+			// append and its profile save. This only drains the read loop; the
+			// subtest teardown is what waits for the handler before the
+			// contributors dir stops being the env dir (#26292).
+			settleReadLoop(t, conn)
+			if rec.Outcome != tc.wantOutcome {
+				t.Fatalf("%s: outcome = %q, want %q", tc.name, rec.Outcome, tc.wantOutcome)
 			}
-			return false
-		}, "terminal run record")
-		// The terminal frame's handler may still be between its run-record
-		// append and its profile save; settle it before this iteration's
-		// contributors dir stops being the env dir (#26292).
-		settleReadLoop(t, conn)
-		if rec.Outcome != tc.wantOutcome {
-			t.Fatalf("%s: outcome = %q, want %q", tc.name, rec.Outcome, tc.wantOutcome)
-		}
-		if rec.ResolvedModelSource != tc.frame.ResolvedModelSource {
-			t.Errorf("%s: booked resolution source = %q, want %q", tc.name, rec.ResolvedModelSource, tc.frame.ResolvedModelSource)
-		}
-		if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != tc.wantResolved {
-			t.Errorf("%s: booked provenance = %q/%q, want %q/%q", tc.name, rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, tc.wantResolved)
-		}
-		conn.Close()
-		ts.Close()
+			if rec.ResolvedModelSource != tc.frame.ResolvedModelSource {
+				t.Errorf("%s: booked resolution source = %q, want %q", tc.name, rec.ResolvedModelSource, tc.frame.ResolvedModelSource)
+			}
+			if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != tc.wantResolved {
+				t.Errorf("%s: booked provenance = %q/%q, want %q/%q", tc.name, rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, tc.wantResolved)
+			}
+			conn.Close()
+			ts.Close()
+		})
 	}
 }
 
@@ -416,41 +438,45 @@ func TestTerminalFrameStaleGenerationDoesNotOverwriteProvenance(t *testing.T) {
 		{Type: "task_complete", Result: "completed"},
 		{Type: "task_failed", Reason: "tests failed"},
 	} {
-		s, ts := setupWSTest(t)
-		conn, reg := authWithModelSource(t, s, ts, "staleterminal", modelSourceRouterAlias, "gpt-6.1-terra")
-		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-		holder.mu.Lock()
-		holder.currentTask = &WSTaskAssign{TaskID: "t-stale-terminal", Kind: "issue", Repo: "acme/widgets", Number: 1}
-		holder.currentTaskGen = 9
-		holder.sawTaskGen = true
-		holder.mu.Unlock()
+		// A subtest per frame, so one connection's teardown finishes before
+		// the next re-registers the same user (see TestTerminalFrameModelSourceBooked).
+		t.Run(frame.Type, func(t *testing.T) {
+			s, ts := setupWSTest(t)
+			conn, reg := authWithModelSource(t, s, ts, "staleterminal", modelSourceRouterAlias, "gpt-6.1-terra")
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			holder.mu.Lock()
+			holder.currentTask = &WSTaskAssign{TaskID: "t-stale-terminal", Kind: "issue", Repo: "acme/widgets", Number: 1}
+			holder.currentTaskGen = 9
+			holder.sawTaskGen = true
+			holder.mu.Unlock()
 
-		frame.TaskID = "t-stale-terminal"
-		frame.TaskGen = 3
-		frame.ModelSource = modelSourceRouterAlias
-		frame.ResolvedModel = "deepseek-v4"
-		sess := &wsSession{h: s.contributeHub, contributor: holder}
-		if frame.Type == "task_complete" {
-			sess.handleTaskComplete(frame)
-		} else {
-			sess.handleTaskFailed(frame)
-		}
+			frame.TaskID = "t-stale-terminal"
+			frame.TaskGen = 3
+			frame.ModelSource = modelSourceRouterAlias
+			frame.ResolvedModel = "deepseek-v4"
+			sess := &wsSession{h: s.contributeHub, contributor: holder}
+			if frame.Type == "task_complete" {
+				sess.handleTaskComplete(frame)
+			} else {
+				sess.handleTaskFailed(frame)
+			}
 
-		holder.mu.Lock()
-		gotSource, gotResolved := holder.modelSource, holder.resolvedModel
-		profSource, profResolved := holder.profile.ModelSource, holder.profile.ResolvedModel
-		held := holder.currentTask
-		holder.mu.Unlock()
-		if gotSource != modelSourceRouterAlias || gotResolved != "gpt-6.1-terra" ||
-			profSource != modelSourceRouterAlias || profResolved != "gpt-6.1-terra" {
-			t.Fatalf("%s stale-gen frame overwrote provenance: conn %q/%q profile %q/%q, want router_alias/gpt-6.1-terra",
-				frame.Type, gotSource, gotResolved, profSource, profResolved)
-		}
-		if held == nil || held.TaskID != "t-stale-terminal" {
-			t.Fatalf("%s stale-gen frame disturbed the held task: %+v", frame.Type, held)
-		}
-		conn.Close()
-		ts.Close()
+			holder.mu.Lock()
+			gotSource, gotResolved := holder.modelSource, holder.resolvedModel
+			profSource, profResolved := holder.profile.ModelSource, holder.profile.ResolvedModel
+			held := holder.currentTask
+			holder.mu.Unlock()
+			if gotSource != modelSourceRouterAlias || gotResolved != "gpt-6.1-terra" ||
+				profSource != modelSourceRouterAlias || profResolved != "gpt-6.1-terra" {
+				t.Fatalf("%s stale-gen frame overwrote provenance: conn %q/%q profile %q/%q, want router_alias/gpt-6.1-terra",
+					frame.Type, gotSource, gotResolved, profSource, profResolved)
+			}
+			if held == nil || held.TaskID != "t-stale-terminal" {
+				t.Fatalf("%s stale-gen frame disturbed the held task: %+v", frame.Type, held)
+			}
+			conn.Close()
+			ts.Close()
+		})
 	}
 }
 
@@ -503,12 +529,14 @@ func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
 			t.Errorf("%s: profile provenance = %q/%q, want %q/%q", user, profSrc, profRes, modelSourceRouterAlias, wantResolved)
 		}
 
-		// No run record may exist once the frame is fully handled. Frames
-		// dispatch sequentially on the read loop, so round-tripping a
-		// ping past the task_failed proves its handler has returned
-		// (and with it any run-ledger write it would have made) — a
-		// deterministic barrier, not a fixed sleep.
-		settleReadLoop(t, conn)
+		// No run record may exist once the frame is fully handled. The
+		// task_failed handler runs on the connection's worker goroutine
+		// (ws_inbox.go), which a ping round-trip does not wait for, so
+		// close the socket and wait for HandleWS to return: its
+		// stopInbound blocks until the worker has finished the handler,
+		// and with it any run-ledger write it would have made.
+		conn.Close()
+		s.contributeHub.handlers.Wait()
 		recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
 		if err != nil {
 			t.Fatalf("%s: read run log: %v", user, err)
@@ -657,7 +685,7 @@ console.log(JSON.stringify(out));
 	}
 	want := map[string]string{
 		"proxyFleet":    `<span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration">glm-5.3 via LiteLLM</span>`,
-		"proxyActivity": ` <span class="ref"><span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration (backend litellm)">glm-5.3 via LiteLLM</span></span>`,
+		"proxyActivity": ` <span class="ref"><span class="cc-loadout-model"><span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration (backend litellm)">glm-5.3 via LiteLLM</span></span></span>`,
 		"unresolved":    `hive-free &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias 9router/hive-free</span>`,
 		"resolved":      "9router/hive-free &rarr; gpt-5.6-terra",
 		"observed":      "gpt-5.6-terra",
@@ -666,10 +694,10 @@ console.log(JSON.stringify(out));
 		"absent":        "m",
 		"none":          "",
 		"override":      `exec &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias</span>`,
-		"history":       ` <span class="feed-cli">via omp CLI with a &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias r/a</span> (high &middot; observed)</span>`,
+		"history":       ` <span class="feed-cli">via omp CLI with <span class="cc-loadout-model">a &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias r/a</span></span> (high &middot; observed)</span>`,
 		// #23794: a model the relay gave no provenance for is never shown
 		// as a concrete model on the feed line.
-		"feedUnknown": ` <span class="ref">via omp CLI with 9router/hive-free &middot; model source unknown</span>`,
+		"feedUnknown": ` <span class="ref">via omp CLI with <span class="cc-loadout-model">9router/hive-free &middot; model source unknown</span></span>`,
 		// #25034, #25789, #25990: an unresolved router alias reads as the name in the alias, with why the LiteLLM lookup did not resolve in the tooltip, in the fleet card and on the feed line alike; only an alias spread over several models keeps the red reason.
 		"statusHttp":                `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy refused (HTTP 403), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">from alias team/glm</span>`,
 		"statusNoKey":               `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy asked for a key (HTTP 401) but none was set, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">from alias team/glm</span>`,
@@ -677,7 +705,7 @@ console.log(JSON.stringify(out));
 		"statusUnknown":             `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The relay reported a lookup result this dashboard does not recognize (something_new), so this run isn&#39;t credited to any specific model.">from alias team/glm</span>`,
 		"statusEscaped":             `glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The relay reported a lookup result this dashboard does not recognize (&lt;b&gt;), so this run isn&#39;t credited to any specific model.">from alias team/glm</span>`,
 		"statusIgnoredWhenResolved": "team/glm &rarr; openai/glm-5.3",
-		"feedStatus":                ` <span class="ref">via litellm CLI with glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy&#39;s model list has no entry for this alias, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: make sure the model name the agent uses is a model_name in the proxy&#39;s config.">from alias team/glm</span></span>`,
+		"feedStatus":                ` <span class="ref">via litellm CLI with <span class="cc-loadout-model">glm &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy&#39;s model list has no entry for this alias, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: make sure the model name the agent uses is a model_name in the proxy&#39;s config.">from alias team/glm</span></span></span>`,
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -896,7 +924,7 @@ console.log(JSON.stringify(out));
 	const tip403 = `Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy refused (HTTP 403), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.`
 	wantRefused := `glm-5-3 &middot; <span class="cc-model-alias" title="` + tip403 + `">from alias ` + alias + `</span>`
 	want := map[string]string{
-		"feed":     ` <span class="feed-cli">via litellm CLI with ` + wantRefused + ` (high &middot; unknown)</span>`,
+		"feed":     ` <span class="feed-cli">via litellm CLI with <span class="cc-loadout-model">` + wantRefused + `</span> (high &middot; unknown)</span>`,
 		"refused":  wantRefused,
 		"noStatus": `glm-5-3 &middot; <span class="cc-model-alias" title="Model name read from the alias the relay declared; the proxy behind it has not confirmed it. This run isn&#39;t credited to any specific model.">from alias ` + alias + `</span>`,
 		"bare":     `glm-5-3 &middot; <span class="cc-model-alias" title="` + tip403 + `">from alias</span>`,

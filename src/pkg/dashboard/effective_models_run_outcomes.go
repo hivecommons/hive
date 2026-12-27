@@ -35,9 +35,10 @@ type effectiveRunOutcomeSplit struct {
 	// wrong, so it is not charged and is not counted in NothingToShipRuns.
 	WrongBaseRuns int `json:"wrong_base_runs"`
 	// ReworkRuns are the rework (fix-pr) runs, environment failures left
-	// out; ReworkPushedRuns pushed a fix, ReworkNoPushRuns pushed nothing.
-	// The rest did not say (ReworkRuns - pushed - no push) and are not
-	// charged.
+	// out; ReworkPushedRuns pushed a fix, ReworkNoPushRuns pushed nothing
+	// where the next rework run of the PR did push one. The rest (ReworkRuns
+	// - pushed - no push) did not say, or had nothing shown to fix, and are
+	// not charged.
 	ReworkRuns       int `json:"rework_runs"`
 	ReworkPushedRuns int `json:"rework_pushed_runs"`
 	ReworkNoPushRuns int `json:"rework_no_push_runs"`
@@ -103,9 +104,10 @@ func (st *effectiveRunStats) addRework(rec TaskRunRecord) {
 // reworkPushKnown reports whether a rework record's push state was confirmed
 // against GitHub when the run ended (fix_push_checked, #25017), so it enters
 // the rework factor's denominator. A record the relay alone reported — every
-// record written before the check existed — does not.
+// record written before the check existed — does not. Nor does a run
+// excuseReworkWithNothingToFix marked.
 func reworkPushKnown(rec TaskRunRecord) bool {
-	return rec.FixPushChecked && (rec.FixPush == fixPushPushed || rec.FixPush == fixPushNone)
+	return rec.FixPushChecked && !rec.reworkExcused && (rec.FixPush == fixPushPushed || rec.FixPush == fixPushNone)
 }
 
 // prModelSummaryRunSplit renders a row's runs as the split behind its

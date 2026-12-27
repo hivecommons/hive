@@ -4173,7 +4173,7 @@ else
     HIVE_REVIEWER_FARM_STATE="$adj_dir/state" HIVE_REVIEWER_FARM_START_JITTER_SEC=0 \
     HIVE_SCANNER_PRESENCE=0 HIVE_REVIEWER_FARM_PRESENCE=0 \
     "$FARM" worker adj1 --once >"$adj_dir/out.log" 2>&1 || true
-  if grep -q 'role adjudicator works the adjudication lane, not the review queue; handing over to scanner-worker.sh' "$adj_dir/out.log"; then
+  if grep -q 'role adjudicator works the adjudication_queue lane, not the review queue; handing over to scanner-worker.sh' "$adj_dir/out.log"; then
     ok "a farm worker whose role has the adjudication lane hands over to the lane worker"
   else
     bad "the adjudicator farm worker did not hand over: $(tail -3 "$adj_dir/out.log" | tr '\n' ' ')"
@@ -4196,6 +4196,148 @@ else
 fi
 kill "$adj_stub_pid" 2>/dev/null || true
 wait "$adj_stub_pid" 2>/dev/null || true
+
+# ── a ci-maintainer role is handed to the lane worker too ──────────────────
+# The CI lane's work is a fix pushed to the pull request's own head, never a
+# review turn: a farm worker started with that role must hand over to
+# scanner-worker.sh exactly as an adjudicator does.
+ci_dir="$tmp/ci-maintainer-handover"
+mkdir -p "$ci_dir"
+cat >"$ci_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "ci-maintainer", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "ci-maintainer", "lane": "ci_queue", "total": 0, "items": []})
+        else:
+            self._send({})
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        with open(paths_file, "a") as f: f.write("POST " + self.path + "\n")
+        self._send({"ok": True})
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$ci_dir/paths"
+python3 -I "$ci_dir/stub.py" "$ci_dir/port" "$ci_dir/paths" &
+ci_stub_pid=$!
+for _ in $(seq 1 50); do [[ -s "$ci_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$ci_dir/port" ]]; then
+  bad "the ci-maintainer hand-over stub did not start"
+else
+  HIVE_URL="http://127.0.0.1:$(cat "$ci_dir/port")" \
+    HIVE_REVIEWER_FARM_ROLE=ci-maintainer HIVE_REVIEWER_TOKEN=test-token \
+    HIVE_REVIEWER_FARM_STATE="$ci_dir/state" HIVE_REVIEWER_FARM_START_JITTER_SEC=0 \
+    HIVE_SCANNER_PRESENCE=0 HIVE_REVIEWER_FARM_PRESENCE=0 \
+    "$FARM" worker ci1 --once >"$ci_dir/out.log" 2>&1 || true
+  if grep -q 'role ci-maintainer works the ci_queue lane, not the review queue; handing over to scanner-worker.sh' "$ci_dir/out.log"; then
+    ok "a farm worker whose role has the CI lane hands over to the lane worker"
+  else
+    bad "the ci-maintainer farm worker did not hand over: $(tail -3 "$ci_dir/out.log" | tr '\n' ' ')"
+  fi
+  if grep -q 'starting (role=ci-maintainer' "$ci_dir/state/lane-worker-ci1/logs/worker.log" 2>/dev/null; then
+    ok "the lane worker runs under the farm's ci-maintainer role"
+  else
+    bad "the lane worker did not start under role ci-maintainer"
+  fi
+  if grep -q '^GET /api/contribute/role-work?role=ci-maintainer&limit=50&instance=' "$ci_dir/paths" \
+     && ! grep -q 'review-queue\|review-verdict' "$ci_dir/paths"; then
+    ok "the ci-maintainer reads its own lane and never the review queue"
+  else
+    bad "the ci-maintainer did not read its own lane, or touched the review queue: $(tr '\n' ' ' <"$ci_dir/paths")"
+  fi
+fi
+kill "$ci_stub_pid" 2>/dev/null || true
+wait "$ci_stub_pid" 2>/dev/null || true
+
+# ── a cadence-lane producer role is handed to the lane worker too ──────────
+# hivecommons/hive#26319 step 5: a producer role with no item lane
+# (strategist) resolves to the cadence lane, whose one item is the role's due
+# turn - never a review turn: a farm worker started with that role must hand
+# over to scanner-worker.sh exactly as an adjudicator or a ci-maintainer
+# does.
+cad_dir="$tmp/strategist-handover"
+mkdir -p "$cad_dir"
+cat >"$cad_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "strategist", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "strategist", "lane": "cadence", "total": 0, "items": []})
+        else:
+            self._send({})
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        with open(paths_file, "a") as f: f.write("POST " + self.path + "\n")
+        self._send({"ok": True})
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$cad_dir/paths"
+python3 -I "$cad_dir/stub.py" "$cad_dir/port" "$cad_dir/paths" &
+cad_stub_pid=$!
+for _ in $(seq 1 50); do [[ -s "$cad_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$cad_dir/port" ]]; then
+  bad "the strategist hand-over stub did not start"
+else
+  HIVE_URL="http://127.0.0.1:$(cat "$cad_dir/port")" \
+    HIVE_REVIEWER_FARM_ROLE=strategist HIVE_REVIEWER_TOKEN=test-token \
+    HIVE_REVIEWER_FARM_STATE="$cad_dir/state" HIVE_REVIEWER_FARM_START_JITTER_SEC=0 \
+    HIVE_SCANNER_PRESENCE=0 HIVE_REVIEWER_FARM_PRESENCE=0 \
+    "$FARM" worker strat1 --once >"$cad_dir/out.log" 2>&1 || true
+  if grep -q 'role strategist works the cadence lane, not the review queue; handing over to scanner-worker.sh' "$cad_dir/out.log"; then
+    ok "a farm worker whose role has the cadence lane hands over to the lane worker"
+  else
+    bad "the strategist farm worker did not hand over: $(tail -3 "$cad_dir/out.log" | tr '\n' ' ')"
+  fi
+  if grep -q 'starting (role=strategist' "$cad_dir/state/lane-worker-strat1/logs/worker.log" 2>/dev/null; then
+    ok "the lane worker runs under the farm's strategist role"
+  else
+    bad "the lane worker did not start under role strategist"
+  fi
+  if grep -q '^GET /api/contribute/role-work?role=strategist&limit=50&instance=' "$cad_dir/paths" \
+     && ! grep -q 'review-queue\|review-verdict' "$cad_dir/paths"; then
+    ok "the strategist reads its own lane and never the review queue"
+  else
+    bad "the strategist did not read its own lane, or touched the review queue: $(tr '\n' ' ' <"$cad_dir/paths")"
+  fi
+fi
+kill "$cad_stub_pid" 2>/dev/null || true
+wait "$cad_stub_pid" 2>/dev/null || true
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

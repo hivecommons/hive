@@ -101,6 +101,14 @@ type taskLease struct {
 	claimedBy      string
 	claimExpiresAt time.Time
 	claimPosted    bool
+	// disconnectTurnAt is when this lease's disconnect release booked a
+	// vanished-worker turn on its issue (contribute_flap.go). A resume of
+	// this lease returns that turn (workflow_simple.go), so one relay that
+	// drops, resumes and drops again is one turn, not two (the review of
+	// hivecommons/hive#27027). Deliberately NOT persisted, like `restored`:
+	// a hub restart between the drop and the resume loses the return, and
+	// the next drop books again — the pre-fix behaviour, rare and harmless.
+	disconnectTurnAt time.Time
 	// stageRetries counts the retry generations retryLeaseStage has minted
 	// for the CURRENT stage; an advance or reset starts the stage over at
 	// zero. stageEscalatedAt, when set, is when the current generation spent
@@ -1274,6 +1282,40 @@ func (h *ContributeWSHub) clearLeaseClaimsForKey(identity, key string) {
 	if err := h.saveLeasesLocked(); err != nil {
 		h.logger.Warn("[contribute-ws] lease claim clear not persisted", "holder_id", identity, "key", key, "error", err)
 	}
+}
+
+// noteLeaseDisconnectTurn records that this lease's disconnect release booked
+// a vanished-worker turn at at (contribute_flap.go), so a lease-bound resume
+// can return it. A lease that is not there is left alone, exactly as
+// clearLeaseClaim: with no lease there is no resume either. Not persisted,
+// like the field itself.
+func (h *ContributeWSHub) noteLeaseDisconnectTurn(identity, taskID string, at time.Time) {
+	if h == nil || identity == "" || taskID == "" || at.IsZero() {
+		return
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	if l := h.leases[leaseKey(identity, taskID)]; l != nil {
+		l.disconnectTurnAt = at
+	}
+}
+
+// takeLeaseDisconnectTurn reads and clears the turn noteLeaseDisconnectTurn
+// recorded, returning the item key it was booked on and when. A zero time
+// means none was recorded, or the lease is already gone.
+func (h *ContributeWSHub) takeLeaseDisconnectTurn(identity, taskID string) (string, time.Time) {
+	if h == nil || identity == "" || taskID == "" {
+		return "", time.Time{}
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	l := h.leases[leaseKey(identity, taskID)]
+	if l == nil || l.disconnectTurnAt.IsZero() {
+		return "", time.Time{}
+	}
+	at := l.disconnectTurnAt
+	l.disconnectTurnAt = time.Time{}
+	return l.key, at
 }
 
 func (h *ContributeWSHub) taskLeasesPath() string {

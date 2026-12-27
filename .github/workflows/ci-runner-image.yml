@@ -30,7 +30,7 @@
 # workflow_dispatch  builds AND pushes. Inputs pick the base runner image and
 #                    the tag suffix; the pushed tag is
 #                    ghcr.io/<owner>/hive-ci-runner:<runner version>-<suffix>,
-#                    e.g. v2.337.0-ubuntu-24.04-toolchain-gh-1 — immutable by
+#                    e.g. v2.339.1-ubuntu-24.04-toolchain-bake-3 — immutable by
 #                    construction, as runner-image-patch.yaml requires. A
 #                    re-run with the same suffix is refused rather than
 #                    overwriting: ARC does not re-pull an unchanged tag, so a
@@ -67,8 +67,10 @@ on:
         description: >-
           Base image (the ARC runner image the deployment currently runs).
           Must match the live runner version — see the Dockerfile header.
+          GitHub rejects deprecated runner versions (#27017), so move this
+          forward when ci-runner-version.yml reports the pin is behind.
         required: false
-        default: summerwind/actions-runner:v2.337.0-ubuntu-24.04
+        default: summerwind/actions-runner:v2.339.1-ubuntu-24.04
         type: string
       tag_suffix:
         description: >-
@@ -113,8 +115,8 @@ jobs:
       # (the exists-check, the build, the summary) agrees on them.
       #
       # The tag is <version part of the base image ref>-<suffix>: for
-      # summerwind/actions-runner:v2.337.0-ubuntu-24.04 and suffix
-      # toolchain-gh-1 that is v2.337.0-ubuntu-24.04-toolchain-gh-1 — the exact
+      # summerwind/actions-runner:v2.339.1-ubuntu-24.04 and suffix
+      # toolchain-bake-3 that is v2.339.1-ubuntu-24.04-toolchain-bake-3 — the exact
       # example in README.md § "Baking the CI toolchain". Deriving it from the
       # base ref (rather than taking a free-form tag input) means the tag
       # always says which runner release it was built on, which is what the

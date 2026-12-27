@@ -167,6 +167,11 @@ type Observation struct {
 	Title      string
 	URL        string
 	OpenedAt   time.Time
+	// Draft and UpdatedAt are GitHub's draft flag and last-update time from
+	// the list payload; the draft takeover clock counts from the latter
+	// (automerge_draft_takeover.go in pkg/github/automerge).
+	Draft     bool
+	UpdatedAt time.Time
 	// BaseRef and Body feed the stage-074 adoption (superseding PR target
 	// and the Closes lines to carry over); both come from the list payload.
 	BaseRef string

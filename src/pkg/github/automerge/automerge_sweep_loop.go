@@ -341,7 +341,10 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 					result.Skipped++
 					repoSkipped++
 					repoSkipReasons[reason]++
-					stage(reason, false, nil)
+					// The queue gate gets the hold whoever the author is; the
+					// stage tracker gets this lane's opinion only on its own.
+					c.reconcileNativeQueueGate(ctx, stageLaneSelf, owner, repoName, pr, reason)
+					c.recordStage(stageLaneSelf, repo, owner, repoName, pr, c.heldStageReason(ctx, owner, repoName, pr, reason), false, nil)
 					continue
 				}
 			}

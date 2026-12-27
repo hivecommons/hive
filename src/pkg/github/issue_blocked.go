@@ -761,6 +761,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			scanned = err == nil
 			if scanned {
 				verdicts[i] = waitNo
+				c.noteBlockedScanned(t.repo, t.number)
 			}
 			if scan.ok {
 				prRepo, prNumber, onIssue, ok = scan.prRepo, scan.pr, scan.issue, scan.ok
@@ -972,6 +973,12 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// PR still asks a person for something, or nobody at all
 		// (selfClearingWaitMarker agrees).
 		if scanned && !owner && !artifact && !outside {
+			// A body marker's blocker is recorded here too: the comment
+			// scan read the comments and found no marker overriding the
+			// body's, and the merge gate reads the record
+			// (BlockedOnSeenReason) — without it, a marker the sweep took
+			// only from the body left the PR it names held for the issue.
+			noteBlockedOnSeen(t.repo, t.number, prRepo, prNumber)
 			verdicts[i] = waitYes
 		}
 		stripBlockedHelpWanted(ctx, c, t, &res, logger)
@@ -1077,6 +1084,10 @@ const blockedMarkerlessNote = blockedUnblockedMarker + "\nUnblocked: the `blocke
 // label; while it was asked as gate_comment both did, every sweep, and the
 // issue stayed in the invisible state above for days. A pause, the repo mode
 // and the kind's minimum level still refuse it.
+//
+// A worker may have named the blocker in a verdict the gate refused to record
+// as gate_comment. Then that blocker is recorded under the same allowance, and
+// nobody is asked.
 func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIssueTarget, res *BlockedIssueResult, logger *slog.Logger) bool {
 	if t.reviewBacklog || t.openBlockedBy > 0 {
 		forgetBlockedRepairHeld(client, t)
@@ -1100,7 +1111,12 @@ func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIss
 	}
 	item.HiveAppliedBlock = true
 	gateRepo := client.blockedRepairRepo(t.repo)
-	if d := client.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, blockedMarkerlessAskNote); !d.Allowed {
+	preview := blockedMarkerlessAskNote
+	blocker, named := refusedVerdictBlocker(gateRepo, t.number)
+	if named {
+		preview = "blocked on " + blocker.String()
+	}
+	if d := client.WritebackAllowed(gateRepo, item, writeback.KindBlockedRepair, preview); !d.Allowed {
 		// The burst hold lets a couple of asks per repo through per sweep,
 		// and a failed write's retry is a duplicate for same_item_ttl; both
 		// clear on a later sweep. Say so rather than fall through silently,
@@ -1115,6 +1131,9 @@ func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIss
 		return false
 	}
 	forgetBlockedRepairHeld(client, t)
+	if named && recordRefusedVerdictBlocker(ctx, client, t, blocker, logger) {
+		return true
+	}
 	if !issueHasLabel(t.labels, issueNeedsHumanLabel) {
 		if err := client.AddLabels(ctx, t.repo, t.number, []string{issueNeedsHumanLabel}); err != nil { // writeback:gated
 			res.Errors++
@@ -1742,9 +1761,10 @@ type blockedSweepScan struct {
 }
 
 // blockedSweepComments reads the issue's comments once: the newest
-// blocked-on marker of either form (the scanner's blocked note carries one)
-// and, when recheckAfter is set, whether the unblocked note for that
-// deadline or a soak-evidence comment is already there.
+// blocked-on marker of either form (the scanner's blocked note carries
+// one), though a relay's repeat of its worker's outside-event marker
+// does not count, and, when recheckAfter is set, whether the unblocked
+// note for that deadline or a soak-evidence comment is already there.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
 	owner, name := c.splitRepo(repo)
@@ -1758,7 +1778,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
 		body := comments[i].GetBody()
-		if !scan.ok && !scan.owner && !scan.outside {
+		if !scan.ok && !scan.owner && !scan.outside && !relayRepeatsOutsideEvent(comments, i) {
 			scan.prRepo, scan.pr, scan.ok = ParseBlockedOnMarker(body)
 			if !scan.ok {
 				scan.prRepo, scan.pr, scan.ok = parseBlockedOnIssueMarker(body)

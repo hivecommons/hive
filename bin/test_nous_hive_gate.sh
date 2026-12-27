@@ -100,6 +100,14 @@ else
   fail "owner approve round-trip" "rc=$rc out=$out stderr=$(cat "$root/stderr.log")"
 fi
 # The answered gate's pending file is gone (hive removed it) and the decision stayed.
+# The gate exits the moment it reads decision.json, but the answering side — like
+# the real hive's RecordGateDecision — records the decision first and clears
+# pending.json right after, so the gate can beat that cleanup to it. Wait briefly
+# for the removal to land before asserting it.
+for _ in $(seq 1 40); do
+  [ ! -e "$root/gates/pending.json" ] && break
+  sleep 0.05
+done
 [ ! -e "$root/gates/pending.json" ] && pass "pending.json cleared by the hive side" || fail "pending.json still present after decision"
 [ -f "$root/gates/decision.json" ] && pass "decision.json left in place for audit" || fail "decision.json missing"
 

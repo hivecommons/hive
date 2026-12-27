@@ -1,0 +1,46 @@
+{
+  "rating": 3,
+  "remixOf": "clubanderson/honey-amp@1.0.0",
+  "tier": "community",
+  "versions": [
+    {
+      "id": "someuser/ember-remix",
+      "owner": "someuser",
+      "slug": "ember-remix",
+      "version": "1.0.0",
+      "name": "Ember Remix",
+      "description": "Honey Amp, turned up to ember.",
+      "author": "someuser",
+      "license": "CC-BY-4.0",
+      "tags": [
+        "retro"
+      ],
+      "surfaces": [
+        "spoke"
+      ],
+      "dark": false,
+      "tier": "community",
+      "channels": [
+        "edge"
+      ],
+      "digest": "sha256:<normalized>",
+      "remixOf": "clubanderson/honey-amp@1.0.0",
+      "signature": "<normalized>",
+      "publishedAt": "2026-11-29T09:00:00Z",
+      "publishedBy": "someuser",
+      "downloads": 1,
+      "installs": 0,
+      "active": 0,
+      "ratingsSum": 3,
+      "ratings": 1,
+      "votes": 1,
+      "reports": 0,
+      "days": {
+        "2026-12-01": {
+          "votes": 1,
+          "downloads": 1
+        }
+      }
+    }
+  ]
+}

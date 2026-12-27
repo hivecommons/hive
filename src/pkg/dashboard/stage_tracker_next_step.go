@@ -94,7 +94,10 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return stuck(nextStepGate, "The hive asked a person a question on this issue")
 	}
 	if why := stageTrackerRowBlocked(it, ""); why != "" {
-		return stuck(nextStepBlocked, why)
+		if stageTrackerWaitEndsByItself(it, now) {
+			return nil // it moves when what it waits for is done: nobody decides
+		}
+		return stuck(nextStepBlocked, stageTrackerUnhealthyWaitWhy(it, why, now))
 	}
 	if it.decisionRecorded {
 		return nil // a person already decided it: the row says what came of that
@@ -117,7 +120,9 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return stuck(nextStepLikelyDone, "A merged pull request may have finished this")
 	case strings.HasPrefix(reason, "parked on a person") || stageTrackerHasLabel(it.Labels, stagelabels.IssueNeedsDecision.Label()):
 		return stuck(nextStepParked, "Parked until a person decides")
-	case it.OpenChildren > 0 || nextStepTrackerRefusal(it.Withheld):
+	case nextStepTrackerRefusal(it.Withheld):
+		// With a child still open the row is blocked on its children and
+		// never gets here (stageTrackerTracksOpenChildren).
 		return stuck(nextStepTracker, nextStepTrackerWhy(it))
 	case it.Bucket == ghpkg.ClosesOnNextRunBucket:
 		return nil // its own workflow closes it after the next passing run

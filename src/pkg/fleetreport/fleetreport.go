@@ -475,6 +475,8 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //   - github_credentials_rejected: GitHub answered 401 Bad credentials, so
 //     the token this spoke uses was revoked, expired or is wrong. Only the
 //     operator can replace it; the WARN stays in the spoke's logs (#20621).
+//     A suspended App installation is kept here too: only its owner can lift
+//     the suspension (#27498).
 //   - github_app_statuses_permission_missing: the App is not granted Commit
 //     statuses write by default (#22015), so a refused prow/lgtm or PR gate
 //     status write is a configuration state of that installation. The hive
@@ -914,6 +916,18 @@ var benignSubstrings = []string{
 	// refusal is benign: "refusing task: lease could not be persisted" is a
 	// real failure and must remain reportable.
 	"refusing task: contributor failure streak",
+	// The contribute-ws task selector (src/pkg/dashboard/contribute_select.go)
+	// refuses a Clanker-run role whose lane serves no issues from this
+	// selector — a ci_queue role's work is pull requests on GET
+	// /api/contribute/role-work and a producer role's work arrives on its own
+	// cadence (#25060, #26207). The refusal names the route in its reason and
+	// is the lane policy working as designed, re-logged for as long as the
+	// relay keeps polling, so a relay polling every few seconds crosses the
+	// repeat threshold without any runtime defect being present
+	// (hivecommons/hive#27026). "refusing task: agent role not permitted"
+	// stays reportable: it means the grant was revoked or the relay is
+	// misconfigured.
+	"refusing task: agent role has no work lane",
 	// Both automerge CI gates warn when configured fallback checks are stale,
 	// while continuing to use the repository's actual protection checks.
 	// This is operator configuration drift, not a runtime defect (#14351).

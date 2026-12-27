@@ -312,8 +312,12 @@ Rollback at any point before step 3 is the same variable set back to
 | Registry cache hit rate | `kubectl -n arc-systems logs deploy/registry-cache | grep -c 'blob unknown'` should trend down |
 
 Runner image upgrades follow the parent README (`ci-runner-image.yml`), then
-edit the two `image:` lines in `hive-runners-lke-values.yaml` and
-`helm upgrade`. Kubernetes upgrades: LKE HA control plane upgrades in place;
+edit the `image:` lines in `hive-runners-lke-values.yaml` and
+`helm upgrade`. Keep the runner version current: GitHub rejects deprecated
+runner versions and the runner sets then go `Outdated` and stop taking jobs
+(#27017). `ci-runner-version.yml` opens an issue when the pin falls behind;
+the steps are in the parent README, "CI queue grows and no self-hosted job
+starts". Kubernetes upgrades: LKE HA control plane upgrades in place;
 recycle the runner pool during a quiet hour (`linode-cli lke pool-recycle`) —
 ephemeral runners finish their job before the node drains because the pods
 carry the default 5-minute grace period and ARC marks them non-schedulable.

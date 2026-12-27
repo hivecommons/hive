@@ -857,6 +857,69 @@ func (h *relayLaunchHarness) containerRunCall(t *testing.T) []string {
 	return last
 }
 
+// TestLaunchRelayContainerUsesTheSetLimits: HIVE_CONTAINER_MEMORY and
+// HIVE_CONTAINER_CPUS replace the default limits of a relay's container.
+func TestLaunchRelayContainerUsesTheSetLimits(t *testing.T) {
+	h := newRelayLaunchHarness(t, "codex")
+	t.Setenv("HIVE_CONTAINER_MEMORY", "6g")
+	t.Setenv("HIVE_CONTAINER_CPUS", "3")
+
+	if err := h.launch(t); err != nil {
+		t.Fatalf("launch: %v\n%s", err, h.stderr.String())
+	}
+	var limits []string
+	for _, arg := range h.containerRunCall(t) {
+		if strings.HasPrefix(arg, "--memory=") || strings.HasPrefix(arg, "--cpus=") {
+			limits = append(limits, arg)
+		}
+	}
+	if got, want := strings.Join(limits, " "), "--memory=6g --cpus=3"; got != want {
+		t.Errorf("container limits = %q, want %q", got, want)
+	}
+}
+
+// A Bob relay saves no model, so the launch must not pick up the one this
+// shell exports for another backend: the relay would report it as Bob's.
+func TestLaunchRelayContainerBobIgnoresTheShellsModel(t *testing.T) {
+	for _, tt := range []struct{ name, saved, want string }{
+		{name: "no saved model", saved: "", want: ""},
+		{name: "saved model", saved: "bob-saved", want: "-e=AGENT_MODEL=bob-saved"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRelayLaunchHarness(t, "bob")
+			set, err := h.store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			set.Profiles[0].Relays[0].Model = tt.saved
+			if err := h.store.Save(set); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("BOB_API_KEY", "bob-key")
+			t.Setenv("AGENT_MODEL", "shell-model")
+
+			if err := h.launch(t); err != nil {
+				t.Fatalf("launch: %v\n%s", err, h.stderr.String())
+			}
+			calls := append(h.fake.find("--check-admission"), h.containerRunCall(t))
+			if len(calls) != 2 {
+				t.Fatalf("admission and relay runs = %d, want 2", len(calls))
+			}
+			for _, call := range calls {
+				got := ""
+				for _, arg := range call {
+					if strings.HasPrefix(arg, "-e=AGENT_MODEL") {
+						got = arg
+					}
+				}
+				if got != tt.want {
+					t.Errorf("model argument = %q, want %q: %v", got, tt.want, call)
+				}
+			}
+		})
+	}
+}
+
 func TestLaunchRelayContainerRunsAndCleansUp(t *testing.T) {
 	h := newRelayLaunchHarness(t, "codex")
 	t.Setenv(RelayQuotaReserveEnv, "25")

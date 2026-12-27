@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -136,5 +139,100 @@ func TestWorkflowJobTimeouts(t *testing.T) {
 		&gh.WorkflowRun{Path: gh.Ptr(".github/workflows/empty.yml"), HeadSHA: gh.Ptr("sha")})
 	if limit, ok := empty(job("mutation")); ok {
 		t.Errorf("a workflow without jobs: timeout = %v, want none", limit)
+	}
+}
+
+// A run is handed to the re-run only when GitHub's time-limit annotation was
+// actually read for it. It may sit on a later page, and a job list or an
+// annotation page that cannot be read in full leaves the run with a person.
+func TestSplitTimeLimitRuns(t *testing.T) {
+	const said = "The job has exceeded the maximum execution time of 1h0m0s"
+	const (
+		onPageTwo      = 1
+		pageTwoFails   = 2
+		jobsFail       = 3
+		jobsOverOne    = 4
+		pastTheLastOne = 5
+	)
+	nextPage := func(w http.ResponseWriter, r *http.Request, page int) {
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=%d>; rel="next"`, r.Host, r.URL.Path, page))
+	}
+	lastRunPages := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widget/actions/runs/{run}/attempts/1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("run"))
+		if id == jobsFail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if id == jobsOverOne {
+			nextPage(w, r, 2)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "jobs": []map[string]any{{
+			"id": id, "name": "mutation", "conclusion": "cancelled",
+			"started_at": "2026-12-24T12:00:00Z", "completed_at": "2026-12-24T13:00:00Z",
+		}}})
+	})
+	mux.HandleFunc("/repos/acme/widget/check-runs/{job}/annotations", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("job"))
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		page = max(page, 1)
+		message := "another annotation"
+		switch id {
+		case onPageTwo:
+			if page == 1 {
+				nextPage(w, r, 2)
+			} else {
+				message = said
+			}
+		case pageTwoFails:
+			if page > 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			nextPage(w, r, 2)
+			message = said
+		case jobsFail, jobsOverOne:
+			message = said
+		case pastTheLastOne:
+			lastRunPages++
+			if page > timeLimitAnnotationPages {
+				message = said
+			}
+			nextPage(w, r, page+1)
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"message": message}})
+	})
+	mux.HandleFunc("/repos/acme/widget/contents/.github/workflows/mutation.yml", func(w http.ResponseWriter, _ *http.Request) {
+		const workflow = "jobs:\n  mutation:\n    timeout-minutes: 60\n"
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(workflow))})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	c := newTestClient(t, server, "acme", []string{"widget"})
+
+	var cancelled []*gh.WorkflowRun
+	for _, id := range []int64{onPageTwo, pageTwoFails, jobsFail, jobsOverOne, pastTheLastOne} {
+		cancelled = append(cancelled, &gh.WorkflowRun{
+			ID: gh.Ptr(id), RunAttempt: gh.Ptr(1), Conclusion: gh.Ptr("cancelled"),
+			Path: gh.Ptr(".github/workflows/mutation.yml"), HeadSHA: gh.Ptr("sha"),
+		})
+	}
+	timedOut, rest := c.splitTimeLimitRuns(context.Background(), "acme", "widget", cancelled)
+
+	ids := func(runs []*gh.WorkflowRun) (out []int64) {
+		for _, run := range runs {
+			out = append(out, run.GetID())
+		}
+		return out
+	}
+	if got, want := ids(timedOut), []int64{onPageTwo}; !slices.Equal(got, want) {
+		t.Errorf("timed out runs = %v, want %v", got, want)
+	}
+	if got, want := ids(rest), []int64{pageTwoFails, jobsFail, jobsOverOne, pastTheLastOne}; !slices.Equal(got, want) {
+		t.Errorf("runs left with a person = %v, want %v", got, want)
+	}
+	if lastRunPages != timeLimitAnnotationPages {
+		t.Errorf("annotation pages read for one job = %d, want %d", lastRunPages, timeLimitAnnotationPages)
 	}
 }

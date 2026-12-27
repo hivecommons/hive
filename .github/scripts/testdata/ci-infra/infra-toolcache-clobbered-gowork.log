@@ -1,0 +1,56 @@
+##[group]Run ./.github/actions/go-mod-download-retry
+with:
+  working-directory: src
+  attempts: 5
+env:
+  CGO_ENABLED: 1
+  KUBERNETES_SERVICE_HOST: 
+  KUBERNETES_SERVICE_PORT: 
+  ACTIONS_CACHE_SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+  GO_CACHE_GUARD_BUILD_CACHE: job
+  GOTOOLCHAIN: local
+##[endgroup]
+##[start-action display=go mod download (retry transient proxy resets);id=__self.__run]
+##[group]Run set -uo pipefail
+[36;1mset -uo pipefail[0m
+[36;1mcase "$ATTEMPTS" in[0m
+[36;1m  ''|*[!0-9]*|0) echo "::error::attempts must be a positive integer, got '$ATTEMPTS'"; exit 2 ;;[0m
+[36;1mesac[0m
+[36;1mdelay=2[0m
+[36;1mfor i in $(seq 1 "$ATTEMPTS"); do[0m
+[36;1m  rc=0[0m
+[36;1m  go mod download || rc=$?[0m
+[36;1m  if [ "$rc" -eq 0 ]; then[0m
+[36;1m    echo "go mod download succeeded on attempt $i/$ATTEMPTS"[0m
+[36;1m    exit 0[0m
+[36;1m  fi[0m
+[36;1m  if [ "$i" -eq "$ATTEMPTS" ]; then[0m
+[36;1m    echo "::error::go mod download failed after $ATTEMPTS attempts (last rc=$rc)"[0m
+[36;1m    exit "$rc"[0m
+[36;1m  fi[0m
+[36;1m  echo "::warning::go mod download failed (attempt $i/$ATTEMPTS, rc=$rc); retrying in ${delay}s"[0m
+[36;1m  sleep "$delay"[0m
+[36;1m  delay=$((delay * 2))[0m
+[36;1mdone[0m
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+env:
+  CGO_ENABLED: 1
+  KUBERNETES_SERVICE_HOST: 
+  KUBERNETES_SERVICE_PORT: 
+  ACTIONS_CACHE_SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+  GO_CACHE_GUARD_BUILD_CACHE: job
+  GOTOOLCHAIN: local
+  ATTEMPTS: 5
+  GOFLAGS: -mod=mod
+##[endgroup]
+go: go.work requires go >= 1.27.5 (running go 1.26.12; GOTOOLCHAIN=local)
+##[warning]go mod download failed (attempt 1/5, rc=1); retrying in 2s
+go: go.work requires go >= 1.27.5 (running go 1.26.12; GOTOOLCHAIN=local)
+##[warning]go mod download failed (attempt 2/5, rc=1); retrying in 4s
+go: go.work requires go >= 1.27.5 (running go 1.26.12; GOTOOLCHAIN=local)
+##[warning]go mod download failed (attempt 3/5, rc=1); retrying in 8s
+go: go.work requires go >= 1.27.5 (running go 1.26.12; GOTOOLCHAIN=local)
+##[warning]go mod download failed (attempt 4/5, rc=1); retrying in 16s
+go: go.work requires go >= 1.27.5 (running go 1.26.12; GOTOOLCHAIN=local)
+##[error]go mod download failed after 5 attempts (last rc=1)
+##[error]Process completed with exit code 1.

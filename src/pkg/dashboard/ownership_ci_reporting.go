@@ -34,22 +34,21 @@ func init() {
 // merge verdict carries a confirmed CI reporting stall. It reads only the
 // verdict's structured observation, which the merge classifier attaches from
 // the CI evaluation itself; reason text is never parsed, because a check name
-// a contributor chose can appear in it. Today that is a contributor-lane PR
-// whose relay refusal is the stall: hive-authored, trusted-bot and
-// trusted-author PRs do not reach it. The verdict is recomputed for the PR's
+// a contributor chose can appear in it. That is a contributor-lane PR whose
+// relay refusal is the stall, or an eligible PR (the hive's own, a trusted
+// bot's or a trusted author's) whose merge waits on the stalled check. The
+// verdict is recomputed for the PR's
 // current head on every governor pass, so the row goes away by itself once a
 // pass no longer sees the stall: a rerun whose new attempt reports, a new
 // head, or the check finishing. ci-reporting-unverified (an API refusal) and
 // a mismatch still inside the grace never count: neither is a stalled
-// observation. A draft, a verdict GitHub itself blocks (a conflict), an
-// eligible verdict, a hand merge and a head the hive's review returned for
-// changes are left alone.
+// observation. A draft, a verdict GitHub itself blocks (a conflict), a hand
+// merge and a head the hive's review returned for changes are left alone.
 func prCIReportingStalledOwnership(pr github.PullRequest, verdict *github.MergeVerdict) (Ownership, bool) {
 	if verdict == nil || verdict.CIReportingStall == nil || pr.Draft || verdict.ReviewChangesRequested || verdict.HandMerge {
 		return Ownership{}, false
 	}
-	switch verdict.State {
-	case github.MergeVerdictBlocked, github.MergeVerdictEligible:
+	if verdict.State == github.MergeVerdictBlocked {
 		return Ownership{}, false
 	}
 	stall := *verdict.CIReportingStall

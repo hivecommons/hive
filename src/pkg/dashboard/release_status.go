@@ -42,7 +42,17 @@ type ReleaseChannelStatus struct {
 	// Branch is the branch this binary was built from — the same value the
 	// version menu shows. It lets the panel name what the hive is tracking when
 	// its image reference cannot be read, instead of saying only "unknown".
-	Branch          string `json:"branch,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	// DigestVerdict is the hub's digest-verifiable deployment verdict
+	// (#26127), delivered on the heartbeat policy: "verified" when the
+	// running digest this spoke reported matches the digest its tracked
+	// channel currently resolves to, "drifted" when both are known and
+	// differ. Empty for every unknown — no channel, a digest pin, a spoke
+	// too old to report its running digest, an unresolved channel, or a hub
+	// too old to compute it — and rendered as nothing, never as drift.
+	// DigestReason explains a drifted verdict.
+	DigestVerdict   string `json:"digestVerdict,omitempty"`
+	DigestReason    string `json:"digestReason,omitempty"`
 	SelectorEnabled bool   `json:"selectorEnabled"`
 	SelectorReason  string `json:"selectorReason,omitempty"`
 	SelectorDetail  string `json:"selectorDetail,omitempty"`

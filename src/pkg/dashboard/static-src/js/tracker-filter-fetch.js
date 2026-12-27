@@ -14,11 +14,20 @@
         return d && Array.isArray(d.items) ? d : null;
       } catch (e) { return null; }
     }
+    // True once this tab has loaded its saved filter. A forced re-read (a row
+    // action, a stale gate verb) clears the etag and the signature to get a
+    // fresh payload; it is not a first load, so it must not reload the filter:
+    // stageTrackerLoadFilter starts at page 1 and would take the viewer off
+    // the page they were on (hivecommons/hive#27000).
+    var _stageTrackerFilterLoaded = false;
     async function fetchStageTracker() {
       try {
+        const firstLoad = !_stageTrackerFilterLoaded;
+        _stageTrackerFilterLoaded = true;
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
-        if (!_stageTrackerSig && !_stageTrackerEtag) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
-        if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerApplyUrlFilter();
+        if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
+        if (firstLoad) stageTrackerApplyUrlFilter();
+        if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -141,6 +150,7 @@
       "effect-unknown": {"kind": "reason", "plain": "the hive did not say why", "detail": "The hive could not tell from the lane reason why the decision has not taken effect."},
       "fix-then-merge": {"kind": "rule", "plain": "the branch isn't mergeable yet", "detail": "The branch cannot merge as it is (conflicts, red CI or a missing sign-off); the hive told the author agent exactly what to fix."},
       "flaky-test": {"kind": "rule", "plain": "a flaky test, quarantined with a retry", "detail": "The failure is a flaky test: it is quarantined with a retry and a separate deflake task is filed, so it blocks nothing."},
+      "re-review-pending": {"kind": "rule", "plain": "the reviewer who asked for changes has to look again; there is nothing left to fix", "detail": "The author pushed after the change request, or the review was requested again, and nothing else is owed on this head. GitHub keeps the old change request blocking until that reviewer reviews again or a maintainer dismisses it, so sending the PR back would give a worker nothing to do. The hive recommends the re-review and keeps the PR parked; it never dismisses a person's review."},
       "fork-guard-maintainer": {"kind": "rule", "plain": "only a fork-guarded check is red; a maintainer's step, not the author's or the hive's fixer's", "detail": "Every red check on this fork PR refuses it only because its head is in a fork, and nothing else is owed. Neither the author nor the hive's fixer can turn such a check green, since both push to the fork's branch, so the hive hands the PR to neither. It recommends that a maintainer review the change, then do what the check's own message asks (run or admit it for this head, or push the branch to the base repository), or close the PR. The PR stays parked. When other items are owed too, they go to their owner as usual and the direction names the fork-guarded check as the maintainer's step after them."},
       "hive-policy": {"kind": "rule", "plain": "this changes the hive's own rules", "detail": "This changes the hive's own settings, governance or security posture; the hive only recommends and the owner confirms."},
       "hold": {"kind": "reason", "plain": "on hold; the hive does nothing until it is released", "detail": "The PR is on hold. The hive does nothing with it until a person releases the hold.", "issue_detail": "The issue is on hold. No agent claims it until a person releases the hold."},

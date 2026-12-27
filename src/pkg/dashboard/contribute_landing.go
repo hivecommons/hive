@@ -349,6 +349,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .feed-time{color:var(--text-muted);font-size:var(--fs-sm);white-space:nowrap;flex-shrink:0}
 .feed-role{color:var(--cc-accent);font-weight:500}
 .feed-cli{color:var(--text-muted);font-size:.8rem}
+.cc-loadout-model{color:var(--cc-amber);font-weight:600}
 .cc-model-why{color:var(--cc-red)}
 .cc-model-alias{color:var(--text-muted)}
 .feed-empty{padding:40px 20px;text-align:center;color:var(--text-muted);font-size:.85rem}
@@ -1053,6 +1054,21 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-army-stat.working .dot{background:var(--cc-accent)}
 .cc-army-stat.reviewing .dot{background:var(--cc-amber)}
 .cc-army-stat.idle .dot{background:var(--text-muted)}
+/* Filter and sort for the contributor card: people, status, text, order. */
+.cc-who{padding:var(--sp-4) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
+.cc-who[hidden],.clanker-shown[hidden]{display:none}
+.cc-who b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.cc-who-list{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-top:var(--sp-3)}
+.cc-army{flex-wrap:wrap;gap:var(--sp-3)}
+.cc-who button,.cc-army button{display:inline-flex;align-items:center;gap:var(--sp-3);max-width:100%%;font:inherit;color:var(--text-muted);background:none;border:1px solid var(--line-strong);border-radius:var(--r-pill);padding:var(--sp-2) var(--sp-4);cursor:pointer}
+.cc-who button{color:var(--text)}
+.cc-who button:hover,.cc-army button:hover{border-color:var(--cc-accent)}
+.cc-who button:focus-visible,.cc-army button:focus-visible,.clanker-sort select:focus-visible{outline:2px solid var(--cc-accent);outline-offset:1px}
+.cc-who button[aria-pressed="true"],.cc-army button[aria-pressed="true"]{border-color:var(--cc-accent);color:var(--text);background:color-mix(in srgb,var(--cc-accent) 18%%,transparent)}
+.cc-who img{width:20px;height:20px;border-radius:var(--r-pill);flex:none}
+.clanker-sort{display:flex;align-items:center;gap:var(--sp-4);padding:var(--sp-4) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
+.clanker-sort select{flex:1;min-width:0}
+.clanker-shown{display:flex;justify-content:space-between;gap:var(--sp-4);padding:var(--sp-3) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
 /* Clanker rows: enter pop-in / leave fade so the roster feels alive */
 @keyframes cc-popin{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
 @keyframes cc-fadeout{from{opacity:1}to{opacity:0;transform:translateX(8px)}}
@@ -1371,6 +1387,13 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
 .cc-log-body .cc-log-dur{display:block}
 .cc-log-body .ref.cc-log-err{color:var(--cc-red)}
+.cc-log-body .cc-loadout-model:not(:has(*)){display:inline-block;max-width:100%%;overflow-wrap:anywhere}
+.cc-log-none{color:var(--acmm-level-5)}
+.cc-log-why>summary{cursor:pointer;list-style:none}
+.cc-log-why>summary::-webkit-details-marker{display:none}
+.cc-log-why-more,.cc-log-why-less{color:var(--cc-accent);text-decoration:underline;text-underline-offset:2px}
+.cc-log-why[open] .cc-log-why-short,.cc-log-why[open] .cc-log-why-more,.cc-log-why:not([open]) .cc-log-why-less{display:none}
+.cc-log-why-full{overflow-wrap:anywhere}
 .cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
@@ -1393,7 +1416,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .ops-main .ops-grid{margin-top:var(--sp-0)}
 /* The rail: a self-contained chat/notifications panel that runs the tab's height.
    It sticks so the feed stays in view while the (taller) main area scrolls. */
-.ops-rail{flex:0 0 340px;position:sticky;top:0;align-self:flex-start;max-height:calc(100vh - 80px);
+.ops-rail{flex:0 0 min(var(--ops-rail-w,clamp(340px,34vw,420px)),50vw);position:sticky;top:0;align-self:flex-start;max-height:calc(100vh - 80px);
   background:var(--surface-2);border:1px solid var(--line-strong);border-radius:var(--r-lg);overflow:hidden;
   display:flex;flex-direction:column;transition:flex-basis .28s ease}
 .ops-rail-inner{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;opacity:1;transition:opacity .2s ease}
@@ -1411,6 +1434,13 @@ select.admin-act{min-width:0;max-width:100%%}
 /* Collapsed: rail narrows to a strip; the toggle label + inner feed hide; the
    chevron flips to point "open" (right) as a "show log" affordance. */
 .ops-rail.collapsed{flex-basis:44px}
+/* Drag handle on the rail's left edge; wide screens only, hidden while collapsed. */
+.ops-rail-resize{position:absolute;left:0;top:0;bottom:0;width:10px;z-index:2;cursor:col-resize;touch-action:none}
+.ops-rail-resize::before{content:"";position:absolute;left:3px;top:50%%;width:3px;height:44px;margin-top:-22px;border-radius:var(--r-sm);background:var(--text-faint)}
+.ops-rail-resize:hover::before,.ops-rail-resize:focus-visible::before,.ops-rail.resizing .ops-rail-resize::before{top:0;height:100%%;margin-top:0;background:var(--cc-accent)}
+.ops-rail-resize:focus{outline:none}
+.ops-rail.resizing{transition:none;user-select:none}
+.ops-rail.collapsed .ops-rail-resize{display:none}
 .ops-rail.collapsed .ops-rail-inner{opacity:0;pointer-events:none;height:0;overflow:hidden}
 .ops-rail.collapsed .ops-rail-toggle-label{display:none}
 .ops-rail.collapsed .ops-rail-toggle{justify-content:center;padding:9px 0}
@@ -1425,6 +1455,7 @@ select.admin-act{min-width:0;max-width:100%%}
   .ops-rail .ops-grip.ops-rail-grip{display:inline-flex}
   .ops-region>.ops-rail{margin:var(--sp-7) 0}
   .ops-rail.ops-card-ghost{position:fixed}
+  .ops-rail-resize{display:none}
 }
 @media(prefers-reduced-motion:reduce){
   .clanker-row.cc-enter,.clanker-row.cc-leave,.clanker-row.cc-landing,.cc-q-item,.cc-q-item.cc-q-enter,.cc-q-item.cc-leaving,.cc-q-item.cc-q-flip,.cc-log-line,.cc-ach,.cc-token{animation:none!important;transition:none!important}
@@ -1771,13 +1802,13 @@ select.admin-act{min-width:0;max-width:100%%}
 <option value="omp" data-install="curl -fsSL https://omp.sh/install.sh | sh" data-host-install="curl -fsSL https://omp.sh/install.sh | sh\nomp   # run once, finish provider setup with /login, then quit" data-model-flag="--model" data-default-model="">Oh My Pi</option>
 <option value="goose" data-install="" data-host-install="# Install Goose: https://github.com/block/goose/releases\n# Install Ollama: https://ollama.com/download\nollama pull llama3.2:3b\nexport GOOSE_PROVIDER=ollama GOOSE_MODEL=llama3.2:3b" data-model-flag="" data-default-model="">Goose</option>
 <option value="litellm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# Your own LiteLLM proxy — exported locally, never sent to the hive\nexport HIVE_LITELLM_ENDPOINT=https://your-litellm-host:4000\nexport ANTHROPIC_API_KEY=sk-your-inference-key  # if your proxy requires inference authentication\n# Optionally set a separate HIVE_LITELLM_API_KEY for the relay's /model/info lookup.">LiteLLM (Claude Code + your proxy)</option>
-<option value="openrouter" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# OpenRouter — Claude Code routed through OpenRouter (litellm backend)\nexport HIVE_LITELLM_ENDPOINT=https://openrouter.ai/api/v1\nexport ANTHROPIC_API_KEY=sk-or-...  # your OpenRouter inference key\n# Pick a model with the Model field above — any OpenRouter model ID works,\n# e.g. anthropic/claude-sonnet-4 (exported as AGENT_MODEL)">OpenRouter (Claude Code + your key)</option>
-<option value="vllm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# vLLM — self-hosted OpenAI-compatible server\nexport HIVE_LITELLM_ENDPOINT=http://your-vllm-host:8000/v1\nexport ANTHROPIC_API_KEY=sk-your-vllm-key  # only if your server needs one">vLLM (self-hosted)</option>
-<option value="llm-d" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# llm-d — self-hosted OpenAI-compatible endpoint\nexport HIVE_LITELLM_ENDPOINT=http://your-llm-d-host:8000/v1\nexport ANTHROPIC_API_KEY=sk-your-llm-d-key  # only if your endpoint needs one">llm-d (self-hosted)</option>
+<option value="openrouter" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# OpenRouter — Claude Code routed through OpenRouter (litellm backend)\nexport HIVE_LITELLM_ENDPOINT=https://openrouter.ai/api\nexport ANTHROPIC_API_KEY=sk-or-...  # your OpenRouter inference key\n# Pick a model with the Model field above — any OpenRouter model ID works,\n# e.g. anthropic/claude-sonnet-4 (exported as AGENT_MODEL)">OpenRouter (Claude Code + your key)</option>
+<option value="vllm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# vLLM — self-hosted OpenAI-compatible server\nexport HIVE_LITELLM_ENDPOINT=http://your-vllm-host:8000\nexport ANTHROPIC_AUTH_TOKEN=your-vllm-key  # only if your server was started with --api-key">vLLM (self-hosted)</option>
+<option value="llm-d" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# llm-d — self-hosted OpenAI-compatible endpoint\nexport HIVE_LITELLM_ENDPOINT=http://your-llm-d-host:8000\nexport ANTHROPIC_API_KEY=sk-your-llm-d-key  # only if your endpoint needs one">llm-d (self-hosted)</option>
 <option value="bob" data-install="" data-host-install="curl -fsSL https://bob.ibm.com/download/bobshell.sh | bash" data-model-flag="" data-default-model="" data-env="# Bob (IBM bobshell) — get a key at https://bob.ibm.com (Scope: Inference).\n# Exported locally, never sent to the hive.\nexport BOBSHELL_API_KEY=your-bob-api-key">Bob</option>
-<option value="watsonx" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# IBM watsonx.ai — OpenAI-compatible gateway, bring your own project + key.\n# watsonx auth is an IAM-minted JWT, not a raw bearer key — your local\n# Claude-Code setup or a small local proxy handles the token exchange.\n# Exported locally, never sent to the hive.\nexport HIVE_LITELLM_ENDPOINT=https://us-south.ml.cloud.ibm.com/ml/gateway/v1\nexport ANTHROPIC_API_KEY=your-ibm-cloud-api-key\nexport WATSONX_PROJECT_ID=your-watsonx-project-id">watsonx.ai (IBM Granite + your key)</option>
+<option value="watsonx" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# IBM watsonx.ai — needs your own proxy (LiteLLM, for example) in front of it.\n# Claude Code cannot call the watsonx gateway directly: the gateway takes an\n# IAM-minted JWT, not a raw API key, and OpenAI-style requests, not Anthropic ones.\n# Do not use https://us-south.ml.cloud.ibm.com/ml/gateway/v1 as the endpoint here.\n# Your IBM Cloud API key and WATSONX_PROJECT_ID go in the proxy settings.\n# Give the proxy address without /v1: Claude Code adds it.\n# Exported locally, never sent to the hive.\nexport HIVE_LITELLM_ENDPOINT=http://your-watsonx-proxy:4000\nexport ANTHROPIC_API_KEY=sk-your-proxy-key  # only if your proxy needs one">watsonx.ai (IBM Granite + your key)</option>
 <option value="agy" data-install="" data-host-install="# Antigravity CLI (Google): https://antigravity.google/product/antigravity-cli\nbrew install --cask antigravity-cli\nagy   # sign in once with your Google account, interactively, then exit" data-model-flag="--model" data-default-model="" data-env="# Optional: agy effort — REQUIRED alongside a model, or agy ignores the model.\n# export AGENT_REASONING_EFFORT=low   # low|medium|high\n# agy has no OS-level sandbox (see the confinement note below): local mode\n# refuses to launch unless you set the escape hatch below, and container mode\n# is the boundary that actually applies.\n# export HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1   # local mode only; opts OUT of the container boundary">Antigravity (agy)</option>
-<option value="openhands" data-install="" data-host-install="uv tool install openhands --python 3.12\n# Optional: run openhands once interactively to persist credentials under ~/.openhands/settings.json" data-model-flag="--model" data-default-model="" data-env="# OpenHands CLI — new/experimental, headless-only.\n# API-key path (preferred for headless):\nexport LLM_API_KEY=your-provider-key\n# Optional OpenAI-compatible base URL:\n# export LLM_BASE_URL=https://your-gateway.example.com/v1\n# Pick any LiteLLM-style model id with the Model field above; Hive maps AGENT_MODEL to LLM_MODEL.\n# OpenHands has no Hive-wired sandbox on this path and the stock contributor image does not ship it.\n# Host mode refuses unless you intentionally opt in:\n# export HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1">OpenHands (new experimental)</option>
+<option value="openhands" data-install="" data-host-install="uv tool install openhands --python 3.12\n# Optional: run openhands once interactively to persist credentials under ~/.openhands/agent_settings.json" data-model-flag="--model" data-default-model="" data-env="# OpenHands CLI — new/experimental, headless-only.\n# API-key path (preferred for headless):\nexport LLM_API_KEY=your-provider-key\n# Optional OpenAI-compatible base URL:\n# export LLM_BASE_URL=https://your-gateway.example.com/v1\n# Pick any LiteLLM-style model id with the Model field above; Hive maps AGENT_MODEL to LLM_MODEL.\n# OpenHands has no Hive-wired sandbox on this path and the stock contributor image does not ship it.\n# Host mode refuses unless you intentionally opt in:\n# export HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1">OpenHands (new experimental)</option>
 <option value="other" data-install="" data-host-install="# Install your CLI tool" data-model-flag="" data-default-model="">Other (host only)</option>
 </select>
 </span>
@@ -2405,12 +2436,19 @@ update();  // initial paint: copy block + branded UI in sync from first load
 <div class="ops-card card-accent" data-ops-card="clankers">
 <div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Connected contributor agents (ClankeR) card" aria-pressed="false">⠿</button><span class="feed-dot"></span><h3>Connected contributor agents (ClankeR)</h3><span class="ops-card-count count-strong" id="clanker-count"></span><!-- 7-day fleet-size trend (#persistent-history) --><span class="spark spark-inline" id="spark-fleet" title="Connected contributor agents (ClankeR), last 7 days (hourly)"></span></div>
 <!-- Army roster header: live count + at-a-glance status split, fed by the fleet snapshot. -->
-<div class="cc-army" id="cc-army">
-  <span style="color:var(--text);font-weight:600">Your army</span>
-  <span class="cc-army-stat working"><span class="dot"></span><b id="cc-army-working">0</b>&nbsp;working</span>
-  <span class="cc-army-stat reviewing"><span class="dot"></span><b id="cc-army-reviewing">0</b>&nbsp;reviewing</span>
-  <span class="cc-army-stat idle"><span class="dot"></span><b id="cc-army-idle">0</b>&nbsp;idle</span>
+<div class="cc-who" id="cc-who" hidden></div>
+<div class="cc-army" id="cc-army" role="group" aria-label="Your army: show only relays with this status">
+  <button type="button" class="cc-army-stat working" data-status="working" aria-pressed="false"><span class="dot"></span><b id="cc-army-working">0</b>&nbsp;working</button>
+  <button type="button" class="cc-army-stat reviewing" data-status="reviewing" aria-pressed="false"><span class="dot"></span><b id="cc-army-reviewing">0</b>&nbsp;reviewing</button>
+  <button type="button" class="cc-army-stat idle" data-status="idle" aria-pressed="false"><span class="dot"></span><b id="cc-army-idle">0</b>&nbsp;idle</button>
 </div>
+<div class="cc-q-search" id="clanker-search-wrap">
+  <span class="cc-q-search-ic" aria-hidden="true">&#x1F50D;</span>
+  <input type="text" id="clanker-search" placeholder="Name, role, model, repo or #number" aria-label="Filter contributor agents" autocomplete="off" spellcheck="false">
+  <button type="button" class="hv-btn btn-icon btn-sm cc-q-search-clear" id="clanker-search-clear" aria-label="Clear filter" title="Clear filter">&times;</button>
+</div>
+<label class="clanker-sort">Sort <select class="hv-btn btn-secondary btn-sm" id="clanker-sort"><option value="oldest">Longest connected</option><option value="newest">Newest connected</option><option value="status">Working first</option><option value="name">Name</option></select></label>
+<div class="clanker-shown" id="clanker-shown" hidden><span id="clanker-shown-text"></span><button type="button" class="clanker-link" id="clanker-show-all">Show all</button></div>
 <div id="clanker-list"><div class="ops-empty">Loading fleet&hellip;</div></div>
 </div>
 <div class="ops-card mt-7" data-ops-card="pipeline">
@@ -2588,6 +2626,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="ops-filters" role="tablist">
 <button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="new" title="Fresh work running now: an issue a contributor agent or hive agent is working on, not a PR repair or a review">New work</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done</button>
@@ -2772,6 +2811,7 @@ It clears automatically when the period elapses. An operator can shorten or disa
      are unchanged — they were only relocated. aria-expanded on the toggle tracks
      the open/collapsed state for assistive tech. -->
 <aside class="ops-rail" id="ops-rail" data-ops-card="log" aria-label="Live Activity">
+<div class="ops-rail-resize" id="ops-rail-resize" role="separator" aria-orientation="vertical" aria-controls="ops-rail" aria-label="Resize Live Activity log" tabindex="0" title="Drag to resize, double-click to reset"></div>
 <button type="button" class="ops-rail-toggle" id="ops-rail-toggle" aria-expanded="true" aria-controls="ops-rail" title="Collapse log">
   <span class="ops-rail-chevron" aria-hidden="true">&rsaquo;</span>
   <span class="ops-rail-toggle-label">Log</span>
@@ -2971,6 +3011,7 @@ var ADMIN_COOLDOWN_MIN_HOURS=1;
 var ADMIN_COOLDOWN_MAX_HOURS=8760;
 var ccActivity=[];       // chronological (oldest→newest) activity backlog for the rail
 var ccActivitySeen={};   // dedupe set keyed by ccActivityKey(); shared by poll + SSE
+var ccOpenReasons={};    // Live activity reasons the viewer opened, keyed by ccActivityKey()
 // Operations card layout (#23648): a direct /contribute/operations load runs
 // initOpsCardLayout from the deep-link activateTab call during script eval, so the
 // template and drag state must be assigned here, not beside the layout functions.
@@ -2984,9 +3025,17 @@ var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
 var OPS_FOLD_KEY='hive.ops.folded';
 var opsCardFoldingInit=false;
 var OPS_RAIL_SLOT_KEY='hive.ops.rail-slot';
+var OPS_RAIL_WIDTH_KEY='hive.ops.rail-width';
+var OPS_RAIL_WIDTH_MIN=300;
+var OPS_RAIL_WIDTH_STEP=20;
+var opsRailDrag=null;
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
+var OPS_RAIL_KEY='hive.ops.devlog.collapsed';
+var opsRailInit=false;
+var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
+var opsCollapsiblePanelsInit=false;
 // Null-guarded addEventListener: a missing element (not yet parsed, or a markup
 // change) must never throw at script-eval time — an uncaught throw here aborts the
 // rest of this inline block and un-initializes everything below it (the exact crash
@@ -3139,6 +3188,7 @@ function activateTab(t,push){
     // The dev-log rail collapse/persist wiring is independent too: a throw here must
     // not abort fleet hydration or the SSE feed.
     try{initOpsRail();}catch(e){console.error('initOpsRail failed',e);}
+    try{initOpsRailResize();}catch(e){console.error('initOpsRailResize failed',e);}
     try{initOpsCollapsiblePanels();}catch(e){console.error('initOpsCollapsiblePanels failed',e);}
     try{initOpsCardFolding();}catch(e){console.error('initOpsCardFolding failed',e);}
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
@@ -3153,9 +3203,21 @@ function activateTab(t,push){
     try{ccLoadWall();ccInitWallForm();}catch(e){console.error('ccLoadWall failed',e);}
     // Collapsed by default (#10919): fetch only once the panel is open, so a
     // viewer who never expands it does not pay for the request on every load.
-    try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
-    try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
-    try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    // Deferred by one microtask: on a direct /contribute/operations load this
+    // block runs from the deep-link activateTab while the script is still
+    // evaluating (#27159), before the vars these loaders read a few thousand
+    // lines below get their values. Called at that point, effSampleQuery threw
+    // on the unassigned effectiveModelsSample and the outcomes fetch ran with
+    // window=undefined and a NaN seq that the later contributorOutcomesSeq=0
+    // assignment discarded, so both panels stuck on their Loading placeholder.
+    // A microtask runs only once the script has finished evaluating and every
+    // var holds its value; a click can never reach here mid-eval, so nothing
+    // else changes timing.
+    Promise.resolve().then(function(){
+      try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
+      try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
+      try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
+    });
   }
   // Leaderboard hydrates client-side on first open — read-only, no role gate.
   // The standings and the standing strip are independent: a throw in one must
@@ -3426,7 +3488,8 @@ function effectiveDifficultyCell(x){
 }
 function effectiveIssueQualityCell(x){
   var m=x.issue_quality_mix;if(!m)return '—';
-  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+Number(m.unknown||0)+' unknown</div>';
+  var given=Number(m.code_given||0);
+  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+(given?given+' gave the code · ':'')+Number(m.unknown||0)+' unknown</div>';
 }
 function effectiveScoreCell(x){
   var adj=effectiveModelsSort==='adjusted';
@@ -6283,6 +6346,8 @@ function renderClankers(list){
   // "which labels to target, and who" summary. Independent of the row render below so
   // a malformed row can't leave the roster stuck on "Loading…".
   try{ccRenderInterestRoster(list);}catch(e){console.error('interest roster render failed',e);}
+  // typeof: some node render tests run this function without the filter code.
+  if(typeof clankerToolsSync==='function')clankerToolsSync(list);
   if(!el)return;
   // Keep drafts, focus and selection intact across fleet polls, including disconnects.
   // Summaries above stay live; only the cards wait until the last form closes, or
@@ -6290,6 +6355,10 @@ function renderClankers(list){
   if(el.querySelector('.op-msg-form')||ccPaneSelectionActive(el)){ccDeferredClankers=list;return;}
   ccDeferredClankers=null;
   if(!list.length){el.innerHTML='<div class="ops-empty">No contributor agents connected right now.</div>';return;}
+  if(typeof clankerView==='function'){
+    list=clankerView(list);
+    if(!list.length){el.innerHTML='<div class="ops-empty">No connected relay matches this filter.</div>';return;}
+  }
   var paneScrolls=ccPaneScrollsRead(el);
   el.innerHTML=list.map(function(c){return clankerCardHTML(c);}).join('');
   ccPaneScrollsRestore(el,paneScrolls);
@@ -6316,10 +6385,13 @@ function clankerBodySections(blocks){
 // ccOpenPanes exactly as the inline code did.
 function clankerCardHTML(c){
   var user=c.github_username||c.contributor_id||'contributor agent';
-  // Row key: the data-clanker attribute and the pane's open-state key. Declared
-  // first because the pane block below reads it; a later var left it undefined
+  // Row key: the data-clanker attribute, and paneKey's fallback. Both are declared
+  // first because the pane block below reads paneKey; a later var left it undefined
   // there, so an open pane closed on every 4-second poll.
   var key=(c.github_username||c.contributor_id||'').toLowerCase();
+  // Open panels are remembered per relay: one person can have many connected.
+  // Hubs older than relay_key fall back to the person.
+  var paneKey=c.relay_key||key;
   var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
   // Trust tier is now surfaced as a compact medallion beside the identity (below),
   // so drop it from the middot sub-line to avoid duplicating the same string.
@@ -6370,7 +6442,7 @@ function clankerCardHTML(c){
   // this snapshot since #2547 and was never drawn. Plus a link that fills the
   // run-history lookup below with this login, which is where the record of
   // EVERY run (not just the last failure) lives.
-  var failLine=clankerFailureLine(c.last_failure,key);
+  var failLine=clankerFailureLine(c.last_failure,paneKey);
   var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
   // #22612: console history stays reachable after a handoff, revocation or
   // reconnect; the read itself is read-write/owner gated server-side.
@@ -6379,13 +6451,13 @@ function clankerCardHTML(c){
   // "Relay details" disclosure, whose open state survives the fleet poll
   // through ccOpenPanes like the agent pane. Run history stays visible.
   var relayBody=clankerReworkDetailLine(c)+capsLine+knowLine+interestsLine+consLink;
-  var relayKey=key+':relay';
+  var relayKey=paneKey+':relay';
   var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
   var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
   // The agent's terminal, as the relay last reported it, while a task is in
   // flight. Server-gated: the field is absent for a viewer the hub does not
   // admit, and then nothing renders — no "sign in" nag on every row.
-  var paneBlock=clankerPaneBlock(c.pane_tail,key);
+  var paneBlock=clankerPaneBlock(c.pane_tail,paneKey);
   // #2534: owner/read-write get per-contributor admin actions wired to the
   // EXISTING endpoints — set trust tier / promote (PUT /api/contributors/{id}/trust),
   // revoke (POST .../revoke), remove (DELETE .../{id}). Hidden for read viewers.
@@ -6411,7 +6483,7 @@ function clankerCardHTML(c){
     // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
     // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
     // confirm dialogs), whose open state survives the poll.
-    var menuKey=key+':menu';
+    var menuKey=paneKey+':menu';
     var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
       '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
       '<div class="clanker-menu-items">'+requeueBtn+
@@ -6654,6 +6726,114 @@ function ccUpdateArmy(list){
   var next={};(list||[]).forEach(function(c){var k=(c.github_username||c.contributor_id||'').toLowerCase();if(k)next[k]=true;});
   ccKnownClankers=next;
 }
+// Filter and sort for the contributor card. A view only: it changes which cards
+// this viewer sees and in what order, never the fleet. Not saved, so a reload
+// always shows every relay.
+var clankerFilter={q:'',who:'',status:'',sort:'oldest',allWho:false};
+var clankerLastList=[];
+var CLANKER_WHO_MAX=8;
+function clankerOwnerKey(c){return String(c.github_username||c.contributor_id||'').toLowerCase();}
+// Same rule as ccUpdateArmy and the status pill in clankerCardHTML.
+function clankerStatus(c){
+  if(c.current_task)return /review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||''))?'reviewing':'working';
+  return c.in_flight&&c.in_flight.length?'working':'idle';
+}
+function clankerHaystack(c){
+  var parts=[c.github_username,c.contributor_id,c.role,c.cli_backend,c.model,c.resolved_model];
+  [c.current_task].concat(c.in_flight||[]).forEach(function(it){
+    if(it)parts.push((it.repo||'')+'#'+(it.number||''),it.title);
+  });
+  return parts.filter(Boolean).join(' ').toLowerCase();
+}
+function clankerFilterOn(){return !!(clankerFilter.q.trim()||clankerFilter.who||clankerFilter.status);}
+// clankerView returns the relays to draw, filtered and sorted. Every word of
+// the search must match. The hub sends the list longest connected first, and
+// Array sort is stable, so ties keep that order.
+function clankerView(list){
+  var f=clankerFilter,words=f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  var out=(list||[]).filter(function(c){
+    if(f.who&&clankerOwnerKey(c)!==f.who)return false;
+    if(f.status&&clankerStatus(c)!==f.status)return false;
+    if(!words.length)return true;
+    var hay=clankerHaystack(c);
+    return words.every(function(w){return hay.indexOf(w)>=0;});
+  });
+  var rank={working:0,reviewing:1,idle:2};
+  if(f.sort==='newest')out.sort(function(a,b){return (Date.parse(b.connected_at)||0)-(Date.parse(a.connected_at)||0);});
+  if(f.sort==='status')out.sort(function(a,b){return rank[clankerStatus(a)]-rank[clankerStatus(b)];});
+  if(f.sort==='name')out.sort(function(a,b){return clankerOwnerKey(a).localeCompare(clankerOwnerKey(b));});
+  return out;
+}
+// clankerWhoHTML is the summary at the top of the card: how many people and
+// relays are connected, then one button per person, most relays first. Past
+// CLANKER_WHO_MAX people the rest sit behind "+N more"; the chosen person is
+// always shown.
+function clankerWhoHTML(list){
+  var by={},people=[];
+  (list||[]).forEach(function(c){
+    var k=clankerOwnerKey(c);if(!k)return;
+    if(!by[k]){by[k]={key:k,user:c.github_username||'',name:c.github_username||c.contributor_id,n:0,busy:0};people.push(by[k]);}
+    by[k].n++;
+    if(clankerStatus(c)!=='idle')by[k].busy++;
+  });
+  if(!people.length)return '';
+  people.sort(function(a,b){return b.n-a.n||a.key.localeCompare(b.key);});
+  var shown=people.filter(function(p,i){return clankerFilter.allWho||i<CLANKER_WHO_MAX||p.key===clankerFilter.who;});
+  var html=shown.map(function(p){
+    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy">'+
+      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+' <b>'+p.n+'</b></button>';
+  }).join('');
+  if(people.length>CLANKER_WHO_MAX)html+='<button type="button" data-who-more="1">'+(clankerFilter.allWho?'Show fewer':'+'+(people.length-shown.length)+' more')+'</button>';
+  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+'</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
+}
+// clankerToolsSync updates everything above the list. The people buttons are
+// only rewritten when they changed, so the 4-second poll does not take
+// keyboard focus away from them.
+var clankerWhoLast='';
+function clankerToolsSync(list){
+  var who=document.getElementById('cc-who');
+  if(who){
+    var html=clankerWhoHTML(list);
+    if(html!==clankerWhoLast){who.innerHTML=html;clankerWhoLast=html;}
+    who.hidden=!html;
+  }
+  document.querySelectorAll('#cc-who [data-who]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-who')===clankerFilter.who?'true':'false');});
+  document.querySelectorAll('#cc-army [data-status]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-status')===clankerFilter.status?'true':'false');});
+  var wrap=document.getElementById('clanker-search-wrap');
+  if(wrap)wrap.classList.toggle('has-text',!!clankerFilter.q);
+  var bar=document.getElementById('clanker-shown'),txt=document.getElementById('clanker-shown-text');
+  if(bar)bar.hidden=!clankerFilterOn();
+  if(txt)txt.textContent='Showing '+clankerView(list).length+' of '+(list||[]).length;
+}
+// clankerFilterToggle picks a person or a status; picking it again clears it.
+function clankerFilterToggle(field,value){
+  clankerFilter[field]=clankerFilter[field]===value?'':value;
+  renderClankers(clankerLastList);
+}
+function clankerSearchSet(q){
+  var input=document.getElementById('clanker-search');
+  if(input&&input.value!==q)input.value=q;
+  clankerFilter.q=q;
+  renderClankers(clankerLastList);
+}
+onEl('cc-who','click',function(e){
+  var b=e.target.closest('button');if(!b)return;
+  if(b.hasAttribute('data-who-more')){
+    clankerFilter.allWho=!clankerFilter.allWho;
+    renderClankers(clankerLastList);
+    var more=document.querySelector('#cc-who [data-who-more]');if(more)more.focus();
+    return;
+  }
+  clankerFilterToggle('who',b.getAttribute('data-who'));
+});
+onEl('cc-army','click',function(e){
+  var b=e.target.closest('button');if(b)clankerFilterToggle('status',b.getAttribute('data-status'));
+});
+onEl('clanker-search','input',function(e){clankerSearchSet(e.target.value);});
+onEl('clanker-search-clear','click',function(){clankerSearchSet('');var i=document.getElementById('clanker-search');if(i)i.focus();});
+onEl('clanker-sort','change',function(e){clankerFilter.sort=e.target.value;renderClankers(clankerLastList);});
+onEl('clanker-show-all','click',function(){clankerFilter.who='';clankerFilter.status='';clankerSearchSet('');});
+
 // ccRenderInterestRoster (#2637) builds the OWNER-facing aggregate: for each label
 // any connected contributor subscribes to, show the label + how many contributors
 // want it + who — so the owner can label matching issues to route work. Aggregated
@@ -6702,6 +6882,7 @@ function ccRenderInterestRoster(list){
 function workMatchesFilter(w){
   if(currentFilter==='all')return true;
   if(currentFilter==='active')return w.status==='in-progress';
+  if(currentFilter==='new')return workIsNew(w);
   if(currentFilter==='rework')return workIsRework(w);
   if(currentFilter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
   if(currentFilter==='done')return w.status==='done';
@@ -6714,6 +6895,15 @@ function workIsRework(w){
   if(!w||w.status!=='in-progress')return false;
   if(w.who==='hive'&&(w.activity==='rework'||w.activity==='ci_repair'))return true;
   return w.work_kind==='rework'||w.kind==='fix-pr';
+}
+// workIsNew selects fresh work running now for the New work filter: a
+// contributor's issue task or a hive agent fixing an item, unless it is a
+// repair. It checks the kind too, because the hub marks every task that is not
+// a repair work_kind=new. A task resumed after a reconnect can have no kind.
+function workIsNew(w){
+  if(!w||w.status!=='in-progress'||workIsRework(w))return false;
+  if(w.who==='hive')return w.activity==='fixing';
+  return !w.kind||w.kind==='issue';
 }
 // workMatchesScope is the identity half of the Fleet work filter (#6945). The
 // comparison is the SAME one lbRow makes to highlight the viewer's own row in
@@ -7311,7 +7501,8 @@ async function opsPoll(){
     syncGrantableAgentRoles(data&&data.policy);
     syncAssignableAgentRoles(data&&data.policy);
     // Each panel renders independently — one failing does not block the others.
-    safeRender('clankers',function(){renderClankers((data&&data.clankers)||[]);});
+    clankerLastList=(data&&data.clankers)||[];
+    safeRender('clankers',function(){renderClankers(clankerLastList);});
     safeRender('work',function(){renderWork((data&&data.work)||[]);});
     safeRender('policy',function(){renderPolicy(data&&data.policy);});
     // Cooldown / in-flight tallies (#2649 companion): stash the read-only counts
@@ -8409,7 +8600,7 @@ function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[
 function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}opsRailWriteSlot();}
 function opsLayoutNormalize(saved){var valid=opsLayoutAllIds(),seen={},out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var arr=saved&&Array.isArray(saved[r])?saved[r]:[];arr.forEach(function(id){if(valid.indexOf(id)<0||seen[id]||!opsLayoutRegionAllowed(id,r))return;seen[id]=true;out[r].push(id);});});OPS_LAYOUT_REGIONS.forEach(function(r){OPS_LAYOUT_TEMPLATE[r].forEach(function(id){if(!seen[id]){seen[id]=true;out[r].push(id);}});});return out;}
 function opsApplyLayout(layout){OPS_LAYOUT_REGIONS.forEach(function(r){var region=opsRegionEl(r);if(!region)return;(layout[r]||[]).forEach(function(id){var card=opsCardEl(id);if(card)region.appendChild(card);});});}
-function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsLayoutAnnounce('Operations card layout reset to the default order.');}
+function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsRailWidthReset();opsLayoutAnnounce('Operations card layout reset to the default order.');}
 function opsResetCard(card){if(!card)return;if(card.getAttribute('data-ops-card')==='log'){try{localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsRailPlace();opsLayoutAnnounce('Live Activity returned to its default slot.');return;}var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
 function opsLayoutSlot(region,x,y,skip){var cards=Array.prototype.filter.call(region.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(c){return c!==skip;});if(!cards.length)return {region:region,before:null};var vertical=window.matchMedia&&matchMedia('(max-width:900px)').matches;var best=null,bestDist=Infinity;cards.forEach(function(card){var rect=card.getBoundingClientRect(),before=vertical?y<(rect.top+rect.height/2):y<(rect.top+rect.height/2);var anchor=before?rect.top:rect.bottom,dist=Math.abs(y-anchor)+Math.abs(x-(rect.left+rect.width/2));if(dist<bestDist){bestDist=dist;best={region:region,before:before?card:card.nextElementSibling};}});return best||{region:region,before:null};}
 function opsNearestRegion(x,y,card){var id=card&&card.getAttribute('data-ops-card'),regions=OPS_LAYOUT_REGIONS.map(opsRegionEl).filter(function(r){return r&&opsLayoutRegionAllowed(id,r.getAttribute('data-ops-region'));}),best=null,bestDist=Infinity;regions.forEach(function(r){var rect=r.getBoundingClientRect();var cx=Math.max(rect.left,Math.min(x,rect.right)),cy=Math.max(rect.top,Math.min(y,rect.bottom));var dx=x-cx,dy=y-cy,dist=dx*dx+dy*dy;if(dist<bestDist){bestDist=dist;best=r;}});return best||opsRegionEl('main');}
@@ -8420,6 +8611,39 @@ function opsRailSlotNow(){var rail=document.getElementById('ops-rail');if(!rail|
 function opsRailReadSlot(){try{var raw=localStorage.getItem(OPS_RAIL_SLOT_KEY),s=raw?JSON.parse(raw):null;if(s&&OPS_LAYOUT_REGIONS.indexOf(s.region)>=0)return s;}catch(e){}return null;}
 function opsRailWriteSlot(){var s=opsRailSlotNow();if(!s)return;try{localStorage.setItem(OPS_RAIL_SLOT_KEY,JSON.stringify(s));}catch(e){}}
 function opsRailPlace(){var rail=document.getElementById('ops-rail'),shell=document.getElementById('ops-shell');if(!rail||!shell)return;if(!opsRailNarrow()){if(rail.parentElement!==shell)shell.appendChild(rail);return;}var s=opsRailReadSlot(),region=opsRegionEl(s?s.region:'wide');if(!region)return;var after=s&&s.after?opsCardEl(s.after):null;if(s&&s.after===null)region.insertBefore(rail,region.firstElementChild);else if(after&&after.parentElement===region)after.insertAdjacentElement('afterend',rail);else region.appendChild(rail);}
+// Live Activity width: dragged on wide screens, stored in px per browser. The
+// CSS caps it at half the window, so the saved value survives a small window.
+function opsRailWidthMax(){return Math.max(OPS_RAIL_WIDTH_MIN,Math.floor(window.innerWidth/2));}
+function opsRailWidthDefault(){return Math.round(Math.min(420,Math.max(340,window.innerWidth*0.34)));}
+function opsRailWidthRead(){try{var w=parseInt(localStorage.getItem(OPS_RAIL_WIDTH_KEY),10);return w>=OPS_RAIL_WIDTH_MIN?w:null;}catch(e){return null;}}
+function opsRailWidthWrite(w){try{if(w===null)localStorage.removeItem(OPS_RAIL_WIDTH_KEY);else localStorage.setItem(OPS_RAIL_WIDTH_KEY,String(w));}catch(e){}}
+function opsRailWidthClamp(w){return Math.round(Math.max(OPS_RAIL_WIDTH_MIN,Math.min(opsRailWidthMax(),w)));}
+function opsRailWidthApply(w){
+  var rail=document.getElementById('ops-rail'),handle=document.getElementById('ops-rail-resize');if(!rail||!handle)return;
+  if(w===null)rail.style.removeProperty('--ops-rail-w');else rail.style.setProperty('--ops-rail-w',w+'px');
+  handle.setAttribute('aria-valuemin',String(OPS_RAIL_WIDTH_MIN));
+  handle.setAttribute('aria-valuemax',String(opsRailWidthMax()));
+  handle.setAttribute('aria-valuenow',String(opsRailWidthClamp(w===null?opsRailWidthDefault():w)));
+}
+function opsRailWidthReset(){opsRailWidthWrite(null);opsRailWidthApply(null);}
+function initOpsRailResize(){
+  var rail=document.getElementById('ops-rail'),handle=document.getElementById('ops-rail-resize');if(!rail||!handle)return;
+  opsRailWidthApply(opsRailWidthRead());
+  function end(save){if(!opsRailDrag)return;var d=opsRailDrag;opsRailDrag=null;rail.classList.remove('resizing');if(save&&d.width!==null)opsRailWidthWrite(d.width);else opsRailWidthApply(opsRailWidthRead());}
+  handle.addEventListener('pointerdown',function(ev){if(ev.button)return;ev.preventDefault();handle.focus();opsRailDrag={x:ev.clientX,start:rail.getBoundingClientRect().width,width:null};rail.classList.add('resizing');try{handle.setPointerCapture(ev.pointerId);}catch(e){}});
+  handle.addEventListener('pointermove',function(ev){if(!opsRailDrag||ev.clientX===opsRailDrag.x&&opsRailDrag.width===null)return;opsRailDrag.width=opsRailWidthClamp(opsRailDrag.start+opsRailDrag.x-ev.clientX);opsRailWidthApply(opsRailDrag.width);});
+  handle.addEventListener('pointerup',function(){end(true);});
+  handle.addEventListener('pointercancel',function(){end(false);});
+  handle.addEventListener('dblclick',function(ev){ev.preventDefault();opsRailWidthReset();});
+  handle.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape'){end(false);return;}
+    if(ev.key!=='ArrowLeft'&&ev.key!=='ArrowRight')return;
+    ev.preventDefault();
+    var saved=opsRailWidthRead(),now=opsRailWidthClamp(saved===null?opsRailWidthDefault():saved);
+    var next=opsRailWidthClamp(now+(ev.key==='ArrowLeft'?OPS_RAIL_WIDTH_STEP:-OPS_RAIL_WIDTH_STEP));
+    opsRailWidthWrite(next);opsRailWidthApply(next);
+  });
+}
 function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.removeAttribute('id');ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}
 function opsDragMove(ev){if(!opsDragState)return;var x=ev.clientX-opsDragState.dx,y=ev.clientY-opsDragState.dy;opsDragState.ghost.style.setProperty('--ops-ghost-x',x+'px');opsDragState.ghost.style.setProperty('--ops-ghost-y',y+'px');var region=opsNearestRegion(ev.clientX,ev.clientY,opsDragState.card),slot=opsLayoutSlot(region,ev.clientX,ev.clientY,opsDragState.card);opsDragState.slot=slot;opsMoveIndicator(slot);}
 function opsEndDrag(save){if(!opsDragState)return;var st=opsDragState;opsClearIndicator();if(st.ghost&&st.ghost.parentElement)st.ghost.parentElement.removeChild(st.ghost);st.card.classList.remove('ops-drag-source');st.grip.setAttribute('aria-pressed','false');if(save&&st.slot&&st.slot.region){if(st.slot.before)st.slot.region.insertBefore(st.card,st.slot.before);else st.slot.region.appendChild(st.card);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(st.card)+' moved.');}else{opsLayoutAnnounce('Move cancelled.');}opsDragState=null;}
@@ -8432,12 +8656,8 @@ function initOpsCardLayout(){if(opsLayoutInit)return;var tab=document.getElement
 // otherwise. On first ever load the key is absent so the rail is EXPANDED. Guarded
 // against a throwing/blocked localStorage (private mode, quota) — the rail still
 // works, it just won't remember across loads.
-var OPS_RAIL_KEY='hive.ops.devlog.collapsed';
-var opsRailInit=false;
 function ccRailRead(){try{return localStorage.getItem(OPS_RAIL_KEY)==='1';}catch(e){return false;}}
 function ccRailWrite(collapsed){try{if(collapsed)localStorage.setItem(OPS_RAIL_KEY,'1');else localStorage.removeItem(OPS_RAIL_KEY);}catch(e){}}
-var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
-var opsCollapsiblePanelsInit=false;
 // A section whose toggle carries data-ops-default-collapsed starts collapsed and
 // stores an explicit '0' when opened, so the open state survives a reload
 // (#10919). Every other section keeps the original contract: '1' = collapsed,
@@ -8719,8 +8939,9 @@ function ccFormatLoadout(e,cls){
   var text='via '+esc(e.cli)+' CLI';
   // #21253: omp prewalk names its planner and executor, each with its effort.
   var pw=ccPrewalkLabel(e);
-  if(pw)text+=' with '+pw;
+  if(pw)text+=' with <span class="cc-loadout-model">'+pw+'</span>';
   else{
+    if(m)m='<span class="cc-loadout-model">'+m+'</span>';
     if(m)text=e.resolved_model_source==='proxy_config'?m:text+' with '+m;
     if(ef)text+=' ('+ef+')';
   }
@@ -8756,11 +8977,27 @@ function ccDurationLine(e){
 function ccCompletedLook(e){
   var v=String((e&&e.verdict)||'');
   if(!v||v==='shipped')return {ic:'✅',verb:'completed',ok:true};
-  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
+  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on','cc-log-none'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
   var l=looks[v]||looks.idle;
-  return {ic:l[0],verb:l[1],ok:false};
+  return {ic:l[0],verb:l[1],cls:l[2]||'',ok:false};
 }
 window.ccCompletedLook=ccCompletedLook;
+// ccLongReason renders a reason too long for one feed line: its first 120
+// characters with "show all", which opens the whole reason. ccOpenReasons
+// keeps it open when the feed is redrawn. ccNarrate calls it only for a reason
+// over 140 characters, so nothing is folded to hide a few words.
+function ccLongReason(e,cls){
+  var full=String(e.reason),k=ccActivityKey(e);
+  return ' <details class="cc-log-why" data-why="'+esc(k)+'"'+(ccOpenReasons[k]?' open':'')+'>'+
+    '<summary data-ux-tier="beginner"><span class="'+cls+' cc-log-why-short">('+esc(Array.from(full).slice(0,120).join('').trim())+'&hellip;)</span> '+
+    '<span class="cc-log-why-more">show all</span><span class="cc-log-why-less">show less</span></summary>'+
+    '<div class="'+cls+' cc-log-why-full">('+esc(full)+')</div></details>';
+}
+// Toggle events do not bubble, so this listens in the capture phase.
+onEl('cc-log','toggle',function(e){
+  var d=e.target,k=d&&d.getAttribute&&d.getAttribute('data-why');if(!k)return;
+  if(d.open)ccOpenReasons[k]=true;else delete ccOpenReasons[k];
+},true);
 
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
@@ -8774,8 +9011,8 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'')+ccDurationLine(e);} break;
-    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref cc-log-err">('+esc(e.reason)+')</span>':'')+ccDurationLine(e); break;
+    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
+    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
     // #25795: each PR a fix attempt names links to that pull request.
     case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
@@ -8783,8 +9020,8 @@ function ccNarrate(e){
     case 'switched model':
       // #21934: the one line booked for a prewalk handoff names both roles.
       if(e.prewalk_phase==='executing'&&ccPrewalkLabel(e)){
-        body=who+' handed off from prewalk planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
-      }else body=who+' switched to <span class="ref">'+(e.model?ccModelWithSource(e):'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
+        body=who+' handed off from prewalk planner <span class="ref"><span class="cc-loadout-model">'+esc(e.prewalk_planner_model)+'</span>'+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref"><span class="cc-loadout-model">'+esc(e.model||e.prewalk_executor_model)+'</span>'+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
+      }else body=who+' switched to <span class="ref">'+(e.model?'<span class="cc-loadout-model">'+ccModelWithSource(e)+'</span>':'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
       loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }
@@ -8794,12 +9031,14 @@ function ccRenderLog(){
   var el=document.getElementById('cc-log');if(!el)return;
   var cnt=document.getElementById('cc-log-count');if(cnt)cnt.textContent=ccLogLines.length+(ccLogLines.length===1?' event':' events');
   if(!ccLogLines.length){el.innerHTML='<div class="ops-empty">Watching the hive&hellip;</div>';return;}
+  // While a reason is open, keep the reader's place; new rows go in above it.
+  var below=el.querySelector('.cc-log-why[open]')?el.scrollHeight-el.scrollTop:-1;
   // Newest at TOP (reads best for a live feed).
   el.innerHTML=ccLogLines.slice().reverse().map(function(l){
     var t='';try{var d=new Date(l.ts);if(!isNaN(d))t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}catch(e){}
     return '<div class="cc-log-line"><span class="cc-log-ic">'+l.ic+'</span><div class="cc-log-body">'+l.body+'</div><span class="cc-log-time">'+esc(t)+'</span></div>';
   }).join('');
-  el.scrollTop=0;
+  el.scrollTop=below<0?0:el.scrollHeight-below;
 }
 function ccPushLog(e){
   ccLogLines.push(ccNarrate(e));
@@ -9538,7 +9777,7 @@ const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
 const icon=look?look.ic:(icons[e.action]||'⚡');
-const verb=look?look.verb:(verbs[e.action]||e.action);
+const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');

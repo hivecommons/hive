@@ -81,6 +81,8 @@ The matrix in `src/pkg/dashboard/experience.go` (`experienceLevelSections`) defi
 
 **L6 Advanced** = every section (full console).
 
+A skin can pin a section past this matrix: a section named in a layout's `pin` list (see [skins-format.md](skins-format.md#speclayouts)) stays on screen whatever the level and tier resolve to, so a skin that leads with a section — basic-view leads with customers — shows it to beginners too. The pin is presentation only; the section's role and feature gates still apply unchanged.
+
 ### Control visibility
 
 Controls carry `data-experience-control` attributes. A control shows only if:

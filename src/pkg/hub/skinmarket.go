@@ -236,7 +236,7 @@ func (s *HubServer) handleSkinMarketplaceList(w http.ResponseWriter, r *http.Req
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	now := time.Now().UTC()
+	now := skinMarketplaceNow()
 	rows := make([]skinListEntry, 0, len(idx.Entries))
 	for _, e := range idx.Entries {
 		if e.Yanked || e.Hidden {
@@ -596,7 +596,7 @@ func (s *HubServer) handleSkinMarketplaceBundle(w http.ResponseWriter, r *http.R
 		return
 	}
 	ipHash := skinIPHash(r.RemoteAddr)
-	if _, err := s.skinMarketplace().RecordDownload(owner, slug, version, ipHash, time.Now().UTC()); err != nil &&
+	if _, err := s.skinMarketplace().RecordDownload(owner, slug, version, ipHash, skinMarketplaceNow()); err != nil &&
 		!errors.Is(err, errSkinNotFound) {
 		// A counting failure must not block the download; the log names it.
 		if s.logger != nil {
@@ -708,7 +708,7 @@ func (s *HubServer) handleSkinMarketplacePublish(w http.ResponseWriter, r *http.
 		writeJSONError(w, http.StatusUnprocessableEntity, "the skin names "+blocked+", which the hub does not list; rename it")
 		return
 	}
-	entry, created, err := s.skinMarketplace().Publish(&sk, who.name, time.Now().UTC(), "")
+	entry, created, err := s.skinMarketplace().Publish(&sk, who.name, skinMarketplaceNow(), "")
 	switch {
 	case errors.Is(err, errSkinConflict):
 		writeJSONError(w, http.StatusConflict, err.Error())
@@ -783,7 +783,7 @@ func (s *HubServer) handleSkinMarketplaceRate(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	err := s.skinMarketplace().Rate(r.PathValue("owner"), r.PathValue("slug"), user, body.Stars, body.Review, time.Now().UTC())
+	err := s.skinMarketplace().Rate(r.PathValue("owner"), r.PathValue("slug"), user, body.Stars, body.Review, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
@@ -799,7 +799,7 @@ func (s *HubServer) handleSkinMarketplaceVote(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusForbidden, "missing or wrong CSRF token")
 		return
 	}
-	err := s.skinMarketplace().Vote(r.PathValue("owner"), r.PathValue("slug"), user, r.Method == http.MethodPut, time.Now().UTC())
+	err := s.skinMarketplace().Vote(r.PathValue("owner"), r.PathValue("slug"), user, r.Method == http.MethodPut, skinMarketplaceNow())
 	if err != nil && strings.Contains(err.Error(), "own skin") {
 		writeJSONError(w, http.StatusForbidden, err.Error())
 		return
@@ -827,7 +827,7 @@ func (s *HubServer) handleSkinMarketplaceReport(w http.ResponseWriter, r *http.R
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	report, hidden, err := s.skinMarketplace().Report(r.PathValue("owner"), r.PathValue("slug"), user, body.Version, body.Reason, time.Now().UTC())
+	report, hidden, err := s.skinMarketplace().Report(r.PathValue("owner"), r.PathValue("slug"), user, body.Version, body.Reason, skinMarketplaceNow())
 	if err != nil {
 		skinWriteStoreError(w, err)
 		return
@@ -861,7 +861,7 @@ func (s *HubServer) handleSkinMarketplaceInstalls(w http.ResponseWriter, r *http
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if err := s.skinMarketplace().RecordInstalls(hiveID, body.Installs, body.Active, body.Applies, time.Now().UTC()); err != nil {
+	if err := s.skinMarketplace().RecordInstalls(hiveID, body.Installs, body.Active, body.Applies, skinMarketplaceNow()); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -886,7 +886,7 @@ func (s *HubServer) handleSkinMarketplacePromote(w http.ResponseWriter, r *http.
 		writeJSONError(w, http.StatusForbidden, "only the author or a hub admin may promote")
 		return
 	}
-	err := s.skinMarketplace().Promote(owner, r.PathValue("slug"), r.PathValue("version"), who.name, time.Now().UTC())
+	err := s.skinMarketplace().Promote(owner, r.PathValue("slug"), r.PathValue("version"), who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
@@ -904,7 +904,7 @@ func (s *HubServer) handleSkinMarketplaceYank(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusForbidden, "only the author or a hub admin may yank")
 		return
 	}
-	err := s.skinMarketplace().Moderate(owner, r.PathValue("slug"), r.PathValue("version"), "yank", who.name, time.Now().UTC())
+	err := s.skinMarketplace().Moderate(owner, r.PathValue("slug"), r.PathValue("version"), "yank", who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
@@ -927,7 +927,7 @@ func (s *HubServer) handleSkinMarketplaceModerate(w http.ResponseWriter, r *http
 		writeJSONError(w, http.StatusBadRequest, "action is required")
 		return
 	}
-	err := s.skinMarketplace().Moderate(r.PathValue("owner"), r.PathValue("slug"), r.PathValue("version"), strings.TrimSpace(body.Action), who.name, time.Now().UTC())
+	err := s.skinMarketplace().Moderate(r.PathValue("owner"), r.PathValue("slug"), r.PathValue("version"), strings.TrimSpace(body.Action), who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
@@ -943,7 +943,7 @@ func (s *HubServer) handleSkinMarketplaceTakeDown(w http.ResponseWriter, r *http
 		writeJSONError(w, http.StatusForbidden, "hub admin required")
 		return
 	}
-	err := s.skinMarketplace().TakeDown(r.PathValue("owner"), r.PathValue("slug"), who.name, time.Now().UTC())
+	err := s.skinMarketplace().TakeDown(r.PathValue("owner"), r.PathValue("slug"), who.name, skinMarketplaceNow())
 	skinWriteStoreError(w, err)
 }
 
@@ -989,3 +989,9 @@ func skinWriteStoreError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 	}
 }
+
+// skinMarketplaceNow is the clock every skin marketplace and spotlight
+// handler reads: the rankers (trending decay, the Skin of the Week window)
+// and the timestamps writes record. A var so the golden API test
+// (skinmarket_golden_test.go) can pin it; production never reassigns it.
+var skinMarketplaceNow = func() time.Time { return time.Now().UTC() }

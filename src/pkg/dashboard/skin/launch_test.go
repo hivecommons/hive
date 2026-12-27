@@ -437,6 +437,14 @@ func TestRadicalLaunchskinsExpressTheirDesign(t *testing.T) {
 	if len(base.Layout.Main) == 0 || base.Layout.Main[0] != "customers-section" {
 		t.Errorf("basic-view does not lead with customers: %v", base.Layout.Main)
 	}
+	// Customers leads on every experience tier, so the skin pins it past the
+	// experience layer's level and tier matrix (#27061); the base block's pin
+	// must reach every form factor through the merge.
+	for _, ff := range formFactors {
+		if got := ResolveLayout(basic.Spec.Layouts["spoke"], ff).Pin; len(got) != 1 || got[0] != "customers-section" {
+			t.Errorf("basic-view %s pin = %v, want [customers-section]", ff, got)
+		}
+	}
 	desktop := CompileLayout(basic, "spoke", "desktop")
 	for _, hidden := range []string{"runs-section", "pr-throughput-section", "review-queue-section", "governor", "advisory-section", "repos-section", "inbox-section"} {
 		if !desktop.Hidden[hidden] {

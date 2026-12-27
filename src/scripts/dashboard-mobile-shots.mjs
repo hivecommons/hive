@@ -450,6 +450,12 @@ async function main() {
 
     await send('Page.enable');
     await send('Runtime.enable');
+    // Every load here is a first visit. The tab is reused, so without this the
+    // tracker would go back to the row of the previous load (#27352) and hold
+    // it there against the probes, which scroll without any reader input.
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: "try { sessionStorage.removeItem('hive.tracker.place'); } catch (_) {}",
+    });
     // Headless input must own focus for native focusin and keyboard delivery.
     await send('Page.bringToFront');
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });

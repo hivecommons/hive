@@ -1057,6 +1057,29 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			// the comment records the decision and the owner-step marker is
 			// withheld so the unpark menu does not offer `/hive done`.
 			issueDecisionDowngrade = c.issueDecisionDowngradeForComment(ctx, req, body)
+			// A re-park on a decision a maintainer already gave is refused
+			// with the same guidance the label path gives; a failed lookup
+			// takes the retry path like the claim gate. One let through on
+			// a newer, different decision is submitted as such so the stale
+			// `approved-direction` does not read as a standing one
+			// (hivecommons/hive#16579). Without this gate the comment path
+			// parked an issue the deriver keeps at 005-excluded (the
+			// decision stands next to `needs-human`), the park verification
+			// read that as "not applied", and the request retried until it
+			// timed out (hivecommons/hive#27125).
+			var reparkSuperseded bool
+			if !issueDecisionDowngrade.Active {
+				var reparkReason string
+				var reparkRefused bool
+				reparkReason, reparkRefused, reparkSuperseded, err = c.reparkDecisionRefusal(ctx, req.Repo, req.Number, []string{c.needsDecisionLabel()})
+				if err != nil {
+					break
+				}
+				if reparkRefused {
+					c.denyIssueRequest(path, req, reparkReason, nowFn)
+					return
+				}
+			}
 			if !issueDecisionDowngrade.Active && len(req.BlockedBy) == 0 {
 				if n := c.askFoldTarget(ctx, req.Repo, req.Number, body); n > 0 {
 					req.BlockedBy, askFoldedInto = []int{n}, n
@@ -1084,8 +1107,15 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			if err == nil && !issueDecisionDowngrade.Active {
 				// The park is a Parked fact for the stage engine, the same
 				// path a `label` request takes: the engine derives and
-				// writes the stage.
-				err = c.StageFacts().Parked(ctx, c.IssueStageRef(req.Repo, req.Number), decisionParkLabel)
+				// writes the stage. A park let through on a newer, different
+				// decision is submitted as ReparkedOnNewDecision so the
+				// deriver clears the stale ack instead of standing down on
+				// the old decision.
+				if reparkSuperseded {
+					err = c.StageFacts().ReparkedOnNewDecision(ctx, c.IssueStageRef(req.Repo, req.Number), decisionParkLabel)
+				} else {
+					err = c.StageFacts().Parked(ctx, c.IssueStageRef(req.Repo, req.Number), decisionParkLabel)
+				}
 				if err == nil {
 					err = c.verifyIssueParkLanded(ctx, req.Repo, req.Number, decisionParkLabel)
 				}

@@ -769,9 +769,15 @@ func TestRuntimeClassThresholdValues(t *testing.T) {
 		t.Fatalf("model_discovery_degraded MinDuration = %s, want 1h", got)
 	}
 	// A single launch-time forge blip is cleared by the next token refresh
-	// (40m by default); only an outage outliving it is filed (#19403).
-	if s := Classes[ClassForgeUnreachable]; s.MinCount != 1 || s.MinDuration != time.Hour {
+	// (40m by default); only an outage outliving it is filed (#19403). The
+	// sandbox-kick half of the class has no clear site, so its keys
+	// idle-clear instead (#27365).
+	s := Classes[ClassForgeUnreachable]
+	if s.MinCount != 1 || s.MinDuration != time.Hour {
 		t.Fatalf("forge_unreachable MinCount=%d MinDuration=%s, want 1 and 1h", s.MinCount, s.MinDuration)
+	}
+	if s.IdleClear != forgeUnreachableSandboxIdleClear || s.IdleClear >= s.MinDuration {
+		t.Fatalf("forge_unreachable IdleClear=%s, want the sandbox blip clear below the 1h gate", s.IdleClear)
 	}
 	if s := Classes[ClassUnclassifiedRepeated]; s.MinCount != 5 || s.Window != 10*time.Minute {
 		t.Fatalf("unclassified_error_repeated = %d in %s, want 5 in 10m", s.MinCount, s.Window)
@@ -1561,6 +1567,27 @@ func TestIsBenignMessageContributorFailureStreak(t *testing.T) {
 	}
 }
 
+// TestIsBenignMessageAgentRoleNoWorkLane pins hivecommons/hive#27026: the
+// contribute-ws role-no-lane refusal is lane policy working as designed
+// (the role's work is pull requests on role-work or its own cadence), logged
+// once per poll for as long as the relay keeps asking, so the burst is not a
+// repeated runtime defect. The not-permitted refusal next to it stays
+// reportable: it means a grant was revoked or the relay is misconfigured.
+func TestIsBenignMessageAgentRoleNoWorkLane(t *testing.T) {
+	const msg = "[contribute-ws] refusing task: agent role has no work lane"
+	if !IsBenignMessage(msg) {
+		t.Errorf("role-no-lane refusal %q not benign", msg)
+	}
+	for _, m := range []string{
+		"[contribute-ws] refusing task: agent role not permitted",
+		"[contribute-ws] refusing task: lease could not be persisted — try again",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("failure %q wrongly benign", m)
+		}
+	}
+}
+
 func TestIsBenignMessageRequiredChecksOverrideMismatch(t *testing.T) {
 	for _, msg := range []string{
 		"automerge required_checks override does not match repo protection",
@@ -1992,4 +2019,86 @@ func TestForgeUnreachableKeywordMatchesSandboxMintMessage(t *testing.T) {
 		}
 	}
 	t.Fatalf("keywords %v lack %q", spec.Keywords, "github host unreachable")
+}
+
+// The same contract holds for the condition key: crux/agent's
+// auditSandboxFailed keys the sandbox mint deadline
+// "forge_unreachable|repo|phase" (crux/agent
+// TestAuditSandboxFailedForgeKeyPrefixStable), and the idle clear that keeps
+// a single such blip from filing an hour later (#27365) must reach exactly
+// those keys. crux may not import this package, so the prefix half is pinned
+// here as a literal, matching the keyword pin above.
+func TestForgeUnreachableIdleClearPrefixMatchesSandboxKey(t *testing.T) {
+	spec, ok := Classes[ClassForgeUnreachable]
+	if !ok {
+		t.Fatalf("class %q missing from the allow-list", ClassForgeUnreachable)
+	}
+	if spec.IdleClearKeyPrefix != "forge_unreachable|" {
+		t.Fatalf("IdleClearKeyPrefix = %q, want %q", spec.IdleClearKeyPrefix, "forge_unreachable|")
+	}
+	if spec.IdleClear != forgeUnreachableSandboxIdleClear {
+		t.Fatalf("IdleClear = %s, want %s", spec.IdleClear, forgeUnreachableSandboxIdleClear)
+	}
+}
+
+// A single clone-token mint deadline on a failed sandbox kick is an egress
+// blip: nothing clears the sandbox-keyed forge_unreachable condition (the
+// mint recovery paths clear by agent name), so without the idle clear the 1h
+// persistence gate filed it an hour after the fact, reachability long since
+// restored — count 1, "self-recovered: no" (hivecommons/hive#27365).
+func TestForgeUnreachableSandboxBlipIdleClearsBeforeFiling(t *testing.T) {
+	now, advance := fakeClock(time.Date(2026, 12, 27, 5, 51, 3, 0, time.UTC))
+	tr := NewRuntimeTracker(now)
+	key := "forge_unreachable|torch-spyre/spyre-inference|"
+	msg := "sandbox clone-token mint: github host unreachable (the mint's own deadline expired before a Job was launched)"
+	tr.Observe(ClassForgeUnreachable, key, msg, "")
+	// One hour and one minute on — the moment #27365's report was filed —
+	// the quiet blip is gone instead: 30m of quiet idle-clears the condition
+	// before the persistence gate can qualify it.
+	advance(61 * time.Minute)
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("single sandbox mint blip produced evidence: %#v", ev)
+	}
+	// It never qualified, so it must not surface as a recovery either.
+	if cleared := tr.TakeCleared(); len(cleared) != 0 {
+		t.Fatalf("unqualified blip posted a cleared condition: %+v", cleared)
+	}
+	// An outage that keeps failing kicks inside the idle gap refreshes the
+	// condition's LastSeen, so the idle clear never fires and the report still
+	// files once the hour is up, and not before.
+	now, advance = fakeClock(time.Date(2026, 12, 27, 5, 51, 3, 0, time.UTC))
+	tr = NewRuntimeTracker(now)
+	for i := 0; i < 3; i++ {
+		tr.Observe(ClassForgeUnreachable, key, msg, "")
+		if ev := tr.Evidence(); len(ev) != 0 {
+			t.Fatalf("outage filed before the 1h gate: %+v", ev)
+		}
+		advance(20 * time.Minute)
+	}
+	tr.Observe(ClassForgeUnreachable, key, msg, "")
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != ClassForgeUnreachable || ev[0].Count != 4 {
+		t.Fatalf("sustained sandbox mint outage evidence = %+v, want one forge_unreachable with count 4", ev)
+	}
+	// Having qualified, it does surface as a recovery once it goes quiet.
+	advance(forgeUnreachableSandboxIdleClear)
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("quiet outage still reported: %+v", ev)
+	}
+	if cleared := tr.TakeCleared(); len(cleared) != 1 || cleared[0].Key != key {
+		t.Fatalf("TakeCleared = %+v, want the recovered outage", cleared)
+	}
+}
+
+// The per-agent mint conditions keep their explicit-clear semantics: keyed by
+// agent name, they sit outside the idle-clear prefix, so one observation that
+// nothing cleared still files after the hour — the 40m token refresh tick
+// would have cleared it if egress were back.
+func TestForgeUnreachablePerAgentKeyKeepsExplicitClearSemantics(t *testing.T) {
+	now, advance := fakeClock(time.Date(2026, 12, 27, 5, 51, 3, 0, time.UTC))
+	tr := NewRuntimeTracker(now)
+	tr.Observe(ClassForgeUnreachable, "worker", "github host unreachable during token mint: creating installation token: context deadline exceeded", "")
+	advance(61 * time.Minute)
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Agent != "worker" {
+		t.Fatalf("per-agent forge condition evidence = %+v, want one for worker", ev)
+	}
 }

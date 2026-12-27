@@ -135,6 +135,29 @@ func (u *upgradeHistoryStore) startWithActor(hiveID, from, target, trigger, acto
 	u.persistLocked(hiveID)
 }
 
+// startManual opens a manual attempt and names who asked for it. It does not
+// use startWithActor, which would close an open row as missed when the same
+// upgrade is requested twice: a repeat request keeps the open row and its
+// first requester, and an open row with another trigger is not renamed.
+func (u *upgradeHistoryStore) startManual(hiveID, from, target, actor string, at time.Time) {
+	if u == nil || hiveID == "" {
+		return
+	}
+	u.start(hiveID, from, target, spoke.UpgradeTriggerManual, at)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	list := u.byID[hiveID]
+	if len(list) == 0 {
+		return
+	}
+	last := &list[len(list)-1]
+	if actor == "" || !last.Open() || last.Trigger != spoke.UpgradeTriggerManual || last.StartedBy != "" {
+		return
+	}
+	last.StartedBy = actor
+	u.persistLocked(hiveID)
+}
+
 // end closes the open attempt with an outcome. With nothing open, a done
 // outcome records a one-row attempt (the hub observed a rollout it did not
 // arm); a missed outcome with nothing open is dropped — there is no window
@@ -309,6 +332,15 @@ func (s *HubServer) noteUpgradeStarted(hiveID, from, target, trigger string) {
 		return
 	}
 	s.upgradeHistory.start(hiveID, historyRef(from), historyRef(target), trigger, time.Now())
+}
+
+// noteManualUpgradeStarted opens a history row for an upgrade a person asked
+// for, naming who asked.
+func (s *HubServer) noteManualUpgradeStarted(hiveID, from, target, actor string) {
+	if s == nil || s.upgradeHistory == nil {
+		return
+	}
+	s.upgradeHistory.startManual(hiveID, historyRef(from), historyRef(target), actor, time.Now())
 }
 
 // noteUpgradeEnded closes the open row for hiveID.

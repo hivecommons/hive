@@ -297,7 +297,7 @@ writes no entry.
 | Supersession sweep (notice, `hive/superseded` close, own-PR update-branch + body `Closes`→`Refs` rewrite, `needs-human` + `Parked` fact on escalation) | `pr_supersession_sweep.go`, `pr_supersession_autoclose.go`, `pr_supersession_resolve.go` | yes (`supersession-sweep-*`) | yes |
 | Shared-CI rerun (`rerun-failed-jobs`, or `rerun` for a `cancelled` run; `hive-shared-ci-rerun-<n>` + `hive-shared-ci-lifted-<n>` comment) | `shared_ci_rerun.go` | yes (`shared-ci-rerun`) | yes |
 | Transient-CI rerun (`rerun-failed-jobs` on a hive or trusted-bot PR whose failing runs carry `hive-ci-transient`, once per head, no comment) | `transient_ci_rerun.go` | yes (`transient-ci-rerun`) | yes |
-| Stale-red base refresh (`update-branch` on a red PR behind its base whose failing checks are green on the base tip, once per head and base tip, no comment; never on a dependency bot's branch, whose bot is asked to rebase instead through the request below) | `stale_red_base_refresh.go` | yes (`stale-red-base-refresh`) | yes |
+| Stale-red base refresh (`update-branch` on a red PR behind its base whose failing checks are green on the base tip, or on a fork PR red only on fork guards that the merge queue last removed over failed checks and whose head has no passed or active `workflow_dispatch` run, once per head and base tip, no comment; never on a dependency bot's branch, whose bot is asked to rebase instead through the request below) | `stale_red_base_refresh.go` | yes (`stale-red-base-refresh`) | yes |
 | Missing-check base refresh (`update-branch` on a PR behind its base whose head never ran a required check that runs on the base tip or another open PR, once per head and base tip and once per set of missing checks, never while GitHub holds the head's runs for approval, no comment) | `missing_check_base_refresh.go` | yes (`missing-check-base-refresh`) | yes |
 | Dependency-bot rebase request (ticks only Renovate's rebase/retry checkbox line in the PR description, once per head, on a bot PR the bot stopped rebasing, and from the stale-red base refresh once per head and base tip on a red bot PR the base fixed (once per head for a PR-only check, and not again when the bot's next head fails the same checks), and once per head on a bot PR whose head GitHub's merge queue rejected for being behind its base; write-back kind `bot_rebase_request`; Dependabot is never asked, because it refuses commands from apps) | `dependency_bot_rebase.go` | yes (`dependency_bot_rebase_requested`) | yes |
 | Open-PR dispatch guard (`has-open-pr` label on a refused issue) and duplicate-fix sweep (one `hive:duplicate-fix` comment; `hive/superseded` close of the losing hive PR, retried when the announcement's close failed to finish, or `needs-human` + `Parked` fact on escalation) | `open_pr_links.go`, `pr_duplicate_fix_sweep.go` | yes (`duplicate-fix-*`) | yes |
@@ -483,7 +483,8 @@ replaced by the next kick and lapses after `RoutedReplyWindow`; it never
 allows a delete.
 Any other PR, any other agent, anyone else's comment, an older comment, and
 any lookup that fails are refused with the `review_thread` reason, and the
-agent is told to stop rather than probe another route. The exception is a
+agent is told to stop rather than probe another route — a stop the proxy
+enforces after a first refusal, not just states. The exception is a
 lookup GitHub refused for quota or failed with an outage: a 429; a 403 with
 `Retry-After`, `X-RateLimit-Remaining: 0` or a rate-limit message (primary or
 secondary limit); a 5xx; or a timeout or network error (a lookup that panics is
@@ -498,9 +499,47 @@ the replied-to comment, if that PR is the replying agent's, once however often
 the agent retries, and the needs-human note marks it as possibly posted by the
 agent itself (`src/crux/proxy/review_thread_transient.go`,
 `src/cmd/hive/review_feedback_wire.go`). A plain 403, a 404 or an unreadable
-answer is still refused. The mode tier still
-applies on top (replies and PR review comments at `ISSUES_AND_PRS` or with
-`converse`, deletes at `ISSUES_ONLY`). On a reference repo the same gate runs
+answer is still refused.
+
+A first refusal also holds the PR's other write routes
+([#27102](https://github.com/hivecommons/hive/issues/27102),
+`src/crux/proxy/review_thread_quarantine.go`): once the gate has refused an
+agent a reply or PR review comment on a PR, that agent's writes to the same
+PR are refused too for one hour (`reviewRefusalQuarantineWindow`, which
+outlasts the rest of the kick that was refused — the kick queue's turn
+timeout defaults to 60 minutes, so the window is intended to expire before
+the next kick). Every REST
+write whose path addresses the PR number directly is held — an issue
+comment, a review, a label, a reaction, a title or body edit, update-branch,
+requested reviewers — under either surface, since PRs and issues share one
+number space; reads of the PR keep flowing, and no other agent or PR is
+held. The refusal keeps the `review_thread` reason code and the "Do NOT
+retry … NEVER post a test or probe comment. Stop here" directives, and the
+blocked write counts as a violation like the refusal it follows. The
+quarantine is in memory, per (agent, repo, PR), so a proxy restart clears
+it, and bounded like the violation log (`maxReviewQuarantineEntries`
+entries, mirroring `maxViolationLog`; a repo slug longer than
+`maxReviewQuarantineRepoLen` — no real GitHub full name is — is not
+recorded): the keys are built from unvalidated request paths and nothing
+throttles how many distinct PRs one agent can be refused on, so neither the
+entry count nor the key length can grow the shared proxy's memory without
+limit. At its bounds the quarantine fails open — the refusal itself still
+blocks its guarded route; only the cross-route hold is not recorded. The
+gate's latest verdict wins: an allowed reply or PR review comment
+by the opener, or by the agent the sweep routed the review to, lifts the
+quarantine at once, so a legitimate hand-off reopens the PR. A transient
+lookup failure the agent was told to retry never records one, and neither
+does a refused comment delete or a reply whose comment could not be
+resolved to a PR: nothing the gate cannot attribute to one agent on one PR
+is recorded. A refusal the gate reached only because its OwnPR or RoutedPR
+seam panicked or timed out records nothing and lifts nothing either: that
+refusal is fail-closed (`policyCallbackFailedReason`, "retry shortly") and
+asserts no ownership fact — the caller may be the opener, or the routed
+agent, and a hive fault must not hold either off the PR for the window.
+
+The mode tier still applies on top (replies and PR review comments at
+`ISSUES_AND_PRS` or with `converse`, deletes at `ISSUES_ONLY`). On a
+reference repo the same gate runs
 after the reference-repo rules. When a reply on a hive-opened PR is refused by
 any gate, the proxy keeps the drafted text and the sweep posts it in its
 needs-human note, at most once per `HIVE_REVIEW_FEEDBACK_WINDOW`, so a person
@@ -511,7 +550,10 @@ sec-check), so it was not posted"; distinct reasons are listed once each, as
 one line with credentials masked (`src/pkg/reviewfeedback/refusal.go`). A
 draft kept without a reason gets the note without the parenthesis. The GraphQL `addPullRequestReviewThreadReply` mutation carries
 only node ids and stays on the mode ladder (conversation bucket); this gate is
-REST-only.
+REST-only, and so is the post-refusal quarantine: `addComment` and
+`addPullRequestReview` name their subject by node id with no PR number in the
+request, so a path-keyed quarantine cannot see them — the same best-effort
+attribution limitation the other GraphQL gates document.
 
 ## Enforcing the write surface
 
@@ -594,7 +636,9 @@ makes the same decision one layer earlier, before the write is sent:
   did not open, and a description touch-up on a contributor's PR is a direct
   write such a lane may make.
 - **every read still works**, including `gh issue view`, `gh pr list` and
-  `gh api` GETs.
+  `gh api` GETs — apart from the open listings the lane's own
+  [`read_surface`](policy-enforcement.md) opt-ins (`block_issue_listing`,
+  `block_pr_listing`) refuse, a combination that section recommends.
 
 The file is written by the hive into a directory no agent UID may write, and
 the path is a constant in the wrapper for the same reason the contributor-mode

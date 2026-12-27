@@ -107,6 +107,7 @@ func (s *Server) handleDashboardSkinPut(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	before := s.deps.Config.Dashboard
+	config.MarkDashboardSave()
 	s.deps.Config.Dashboard = next
 	s.syncThemeWithSkin(skinRef)
 	if err := s.saveConfig(); err != nil {

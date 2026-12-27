@@ -300,7 +300,7 @@ func decideLadder(in Input, ref string) (Decision, bool) {
 	}
 	// A standing change request alone is not one rung 5 adopts over: the
 	// direction names it, and the record says why rung 2 did not approve.
-	if cr := in.ChangeRequest(); cr != "" {
+	if cr := in.changeRequestOwed(); cr != "" {
 		skip(RuleContributorOffline, "nothing but "+cr+" holds the head back")
 		return out(fixThenMerge(in, fixList(in)), cr+" still stand; the direction names them")
 	}
@@ -470,7 +470,7 @@ func fixList(in Input) []string {
 	}
 	// A standing change request is work, not a question: the decision
 	// names it rather than releasing the head over it.
-	if cr := in.ChangeRequest(); cr != "" {
+	if cr := in.changeRequestOwed(); cr != "" {
 		fix = append(fix, "address "+cr)
 	}
 	return fix

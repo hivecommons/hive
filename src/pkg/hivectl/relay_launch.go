@@ -90,7 +90,7 @@ var relayContainerBackends = map[string]bool{
 	"claude": true, "copilot": true, "gemini": true, "bob": true,
 	"goose": true, "codex": true, "pi": true, "litellm": true,
 	"agy": true, "opencode": true, "kilo": true, "openhands": true,
-	"muse": true, "omp": true,
+	"muse": true, "omp": true, "cline": true,
 }
 
 // relayProviderEnvNames is the fixed list of provider credential variables
@@ -126,6 +126,8 @@ var relayLaunchEnvNames = []string{
 	"HIVE_AGENT_ROLE", "HIVE_CONTRIBUTOR_QUOTA_GUARD", "CONTRIBUTOR_MODE",
 	"HIVE_CODEX_AUTO_USE_BANKED_RESET", "HIVE_MAX_NEW_TASKS", "HIVE_FIX_ONLY",
 	"HIVE_BATCH_IDLE_TIMEOUT", "HIVE_BATCH_POLL_INTERVAL",
+	"HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED", "HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE",
+	envBudgetKind, envBudgetMonthlyCap,
 }
 
 // RelayLaunchConfig names the relay LaunchRelayContainer runs.
@@ -311,13 +313,18 @@ func (e *relayLaunchEnv) environ() []string {
 // over the process environment, then pins the instance's model and effort
 // selection (contribute-hive-instance exports AGENT_MODEL and
 // AGENT_REASONING_EFFORT from the projected env before launching, so the
-// file wins over the shell; an absent selection keeps the shell's value).
+// file wins over the shell; an absent selection keeps the shell's value,
+// except the model of a backend that picks its own: the relay would report the
+// shell's to the hub as that backend's).
 func newRelayLaunchEnv(instance *ProfileStore) (*relayLaunchEnv, error) {
 	e := &relayLaunchEnv{values: map[string]string{}, unsetKeys: map[string]bool{}}
 	for _, name := range []string{"gh-auth.env", "contributor.env"} {
 		if err := e.readRelayEnvFile(filepath.Join(instance.dir, name)); err != nil {
 			return nil, fmt.Errorf("read the relay's %s: %w", name, err)
 		}
+	}
+	if _, saved := e.values["AGENT_MODEL"]; !saved && BackendPicksModel(e.values["AGENT_BACKEND"]) {
+		e.unset("AGENT_MODEL")
 	}
 	return e, nil
 }
@@ -814,8 +821,11 @@ func prepareRelayLaunch(ctx context.Context, cfg RelayLaunchConfig) (*relayLaunc
 	if plan.backend == "litellm" && env.value("HIVE_LITELLM_ENDPOINT") == "" {
 		return nil, errors.New("HIVE_LITELLM_ENDPOINT not set; run 'just contribute-setup litellm' from a hive checkout or set it in contributor.env")
 	}
-	// opencode runs headless only: the relay has no pane classifier for it.
-	if plan.backend == "opencode" && env.value("CONTRIBUTOR_MODE") == "" {
+	if notice := cfg.Instance.LiteLLMEndpointNotice(); notice != "" {
+		fmt.Fprintln(plan.stderr, notice)
+	}
+	// opencode and openhands run headless only: the relay has no pane classifier for them.
+	if (plan.backend == "opencode" || plan.backend == "openhands") && env.value("CONTRIBUTOR_MODE") == "" {
 		env.set("CONTRIBUTOR_MODE", "headless")
 	}
 	// Runtime resolution: HIVE_CONTAINER_RUNTIME from the launching shell
@@ -894,7 +904,9 @@ type relayHelperSpec struct {
 	envArgs    []string // explicit NAME=VALUE (non-secret) args, or a bare NAME the runtime reads from the launcher env (a secret)
 	mounts     []relayHelperMount
 	// capAdd lists the capabilities a helper keeps after --cap-drop=ALL;
-	// only the rootless-Docker chown helper needs any.
+	// only the rootless-Docker helpers that cross the staged tree's uid
+	// boundary need any (chownStages, the staged budget refresh's read and
+	// write helpers).
 	capAdd []string
 	// network keeps the helper on the default network; only the hub
 	// admission preflight and the local-model hostname resolution need it.
@@ -923,7 +935,8 @@ type relayHelperSpec struct {
 // relayHelperCapsChown is what `chown -R` from container root needs across a
 // staging tree whose files already belong to another uid: CHOWN to change
 // the owner, DAC_OVERRIDE and DAC_READ_SEARCH to descend into 0700 dirs it
-// no longer owns.
+// no longer owns. The staged budget refresh (relay_budget_stage.go) needs the
+// same powers to read and rewrite files in that tree.
 var relayHelperCapsChown = []string{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH"}
 
 // relayHelperArgv builds the one-shot helper invocation. Identity, per
@@ -1015,8 +1028,9 @@ func (p *relayLaunchPlan) runImageHelperNet(ctx context.Context, entrypoint stri
 	return relayRuntimeOutput(ctx, p.env.environ(), argv...)
 }
 
-// runImageHelperCaps is runImageHelper for the one helper that keeps
-// capabilities (chownStages).
+// runImageHelperCaps is runImageHelper for the helpers that keep
+// capabilities (chownStages, and the staged budget refresh's read and write
+// helpers, relay_budget_stage.go).
 func (p *relayLaunchPlan) runImageHelperCaps(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, capAdd []string, args ...string) (string, error) {
 	argv := relayHelperArgv(relayHelperSpec{
 		runtime: p.runtime, rootless: p.rootless, image: p.image,
@@ -1182,6 +1196,8 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 		return p.stagePi(ctx, st)
 	case "omp":
 		return p.stageOmp(ctx, st)
+	case "cline":
+		return p.stageCline(ctx, st)
 	case "agy":
 		return p.stageAgy(ctx, st)
 	case "opencode":
@@ -1197,8 +1213,24 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 		if dir == "" {
 			dir = filepath.Join(p.home, ".openhands")
 		}
-		if relayFileExists(filepath.Join(dir, "settings.json")) {
-			stage(dir, ".openhands")
+		// Stage ONLY the saved setup, never the directory (#27282):
+		// ~/.openhands also holds conversations/, a full JSON transcript
+		// of every session the contributor has run on this machine (the
+		// reader in crux/agent/repeat_failure_openhands.go parses it) —
+		// the same transcript exposure #7836 closed for ~/.claude.
+		if relayFileExists(filepath.Join(dir, "agent_settings.json")) {
+			dst := filepath.Join(st.cliStage, ".openhands")
+			if err := os.MkdirAll(dst, 0o700); err != nil {
+				return nil, err
+			}
+			// A failed copy must not be silent (#27285 review): the launch
+			// still mounts the (empty) staged directory, so say so rather
+			// than let the contributor discover an unauthenticated run.
+			if relayStageCopyFile(filepath.Join(dir, "agent_settings.json"), filepath.Join(dst, "agent_settings.json")) {
+				fmt.Fprintf(p.stderr, "Staged:    agent_settings.json from %s (allowlist: agent_settings.json; conversations/ stays on the host)\n", dir)
+			} else {
+				fmt.Fprintf(p.stderr, "Staged:    nothing from %s (agent_settings.json could not be copied: the container starts without the saved setup)\n", dir)
+			}
 			mount(".openhands", "/home/dev/.openhands")
 		}
 	}
@@ -1344,12 +1376,12 @@ func (p *relayLaunchPlan) stageOmp(ctx context.Context, st *relayLaunchStaging) 
 			relayHelperMount{host: ompDir, container: "/host-omp", readonly: true},
 			relayHelperMount{host: st.cliStage, container: "/stage"},
 		)
-		if _, err := p.runImageHelper(ctx, "node", nil, mounts,
+		if msg, err := p.runImageHelper(ctx, "node", nil, mounts,
 			"/usr/local/bin/omp-backend.js", "--stage", "/host-omp", "/stage/.omp", p.model); err != nil {
 			// Do not leave a copy of the credential store behind: the
 			// cleanup that would remove it is not registered yet.
 			_ = os.RemoveAll(st.cliStage)
-			return nil, fmt.Errorf("could not stage %s for the container: %w", ompDir, err)
+			return nil, fmt.Errorf("could not stage %s for the container: %s: %w", ompDir, strings.TrimPrefix(strings.TrimSpace(msg), "ERROR: "), err)
 		}
 		out.mounts = append(out.mounts, "-v="+filepath.Join(st.cliStage, ".omp")+":/home/dev/.omp"+p.volSuf())
 	} else {
@@ -1373,6 +1405,34 @@ func (p *relayLaunchPlan) stageOmp(ctx context.Context, st *relayLaunchStaging) 
 		}
 	}
 	return out, nil
+}
+
+// stageCline: `crux cline-turn --stage-config`, run from the image, copies
+// only the selected provider's entry of Cline's providers.json into the
+// staging dir (the Justfile runs the same command from the host's crux). The
+// helper gets the settings directory alone, read-only: Cline's conversations
+// and other state never enter a container. The staged copy is mounted
+// read-only, because the worker keeps its own state per turn.
+func (p *relayLaunchPlan) stageCline(ctx context.Context, st *relayLaunchStaging) (*relayBackendStage, error) {
+	dir := p.env.value("HIVE_CLINE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(p.home, ".cline")
+	}
+	settings := filepath.Join(dir, "data", "settings")
+	if !relayFileExists(filepath.Join(settings, "providers.json")) {
+		return nil, fmt.Errorf("cline is not signed in: %s does not exist; run cline auth on this machine with an API-key provider, then start the relay again", filepath.Join(settings, "providers.json"))
+	}
+	mounts := helperMountsFor(
+		relayHelperMount{host: settings, container: "/host-cline/data/settings", readonly: true},
+		relayHelperMount{host: st.cliStage, container: "/stage"},
+	)
+	if out, err := p.runImageHelper(ctx, "crux", nil, mounts,
+		"cline-turn", "--config", "/host-cline", "--model", p.model, "--stage-config", "/stage/.cline"); err != nil {
+		return nil, fmt.Errorf("could not stage the cline sign-in for the container: %s: %w", strings.TrimSpace(out), err)
+	}
+	return &relayBackendStage{
+		mounts: []string{"-v=" + filepath.Join(st.cliStage, ".cline") + ":/home/dev/.cline" + p.roSuf()},
+	}, nil
 }
 
 // stageAgy: the container gets a fresh ephemeral .gemini; the host's real one
@@ -1570,6 +1630,16 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 		// Rootless Docker: the config dir is staged and chowned to uid 1000
 		// through the daemon's user namespace (container root == host user),
 		// so modes stay exactly as copied (0600 stays 0600).
+		//
+		// #27199: the copy is the relay's only view of budget-state.json
+		// (RefreshBudgetState writes the instance dir, not the copy), so it
+		// must start from the current month's spend rather than whatever a
+		// previous status run last recorded; the timer below keeps it fresh.
+		if b := budgetFromEnv(p.env); b.MonthlyCapUSD > 0 {
+			if _, err := p.cfg.Instance.RefreshBudgetState(b, time.Now()); err != nil {
+				fmt.Fprintf(p.stderr, "⚠  could not refresh the budget spend state before staging: %v; the relay starts from the last recorded spend (#27199)\n", err)
+			}
+		}
 		if st.configStage, err = os.MkdirTemp(st.root, "hive-config-stage."); err != nil {
 			cleanup("")
 			return err
@@ -1695,6 +1765,25 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 			fmt.Fprintln(p.stderr, "Re-stage: off (HIVE_CLAUDE_RESTAGE_SECONDS); restart the relay to re-stage the host's Claude login")
 		}
 	}
+	// #27199: under rootless Docker the relay reads the staged copy of the
+	// config dir, and RefreshBudgetState (run from `hivectl relay status`)
+	// writes the instance dir, so spend recorded after launch would never
+	// reach the cap check. Refresh the staged copy on the launch's own timer;
+	// every other runtime mounts the instance dir itself and reads the host's
+	// refresh in place.
+	if p.rootless {
+		if budget := budgetFromEnv(p.env); budget.MonthlyCapUSD > 0 {
+			if seconds := relayPositiveEnvSeconds(p.env.value(envBudgetRefreshSeconds), budgetRefreshDefault); seconds > 0 {
+				timers = append(timers, p.startBudgetRefreshTimer(st, budget, time.Duration(seconds)*time.Second))
+				fmt.Fprintf(p.stderr, "Budget: the staged spend state is refreshed every %ds, so the relay's cap check sees spend recorded after launch (#27199)\n", seconds)
+			} else {
+				// Not "=0": relayPositiveEnvSeconds is off for zero and for
+				// an unparsable value alike, and the message must not claim
+				// a zero the variable never held.
+				fmt.Fprintln(p.stderr, "Budget: staged spend-state refresh off (HIVE_BUDGET_REFRESH_SECONDS); the cap check sees the spend recorded before launch")
+			}
+		}
+	}
 	defer func() {
 		for _, cancel := range timers {
 			cancel()
@@ -1779,7 +1868,7 @@ func (p *relayLaunchPlan) containerMemory() string {
 }
 
 func (p *relayLaunchPlan) containerCPUs() string {
-	if v := p.env.value("HIVE_CONTAINER_CPUs"); v != "" {
+	if v := p.env.value("HIVE_CONTAINER_CPUS"); v != "" {
 		return v
 	}
 	return relayContributorCPUsDefault
@@ -1920,6 +2009,14 @@ func (p *relayLaunchPlan) cleanup(st *relayLaunchStaging, finalExit string) {
 	if p.rootless && len(st.rootlessStages) > 0 {
 		_ = p.chownStages(bgCtx, "0:0", st.rootlessStages)
 	}
+	// #27199: the relay appends its activity rows to the staged copy (the
+	// container's config dir), so hand them back before the stage goes —
+	// otherwise the next launch's pre-staging RefreshBudgetState reads an
+	// instance dir without them and a restarted relay can spend the cap
+	// again.
+	if st.configStage != "" {
+		p.syncStagedActivityBack(st)
+	}
 	for _, dir := range st.dirs() {
 		_ = os.RemoveAll(dir)
 	}
@@ -1992,6 +2089,11 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 		}
 	} else if p.backend != "cline" {
 		providerNames = relayProviderEnvNames
+		if p.backend == "litellm" {
+			// For a server that takes a bearer token only (vLLM --api-key). Not
+			// for claude: there it would replace the contributor's own sign-in.
+			providerNames = append([]string{"ANTHROPIC_AUTH_TOKEN"}, relayProviderEnvNames...)
+		}
 	}
 	for _, name := range providerNames {
 		if env.value(name) != "" {
@@ -2392,9 +2494,10 @@ func (p *relayLaunchPlan) checkAdmission(ctx context.Context) error {
 // relayImageHelpers names the staging helpers each backend runs from the
 // image; the image ships them only since #24866.
 var relayImageHelpers = map[string][]string{
-	"omp": {"/usr/local/bin/omp-backend.js"},
-	"agy": {"/usr/local/bin/agy-backend.js"},
-	"pi":  {"/usr/local/bin/pi-backend.js"},
+	"omp":   {"/usr/local/bin/omp-backend.js"},
+	"agy":   {"/usr/local/bin/agy-backend.js"},
+	"pi":    {"/usr/local/bin/pi-backend.js"},
+	"cline": {"/usr/local/bin/crux"},
 }
 
 // checkImageHelpers fails the launch, before anything is staged, when the

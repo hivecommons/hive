@@ -29,10 +29,12 @@ type ciRerunFixture struct {
 	refuse     bool
 	reruns     int
 	noChange   bool
+	author     string // "" is the hive's own App
 	labels     []string
 	jobs       []map[string]any
 	annotation string
 	workflow   string
+	updated    time.Time // when the run's latest attempt ended
 }
 
 func newCIRerunFixture(t *testing.T, number int, conclusion string, attempt int) *ciRerunFixture {
@@ -47,7 +49,7 @@ func newCIRerunFixture(t *testing.T, number int, conclusion string, attempt int)
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "workflow_runs": []map[string]any{{
 				"id": 77, "name": "Link check", "workflow_id": 5, "run_number": 1, "run_attempt": f.attempt,
 				"head_sha": f.head, "status": f.status, "conclusion": f.conclusion,
-				"path": ".github/workflows/link-check.yml",
+				"path": ".github/workflows/link-check.yml", "updated_at": f.updated,
 			}}})
 			return true
 		case strings.HasSuffix(r.URL.Path, "/contents/.github/workflows/link-check.yml"):
@@ -96,7 +98,7 @@ func (f *ciRerunFixture) pass(t *testing.T, reason string, verdict *ContributorL
 	t.Helper()
 	f.api.reset()
 	pr := stagePR(f.number, f.labels...)
-	pr.User = &gh.User{Login: gh.Ptr(testHiveAppBotLogin)}
+	pr.User = &gh.User{Login: gh.Ptr(nonEmpty(f.author, testHiveAppBotLogin))}
 	f.engine.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", pr, reason, false, nil)
 	if verdict != nil {
 		f.engine.noteStageVerdict("acme", "widget", f.number, *verdict)
@@ -272,7 +274,7 @@ func TestOptionalRunThatNeverGotARunnerIsRerun(t *testing.T) {
 	if rec := f.pass(t, reason, &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
 		t.Fatalf("never got a runner: reason %q, %d re-runs, want %q after one re-run", rec.Reason, f.reruns, prstage.StageReasonCIRerunRunning)
 	}
-	spent := newCIRerunFixture(t, 9121, "failure", 3)
+	spent := newCIRerunFixture(t, 9121, "failure", 9)
 	spent.jobs, spent.annotation = noRunner, said
 	if rec := spent.pass(t, reason, &ciRerunApproved); rec.Stage != stagelabels.NeedsDecision || rec.Reason != prstage.StageReasonCIRerunExhaustedPrefix+"Link check" || spent.reruns != 0 {
 		t.Fatalf("budget spent: %v %q, %d re-runs, want 085 naming the run and no re-run", rec.Stage, rec.Reason, spent.reruns)
@@ -301,5 +303,68 @@ func TestOptionalRunThatNeverGotARunnerIsRerun(t *testing.T) {
 	}
 	if refused.reruns != 1 {
 		t.Fatalf("refused: GitHub asked %d times, want once", refused.reruns)
+	}
+}
+
+// hivecommons/hive#27211: GitHub had no macOS runner for hours, and both
+// re-runs of a run went out within minutes of the attempt before. Re-runs of a
+// run that never got a runner are spaced, and have their own bound.
+func TestRerunsForAMissingRunnerAreSpaced(t *testing.T) {
+	const reason = "ci-failed-run:Link check=failure"
+	for _, tc := range []struct {
+		name    string
+		number  int
+		attempt int
+		ended   time.Duration
+		reruns  int
+		want    string
+	}{
+		{"second attempt ended an hour ago", 9150, 2, time.Hour, 0, prstage.StageReasonCIRerunRunning},
+		{"third attempt ended four hours ago", 9151, 3, 4 * time.Hour, 1, prstage.StageReasonCIRerunRunning},
+		{"ninth attempt ended four hours ago", 9152, 9, 4 * time.Hour, 0, prstage.StageReasonCIRerunExhaustedPrefix + "Link check"},
+	} {
+		f := newCIRerunFixture(t, tc.number, "failure", tc.attempt)
+		f.updated = time.Now().Add(-tc.ended).UTC()
+		f.jobs = []map[string]any{{"id": 901, "run_id": 77, "name": "build", "status": "completed", "conclusion": "cancelled", "runner_id": 0, "steps": []any{}}}
+		f.annotation = "The job was not acquired by Runner of type hosted even after multiple attempts"
+		for i := 0; i < 2; i++ {
+			if rec := f.pass(t, reason, &ciRerunApproved); rec.Reason != tc.want || f.reruns != tc.reruns {
+				t.Fatalf("%s, pass %d: reason %q, %d re-runs, want %q and %d", tc.name, i, rec.Reason, f.reruns, tc.want, tc.reruns)
+			}
+		}
+	}
+}
+
+// hivecommons/hive#27329 (dibs#783): a workflow's deploy pull request went red
+// on a network error. Nobody here pushes to it, so its red runs are re-run
+// within the bound, and past it the row waits for the bot's next run instead
+// of a person.
+func TestAnotherBotsRedPullRequestIsRerun(t *testing.T) {
+	const optional = "ci-failed-run:Link check=failure"
+	bot := func(number int, conclusion string, attempt int) *ciRerunFixture {
+		f := newCIRerunFixture(t, number, conclusion, attempt)
+		f.author, f.labels = "github-actions[bot]", []string{"role/trusted"}
+		f.engine.trustedBotAuthors = func() map[string]bool { return map[string]bool{"github-actions[bot]": true} }
+		return f
+	}
+	for i, reason := range []string{"check-failure", optional} {
+		f := bot(9130+i, "failure", 1)
+		if rec := f.pass(t, reason, &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
+			t.Fatalf("%s: %q, %d re-runs, want one re-run", reason, rec.Reason, f.reruns)
+		}
+	}
+	for name, f := range map[string]*ciRerunFixture{"budget spent": bot(9132, "failure", 3), "cancelled": bot(9133, "cancelled", 1)} {
+		if rec := f.pass(t, "check-failure", nil); rec.Stage == stagelabels.NeedsDecision || rec.Reason != "check-failure" || f.reruns != 0 {
+			t.Fatalf("%s: %v %q, %d re-runs, want the row left red for the bot's next run", name, rec.Stage, rec.Reason, f.reruns)
+		}
+	}
+	off := bot(9134, "failure", 1)
+	off.engine.ciRerunPolicy = func() CIRerunPolicy { return CIRerunPolicy{} }
+	off.pass(t, "check-failure", nil)
+	adopted := bot(9135, "failure", 1)
+	adopted.labels = append(adopted.labels, stagelabels.AdoptedByHive.Label())
+	adopted.pass(t, "check-failure", nil)
+	if off.reruns != 0 || adopted.reruns != 0 {
+		t.Fatalf("re-runs: switched off %d, adopted %d, want none", off.reruns, adopted.reruns)
 	}
 }

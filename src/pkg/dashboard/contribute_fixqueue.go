@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/cipressure"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -221,6 +222,9 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 		// Its last sentence is about the contributor's own token; a lent
 		// push reports its refusals through $HIVE_FIX_PUSH.
 		b.WriteString(fixPRRefusedPushRule)
+	}
+	if len(prs) == 1 && mode == fixqueue.ModeBoundary {
+		b.WriteString(fixPRNoWorkRule)
 	}
 	switch mode {
 	case fixqueue.ModeSpawn:
@@ -616,6 +620,9 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	if sched == nil || len(owners) == 0 {
 		return
 	}
+	if h.fixRunsWhileChecksPending(full, number, time.Now()) {
+		return
+	}
 	// Global queue uses empty string as the scheduler's user key, but Nudge
 	// recorded ownership under the author and a reroute under its target:
 	// every entry for the key must go, or a stale owner keeps the PR looking
@@ -624,6 +631,58 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	for user := range owners {
 		h.forgetFixOwner(user, key)
 	}
+}
+
+// fixRunsWhileChecksPending reports that repo#number left stage 072 only
+// because a check is not yet finished on the head a live fix dispatch works
+// on — running, queued, or a read of it the API could not verify (the head
+// is as red as it was either way), so the worker keeps its task and push
+// key until it finishes. A new head, a head no longer waiting on a check
+// (one that stays review-pending only for review has finished its checks,
+// and a confirmed reporting stall has stopped them without a verdict) or an
+// ended dispatch does not count. The stage pass writes the record before it
+// calls Resolve, so the last hop is the move being reported and the record's
+// reason is the one that pass classified the PR at; the pass also notes its
+// activity — the PR's own head — before the report, so the ActivityHead read
+// here is never a pass behind the head move that ends the keep.
+func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now time.Time) bool {
+	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	if !ok || rec.Stage != stagelabels.ReviewPending || len(rec.History) == 0 {
+		return false
+	}
+	hop := rec.History[len(rec.History)-1]
+	if hop.From != stagelabels.ReturnedToContributor || hop.Head == "" {
+		return false
+	}
+	// The hop names the wait that earned the keep — a check not yet finished
+	// on this head — and the record's own reason must still be one, judged
+	// by the same cistatus.ReasonAwaitsCheck the report side (resolveNudge's
+	// leftReviewPendingAfterPendingCheck) uses, so a removal that report
+	// asks for is never re-kept. A green head waiting only on review stays
+	// at ReviewPending under review-gate:… and a same-stage reason change
+	// appends no hop, so the hop alone would keep naming a finished check;
+	// and a pending reason commit_ci.go rewrites to ci-reporting-unverified
+	// after an API read error still waits on the check, while
+	// ci-reporting-stalled — a check that has provably stopped — does not
+	// (review of hivecommons/hive#27141).
+	if !cistatus.ReasonAwaitsCheck(hop.Reason) || !cistatus.ReasonAwaitsCheck(rec.Reason) {
+		return false
+	}
+	d, live := h.liveFixDispatchFor(repo, number, now)
+	if !live {
+		return false
+	}
+	for _, it := range d.Items {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) {
+			// The dispatch's head is the head the keep was granted for, and
+			// the PR's own head (ActivityHead, noted by the reporting pass
+			// before it reports) must still be it: a check running on a
+			// newer head is not the check the dispatch works on.
+			return strings.EqualFold(it.HeadSHA, hop.Head) &&
+				(rec.ActivityHead == "" || strings.EqualFold(it.HeadSHA, rec.ActivityHead))
+		}
+	}
+	return false
 }
 
 func firstOf(list []string) string {
@@ -1582,7 +1641,7 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 		dispatchedAt = d.At
 		for _, it := range d.Items {
-			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom, ReleasedToQueue: it.ReleasedToQueue})
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, HeadSHA: it.HeadSHA, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom, ReleasedToQueue: it.ReleasedToQueue})
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
@@ -1642,6 +1701,10 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		refused = h.noteLentPushRefused(user, taskID, lentKey, msg)
 	} else if !blocked {
 		refused = len(h.recordFixPushHold(c, taskID, prs, reason)) > 0
+	}
+	if !refused && relayPush != fixPushPushed {
+		// Before the dispatch is settled: the next hand-out can follow at once.
+		h.recordFixNoWork(c, prs, msg)
 	}
 	settled := false
 	if refused {
@@ -2128,7 +2191,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	lentKey := h.fixPushKeyOf(msg.TaskID)
 	defer h.endFixPushKey(msg.TaskID)
 	if relayDidNotTakeFix(msg) || lentPushUnusable(lentKey, msg) {
-		// The relay never started the fix (it was polling another hive), or
+		// The relay never started the fix (relayDidNotTakeFix), or
 		// handed it back because it could not use its push key: nothing about the PR failed, so no attempt is booked toward
 		// fixTaskMaxAttempts.
 		returned := sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
@@ -2263,6 +2326,14 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 // send it for a fix-pr too.
 const relayRefusedNotActiveSlot = "Hub is not the active polling slot"
 
+// relayRefusedIntakeStopped and relayRefusedShuttingDown are the task_failed
+// reasons of the same handler while `hivectl relay intake --stop` is in force
+// for the hive and while the relay process ends.
+const (
+	relayRefusedIntakeStopped = "contributor relay is taking no new tasks from this hive"
+	relayRefusedShuttingDown  = "contributor relay is shutting down"
+)
+
 // fixQuotaHoldTask is the assignment context holdContributorForQuota logs and
 // records its decision under, built from a fix-pr task_failed: the task's own
 // id and, when the dispatch carried PRs, the first one's repository and number.
@@ -2275,11 +2346,15 @@ func fixQuotaHoldTask(msg WSMessage, prs []WSFixPR) *WSTaskAssign {
 }
 
 // relayDidNotTakeFix reports a fix-pr task_failed that says the relay never
-// started the task because it was polling another hive, not that the fix
-// was tried. On projectbluefin/utah-packages#972 one such refusal booked
-// attempts=1, a third of the way to handing the PR to adoption.
+// started the task because it was polling another hive, takes no new tasks
+// from this one or is shutting down, not that the fix was tried. On
+// projectbluefin/utah-packages#972 one such refusal booked attempts=1, a
+// third of the way to handing the PR to adoption.
 func relayDidNotTakeFix(msg WSMessage) bool {
-	return strings.EqualFold(strings.TrimSpace(msg.Reason), relayRefusedNotActiveSlot)
+	reason := strings.TrimSpace(msg.Reason)
+	return strings.EqualFold(reason, relayRefusedNotActiveSlot) ||
+		strings.EqualFold(reason, relayRefusedIntakeStopped) ||
+		strings.EqualFold(reason, relayRefusedShuttingDown)
 }
 
 // relayFailureReason is the relay's own words for a task_failed.

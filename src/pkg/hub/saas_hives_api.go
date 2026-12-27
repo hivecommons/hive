@@ -56,6 +56,20 @@ type MyHiveEntry struct {
 	// hub-owned record like TrackedChannel. The dashboard renders it as the
 	// PINNED pill and hides the branch picker while it is set (#6290).
 	DigestPin *DigestPin `json:"digestPin,omitempty"`
+	// ChannelDigestVerdict is the digest-verifiable deployment verdict for a
+	// channel-following hive (#26127): "verified" when the digest the spoke
+	// reports its pod actually running (imageDigest) matches the digest its
+	// tracked channel currently resolves to, "drifted" when both are known
+	// and differ. Computed on read from the same channel targets the version
+	// pill renders, so the verdict can never disagree with the channel block.
+	// Empty for every unknown — no tracked channel, a digest pin (which
+	// carries its own comparison), a spoke too old to report a running
+	// digest, or an unresolved channel — and rendered as nothing, never as
+	// drift.
+	ChannelDigestVerdict string `json:"channelDigestVerdict,omitempty"`
+	// ChannelDigestReason explains a drifted verdict (running digest ≠
+	// resolved channel digest) for the pill's hover.
+	ChannelDigestReason string `json:"channelDigestReason,omitempty"`
 	// HubProvisioned is true when the hub's own SaaS store holds this hive
 	// (a meta.json record), set by enrichFromSaaSMeta. The dashboard gates
 	// actions whose handler needs that record, such as the restart-counter
@@ -1136,6 +1150,18 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			if count, known := commitsBehindTarget(result[i].GitHash, bt.SHA, s.logger); known {
 				result[i].CommitsBehindTarget = &count
 			}
+		}
+
+		// Digest-verifiable deployment (#26127): for a hive tracking a
+		// channel, compare the digest its spoke reports the pod actually
+		// running against the digest that channel currently resolves to.
+		// Computed on read (like behindTarget above) from the same
+		// channelTargets the pill renders, so verdict and channel block can
+		// never disagree; an empty ImageDigest (old spoke, no pod-read RBAC)
+		// yields no verdict, which renders as nothing — old behaviour.
+		if verdict, reason := channelDigestVerdict(result[i].TrackedChannel, result[i].ImageDigest, result[i].DigestPin, channelTargets); verdict != "" {
+			result[i].ChannelDigestVerdict = verdict
+			result[i].ChannelDigestReason = reason
 		}
 
 		sh := saasByID[result[i].ID]

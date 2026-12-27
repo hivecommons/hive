@@ -41,6 +41,20 @@ func (s *HubServer) heartbeatUpgradePolicy(payload *HeartbeatPayload, saasHive *
 		TargetResolved: reach.Resolved,
 		ArmedTarget:    armedTarget,
 	}
+	// Digest-verifiable deployment (#26127): tell the spoke's own version
+	// badge whether the digest it reported running matches the digest its
+	// tracked channel resolves to. Read from the resolved channel cache
+	// (peekChannelTargets), never a fresh GHCR round-trip — the heartbeat
+	// path must not block on a registry. Empty verdict for every unknown
+	// state, so an old hub or an unresolved channel renders as nothing.
+	if payload != nil {
+		var pin *DigestPin
+		if saasHive != nil {
+			pin = saasHive.DigestPin
+		}
+		policy.ChannelDigestVerdict, policy.ChannelDigestReason =
+			channelDigestVerdict(trackedChannel, payload.ImageDigest, pin, peekChannelTargets())
+	}
 	if reach.Channel == ReleaseChannelStable && reach.Resolved {
 		policy.NextUpdateAt, policy.NextUpdateStatus = s.stableNextPromotion(peekChannelTargets())
 	}

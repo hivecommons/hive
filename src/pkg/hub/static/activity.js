@@ -62,7 +62,7 @@ const STAGE_TRACKER_DEFAULT_PAGE_SIZE = 50;
 // current stage (stage_since). The shared view asset normalises am.age against
 // it, so both hosts must accept the same keys.
 const STAGE_TRACKER_MS_PER_HOUR = 60 * 60 * 1000, STAGE_TRACKER_MS_PER_DAY = 24 * STAGE_TRACKER_MS_PER_HOUR, STAGE_TRACKER_MS_PER_WEEK = 7 * STAGE_TRACKER_MS_PER_DAY;
-const STAGE_TRACKER_AGE_MS = { '1h': STAGE_TRACKER_MS_PER_HOUR, '1d': STAGE_TRACKER_MS_PER_DAY, '1w': STAGE_TRACKER_MS_PER_WEEK, 'stage-1h': STAGE_TRACKER_MS_PER_HOUR, 'stage-1d': STAGE_TRACKER_MS_PER_DAY };
+const STAGE_TRACKER_AGE_MS = { '1h': STAGE_TRACKER_MS_PER_HOUR, '1d': STAGE_TRACKER_MS_PER_DAY, '1w': STAGE_TRACKER_MS_PER_WEEK, 'stage-1h': STAGE_TRACKER_MS_PER_HOUR, 'stage-1d': STAGE_TRACKER_MS_PER_DAY, 'new-1h': STAGE_TRACKER_MS_PER_HOUR, 'new-1d': STAGE_TRACKER_MS_PER_DAY, 'new-1w': STAGE_TRACKER_MS_PER_WEEK };
 const STAGE_TRACKER_ACTED_FILTERS = ['any', 'awaiting', 'acted', 'stuck'];
 const STAGE_TRACKER_SORTS = ['furthest', 'progress', 'waiting', 'newest', 'number', 'finisher', 'column'];
 // The Your turn sub-filter vocabulary, verbatim from the spoke's

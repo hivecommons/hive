@@ -928,6 +928,16 @@ type HeartbeatPayload struct {
 	// heartbeat, which is why it rides the payload. Empty when the spoke is
 	// not running in-cluster or the read failed — never a guess.
 	ImageRef string `json:"image_ref,omitempty"`
+	// ImageDigest is the registry digest of the image this pod's container
+	// ACTUALLY pulled and runs (pod status containerStatuses[].imageID), read
+	// in-cluster and cached like ImageRef. ImageRef says what the Deployment
+	// spec asks for; this says what the kubelet delivered — the two differ
+	// exactly when a rollout is mid-flight, a pod runs a build the channel no
+	// longer carries, or a tag was retagged mid-switch, which is the drift
+	// the hub's digest-verifiable channel verdict surfaces (#26127). Empty
+	// on spokes too old to report it, without pod-read RBAC, or not running
+	// in-cluster; the hub reads empty as no-signal, never as drift.
+	ImageDigest string `json:"image_digest,omitempty"`
 	// GitHubHost is the bare hostname of the GitHub instance this spoke is
 	// ACTUALLY configured against (github.com, github.ibm.com, …), derived
 	// from its own runtime github.base_url. This is the authoritative value:
@@ -3395,6 +3405,15 @@ type HeartbeatUpgradePolicy struct {
 	// attempts and missed windows, newest last, so the spoke dashboard can
 	// show why a window did not land without asking the hub.
 	UpgradeHistory []UpgradeAttempt `json:"upgrade_history,omitempty"`
+	// ChannelDigestVerdict is the hub's digest-verifiable deployment verdict
+	// (#26127): "verified" when the running digest this spoke reported
+	// (image_digest) matches the digest its tracked channel currently
+	// resolves to, "drifted" when both are known and differ. Empty for every
+	// unknown — no tracked channel, a digest pin, a spoke too old to report a
+	// running digest, or an unresolved channel — and rendered as nothing,
+	// never as drift. ChannelDigestReason explains a drifted verdict.
+	ChannelDigestVerdict string `json:"channel_digest_verdict,omitempty"`
+	ChannelDigestReason  string `json:"channel_digest_reason,omitempty"`
 }
 
 // Schedule values carried by HeartbeatUpgradePolicy.Schedule. These mirror

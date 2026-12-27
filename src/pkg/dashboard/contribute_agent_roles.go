@@ -520,11 +520,11 @@ func (h *ContributeWSHub) roleKickPrompt(role string, task ghpkg.Issue) string {
 // guide in the same place an ordinary task does — next to the open-the-PR step,
 // not above the role preamble.
 func buildRoleTaskPromptForContributor(ref worksource.Ref, title, role, agentPrompt string, canPush bool, guide string) string {
-	return buildRoleTaskPromptForContributorWithHints(ref, title, role, agentPrompt, canPush, guide, taskPromptRepoHints{})
+	return buildRoleTaskPromptForContributorWithHints(ref, title, role, agentPrompt, nil, canPush, guide, taskPromptRepoHints{})
 }
 
-func buildRoleTaskPromptForContributorWithHints(ref worksource.Ref, title, role, agentPrompt string, canPush bool, guide string, hints taskPromptRepoHints) string {
-	return wrapRoleTaskPrompt(buildTaskPromptForContributorWithHints(ref, title, canPush, guide, hints), role, agentPrompt)
+func buildRoleTaskPromptForContributorWithHints(ref worksource.Ref, title, role, agentPrompt string, labels []string, canPush bool, guide string, hints taskPromptRepoHints) string {
+	return wrapRoleTaskPrompt(buildTaskPromptForContributorWithHints(ref, title, labels, canPush, guide, hints), role, agentPrompt)
 }
 
 // roleTaskScopeRule frames the role guidance for a contributor: it says how to

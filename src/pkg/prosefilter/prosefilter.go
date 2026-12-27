@@ -47,6 +47,22 @@ func SanitizeJSON(body []byte, keys Keys) ([]byte, Stats) { return cruxprose.San
 // Signed-off-by (hivecommons/hive#20620). It reports how many lines it removed.
 func StripAIAttribution(s string) (string, int) { return cruxprose.StripAIAttribution(s) }
 
+// AIAttributionLines returns the lines StripAIAttribution would remove from
+// s, trimmed, in order, for a caller that logs what it removed.
+func AIAttributionLines(s string) []string { return cruxprose.AIAttributionLines(s) }
+
+// IsAISignoffLine reports whether line is a Signed-off-by naming an AI tool
+// (hivecommons/hive#26730). A person's sign-off is never matched.
+func IsAISignoffLine(line string) bool { return cruxprose.IsAISignoffLine(line) }
+
+// AISignoffLines returns the lines StripAISignoffs would remove from s,
+// trimmed, in order.
+func AISignoffLines(s string) []string { return cruxprose.AISignoffLines(s) }
+
+// StripAISignoffs removes every Signed-off-by naming an AI tool from s and
+// reports how many it removed. Only for a message that keeps another sign-off.
+func StripAISignoffs(s string) (string, int) { return cruxprose.StripAISignoffs(s) }
+
 // IsAIAttributionLine reports whether line is a Co-authored-by trailer
 // naming an AI tool or a "Generated with <AI tool>" footer: the exact
 // per-line predicate StripAIAttribution applies, for callers that need the

@@ -15,16 +15,15 @@
 #
 # Applying this rolls all runner pods, so do it while runners are idle.
 #
-# ── The tag below is the next rollout target ────────────────────────────────
+# ── The tag below is the published runner image ─────────────────────────────
 #
 # hivecommons/hive#7398: this file used to carry a `REPLACE_ME` placeholder, so
 # applying the command above verbatim put every runner pod into
-# ImagePullBackOff. `ci-runner-image.yml` run 35215122771 published the
-# original toolchain-only tag; the tag below is the next immutable runner-image
-# tag to dispatch after the GitHub CLI Dockerfile change lands:
-# ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
-# so the concrete reference lives here and the patch is copy-pasteable once the
-# image has been published.
+# ImagePullBackOff. The tag below is the immutable runner-image tag that
+# `ci-runner-image.yml` published on 2026-12-25, after GitHub rejected runner
+# v2.337.0 as deprecated (#27017):
+# ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
+# so the concrete reference lives here and the patch is copy-pasteable.
 #
 # When a rebuild publishes a new tag (the workflow refuses to overwrite an
 # existing one — bump `tag_suffix`), update this line in the same change.
@@ -46,4 +45,4 @@ spec:
   template:
     spec:
       # Publish with ci-runner-image.yml, then apply this patch — see note above.
-      image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-gh-1
+      image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3

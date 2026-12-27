@@ -30,8 +30,9 @@ const githubCompareStatusDiverged = "diverged"
 // unknown rather than paged. Any failure is also unknown, never an error: the
 // planner then sends the delta instruction without a file list.
 //
-// When the commits between the heads are all the hive's own merges of the
-// base (reviewBaseSyncParents), it also reads the PR's own files and the
+// When the commits on the first-parent path from the new head back to the
+// reviewed head are all the hive's own merges of the base
+// (reviewBaseSyncParents), it also reads the PR's own files and the
 // base's side of the merge, so the planner can carry an approve across the
 // hive's update-branch (DeltaDiff.BaseSync,
 // projectbluefin/fsdk-containers#482). That is two more compares, only for
@@ -119,52 +120,64 @@ func (c *Client) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHea
 	return out
 }
 
-// reviewBaseSyncParents reports whether every commit from previousHead to
-// head is a merge of the base the hive App asked GitHub for, and returns each
-// merge's second (base) parent in order. Each commit must be a two-parent
-// merge whose first parent is the commit before it (holdguard.IsHygieneMerge,
-// the shape the hold guard already adopts as hygiene, hivecommons/hive#14535),
-// authored by the App and committed by GitHub itself (web-flow):
-// update-branch and the merges API make exactly that, and refuse a
-// conflicting merge rather than resolve it. A merge pushed with git, by a
-// person, another bot or an agent (agents may commit under the App-linked
+// reviewBaseSyncParents reports whether head is previousHead plus nothing but
+// merges of the base the hive App asked GitHub for, and returns each merge's
+// second (base) parent, oldest first. It walks first parents from head back to
+// previousHead, and each commit on that path must be a two-parent merge
+// (holdguard.IsHygieneMerge, the shape the hold guard already adopts as
+// hygiene, hivecommons/hive#14535), authored by the App and committed by GitHub
+// itself (web-flow): update-branch and the merges API make exactly that, and
+// refuse a conflicting merge rather than resolve it. A merge pushed with git,
+// by a person, another bot or an agent (agents may commit under the App-linked
 // identity, hivecommons/hive#9478), names its pusher as committer and never
-// counts. Proving the base parents are on the base is the caller's job.
+// counts. The compare also lists the base's own commits, which each merge
+// brought in; they are off that path and need no check here, because every one
+// is an ancestor of a returned parent (hivecommons/hive#27234). Proving
+// that the base parents are on the base is the caller's job.
 func reviewBaseSyncParents(comparison *gh.CommitsComparison, previousHead, head, appLogin string) ([]string, bool) {
 	appLogin = strings.TrimSpace(appLogin)
 	if comparison == nil || appLogin == "" || len(comparison.Commits) == 0 || comparison.GetTotalCommits() != len(comparison.Commits) {
 		return nil, false
 	}
-	var parents []string
-	prev := previousHead
+	commits := make(map[string]*gh.RepositoryCommit, len(comparison.Commits))
 	for _, rc := range comparison.Commits {
-		if !strings.EqualFold(rc.GetAuthor().GetLogin(), appLogin) || rc.GetCommitter().GetLogin() != githubWebFlowLogin {
+		commits[rc.GetSHA()] = rc
+	}
+	// GitHub lists the head last.
+	sha := comparison.Commits[len(comparison.Commits)-1].GetSHA()
+	if !review.SameHeadSHA(sha, head) {
+		return nil, false
+	}
+	var parents []string
+	// The reviewed head may be recorded abbreviated (review.SameHeadSHA); the
+	// merge names it in full.
+	for !review.SameHeadSHA(sha, previousHead) {
+		rc := commits[sha]
+		if rc == nil || !strings.EqualFold(rc.GetAuthor().GetLogin(), appLogin) || rc.GetCommitter().GetLogin() != githubWebFlowLogin || len(rc.Parents) == 0 {
 			return nil, false
 		}
-		commit := holdguard.Commit{SHA: rc.GetSHA()}
+		delete(commits, sha) // each commit once, so the walk always ends
+		commit := holdguard.Commit{SHA: sha}
 		for _, p := range rc.Parents {
 			commit.Parents = append(commit.Parents, p.GetSHA())
 		}
-		// The reviewed head may be recorded abbreviated (review.SameHeadSHA);
-		// the merge names it in full.
-		if len(commit.Parents) > 0 && review.SameHeadSHA(commit.Parents[0], prev) {
-			prev = commit.Parents[0]
-		}
 		baseParent := ""
-		record := func(sha string) bool {
-			baseParent = sha
+		record := func(s string) bool {
+			baseParent = s
 			return true
 		}
-		if !holdguard.IsHygieneMerge(commit, prev, record) {
+		// requestedHead is the merge's own first parent, so holdguard's
+		// linkage check is vacuous here: the walk itself proves the chain by
+		// following first parents from the verified head. IsHygieneMerge is
+		// still load-bearing for the two-parent merge shape and for handing
+		// out the base parent through record.
+		if !holdguard.IsHygieneMerge(commit, commit.Parents[0], record) {
 			return nil, false
 		}
-		parents = append(parents, baseParent)
-		prev = commit.SHA
+		parents = append([]string{baseParent}, parents...)
+		sha = commit.Parents[0]
 	}
-	if !review.SameHeadSHA(prev, head) {
-		return nil, false
-	}
-	return parents, true
+	return parents, len(parents) > 0
 }
 
 // reviewCompare is one compare page whose file list is complete: GitHub

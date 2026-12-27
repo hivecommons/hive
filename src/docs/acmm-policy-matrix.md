@@ -285,7 +285,11 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 `auto_merge.trusted_bot_authors` (a hive PR is its own item and is not gated):
 on a bot PR it needs the opt-in label unless
 `writeback.kinds.ci_rerun.unlabeled_min_level` is set, and a refused re-run
-hands the PR to a person with the reason. `bot_rebase_request` only ticks
+hands the PR to a person with the reason. With `auto_merge.ci_rerun.enabled` on
+(default off) it also covers the re-runs of red runs on another bot's PR, trusted or not, at
+most `max_per_head` times per run, under the same label rule; when the gate
+refuses one of those, the PR stays red and waits for the bot's next run.
+`bot_rebase_request` only ticks
 Renovate's rebase/retry box, for a stranded bot PR or for a red bot PR the
 stale-red base refresh would otherwise have updated; a stranded Dependabot PR
 is handed to a person instead, because Dependabot refuses commands from apps.
@@ -300,7 +304,11 @@ a `writeback.kinds.person_takeover_notice` override of its own, it follows
 other `supersession_notice` write still needs the opt-in label.
 
 `blocked_repair` replaces a marker-less `blocked` the hive applied with a
-`needs-human` ask (see
+`needs-human` ask, or — when the blocked verdict named an open issue or pull
+request the write-back gate refused to record as `gate_comment` (an issue a
+person filed, without the opt-in label) — records that blocker (a native
+"blocked by" link or one blocked-on marker comment) and asks nobody
+(see
 [`blocked`](labels-and-control-signals/reference.md#blocked)). It needs no
 opt-in label and ignores the backfill guard, because the hive has already
 written to that issue: a contributor relay applies the label with a task

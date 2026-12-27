@@ -165,12 +165,18 @@ type FormFactorLayouts map[string]Layout
 // Layout arranges dashboard sections. order lists sections first; the rest
 // keep template order unless only is true.
 type Layout struct {
-	Order    []string            `json:"order,omitempty" yaml:"order,omitempty"`
-	Hide     []string            `json:"hide,omitempty" yaml:"hide,omitempty"`
-	Collapse []string            `json:"collapse,omitempty" yaml:"collapse,omitempty"`
-	Only     bool                `json:"only,omitempty" yaml:"only,omitempty"`
-	Spans    map[string]string   `json:"spans,omitempty" yaml:"spans,omitempty"`
-	Regions  map[string][]string `json:"regions,omitempty" yaml:"regions,omitempty"`
+	Order    []string `json:"order,omitempty" yaml:"order,omitempty"`
+	Hide     []string `json:"hide,omitempty" yaml:"hide,omitempty"`
+	Collapse []string `json:"collapse,omitempty" yaml:"collapse,omitempty"`
+	Only     bool     `json:"only,omitempty" yaml:"only,omitempty"`
+	// Pin lists sections the skin keeps on screen past the experience
+	// layer's level and tier matrix, so a skin that leads with a section
+	// (basic-view leads with customers) shows it on every tier. It is
+	// presentation only: the role and feature gates still decide whether a
+	// pinned section's data is served at all.
+	Pin     []string            `json:"pin,omitempty" yaml:"pin,omitempty"`
+	Spans   map[string]string   `json:"spans,omitempty" yaml:"spans,omitempty"`
+	Regions map[string][]string `json:"regions,omitempty" yaml:"regions,omitempty"`
 	// Widgets picks the widgets a section shows, keyed by section or
 	// "<section>.<slot>" (for example overview.kpis). It is presentation
 	// only: a widget choice never changes what an agent may do.

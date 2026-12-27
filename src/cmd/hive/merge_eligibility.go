@@ -206,6 +206,7 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 			AdoptAfterOffline:         stage.Adoption.EffectiveAfterOffline(),
 			AdoptAfterUnregistered:    stage.Adoption.EffectiveAfterUnregistered(),
 			AdoptOfflineGrace:         stage.Adoption.EffectiveOfflineGrace(),
+			DraftTakeover:             cfg.Hub.DraftTakeoverEnabled(),
 			AdoptInPlace:              stage.Adoption.InPlaceEnabled(),
 			AdoptionStrictAttribution: stage.Adoption.StrictAttributionEnabled(),
 			AdoptionAutoMerge:         stage.Adoption.AutoMergeEnabled(),
@@ -859,6 +860,21 @@ func relayRefusalCIReportingStall(refusal, fullRepo string, pr github.PullReques
 	return &observation
 }
 
+// eligibleCIReportingStall is the recorded stall behind an eligible verdict
+// whose CI still reads pending: the hive's own PRs take no relay refusal, so
+// relayRefusalCIReportingStall never sees theirs, and the merge step waits on
+// the check all the same. Display only (MergeVerdict.CIReportingStall).
+func eligibleCIReportingStall(fullRepo string, pr github.PullRequest) *github.CIReportingObservation {
+	if pr.CIStatus != "pending" || strings.TrimSpace(pr.HeadSHA) == "" {
+		return nil
+	}
+	observation, ok := ciReportingStallFor(fullRepo, pr.Number, pr.HeadSHA)
+	if !ok || observation.State != "stalled" || !strings.EqualFold(observation.HeadSHA, pr.HeadSHA) {
+		return nil
+	}
+	return &observation
+}
+
 // relayRefusalNoLaneMerges reports a relay refusal no Hive lane will ever
 // clear on its own: one that needs a maintainer (relayRefusalNeedsMaintainer),
 // the lane switched off (automerge.RelayLaneReasonDisabled) or scoped to
@@ -1111,13 +1127,17 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 	if conflictMergeState(pr) {
 		return mergeBucketConflict, github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: notMergeableReason(pr, "")}, ""
 	}
-	// A PR parked on a person's decision (stage/085-needs-decision, or the
-	// issue-side stage/045 spelling a hook may have left on it) is a
+	// A PR parked on a person (stage/085-needs-decision, the issue-side
+	// stage/045 spelling a hook may have left on it, or needs-human) is a
 	// human's to release, so it is never merge-eligible — the relay must
-	// not land it however green it is. Like the hold it sits after the red
-	// classification: a parked RED PR is still its author's to repair.
-	if parked := needsDecisionParkLabel(pr.Labels); parked != "" {
-		return mergeBucketSkip, blockedOrOutstanding("label:" + parked + " — parked on a human decision"), ""
+	// not land it however green it is. needs-human parks it just the same
+	// (hivecommons/hive#27116): every merge lane's label gate refuses it
+	// and only a person lifts it, so listing it eligible only invited the
+	// relay to land it on an agent's request. Like the hold it sits after
+	// the red and conflict classifications: a parked RED PR is still its
+	// author's to repair.
+	if parked := github.PersonParkLabel(pr.Labels); parked != "" {
+		return mergeBucketSkip, blockedOrOutstanding("label:" + parked + " — parked on a person, who lifts the label or merges by hand"), ""
 	}
 	if sentinelMergeBlock {
 		return mergeBucketSkip, blockedOrOutstanding(blockLabelSentinel), ""
@@ -1453,6 +1473,10 @@ const humanMergeRequiredBreakingReason = prstage.AutoMergeReasonHumanMergeRequir
 
 // needsDecisionParkLabel returns the needs-decision parking stage label a PR
 // carries (PR stage 085 or the issue-side 045 spelling), lower-cased, or "".
+// Unlike github.PersonParkLabel it does not count `needs-human`: its callers
+// ask whether a person's DECISION is pending (the un-park sweep's routing,
+// the escalation row's AwaitingDecision), not whether the PR is parked off
+// the merge paths.
 func needsDecisionParkLabel(labels []string) string {
 	for _, label := range labels {
 		lower := strings.ToLower(strings.TrimSpace(label))
@@ -2209,6 +2233,9 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 					})
 				}
 			}
+		}
+		if verdict.State == github.MergeVerdictEligible {
+			verdict.CIReportingStall = eligibleCIReportingStall(fullRepo, pr)
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)
 		verdicts[github.MergeVerdictKey(pr)] = verdict

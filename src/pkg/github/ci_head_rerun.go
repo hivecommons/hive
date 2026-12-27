@@ -52,6 +52,15 @@ const (
 	// listing per interval and not one per stage pass.
 	ciHeadRerunRecheckAfter = 10 * time.Minute
 
+	// ciUnassignedRunnerMaxReruns bounds the re-runs of one run that never got
+	// a runner, where max_per_head is lower. Such an attempt ran no code and
+	// used no runner time, so it says nothing about the pull request. GitHub's
+	// shortage of a runner type lasts for hours.
+	ciUnassignedRunnerMaxReruns = 8
+	// ciUnassignedRunnerSpacing is how long after a re-run that never got a
+	// runner the next one is asked for. The first re-run is not delayed.
+	ciUnassignedRunnerSpacing = 3 * time.Hour
+
 	conclusionTimedOut = "timed_out"
 )
 
@@ -94,14 +103,27 @@ func (c *Client) RerunUnfinishedOptionalHead(ctx context.Context, repo string, n
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnfinishedOptional)
 }
 
+// ciRerunCauseBotPR is the cause of RerunBotPRHead.
+var ciRerunCauseBotPR = ciHeadRerunCause{label: "red CI on a bot's pull request", caller: "hive:bot_pr_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true}
+
+// RerunBotPRHead re-runs the failed jobs of the red workflow runs on a head
+// another bot opened, at most maxPerHead times each. The hive pushes nothing to
+// such a branch and the bot does not look at its CI, so the re-run is the only
+// thing that can clear a transient failure before the bot's next run. A
+// cancelled run is left as it is. It never pushes (hivecommons/hive#27329).
+func (c *Client) RerunBotPRHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
+	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseBotPR)
+}
+
 // ciRerunCauseUnassignedRunner is the cause of RerunUnassignedRunnerHead.
 var ciRerunCauseUnassignedRunner = ciHeadRerunCause{label: "optional run never got a runner", caller: "hive:unassigned_runner_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true, unassignedRunnerRed: true}
 
 // RerunUnassignedRunnerHead re-runs the failed jobs of the workflow runs on a
 // head that ended `failure` only because GitHub never gave their jobs a runner
-// (runRedOnUnassignedRunner), at most maxPerHead times, together with any
-// timed-out or stale run beside them, and any run GitHub cancelled at a job's
-// time limit, told by its annotation and its recorded span (ci_time_limit.go).
+// (runRedOnUnassignedRunner), spaced and bounded as ciRunsDue says, together
+// with any timed-out or stale run beside them, and any run GitHub cancelled at
+// a job's time limit, told by its annotation and its recorded span
+// (ci_time_limit.go), at most maxPerHead times each.
 // Any other cancelled run is left as it is, and so is a whole head with any
 // other failure among its red runs: that needs a fix. It never pushes
 // (hivecommons/hive#26444).
@@ -128,6 +150,10 @@ func (c *Client) rerunHeadBounded(ctx context.Context, repo string, number int, 
 			return CIShutdownRerunOutcome{Waiting: true, Detail: memo.out.Detail}, nil
 		case memo.out.Skipped != "" && age < ciHeadRerunRecheckAfter:
 			return memo.out, nil
+		case memo.out.Waiting && memo.out.Detail != nil && age < ciHeadRerunRecheckAfter:
+			// Waiting for the next try at a runner, not for a run in flight
+			// (that wait names no runs).
+			return memo.out, nil
 		}
 	}
 	cause.maxPerHead = maxPerHead
@@ -150,16 +176,27 @@ func (c *Client) rerunHeadBounded(ctx context.Context, repo string, number int, 
 	return out, err
 }
 
-// ciRunsWithinAttempts keeps the runs that may still be re-run under
-// maxPerHead re-runs. run_attempt is 1 for a run never re-run.
-func ciRunsWithinAttempts(runs []*gh.WorkflowRun, maxPerHead int) []*gh.WorkflowRun {
-	var out []*gh.WorkflowRun
+// ciRunsDue keeps the runs that may be re-run now under maxPerHead re-runs.
+// run_attempt is 1 for a run never re-run. A run in unassigned (keyed by run
+// ID) never got a runner: it has its own bound, and after its first re-run the
+// next one waits ciUnassignedRunnerSpacing from the end of the last attempt.
+// waiting reports that such a run will be due later.
+func ciRunsDue(runs []*gh.WorkflowRun, maxPerHead int, unassigned map[int64]bool, now time.Time) (due []*gh.WorkflowRun, waiting bool) {
 	for _, run := range runs {
-		if run.GetRunAttempt() <= maxPerHead {
-			out = append(out, run)
+		limit := maxPerHead
+		if unassigned[run.GetID()] {
+			limit = max(maxPerHead, ciUnassignedRunnerMaxReruns)
 		}
+		if run.GetRunAttempt() > limit {
+			continue
+		}
+		if unassigned[run.GetID()] && run.GetRunAttempt() > 1 && now.Sub(run.GetUpdatedAt().Time) < ciUnassignedRunnerSpacing {
+			waiting = true
+			continue
+		}
+		due = append(due, run)
 	}
-	return out
+	return due, waiting
 }
 
 // splitCancelledRuns separates the runs that ended cancelled from the rest.

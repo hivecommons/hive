@@ -18,6 +18,7 @@
       // #24110: readable names shown to contributors, the request link, and
       // where the names and patterns have drifted apart (server-computed).
       const acceptedModelNamesText = (hub.contribute_accepted_model_names || []).join('\n');
+      const modelPreferenceText = (hub.contribute_model_preference || []).join('\n');
       const modelRequestURL = hub.contribute_model_request_url || '';
       const modelNamesUnmatched = hub.contribute_accepted_model_names_unmatched || [];
       const modelPatternsUncovered = hub.contribute_allow_models_without_display_name || [];
@@ -189,6 +190,7 @@
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
                 : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
+                : lane.lane === 'cadence' ? 'cadence lane (the role\'s due turns; a lane worker claims one turn when the governor\'s cadence allows it)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane
@@ -272,6 +274,14 @@
             <button class="hv-btn btn-secondary btn-sm" data-action="addModelPreset" data-arg0="deepseek*" title="Add deepseek*">+ deepseek</button>
           </div>
           <div style="display:flex;gap:var(--sp-2)"><input type="text" id="hub-allow-model-input" placeholder="e.g. claude-opus*, /gemini-\\d/" style="flex:1" data-keydown-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input" data-prevent="1" data-keys="Enter"><button class="hv-btn btn-primary btn-sm" data-action="addHubFilter" data-arg0="contribute_allow_models" data-arg1="hub-allow-model-input">Add</button></div>
+        </div>
+
+        <div class="config-field">
+          <label for="hub-model-preference">Model preference ${yamlHint('hub.contribute_model_preference[]')} ${settingHelpMark('contributor-relay', '', 'Model preference', `Which contributors are offered tasks and rework first, by model. One group per line, the most preferred first; separate the patterns in a group with spaces. Same patterns as Allowed Models. Accepted models in no group come last and still get work. Empty = no preference.`)}</label>
+          <textarea id="hub-model-preference" rows="3" placeholder="claude-opus-5* claude-fable-5*\nclaude-sonnet-5* gpt-6*-sol*" data-change-action="setContributeModelPreferenceFromText" data-arg-types="v">${esc(modelPreferenceText)}</textarea>
+          <div class="config-hint">An item waits at most the round-robin turn bound (90 seconds by default) for a preferred worker that is idle, then anyone may take it.</div>
+          <button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="loadModelPreferenceActivity">Show who got work</button>
+          <div id="hub-model-preference-activity" class="config-hint" aria-live="polite"></div>
         </div>
 
         <div class="config-field">
@@ -849,6 +859,47 @@
       _configState.data.hub.snapshot_frame_ancestors = origins;
       markDirty('hub', 'snapshot_frame_ancestors', origins);
       renderConfigTab('Hub');
+    }
+
+    // modelPreferenceActivityHTML renders GET /api/config/model-preference: the
+    // waiting workers, the items kept for one of them and the last hand-outs.
+    function modelPreferenceActivityHTML(data) {
+      const group = function(n) { return n > 0 ? 'group ' + n : 'not listed'; };
+      const when = function(t) { return t ? formatDashboardDateTime(t) : '—'; };
+      const table = function(title, heads, rows, empty) {
+        if (!rows.length) return '<div class="mt-2"><strong>' + title + '</strong>: ' + empty + '</div>';
+        return '<div class="mt-2"><strong>' + title + '</strong></div><table class="hv-upstream-watch-table"><thead><tr>' +
+          heads.map(function(h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
+          rows.map(function(cells) { return '<tr>' + cells.map(function(c) { return '<td>' + esc(String(c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
+          '</tbody></table>';
+      };
+      return table('Waiting for work', ['Contributor', 'Role', 'Model', 'Preference'],
+        (data.waiting || []).map(function(w) { return [w.login, w.role || 'none', w.model || 'not reported', group(w.group)]; }), 'nobody') +
+        table('Kept for a waiting worker', ['Item', 'Contributor', 'Preference', 'Until'],
+          (data.kept || []).map(function(k) { return [k.item, k.login, group(k.group), when(k.until)]; }), 'nothing') +
+        table('Last hand-outs', ['When', 'Item', 'Contributor', 'Model', 'Preference'],
+          (data.recent || []).map(function(r) { return [when(r.at), r.repo + '#' + r.number, r.login, r.model || 'not reported', group(r.group)]; }),
+          'none since the hive started or the preference was set');
+    }
+
+    async function loadModelPreferenceActivity() {
+      const out = document.getElementById('hub-model-preference-activity');
+      if (!out) return;
+      out.textContent = 'Loading…';
+      try {
+        const res = await fetch('/api/config/model-preference');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        out.innerHTML = modelPreferenceActivityHTML(await res.json());
+      } catch (err) {
+        out.textContent = 'Could not load who got work: ' + err.message;
+      }
+    }
+
+    function setContributeModelPreferenceFromText(value) {
+      const groups = (value || '').split(/\r?\n/).map(function(v) { return v.trim(); }).filter(Boolean);
+      if (!_configState.data.hub) _configState.data.hub = {};
+      _configState.data.hub.contribute_model_preference = groups;
+      markDirty('hub', 'contribute_model_preference', groups);
     }
 
     function setContributeAcceptedModelNamesFromText(value) {

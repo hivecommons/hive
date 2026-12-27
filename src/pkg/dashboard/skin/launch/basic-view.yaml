@@ -98,6 +98,11 @@ spec:
     spoke:
       base:
         only: true
+        # Customers leads on every experience tier, including beginner, so it
+        # is pinned past the experience layer's level and tier matrix. The
+        # customers role and feature gates are unchanged: a viewer without
+        # customer access still sees nothing.
+        pin: [customers-section]
         order: [customers-section, activity-monitor-section, approvals-section, sessions-section, meetings-section, calendar-section, faq-section, knowledge-section, overview-section]
         regions:
           main: [customers-section, activity-monitor-section, approvals-section, sessions-section, meetings-section, calendar-section, faq-section, knowledge-section]

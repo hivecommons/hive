@@ -405,6 +405,12 @@ type Input struct {
 	// CHANGES_REQUESTED and blocks the merge. The hive's own reviews are
 	// not listed; HeadReviewVerdict carries the swarm's.
 	ChangesRequestedBy []string
+	// ReReviewFrom is ChangesRequestedBy when every one of those reviewers
+	// has the next move: their review was requested again, or their change
+	// request is on an older commit and the hive parked this head for their
+	// re-review. Empty while any of the requests is still the author's to
+	// answer.
+	ReReviewFrom []string
 	// HeadReviewVerdict is the review swarm's aggregate verdict on the
 	// current head ("changes_requested", "requires_human", …); "" when the
 	// head has none recorded.
@@ -1072,6 +1078,11 @@ func decidePR(in Input) Decision {
 	// reviewer's finding and the head's blockers go to the fixer, never
 	// "back to the author" (hivecommons/hive#15722).
 	if d, ok := decideAdoptedByHive(in, ref); ok {
+		return d
+	}
+	// The only thing left is a reviewer looking again: their step, never a
+	// fix for a worker.
+	if d, ok := decideReReview(in, ref); ok {
 		return d
 	}
 	// The contributor-PR ladder (hivecommons/hive#15289): already fixed →
