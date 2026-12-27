@@ -917,9 +917,10 @@ func stageTrackerOffersDirection(d *StageTrackerDecision) bool {
 // stageTrackerAskedLogin is the one person the review's own question names, ""
 // when it names nobody or several, or once that person has had it for
 // reviewDeciderAnswerWindow: then the row asks everybody. It reads only the
-// question the verdict recorded: a login in a reviewer's summary is not who is
-// asked. The dashboard owner counts like anybody else here, because the page
-// is read by more people than the owner.
+// question ownership would (reviewDeciderQuestion), never Blocker, which can be
+// a reviewer's summary: a login there is not who is asked. The dashboard owner
+// counts like anybody else here, because the page is read by more people than
+// the owner.
 func stageTrackerAskedLogin(it StageTrackerItem, simple StageTrackerSimple, ignored func(string) bool, now time.Time) string {
 	a := it.ReviewActivity
 	if it.Kind != "pr" || simple.Fact != simpleFactAsksPerson || a == nil || a.Since == nil || now.Sub(*a.Since) >= reviewDeciderAnswerWindow {
@@ -928,7 +929,7 @@ func stageTrackerAskedLogin(it StageTrackerItem, simple StageTrackerSimple, igno
 	if o := it.Ownership; o != nil && o.YourTurn && strings.Contains(o.Reason, reviewDeciderLapsedPhrase) {
 		return ""
 	}
-	return reviewQuestionDecider(a.Blocker, it.Author, ignored)
+	return reviewQuestionDecider(a.askedQuestion, it.Author, ignored)
 }
 
 // decisionForOwed is the generic ask, for a row that needs a person and

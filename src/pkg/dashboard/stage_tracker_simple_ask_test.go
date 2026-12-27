@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/evidence"
+	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // A row that asks says whether it can be sent back, and names the one person
@@ -17,7 +21,7 @@ func TestStageTrackerSimpleAskNamesWhoAndWhat(t *testing.T) {
 	ask := func(edit func(*StageTrackerItem)) StageTrackerItem {
 		it := consistencyPR(trackerNumberNeedsDecision, "passing", reviewStateHumanDecision)
 		it.Author, it.NeedsHuman = "acme-hive[bot]", true
-		it.ReviewActivity.Blocker, it.ReviewActivity.Since = named, hoursAgo(6)
+		it.ReviewActivity.Blocker, it.ReviewActivity.askedQuestion, it.ReviewActivity.Since = named, named, hoursAgo(6)
 		it.DecisionNeeded = &StageTrackerDecision{Question: named, Options: []StageTrackerDecisionOption{
 			decisionOption(decisionActionDelegate, "Let hive decide", true, ""), decisionOption(decisionActionApprove, "Approve", true, ""), decisionOption(decisionActionDirection, "Give direction", true, "")}}
 		if edit != nil {
@@ -34,13 +38,15 @@ func TestStageTrackerSimpleAskNamesWhoAndWhat(t *testing.T) {
 	}{
 		{"the question names one person", ask(nil), true, "sam"},
 		{"it names nobody", ask(func(it *StageTrackerItem) {
-			it.ReviewActivity.Blocker = "Should this alert page a person?"
+			it.ReviewActivity.askedQuestion = "Should this alert page a person?"
 		}), true, ""},
 		{"it names two people", ask(func(it *StageTrackerItem) {
-			it.ReviewActivity.Blocker = "@sam or @ann should decide."
+			it.ReviewActivity.askedQuestion = "@sam or @ann should decide."
 		}), true, ""},
 		{"the name is only in a reviewer's summary", ask(func(it *StageTrackerItem) {
-			it.ReviewActivity.Blocker, it.DecisionNeeded.Question = "", "A reviewer handed this to a person: security requires human: @sam wrote the token code."
+			it.ReviewActivity.askedQuestion = ""
+			it.ReviewActivity.Blocker = "security requires human: @sam wrote the token code."
+			it.DecisionNeeded.Question = "A reviewer handed this to a person: " + it.ReviewActivity.Blocker
 		}), true, ""},
 		{"the person had three days", ask(func(it *StageTrackerItem) { it.ReviewActivity.Since = hoursAgo(73) }), true, ""},
 		{"the time of the question is unknown", ask(func(it *StageTrackerItem) { it.ReviewActivity.Since = nil }), true, ""},
@@ -59,6 +65,53 @@ func TestStageTrackerSimpleAskNamesWhoAndWhat(t *testing.T) {
 	raw, err := json.Marshal(StageTrackerSimple{SendBack: true, WaitsFor: "sam"})
 	if err != nil || !strings.Contains(string(raw), `"send_back":true`) || !strings.Contains(string(raw), `"waits_for":"sam"`) {
 		t.Errorf("wire = %s, %v", raw, err)
+	}
+}
+
+// Only a question that ownership lets name a decider reaches waits_for. A
+// verdict held by the fix-cycle cap shows a reviewer's summary as its blocker,
+// and a login in it hides nobody's buttons.
+func TestStageTrackerSimpleWaitsForReadsOnlyTheAskedQuestion(t *testing.T) {
+	now := time.Date(2026, 12, 26, 23, 0, 0, 0, time.UTC)
+	recorded := now.Add(-6 * time.Hour)
+	pr := github.PullRequest{Repo: "acme/api", Number: 7, HeadSHA: consistencyHead}
+	const question, summary = "@sam should merge (or decline) this.", "security: @sam wrote the token code"
+	for _, tc := range []struct {
+		name     string
+		edit     func(*review.Aggregate)
+		blocker  string
+		waitsFor string
+	}{
+		{"a recorded question", func(a *review.Aggregate) {}, question, "sam"},
+		{"the cap, with only a summary", func(a *review.Aggregate) {
+			a.DecisionRequested, a.DecisionQuestion, a.FixAttempts, a.MaxFixAttempts = false, "", 3, 3
+		}, summary, ""},
+		{"the cap keeps its question", func(a *review.Aggregate) { a.FixAttempts, a.MaxFixAttempts = 3, 3 }, question, ""},
+		{"no decision was requested", func(a *review.Aggregate) { a.DecisionRequested = false }, question, ""},
+	} {
+		for _, carried := range []bool{false, true} {
+			agg := review.Aggregate{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Verdict: review.VerdictRequiresHuman, RequiresHuman: true,
+				DecisionRequested: true, DecisionQuestion: question, HumanSummaries: []string{summary}, RecordedAt: recorded}
+			tc.edit(&agg)
+			var bundle *evidence.Bundle
+			if carried {
+				agg.Delta = &review.DeltaReviewInfo{PreviousHead: "26fe096bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Trivial: true}
+			} else {
+				bundle = &evidence.Bundle{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, UpdatedAt: recorded,
+					Verdicts: []evidence.Verdict{{Perspective: "security", Verdict: "requires_human", RecordedAt: recorded}}}
+			}
+			activity := stageTrackerReviewActivity(pr, bundle, &agg, review.DispatchState{}, nil, now)
+			activity.Since = &recorded
+			it := consistencyPR(trackerNumberNeedsDecision, "passing", reviewStateHumanDecision)
+			it.Author, it.NeedsHuman, it.ReviewActivity = "acme-hive[bot]", true, activity
+			resp := StageTrackerResponse{GeneratedAt: now, Items: []StageTrackerItem{it}}
+			(&Server{}).stageTrackerApplyConsistency(&resp)
+			s := resp.Items[0].Simple
+			if activity.State != reviewStateHumanDecision || activity.Blocker != tc.blocker || !s.NeedsDecision || s.WaitsFor != tc.waitsFor {
+				t.Errorf("%s (carried=%v): state=%q blocker=%q needs_decision=%v waits_for=%q, want blocker %q waits_for %q",
+					tc.name, carried, activity.State, activity.Blocker, s.NeedsDecision, s.WaitsFor, tc.blocker, tc.waitsFor)
+			}
+		}
 	}
 }
 

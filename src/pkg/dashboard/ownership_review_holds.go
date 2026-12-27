@@ -721,14 +721,21 @@ func reviewQuestionDecider(question, author string, ignored func(string) bool) s
 	return ""
 }
 
-// reviewDeciderAsks returns the person a verdict's question names when the
-// verdict is a requires_human decision request (not a reject, not the fix
-// loop's cap, which keeps its question but is the owner's), or "".
-func (e ownershipEnv) reviewDeciderAsks(pr github.PullRequest, a *review.Aggregate) string {
+// reviewDeciderQuestion is the verdict's own question when it may name a
+// decider: the verdict is a requires_human decision request (not a reject, not
+// the fix loop's cap, which keeps its question but is the owner's). Otherwise
+// "". Ownership and the Simple row's waits_for both read it.
+func reviewDeciderQuestion(a *review.Aggregate) string {
 	if a == nil || a.Verdict == review.VerdictReject || !pipeline.RequiresHuman(a) || !a.DecisionRequested || review.FixCycleCapReached(*a) {
 		return ""
 	}
-	q := strings.TrimSpace(a.DecisionQuestion)
+	return strings.TrimSpace(a.DecisionQuestion)
+}
+
+// reviewDeciderAsks returns the person a verdict's question
+// (reviewDeciderQuestion) names, or "".
+func (e ownershipEnv) reviewDeciderAsks(pr github.PullRequest, a *review.Aggregate) string {
+	q := reviewDeciderQuestion(a)
 	if q == "" {
 		return ""
 	}
