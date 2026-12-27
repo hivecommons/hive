@@ -427,6 +427,7 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	// Rework (fix-pr) records join the scored runs (#24302); coverage
 	// describes the primary run history only.
 	runs, rotated, _ := readEffectiveModelRunsWithRework(s.effectiveModelTaskRunLogPath(), windowDur)
+	excuseReworkWithNothingToFix(runs)
 	now := time.Now()
 	opts.Now = now
 	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), primaryTaskRuns(runs), rotated, now)
