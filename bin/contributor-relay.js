@@ -51,8 +51,8 @@
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
 //                           (--effort low|medium|high), by muse and copilot
-//                           (--reasoning-effort) and by claude
-//                           (--effort low|medium|high|xhigh|max, #8377);
+//                           (--reasoning-effort), by omp (--thinking) and by
+//                           claude (--effort low|medium|high|xhigh|max, #8377);
 //                           ignored elsewhere. When unset, the relay
 //                           reports the effort the CLI records (omp's
 //                           `:level`, codex's turn_context effort or config.toml
@@ -7047,7 +7047,7 @@ function modelRejectionLines(msg) {
     }
   }
   if (floor) {
-    lines.push(`Minimum reasoning effort: ${floor}. To set it: export AGENT_REASONING_EFFORT=<level>`);
+    lines.push(`Minimum reasoning effort: ${floor}. ` + (['agy', 'claude', 'cline', 'codex', 'copilot', 'muse', 'omp'].includes(BACKEND) ? 'To set it: export AGENT_REASONING_EFFORT=<level>' : `AGENT_REASONING_EFFORT does nothing for ${BACKEND}`));
   }
   if (models.length || guidance) {
     const link = sanitizeHubText(msg.model_request_url);
@@ -7430,9 +7430,9 @@ function requestedReasoningEffort() {
   // copilot likewise takes only its own levels, and only with a concrete
   // model: auto picks a model per task, so the effort has nothing to attach to.
   if (BACKEND === 'copilot') return MODEL && !/^auto$/i.test(MODEL) && COPILOT_LAUNCH_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  // omp takes its effort from its own config (the `:level` suffix on the model selection),
-  // read by detectOmpSelection; the env var still wins when set, as in effectiveModel() (#7760).
-  return REASONING_EFFORT || detectedEffort || '';
+  // omp takes the levels the hive's own omp agents take (ompThinkingLevels). Unset, its own config decides (#7760).
+  if (BACKEND === 'omp') return /^(off|minimal|low|medium|high|xhigh|max|auto)$/.test(REASONING_EFFORT) ? REASONING_EFFORT : '';
+  return BACKEND === 'codex' || BACKEND === 'cline' ? REASONING_EFFORT : ''; // every other backend, litellm and pi too, never gets it
 }
 
 // effortFlagFor is the effort flag the builder adds for this backend, or ''
@@ -7444,9 +7444,9 @@ function effortFlagFor() {
   // agy: paired with --model, never on its own — requestedReasoningEffort()
   // is '' without one. claude: only claude-valid levels (#8377). muse: only
   // values muse accepts, so the report never advertises an effort it rejected.
-  // agy also gets none for Orchestrator and suffixed ids (#23603).
-  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : '';
+  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : ''; // none for Orchestrator and suffixed ids (#23603)
   if (BACKEND === 'claude') return `--effort ${effort}`;
+  if (BACKEND === 'omp') return `--thinking ${effort}`;
   if (BACKEND === 'muse' || BACKEND === 'copilot') return `--reasoning-effort ${effort}`;
   return '';
 }
@@ -7536,7 +7536,7 @@ function effectiveReasoningEffort() {
   // as observed (#22390). An entrypoint launch line without --model drops the
   // effort with it (#16222): agy never applied the pair.
   if (BACKEND === 'agy' && modelFlagFor() && !launchLineDropsModel()) return agyModelEffort();
-  if (!launchLineDropsEffort() && !REASONING_EFFORT && detectedEffort) return detectedEffort;
+  if (!launchLineDropsEffort() && !requestedReasoningEffort() && detectedEffort) return detectedEffort;
   return '';
 }
 

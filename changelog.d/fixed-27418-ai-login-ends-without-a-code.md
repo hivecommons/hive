@@ -1,0 +1,1 @@
+- `hivectl ai-login claude` now sends `done` when Claude Code finishes or gives up without a pasted code, for example after its own browser page was approved, instead of waiting for a code for ever, and Claude Code no longer opens a second sign-in page beside the reported link ([#27418](https://github.com/hivecommons/hive/issues/27418)).
