@@ -185,3 +185,52 @@ func TestMaintainerPolicyNeverHoldsWithoutAsking(t *testing.T) {
 		t.Fatalf("never should still record why for the row: %q (%+v)", got, rec)
 	}
 }
+
+// ask is "tell me first", not "wait for me forever" (hivecommons/hive#27329):
+// the question gets the wait the author got, and then the hive adopts. An
+// answer, or a hold recorded under never, starts no such clock.
+func TestMaintainerPolicyAskAdoptsWhenUnanswered(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		before  string // the policy the first due pass runs under
+		answer  func(*stagelabels.Store, string, time.Time)
+		adopted bool
+	}{
+		{name: "unanswered", before: config.AdoptionMaintainerPolicyAsk, adopted: true},
+		{name: "released to the fix queue", before: config.AdoptionMaintainerPolicyAsk, answer: func(s *stagelabels.Store, key string, _ time.Time) { s.AnswerAdoptionAsk(key) }},
+		{name: "rerouted", before: config.AdoptionMaintainerPolicyAsk, answer: func(s *stagelabels.Store, key string, now time.Time) {
+			s.NoteReroute(key, "aaa", "zoe", "owner", "", now)
+		}},
+		{name: "held under never, not asked yet", before: config.AdoptionMaintainerPolicyNever},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := tc.before
+			h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, maintainerPolicyWith(policy))
+			defer done()
+			h.e.stageLabelPolicy = func() StageLabelPolicy { return maintainerPolicyWith(policy) }
+			h.adopt.permissions = map[string]string{"mallory": "admin"}
+			h.adopt.allowMaintainerEdits(7, true)
+			key, store := stageKey("acme", "widget", 7), h.e.stageStoreOrShared()
+			pass := func(after time.Duration) stagelabels.Record {
+				h.clock.advance(after)
+				h.observe(adoptPR(7, "aaa", maintainerLabels072, "role/contributor", "author/clanker"), "check-failing:unit")
+				rec, _ := store.Get(key)
+				return rec
+			}
+			h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+			if rec := pass(2 * time.Hour); rec.AdoptionBlocked("aaa") != stagelabels.AdoptBlockedAuthorMaintainer {
+				t.Fatalf("setup: not held: %+v", rec)
+			}
+			policy = config.AdoptionMaintainerPolicyAsk
+			if tc.answer != nil {
+				tc.answer(store, key, h.clock.now().Add(time.Minute))
+			}
+			if rec := pass(defaultAdoptAfterOffline - time.Minute); rec.AdoptedHead != "" {
+				t.Fatalf("adopted before the question's wait ran out: %+v", rec)
+			}
+			if rec := pass(2 * time.Minute); (rec.AdoptedHead == "aaa") != tc.adopted {
+				t.Fatalf("adopted head %q, want adopted=%v: %+v", rec.AdoptedHead, tc.adopted, rec)
+			}
+		})
+	}
+}

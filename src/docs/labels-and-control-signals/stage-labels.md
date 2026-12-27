@@ -1310,7 +1310,12 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    notes `author-is-maintainer`, the activity monitor row reads
    "waiting on @author (maintainer, offline 26h) — adopt?" and its menu
    offers **Adopt now**, which sets `adoption/supersede` (the owner-delegate's
-   own request label) so the next sweep adopts as `contributor-offline`;
+   own request label) so the next sweep adopts as `contributor-offline`.
+   The question has a deadline: unanswered for the same wait the author had
+   (`adoption.after_offline`, `adoption.after_unregistered` or
+   `contributor_grace_online`, counted from when it was asked), the hive
+   adopts the PR (hivecommons/hive#27329). Releasing it to the fix queue,
+   rerouting it, or a `hold` label stops that;
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.
    Under every setting a human-authored PR (no `author/clanker`) is never
@@ -1513,7 +1518,8 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      for `adoption.after_unregistered` (15m). A `mode=queued` nudge (the
      task waits server-side) counts as offline, not online;
    - nothing holds it: no `hold` / `do-not-merge`, not person-authored, and
-     `maintainer_policy` is `adopt` (the default) or the owner answered `ask`.
+     `maintainer_policy` is `adopt` (the default), or the owner answered `ask` or left
+     it unanswered for its whole wait.
    The adoption log line carries `trigger=automatic:<reason>`
    (`operator-forced` / `operator-requested` for the manual paths); the
    tracker's 072 pill reads `… — hive adopts it in 3m unless a new head

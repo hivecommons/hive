@@ -29,6 +29,7 @@ type ciRerunFixture struct {
 	refuse     bool
 	reruns     int
 	noChange   bool
+	author     string // "" is the hive's own App
 	labels     []string
 	jobs       []map[string]any
 	annotation string
@@ -97,7 +98,7 @@ func (f *ciRerunFixture) pass(t *testing.T, reason string, verdict *ContributorL
 	t.Helper()
 	f.api.reset()
 	pr := stagePR(f.number, f.labels...)
-	pr.User = &gh.User{Login: gh.Ptr(testHiveAppBotLogin)}
+	pr.User = &gh.User{Login: gh.Ptr(nonEmpty(f.author, testHiveAppBotLogin))}
 	f.engine.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", pr, reason, false, nil)
 	if verdict != nil {
 		f.engine.noteStageVerdict("acme", "widget", f.number, *verdict)
@@ -331,5 +332,39 @@ func TestRerunsForAMissingRunnerAreSpaced(t *testing.T) {
 				t.Fatalf("%s, pass %d: reason %q, %d re-runs, want %q and %d", tc.name, i, rec.Reason, f.reruns, tc.want, tc.reruns)
 			}
 		}
+	}
+}
+
+// hivecommons/hive#27329 (dibs#783): a workflow's deploy pull request went red
+// on a network error. Nobody here pushes to it, so its red runs are re-run
+// within the bound, and past it the row waits for the bot's next run instead
+// of a person.
+func TestAnotherBotsRedPullRequestIsRerun(t *testing.T) {
+	const optional = "ci-failed-run:Link check=failure"
+	bot := func(number int, conclusion string, attempt int) *ciRerunFixture {
+		f := newCIRerunFixture(t, number, conclusion, attempt)
+		f.author, f.labels = "github-actions[bot]", []string{"role/trusted"}
+		f.engine.trustedBotAuthors = func() map[string]bool { return map[string]bool{"github-actions[bot]": true} }
+		return f
+	}
+	for i, reason := range []string{"check-failure", optional} {
+		f := bot(9130+i, "failure", 1)
+		if rec := f.pass(t, reason, &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
+			t.Fatalf("%s: %q, %d re-runs, want one re-run", reason, rec.Reason, f.reruns)
+		}
+	}
+	for name, f := range map[string]*ciRerunFixture{"budget spent": bot(9132, "failure", 3), "cancelled": bot(9133, "cancelled", 1)} {
+		if rec := f.pass(t, "check-failure", nil); rec.Stage == stagelabels.NeedsDecision || rec.Reason != "check-failure" || f.reruns != 0 {
+			t.Fatalf("%s: %v %q, %d re-runs, want the row left red for the bot's next run", name, rec.Stage, rec.Reason, f.reruns)
+		}
+	}
+	off := bot(9134, "failure", 1)
+	off.engine.ciRerunPolicy = func() CIRerunPolicy { return CIRerunPolicy{} }
+	off.pass(t, "check-failure", nil)
+	adopted := bot(9135, "failure", 1)
+	adopted.labels = append(adopted.labels, stagelabels.AdoptedByHive.Label())
+	adopted.pass(t, "check-failure", nil)
+	if off.reruns != 0 || adopted.reruns != 0 {
+		t.Fatalf("re-runs: switched off %d, adopted %d, want none", off.reruns, adopted.reruns)
 	}
 }

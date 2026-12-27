@@ -179,7 +179,10 @@ hive's to stand in for when that hive disconnects, maintainer or not).
 (decision API `adopt`, which sets `adoption/supersede` for the next sweep; on a
 row whose takeover clock has also run out, the one **Adopt now** offered is the
 takeover's below, `adopt` + `force: true`, when that offer is live — switched
-off or already spent, the ask's own `adopt` entry is the one that survives);
+off or already spent, the ask's own `adopt` entry is the one that survives),
+and adopts it when the question goes unanswered for as long as the author was
+given (hivecommons/hive#27329; a release to the fix queue, a reroute or `hold`
+stops that);
 `never` keeps the earlier hands-off rule and releases any existing adoption
 of a maintainer's head. Human-authored PRs stay unadopted under all three.
 Dashboard: Settings → Labels → "When the PR author maintains the
