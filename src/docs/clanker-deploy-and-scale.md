@@ -151,7 +151,8 @@ One login can run several relays at once, each in its own role, for example a
 
 - Each relay asks for its own role with `HIVE_AGENT_ROLE`.
 - Each relay has its own name on the hive: a named relay saved with
-  `hivectl hives add <hive> --relay <name> --backend <backend> --model <model>`,
+  `hivectl hives add <hive> --relay <name> --backend <backend> --model <model>`
+  (no `--model` for `bob`, which picks its own),
   or a different `HIVE_SESSION` label per relay.
 - On the hive, the owner sets **Acting as** on the contributor's card to
   **relay decides**. A role chosen there applies to every relay of that login
