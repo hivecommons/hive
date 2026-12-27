@@ -455,6 +455,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
+	// The hive re-runs the head's failed checks: nobody owes a push while they
+	// run, even while the last reading of them is still red.
+	rerunning := pr && !worked && !stranded && !deferred && !it.reasonOnOtherHead && review.State != reviewStateChangesRequested &&
+		strings.TrimSpace(it.Reason) == stageengineprstage.StageReasonCIRerunRunning
+
 	// Parked on a person before any review began: no reviewer is coming until
 	// the person answers, so the answer is what is owed, not a review.
 	parkedBeforeReview := pr && stage == trackerNumberNeedsDecision && review.State == reviewStateNotStarted && flight == "" && slices.Contains(reasons, gateReasonDecision)
@@ -477,6 +482,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	case pr && laneConflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
+	case rerunning:
+		out.Stage, out.Fact = simpleStageCI, simpleFactRerunning
 	case pr && red && !stranded:
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case deferred:
@@ -496,7 +503,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case reviewStateApproved:
 			out.Stage = simpleStageMerge
 		case reviewStateHumanDecision:
-			out.Stage, out.Fact = simpleStageReview, simpleFactPassed
+			out.Stage, out.Fact = simpleStageReview, simpleReviewFact(it, review, question)
 		}
 	case it.LiveHolder != nil:
 		out.Stage = simpleStageClaimed
@@ -533,7 +540,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case pr:
 			out.Stage = simpleStageReview
 			if question != "" || review.State == reviewStateApproved || review.State == reviewStateHumanDecision {
-				out.Fact = simpleFactPassed
+				out.Fact = simpleReviewFact(it, review, question)
 			}
 		case out.Stage != simpleStageOpen:
 			// An issue whose pull request is gone has nothing in progress.
@@ -599,6 +606,16 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleStalledInReview, inReview && slices.Contains(it.Modifiers, modStalled))
 	note(conflictRuleDecisionDeferred, deferred && !terminal)
 	return out, rules
+}
+
+// simpleReviewFact is what a finished review said: "passed" once it approved,
+// or once a person answered what it asked; "asks a person" until then.
+func simpleReviewFact(it StageTrackerItem, review StageTrackerActivity, question string) string {
+	by, via := stageTrackerHumanGateAnswerer(it)
+	if question != "" || review.State == reviewStateHumanDecision && !it.reviewAnswered && by == "" && via == "" {
+		return simpleFactAsksPerson
+	}
+	return simpleFactPassed
 }
 
 // simpleStageFor is the column of a stage before any signal outranks it.
