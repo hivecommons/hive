@@ -441,3 +441,38 @@ func TestCavemanRepairExportsTmpdirAfterUIDSwitch(t *testing.T) {
 		t.Fatalf("marketplace add and plugin install TMPDIR output = %q, want %q", out, want)
 	}
 }
+
+// The install's git clone runs as the agent UID behind the hive proxy. Git
+// does not read SSL_CERT_FILE, so the installer must also pass the bundle as
+// GIT_SSL_CAINFO or the clone fails and nothing is registered (#27485).
+func TestCavemanInstallerPassesCABundleToGit(t *testing.T) {
+	const bundle = "/data/proxy-ca-bundle.pem"
+	for _, tc := range []struct {
+		name   string
+		bundle string
+		want   []string
+	}{
+		{"bundle set", bundle, []string{"GIT_SSL_CAINFO=" + bundle}},
+		{"no bundle", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, agent, _, installer := newCavemanLaunchManager(t, "full")
+			t.Setenv("SSL_CERT_FILE", tc.bundle)
+			var env []string
+			m.caveman.installExec = func(cmd *exec.Cmd) ([]byte, error) {
+				env = cmd.Env
+				return nil, nil
+			}
+			m.runCavemanInstaller(agent, installer.home, "hive-scanner", m.workDir, cavemanRepairArgv("hive-scanner", installer.home))
+			var got []string
+			for _, kv := range env {
+				if strings.HasPrefix(kv, "GIT_SSL_CAINFO=") {
+					got = append(got, kv)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("GIT_SSL_CAINFO in installer env = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
