@@ -642,6 +642,10 @@ class MentionTest(unittest.TestCase):
             "code `@alice` span": "code `alice` span",
             "```\n@alice\n```": "```\nalice\n```",
             "no mentions": "no mentions",
+            # The fence cases of TestNeutralizeMentions (sanitize_test.go).
+            "``` x ``` @org/team\ncc @alice": "``` x ``` `org`/team\ncc `alice`",
+            "note\n    ``` @org/team": "note\n    ``` org/team",
+            "```\n`x`@alice\n```": "```\n`x`alice\n```",
         }
         for src, want in cases.items():
             with self.subTest(src=src):
