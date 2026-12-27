@@ -216,11 +216,16 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	}
 	f.offerLimit, f.recheck = s.deps.Config.Hub.EffectivePRWaitOfferLimit(), s.deps.Config.Hub.EffectivePRWaitRecheck()
 	f.clock = s.stageTrackerAdoptionClock()
-	f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
 	if !s.simpleWorkflow() {
+		// The own-draft offer is the simple workflow's lane (detailed mode
+		// offers no draft), so pr_wait must not name an offer that does not
+		// exist: hub.pr_wait_own_draft_idle is read in the simple workflow
+		// only, and a waiting row here is classified by what detailed mode
+		// actually holds it.
 		f.offered = s.stageTrackerPoolOffered(it)
 		return f
 	}
+	f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
 	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
 	f.offered = v.admitted
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush

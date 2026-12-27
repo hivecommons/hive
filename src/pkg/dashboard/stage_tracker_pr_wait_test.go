@@ -152,6 +152,36 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 	}
 }
 
+// hub.pr_wait_own_draft_idle is read in the simple workflow only: the lane
+// that offers the hive's own stale draft is the simple workflow's, and in
+// detailed mode no lane offers a draft, so pr_wait must not name an offer that
+// does not exist (the #27333 review).
+func TestPRWaitOwnDraftFactsAreSimpleWorkflowOnly(t *testing.T) {
+	s, _ := hiveReworkTestServer(t, nil)
+	at := time.Now().Add(-4 * 24 * time.Hour)
+	draft := StageTrackerItem{Kind: "pr", Repo: oneFixerRepo, Number: 26991, Head: "ddd", Author: hiveReworkBot, AuthorKind: authorKindHive,
+		Modifiers: []string{modDraft}, UpdatedAt: &at}
+
+	simpleMode(s, true)
+	if f := s.stageTrackerPRWaitFacts(draft, time.Now()); !f.ownDraft {
+		t.Fatalf("simple mode: own-draft facts = %+v, want the hive's own stale draft on offer", f)
+	}
+
+	simpleMode(s, false)
+	defer simpleMode(s, true)
+	for _, knob := range []string{"", "200h", config.PRWaitOff} {
+		s.deps.Config.Hub.PRWaitOwnDraftIdle = knob
+		f := s.stageTrackerPRWaitFacts(draft, time.Now())
+		if f.ownDraft || !f.ownDraftAt.IsZero() {
+			t.Fatalf("detailed mode, hub.pr_wait_own_draft_idle %q: own-draft facts = %+v, want none", knob, f)
+		}
+		if w := stageTrackerPRWaitOf(draft, StageTrackerSimple{Stage: simpleStagePR}, f); w != nil && w.State == prWaitOffered {
+			t.Fatalf("detailed mode, hub.pr_wait_own_draft_idle %q: pr_wait = %+v, want no offer that does not exist", knob, *w)
+		}
+	}
+	s.deps.Config.Hub.PRWaitOwnDraftIdle = ""
+}
+
 // The counter is in consistency.by_rule, and the row carries pr_wait.
 func TestPRWaitRuleIsCounted(t *testing.T) {
 	old := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
