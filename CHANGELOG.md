@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.21)
+
+### Fixed
+
+- A pull request that gave up the refresh slot of its base now waits until every pull request opened before that moment had its turn, so two pull requests can no longer swap the slot between them for hours while approved ones wait (hivecommons/hive#27268).
+
 ## 2026-12-27 (v6.442.20)
 
 ### Changed

@@ -120,13 +120,7 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 	default:
 		return false
 	}
-	// Somebody else's question stands on the pull request too.
-	for _, label := range []string{ownershipLabelReviewerHandoff, ownershipLabelReviewerRecommendClose, delegatedecision.LabelNeedsOwner, gfi.SkipHumanOnly, prstage.SupersessionPendingLabel} {
-		if hasLabelFold(it.Labels, label) {
-			return false
-		}
-	}
-	if it.SentinelAlert || stageTrackerReworkDefects(it).any() {
+	if simpleParkOtherQuestion(it) || stageTrackerReworkDefects(it).any() {
 		return false
 	}
 	// The review as a whole can ask for a person while every perspective approves.
@@ -146,11 +140,50 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 		!s.changesRequestedSince(repo, it.Number, it.Head, rec.StallAt) && s.simpleReworkUnheld(it, now)
 }
 
+// simpleParkOtherQuestion reports that somebody else's question stands on the
+// pull request too.
+func simpleParkOtherQuestion(it StageTrackerItem) bool {
+	for _, label := range []string{ownershipLabelReviewerHandoff, ownershipLabelReviewerRecommendClose, delegatedecision.LabelNeedsOwner, gfi.SkipHumanOnly, prstage.SupersessionPendingLabel} {
+		if hasLabelFold(it.Labels, label) {
+			return true
+		}
+	}
+	return it.SentinelAlert
+}
+
+// simpleParkSentBack reports a pull request parked only by the simple
+// workflow's own needs-human on which a person asked for changes afterwards,
+// on the current head: that review is the answer the park asked for. The
+// review is read from the listing, because the merge lanes stop at the label or
+// a conflict before they record it. A question whether to close the pull
+// request, or a branch no worker can push to, is not answered by a review.
+func (s *Server) simpleParkSentBack(it StageTrackerItem, rec stagelabels.Record, now time.Time) bool {
+	if it.Kind != "pr" || it.Head == "" || it.OnHold || rec.StallAt.IsZero() ||
+		rec.StallAction != stagelabels.StallActionNeedsHuman || rec.StallReason != simpleUnmovedReason ||
+		(rec.StallOutcome != clankerLaneOutcomeUnmoved && rec.StallOutcome != clankerLaneOutcomeNoWorkNeeded) ||
+		!escalation.HasNeedsHumanLabel(it.Labels) || simpleParkOtherQuestion(it) {
+		return false
+	}
+	pr, listed := s.listedPR(s.canonicalLaneRepo(it.Repo), it.Number)
+	if !listed || !strings.EqualFold(pr.HeadSHA, it.Head) || pr.Protection == nil {
+		return false
+	}
+	f := pr.Protection
+	return f.LatestHumanReviewState == ghpkg.ReviewDecisionChangesRequested && strings.EqualFold(f.LatestHumanReviewCommit, it.Head) &&
+		f.LatestHumanReviewSubmittedAt.After(rec.StallAt) && s.simpleReworkUnheld(it, now)
+}
+
 // liftSettledSimplePark removes the needs-human simpleParkUnmoved added, when
-// simpleParkSettled and nobody labeled it again since. Any failed read leaves
-// the label on. It reports whether it removed the label.
+// simpleParkSettled or simpleParkSentBack and nobody labeled it again since. Any
+// failed read leaves the label on. It reports whether it removed the label.
 func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem, rec stagelabels.Record, store *stagelabels.Store, now time.Time) bool {
-	if !s.simpleParkSettled(it, rec, now) {
+	why := ""
+	switch {
+	case s.simpleParkSettled(it, rec, now):
+		why = "the finding is gone and the head is green"
+	case s.simpleParkSentBack(it, rec, now):
+		why = "a person asked for changes on this head"
+	default:
 		return false
 	}
 	gh := s.deps.GHClient
@@ -201,9 +234,9 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 			"number", fmt.Sprint(it.Number),
 			"head", it.Head,
 			"parked_head", rec.StallHead,
-			"why", "the finding is gone and the head is green",
+			"why", why,
 		), "", it.Repo, it.Number)
 	}
-	s.logger.Info("simple workflow: own needs-human lifted, its finding is gone", "repo", it.Repo, "number", it.Number, "head", it.Head, "parked_head", rec.StallHead)
+	s.logger.Info("simple workflow: own needs-human lifted", "why", why, "repo", it.Repo, "number", it.Number, "head", it.Head, "parked_head", rec.StallHead)
 	return true
 }
