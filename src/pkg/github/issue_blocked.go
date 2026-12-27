@@ -1760,9 +1760,10 @@ type blockedSweepScan struct {
 }
 
 // blockedSweepComments reads the issue's comments once: the newest
-// blocked-on marker of either form (the scanner's blocked note carries one)
-// and, when recheckAfter is set, whether the unblocked note for that
-// deadline or a soak-evidence comment is already there.
+// blocked-on marker of either form (the scanner's blocked note carries
+// one), though a relay's repeat of its worker's outside-event marker
+// does not count, and, when recheckAfter is set, whether the unblocked
+// note for that deadline or a soak-evidence comment is already there.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
 	owner, name := c.splitRepo(repo)
