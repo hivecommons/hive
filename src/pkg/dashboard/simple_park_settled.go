@@ -100,6 +100,15 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 		it.Reason != "label:"+config.DefaultNeedsHumanLabel || !escalation.HasNeedsHumanLabel(it.Labels) {
 		return false
 	}
+	// The park asked about a worker report. A new green head answers "nothing
+	// to change", "could not move it" and "cannot push to the branch"; it does
+	// not answer "close it?" (superseded) or a wait on another item (blocked),
+	// and a park from before the outcome was recorded is not lifted either.
+	switch rec.StallOutcome {
+	case clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeUnmoved, clankerLaneOutcomeNotWritable:
+	default:
+		return false
+	}
 	// Somebody else's question stands on the pull request too.
 	for _, label := range []string{ownershipLabelReviewerHandoff, ownershipLabelReviewerRecommendClose, delegatedecision.LabelNeedsOwner, gfi.SkipHumanOnly, prstage.SupersessionPendingLabel} {
 		if hasLabelFold(it.Labels, label) {
@@ -168,7 +177,7 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 		return false
 	}
 	store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), rec.StallReason, rec.StallHead,
-		stagelabels.StallActionNeedsHumanLifted, rec.StallCycles, rec.StallAt)
+		stagelabels.StallActionNeedsHumanLifted, "", rec.StallCycles, rec.StallAt)
 	if s.audit != nil {
 		s.audit.LogRecord(s.delegateHiveID(), auditStallFallbackLift, auditDetail(
 			"repo", it.Repo,

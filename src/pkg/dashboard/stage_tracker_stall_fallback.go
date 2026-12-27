@@ -145,7 +145,7 @@ func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrack
 		if action == stallfallback.NeedsHuman && s.stallFallbackAnsweredByApproval(it, rec, stall.Class) {
 			// A person approved this head with this reason on record. The
 			// ledger entry keeps it answered after the history drops the hop.
-			store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, stagelabels.StallActionNeedsHumanLifted, stall.Cycles, now)
+			store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, stagelabels.StallActionNeedsHumanLifted, "", stall.Cycles, now)
 			continue
 		}
 		if action == stallfallback.NeedsHuman && stallFallbackWaitsOnActiveCI(it, reason, now) {
@@ -166,7 +166,7 @@ func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrack
 				"repo", it.Repo, "number", it.Number, "action", string(action), "reason", reason, "error", err)
 			continue
 		}
-		store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, string(action), stall.Cycles, now)
+		store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, string(action), "", stall.Cycles, now)
 		acted++
 	}
 	return acted - lifted // fallbacks performed; lifts are not fallbacks

@@ -34,7 +34,7 @@ func TestPersonReasonsKeepADeEscalatedHeadFromEscalatingAgain(t *testing.T) {
 		t.Fatalf("PersonReasons = %v, want [%s]", reasons, reason)
 	}
 	for _, r := range reasons {
-		store.NoteStallFallback(key, r, head, stagelabels.StallActionNeedsHumanLifted, 2, time.Now())
+		store.NoteStallFallback(key, r, head, stagelabels.StallActionNeedsHumanLifted, "", 2, time.Now())
 	}
 	rec, _ = store.Get(key)
 

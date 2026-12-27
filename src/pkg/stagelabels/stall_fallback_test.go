@@ -15,7 +15,7 @@ func TestStallFallbackLedger(t *testing.T) {
 	key := Key("hivecommons/crux", 210)
 
 	// No record, no ledger entry: the fallback never creates a record.
-	s.NoteStallFallback(key, "author-permission-missing", "abc123", "adopt", 3, now)
+	s.NoteStallFallback(key, "author-permission-missing", "abc123", "adopt", "", 3, now)
 	if _, ok := s.Get(key); ok {
 		t.Fatal("NoteStallFallback must not create a record")
 	}
@@ -33,7 +33,7 @@ func TestStallFallbackLedger(t *testing.T) {
 	}
 
 	// The reason is stored by its class, so a parenthesised detail matches.
-	s.NoteStallFallback(key, "author-permission-missing(detail)", "abc123", "adopt", 3, now)
+	s.NoteStallFallback(key, "author-permission-missing(detail)", "abc123", "adopt", "", 3, now)
 	rec, _ = s.Get(key)
 	if rec.StallReason != "author-permission-missing" || rec.StallCycles != 3 || rec.StallAt != now {
 		t.Fatalf("ledger = %+v, want reason class, 3 cycles and the time", rec)
@@ -54,7 +54,7 @@ func TestStallFallbackLedger(t *testing.T) {
 	}
 
 	// A blank action never replaces the recorded fallback.
-	s.NoteStallFallback(key, "author-permission-missing", "abc123", "  ", 9, now)
+	s.NoteStallFallback(key, "author-permission-missing", "abc123", "  ", "", 9, now)
 	if rec, _ := s.Get(key); rec.StallAction != "adopt" {
 		t.Fatalf("StallAction = %q, want the earlier adopt", rec.StallAction)
 	}
@@ -88,9 +88,9 @@ func TestStallFallbackLedgerKeepsAlternatingReasonsOnSameHead(t *testing.T) {
 	const forkReason = "adoption-stalled:fork-rehome-refused"
 	const labelReason = "label:needs-human"
 	s.ObserveHead(key, head, NeedsDecision, forkReason)
-	s.NoteStallFallback(key, forkReason, head, StallActionNeedsHuman, 3, now)
+	s.NoteStallFallback(key, forkReason, head, StallActionNeedsHuman, "", 3, now)
 	now = now.Add(3*time.Minute + 34*time.Second)
-	s.NoteStallFallback(key, labelReason, head, StallActionNeedsHuman, 3, now)
+	s.NoteStallFallback(key, labelReason, head, StallActionNeedsHuman, "", 3, now)
 
 	assertRemembered := func(s *Store) {
 		t.Helper()

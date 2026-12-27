@@ -222,7 +222,7 @@ func liftServer(t *testing.T, f *liftForge) (*Server, StageTrackerItem, stagelab
 	key := stagelabels.Key(it.Repo, it.Number)
 	s.stageStore.ObserveHead(key, it.Head, stagelabels.NeedsDecision, it.Reason)
 	s.stageStore.NoteStallFallback(key, "ci-in-flight:Agent tooling", "4faba313105892878a367774c27b9bea04b222ea",
-		stagelabels.StallActionNeedsHuman, 2, lift305StallAt)
+		stagelabels.StallActionNeedsHuman, "", 2, lift305StallAt)
 	rec, ok := s.stageStore.Get(key)
 	if !ok {
 		t.Fatal("seeded stall record missing")

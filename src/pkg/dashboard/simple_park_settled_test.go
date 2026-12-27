@@ -109,20 +109,25 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 		{"the adjudicator handed it off", func(p *settledPark) { p.it.Labels = append(p.it.Labels, "reviewer-handoff") }, 0},
 		{"parked for another reason", func(p *settledPark) { p.it.Reason = "sentinel-decision" }, 0},
 		{"on hold", func(p *settledPark) { p.it.OnHold = true }, 0},
+		// A green head does not answer these two: only a person can.
+		{"the report asked whether to close it", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeSuperseded }, 0},
+		{"the report waits on another item", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeBlocked }, 0},
+		{"the park predates the recorded outcome", func(p *settledPark) { p.rec.StallOutcome = "" }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := settledPark{forge: &liftForge{}, pr: listedHead(movedHead, "failure", nil, green),
 				it: StageTrackerItem{Kind: "pr", Repo: "myorg/repo1", Number: 7, Head: movedHead, Stage: stagelabels.NeedsDecision.Number(),
 					Reason: "label:needs-human", Labels: []string{"needs-human", "stage/085-needs-decision"}, Modifiers: []string{modNeedsHuman},
 					CIActivity: &StageTrackerActivity{Head: movedHead, State: "unknown"}},
-				rec: stagelabels.Record{StallReason: simpleUnmovedReason, StallAction: stagelabels.StallActionNeedsHuman}}
+				rec: stagelabels.Record{StallReason: simpleUnmovedReason, StallAction: stagelabels.StallActionNeedsHuman,
+					StallOutcome: clankerLaneOutcomeNoWorkNeeded}}
 			tc.edit(&p)
 			s, _, _ := liftServer(t, p.forge)
 			simpleMode(s, true)
 			s.stageStore = stagelabels.NewStore("", nil)
 			key := stagelabels.Key("myorg/repo1", 7)
 			s.stageStore.ObserveHead(key, p.it.Head, stagelabels.NeedsDecision, p.it.Reason)
-			s.stageStore.NoteStallFallback(key, p.rec.StallReason, parkedHead, p.rec.StallAction, 5, lift305StallAt)
+			s.stageStore.NoteStallFallback(key, p.rec.StallReason, parkedHead, p.rec.StallAction, p.rec.StallOutcome, 5, lift305StallAt)
 			setListedPR(s, p.pr)
 			if p.report != nil && !s.clankerLaneClaims().recordNoWork("myorg/repo1", 7, *p.report) {
 				t.Fatal("setup: record refused")
@@ -207,6 +212,14 @@ func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
 			}
 			if asks := items[0].DecisionNeeded != nil; asks != tc.parks {
 				t.Fatalf("the row asks the owner = %v, want %v", asks, tc.parks)
+			}
+			if tc.parks {
+				// The park records the report's outcome with itself, so the
+				// settled lift can tell what a new green head answers.
+				rec, _ := s.stageStore.Get(stagelabels.Key(it.Repo, it.Number))
+				if rec.StallOutcome != clankerLaneOutcomeNoWorkNeeded {
+					t.Fatalf("ledger StallOutcome = %q, want %q", rec.StallOutcome, clankerLaneOutcomeNoWorkNeeded)
+				}
 			}
 		})
 	}
