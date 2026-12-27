@@ -215,8 +215,9 @@ func TestConvertSinceAndStableIDs(t *testing.T) {
 }
 
 // TestConvertOutputMatchesSchema checks every emitted record against the
-// vendored hivecommons/benchmarks schema: required keys, enum values and
-// no unknown keys at each object the schema closes.
+// vendored hivecommons/benchmarks schema (a copy of the published
+// schema/result.schema.json): required keys, enum values and no unknown
+// keys at each object the schema closes.
 func TestConvertOutputMatchesSchema(t *testing.T) {
 	raw, err := os.ReadFile("testdata/result.schema.json")
 	if err != nil {
@@ -231,6 +232,47 @@ func TestConvertOutputMatchesSchema(t *testing.T) {
 		var obj map[string]any
 		_ = json.Unmarshal(data, &obj)
 		checkSchema(t, "", schema, obj)
+	}
+}
+
+// TestKnownHarnessesAcceptedBySchema is the done-when of
+// hivecommons/hive#27292: every harness the exporter can emit, plus the
+// "other" fallback, must be a value the published schema's agent.harness
+// enum accepts, so an export can never fail the leaderboard's build
+// (hivecommons/benchmarks#156).
+func TestKnownHarnessesAcceptedBySchema(t *testing.T) {
+	raw, err := os.ReadFile("testdata/result.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Agent struct {
+				Properties struct {
+					Harness struct {
+						Enum []string `json:"enum"`
+					} `json:"harness"`
+				} `json:"properties"`
+			} `json:"agent"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(map[string]bool, len(schema.Properties.Agent.Properties.Harness.Enum))
+	for _, h := range schema.Properties.Agent.Properties.Harness.Enum {
+		accepted[h] = true
+	}
+	if len(accepted) == 0 {
+		t.Fatal("vendored schema has no agent.harness enum")
+	}
+	for h := range knownHarnesses {
+		if !accepted[h] {
+			t.Errorf("knownHarnesses[%q] is not in the schema's agent.harness enum; the leaderboard rejects its records", h)
+		}
+	}
+	if !accepted[harnessOther] {
+		t.Errorf("%q fallback is not in the schema's agent.harness enum", harnessOther)
 	}
 }
 

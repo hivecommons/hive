@@ -22,8 +22,11 @@
 #   <other>    the relay, through `just contribute-hive <backend> local`, with
 #              HIVE_AGENT_ROLE=<role> and HIVE_CONTRIBUTOR_INSTANCE=<role>-<n>.
 #              The issue roles (issue_lane: scanner and the rest) stay here:
-#              the relay's local mode sandboxes turns on public issue text and
-#              the lane worker does not yet (hivecommons/hive#26319).
+#              the relay's local mode is the confinement proven live for
+#              public issue text — the lane worker now sandboxes its own
+#              default launch the same way (hivecommons/hive#26319), and the
+#              flip of these roles onto the lane worker waits on that posture
+#              being proven live too.
 #
 # The lane is read once per role, best-effort (GET /api/contribute/role-work
 # ?role=<role>&limit=1, `.lane`), with any of the Clanker worker tokens; a

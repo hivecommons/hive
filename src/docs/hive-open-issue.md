@@ -248,6 +248,8 @@ breakdown, which is where a second write of the same feature arrives looking
 like a legitimate next child. Work or comment on the existing item instead; if
 the work is genuinely different, say how in the title and body and re-submit.
 An unrelated child of the same root is unaffected.
+Siblings are compared only within one repository: a child for another
+repository is separate work, even with the same title and file paths.
 
 ## A decomposition stamps the root's bundle directive
 

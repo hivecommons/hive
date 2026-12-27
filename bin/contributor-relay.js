@@ -15417,7 +15417,7 @@ function detectHiveVerdicts(lines, wanted) {
     const emphasis = m[1] || '';
     // #22046: a TUI may pad the line to the pane width and close it with a
     // border glyph; that chrome is not part of the reason.
-    let reason = (m[3] || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').trim();
+    let reason = require('./lib/verdict-reason.js').joinWrappedReason(lines, i, (m[3] || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').trim());
     // A matching Markdown delimiter at the far end closes the optional
     // leading emphasis; it is not part of the human-readable reason. Only
     // remove it when an opener was present, so an ordinary reason ending in

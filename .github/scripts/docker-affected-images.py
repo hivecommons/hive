@@ -97,6 +97,7 @@ def build_graph():
     graph = {}
     for root in MODULES:
         for dp, dns, fns in os.walk(root):
+            dp = dp.replace(os.sep, "/")
             dns[:] = [d for d in dns if d not in ("testdata", "node_modules") and not d.startswith(".")]
             if dp != root and os.path.exists(os.path.join(dp, "go.mod")):
                 dns[:] = []
@@ -185,7 +186,7 @@ def main():
             fail_closed(f"no readable go build target in {dockerfile}")
         mains = []
         for t in targets:
-            d = os.path.normpath(os.path.join("src", t))
+            d = os.path.normpath(os.path.join("src", t)).replace(os.sep, "/")
             if d not in graph:
                 fail_closed(f"{dockerfile} target {t} is not a package directory")
             mains.append(d)

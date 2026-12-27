@@ -27,6 +27,7 @@
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
         if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (firstLoad) stageTrackerApplyUrlFilter();
+        if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {

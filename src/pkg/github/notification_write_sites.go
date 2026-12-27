@@ -44,6 +44,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.reviewFeedbackSweep.acknowledgeRules":               {Class: NotificationClassStatus},
 	"main.reviewFeedbackSweep.answerCommandRequests":          {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).markAlreadyDoneIssue":       {Class: NotificationClassStatus},
+	"dashboard.ghVerifiedCloseForge.CloseVerified":            {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseGateParkLabel":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseToolingBlockedLabel": {Class: NotificationClassStatus},
 	"dashboard.(*Server).armRebaseThenMerge":                  {Class: NotificationClassStatus},

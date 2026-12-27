@@ -31,6 +31,7 @@ claim is left behind ([#22749](https://github.com/hivecommons/hive/issues/22749)
 | You want to… | Read |
 | --- | --- |
 | Complete your first contributed task | [Basic setup](#basic-setup) → [Choosing a model](#choosing-a-model) → [Check your quota protection](#check-your-quota-protection) → [What happens on a task](#what-happens-on-a-task) |
+| Use a Linux desktop app instead of a terminal | [Forager](https://github.com/hivecommons/forager) runs the relay for you. It has no releases yet and is not ready for general use; to try a test build and report what does not work, follow [Testing Forager](https://github.com/hivecommons/forager/blob/main/docs/testing.md) |
 | Work for two Hives simultaneously with different models (v6) | [Concurrent isolated relays](#concurrent-isolated-relays) |
 | Run the same relay several times at once (v6) | [Run several copies of one relay](#run-several-copies-of-one-relay) |
 | Know what your trust tier allows and how to move up | [Contributor trust tiers](contributor-trust-and-roles.md#contributor-trust-tiers) |

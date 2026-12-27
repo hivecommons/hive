@@ -62,15 +62,26 @@ func (h *ContributeWSHub) simpleWorkflow() bool {
 // (workflow_simple_rebase.go).
 func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
 	skip := authorOwnedLaneVerdict{skip: true}
-	if stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modDraft) || slices.Contains(it.Modifiers, modUnauthorized) {
+	if stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modUnauthorized) {
 		return skip
+	}
+	// A draft is its author's work in progress and is offered to nobody,
+	// except the hive's own once nothing has moved it for its idle limit
+	// (workflow_simple_own_draft.go, hivecommons/hive#27329).
+	finishDraft := false
+	if slices.Contains(it.Modifiers, modDraft) {
+		at, own := s.simpleOwnDraftOfferAt(it)
+		if !own || simpleLaneNow(claims).Before(at) {
+			return skip
+		}
+		finishDraft = true
 	}
 	parkedFix := s.simpleParkedFix(it)
 	if simpleParked(it) && parkedFix == "" {
 		return skip
 	}
 	needsFix, inRework := parkedFix != "" || simpleNeedsFix(it), slices.Contains(simpleReworkStages, it.Stage)
-	if !needsFix && !inRework {
+	if !needsFix && !inRework && !finishDraft {
 		return skip
 	}
 	if it.OnHold || slices.Contains(it.Modifiers, modHold) {
@@ -112,14 +123,33 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		switch {
 		case stageTrackerAuthorOwnedCIUnsettled(it):
 			return held(stageTrackerAdoptHeldCI)
+		case finishDraft:
+			// A green draft is not in review: nobody reviews a draft.
 		case stageTrackerPushPending(it), simpleCIGreen(it):
 			return held(simpleHeldReview)
 		}
 	}
+	// Red only because its base is: no worker can fix it, and nobody is asked
+	// (workflow_simple_base_red.go).
+	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
+		return authorOwnedLaneVerdict{withheldReason: fixingWithheldBaseRed, detail: wait}
+	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
 	}
-	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix}
+	if finishDraft && s.simpleOwnDraftSpent(it) {
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
+	}
+	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix, finishDraft: finishDraft}
+}
+
+// simpleLaneNow is the lane's clock: the claim store's, so a test that moves
+// the store's clock moves every deadline read with it.
+func simpleLaneNow(claims *clankerLaneClaimStore) time.Time {
+	if claims != nil {
+		return claims.now()
+	}
+	return time.Now()
 }
 
 // simpleNeedsFix reports a pull request whose current head needs a push: it
@@ -178,7 +208,10 @@ func (s *Server) simpleLaneClaimed(ctx context.Context, repo string, number int,
 			return
 		}
 	}
-	s.contributeHub.takeLaneReworkHandout(stagelabels.Key(repo, number), head, now)
+	if s.contributeHub.takeLaneReworkHandout(stagelabels.Key(repo, number), head, now) == filterReworkNoRecord {
+		// A draft has no stage record to count its turns on.
+		s.simpleBookOwnDraftTurn(repo, number, head, now)
+	}
 }
 
 // simpleBookIssueTurn books a relay's turn on an issue that ended without a
@@ -318,7 +351,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 			}
 			return false
 		}
-		if !s.simpleReworkUnheld(it, now) {
+		if !s.simpleReworkUnheld(it, now) || s.simpleAwaitsCIRerun(it, now) {
 			return false
 		}
 		if !standing {
@@ -337,7 +370,9 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		}
 		// The ledger says this needs-human is the hive's own, so the
 		// adjudicator's clearance can lift it (liftStallFallbackNeedsHuman).
-		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), config.SimpleWorkflowMaxUnmovedTurns, now)
+		// The outcome rides along, so the settled lift can tell a finding a
+		// new green head answers from one only a person can.
+		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), rec.Outcome, config.SimpleWorkflowMaxUnmovedTurns, now)
 		store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 		if standing {
 			claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {

@@ -1,1 +1,0 @@
-- A hive agent can no longer claim an issue that a lane worker already holds; before, both worked it, opened two pull requests, and the issue could be parked as if two workers had given up. ([#27288](https://github.com/hivecommons/hive/issues/27288))
