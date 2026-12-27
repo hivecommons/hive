@@ -5,27 +5,32 @@
 // loses the end of the reason, and with it a "#123" that names the blocker.
 
 const MAX_REASON_LINES = 8;
-const MIN_WRAP_WIDTH = 80;
-const CHROME_RE = /[\u2500-\u257F\u258E|]/;
+// The relay's pane (TMUX_SESSION_GEOMETRY) is PANE_COLUMNS wide. A CLI wraps a
+// little short of that, so a next word that would end by WRAP_WIDTH had room.
+// The width is fixed: guessed from the capture, the verdict line sets it itself.
+const PANE_COLUMNS = 200;
+const WRAP_WIDTH = PANE_COLUMNS - 20;
+// Border glyphs and padding a TUI draws after the text (#22046).
+const TRAILING_CHROME_RE = /[\s\u2500-\u257F\u258E|]+$/;
 // A line that starts a new message, prompt, box, footer or verdict.
 const STOP_RE = /^(?:$|\/\s|[•●⏺ⓘ>❯›$✻✽✶✢✳⎿|\u2500-\u257F\u258E]|--\s|tokens used\b|[*_]*HIVE_VERDICT:)/i;
 
-function lineLength(line) {
-  return typeof line === 'string' ? line.trimEnd().length : 0;
+function stripChrome(line) {
+  return typeof line === 'string' ? line.replace(TRAILING_CHROME_RE, '') : '';
 }
 
 // joinWrappedReason returns `reason` (read from lines[at]) with the wrapped
 // lines below it. A line is joined only when its first word did not fit on the
-// line above, which is what makes a terminal program wrap.
+// line above, which is what makes a terminal program wrap. A line wider than the
+// pane (headless output) was not wrapped by it.
 function joinWrappedReason(lines, at, reason) {
   if (/[*_]{1,3}$/.test(reason)) return reason; // closing Markdown emphasis: complete
-  const width = lines.reduce(
-    (w, l) => (CHROME_RE.test(l) ? w : Math.max(w, lineLength(l))), MIN_WRAP_WIDTH);
   let out = reason;
   for (let i = at + 1; i < lines.length && i < at + MAX_REASON_LINES; i++) {
-    const text = typeof lines[i] === 'string' ? lines[i].trim() : '';
+    const text = stripChrome(lines[i]).trim();
     if (STOP_RE.test(text)) break;
-    if (lineLength(lines[i - 1]) + 1 + text.split(/\s+/)[0].length <= width) break;
+    const above = stripChrome(lines[i - 1]).length;
+    if (above > PANE_COLUMNS || above + 1 + text.split(/\s+/)[0].length <= WRAP_WIDTH) break;
     out += ` ${text}`;
   }
   return out;
