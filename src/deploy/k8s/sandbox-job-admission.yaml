@@ -65,9 +65,9 @@
 # trusts only that label.
 #
 # Hive checks the policy is live: at boot and before kicks it sends a
-# server-side dry run of a Job named hive-job-admission-probe, and refuses the
-# Job runtime unless this policy, by its name hive-sandbox-jobs, denies it.
-# Keep the name. To check by hand, dry-run as hive's service account; it must
+# server-side dry run of a Job named hive-job-admission-probe. Unless this
+# policy, by its name hive-sandbox-jobs, denies it, hive warns, or refuses the
+# kick when job.admission_policy is require. Keep the name. To check by hand, dry-run as hive's service account; it must
 # be DENIED:
 #   kubectl create job probe -n <ns> --image=probe --dry-run=server \
 #     --as system:serviceaccount:<ns>:<sa>

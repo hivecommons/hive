@@ -119,9 +119,9 @@ Apply it first, or the ReplicaSet cannot create a pod.
 The deployment runs a single replica. A startup probe and the readiness probe use `/api/health`,
 and the liveness probe uses `/api/livez`. Resource defaults: 500m CPU / 512Mi memory (requests), 2 CPU / 2Gi memory (limits).
 
-For a hive that runs sandboxed kicks as Kubernetes Jobs, a cluster administrator must also apply
+For a hive that runs sandboxed kicks as Kubernetes Jobs, a cluster administrator should also apply
 `src/deploy/k8s/sandbox-job-admission.yaml` after annotating and labelling the namespace as its
-header describes; hive refuses Job kicks without it. See
+header describes; hive warns without it, and refuses Job kicks with `job.admission_policy: require`. See
 [Running sandboxed kicks as Kubernetes Jobs](sandbox-isolation.md#running-sandboxed-kicks-as-kubernetes-jobs).
 
 For a hive that runs sandboxed kicks as Kubernetes Jobs, pin the hive image by digest

@@ -42,7 +42,7 @@ func TestJobRuntimeRefusedWhenTheAdmissionPolicyIsNotEnforced(t *testing.T) {
 			defer srv.Close()
 			l := newLauncher(srv, Options{})
 			_, err := l.Run(context.Background(), specFor("/data/agents/sandbox/x"))
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), JobAdmissionPolicyName) {
+			if err == nil || !strings.Contains(err.Error(), "sandbox.runtime: job is refused") || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), JobAdmissionPolicyName) {
 				t.Fatalf("Run err = %v, want a refusal naming %s and %q", err, JobAdmissionPolicyName, tc.wantErr)
 			}
 			if api.created != nil || api.policy != nil {

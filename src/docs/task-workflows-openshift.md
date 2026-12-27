@@ -117,8 +117,9 @@ Requirements and open points:
   preflight exits 78 if a tool is missing. **Verified in code**: `RelayRequirements`.
 - `agent_sandbox.job.workspace_claim` must name the PVC `/data` lives on, and the hive needs the
   Job RBAC shipped in `src/deploy/k8s/sandbox-job-*.yaml`.
-- A cluster administrator must label the namespace, annotate it with the Job's images, claims and Secrets
-  (here `bob-api`) and apply `sandbox-job-admission.yaml`. Until then hive refuses every Job kick.
+- A cluster administrator should annotate the namespace with the Job's images, claims and Secrets
+  (here `bob-api`), label it and apply `sandbox-job-admission.yaml`. Until then hive warns that nothing
+  limits its Jobs, and with `job.admission_policy: require` it refuses every Job kick.
   See "The Job admission policy" in [sandbox isolation](sandbox-isolation.md).
 - Whether the Bob CLI runs correctly as a sandbox Job kick, authenticated from an
   `env_from_secrets` Secret, is **Not verified**. See [secrets for workflows](workflow-secrets.md).

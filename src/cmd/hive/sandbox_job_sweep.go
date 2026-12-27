@@ -155,9 +155,24 @@ type jobAdmissionVerifier interface {
 // they do newCopyAdmissionVerifier.
 var newJobAdmissionVerifier = func() jobAdmissionVerifier { return &kubejob.Launcher{} }
 
+// sandboxJobAdmissionAlertID is the dashboard alert for a hive whose Job
+// admission policy is not enforced.
+const sandboxJobAdmissionAlertID = "sandbox-job-admission-policy"
+
+// sandboxJobAdmissionRecheck is how often the boot check looks again while the
+// policy is missing, so its alert clears without a restart.
+var sandboxJobAdmissionRecheck = 5 * time.Minute
+
+// sandboxJobAdmissionAlerts is the part of the dashboard server that check
+// uses.
+type sandboxJobAdmissionAlerts interface {
+	AddSystemAlert(id, severity, message string)
+	ClearSystemAlert(id string)
+}
+
 // sandboxJobAdmissionRequired reports whether any Job-runtime agent refuses
-// its kicks when the Job admission policy is not enforced, that is, does not
-// set job.admission_policy: warn. With no such agent the global setting
+// its kicks when the Job admission policy is not enforced, that is, sets
+// job.admission_policy: require. With no Job-runtime agent the global setting
 // answers, because an agent added later inherits it.
 func sandboxJobAdmissionRequired(cfg *config.Config) bool {
 	jobAgents := false
@@ -173,32 +188,53 @@ func sandboxJobAdmissionRequired(cfg *config.Config) bool {
 	if jobAgents {
 		return false
 	}
-	return cfg.AgentSandbox.Job == nil || cfg.AgentSandbox.Job.RequiresAdmissionPolicy()
+	return cfg.AgentSandbox.Job != nil && cfg.AgentSandbox.Job.RequiresAdmissionPolicy()
 }
 
 // startSandboxJobAdmissionCheck probes, in the background, that the policy
 // limiting the Jobs hive's service account may create is enforced when any
 // agent selects the Job runtime (hivecommons/hive#27248). Every kick runs the
-// same check, so this only surfaces the problem at boot: at ERROR when kicks
-// will be refused, at WARN when every Job agent sets admission_policy: warn.
-func startSandboxJobAdmissionCheck(ctx context.Context, cfg *config.Config, logger *slog.Logger) bool {
+// same check, so this surfaces the problem at boot, in the log and as a
+// dashboard alert: at ERROR when an agent sets admission_policy: require and
+// its kicks will be refused, else at WARN. While the policy is missing it
+// looks again every sandboxJobAdmissionRecheck and clears the alert once the
+// policy is enforced.
+func startSandboxJobAdmissionCheck(ctx context.Context, cfg *config.Config, alerts sandboxJobAdmissionAlerts, logger *slog.Logger) bool {
 	if cfg == nil || !sandboxJobRuntimeConfigured(cfg) {
 		return false
 	}
 	required := sandboxJobAdmissionRequired(cfg)
 	verifier := newJobAdmissionVerifier()
-	go func() {
+	recheck := sandboxJobAdmissionRecheck
+	verify := func() error {
 		ctx, cancel := context.WithTimeout(ctx, sandboxJobSweepTimeout)
 		defer cancel()
-		err := verifier.VerifyJobAdmission(ctx)
-		switch {
-		case err == nil:
-			logger.Info("sandbox job admission policy is enforced", "policy", kubejob.JobAdmissionPolicyName)
-		case required:
-			logger.Error("sandbox job runtime refused: its admission policy is not enforced; Job kicks fail until it is", "error", err)
-		default:
-			logger.Warn("sandbox job admission policy is not enforced; Job kicks run anyway (job.admission_policy: warn)", "error", err)
+		return verifier.VerifyJobAdmission(ctx)
+	}
+	go func() {
+		err := verify()
+		if err != nil {
+			const fix = "A cluster administrator has to annotate and label hive's namespace and apply deploy/k8s/sandbox-job-admission.yaml (see \"The Job admission policy\" in sandbox-isolation.md)."
+			if required {
+				logger.Error("sandbox job admission policy is not enforced; kicks of Job agents with job.admission_policy: require are refused until it is", "error", err)
+				alerts.AddSystemAlert(sandboxJobAdmissionAlertID, "error", "Sandbox Job kicks are refused for agents with job.admission_policy: require, because the admission policy "+kubejob.JobAdmissionPolicyName+" is not enforced. "+fix)
+			} else {
+				logger.Warn("sandbox job admission policy is not enforced; Job kicks run anyway (job.admission_policy: warn)", "error", err)
+				alerts.AddSystemAlert(sandboxJobAdmissionAlertID, "warning", "Sandbox Job kicks run, but nothing limits the Jobs hive's service account may create, because the admission policy "+kubejob.JobAdmissionPolicyName+" is not enforced. "+fix)
+			}
+			ticker := time.NewTicker(recheck)
+			defer ticker.Stop()
+			for err != nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					err = verify()
+				}
+			}
+			alerts.ClearSystemAlert(sandboxJobAdmissionAlertID)
 		}
+		logger.Info("sandbox job admission policy is enforced", "policy", kubejob.JobAdmissionPolicyName)
 	}()
 	return true
 }

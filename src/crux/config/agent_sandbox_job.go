@@ -95,9 +95,10 @@ type SandboxJobConfig struct {
 	RuntimeClassName string `yaml:"runtime_class_name,omitempty" json:"runtime_class_name,omitempty"`
 	// AdmissionPolicy is what a kick does when the ValidatingAdmissionPolicy
 	// that limits the Jobs hive may create (sandbox-job-admission.yaml) is not
-	// enforced in hive's namespace (#27248): empty or "require" refuses the
-	// kick, "warn" logs a WARN and runs it, for a cluster that cannot install
-	// the policy (Kubernetes older than 1.30, or no cluster-scoped access).
+	// enforced in hive's namespace (#27248): empty or "warn" logs a WARN and
+	// runs it, "require" refuses it. The default is "warn" because nothing
+	// installs the cluster-scoped policy for the operator, so requiring it
+	// would refuse every Job kick of an existing hive after an upgrade.
 	AdmissionPolicy string `yaml:"admission_policy,omitempty" json:"admission_policy,omitempty"`
 }
 
@@ -108,9 +109,14 @@ const (
 )
 
 // RequiresAdmissionPolicy reports whether a kick is refused when the Job
-// admission policy is not enforced: always, unless admission_policy is "warn".
+// admission policy is not enforced: not when admission_policy is empty or
+// "warn". A value validation would reject counts as "require".
 func (j SandboxJobConfig) RequiresAdmissionPolicy() bool {
-	return strings.TrimSpace(j.AdmissionPolicy) != SandboxJobAdmissionWarn
+	switch strings.TrimSpace(j.AdmissionPolicy) {
+	case "", SandboxJobAdmissionWarn:
+		return false
+	}
+	return true
 }
 
 // SandboxJobRuntimeClassEnv, when set to a non-empty value, overrides

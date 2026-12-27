@@ -16,7 +16,7 @@ import (
 // the Jobs hive's service account may create, so before a kick hive asks the
 // API server to create, as a server-side dry run, a Job the policy must deny.
 // An admitted probe, or one that cannot run, refuses the kick, unless
-// Options.AdmissionWarnOnly is set. Passes are cached as in copy_admission.go.
+// Options.AdmissionWarnOnly is set (the config default, admission_policy: warn). Passes are cached as in copy_admission.go.
 
 const (
 	// JobAdmissionPolicyName is the ValidatingAdmissionPolicy the probe
@@ -94,12 +94,12 @@ func (l *Launcher) probeJobAdmission(ctx context.Context, ns string) error {
 		return err
 	}
 	_, err = l.do(ctx, http.MethodPost, fmt.Sprintf("/apis/batch/v1/namespaces/%s/jobs?dryRun=All", ns), probe)
-	fix := fmt.Sprintf("annotate namespace %s with what its Jobs may use, label it hivecommons.dev/service-account=<hive's service account> and apply deploy/k8s/sandbox-job-admission.yaml (its header has the commands), or set job.admission_policy: warn to run without it", ns)
+	fix := fmt.Sprintf("annotate namespace %s with what its Jobs may use, label it hivecommons.dev/service-account=<hive's service account> and apply deploy/k8s/sandbox-job-admission.yaml (its header has the commands)", ns)
 	if err == nil {
-		return fmt.Errorf("kubejob: sandbox.runtime: job is refused: a server-side dry run of a Job the admission policy %s must deny was admitted in namespace %s, so nothing limits the pods hive's service account can start; %s", JobAdmissionPolicyName, ns, fix)
+		return fmt.Errorf("a server-side dry run of a Job the admission policy %s must deny was admitted in namespace %s, so nothing limits the pods hive's service account can start; %s", JobAdmissionPolicyName, ns, fix)
 	}
 	if deniedByPolicy(err.Error(), JobAdmissionPolicyName) {
 		return nil
 	}
-	return fmt.Errorf("kubejob: sandbox.runtime: job is refused: could not confirm the admission policy %s is enforced in namespace %s (the dry-run probe Job was refused by something else: %w); %s", JobAdmissionPolicyName, ns, err, fix)
+	return fmt.Errorf("could not confirm the admission policy %s is enforced in namespace %s (the dry-run probe Job was refused by something else: %w); %s", JobAdmissionPolicyName, ns, err, fix)
 }

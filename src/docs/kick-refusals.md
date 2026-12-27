@@ -216,12 +216,13 @@ enforced` when nothing enforces the copy Role's limits (apply
 `hivecommons.dev/service-account=<sa>`; the next kick checks again). See
 [Sandbox isolation](sandbox-isolation.md).
 
-Every Kubernetes Job kick, on either transport, is refused with `kubejob:
-sandbox.runtime: job is refused: ...` when the admission policy
+With `job.admission_policy: require`, every Kubernetes Job kick, on either
+transport, is refused with `kubejob: sandbox.runtime: job is refused
+(job.admission_policy: require): ...` when the admission policy
 `hive-sandbox-jobs`, which limits the Jobs hive's service account may create,
 is not enforced in the namespace. Apply `deploy/k8s/sandbox-job-admission.yaml`
 with the namespace label and annotations its header lists; the next kick checks
-again. `job.admission_policy: warn` runs the kick without it. A kick that fails
+again. The default, `warn`, runs the kick without it. A kick that fails
 with `ValidatingAdmissionPolicy 'hive-sandbox-jobs' ... denied request` asked
 for something the namespace annotations do not list; the message names the
 annotation.

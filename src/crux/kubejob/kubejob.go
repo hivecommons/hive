@@ -394,11 +394,12 @@ func (l *Launcher) Run(ctx context.Context, spec sandbox.LaunchSpec) (sandbox.Re
 	if err != nil {
 		return res, err
 	}
-	// Fail closed before any object exists when nothing limits the Jobs hive's
-	// service account may create (#27248).
+	// Checked before any object exists: with admission_policy: require, a kick
+	// fails closed when nothing limits the Jobs hive's service account may
+	// create (#27248).
 	if err := l.verifyJobAdmission(ctx, ns); err != nil {
 		if !l.Options.AdmissionWarnOnly {
-			return res, err
+			return res, fmt.Errorf("kubejob: sandbox.runtime: job is refused (job.admission_policy: require): %w", err)
 		}
 		slog.Warn("kubejob: running the kick although the Job admission policy is not enforced (job.admission_policy: warn)", "namespace", ns, "policy", JobAdmissionPolicyName, "err", err)
 	}

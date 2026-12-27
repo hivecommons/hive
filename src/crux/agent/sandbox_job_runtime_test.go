@@ -154,8 +154,11 @@ func TestJobOptionsFromConfig(t *testing.T) {
 	if !got.AdmissionWarnOnly {
 		t.Error("admission_policy: warn not carried")
 	}
-	if JobOptionsFromConfig(config.SandboxJobConfig{}).AdmissionWarnOnly {
-		t.Error("the Job admission policy must be required by default")
+	if !JobOptionsFromConfig(config.SandboxJobConfig{}).AdmissionWarnOnly {
+		t.Error("a missing Job admission policy must not refuse kicks by default")
+	}
+	if JobOptionsFromConfig(config.SandboxJobConfig{AdmissionPolicy: config.SandboxJobAdmissionRequire}).AdmissionWarnOnly {
+		t.Error("admission_policy: require not carried")
 	}
 	if got.WorkspaceTransport != config.SandboxJobWorkspaceCopy {
 		t.Errorf("workspace_transport not carried: %q", got.WorkspaceTransport)
