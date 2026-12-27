@@ -11,10 +11,14 @@
 # the import rewrite outside V7_KEEP is refused instead of reset silently.
 # Stale-pin coverage: a delta already landed on crux main by hand is
 # detected by shape and not re-ported.
+# Pin coverage (#27380): the build pins crux main's tip by commit, never by
+# branch name.
 set -euo pipefail
 
 RESOLVER="$(cd "$(dirname "$0")" && pwd)/v7-sync-resolve.sh"
 DIAG="$(cd "$(dirname "$0")" && pwd)/v7-sync-stale-pin.sh"
+PIN_CRUX="$(cd "$(dirname "$0")" && pwd)/v7-sync-pin-crux.sh"
+SYNC_WORKFLOW="$(cd "$(dirname "$0")/../workflows" && pwd)/v7-sync.yml"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail=0
@@ -289,6 +293,54 @@ EOF
   git checkout -q v7
   git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
   ! CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+}
+
+# changelog.d is v7's release-notes backlog, not v6 content to reset (#27380).
+# v6's releases consume fragments (compile them into CHANGELOG.md and delete
+# them) while v7 has not compiled them yet, so the forward-merge carries v6's
+# deletion and v7 would silently lose notes it still owes — the docs-currency
+# review of #26961; its hand restore (e4ca0342ce) is what made every later
+# sync die on "v7-only addition outside the Crux externalization". The
+# resolver must restore a fragment v6 consumed, keep a v7-only fragment v6
+# never had, take v6's newly added fragment, and leave deleted a fragment
+# v7's own release already consumed.
+case_changelog_fragments_kept() {
+  new_repo "$WORK/frag" && cd "$WORK/frag"
+  # Two fragments on the shared base, so both lines inherit them.
+  mkdir -p changelog.d
+  echo "- fixed: both lines still owe this note (#1)" > changelog.d/fixed-1-both.md
+  echo "- fixed: v7's release consumes this one (#2)" > changelog.d/fixed-2-v7consumes.md
+  git add -A && git commit -qm "base: two fragments"
+  git checkout -q v6
+  git merge -q --no-edit base
+  # v6's release consumed fixed-1 (compiled into CHANGELOG.md, deleted) and
+  # v6 gained a brand new fragment.
+  git rm -q changelog.d/fixed-1-both.md
+  echo "- v6 entry" >> CHANGELOG.md
+  echo "- added: v6's new fragment (#3)" > changelog.d/added-3-v6new.md
+  git add -A && git commit -qm "v6 consumes fixed-1 and adds a fragment"
+  git checkout -q v7
+  git merge -q --no-edit base
+  # v7's own release consumed fixed-2 while v6 still carries it, and v7
+  # restored a fragment v6 never had (the #26961 hand-restore shape).
+  git rm -q changelog.d/fixed-2-v7consumes.md
+  echo "- v7 entry" >> CHANGELOG.md
+  echo "- fixed: restored on v7 only (#4)" > changelog.d/fixed-4-v7only.md
+  git add -A && git commit -qm "v7 consumes fixed-2 and carries a v7-only fragment"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+
+  [ -f changelog.d/fixed-1-both.md ] \
+    || { echo "the fragment v6 consumed was not restored"; return 1; }
+  grep -qF 'both lines still owe this note' changelog.d/fixed-1-both.md \
+    || { echo "the restored fragment lost v7's content"; return 1; }
+  [ -f changelog.d/added-3-v6new.md ] \
+    || { echo "v6's new fragment did not merge"; return 1; }
+  [ -f changelog.d/fixed-4-v7only.md ] \
+    || { echo "the v7-only fragment was dropped"; return 1; }
+  [ ! -e changelog.d/fixed-2-v7consumes.md ] \
+    || { echo "the fragment v7's release consumed was resurrected"; return 1; }
+  ! grep -rqE '^(<<<<<<<|=======|>>>>>>>)' src .github CHANGELOG.md || { echo "markers remain"; return 1; }
 }
 
 # v7 owns files beyond the import rewrite (the external-module adaptations).
@@ -694,10 +746,45 @@ EOF
     || { echo "the pin bump is not staged"; return 1; }
 }
 
+# The module proxy caches what `crux@main` resolves to, so right after a port
+# merges the branch name still means the commit before it (#27380). The pin
+# must name the remote's tip commit, a remote without main must fail instead
+# of leaving the old pin, and the workflow must use the script.
+case_pin_crux_by_commit() {
+  local d="$WORK/pin"
+  mkdir -p "$d/src"
+  make_crux_remote "$d.crux"
+  make_stubs "$d"
+  git clone -q "$d.crux" "$d.crux-work"
+  git -C "$d.crux-work" -c user.name=test -c user.email=test@example.com \
+    commit -q --allow-empty -m "a port that just merged"
+  git -C "$d.crux-work" push -q origin HEAD:main
+  local tip rc=0
+  tip="$(git --git-dir="$d.crux" rev-parse refs/heads/main)"
+  cd "$d/src"
+  printf 'module example.com/hive\n\nrequire github.com/hivecommons/crux v0.4.0\n' > go.mod
+  CRUX_REMOTE="$d.crux" GO_BIN="$d/bin/go" bash "$PIN_CRUX" || return 1
+  grep -qx "require github.com/hivecommons/crux v0.5.0-0.20261215000000-${tip:0:12}" go.mod \
+    || { echo "the pin is not crux main's tip ${tip}"; cat go.mod; return 1; }
+
+  git init -q --bare "$d.empty"
+  CRUX_REMOTE="$d.empty" GO_BIN="$d/bin/go" bash "$PIN_CRUX" 2> "$d.err" || rc=$?
+  [ "$rc" -ne 0 ] || { echo "a remote without main was accepted"; return 1; }
+  grep -q 'cannot read refs/heads/main' "$d.err" \
+    || { echo "the unreadable tip is not named on stderr"; cat "$d.err"; return 1; }
+
+  grep -q 'bash ../.github/scripts/v7-sync-pin-crux.sh' "$SYNC_WORKFLOW" \
+    || { echo "v7-sync.yml does not pin crux by commit"; return 1; }
+  if grep -qE 'go get "?github.com/hivecommons/crux@main' "$SYNC_WORKFLOW"; then
+    echo "v7-sync.yml still pins crux by branch name"; return 1
+  fi
+}
+
 expect resolves case_resolves
 expect no-merge-refused case_no_merge_refused
 expect unrelated-delete-refused case_unrelated_delete_refused
 expect v7-only-add-refused case_v7_only_add_refused
+expect changelog-fragments-kept case_changelog_fragments_kept
 expect v7-owned-conflict-kept case_v7_owned_conflict_kept
 expect unknown-go-adaptation-refused case_unknown_go_adaptation_refused
 expect stale-pin-diagnosed case_stale_pin_diagnosed
@@ -707,6 +794,7 @@ expect stale-pin-applied case_stale_pin_applied
 expect stale-pin-push-auth case_stale_pin_push_auth
 expect stale-pin-apply-failure case_stale_pin_apply_failure
 expect stale-pin-already-ported case_stale_pin_already_ported
+expect pin-crux-by-commit case_pin_crux_by_commit
 
 [ "$fail" -eq 0 ] || exit 1
 echo "v7-sync-resolve: all cases passed"

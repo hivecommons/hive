@@ -66,8 +66,9 @@ type RelayStatusV1 struct {
 	// Hives lists each hive the relay serves with the longest it holds a
 	// paused task for this relay (#24846 H12).
 	Hives []RelayHiveV1 `json:"hives,omitempty" yaml:"hives,omitempty"`
-	// Tasks lists every task the relay holds, keyed by id: the primary task
-	// and each parallel fix session (#24846 H13). Task stays the primary.
+	// Tasks lists every task the relay holds, keyed by id: the primary task or
+	// the relay's own review round, and each parallel fix session (#24846 H13).
+	// Task stays the primary.
 	Tasks []RelayHeldTaskV1 `json:"tasks,omitempty" yaml:"tasks,omitempty"`
 	// Intake is set while the relay takes no new tasks, rework included, from
 	// every hive or from the named ones (#24846 H9).
@@ -115,8 +116,9 @@ type RelayTaskV1 struct {
 	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
 }
 
-// RelayHeldTaskV1 is one row of the relay's task table. Role is "primary" or
-// "parallel_fix"; State is "running" or "paused".
+// RelayHeldTaskV1 is one row of the relay's task table. Role is "primary",
+// "parallel_fix" or "review_round" (the relay's own review of its open pull
+// requests, with no Hive, Repo or Number); State is "running" or "paused".
 type RelayHeldTaskV1 struct {
 	ID           string `json:"id" yaml:"id"`
 	Role         string `json:"role" yaml:"role"`

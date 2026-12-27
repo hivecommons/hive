@@ -814,7 +814,10 @@ reviewable_rows() {
     # The row carries the head (set for a PR item, empty for an issue) and
     # the title/url/source the prompt names; build_scanner_prompt branches
     # on the head to read the item as what it is.
-    jq -r --arg repos "${REPOS:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
+    # A pull request somebody else opened is left on the lane: the prompt lets
+    # this farm push only to its own login's, so a turn here could only end as
+    # not_writable, which parks the pull request for every other worker too.
+    jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
       ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
       | .items[]?
       | select(((.claimed_by // "") == "")
@@ -823,6 +826,8 @@ reviewable_rows() {
       | select(($allow | length) == 0
           or (.repo as $r | any($allow[]; . == $r
               or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
+      | select((.head_sha // "") == "" or $self == "" or (.author // "") == ""
+          or (.author | ascii_downcase) == ($self | ascii_downcase))
       | [.repo, (.number|tostring), (.head_sha // ""),
          ((.title // "") | gsub("[\\n\\r]"; " ")),
          ((.url // "") | gsub("[\\n\\r]"; " ")),
