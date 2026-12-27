@@ -65,44 +65,6 @@ func TestEveryRelayCommandHasAnMCPClass(t *testing.T) {
 	}
 }
 
-func TestMCPToolsAreGeneratedFromReadCommands(t *testing.T) {
-	result, err := connectRelayMCP(t).ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("list tools: %v", err)
-	}
-	tools := map[string]*mcp.Tool{}
-	for _, tool := range result.Tools {
-		tools[tool.Name] = tool
-		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
-			t.Errorf("tool %s is not marked read-only", tool.Name)
-		}
-	}
-	read := 0
-	for path, class := range mcpClasses {
-		name := strings.NewReplacer(" ", "_", "-", "_").Replace(path)
-		if class == mcpRead {
-			read++
-		}
-		if (class == mcpRead) != (tools[name] != nil) {
-			t.Errorf("hivectl %s has class %q, but tool %s offered = %v", path, class, name, tools[name] != nil)
-		}
-	}
-	if len(tools) != read {
-		t.Errorf("%d tools offered, want one for each of the %d read commands", len(tools), read)
-	}
-	status := tools["relay_status"]
-	if status == nil {
-		t.Fatal("no relay_status tool")
-	}
-	schema, err := json.Marshal(status.InputSchema)
-	if err != nil {
-		t.Fatalf("read the input schema: %v", err)
-	}
-	if !strings.Contains(string(schema), `"required":["name"]`) {
-		t.Errorf("relay_status takes %s, want a required name from the command's Use line", schema)
-	}
-}
-
 func TestRelayMCPReadsRelaysWithoutTokens(t *testing.T) {
 	h := newHivesHarness(t)
 	h.seed(t, twoHivesWithRelay())

@@ -57,7 +57,8 @@ type DeltaDiff struct {
 	// delta instruction, since that needs no file list.
 	Known bool
 	Files []DeltaFile
-	// BaseSync is true when every commit between the two heads is a merge of
+	// BaseSync is true when every commit on the first-parent path from the
+	// new head back to the reviewed head is a merge of
 	// the base branch into the PR that GitHub made for the hive App
 	// (update-branch for review.contributor_prs.base_sync,
 	// auto_merge.require_current_base and the hold guard's mergeability upkeep;

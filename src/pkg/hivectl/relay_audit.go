@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -186,9 +187,21 @@ func (s *ProfileStore) LoadRelayAudit() ([]RelayAuditRecord, int, error) {
 		return nil, 0, fmt.Errorf("read relay audit file %s: %w", s.RelayActivityPath(), err)
 	}
 	defer f.Close()
+	records, skipped, err := parseRelayAuditStream(f)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read relay audit file %s: %w", s.RelayActivityPath(), err)
+	}
+	return records, skipped, nil
+}
+
+// parseRelayAuditStream reads rows from the leveled stream in file order,
+// skipping and counting lines it cannot read — LoadRelayAudit's rules over any
+// source (the activity file, or the staged copy a rootless launch reads back
+// through a helper).
+func parseRelayAuditStream(r io.Reader) ([]RelayAuditRecord, int, error) {
 	var records []RelayAuditRecord
 	skipped := 0
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -203,7 +216,7 @@ func (s *ProfileStore) LoadRelayAudit() ([]RelayAuditRecord, int, error) {
 		records = append(records, rec)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, 0, fmt.Errorf("read relay audit file %s: %w", s.RelayActivityPath(), err)
+		return nil, 0, err
 	}
 	return records, skipped, nil
 }

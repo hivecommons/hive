@@ -11,6 +11,105 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.438.2)
+
+### Fixed
+
+- A check that starts again on the same commit, for example after a label change, no longer drops the fix task a relay is working on or revokes its push key — including when the stage label flaps back and forth until the transition dampener refuses the move, and including a re-read of the check that cannot verify its reporting (`ci-reporting-unverified`), which says nothing about whether it finished; once the check is done — the pull request moves on from review-pending, stays there waiting only on review, moves to a newer head, or the check's reporting is confirmed stalled — the task ends and the key is revoked instead of waiting out the worker's lease (hivecommons/hive#27136).
+- `hivectl relay start` and `just contribute-hive-instance` now use a `HIVE_LITELLM_ENDPOINT` set in the environment they are started from instead of the address an earlier setup saved, so the inference key and the address belong to the same server, and a `litellm` relay prints which server it uses ([#27235](https://github.com/hivecommons/hive/issues/27235)).
+
+## 2026-12-27 (v6.438.1)
+
+### Changed
+
+- With `auto_merge.ci_rerun` on, an optional run that never got a runner is now re-run up to 8 times, 3 hours apart after the first, instead of `max_per_head` times within minutes; one shortage of hosted runners no longer uses up the re-runs and parks an approved pull request for a person (#27211)
+
+## 2026-12-26 (v6.438.0)
+
+### Added
+
+- Owners can now set which models are offered contributor tasks and rework first (Settings > Hub > Model preference, `hub.contribute_model_preference`); models that are allowed but not listed come last and still get work ([#27176](https://github.com/hivecommons/hive/issues/27176)).
+
+## 2026-12-26 (v6.437.3)
+
+### Fixed
+
+- A pull request that starts to conflict after another one merges is now reported as `conflicting` when the merge train finds the conflict, instead of as a changed head; the stage no longer flips between the two reasons, so the author keeps the full time to fix it and the pull request is not parked for a person as a loop (#27210)
+
+## 2026-12-26 (v6.437.2)
+
+### Fixed
+
+- The PR-overlap trial-merge sweep now stops for the pass when the host cannot start git (fork/exec failing with EAGAIN or ENOMEM) and logs one WARN per episode instead of a WARN per repository per pass, so host process exhaustion no longer self-reports as `unclassified_error_repeated` ([#27260](https://github.com/hivecommons/hive/issues/27260)).
+
+## 2026-12-26 (v6.437.1)
+
+### Fixed
+
+- An issue a relay reports as waiting on an open issue or pull request of a managed repository waits for that item, as a lane worker's report already does, instead of asking the owner what to do next; "Let hive decide" no longer unblocks it while the item is open ([#27028](https://github.com/hivecommons/hive/issues/27028)).
+
+## 2026-12-26 (v6.437.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes every sort of the Activity Monitor and its Group menu, so anything the monitor can show can also be asked over MCP ([#27195](https://github.com/hivecommons/hive/issues/27195)).
+
+## 2026-12-26 (v6.436.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes `starred`, the Activity Monitor's Starred filter, and goes by the stars of the person asking ([#27194](https://github.com/hivecommons/hive/issues/27194)).
+
+### Fixed
+
+- A `litellm` relay can now use a model server that takes its key only as a bearer token, such as vLLM started with `--api-key`: set `ANTHROPIC_AUTH_TOKEN`, which the container, local and Kubernetes launchers now pass on for this backend only, and which the contribute page now gives for vLLM ([#27236](https://github.com/hivecommons/hive/issues/27236)).
+
+## 2026-12-26 (v6.435.2)
+
+### Fixed
+
+- An approval now survives the hive's own merge of the base branch when the base touched none of the pull request's files; before, the check failed on every real merge because GitHub's comparison also lists the base's commits, so reviewers read an unchanged pull request again ([#27234](https://github.com/hivecommons/hive/issues/27234)).
+
+## 2026-12-26 (v6.435.1)
+
+### Fixed
+
+- A contributor relay on agy picks up a new sign-in within about 30 seconds instead of up to five minutes, and its quota reading now says `no_credentials` for a signed-out agy and `timeout` for a slow one, where both used to be `probe_failed`; notices agy prints beside its answer no longer spoil the reading ([#27206](https://github.com/hivecommons/hive/issues/27206)).
+- The Activity Monitor no longer says a pull request covers an issue when it only does part of it: the row now reads "addresses part of this issue" or "Partially covered by" also after the pull request has a stage ([#27225](https://github.com/hivecommons/hive/issues/27225)).
+- `hivectl relay start` with Oh My Pi now says which sign-in has ended and to run `/login` again, in place of only `could not stage … exit status 1` ([#27230](https://github.com/hivecommons/hive/issues/27230)).
+- An approved pull request keeps its approval when the serialized merge lane brings it up to date with its base and the merge was clean, so the front of the lane no longer waits for a second review of an unchanged patch ([#27233](https://github.com/hivecommons/hive/issues/27233)).
+- `hivectl backends check litellm` and `hivectl backends list` now look for `claude`, the program the `litellm` backend runs, so a machine without a hive checkout can use that backend for its relays ([#27237](https://github.com/hivecommons/hive/issues/27237)).
+
+## 2026-12-26 (v6.435.0)
+
+### Added
+
+- `hivectl mcp` can now create, edit and delete saved relays and hives, and start, scale, drain and stop relays, so an AI client can manage your relays for you. Anything that ends work, can cost money, registers or deletes first shows what it would do and needs a second call (#27155).
+
+### Fixed
+
+- Under rootless Docker, hivectl's built-in relay launch (`hivectl relay launch`; `hivectl relay start` prefers a hive checkout's Justfile recipe when one resolves, and that recipe keeps the old behaviour) now refreshes the relay's staged `budget-state.json` while the container runs (every 60s, `HIVE_BUDGET_REFRESH_SECONDS` to change, 0 for off), so a monthly spending cap is checked against spend recorded after launch instead of the copy taken at launch, and hands the activity rows the relay appended to the staged config back to the instance dir before the stage is removed, so a restarted relay's cap check still prices everything the previous run spent (hivecommons/hive#27199). The hand-back reads the staged activity file without following symlinks and refuses non-regular or oversize files, so a link planted in the container-writable staged config cannot point the launch at a host file and have its bytes copied into the instance dir and staged into the next launch's container (hivecommons/hive#27216).
+
+## 2026-12-26 (v6.434.0)
+
+### Added
+
+- `hivectl relay status` now says why it has no quota percentage: `quota.state` and `quota.cause` tell a signed-out AI tool from a first reading that is on its way, a reading that cannot be read and a model no quota window applies to; advertised as the `relay.status_quota_cause` capability ([#27207](https://github.com/hivecommons/hive/issues/27207)).
+- The "Connected contributor agents" card on Operations now lists who is connected and how many relays each person has open, and can be filtered by person, status or text and sorted, so one person's many relays no longer hide everyone else's (hivecommons/hive#27219).
+
+## 2026-12-26 (v6.433.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes the Activity Monitor's toolbar filters (stage chips, labels, author type, filed by, needs attention, your turn, decisions and since), and `sort: newest` with `opened_since` lists recently added issues and pull requests ([#27189](https://github.com/hivecommons/hive/issues/27189)).
+
+## 2026-12-26 (v6.432.2)
+
+### Fixed
+
+- The contributor image now ships the OpenHands CLI, so `hivectl relay start` and `just contribute-hive openhands` can run it in a container instead of stopping with "openhands CLI not found"; it always runs headless there (hivecommons/hive#27186).
+- The contribute page's watsonx.ai option now says it needs your own proxy and gives a proxy address for `HIVE_LITELLM_ENDPOINT`, instead of the watsonx gateway address, which Claude Code cannot use directly (hivecommons/hive#27202).
+
 ## 2026-12-26 (v6.432.1)
 
 ### Fixed

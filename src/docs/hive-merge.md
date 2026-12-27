@@ -3586,10 +3586,13 @@ find a runner for a job, it cancels the job, writes the annotation "The job was
 not acquired by Runner of type hosted even after multiple attempts" on it, and
 ends the run `failure`. Nobody cancelled that run and none of its code ran. With
 `auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of
-such a run, within the same `max_per_head` bound, when every job of the run that
+such a run, up to 8 times (or `max_per_head`, if that is higher), when every job of the run that
 neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
-and no steps, and carries that annotation. A run on the same head that timed
-out or ended `stale` is re-run with it, within the same bound. Any other
+and no steps, and carries that annotation. The first re-run starts at once; each
+later one waits until 3 hours after the last attempt ended, because a shortage
+of a runner type can last for hours. The row reads `ci-rerun:running` while it
+waits. A run on the same head that timed out or ended `stale` is re-run with it,
+within the `max_per_head` bound. Any other
 `failure` run on the head stops it, because that one needs a fix. Where GitHub
 refuses this re-run, or the write-back gate is closed, the row stays a failed
 optional run (`ci-failed-run:`) for a person and is not parked as

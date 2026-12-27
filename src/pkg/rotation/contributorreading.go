@@ -504,5 +504,6 @@ func NewContributorBackendReadingPublisher(dir, account, backend string) (*Manag
 	m.contributorPublishDir = dir
 	m.contributorPublishAccount = account
 	m.contributorPublishSkipNotInstalled = true
+	m.agyRetrySignedOut = agySignInRetryWanted(backend)
 	return m, true
 }

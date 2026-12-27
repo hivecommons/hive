@@ -134,7 +134,18 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 		if err != nil {
 			return err
 		}
-		if candidate.GetHead().GetSHA() != head || c.preparationInvalidPR(candidate, base, repair) != "" {
+		if candidate.GetHead().GetSHA() != head {
+			reason = basePreparationPrefix + "snapshot-changed"
+			return nil
+		}
+		if why := c.preparationInvalidPR(candidate, base, repair); why == "conflicting" {
+			// The head is the one the lane evaluated; GitHub has only now
+			// worked out that it conflicts with the new base. Name that: a
+			// reason that alternates with "conflicting" reads as a loop, and
+			// the stall fallback parks the pull request for a person.
+			reason = why
+			return nil
+		} else if why != "" {
 			reason = basePreparationPrefix + "snapshot-changed"
 			return nil
 		}

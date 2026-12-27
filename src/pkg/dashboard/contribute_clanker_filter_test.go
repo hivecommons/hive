@@ -1,0 +1,190 @@
+package dashboard
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// The contributor card on Operations can be filtered by person, status and
+// text, and sorted. On a hive where one person runs dozens of relays, everyone
+// else's cards were lost between them.
+func TestClankerCardFilterAndSort(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is required")
+	}
+	body := opsPageBody(t)
+	script := `
+var clankerFilter = {q: '', who: '', status: '', sort: 'oldest', allWho: false};
+var clankerLastList = [], CLANKER_WHO_MAX = 8;
+function renderClankers() {}
+` + jsFunc(t, body, "esc") + "\n" +
+		clankerFilterJS(t, body) + `
+const fleet = [
+  {id: 'a1', github_username: 'Alice', role: 'scanner', model: 'glm-5-3', connected_at: '2026-12-26T10:00:00Z'},
+  {id: 'b1', github_username: 'bob', model: 'claude-opus-5-5', connected_at: '2026-12-26T11:00:00Z', current_task: {repo: 'org/hive', number: 42, title: 'Fix the login page'}},
+  {id: 'a2', github_username: 'Alice', role: 'architect', model: 'glm-5-3', connected_at: '2026-12-26T12:00:00Z', in_flight: [{repo: 'org/forager', number: 7, title: 'Repair CI'}]},
+  {id: 'c1', contributor_id: 'c-9', connected_at: '2026-12-26T13:00:00Z', current_task: {repo: 'org/hive', number: 8, kind: 'review', title: 'x'}}
+];
+function show(name, patch) {
+  clankerFilter = Object.assign({q: '', who: '', status: '', sort: 'oldest', allWho: false}, patch);
+  console.log(name + ': ' + clankerView(fleet).map(c => c.id).join(','));
+}
+show('no filter', {});
+show('person', {who: 'alice'});
+show('working', {status: 'working'});
+show('reviewing', {status: 'reviewing'});
+show('idle', {status: 'idle'});
+show('two words', {q: ' ALICE  architect '});
+show('repo and number', {q: 'org/hive#42'});
+show('title', {q: 'login'});
+show('person and status', {who: 'alice', status: 'working'});
+show('no match', {q: 'nobody'});
+show('newest', {sort: 'newest'});
+show('working first', {sort: 'status'});
+show('name', {sort: 'name'});
+clankerFilterToggle('status', 'idle');
+console.log('toggle on: ' + clankerFilter.status);
+clankerFilterToggle('status', 'idle');
+console.log('toggle off: ' + clankerFilter.status);
+console.log('fleet order kept: ' + fleet.map(c => c.id).join(','));
+`
+	out, err := exec.Command("node", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("running the card filter in node: %v\n%s", err, out)
+	}
+	got := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	want := []string{
+		"no filter: a1,b1,a2,c1",
+		"person: a1,a2",
+		"working: b1,a2",
+		"reviewing: c1",
+		"idle: a1",
+		"two words: a2",
+		"repo and number: b1",
+		"title: b1",
+		"person and status: a2",
+		"no match: ",
+		"newest: c1,a2,b1,a1",
+		"working first: b1,a2,c1,a1",
+		"name: a1,a2,b1,c1",
+		"toggle on: idle",
+		"toggle off: ",
+		"fleet order kept: a1,b1,a2,c1",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(got), len(want), out)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("card filter: got %q, want %q", got[i], want[i])
+		}
+	}
+}
+
+// The summary at the top of the card counts people and relays, and lists each
+// person with their relay count, most relays first.
+func TestClankerCardPeopleSummary(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is required")
+	}
+	body := opsPageBody(t)
+	script := `
+var clankerFilter = {q: '', who: '', status: '', sort: 'oldest', allWho: false}, CLANKER_WHO_MAX = 8;
+` + jsFunc(t, body, "esc") + "\n" +
+		clankerFilterJS(t, body) + `
+function text(list) { return clankerWhoHTML(list).replace(/<\/(div|button)>/g, '|').replace(/<[^>]*>/g, '').replace(/\|+/g, '|'); }
+const relay = (u, extra) => Object.assign({github_username: u}, extra);
+console.log(text([relay('bob'), relay('Alice'), relay('Alice', {current_task: {repo: 'o/r', number: 1}})]));
+console.log(text([relay('bob')]));
+console.log(text([]));
+const many = 'abcdefghij'.split('').map(u => relay(u));
+console.log(text(many));
+clankerFilter.who = 'j';
+console.log(text(many));
+clankerFilter.allWho = true;
+console.log(text(many));
+console.log((clankerWhoHTML([relay('Alice'), relay('Alice', {in_flight: [{}]})]).match(/title="[^"]*"/) || [''])[0]);
+console.log(clankerWhoHTML([{contributor_id: '"><img src=x onerror=1>'}]).includes('<img src=x'));
+`
+	out, err := exec.Command("node", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("running the people summary in node: %v\n%s", err, out)
+	}
+	got := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	want := []string{
+		"2 people, 3 relays|Alice 2|bob 1|",
+		"1 person, 1 relay|bob 1|",
+		"",
+		"10 people, 10 relays|a 1|b 1|c 1|d 1|e 1|f 1|g 1|h 1|+2 more|",
+		"10 people, 10 relays|a 1|b 1|c 1|d 1|e 1|f 1|g 1|h 1|j 1|+1 more|",
+		"10 people, 10 relays|a 1|b 1|c 1|d 1|e 1|f 1|g 1|h 1|i 1|j 1|Show fewer|",
+		`title="Alice: 2 relays open, 1 busy"`,
+		"false",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d lines, want %d:\n%s", len(got), len(want), out)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("people summary: got %q, want %q", got[i], want[i])
+		}
+	}
+}
+
+// The controls are on the page, above the list, and wired to the filter.
+func TestClankerCardFilterMarkup(t *testing.T) {
+	body := opsPageBody(t)
+	last := -1
+	for _, want := range []string{
+		`id="cc-who"`,
+		`data-status="working" aria-pressed="false"`,
+		`data-status="reviewing" aria-pressed="false"`,
+		`data-status="idle" aria-pressed="false"`,
+		`id="clanker-search"`,
+		`id="clanker-sort"`,
+		`id="clanker-shown"`,
+		`id="clanker-list"`,
+	} {
+		at := strings.Index(body, want)
+		if at < 0 {
+			t.Errorf("contributor card is missing %s", want)
+			continue
+		}
+		if at < last {
+			t.Errorf("%s is out of order on the contributor card", want)
+		}
+		last = at
+	}
+	for _, want := range []string{
+		"list=clankerView(list);",
+		"clankerToolsSync(list);",
+		"clankerLastList=(data&&data.clankers)||[];",
+		"onEl('cc-who','click',",
+		"onEl('cc-army','click',",
+		"onEl('clanker-search','input',",
+		"onEl('clanker-search-clear','click',",
+		"onEl('clanker-sort','change',",
+		"onEl('clanker-show-all','click',",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("contributor card filter is not wired: missing %s", want)
+		}
+	}
+}
+
+// clankerFilterJS returns the page's filter functions. The helper functions
+// are optional so the stub, which has none of them, still runs.
+func clankerFilterJS(t *testing.T, body string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, name := range []string{"clankerOwnerKey", "clankerStatus", "clankerHaystack"} {
+		if src, ok := jsFuncOptional(body, name); ok {
+			b.WriteString(src + "\n")
+		}
+	}
+	for _, name := range []string{"clankerView", "clankerWhoHTML", "clankerFilterToggle"} {
+		b.WriteString(jsFunc(t, body, name) + "\n")
+	}
+	return b.String()
+}

@@ -942,6 +942,9 @@ func newHivesInstanceCommand(env *commandEnv) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if notice := hivectl.NewProfileStore(dir).LiteLLMEndpointNotice(); notice != "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), notice)
+			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n", dir)
 			return err
 		},

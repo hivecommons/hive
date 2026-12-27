@@ -482,10 +482,10 @@ detect_cli() {
       # no credential at all, so the binary alone proves nothing. Probe the
       # credential the CLI itself documents: LLM_API_KEY (honoured with
       # --override-with-envs, which hive passes) or the persisted
-      # ~/.openhands/settings.json an interactive first run writes.
+      # ~/.openhands/agent_settings.json an interactive first run writes.
       if ! openhands --version &>/dev/null; then
         echo "NOT_AUTHED"
-      elif [[ -n "${LLM_API_KEY:-}" || -s "${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}/settings.json" ]]; then
+      elif [[ -n "${LLM_API_KEY:-}" || -s "${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}/agent_settings.json" ]]; then
         echo "OK"
       else
         echo "NOT_AUTHED"
