@@ -320,6 +320,11 @@ type contributeEffectiveModelRow struct {
 	// DifficultyMix counts merged PRs per difficulty bucket; the counts sum
 	// to MergedPRs.
 	DifficultyMix *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
+	// FirstPassByDifficulty and FirstPassByIssueQuality count the merged PRs
+	// of each mix that needed no fix, so models can be compared on the same
+	// kind of work.
+	FirstPassByDifficulty   *effectiveDifficultyMix   `json:"first_pass_by_difficulty,omitempty"`
+	FirstPassByIssueQuality *effectiveIssueQualityMix `json:"first_pass_by_issue_quality,omitempty"`
 	// AdjustedScore is Score times DifficultyFactor (capped at 1): how much
 	// harder this row's mix of easy, medium and hard PRs was than the
 	// population's. AdjustedFallback marks a row with no merged PR of known
