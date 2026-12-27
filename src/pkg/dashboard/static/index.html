@@ -80285,21 +80285,44 @@ function burnAreaChart() {
     // scroll position alone).
     // A data refresh can re-sort the list (a row was acted on and sorted to
     // the top, a sort key changed): following a row that changed order
-    // against most of its neighbours would drag the whole view after it, so
-    // such a row is skipped for the next candidate that stayed in place —
-    // unless it is the row with its menu open, which is followed wherever
-    // the refresh put it. A row that only grew or shrank did not change
-    // order and is still followed.
+    // against its neighbours would drag the whole view after it, so such a
+    // row is skipped for the first candidate that stayed in place, unless
+    // it is the row with its menu open, which is followed wherever the
+    // refresh put it. A row that only grew or shrank did not change order
+    // and is still followed.
     function hamViewPinDelta(cands, topOf, scrolled) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
         if (top != null) live.push({ c, top });
-        if (live.length >= 5) break;
       }
       if (!live.length) return null;
-      const jumped = a => live.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length * 2 > live.length - 1;
-      const hit = live[0].c.held ? live[0] : live.find(a => !jumped(a)) || live[0];
+      // A row that was re-sorted crossed every candidate between its old
+      // place and its new one, and each of those changed order against it
+      // alone. So the candidate that changed order against the most others
+      // is set aside (the later one on a tie), again and again until the
+      // ones left are all in the order they were captured in: those stayed,
+      // and the first of them is the anchor. Every surviving candidate is
+      // compared, the neighbours beyond the viewport included: a pressed row
+      // re-sorted further down the page crosses none of the visible rows
+      // above it, and one that moved two places changed order against only
+      // two rows, so a count over the first five candidates took neither for
+      // re-sorted and the view followed it (hivecommons/hive#27342).
+      let stayed = live;
+      if (!live[0].c.held) {
+        stayed = live.slice();
+        for (;;) {
+          let worst = -1, most = 0;
+          for (let i = 0; i < stayed.length; i++) {
+            const a = stayed[i];
+            const n = stayed.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length;
+            if (n > 0 && n >= most) { most = n; worst = i; }
+          }
+          if (worst < 0) break;
+          stayed.splice(worst, 1);
+        }
+      }
+      const hit = stayed[0];
       return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
     }
 
