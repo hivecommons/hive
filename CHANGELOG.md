@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.444.3)
+
+### Fixed
+
+- The hub now checks each benchmark record against the published schema at ingest and rejects only the invalid ones, logging the record id and failing field, so one bad record from one hive no longer stops the leaderboard deploy for every hive ([#27508](https://github.com/hivecommons/hive/issues/27508)).
+- With `hub.contribute_fix_lent_push: fallback`, a returned pull request that needs a lent push key is no longer handed past an idle worker on a preferred model: nobody waits out the hour while a connected relay could be lent the key at once, and the hand-out's log line says who could not be lent it and why ([#27509](https://github.com/hivecommons/hive/issues/27509)).
+- The `ioscan classifier failed closed` WARN now names the actual levers when the model endpoint times out — raise `ioscan.classifier.timeout_s` (default 20s, at most 300s) or set `ioscan.classifier.reasoning_effort: none` to shorten verdicts — instead of telling the operator to check the model is served, which a timed-out endpoint already was ([#27514](https://github.com/hivecommons/hive/issues/27514)).
+
 ## 2026-12-27 (v6.444.2)
 
 ### Fixed
