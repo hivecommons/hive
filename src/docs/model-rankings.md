@@ -108,6 +108,23 @@ counts stay its own, so nothing is merged on a guess. Only parameter counts
 (`35b`, `1.5b`, `a3b`) count as a dropped segment: `gpt-6.2-sol` and
 `gpt-6.2-sol-pro` are different models and are ranked separately.
 
+## Router aliases an owner has confirmed
+
+A contributor who works through a router or proxy may report only an alias.
+Without a recorded real model, those runs stay in **model not recorded**. An
+owner who knows which model the alias serves can say so in Settings >
+Dashboard, or in the config file:
+
+    dashboard:
+      effective_models:
+        router_aliases:
+          team/glm: glm-5.3
+
+Every run and PR recorded under that alias, old and new, then counts for that
+model in both ranking views. A model the relay did record always wins, and the
+stored history is not changed: remove the line and the rows go back. An alias
+has one model for all time, so do not list one that has served several models.
+
 ## The score
 
 A model row's score is the Wilson 95% lower bound of its first-pass merge

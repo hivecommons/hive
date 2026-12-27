@@ -340,9 +340,13 @@ func (o HivesOverlay) submitRelay() (HivesOverlay, HivesAction, bool) {
 	f := o.relay
 	name, backend := strings.TrimSpace(f.name), strings.TrimSpace(f.backend)
 	model, effort := strings.TrimSpace(f.model), strings.TrimSpace(f.effort)
+	if o.mode == hivesModeRelayEdit && backend != o.relayTarget.Backend && hivectl.BackendPicksModel(backend) &&
+		model == strings.TrimSpace(o.relayTarget.Model) {
+		model = "" // the previous backend's, still pre-filled; a model typed over it is kept
+	}
 	switch {
-	case name == "" || backend == "" || model == "":
-		o.actionErr = "a relay needs a name, a backend and a model"
+	case name == "" || backend == "" || (model == "" && !hivectl.BackendPicksModel(backend)):
+		o.actionErr = "a relay needs a name, a backend and a model (bob needs no model)"
 		return o, HivesAction{}, false
 	case !validInstanceName(name):
 		o.actionErr = fmt.Sprintf("relay name %q may use only letters, digits, '-', '_' and '.' (at most 64, not '.' or '..')", name)
@@ -409,7 +413,11 @@ func relayDescription(r RelayRow) string {
 	if effort == "" {
 		effort = "default"
 	}
-	return r.Backend + " · " + r.Model + " · " + effort
+	model := r.Model
+	if model == "" {
+		model = "-"
+	}
+	return r.Backend + " · " + model + " · " + effort
 }
 
 // hivesRelayKeys is the relay bindings' footer line.

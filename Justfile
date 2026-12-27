@@ -433,12 +433,12 @@ contribute-check-backend backend="claude":
           echo "  Headless only: openhands --headless -t \"<prompt>\" --always-approve --override-with-envs"
           echo "  Model:  export AGENT_MODEL=provider/model (any litellm model id; forwarded as LLM_MODEL)"
           echo "  Auth:   export LLM_API_KEY=... (and LLM_BASE_URL for an OpenAI-compatible gateway),"
-          echo "          or run 'openhands' once interactively (credential stored at ~/.openhands/settings.json)"
+          echo "          or run 'openhands' once interactively (credential stored at ~/.openhands/agent_settings.json)"
           echo "  openhands has NO sandbox on this path (its Docker sandbox exists only behind 'openhands serve');"
           echo "  local mode refuses to launch without HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1."
           echo "  Note: container mode uses the openhands in the contributor image, not this one."
-          if [[ -z "${LLM_API_KEY:-}" && ! -s "${OPENHANDS_PERSISTENCE_DIR:-$HOME/.openhands}/settings.json" ]]; then
-            echo "  WARNING: no LLM_API_KEY and no ~/.openhands/settings.json — openhands will fail at task time."
+          if [[ -z "${LLM_API_KEY:-}" && ! -s "${OPENHANDS_PERSISTENCE_DIR:-$HOME/.openhands}/agent_settings.json" ]]; then
+            echo "  WARNING: no LLM_API_KEY and no ~/.openhands/agent_settings.json — openhands will fail at task time."
           fi
         else
           echo "ERROR: openhands CLI not found. Install: uv tool install openhands --python 3.12 (https://docs.openhands.dev/openhands/usage/cli/installation)"
@@ -2840,11 +2840,11 @@ contribute-hive backend="" mode="docker": check-version
           fi
           ;;
         openhands)
-          # OpenHands keeps provider credentials in settings.json under
+          # OpenHands keeps provider credentials in agent_settings.json under
           # OPENHANDS_PERSISTENCE_DIR (default ~/.openhands). Stage it when
           # present; LLM_* env vars are forwarded separately below.
           OPENHANDS_DIR="${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}"
-          if [ -f "${OPENHANDS_DIR}/settings.json" ]; then
+          if [ -f "${OPENHANDS_DIR}/agent_settings.json" ]; then
             stage_copy "${OPENHANDS_DIR}" ".openhands"
             CLI_MOUNTS="-v ${CLI_STAGE}/.openhands:/home/dev/.openhands${VOLSUF}"
           fi
@@ -3694,6 +3694,11 @@ contribute-hive-instance profile backend="" mode="docker":
     fi
     # contribute-hive lets the environment override contributor.env; a relay's
     # own model and effort must not be replaced by whatever this shell exports.
+    # Bob picks its own model: with none saved, the shell's must not stand in,
+    # or the relay reports it to the hub as Bob's.
+    if [[ -z "{{backend}}" || "{{backend}}" == "bob" ]] && grep -qx 'AGENT_BACKEND=bob' "${INSTANCE_DIR}/contributor.env"; then
+      unset AGENT_MODEL
+    fi
     while IFS='=' read -r _key _value; do
       case "$_key" in
         AGENT_MODEL|AGENT_REASONING_EFFORT) export "${_key}=${_value}" ;;

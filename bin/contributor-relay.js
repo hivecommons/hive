@@ -1142,6 +1142,7 @@ const FILTERED_WORDS = {
   // New work is shared in turn across contributors (hivecommons/hive#26265).
   contributor_turn: 'kept for another contributor whose turn it is',
   contributor_continuity: 'PR rework kept for the contributor who opened it or last worked it',
+  model_preference: 'kept for a worker on a model this hive prefers',
 };
 const FILTERED_KEY_RE = /^[a-z0-9_]{1,64}$/;
 const FILTERED_MAX_KEYS = 32;
