@@ -68,7 +68,7 @@ function makePage(rows, opts) {
     ${PIN_SRC}
     return { pick: hamViewPinPick, delta: hamViewPinDelta, capture: hamViewPinCapture, apply: hamViewPinApply, active: hamViewPinActive, drop: hamViewPinDrop, selfScrolling: hamViewPinSelfScrolling,
       mutated: hamViewPinMutated, following: () => _hamViewPinFollowing, followUntil: () => _hamViewPinFollowUntil,
-      setMenu: m => { _stageTrackerMenu = m; }, touch: (key, at) => { _hamViewPinTouched = { key, at }; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
+      since: hamViewPinSince, current: hamViewPinCurrent, setMenu: m => { _stageTrackerMenu = m; }, touch: (key, at) => { _hamViewPinTouched = { key, at }; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
   page.api = api;
   page.topOf = key => { const i = page.rows.findIndex(r => r.key === key); return i < 0 ? null : rowTop(i); };
   return page;
@@ -564,4 +564,64 @@ test('the same churn where the window scrolls whole pixels only (Safari): no dri
   assert.strictEqual(r.resortScroll, 0, 'rows changing places scrolled the page ' + r.resortScroll + 'px in all');
   assert.ok(r.worst <= 1, 'the page was ' + r.worst + 'px off at its worst: a fraction of a pixel is owed, never more');
   assert.ok(r.ends.every(e => Math.abs(e) <= 1), 'every cycle ends where it began: ' + r.ends.join(' '));
+});
+
+// ── The browser moving the window is not the viewer scrolling ──────────
+// Recorded in WebKit (not in Chromium), 1440x900 and 390x844, about three
+// and a half minutes after load with nobody touching the page: a full status
+// frame re-rendered the dashboard, the window was at 0 by the time the
+// re-render handed back to the anchor, and the pin took the 10,131px for the
+// viewer's own scrolling and corrected 33px. The reader was left at the top
+// of the dashboard (hivecommons/hive#27337).
+const WEBKIT_RESET_FROM = 10131;
+test('WebKit: a re-render that leaves the window at 0 is put back, not taken for the viewer scrolling', () => {
+  const p = makePage(keys(60), { above: 9000, scrollY: WEBKIT_RESET_FROM });
+  const pin = p.api.capture();
+  const lead = pin.cands[0].key, before = p.topOf(lead);
+  // render(): the anchor is captured, the page is rebuilt (33px taller above the list), the window is at 0
+  const mark = { scrollY: p.scrollY, pin: p.api.current() };
+  p.above += 33;
+  p.scrollY = 0;
+  assert.strictEqual(p.api.since(mark), -WEBKIT_RESET_FROM, 'the browser moved the window by the whole offset');
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM + 33);
+  assert.strictEqual(p.topOf(lead), before, 'the row the reader was on is where it was');
+});
+
+test('without the mark the same change is the viewer scrolling and is left alone (what v6 did on every re-render in WebKit)', () => {
+  const p = makePage(keys(60), { above: 9000, scrollY: WEBKIT_RESET_FROM });
+  p.api.capture();
+  p.above += 33;
+  p.scrollY = 0;
+  p.api.apply();
+  assert.strictEqual(p.scrollY, 33, 'only the 33px are corrected: the reader is at the top of the page');
+});
+
+test('a mark is used once, and not at all once the pin has measured afresh', () => {
+  const p = makePage(keys(60), { above: 9000, scrollY: WEBKIT_RESET_FROM });
+  p.api.capture();
+  const mark = { scrollY: p.scrollY, pin: p.api.current() };
+  p.scrollY = 0;
+  assert.strictEqual(p.api.since(mark), -WEBKIT_RESET_FROM);
+  assert.strictEqual(p.api.since(mark), 0, 'a nested restore with the same anchor does not count the move twice');
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM);
+  // the pin corrected (and measured afresh) between a capture and its restore: nothing is owed
+  const stale = { scrollY: p.scrollY, pin: p.api.current() };
+  p.above += 80;
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM + 80);
+  assert.strictEqual(p.api.since(stale), 0, 'the pin that took the mark is gone: its own correction is not undone');
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM + 80);
+  // no pin, no mark, nothing moved: all no-ops
+  assert.strictEqual(p.api.since(null), 0);
+  assert.strictEqual(p.api.since({ scrollY: p.scrollY, pin: p.api.current() }), 0);
+});
+
+test('the anchor render() captures carries the mark, and restoreScrollAnchor hands it to the pin first', () => {
+  assert.ok(/block: null, pin: typeof hamViewPinCurrent === 'function' \? hamViewPinCurrent\(\) : null \};/.test(html), 'captureScrollAnchor no longer notes the pin');
+  const restore = html.slice(html.indexOf('function restoreScrollAnchor(anchor)'));
+  const since = restore.indexOf("if (typeof hamViewPinSince === 'function') hamViewPinSince(anchor);");
+  assert.ok(since >= 0 && since < restore.indexOf('hamViewPinApply(); return; }'), 'restoreScrollAnchor applies the pin before telling it where the window was');
 });

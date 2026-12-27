@@ -267,6 +267,30 @@
     // True while a tracker row is the viewer's anchor: the section anchors
     // (captureScrollAnchor, the scroll stabilizer) stand down for it.
     function hamViewPinActive() { return !!_hamViewPin; }
+    // The pin as it stands, for a caller that notes where the window is at
+    // the start of its own work (captureScrollAnchor) and hands that back in
+    // hamViewPinSince when the work is done.
+    function hamViewPinCurrent() { return _hamViewPin; }
+    // mark is { scrollY, pin } from the start of the caller's task. The
+    // viewer cannot scroll in the middle of a task, so if the window is
+    // somewhere else now the browser put it there, and that is a shift to
+    // correct like any other, not scrolling to be left alone. Measured in
+    // WebKit: while a full status frame re-renders the page the window is
+    // reset to 0 (Chromium keeps its offset), the pin read those 10,000px
+    // as the viewer's own scrolling, and the reader was left at the top of
+    // the dashboard (hivecommons/hive#27337). The pin's baseline is moved by
+    // what the browser did, so the next correction undoes it. Only while the
+    // pin is still the one the mark was taken with: a correction since then
+    // has measured afresh. Returns the pixels the browser moved the window.
+    function hamViewPinSince(mark) {
+      const pin = _hamViewPin;
+      if (!pin || !mark || mark.pin !== pin || !Number.isFinite(mark.scrollY)) return 0;
+      mark.pin = null;
+      const forced = window.scrollY - mark.scrollY;
+      if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
+      pin.scrollY += forced;
+      return forced;
+    }
     // True for the scroll event the pin's own correction produced. The row
     // menu closes on a window scroll; a correction keeps the row (and so the
     // menu on it) exactly where it was, so it is not a reason to close.
