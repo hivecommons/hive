@@ -47,6 +47,12 @@ const (
 	simpleFactFixOwed   = "fix owed"
 	simpleFactDraft     = "draft"
 	simpleFactPassed    = "passed"
+	// simpleFactAsksPerson is a finished review whose verdict asks a person;
+	// "passed" is one that approved.
+	simpleFactAsksPerson = "asks a person"
+	// simpleFactRerunning is CI while the hive's own re-run of a check is in
+	// flight.
+	simpleFactRerunning = "re-running a check"
 	simpleFactTrainSlot = "waits for merge train slot"
 	// simpleFactDeferred follows "red" or "conflicts" on a pull request that
 	// waits on a decision while workers are offered that one job.
@@ -408,13 +414,14 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 
 // stageTrackerResolveRow settles one row's signals and names the ones that
 // contradicted each other. When they disagree the first of these wins: on
-// hold; a conflict, a red check or a fix owed (PR in progress); CI running;
-// a review running or owed; and then the review has passed, so either a
-// person is asked or the item is in the merge queue. A red check or a fix
-// that no worker will ever pick up is a person's to decide, not a worker's:
-// the row then asks, and still reads PR in progress, red, with the failing
-// checks named in the question. No row reads Review or Merge queue while a
-// check on its head is red (stageTrackerKeepRedInPR).
+// hold; a conflict (PR in progress); the hive re-running a failed check (CI,
+// even while the last reading of it is still red); a red check or a fix owed
+// (PR in progress); CI running; a review running or owed; and then the review
+// has passed, so either a person is asked or the item is in the merge queue.
+// A red check or a fix that no worker will ever pick up is a person's to
+// decide, not a worker's: the row then asks, and still reads PR in progress,
+// red, with the failing checks named in the question. No row reads Review or
+// Merge queue while a check on its head is red (stageTrackerKeepRedInPR).
 func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) {
 	pr := it.Kind == "pr"
 	stage := it.Stage
@@ -475,6 +482,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	pushed = pushed || noChangeGreen
 	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
 
+	// The hive re-runs the head's failed checks: nobody owes a push while they
+	// run, even while the last reading of them is still red.
+	rerunning := pr && !worked && !stranded && !deferred && !it.reasonOnOtherHead && review.State != reviewStateChangesRequested &&
+		strings.TrimSpace(it.Reason) == stageengineprstage.StageReasonCIRerunRunning
+
 	// Parked on a person before any review began: no reviewer is coming until
 	// the person answers, so the answer is what is owed, not a review.
 	parkedBeforeReview := pr && stage == trackerNumberNeedsDecision && review.State == reviewStateNotStarted && flight == "" && slices.Contains(reasons, gateReasonDecision)
@@ -506,6 +518,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case pr && laneConflict:
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
+	case rerunning:
+		out.Stage, out.Fact = simpleStageCI, simpleFactRerunning
 	case pr && red && !stranded:
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
 	case deferred:
@@ -525,7 +539,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case reviewStateApproved:
 			out.Stage = simpleStageMerge
 		case reviewStateHumanDecision:
-			out.Stage, out.Fact = simpleStageReview, simpleFactPassed
+			out.Stage, out.Fact = simpleStageReview, simpleReviewFact(it, review, question)
 		}
 	case it.LiveHolder != nil:
 		out.Stage = simpleStageClaimed
@@ -553,6 +567,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		// ownership says "your turn". Not the merge queue: the label that
 		// called the adjudicator also holds the merge.
 		out.Stage, out.Why = simpleStageReview, it.Ownership.Reason
+		out.Fact = ""
 		if review.State == reviewStateApproved {
 			out.Fact = simpleFactPassed
 		}
@@ -562,7 +577,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case pr:
 			out.Stage = simpleStageReview
 			if question != "" || review.State == reviewStateApproved || review.State == reviewStateHumanDecision {
-				out.Fact = simpleFactPassed
+				out.Fact = simpleReviewFact(it, review, question)
 			}
 		case out.Stage != simpleStageOpen:
 			// An issue whose pull request is gone has nothing in progress.
@@ -634,6 +649,16 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	note(conflictRuleDecisionDeferred, deferred && !terminal)
 	note(conflictRuleRedPastPR, redRewritten)
 	return out, rules
+}
+
+// simpleReviewFact is what a finished review said: "passed" once it approved,
+// or once a person answered what it asked; "asks a person" until then.
+func simpleReviewFact(it StageTrackerItem, review StageTrackerActivity, question string) string {
+	by, via := stageTrackerHumanGateAnswerer(it)
+	if question != "" || review.State == reviewStateHumanDecision && !it.reviewAnswered && by == "" && via == "" {
+		return simpleFactAsksPerson
+	}
+	return simpleFactPassed
 }
 
 // simpleStageFor is the column of a stage before any signal outranks it.
