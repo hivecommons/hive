@@ -521,7 +521,11 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		}
 		why.row = p.row
 		p.row.VerdictWhy = prModelVerdictWhyFor(why)
+		p.row.VerdictWhy.Short = prModelVerdictShort(p.row, p.row.VerdictWhy)
 		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, prModelSummaryPlaceholder(p.row.Model))
+		if p.row.Verdict != prModelVerdictInsufficient {
+			p.row.Numbers = p.row.Reason
+		}
 		if unavailable {
 			p.row.Reason = "Baseline unavailable (its low bound is 0), so this model cannot be judged better than it; " + p.row.Reason
 		}
