@@ -2063,16 +2063,29 @@ func TestForgeUnreachableSandboxBlipIdleClearsBeforeFiling(t *testing.T) {
 	if cleared := tr.TakeCleared(); len(cleared) != 0 {
 		t.Fatalf("unqualified blip posted a cleared condition: %+v", cleared)
 	}
-	// An outage that keeps failing kicks refreshes the condition's LastSeen,
-	// so the idle clear never fires and the report still files after the hour.
+	// An outage that keeps failing kicks inside the idle gap refreshes the
+	// condition's LastSeen, so the idle clear never fires and the report still
+	// files once the hour is up, and not before.
 	now, advance = fakeClock(time.Date(2026, 12, 27, 5, 51, 3, 0, time.UTC))
 	tr = NewRuntimeTracker(now)
 	for i := 0; i < 3; i++ {
 		tr.Observe(ClassForgeUnreachable, key, msg, "")
-		advance(40 * time.Minute)
+		if ev := tr.Evidence(); len(ev) != 0 {
+			t.Fatalf("outage filed before the 1h gate: %+v", ev)
+		}
+		advance(20 * time.Minute)
 	}
-	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != ClassForgeUnreachable || ev[0].Count != 3 {
-		t.Fatalf("sustained sandbox mint outage evidence = %+v, want one forge_unreachable with count 3", ev)
+	tr.Observe(ClassForgeUnreachable, key, msg, "")
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != ClassForgeUnreachable || ev[0].Count != 4 {
+		t.Fatalf("sustained sandbox mint outage evidence = %+v, want one forge_unreachable with count 4", ev)
+	}
+	// Having qualified, it does surface as a recovery once it goes quiet.
+	advance(forgeUnreachableSandboxIdleClear)
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("quiet outage still reported: %+v", ev)
+	}
+	if cleared := tr.TakeCleared(); len(cleared) != 1 || cleared[0].Key != key {
+		t.Fatalf("TakeCleared = %+v, want the recovered outage", cleared)
 	}
 }
 

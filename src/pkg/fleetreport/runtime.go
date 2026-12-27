@@ -712,7 +712,15 @@ func (t *RuntimeTracker) Evidence() []Evidence {
 			continue
 		}
 		if spec.IdleClear > 0 && strings.HasPrefix(c.Key, spec.IdleClearKeyPrefix) && now.Sub(c.LastSeen) >= spec.IdleClear {
-			t.clearLocked(ck, c, now)
+			// Only a condition that qualified while it was live has a
+			// recovery to record. Re-judging it here, as an explicit Clear
+			// does, would count the quiet gap itself towards MinDuration
+			// and turn a dropped blip into a "cleared" outage (#27365).
+			if c.qualified {
+				t.clearLocked(ck, c, now)
+			} else {
+				delete(t.conds, ck)
+			}
 			continue
 		}
 		if !t.qualifiesLocked(c, now) {
