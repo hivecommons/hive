@@ -206,7 +206,9 @@ func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft boo
 	}
 	if draft {
 		if f.draftTakeoverOff {
+			// As with adoption off: no takeover will come, so no deadline.
 			out.Then = "nothing: the hive takes a draft over in the simple workflow only (hub.workflow_mode), while hub.pr_wait_own_draft_idle is on"
+			return
 		}
 		presence := automerge.ContributorPresence{Registered: registered, Online: online}
 		if p != nil && p.LastSeen != nil {

@@ -1074,8 +1074,11 @@ func delegatedAdvisoryChecklist(labels []string, body string) *delegatedecision.
 // waiting head came due and the engine held it (hivecommons/hive#15038).
 func (s *Server) delegatedAdoptionGraceElapsed(repoFull string, number int) bool {
 	rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repoFull, number))
+	if !ok {
+		return false
+	}
 	head := rec.TakeoverClock().Head
-	return ok && head != "" && rec.AdoptionBlocked(head) != ""
+	return head != "" && rec.AdoptionBlocked(head) != ""
 }
 
 // delegatedSentinelReason is the sentinel reason the decider and its comment
