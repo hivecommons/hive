@@ -226,7 +226,9 @@ type claudeAccountFile struct {
 // Run executes `claude auth login` with pipes instead of a terminal, emitting
 // open_url when the flow prints its browser link and need_code when it waits
 // for the pasted code. The code itself is read from codeIn and forwarded to
-// the child's stdin; it is never echoed, logged or put on a command line.
+// the child's stdin; it is never echoed, logged or put on a command line. A
+// child that ends before a code was sent ends the run too, with the child's
+// own outcome.
 //
 // Run emits only open_url and need_code. The CALLER emits the final done
 // event from the returned result, so the stream's last line is produced in
@@ -246,6 +248,10 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 	// The child's argv carries no secret — only "auth login". The sign-in
 	// code travels on the child's stdin pipe, never on a command line.
 	command := exec.CommandContext(ctx, binary, "auth", "login")
+	// claude opens a sign-in page of its own beside the link it prints. The
+	// client opens that link, so a second page is only a wrong turn: claude
+	// runs $BROWSER to open one, and `true` opens nothing.
+	command.Env = append(os.Environ(), "BROWSER=true")
 	childStdin, err := command.StdinPipe()
 	if err != nil {
 		return ClaudeLoginResult{}, &LoginError{Summary: "could not open the login flow's stdin", Detail: err.Error()}
@@ -333,13 +339,27 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 					code, err := readCodeLine(codeIn)
 					codeCh <- codeLine{code: code, err: err}
 				}()
-				var code string
+				// The child can end without a code: `claude auth login` also
+				// answers on localhost, and a page approved there signs in
+				// and exits. Its output is read to the end from here on (the
+				// link is always printed before this prompt), so the end of
+				// the output is the end of the child.
+				ended := make(chan struct{})
+				go func() {
+					_, _ = io.Copy(io.Discard, childStdout)
+					close(ended)
+				}()
 				select {
 				case line := <-codeCh:
 					if line.err != nil || line.code == "" {
 						return fail("the sign-in code was not provided on stdin after need_code", "")
 					}
-					code = line.code
+					forwardedCode = line.code
+					// A failed write is not a failed login: claude may have
+					// signed in through its own page and exited just before.
+					// Its exit status and the credentials check below decide.
+					_, _ = io.WriteString(childStdin, line.code+"\n")
+				case <-ended:
 				case <-ctx.Done():
 					if command.Process != nil && command.ProcessState == nil {
 						_ = command.Process.Kill()
@@ -347,11 +367,9 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 					_ = wait()
 					return ClaudeLoginResult{}, ctx.Err()
 				}
-				forwardedCode = code
-				if _, err := io.WriteString(childStdin, code+"\n"); err != nil {
-					return fail("could not pass the sign-in code to the claude CLI", err.Error())
-				}
 				_ = childStdin.Close()
+				<-ended
+				readErr = io.EOF
 			}
 		}
 		if readErr != nil {

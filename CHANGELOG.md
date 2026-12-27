@@ -11,6 +11,35 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.2)
+
+### Fixed
+
+- A pull request no longer loses one of its three rework attempts when the contributor's relay refuses the fix without starting it, because `hivectl relay intake --stop` is in force or the relay is shutting down: it goes back in the queue and is offered again after 5 minutes ([#27439](https://github.com/hivecommons/hive/issues/27439)).
+
+## 2026-12-27 (v6.443.1)
+
+### Fixed
+
+- A Cline relay with the effort `max`, `minimal` or `ultra` no longer fails every task: Cline has no such effort, so the relay leaves it out and Cline works at its own default ([#27265](https://github.com/hivecommons/hive/issues/27265)).
+
+## 2026-12-27 (v6.443.0)
+
+### Added
+
+- The upgrade history now names who requested a manual upgrade (`startedBy`), on the hub and in each hive's `/api/version` and admin MCP `version_read`, so an operator can tell who caused a restart ([#27417](https://github.com/hivecommons/hive/issues/27417)).
+
+## 2026-12-27 (v6.442.23)
+
+### Changed
+
+- In the simple workflow, a contributor's draft that nothing has moved for the adoption wait is now taken over: the hive opens its own draft with the author's commits and sign-off, without pushing to the author's branch, and a worker finishes it. An idle relay, not only a lane worker, is now handed the hive's own stale draft ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+### Fixed
+
+- `hivectl ai-login claude` now sends `done` when Claude Code finishes or gives up without a pasted code, for example after its own browser page was approved, instead of waiting for a code for ever, and Claude Code no longer opens a second sign-in page beside the reported link ([#27418](https://github.com/hivecommons/hive/issues/27418)).
+- A contributor relay now reports the reasoning effort you set only when its AI tool gets it: `litellm`, `pi`, `goose` and other backends without an effort setting report `default`, so they no longer pass a hive's minimum effort they do not run at, and Oh My Pi now starts with your effort (`--thinking`) instead of only reporting it ([#27419](https://github.com/hivecommons/hive/issues/27419)).
+
 ## 2026-12-27 (v6.442.22)
 
 ### Fixed

@@ -202,7 +202,7 @@ func (c *Engine) recoverOrphanedAdoption(ctx context.Context, store *stagelabels
 	// supersedeAdoptedPR records the fresh copy on the store; the dead
 	// number stays only when it could not open one.
 	reason := nonEmpty(rec.AdoptReason, AdoptReasonOffline)
-	n, err := c.supersedeAdoptedPR(ctx, store, key, obs, rec, policy, reason, adoptionGrace(rec, policy), rec.NudgeOnline, false, now)
+	n, err := c.supersedeAdoptedPR(ctx, store, key, obs, rec, policy, reason, adoptionGrace(rec, policy), rec.TakeoverClock().Online, false, now)
 	after, _ := store.Get(key)
 	if after.AdoptedBy > 0 && after.AdoptedBy != dead {
 		c.info("stage labels: adoption re-adopted", logArgs("old", dead, "new", after.AdoptedBy)...)

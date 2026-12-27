@@ -2191,7 +2191,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	lentKey := h.fixPushKeyOf(msg.TaskID)
 	defer h.endFixPushKey(msg.TaskID)
 	if relayDidNotTakeFix(msg) || lentPushUnusable(lentKey, msg) {
-		// The relay never started the fix (it was polling another hive), or
+		// The relay never started the fix (relayDidNotTakeFix), or
 		// handed it back because it could not use its push key: nothing about the PR failed, so no attempt is booked toward
 		// fixTaskMaxAttempts.
 		returned := sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
@@ -2326,6 +2326,14 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 // send it for a fix-pr too.
 const relayRefusedNotActiveSlot = "Hub is not the active polling slot"
 
+// relayRefusedIntakeStopped and relayRefusedShuttingDown are the task_failed
+// reasons of the same handler while `hivectl relay intake --stop` is in force
+// for the hive and while the relay process ends.
+const (
+	relayRefusedIntakeStopped = "contributor relay is taking no new tasks from this hive"
+	relayRefusedShuttingDown  = "contributor relay is shutting down"
+)
+
 // fixQuotaHoldTask is the assignment context holdContributorForQuota logs and
 // records its decision under, built from a fix-pr task_failed: the task's own
 // id and, when the dispatch carried PRs, the first one's repository and number.
@@ -2338,11 +2346,15 @@ func fixQuotaHoldTask(msg WSMessage, prs []WSFixPR) *WSTaskAssign {
 }
 
 // relayDidNotTakeFix reports a fix-pr task_failed that says the relay never
-// started the task because it was polling another hive, not that the fix
-// was tried. On projectbluefin/utah-packages#972 one such refusal booked
-// attempts=1, a third of the way to handing the PR to adoption.
+// started the task because it was polling another hive, takes no new tasks
+// from this one or is shutting down, not that the fix was tried. On
+// projectbluefin/utah-packages#972 one such refusal booked attempts=1, a
+// third of the way to handing the PR to adoption.
 func relayDidNotTakeFix(msg WSMessage) bool {
-	return strings.EqualFold(strings.TrimSpace(msg.Reason), relayRefusedNotActiveSlot)
+	reason := strings.TrimSpace(msg.Reason)
+	return strings.EqualFold(reason, relayRefusedNotActiveSlot) ||
+		strings.EqualFold(reason, relayRefusedIntakeStopped) ||
+		strings.EqualFold(reason, relayRefusedShuttingDown)
 }
 
 // relayFailureReason is the relay's own words for a task_failed.

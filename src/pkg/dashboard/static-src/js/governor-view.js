@@ -576,7 +576,11 @@
       const mix = eff.difficulty_mix || {};
       const iq = eff.issue_quality_mix;
       const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
+      const fp = eff.first_pass_by_difficulty;
+      const fpParts = fp ? ['easy', 'medium', 'hard'].filter(k => mix[k]).map(k => `${k} ${fp[k] || 0} of ${mix[k]}`) : [];
+      const fpText = fpParts.length ? ` · first try: ${fpParts.join(', ')}` : '';
+      const givenText = iq && iq.code_given ? ` · issue gave the code: ${iq.code_given} (first try ${(eff.first_pass_by_issue_quality || {}).code_given || 0})` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}${fpText}${givenText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.

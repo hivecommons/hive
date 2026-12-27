@@ -21,6 +21,7 @@ func (b *boot) submitConfigReload(newCfg *config.Config) {
 	b.pendingReloadMu.Lock()
 	if b.pendingReload == nil {
 		b.parkedSaveSeq = b.currentSaveSeq()
+		b.parkedDashboardSeq = config.DashboardSaveSeq()
 	}
 	b.pendingReload = newCfg
 	b.pendingReloadMu.Unlock()
@@ -102,10 +103,19 @@ func (b *boot) applyPendingReloadLocked() {
 	b.pendingReloadMu.Lock()
 	newCfg := b.pendingReload
 	parkedSeq := b.parkedSaveSeq
+	parkedDashboardSeq := b.parkedDashboardSeq
 	b.pendingReload = nil
 	b.pendingReloadMu.Unlock()
 	if newCfg == nil {
 		return
+	}
+	if b.cfg != nil && config.DashboardSaveSeq() != parkedDashboardSeq {
+		// Someone saved dashboard settings while this reload waited. That
+		// save is newer than the reload, so it wins for this section.
+		newCfg.Dashboard = b.cfg.Dashboard
+		if b.logger != nil {
+			b.logger.Info("dashboard settings were saved while a config reload was pending; keeping them")
+		}
 	}
 	prev, next := b.reloadApply(newCfg)
 	if prev != next {

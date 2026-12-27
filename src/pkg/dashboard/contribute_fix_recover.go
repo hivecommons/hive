@@ -229,7 +229,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			n++
 			continue
 		}
-		if rel, standing := ai.Record.QueueReleased(ai.Record.NudgeHead); standing && !rel.TakenAt.IsZero() {
+		if rel, standing := ai.Record.QueueReleased(ai.Record.TakeoverClock().Head); standing && !rel.TakenAt.IsZero() {
 			// A release a relay already took is never handed out twice, to
 			// any relay: this branch once re-offered it as ordinary rework,
 			// which left the row naming the earlier relay from the stale
@@ -249,7 +249,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			continue
 		}
 		if h.server != nil {
-			if _, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.NudgeHead); standing {
+			if _, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing {
 				// A worker already reported that this head needs no push.
 				continue
 			}
@@ -261,7 +261,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			continue
 		}
 		// In the global queue model, push-held checks are done at dispatch time.
-		head := ai.Record.NudgeHead
+		head := ai.Record.TakeoverClock().Head
 		if !h.takeFixRecovery(ai.Key, head, now) {
 			continue
 		}
@@ -301,7 +301,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) (s
 		if store != nil {
 			rec, _ = store.Get(key)
 		}
-		if !fixRecoveryExhaustedAt(rec.ReworkRequeue, rec.NudgeHead, h.reworkRequeueMax()) {
+		if !fixRecoveryExhaustedAt(rec.ReworkRequeue, rec.TakeoverClock().Head, h.reworkRequeueMax()) {
 			return FleetReworkBlockedLostDelivery, time.Time{}
 		}
 		base := rec.LastNudgeAt
