@@ -1,0 +1,1 @@
+- The Activity monitor no longer jumps to the head of the list when a row action finishes and its toast appears: the refresh that follows an action re-sorts the row that was acted on, and the view pin used to chase that row wherever it landed; now only a row with its row menu open is followed. ([#27307](https://github.com/hivecommons/hive/issues/27307))
