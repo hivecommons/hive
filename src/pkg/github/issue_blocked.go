@@ -1776,7 +1776,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
 		body := comments[i].GetBody()
-		if !scan.ok && !scan.owner && !scan.outside {
+		if !scan.ok && !scan.owner && !scan.outside && !relayRepeatsOutsideEvent(comments, i) {
 			scan.prRepo, scan.pr, scan.ok = ParseBlockedOnMarker(body)
 			if !scan.ok {
 				scan.prRepo, scan.pr, scan.ok = parseBlockedOnIssueMarker(body)
