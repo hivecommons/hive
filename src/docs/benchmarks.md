@@ -87,7 +87,13 @@ spoke (/data/evidence)  --hourly POST /api/benchmarks/ingest-->  hub (/data/benc
    (`payload too large`) or a proxy in front of it refused the body. Requests
    use the same per-hive heartbeat bearer used for NPS and task-status pushes. The hub recomputes the hash
    from the authenticated hive id and rejects any record claiming a different
-   `source.hive_id`, so one spoke cannot write into another's rows. Push was
+   `source.hive_id`, so one spoke cannot write into another's rows. It also
+   rejects, one by one, records that do not match the published schema (logged
+   with the record id and failing field) and stores the rest, because one
+   invalid record would fail the site build for every hive. The spoke does not
+   resend rejected records, so a new enum value must reach the schema in
+   `hivecommons/benchmarks` and the hub's copy
+   (`src/pkg/evidence/benchmarks/result.schema.json`) before spokes emit it. Push was
    chosen over hub-pull because the hub holds no credential for spokes and
    most spoke dashboards are cluster-private. When nothing is newer than the
    watermark the spoke still POSTs an empty batch as a check-in, and the hub
@@ -134,7 +140,7 @@ An owner who does not want the hourly push, or wants to review the records first
 
 ## Code map
 
-- `pkg/evidence/benchmarks` — record types, `HiveHash`, `Convert` (bundles → records), schema golden test.
+- `pkg/evidence/benchmarks` — record types, `HiveHash`, `Convert` (bundles → records), `ValidateRecord` against the embedded copy of the published schema.
 - `pkg/dashboard/api_benchmarks.go` — export endpoint, status block, hourly pusher, Settings panel data.
 - `pkg/dashboard/benchmarks_cost.go` — `CostLookup` over the launch-cost collector (daily rollup USD + snapshot tokens).
 - `pkg/hub/benchmarks.go` — ingest, month-file store, hourly GitHub publisher, status endpoint.
