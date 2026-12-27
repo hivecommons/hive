@@ -30076,7 +30076,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
       if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
-      if (w.idle !== 'no-push') return draft + 'Waiting for a worker: no one is working on this.' + last;
+      // The server names who or what it waits for (work.waiting_for); without
+      // a name the general sentence stands.
+      const forWhat = String(w.waiting_for || '').trim().replace(/\.$/, '');
+      if (w.idle !== 'no-push') return draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + last;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
       return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
@@ -80214,6 +80217,14 @@ function burnAreaChart() {
     // target moves with every pixel the window scrolled since the capture.
     // Native scroll anchoring is turned off for the section in CSS
     // (overflow-anchor: none) so the two never double-count.
+    //
+    // Only the row with its open menu is HELD — followed wherever a refresh
+    // puts it, so the menu stays on its row. A row the viewer pressed,
+    // focused or left the pointer on is preferred but never held: the
+    // refresh that answers their own row action re-sorts that row (a decided
+    // row moves to another stage column, a held one to another attention
+    // tier), and chasing it dragged the page thousands of pixels away from
+    // where the reader was (hivecommons/hive#27307).
     const HAM_VIEW_PIN_MIN_DELTA_PX = 0.5;
     // Two candidates displaced by less than this stayed together across a
     // change. Sub-pixel layout and whole-pixel window scrolling never add up
@@ -80229,7 +80240,9 @@ function burnAreaChart() {
     const HAM_VIEW_PIN_FOLLOW_MS = 1200;
     // A row the viewer pressed stays the preferred anchor this long: its
     // action's confirm dialog takes the focus and the pointer elsewhere, and
-    // the refresh that shows the result lands a few seconds later.
+    // the refresh that shows the result lands a few seconds later. Preferred
+    // only, never held: that refresh re-sorts the pressed row, and the view
+    // does not chase it (hivecommons/hive#27307).
     const HAM_VIEW_PIN_TOUCHED_MS = 15000;
     let _hamViewPin = null;
     let _hamViewPinTouched = { key: '', at: 0 };
@@ -80245,7 +80258,9 @@ function burnAreaChart() {
     // the bottom of the viewport (viewBottom). A row that is collapsing out
     // is never an anchor: its own height is what is changing. Returns [] when
     // no row is visible, which hands the scroll back to the section anchors.
-    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours) {
+    // preferKey leads the list; heldKey (independent of it) marks the one
+    // row that is followed wherever a refresh puts it.
+    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours, heldKey) {
       const live = (rows || []).filter(r => r && r.key && !r.leaving && r.bottom > r.top);
       const visible = live.filter(r => r.bottom > viewTop && r.top < viewBottom);
       if (!visible.length) return [];
@@ -80265,7 +80280,7 @@ function burnAreaChart() {
         // read: a row the viewer could be reading — fully shown below the
         // sticky chrome when the pin was taken. Only such a row can say the
         // list did not move under the viewer (hamViewPinDelta).
-        out.push({ key: r.key, top: r.top, held: r === prefer, read: whole.indexOf(r) >= 0 });
+        out.push({ key: r.key, top: r.top, held: r.key === heldKey, read: whole.indexOf(r) >= 0 });
       }
       return out;
     }
@@ -80285,13 +80300,12 @@ function burnAreaChart() {
     // the candidates pushed by the same amount are the rows that stayed
     // together, and the anchor is the first row the viewer could be reading
     // that did not move at all — a re-sorted row changes place on screen,
-    // the rows around it keep theirs — unless it is the row the viewer is
-    // holding (open menu, focus, pointer), which is followed wherever the
-    // refresh put it. When every readable row moved (rows were added,
-    // removed or re-ordered above the reading position) the largest group
-    // that moved together is the anchor instead — the candidate order picks
-    // between groups of a size — and a list where no two candidates moved
-    // alike is left to the first of them.
+    // the rows around it keep theirs — unless it is the row with its menu
+    // open, which is followed wherever the refresh put it. When every
+    // readable row moved (rows were added, removed or re-ordered above the
+    // reading position) the largest group that moved together is the anchor
+    // instead — the candidate order picks between groups of a size — and a
+    // list where no two candidates moved alike is left to the first of them.
     function hamViewPinDelta(cands, topOf, scrolled) {
       const live = [];
       for (const c of (cands || [])) {
@@ -80335,14 +80349,24 @@ function burnAreaChart() {
       }
       return bottom;
     }
+    // The row the open row menu acts on: the ONE row followed wherever a
+    // refresh puts it, so the menu stays on its row. '' when no menu is open
+    // (or it acts on a selection). A pressed, focused or hovered row is not
+    // held: the refresh that answers the viewer's own action re-sorts it,
+    // and the view does not chase it (hivecommons/hive#27307).
+    function hamViewPinMenuKey() {
+      try {
+        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
+      } catch (e) { /* menu state is optional */ }
+      return '';
+    }
     // The row the viewer is acting on: the open row menu's, the focused
     // one, the one they last pressed, the one under the pointer, or one they
     // expanded. '' when none. A preferred row that is not on screen is
     // ignored by hamViewPinPick.
     function hamViewPinPreferKey(panel) {
-      try {
-        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
-      } catch (e) { /* menu state is optional */ }
+      const menu = hamViewPinMenuKey();
+      if (menu) return menu;
       const a = document.activeElement;
       const focused = a && a !== document.body && panel.contains(a) && a.closest ? a.closest('.ham-row[data-ham-key]') : null;
       if (focused) return focused.getAttribute('data-ham-key');
@@ -80365,15 +80389,18 @@ function burnAreaChart() {
 
     // Measure the rows and remember the candidates. Returns the pin, or null
     // when no tracker row is on screen.
-    // keepKey (with keepHeld) is the row the last correction anchored on: an
-    // automatic re-measure keeps it in the lead while it is still on screen.
-    // A different row takes the lead only on something the viewer did (a
+    // keepKey is the row the last correction anchored on: an automatic
+    // re-measure keeps it in the lead while it is still on screen. A
+    // different row takes the lead only on something the viewer did (a
     // press, focus, the pointer entering a row, a scroll), which measures
     // afresh. Otherwise a pressed row that comes back from a re-read one row
     // lower, while the row that stood in for it is still collapsing out,
     // would be adopted at that passing offset and the view dragged to keep
     // it there (measured: 84px, left in place after the list had settled).
-    function hamViewPinCapture(keepKey, keepHeld) {
+    // Held is read from the live menu state on every measure, so it ends the
+    // moment the menu closes — the refresh that answers the action the menu
+    // was used for does not chase the row (hivecommons/hive#27307).
+    function hamViewPinCapture(keepKey) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -80386,8 +80413,7 @@ function burnAreaChart() {
       }
       const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
-      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
-      if (kept && cands.length) cands[0].held = !!keepHeld;
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
       _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
       return _hamViewPin;
     }
@@ -80433,8 +80459,7 @@ function burnAreaChart() {
       // the end of the document) stays owed instead of being forgotten, so
       // many small corrections never add up to a drift.
       const owed = hit.delta - moved;
-      const used = pin.cands.find(c => c.key === hit.key);
-      const next = hamViewPinCapture(hit.key, !!(used && used.held));
+      const next = hamViewPinCapture(hit.key);
       if (next && Math.abs(owed) >= 0.01 && Math.abs(owed) < window.innerHeight) {
         for (const c of next.cands) c.top -= owed;
       }

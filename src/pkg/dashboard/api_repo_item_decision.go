@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -156,6 +157,33 @@ type repoItemDecisionRequest struct {
 	// a pull request whose head is no longer this one. Optional: "" skips only
 	// that comparison.
 	Head string `json:"head,omitempty"`
+	// Chosen is the preview button the operator pressed. The handler does
+	// not act on it: recordOperatorAction reads it from the same body for
+	// the operator action ledger (operatorActionFromBody). It is declared
+	// here because the body is decoded strictly and the dashboard sends it.
+	Chosen string `json:"chosen,omitempty"`
+}
+
+// repoItemDecisionUnknownFieldPrefix is how encoding/json words the error a
+// strict decode returns for a field the request type does not declare.
+const repoItemDecisionUnknownFieldPrefix = "json: unknown field "
+
+// decodeRepoItemDecision reads the request strictly: a field the endpoint
+// does not know is refused, never dropped. A caller that sent
+// `"dry_run": true` expected a rehearsal and got the real action, because
+// the field was silently ignored (hivecommons/hive#27304). The returned
+// message is for the 400.
+func decodeRepoItemDecision(r io.Reader, body *repoItemDecisionRequest) (msg string, ok bool) {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(body)
+	if err == nil {
+		return "", true
+	}
+	if field, found := strings.CutPrefix(err.Error(), repoItemDecisionUnknownFieldPrefix); found {
+		return "unknown field " + field + ": this endpoint acts at once and has no such option, so nothing was done. Known fields: decision, comment, type, superseded_by, force, to, reply, issue, override_reason, override_review_ids, head, chosen", false
+	}
+	return "invalid request body: " + err.Error(), false
 }
 
 // parseRepoItemSupersededBy resolves a "superseded by" reference the way an
@@ -473,8 +501,8 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body repoItemDecisionRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, repoItemDecisionMaxBody)).Decode(&body); err != nil {
-		jsonError(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+	if msg, ok := decodeRepoItemDecision(http.MaxBytesReader(w, r.Body, repoItemDecisionMaxBody), &body); !ok {
+		jsonError(w, msg, http.StatusBadRequest)
 		return
 	}
 	decision := strings.ToLower(strings.TrimSpace(body.Decision))
