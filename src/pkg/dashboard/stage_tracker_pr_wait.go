@@ -130,6 +130,12 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case simple.Marker == simpleMarkerHold || stageTrackerOnHold(it) || it.OnHold:
 		out.State, out.Owner, out.For = prWaitHold, prWaitOwnerPerson, "the hold to come off"
 		return out
+	case stageTrackerSupersededGracePending(it):
+		// A merged pull request replaced it and the hive closes it when the
+		// grace window ends (stage_tracker_waiting_for.go).
+		ends := it.Superseded.GraceEndsAt
+		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, "the grace window before the hive closes it as replaced by a merged pull request"
+		out.Deadline, out.Then = &ends, "the hive closes it, unless someone replied on it"
 	case f.offered:
 		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "a worker to take it; it is on offer now"
 		out.Deadline, out.Then = until(f.offerLimit), "it is counted as work no worker took"

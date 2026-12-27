@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	automerge "github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -107,6 +108,12 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 		{name: "a pull request on offer that no worker took within the limit is counted",
 			item: row(2*time.Hour, nil), simple: waiting, facts: facts(func(f *prWaitFacts) { f.offered = true }),
 			state: prWaitOffered, owner: prWaitOwnerWorker, deadline: now.Add(-90 * time.Minute), unowned: true},
+		{name: "replaced by a merged pull request, grace window running: the hive closes it when the window ends",
+			item: row(30*time.Minute, func(it *StageTrackerItem) {
+				draft(it)
+				it.Superseded = &ghpkg.ReviewQueueSuperseded{CloserPR: 26995, GraceEndsAt: now.Add(5 * time.Hour)}
+			}), simple: waiting, facts: facts(nil),
+			state: prWaitOutside, owner: prWaitOwnerHive, deadline: now.Add(5 * time.Hour)},
 		{name: "held on purpose: the only state with no deadline",
 			item: row(96*time.Hour, func(it *StageTrackerItem) { it.Modifiers = []string{modHold} }), simple: StageTrackerSimple{Stage: simpleStagePR, Marker: simpleMarkerHold},
 			facts: facts(nil), state: prWaitHold, owner: prWaitOwnerPerson},
