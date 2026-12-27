@@ -81,8 +81,9 @@ has "$lane" 'automountServiceAccountToken: false' "no service-account token in t
 has "$lane" 'enableServiceLinks: false' "no service environment variables in the lane pod"
 has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
 # A pod runs no relay beside the worker, so the scanner poll must take every
-# lane source: with the script default it would leave issue_lane to a
-# websocket that is not there.
+# lane source: the worker's own default is lane-only (issue work stays with
+# a relay whose local mode sandboxes it), and this pod has no relay to leave
+# it to (hivecommons/hive#27099 review restored that default).
 has "$lane" 'HIVE_SCANNER_REST_SOURCES' "the scanner's REST sources are named"
 has "$lane" 'value: "\*"' "every lane source (no relay shares the lane)"
 has "$lane" 'emptyDir: \{\}' "worker state is pod-local"

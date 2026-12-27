@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.438.1)
+
+### Changed
+
+- With `auto_merge.ci_rerun` on, an optional run that never got a runner is now re-run up to 8 times, 3 hours apart after the first, instead of `max_per_head` times within minutes; one shortage of hosted runners no longer uses up the re-runs and parks an approved pull request for a person (#27211)
+
 ## 2026-12-26 (v6.438.0)
 
 ### Added

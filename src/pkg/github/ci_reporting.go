@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/cistatus"
 )
 
 const (
@@ -413,7 +414,7 @@ func ciReportingReason(observations []CIReportingObservation) string {
 	}
 	for _, observation := range observations {
 		if observation.State == "unverified" && observation.Detail != "missing-actions-provenance" {
-			return fmt.Sprintf("ci-reporting-unverified:check=%q %s owner-action-required", observation.Check, observation.Detail)
+			return fmt.Sprintf(cistatus.CIReportingUnverifiedPrefix+"check=%q %s owner-action-required", observation.Check, observation.Detail)
 		}
 	}
 	return ""
@@ -422,8 +423,10 @@ func ciReportingReason(observations []CIReportingObservation) string {
 // CIReportingStalledPrefix opens the reason ciReportingReason writes for a
 // confirmed stall: a "stalled" observation, so past the propagation grace and
 // on the head the observation verified. A "propagation-grace" observation
-// writes no reason, and an API refusal writes ci-reporting-unverified.
-const CIReportingStalledPrefix = "ci-reporting-stalled:"
+// writes no reason, and an API refusal writes ci-reporting-unverified. It
+// aliases the shared constant in pkg/cistatus, which keys the predicates on
+// the reason.
+const CIReportingStalledPrefix = cistatus.CIReportingStalledPrefix
 
 // ciReportingStallMaxEntries bounds the confirmed-stall registry the way
 // ciReportingMaxEntries bounds the observation cache.

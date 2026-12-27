@@ -82,6 +82,15 @@ github.com/hivecommons/hive/pkg/checkdrift
 # reads no config and calls no API (hivecommons/hive#22651); same justification
 # as the count ratchet bump.
 github.com/hivecommons/hive/pkg/cipressure
+# cistatus: the contribute hub's fix-task keep (Resolve on a PR that left 072
+# only because a check is not yet finished on the head a live fix dispatch
+# works on) judges the stage record's hop and reason with the same
+# ReasonAwaitsCheck predicate the report side (automerge's
+# leftReviewPendingAfterPendingCheck) uses, so a removal that report asks
+# for is never re-kept; a leaf (imports only pkg/checkdrift) and already a
+# transitive dependency via pkg/stageengine (hivecommons/hive#27141); same
+# justification as the count ratchet bump.
+github.com/hivecommons/hive/pkg/cistatus
 github.com/hivecommons/hive/pkg/claims
 github.com/hivecommons/hive/pkg/classify
 github.com/hivecommons/hive/pkg/codescanning
