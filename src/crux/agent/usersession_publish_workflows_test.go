@@ -217,6 +217,23 @@ func TestUserSessionWorkflowsCleanScript(t *testing.T) {
 	}
 	w.git(ws, "checkout", "-q", "--", "README")
 
+	// A status git cannot read is a doubt, not a clean worktree.
+	index := w.git(ws, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	good, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index, []byte("not an index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.scriptErr(script, clone, ws, branch); err == nil {
+		t.Error("a worktree whose status git cannot read passed")
+	}
+	if err := os.WriteFile(index, good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.script(script, clone, ws, branch)
+
 	// A worktree on another branch says nothing about the session's own.
 	w.git(ws, "checkout", "-q", "-b", "another")
 	if _, err := w.scriptErr(script, clone, ws, branch); err == nil {

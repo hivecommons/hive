@@ -129,14 +129,17 @@ f="$gd/$ref"
 // session's own worktree of that clone, then that the session's own branch is
 // checked out and no tracked file has an uncommitted change: a file another
 // session planted and removed after the owner's session committed it leaves
-// no foreign inode behind, only a change the owner has not committed.
+// no foreign inode behind, only a change the owner has not committed. The
+// status is captured first, so a git that cannot read the worktree fails the
+// check instead of reading as clean.
 const userSessionPushWorkflowsCleanScript = `set -e
 clone=$1; ws=$2; b=$3
 ` + userSessionWorktreeGit + `
 [ -d "$clone/.git" ]
 owned
 [ "$(g -C "$ws" symbolic-ref -q HEAD)" = "refs/heads/$b" ]
-if g -C "$ws" status --porcelain | grep -q -v '^??'; then
+s=$(g -C "$ws" status --porcelain) || exit 1
+if printf '%s\n' "$s" | grep -q '^[^?]'; then
   echo "hive: $ws has uncommitted changes to tracked files" >&2
   exit 1
 fi`
