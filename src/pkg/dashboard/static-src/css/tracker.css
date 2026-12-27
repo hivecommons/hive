@@ -14,6 +14,10 @@
        same shift a second time when its own anchor node survives the keyed
        reconcile, so it stands down inside the monitor (hivecommons/hive#27006). */
     #activity-monitor-section { overflow-anchor: none; }
+    /* While a tracker row is pinned the pin owns the scroll position for the
+       whole page: with only the monitor excluded the browser anchors on a
+       node outside it and moves the rows the pin is holding (#27337). */
+    html.ham-view-pinned { overflow-anchor: none; }
     /* Layers for the merge flight glyph and the merged-toast stack. Both are
        appended to document.body, not to #activity-monitor-section, so these must be
        :root-scoped — scoped to the section they resolved to nothing, the

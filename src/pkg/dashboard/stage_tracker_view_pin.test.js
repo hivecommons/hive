@@ -44,6 +44,7 @@ function makePage(rows, opts) {
     },
   };
   const sticky = { getBoundingClientRect: () => rect(0, STICKY_BOTTOM) };
+  page.rootClasses = [];
   const env = {
     window: {
       get innerHeight() { return page.viewH; },
@@ -54,6 +55,7 @@ function makePage(rows, opts) {
     document: {
       body: {}, activeElement: null, hidden: false,
       getElementById: id => id === 'activity-monitor-panel' ? panel : null,
+      documentElement: { classList: { toggle: (name, on) => { page.rootClasses.push((on ? '+' : '-') + name); } } },
       querySelectorAll: () => [sticky],
     },
     getComputedStyle: () => ({ position: 'sticky' }),
@@ -68,7 +70,7 @@ function makePage(rows, opts) {
     ${PIN_SRC}
     return { pick: hamViewPinPick, delta: hamViewPinDelta, capture: hamViewPinCapture, apply: hamViewPinApply, active: hamViewPinActive, drop: hamViewPinDrop, selfScrolling: hamViewPinSelfScrolling,
       mutated: hamViewPinMutated, following: () => _hamViewPinFollowing, followUntil: () => _hamViewPinFollowUntil,
-      setMenu: m => { _stageTrackerMenu = m; }, touch: (key, at) => { _hamViewPinTouched = { key, at }; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
+      since: hamViewPinSince, current: hamViewPinCurrent, setMenu: m => { _stageTrackerMenu = m; }, touch: (key, at) => { _hamViewPinTouched = { key, at }; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
   page.api = api;
   page.topOf = key => { const i = page.rows.findIndex(r => r.key === key); return i < 0 ? null : rowTop(i); };
   return page;
@@ -311,6 +313,46 @@ test('a row re-sorted by the result of the viewer\'s own action is not chased', 
   assert.strictEqual(p.topOf(stayed.key), before, 'the row that stayed in place keeps its position');
 });
 
+// hivecommons/hive#27342: the re-sorted row was told apart by counting order changes over the first
+// five candidates (the pressed row and the visible rows from the top down), which missed these two.
+test('a pressed row re-sorted to below the viewport is not chased', () => {
+  // The pressed row sits under four visible rows and its result moves it fifteen places down: it
+  // crossed none of the rows above it, only the ones below and the neighbours beyond the viewport.
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#14');
+  p.rows.splice(29, 0, p.rows.splice(14, 1)[0]);
+  assert.ok(p.topOf(K) > VIEW_H, 'the re-sorted row left the viewport downwards');
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the rows above the pressed one stayed put');
+  assert.strictEqual(p.topOf('o/r/issue#14'), above);
+});
+
+test('a pressed row re-sorted by only two places is not chased', () => {
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#13';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#12');
+  p.rows.splice(14, 0, p.rows.splice(12, 1)[0]); // now below #14 and #15
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the pressed row moved, the rows above it did not');
+  assert.strictEqual(p.topOf('o/r/issue#12'), above);
+});
+
+test('a pressed row that stays in its place is still the anchor when a row above it grows', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  p.api.capture();
+  const before = p.topOf(K);
+  p.rows.find(r => r.key === 'o/r/issue#13').h = 140; // a visible row above gained its result line
+  p.api.apply();
+  assert.strictEqual(p.topOf(K), before);
+});
+
 test('choosing an action from the row menu ends the following before the result lands', () => {
   // The menu closes the moment its item is chosen; the refresh that shows
   // the action's result lands later. Only while the menu is open is its row
@@ -405,4 +447,197 @@ test('a pressed row that comes back one row lower while its stand-in collapses i
   assert.deepStrictEqual(p.scrolls, [], 'no correction at any step: the rows above never moved');
   assert.strictEqual(p.topOf(K), before, 'the pressed row is back where it was pressed');
   assert.strictEqual(p.topOf('o/r/issue#11'), top);
+});
+
+// ── A re-sort is not a reason to scroll (hivecommons/hive#27337) ──
+// The dashboard scrolled by itself, hundreds of pixels at a time, when a
+// refresh sorted rows from the screen to above its first rows. The stand-in window has
+// no scroll anchoring of its own (its scrollY changes only through
+// scrollBy), which is the Safari case: the pin is the only thing that moves
+// the page, so every pixel below is the pin's.
+
+// The two decisions recorded on a replay of a live hive (1440x900, page 2 of
+// the list, nobody touching the page), as [row, top when captured, top now].
+const RESORT_UP = [['pr#26961', 51, 312], ['issue#26969', 128, 389], ['issue#26973', 232, -231], ['issue#26984', 308, -155], ['issue#26864', 387, -76], ['issue#463', 466, 466], ['issue#146', 543, 543], ['issue#26972', 621, 622], ['issue#465', 698, 699], ['issue#26977', 775, 776], ['issue#26981', 854, 855], ['pr#26955', -26, 235], ['issue#26985', 931, 932], ['issue#446', 1008, 1009], ['issue#26992', 1087, 1088], ['issue#26993', 1164, 1165], ['issue#26889', 1241, 1242], ['issue#26996', 1320, 1320], ['pr#26941', -103, 158], ['issue#954', -182, 79], ['pr#26914', -259, 2]];
+const RESORT_DOWN = [['issue#954', 540, 283], ['issue#26973', 229, 697], ['issue#26984', 305, 773], ['issue#26864', 384, 852], ['pr#26914', 463, 207], ['pr#26941', 618, 361], ['pr#26955', 695, 438], ['pr#26961', 772, 515], ['issue#26969', 850, 592], ['issue#463', 927, 930], ['issue#146', 1004, 1007], ['issue#26972', 1082, 1086], ['issue#465', 1159, 1163], ['issue#26977', 1236, 1240], ['issue#26981', 1315, 1319]];
+const RECORDED_VIEW = { top: 50, bottom: 900 };
+const RESORT_TOGETHER_PX = 2;
+function recordedDelta(rec) {
+  const p = makePage(keys(1));
+  const now = {}; rec.forEach(r => { now[r[0]] = r[2]; });
+  return p.api.delta(rec.map(r => ({ key: r[0], top: r[1], held: false })), key => now[key], 0, RECORDED_VIEW);
+}
+// How many of the rows that were on screen end up moved by more than a
+// rounding error when the page scrolls by delta.
+function recordedMoved(rec, delta) {
+  return rec.filter(r => r[1] >= RECORDED_VIEW.top && r[1] < RECORDED_VIEW.bottom && Math.abs(r[2] - r[1] - delta) > RESORT_TOGETHER_PX).length;
+}
+
+test('recorded: three rows sorting above the head of the screen do not scroll the page (was 463px up)', () => {
+  const hit = recordedDelta(RESORT_UP);
+  assert.ok(Math.abs(hit.delta) <= RESORT_TOGETHER_PX, 'the six rows that did not move stay put, got ' + hit.delta);
+  assert.strictEqual(hit.key, 'issue#463');
+  assert.strictEqual(recordedMoved(RESORT_UP, hit.delta), 5, 'only the five rows that changed places move');
+  assert.strictEqual(recordedMoved(RESORT_UP, -463.25), 8, 'what v6 did moved eight of the eleven');
+});
+
+test('recorded: three rows sorting below the rows on screen do not drag the page down after them (was 468px down)', () => {
+  const hit = recordedDelta(RESORT_DOWN);
+  assert.strictEqual(hit.key, 'issue#954', 'the lead stayed with the largest group, so it is still the anchor');
+  assert.strictEqual(hit.delta, -257);
+  assert.strictEqual(recordedMoved(RESORT_DOWN, hit.delta), 3, 'only the three re-sorted rows move');
+  assert.strictEqual(recordedMoved(RESORT_DOWN, 467.609375), 6, 'what v6 did moved every other row on screen');
+});
+
+test('a held row is followed through a re-sort, and a re-sort that moves most of the screen still holds the anchor', () => {
+  const p = makePage(keys(1));
+  const view = { top: 100, bottom: 800 };
+  const cands = [{ key: 'a', top: 100 }, { key: 'b', top: 200 }, { key: 'c', top: 300 }, { key: 'd', top: 400 }];
+  // the menu row sorted far down the list: the view goes with it
+  const held = [{ key: 'c', top: 300, held: true }].concat(cands.filter(c => c.key !== 'c'));
+  const far = { a: 100, b: 200, c: 900, d: 320 };
+  assert.deepStrictEqual(p.api.delta(held, k => far[k], 0, view), { key: 'c', delta: 600 });
+  // d sorted to the head: a, b and c were pushed down together and nothing
+  // on screen stood still, so the anchor is held as before
+  const pushed = { a: 180, b: 280, c: 380, d: 100 };
+  assert.deepStrictEqual(p.api.delta(cands, k => pushed[k], 0, view), { key: 'a', delta: 80 });
+});
+
+test('no re-sort: a row arriving on screen below the lead leaves the lead where it is', () => {
+  const p = makePage(keys(40), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const pin = p.api.capture();
+  p.rows.splice(11, 0, { key: 'o/r/issue#900', h: 80 });
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'eight rows below moved together, but nothing changed order');
+  assert.strictEqual(p.topOf('o/r/issue#11'), pin.cands[0].top);
+});
+
+// N refreshes with the churn a live list has: rows arrive and leave above
+// the viewport, a row above grows and shrinks, and three rows sort from the
+// screen to above its first rows and back. The page scrolls by exactly what
+// arrived above the viewer and by nothing when rows only changed places, so
+// the scrolling never adds up: every cycle ends where it began.
+const CHURN_CYCLES = 20;
+const CHURN_ROW_H = 80;
+const CHURN_GROW_PX = 20.4;
+const CHURN_ARRIVE = 2;
+const CHURN_RESORT = 3;
+function churn(whole) {
+  const p = makePage(keys(40), { scrollY: 5000 + 10 * CHURN_ROW_H - STICKY_BOTTOM, whole });
+  p.api.capture();
+  const start = p.scrollY;
+  const at = key => p.rows.findIndex(r => r.key === key);
+  // each step changes the list and returns how much taller the content above the viewer became
+  const steps = [
+    () => { for (let n = CHURN_ARRIVE; n > 0; n--) p.rows.unshift({ key: 'o/r/pr#' + n, h: CHURN_ROW_H }); return CHURN_ARRIVE * CHURN_ROW_H; },
+    // three rows on screen sort above the head of the screen
+    () => { const trio = p.rows.splice(at('o/r/issue#13'), CHURN_RESORT); p.rows.splice(at('o/r/issue#8'), 0, ...trio); return 0; },
+    // a row above the viewport grows by a fraction of a pixel short of a line
+    () => { p.rows[at('o/r/issue#3')].h += CHURN_GROW_PX; return CHURN_GROW_PX; },
+    // the three rows sort back
+    () => { const trio = p.rows.splice(at('o/r/issue#13'), CHURN_RESORT); p.rows.splice(at('o/r/issue#12') + 1, 0, ...trio); return 0; },
+    () => { p.rows.splice(0, CHURN_ARRIVE); return -CHURN_ARRIVE * CHURN_ROW_H; },
+    () => { p.rows[at('o/r/issue#3')].h -= CHURN_GROW_PX; return -CHURN_GROW_PX; },
+  ];
+  let above = 0, worst = 0, resortScroll = 0;
+  const ends = [];
+  for (let i = 0; i < CHURN_CYCLES * steps.length; i++) {
+    const before = p.scrollY;
+    const grew = steps[i % steps.length]();
+    p.api.apply();
+    above += grew;
+    if (!grew) resortScroll += Math.abs(p.scrollY - before);
+    // how far the page is from where the content above the viewer puts it
+    worst = Math.max(worst, Math.abs(p.scrollY - start - above));
+    if (i % steps.length === steps.length - 1) ends.push(p.scrollY - start);
+  }
+  return { worst, resortScroll, ends };
+}
+
+test('120 refreshes of churn and re-sorts: the page scrolls only by what arrived above the viewer', () => {
+  const r = churn(false);
+  assert.strictEqual(r.resortScroll, 0, 'rows changing places scrolled the page ' + r.resortScroll + 'px in all (#27307 alone: 240px per cycle, v6: 400px each way)');
+  assert.ok(r.worst < 0.01, 'the page was ' + r.worst + 'px off at its worst');
+  assert.ok(r.ends.every(e => Math.abs(e) < 0.01), 'every cycle ends where it began: ' + r.ends.join(' '));
+});
+
+test('the same churn where the window scrolls whole pixels only (Safari): no drift either', () => {
+  const r = churn(true);
+  assert.strictEqual(r.resortScroll, 0, 'rows changing places scrolled the page ' + r.resortScroll + 'px in all');
+  assert.ok(r.worst <= 1, 'the page was ' + r.worst + 'px off at its worst: a fraction of a pixel is owed, never more');
+  assert.ok(r.ends.every(e => Math.abs(e) <= 1), 'every cycle ends where it began: ' + r.ends.join(' '));
+});
+
+// ── The browser moving the window is not the viewer scrolling ──────────
+// Recorded in WebKit (not in Chromium), 1440x900 and 390x844, about three
+// and a half minutes after load with nobody touching the page: a full status
+// frame re-rendered the dashboard, the window was at 0 by the time the
+// re-render handed back to the anchor, and the pin took the 10,131px for the
+// viewer's own scrolling and corrected 33px. The reader was left at the top
+// of the dashboard (hivecommons/hive#27337).
+const WEBKIT_RESET_FROM = 10131;
+test('WebKit: a re-render that leaves the window at 0 is put back, not taken for the viewer scrolling', () => {
+  const p = makePage(keys(60), { above: 9000, scrollY: WEBKIT_RESET_FROM });
+  const pin = p.api.capture();
+  const lead = pin.cands[0].key, before = p.topOf(lead);
+  // render(): the anchor is captured, the page is rebuilt (33px taller above the list), the window is at 0
+  const mark = { scrollY: p.scrollY, pin: p.api.current() };
+  p.above += 33;
+  p.scrollY = 0;
+  assert.strictEqual(p.api.since(mark), -WEBKIT_RESET_FROM, 'the browser moved the window by the whole offset');
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM + 33);
+  assert.strictEqual(p.topOf(lead), before, 'the row the reader was on is where it was');
+});
+
+test('without the mark the same change is the viewer scrolling and is left alone (what v6 did on every re-render in WebKit)', () => {
+  const p = makePage(keys(60), { above: 9000, scrollY: WEBKIT_RESET_FROM });
+  p.api.capture();
+  p.above += 33;
+  p.scrollY = 0;
+  p.api.apply();
+  assert.strictEqual(p.scrollY, 33, 'only the 33px are corrected: the reader is at the top of the page');
+});
+
+test('a mark is used once, and not at all once the pin has measured afresh', () => {
+  const p = makePage(keys(60), { above: 9000, scrollY: WEBKIT_RESET_FROM });
+  p.api.capture();
+  const mark = { scrollY: p.scrollY, pin: p.api.current() };
+  p.scrollY = 0;
+  assert.strictEqual(p.api.since(mark), -WEBKIT_RESET_FROM);
+  assert.strictEqual(p.api.since(mark), 0, 'a nested restore with the same anchor does not count the move twice');
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM);
+  // the pin corrected (and measured afresh) between a capture and its restore: nothing is owed
+  const stale = { scrollY: p.scrollY, pin: p.api.current() };
+  p.above += 80;
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM + 80);
+  assert.strictEqual(p.api.since(stale), 0, 'the pin that took the mark is gone: its own correction is not undone');
+  p.api.apply();
+  assert.strictEqual(p.scrollY, WEBKIT_RESET_FROM + 80);
+  // no pin, no mark, nothing moved: all no-ops
+  assert.strictEqual(p.api.since(null), 0);
+  assert.strictEqual(p.api.since({ scrollY: p.scrollY, pin: p.api.current() }), 0);
+});
+
+test('the anchor render() captures carries the mark, and restoreScrollAnchor hands it to the pin first', () => {
+  assert.ok(/block: null, pin: typeof hamViewPinCurrent === 'function' \? hamViewPinCurrent\(\) : null \};/.test(html), 'captureScrollAnchor no longer notes the pin');
+  const restore = html.slice(html.indexOf('function restoreScrollAnchor(anchor)'));
+  const since = restore.indexOf("if (typeof hamViewPinSince === 'function') hamViewPinSince(anchor);");
+  assert.ok(since >= 0 && since < restore.indexOf('hamViewPinApply(); return; }'), 'restoreScrollAnchor applies the pin before telling it where the window was');
+});
+
+test('while a tracker row is pinned the browser\'s own scroll anchoring is off for the whole page, and back on when the list leaves the screen', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.capture();
+  assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned']);
+  // corrections and re-measures do not write the class again
+  p.above += 120; p.api.apply(); p.api.capture();
+  assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned']);
+  // the reader scrolled to a section above the list: the section anchors and the browser take over
+  p.scrollY = 0;
+  assert.strictEqual(p.api.capture(), null);
+  assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned', '-ham-view-pinned']);
+  assert.ok(/html\.ham-view-pinned \{ overflow-anchor: none; \}/.test(html), 'the class no longer turns scroll anchoring off');
 });

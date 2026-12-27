@@ -11,10 +11,11 @@
 // that is removed on Stop; their durable, keystore-sealed copies stay under
 // /data/secrets.
 //
-// The supervisor starts the child, polls GET /healthz, restarts the child
-// with exponential backoff when it exits or stops answering, and stops it on
+// The supervisor starts Quorum, polls GET /healthz, restarts it with
+// exponential backoff when it exits or stops answering, and stops it on
 // shutdown. The supervision loop knows Quorum only as an instance (an address,
-// a token, an exit and a stop); startChild is what makes that a child process.
+// a token, an exit and a stop); startChild is what makes that a child process,
+// and NewWithStart accepts any other way of running one (#27251: a pod).
 package quorumproc
 
 import (
@@ -142,16 +143,19 @@ type Options struct {
 	Getenv func(string) string
 }
 
-// instance is one running Quorum, however it was started.
-type instance struct {
-	// baseURL and token are where this Quorum answers and its bearer token.
-	baseURL string
-	token   string
-	// exited delivers one value when Quorum ends on its own.
-	exited <-chan error
-	// stop ends Quorum and returns once it is gone. It is called at most
-	// once, and not after exited delivered.
-	stop func()
+// Instance is one running Quorum, however it was started: where it answers,
+// its bearer token, a channel that delivers one value when it ends on its own,
+// and a stop that ends it. New builds one around a child process; a starter
+// for another layout (a pod, #27251) returns these instead.
+type Instance struct {
+	// BaseURL and Token are where this Quorum answers and its bearer token.
+	BaseURL string
+	Token   string
+	// Exited delivers one value when Quorum ends on its own.
+	Exited <-chan error
+	// Stop ends Quorum and returns once it is gone. It is called at most
+	// once, and not after Exited delivered.
+	Stop func()
 }
 
 // Supervisor owns one Quorum.
@@ -162,8 +166,9 @@ type Supervisor struct {
 	env    []string
 	client *http.Client
 	logger *slog.Logger
-	// start starts one Quorum. New sets startChild.
-	start func(ctx context.Context) (*instance, error)
+	// start starts one Quorum. New sets startChild; NewWithStart takes any
+	// other starter.
+	start StartFunc
 	// childToken is the per-boot token handed to every child.
 	childToken string
 
@@ -196,6 +201,11 @@ func durOr(v, def time.Duration) time.Duration {
 	return def
 }
 
+// StartFunc starts one Quorum and reports the instance that runs it. A start
+// that fails returns an error; the supervision loop retries with backoff.
+// The pod mode (#27251) supplies one; New's child process is the other.
+type StartFunc func(ctx context.Context) (*Instance, error)
+
 // New validates opts, generates the per-boot bearer token and writes the
 // runtime files. Nothing is started until Start.
 func New(opts Options) (*Supervisor, error) {
@@ -216,6 +226,44 @@ func New(opts Options) (*Supervisor, error) {
 			argv = []string{node, opts.Binary, "serve"}
 		}
 	}
+	token, err := newToken()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(opts.RuntimeDir, "hive-quorum-")
+	if err != nil {
+		return nil, fmt.Errorf("quorumproc: creating runtime dir: %w", err)
+	}
+	s := newSupervisor(opts, nil)
+	s.argv = argv
+	s.childToken = token
+	s.baseURL = "http://" + s.opts.Listen
+	s.token = token
+	s.dir = dir
+	s.start = s.startChild
+	if err := s.writeRuntimeFiles(); err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	return s, nil
+}
+
+// NewWithStart builds a Supervisor whose Quorum instances come from start
+// instead of a child process (#27251: Quorum in its own pod, started by a
+// pod runner). The child-process fields of Options (Binary, Listen, the
+// credentials and RuntimeDir) are the starter's to consume; the loop reads
+// only the timeouts, thresholds and Logger, which keep their defaults when
+// unset. Nothing is started until Start.
+func NewWithStart(opts Options, start StartFunc) (*Supervisor, error) {
+	if start == nil {
+		return nil, errors.New("quorumproc: start function is required")
+	}
+	return newSupervisor(opts, start), nil
+}
+
+// newSupervisor applies the loop's defaults and builds the Supervisor with
+// the given start (nil leaves it for New to set to the child process).
+func newSupervisor(opts Options, start StartFunc) *Supervisor {
 	opts.HealthInterval = durOr(opts.HealthInterval, DefaultHealthInterval)
 	opts.HealthTimeout = durOr(opts.HealthTimeout, DefaultHealthTimeout)
 	opts.StartupTimeout = durOr(opts.StartupTimeout, DefaultStartupTimeout)
@@ -233,32 +281,13 @@ func New(opts Options) (*Supervisor, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-
-	token, err := newToken()
-	if err != nil {
-		return nil, err
+	return &Supervisor{
+		opts:     opts,
+		client:   &http.Client{Timeout: opts.HealthTimeout, Transport: noProxyTransport()},
+		logger:   logger,
+		healthCh: make(chan struct{}),
+		start:    start,
 	}
-	dir, err := os.MkdirTemp(opts.RuntimeDir, "hive-quorum-")
-	if err != nil {
-		return nil, fmt.Errorf("quorumproc: creating runtime dir: %w", err)
-	}
-	s := &Supervisor{
-		opts:       opts,
-		argv:       argv,
-		childToken: token,
-		baseURL:    "http://" + opts.Listen,
-		token:      token,
-		dir:        dir,
-		client:     &http.Client{Timeout: opts.HealthTimeout, Transport: noProxyTransport()},
-		logger:     logger,
-		healthCh:   make(chan struct{}),
-	}
-	s.start = s.startChild
-	if err := s.writeRuntimeFiles(); err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, err
-	}
-	return s, nil
 }
 
 func newToken() (string, error) {
@@ -364,12 +393,15 @@ func (s *Supervisor) setEndpoint(baseURL, token string) {
 }
 
 // BaseURL is the current Quorum's base URL (http://<listen> for a child).
+// Tests use it today; the pod runner planned for #27251 is expected to need
+// it.
 func (s *Supervisor) BaseURL() string {
 	baseURL, _ := s.Endpoint()
 	return baseURL
 }
 
-// Token is the current Quorum's bearer token. A secret; never log it.
+// Token is the current Quorum's bearer token. A secret; never log it. Tests
+// use it today; the pod runner planned for #27251 is expected to need it.
 func (s *Supervisor) Token() string {
 	_, token := s.Endpoint()
 	return token
@@ -489,7 +521,7 @@ func (s *Supervisor) loop(ctx context.Context) {
 }
 
 // startChild runs Quorum as a child process of hive.
-func (s *Supervisor) startChild(context.Context) (*instance, error) {
+func (s *Supervisor) startChild(context.Context) (*Instance, error) {
 	if err := s.ensureRuntimeFiles(); err != nil {
 		return nil, fmt.Errorf("preparing quorum runtime: %w", err)
 	}
@@ -517,7 +549,7 @@ func (s *Supervisor) startChild(context.Context) (*instance, error) {
 			<-exited
 		}
 	}
-	return &instance{baseURL: "http://" + s.opts.Listen, token: s.childToken, exited: exited, stop: stop}, nil
+	return &Instance{BaseURL: "http://" + s.opts.Listen, Token: s.childToken, Exited: exited, Stop: stop}, nil
 }
 
 // runOnce starts one Quorum and supervises it until it exits, stops answering
@@ -528,7 +560,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	s.setEndpoint(inst.baseURL, inst.token)
+	s.setEndpoint(inst.BaseURL, inst.Token)
 
 	var healthySince time.Time
 	failures := 0
@@ -538,9 +570,9 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 	for {
 		select {
 		case <-ctx.Done():
-			inst.stop()
+			inst.Stop()
 			return healthySince, nil
-		case err := <-inst.exited:
+		case err := <-inst.Exited:
 			return healthySince, fmt.Errorf("quorum exited: %v", err)
 		case <-tick.C:
 			err := s.check(ctx)
@@ -548,7 +580,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 				failures = 0
 				if healthySince.IsZero() {
 					healthySince = time.Now()
-					s.logger.Info("[meetings] quorum healthy", "url", inst.baseURL)
+					s.logger.Info("[meetings] quorum healthy", "url", inst.BaseURL)
 					tick.Reset(s.opts.HealthInterval)
 				}
 				s.setHealthy(true)
@@ -556,7 +588,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			}
 			if healthySince.IsZero() {
 				if time.Now().After(startDeadline) {
-					inst.stop()
+					inst.Stop()
 					return time.Time{}, fmt.Errorf("quorum not healthy within %s: %w", s.opts.StartupTimeout, err)
 				}
 				continue
@@ -564,7 +596,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			s.setHealthy(false)
 			failures++
 			if failures >= s.opts.UnhealthyThreshold {
-				inst.stop()
+				inst.Stop()
 				return healthySince, fmt.Errorf("quorum failed %d health checks: %w", failures, err)
 			}
 		}

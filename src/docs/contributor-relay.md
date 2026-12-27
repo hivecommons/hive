@@ -31,6 +31,7 @@ claim is left behind ([#22749](https://github.com/hivecommons/hive/issues/22749)
 | You want to… | Read |
 | --- | --- |
 | Complete your first contributed task | [Basic setup](#basic-setup) → [Choosing a model](#choosing-a-model) → [Check your quota protection](#check-your-quota-protection) → [What happens on a task](#what-happens-on-a-task) |
+| Use a Linux desktop app instead of a terminal | [Forager](https://github.com/hivecommons/forager) runs the relay for you. It has no releases yet and is not ready for general use; to try a test build and report what does not work, follow [Testing Forager](https://github.com/hivecommons/forager/blob/main/docs/testing.md) |
 | Work for two Hives simultaneously with different models (v6) | [Concurrent isolated relays](#concurrent-isolated-relays) |
 | Run the same relay several times at once (v6) | [Run several copies of one relay](#run-several-copies-of-one-relay) |
 | Know what your trust tier allows and how to move up | [Contributor trust tiers](contributor-trust-and-roles.md#contributor-trust-tiers) |
@@ -402,7 +403,7 @@ export AGENT_MODEL=claude-sonnet-4-6   # or gpt-4o, gemini-2.5-pro, …
 just contribute-hive
 ```
 
-(`GOOSE_MODEL` is honored for goose.) The model is declared to the hive when the relay connects. If the hive's Model Filter rejects it, the relay prints the hive's accepted patterns and exits — switch models and reconnect:
+(For goose, the container passes `AGENT_MODEL` on as `GOOSE_MODEL`; a `GOOSE_MODEL` of your own is used only when `AGENT_MODEL` is unset.) The model is declared to the hive when the relay connects. If the hive's Model Filter rejects it, the relay prints the hive's accepted patterns and exits — switch models and reconnect:
 
 ```text
 This hive accepts the following models:

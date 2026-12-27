@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -196,8 +198,14 @@ func (h *ContributeWSHub) RoleBreakdown() map[string]int {
 // FleetClanker is a read-only view of one connected contributor ("clanker")
 // session as the operator-facing Management & Operations tab renders it. It
 // carries only what the contributor handshake already put on the wire plus the
-// live connection timing the hub already tracks — no secrets, no new state.
+// live connection timing the hub already tracks, and RelayKey, a hash of the
+// hub's own connection ID — no secrets, no new state.
 type FleetClanker struct {
+	// RelayKey tells two relays of the same contributor apart on the page. It
+	// is a hash of the connection ID, which itself stays in the hub, so it
+	// changes when the relay reconnects.
+	RelayKey string `json:"relay_key,omitempty"`
+
 	ContributorID   string `json:"contributor_id"`
 	GitHubUsername  string `json:"github_username,omitempty"`
 	CLIBackend      string `json:"cli_backend,omitempty"`
@@ -319,6 +327,15 @@ type FleetClanker struct {
 	FleetRework
 }
 
+// fleetRelayKey is the public stand-in for a connection ID.
+func fleetRelayKey(connID string) string {
+	if connID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(connID))
+	return hex.EncodeToString(sum[:8])
+}
+
 // FleetWorkItem is a read-only view of one in-flight task the fleet is working,
 // surfaced the way the operator work-list lists items (repo / number / title /
 // who is on it / status). Derived entirely from live connection state — the hub
@@ -416,6 +433,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	for _, c := range h.connections {
 		c.mu.Lock()
 		fc := FleetClanker{
+			RelayKey:              fleetRelayKey(c.connID),
 			CLIBackend:            c.cliBackend,
 			Model:                 c.model,
 			ReasoningEffort:       c.reasoningEffort,

@@ -70,18 +70,17 @@ func template(source, reason string) outboundSite {
 func machine(reason string) outboundSite { return outboundSite{class: classMachine, reason: reason} }
 
 const (
-	reasonSpokeToHub     = "hive-to-hub or hub-to-spoke control traffic; hub-side delivery is inventoried separately"
-	reasonModelPrompt    = "model or agent-runtime request; nothing here is published"
-	reasonAuth           = "OAuth, token or credential exchange"
-	reasonInternalAPI    = "call to hive's own API or service"
-	reasonPlatform       = "platform API (Kubernetes, object storage, secrets store)"
-	reasonStateOnly      = "state, labels or ids only; no text"
-	reasonTranscribe     = "audio upload for transcription"
-	reasonTranscribeText = "locally transcribed meeting text relayed to Quorum"
-	reasonTestFixture    = "test fixture server"
-	reasonFleetReport    = "seen-log and affected-hives bookkeeping, compared with the forge copy before an edit"
-	reasonForgeWrite     = "forge comment and issue writes; text is agent text already filtered or hive templates"
-	reasonFixedMessage   = "fixed ASCII commit message"
+	reasonSpokeToHub   = "hive-to-hub or hub-to-spoke control traffic; hub-side delivery is inventoried separately"
+	reasonModelPrompt  = "model or agent-runtime request; nothing here is published"
+	reasonAuth         = "OAuth, token or credential exchange"
+	reasonInternalAPI  = "call to hive's own API or service"
+	reasonPlatform     = "platform API (Kubernetes, object storage, secrets store)"
+	reasonStateOnly    = "state, labels or ids only; no text"
+	reasonTranscribe   = "audio upload for transcription"
+	reasonTestFixture  = "test fixture server"
+	reasonFleetReport  = "seen-log and affected-hives bookkeeping, compared with the forge copy before an edit"
+	reasonForgeWrite   = "forge comment and issue writes; text is agent text already filtered or hive templates"
+	reasonFixedMessage = "fixed ASCII commit message"
 )
 
 var outboundSites = map[string]outboundSite{
@@ -105,7 +104,7 @@ var outboundSites = map[string]outboundSite{
 	"hub.sendSlackDM":                              filtered(),
 	"inbox.(*DibsDestination).Deliver":             filtered(),
 	"linearagent.doGraphQL":                        filtered(),
-	"meetings.(*Client).post":                      filtered(),
+	"meetings.endpoint.newRequest":                 via("meetings.(*Client).post", "Quorum request builder; chat and speech bodies are SanitizeJSON-filtered in post, companion bodies are audio and locally transcribed text"),
 	"worksource.(*jiraSource).doJSON":              filtered(),
 	"worksource.linearGraphQL":                     filtered(),
 	"notify.(*Notifier).sendNtfy":                  via("notify.(*Notifier).Send", "ntfy alert"),
@@ -195,8 +194,6 @@ var outboundSites = map[string]outboundSite{
 	"main.customersHubMatcher.Match":                     machine(reasonSpokeToHub),
 	"main.kbPost":                                        machine(reasonInternalAPI),
 	"managedagents.(*Adapter).doJSON":                    machine(reasonModelPrompt),
-	"meetings.(*Client).CompanionAudio":                  machine(reasonTranscribe),
-	"meetings.(*Client).CompanionSegment":                machine(reasonTranscribeText),
 	"meetllm.complete":                                   machine(reasonModelPrompt),
 	"meetllm.completeAnthropic":                          machine(reasonModelPrompt),
 	"openbao.(*Provider).raw":                            machine(reasonPlatform),
