@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.444.2)
+
+### Fixed
+
+- A contributor relay no longer adds `hive/already-done` to an issue whose worker asked for a decision, so the dashboard shows the question instead of offering to close unfinished work ([#27504](https://github.com/hivecommons/hive/issues/27504)).
+
 ## 2026-12-27 (v6.444.1)
 
 ### Changed
