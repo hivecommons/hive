@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -213,8 +214,18 @@ func TestHandleGovernorThresholdsValidatesAgainstStoredLadder(t *testing.T) {
 			if rec.Code != tc.wantCode {
 				t.Fatalf("status = %d, want %d (body %s)", rec.Code, tc.wantCode, rec.Body.String())
 			}
-			if tc.wantMsg != "" && !strings.Contains(rec.Body.String(), tc.wantMsg) {
-				t.Errorf("body = %s, want it to contain %q", rec.Body.String(), tc.wantMsg)
+			if tc.wantMsg != "" {
+				// Decode rather than search the raw body: the JSON encoder
+				// writes "<" as \u003c.
+				var resp struct {
+					Error string `json:"error"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("decoding error body %s: %v", rec.Body.String(), err)
+				}
+				if resp.Error != tc.wantMsg {
+					t.Errorf("error = %q, want %q", resp.Error, tc.wantMsg)
+				}
 			}
 			if tc.wantCode != http.StatusOK {
 				got := deps.Config.Governor.Modes
