@@ -203,8 +203,8 @@ type TaskRunRecord struct {
 	ModelVersion string `json:"model_version,omitempty"`
 	// HarnessName, HarnessVersion, HiveVersion, and IssueQuality record the
 	// contributor CLI harness name/version, hub hive version, and the
-	// coarse issue-specification grade ("specified", "partial", "bare") at
-	// claim time (#24046).
+	// coarse issue-specification grade ("code_given", "specified", "partial",
+	// "bare") at claim time (#24046).
 	HarnessName    string `json:"harness_name,omitempty"`
 	HarnessVersion string `json:"harness_version,omitempty"`
 	HiveVersion    string `json:"hive_version,omitempty"`
