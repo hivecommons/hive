@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // `claude auth login` does two things at once: it prints a link whose page
@@ -73,17 +75,19 @@ exit 1
 }
 
 // TestRunSucceedsWhenTheCodeArrivesAfterClaudeSignedIn: claude signed in by
-// itself and exited just before the pasted code was written to it. The write
-// fails, but the login is there. The background sleep keeps claude's output
-// open, so Run cannot see the exit there before the code arrives.
+// itself and stopped reading just before the pasted code was written to it.
+// The write fails, but the login is there. The script closes its stdin before
+// it sets the marker, so the write cannot succeed; the background sleep keeps
+// its output open, so Run cannot see the exit there before the code arrives.
 func TestRunSucceedsWhenTheCodeArrivesAfterClaudeSignedIn(t *testing.T) {
 	login, dir := writeFakeCLIScript(t, `#!/bin/sh
+exec 0<&-
 printf 'https://claude.ai/oauth/authorize?z-own\n'
 printf 'Paste code here if prompted > '
 dir=$(dirname "$0")
 printf '{"claudeAiOauth":{"accessToken":"a","expiresAt":1700000600000}}' > "$dir/credentials.json"
 printf '{"oauthAccount":{"emailAddress":"user@example.com"}}' > "$dir/claude.json"
-sleep 5 </dev/null 2>/dev/null &
+sleep 2 </dev/null 2>/dev/null &
 : > "$dir/exiting"
 exit 0
 `)
@@ -91,25 +95,29 @@ exit 0
 	defer cancel()
 	codeIn, codeOut := io.Pipe()
 	defer codeIn.Close()
-	go func() {
-		for ctx.Err() == nil {
-			if _, err := os.Stat(filepath.Join(dir, "exiting")); err == nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		// The marker is the script's last step before it exits.
-		time.Sleep(500 * time.Millisecond)
-		_, _ = io.WriteString(codeOut, "late-code\n")
-	}()
 
-	var stream collectEvents
-	result, err := login.Run(ctx, codeIn, stream.emit)
-	if err != nil {
-		t.Fatalf("Run() with a code that came after claude signed in = %v, want no error", err)
+	type outcome struct {
+		result ClaudeLoginResult
+		err    error
 	}
-	if !result.OK || result.Account != "user@example.com" {
-		t.Errorf("result = %+v, want OK with account user@example.com", result)
+	done := make(chan outcome, 1)
+	go func() {
+		var stream collectEvents
+		result, err := login.Run(ctx, codeIn, stream.emit)
+		done <- outcome{result: result, err: err}
+	}()
+	testutil.Eventually(t, childEndsDeadline, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "exiting"))
+		return err == nil
+	}, "the fake claude never signed in")
+	go func() { _, _ = io.WriteString(codeOut, "late-code\n") }()
+
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("Run() with a code that came after claude signed in = %v, want no error", got.err)
+	}
+	if !got.result.OK || got.result.Account != "user@example.com" {
+		t.Errorf("result = %+v, want OK with account user@example.com", got.result)
 	}
 }
 

@@ -355,9 +355,10 @@ func (c *ClaudeLogin) Run(ctx context.Context, codeIn io.Reader, emit func(Event
 						return fail("the sign-in code was not provided on stdin after need_code", "")
 					}
 					forwardedCode = line.code
-					if _, err := io.WriteString(childStdin, line.code+"\n"); err != nil {
-						return fail("could not pass the sign-in code to the claude CLI", err.Error())
-					}
+					// A failed write is not a failed login: claude may have
+					// signed in through its own page and exited just before.
+					// Its exit status and the credentials check below decide.
+					_, _ = io.WriteString(childStdin, line.code+"\n")
 				case <-ended:
 				case <-ctx.Done():
 					if command.Process != nil && command.ProcessState == nil {
