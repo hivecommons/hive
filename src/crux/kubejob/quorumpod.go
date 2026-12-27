@@ -98,6 +98,7 @@ var quorumSecretEnvNames = map[string]bool{
 	"QUORUM_TRANSCRIBE_TOKEN": true,
 	"QUORUM_TTS_TOKEN":        true,
 	"QUORUM_LISTEN":           true,
+	"QUORUM_JOIN_NOTICE":      true,
 }
 
 // QuorumPodOptions is what hive passes to StartQuorumPod. The credentials
