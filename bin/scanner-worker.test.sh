@@ -1848,8 +1848,9 @@ claude_settings_json() {
   awk 'prev == "--settings" { print; exit } { prev = $0 }' "$1"
 }
 claude_arg_count() {
-  # How many times a word appears in the recorded argv.
-  grep -cxF "$1" "$CLAUDE_ARGS_FILE" || true
+  # How many times a word appears in the recorded argv. The -- guard keeps
+  # grep from reading a --settings/--permission-mode word as its own option.
+  grep -cxF -- "$1" "$CLAUDE_ARGS_FILE" || true
 }
 
 # 26a. confined by default: the sandbox engages, the scanner's default is
