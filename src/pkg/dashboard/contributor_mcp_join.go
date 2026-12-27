@@ -85,7 +85,7 @@ type externalAgentJoin struct {
 	requests map[string]*externalJoinRequest
 	starts   *rate.Limiter // global backstop, applied after the per-source limiter
 	startSrc *sourceLimiters
-	pollSrc  *sourceLimiters // poll, whoami and MCP traffic, per source
+	pollSrc  *sourceLimiters // poll, whoami and MCP traffic, per source (MCP: per agent once authenticated)
 	tools    *externalAgentTools
 }
 

@@ -26,6 +26,11 @@ type contributorGitHub struct {
 	state    string
 	issueURL string // repository_url override
 	writes   int
+	// lostReply stores the next posted comment but answers 502.
+	lostReply bool
+	// afterRead, when set, runs once after the issue is next read, as another
+	// writer acting between this hive's reads.
+	afterRead func()
 }
 
 func (g *contributorGitHub) issue() map[string]any {
@@ -58,6 +63,10 @@ func (g *contributorGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(out)
 	case path == "/issues/7":
 		reply(g.issue())
+		if act := g.afterRead; act != nil {
+			g.afterRead = nil
+			act()
+		}
 	case path == "/issues/9":
 		reply(map[string]any{"number": 9, "pull_request": map[string]any{"url": "x"}})
 	case path == "/issues/7/comments" && r.Method == http.MethodPost:
@@ -65,6 +74,12 @@ func (g *contributorGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		c := map[string]any{"id": 100 + len(g.comments), "body": in["body"], "user": map[string]string{"login": "hive[bot]"}}
 		g.comments = append(g.comments, c)
+		if g.lostReply {
+			g.lostReply = false
+			w.WriteHeader(http.StatusBadGateway)
+			reply(map[string]string{"message": "bad gateway"})
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		reply(c)
 	case path == "/issues/7/comments":
@@ -183,6 +198,49 @@ func TestContributorStorePostsOnlyLedgerComments(t *testing.T) {
 	}
 	if g.writes != 0 {
 		t.Errorf("%d writes reached GitHub", g.writes)
+	}
+}
+
+// A comment GitHub stored but whose reply was lost is found again by the retry:
+// it returns that comment's ID, and only the App's own comment counts.
+func TestContributorStoreRecoversALostCommentID(t *testing.T) {
+	ctx := context.Background()
+	g, c, store, _ := contributorStoreFixture(t, "stage/010-actionable")
+	c.SetMutationBoundary(replayTestBoundary(t))
+	body := contributorqueue.MarkerPrefix + " sponsor/muse:2026-12-27T00:30:00Z -->\nclaimed"
+	g.lostReply = true
+	if id, err := store.CreateComment(ctx, contributorRef, body); err == nil {
+		t.Fatalf("a lost reply answered id %d and no error", id)
+	}
+	g.mu.Lock()
+	g.comments = append(g.comments, map[string]any{"id": 900, "body": body, "user": map[string]string{"login": "someone"}})
+	g.mu.Unlock()
+	if id, err := store.CreateComment(ctx, contributorRef, body); err != nil || id != 100 {
+		t.Fatalf("retry = %d, %v, want the stored comment's id 100", id, err)
+	}
+	if g.writes != 1 {
+		t.Errorf("%d comments posted, want 1", g.writes)
+	}
+	// Deleted since: there is no ID to give, so the claim must not go on.
+	g.mu.Lock()
+	g.comments = nil
+	g.mu.Unlock()
+	if id, err := store.CreateComment(ctx, contributorRef, body); err == nil || id != 0 {
+		t.Errorf("deleted comment = %d, %v, want an error", id, err)
+	}
+}
+
+// Someone parks the issue between the store's read and the stage writer's own:
+// the claim fails and the park stays.
+func TestContributorStoreYieldsToAConcurrentPark(t *testing.T) {
+	g, _, store, _ := contributorStoreFixture(t, "stage/010-actionable")
+	g.afterRead = func() { g.labels = []string{"stage/045-needs-decision"} }
+	err := store.AddIssueLabels(context.Background(), contributorRef, contributorqueue.StageClaimed)
+	if err == nil || !strings.Contains(err.Error(), "another writer moved the issue first") {
+		t.Fatalf("err = %v, want the concurrent move reported", err)
+	}
+	if want := []string{"stage/045-needs-decision"}; !reflect.DeepEqual(g.have(), want) || g.writes != 0 {
+		t.Fatalf("labels = %v writes = %d", g.have(), g.writes)
 	}
 }
 

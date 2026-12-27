@@ -58,9 +58,34 @@ func TestNeutralizeMentions(t *testing.T) {
 			want: "see #123 and repo#456 for context",
 		},
 		{
-			name: "URL untouched",
-			in:   "see https://github.com/org/repo/issues/123 and https://example.com/@profile",
-			want: "see https://github.com/org/repo/issues/123 and https://example.com/@profile",
+			name: "URL without a mention untouched",
+			in:   "see https://github.com/org/repo/issues/123 and https://github.com/org/repo/tree/pkg@v1",
+			want: "see https://github.com/org/repo/issues/123 and https://github.com/org/repo/tree/pkg@v1",
+		},
+		{
+			name: "mention in a URL path is percent-encoded",
+			in:   "see https://example.com/@profile/x, `https://example.com/@@a@b` and x://@victim",
+			want: "see https://example.com/%40profile/x, `https://example.com/%40a@b` and x://%40victim",
+		},
+		{
+			name: "mention after a link in the same word",
+			in:   "[a](https://example.com/x)/@victim",
+			want: "[a](https://example.com/x)/%40victim",
+		},
+		{
+			name: "slash-prefixed mention",
+			in:   "/@alice and docs/@bob",
+			want: "/`alice` and docs/`bob`",
+		},
+		{
+			name: "mentions chained with slashes",
+			in:   "@a/@b/@@victim",
+			want: "`a`/`b`/`victim`",
+		},
+		{
+			name: "slash-prefixed mention in code",
+			in:   "`/@alice`\n```\n/@bob\n```",
+			want: "`/alice`\n```\n/bob\n```",
 		},
 		{
 			name: "mention after punctuation",

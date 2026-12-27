@@ -102,8 +102,8 @@ func (s *Server) externalAgentQueue() (*contributorqueue.Service, bool) {
 	return t.queue, true
 }
 
-// externalAgentRepos is the grant every enrolled agent gets: the hive's own
-// repositories on GitHub that are not paused and accept its writes.
+// externalAgentRepos is the hive's own repositories on GitHub that are not
+// paused and accept its writes. externalAgentGrant is what an agent gets.
 func (s *Server) externalAgentRepos(client *github.Client) []string {
 	cfg := s.deps.Config
 	var out []string
@@ -254,19 +254,34 @@ func (s *Server) registerExternalAgentToolRoutes(enabled func(http.ResponseWrite
 	})
 }
 
+// externalAgentGrant is the repositories every enrolled agent gets: the public
+// ones of externalAgentRepos. list_tasks shows titles and acceptance criteria,
+// and approving an enrollment is not a grant of read access to a private
+// repository. One whose visibility cannot be read counts as private.
+func (s *Server) externalAgentGrant(ctx context.Context, client *github.Client) []string {
+	return slices.DeleteFunc(s.externalAgentRepos(client), func(repo string) bool {
+		return client.TaintSourceRepoPrivate(ctx, repo)
+	})
+}
+
 // handleExternalAgentMCP serves the contributor MCP: one JSON-RPC 2.0 request
 // per POST, authenticated with the enrollment token.
 func (s *Server) handleExternalAgentMCP(w http.ResponseWriter, r *http.Request) {
+	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	identity, valid := s.authenticateExternalAgent(token, scopeContributorClaim)
+	// An enrolled agent spends its own budget and any other caller its
+	// address's, so a bad caller cannot lock out an agent behind the same
+	// address. The credential check before it is one hash and a map scan.
 	source := clientAddress(r)
-	if !s.externalAgentJoin.pollSrc.allow(source) {
+	budget := source
+	if bearer && valid {
+		budget = "agent:" + identity.Identity
+	}
+	if !s.externalAgentJoin.pollSrc.allow(budget) {
 		jsonError(w, "rate limit exceeded", http.StatusTooManyRequests)
 		return
 	}
-	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	identity, valid := s.authenticateExternalAgent(token, scopeContributorClaim)
 	if !bearer || !valid {
-		// Counted by address, and only on failure, so a bad caller cannot
-		// lock out an enrolled agent behind the same address.
 		if v := s.externalAgentJoin.tools.policy.Limiter.Penalize("addr:"+source, time.Now()); !v.Allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(int(v.RetryAfter.Seconds())))
 			jsonError(w, "too many failed attempts", http.StatusTooManyRequests)
@@ -358,7 +373,7 @@ func (s *Server) callExternalAgentTool(ctx context.Context, identity externalAge
 	if !ok || client == nil {
 		return toolError("this hive has no GitHub App connected, so contributor tools are unavailable"), nil
 	}
-	agent := contributorqueue.Agent{ID: identity.Identity, Tier: identity.Tier, ClaimCap: identity.MaxClaims, Repos: s.externalAgentRepos(client)}
+	agent := contributorqueue.Agent{ID: identity.Identity, Tier: identity.Tier, ClaimCap: identity.MaxClaims, Repos: s.externalAgentGrant(ctx, client)}
 
 	var ref contributorqueue.Ref
 	if _, takesRepo := defs[i].properties["repo"]; takesRepo {
@@ -520,6 +535,8 @@ func (s *Server) reapExternalAgentClaims(ctx context.Context, sweep bool) {
 	reaped, err := queue.Reap(ctx)
 	errs := []error{err}
 	if sweep {
+		// Not only the public ones: a repository may have been made private
+		// while an agent held a claim on it.
 		for _, repo := range s.externalAgentRepos(client) {
 			more, err := queue.ReapRepo(ctx, repo)
 			reaped, errs = append(reaped, more...), append(errs, err)

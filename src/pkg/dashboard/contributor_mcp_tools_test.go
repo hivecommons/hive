@@ -24,6 +24,8 @@ type contributorToolGitHub struct {
 	comments map[string][]map[string]any
 	writes   int
 	reads    int
+	// repo answers GET /repos/myorg/repo1; nil is a failed lookup.
+	repo map[string]any
 }
 
 func (g *contributorToolGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +46,10 @@ func (g *contributorToolGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request
 		var number int
 		_ = json.Unmarshal([]byte(n), &number)
 		return map[string]any{"number": number, "state": "open", "title": "issue " + n, "labels": labels, "comments": len(g.comments[n])}
+	}
+	if r.URL.Path == "/repos/myorg/repo1" && g.repo != nil {
+		reply(g.repo)
+		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/repos/myorg/repo1/issues")
 	if !ok {
@@ -105,7 +111,7 @@ const contributorTestToken = "hive_contrib_test"
 func newContributorToolRig(t *testing.T) *contributorToolRig {
 	t.Helper()
 	s, deps, _ := dfServer(t, "complete", "Sponsor")
-	gh := &contributorToolGitHub{comments: map[string][]map[string]any{}, labels: map[string][]string{
+	gh := &contributorToolGitHub{repo: map[string]any{"private": false}, comments: map[string][]map[string]any{}, labels: map[string][]string{
 		"1": {"stage/010-actionable", "approved-direction"},
 		"2": {"stage/010-actionable", "approved-direction", "needs-human"},
 		"3": {"stage/010-actionable", "approved-direction"},
@@ -167,13 +173,54 @@ func TestContributorMCPIsGated(t *testing.T) {
 	if w := c.post("wrong", list); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
 		t.Fatalf("repeated bad tokens: %d", w.Code)
 	}
-	// Failures from an address do not lock out an enrolled agent behind it.
+	// Failures from an address do not lock out an enrolled agent behind it,
+	// not even enough of them to drain the address's request budget.
+	for range 3 * externalJoinSrcPollBurst {
+		c.post("wrong", list)
+	}
 	if w := c.post(contributorTestToken, list); w.Code != http.StatusOK {
 		t.Fatalf("enrolled agent after failures: %d", w.Code)
 	}
 	c.deps.Config.Contribute.ExternalAgentJoin = false
 	if w := c.post(contributorTestToken, list); w.Code != http.StatusNotFound {
 		t.Fatalf("setting off: %d", w.Code)
+	}
+}
+
+func TestContributorMCPLimitsAnEnrolledAgent(t *testing.T) {
+	c := newContributorToolRig(t)
+	budget := c.s.externalAgentJoin.pollSrc
+	// The budget refills as it is drained, so a slow run may need a few tries.
+	for range 50 {
+		for budget.allow("agent:sponsor/muse") {
+		}
+		if w := c.post(contributorTestToken, `{"jsonrpc":"2.0","id":1,"method":"ping"}`); w.Code == http.StatusTooManyRequests {
+			return
+		}
+	}
+	t.Fatal("an enrolled agent over its budget was never limited")
+}
+
+func TestContributorMCPHidesPrivateRepos(t *testing.T) {
+	for name, repo := range map[string]map[string]any{"private": {"private": true}, "visibility unknown": nil} {
+		t.Run(name, func(t *testing.T) {
+			c := newContributorToolRig(t)
+			c.gh.repo = repo
+			for tool, args := range map[string]string{
+				"list_tasks": `{"repo":"myorg/repo1"}`,
+				"claim_task": `{"repo":"myorg/repo1","number":1}`,
+			} {
+				if text, refused := c.call(tool, args); !refused || !strings.Contains(text, "not one you may work on") || strings.Contains(text, "issue 1") {
+					t.Errorf("%s = refused %v %q", tool, refused, text)
+				}
+			}
+			if text, _ := c.call("whoami", `{}`); strings.Contains(text, "repo1") {
+				t.Errorf("whoami = %s", text)
+			}
+			if _, writes := c.gh.counts(); writes != 0 {
+				t.Errorf("%d writes reached GitHub", writes)
+			}
+		})
 	}
 }
 
@@ -235,12 +282,14 @@ func TestContributorMCPRefusals(t *testing.T) {
 
 func TestContributorMCPStoppedAgentCostsNoRead(t *testing.T) {
 	c := newContributorToolRig(t)
+	c.call("whoami", `{}`) // reads the repository's visibility, which is then cached
+	before, _ := c.gh.counts()
 	c.s.externalAgentJoin.tools.policy.Kill.Stop("sponsor/muse", "", "misbehaving", "owner", time.Now())
 	if text, refused := c.call("claim_task", `{"repo":"myorg/repo1","number":1}`); !refused || !strings.Contains(text, "stopped by owner") {
 		t.Fatalf("claim = %s", text)
 	}
-	if reads, writes := c.gh.counts(); reads+writes != 0 {
-		t.Errorf("%d reads and %d writes for a stopped agent", reads, writes)
+	if reads, writes := c.gh.counts(); reads != before || writes != 0 {
+		t.Errorf("%d reads and %d writes for a stopped agent", reads-before, writes)
 	}
 }
 

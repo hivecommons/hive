@@ -638,14 +638,20 @@ class MentionTest(unittest.TestCase):
         cases = {
             "ping @alice now": "ping `alice` now",
             "mail a@b.example": "mail a@b.example",
-            "https://x.example/@alice": "https://x.example/@alice",
+            "https://x.example/@alice": "https://x.example/%40alice",
             "code `@alice` span": "code `alice` span",
             "```\n@alice\n```": "```\nalice\n```",
             "no mentions": "no mentions",
-            # The fence and chain cases of TestNeutralizeMentions (sanitize_test.go).
+            # The slash, fence and chain cases of TestNeutralizeMentions (sanitize_test.go).
             "``` x ``` @org/team\ncc @alice": "``` x ``` `org`/team\ncc `alice`",
             "note\n    ``` @org/team": "note\n    ``` org/team",
             "```\n`x`@alice\n```": "```\n`x`alice\n```",
+            "see https://example.com/@profile/x, `https://example.com/@@a@b` and x://@victim":
+                "see https://example.com/%40profile/x, `https://example.com/%40a@b` and x://%40victim",
+            "[a](https://example.com/x)/@victim": "[a](https://example.com/x)/%40victim",
+            "/@alice and docs/@bob": "/`alice` and docs/`bob`",
+            "@a/@b/@@victim": "`a`/`b`/`victim`",
+            "`/@alice`\n```\n/@bob\n```": "`/alice`\n```\n/bob\n```",
             "ask @a@b@victim, @@alice or x@@bob": "ask `a` `b` `victim`, `alice` or x`bob`",
             "`@a@b` and `@@alice`": "`a b` and `alice`",
             "note\n    ``` @@alice @a@b": "note\n    ``` alice a b",

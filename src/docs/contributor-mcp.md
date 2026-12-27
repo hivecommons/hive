@@ -55,12 +55,13 @@ The endpoint is `POST /api/contribute/mcp/tools` on the hive's dashboard, with
 setting is off and `401` without a live token. Arguments are strict: one a tool
 does not have is refused, so a misspelt `dry_run` never writes.
 
-An enrolled agent may list and claim in every repository in `project.repos`
-that is on GitHub, not paused, and not limited by a `writeback` mode of `off`,
-`issues-only` or `labels-only`. It reads the titles of the issues it is
-offered there, plus the acceptance-criteria lines and backticked file paths
-parsed out of their bodies — never a body in full — private repositories
-included, so approve an enrollment with that in mind. `whoami` lists the
+An enrolled agent may list and claim in every public repository in
+`project.repos` that is on GitHub, not paused, and not limited by a `writeback`
+mode of `off`, `issues-only` or `labels-only`. It reads the titles of the
+issues it is offered there, plus the acceptance-criteria lines and backticked
+file paths parsed out of their bodies — never a body in full. Private
+repositories are never offered, and one whose visibility the hive cannot read
+counts as private; the answer is reused for up to an hour. `whoami` lists the
 repositories. The hive needs its GitHub App
 connected: the claim ledger is only trusted in the App bot's own comments.
 

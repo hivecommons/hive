@@ -8,14 +8,21 @@ import (
 // mentionPattern matches a GitHub @mention at a mention-valid position. The @
 // must be preceded by start-of-text or a non-alphanumeric character so email
 // addresses (user@example.com) are never touched. A preceding backtick is
-// excluded so already-neutralized text stays stable (idempotency), and a
-// preceding slash is excluded so an @ inside a URL path is never rewritten.
+// excluded so already-neutralized text stays stable (idempotency). A preceding
+// slash is not: GitHub can read "/@user" as a mention too.
 // The username part follows GitHub's rules: alphanumeric with interior
 // hyphens, never starting or ending with a hyphen.
 //
 // A chain (@a@b, @@a) is one match: rewriting only its first mention would
 // expose the next one.
-var mentionPattern = regexp.MustCompile("(^|[^A-Za-z0-9`/])((?:@+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)")
+var mentionPattern = regexp.MustCompile("(^|[^A-Za-z0-9`])((?:@+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)")
+
+// urlTail is a URL from its "://" to the next space, and urlPathMention an @
+// that starts a path segment in it (https://example.com/@user).
+var (
+	urlTail        = regexp.MustCompile(`://\S+`)
+	urlPathMention = regexp.MustCompile(`/@+([A-Za-z0-9])`)
+)
 
 const codeFenceMarker = "```"
 
@@ -33,8 +40,10 @@ const codeFenceMarker = "```"
 // contains no mention-position "@username" anywhere.
 //
 // The function is idempotent: running it on already-neutralized text returns
-// it unchanged. Email addresses, bare issue/PR refs (#123), and URLs are left
-// untouched.
+// it unchanged. Email addresses and bare issue/PR refs (#123) are left
+// untouched. In a URL path "/@username" becomes "/%40username", the same
+// address: whether GitHub will link a URL, and so not notify, depends on the
+// text around it, so no URL is trusted to hide a mention.
 func NeutralizeMentions(text string) string {
 	if !strings.Contains(text, "@") {
 		return text
@@ -80,8 +89,11 @@ func dropMentionSigns(line string) string {
 }
 
 // rewriteMentions replaces every mention in seg with its bare name between two
-// copies of quote.
+// copies of quote, or percent-encodes its @ in a URL path.
 func rewriteMentions(seg, quote string) string {
+	seg = urlTail.ReplaceAllStringFunc(seg, func(url string) string {
+		return urlPathMention.ReplaceAllString(url, "/%40${1}")
+	})
 	return mentionPattern.ReplaceAllStringFunc(seg, func(match string) string {
 		// Up to the first @ is the character before the mention. When that is
 		// itself an @ (x@@a), it goes too.

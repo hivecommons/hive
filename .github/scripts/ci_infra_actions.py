@@ -106,10 +106,12 @@ _RUNNER_POD_SUFFIX = re.compile(r"-runner-[a-z0-9]+$")
 
 # Mirrors advisory.NeutralizeMentions (src/pkg/advisory/sanitize.go): outside
 # code, "@user" becomes "`user`"; inside code spans and fences, and on the
-# fence lines themselves, only the "@" is dropped. Emails and URL paths are
-# untouched. A chain (@a@b, @@a) is one match: rewriting only its first mention
-# would expose the next one.
-_MENTION = re.compile(r"(^|[^A-Za-z0-9`/])((?:@+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)")
+# fence lines themselves, only the "@" is dropped. Emails are untouched, and in a
+# URL path "/@user" becomes "/%40user". A chain (@a@b, @@a) is one match:
+# rewriting only its first mention would expose the next one.
+_URL_TAIL = re.compile(r"://\S+")
+_URL_PATH_MENTION = re.compile(r"/@+([A-Za-z0-9])")
+_MENTION = re.compile(r"(^|[^A-Za-z0-9`])((?:@+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)")
 _FENCE = "```"
 
 
@@ -120,7 +122,12 @@ def _is_code_fence(line):
 
 
 def _rewrite_mentions(seg, quote):
-    """Replace every mention with its bare name between two copies of quote."""
+    """Replace every mention with its bare name between two copies of quote.
+
+    In a URL path its @ is percent-encoded instead.
+    """
+    seg = _URL_TAIL.sub(lambda url: _URL_PATH_MENTION.sub(r"/%40\1", url.group(0)), seg)
+
     def rewrite(match):
         # When the character before the mention is itself an @ (x@@a), it goes too.
         prefix = match.group(1).replace("@", "")
