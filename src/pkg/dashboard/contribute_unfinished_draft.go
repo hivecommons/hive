@@ -53,6 +53,8 @@ type unfinishedDraft struct {
 	Number int
 	URL    string
 	Branch string
+	// HeldBy is who is fixing the draft now (unfinishedDraftHeld).
+	HeldBy string
 }
 
 // unfinishedDraftVerdict is what the hand-out does with an issue.
@@ -71,6 +73,9 @@ const (
 	// unfinishedDraftCannotPush: this relay cannot push to the draft's
 	// branch; it is not handed the issue.
 	unfinishedDraftCannotPush
+	// unfinishedDraftHeld: another worker was handed the draft itself as
+	// rework; nobody is handed the issue meanwhile.
+	unfinishedDraftHeld
 )
 
 // isUnfinishedTaskDraft reports whether f is a hive task's own unfinished
@@ -155,22 +160,11 @@ func (h *ContributeWSHub) readUnfinishedDraftFacts(ctx context.Context, repoFull
 // an open never-merge claim in the same repository. A failed read is an
 // error: the caller does not assign on an unknown answer.
 func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull string, number int, forge, username string, now time.Time) (*unfinishedDraft, unfinishedDraftVerdict, error) {
-	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.IssueClaimed == nil || number <= 0 {
-		return nil, unfinishedDraftNone, nil
-	}
 	if forge != "" && forge != config.ForgeGitHub {
 		return nil, unfinishedDraftNone, nil
 	}
-	claim, ok := h.server.deps.IssueClaimed(repoFull, number)
+	claim, ok := h.neverMergePRClaim(repoFull, number)
 	if !ok {
-		if bare := repoNameOnly(repoFull); bare != "" && bare != repoFull {
-			claim, ok = h.server.deps.IssueClaimed(bare, number)
-		}
-	}
-	if !ok || !claim.NeverMerges || claim.MergedPR || claim.PRNumber <= 0 {
-		return nil, unfinishedDraftNone, nil
-	}
-	if prRepo := strings.TrimSpace(claim.PRRepo); prRepo != "" && !sameRepoSpelling(prRepo, repoFull) {
 		return nil, unfinishedDraftNone, nil
 	}
 	facts, read, err := h.readUnfinishedDraftFacts(ctx, repoFull, claim.PRNumber)
@@ -185,6 +179,10 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 		prURL = claim.PRURL
 	}
 	draft := &unfinishedDraft{Number: claim.PRNumber, URL: prURL, Branch: strings.TrimSpace(facts.HeadRef)}
+	if holder, held := h.draftFixHolder(repoFull, claim.PRNumber, now); held {
+		draft.HeldBy = holder.Holder
+		return draft, unfinishedDraftHeld, nil
+	}
 	if facts.UpdatedAt.IsZero() || now.Sub(facts.UpdatedAt) < unfinishedDraftQuietFor {
 		return draft, unfinishedDraftFresh, nil
 	}
@@ -198,6 +196,12 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 // task draft was updated too recently.
 func unfinishedDraftFreshReason(d unfinishedDraft) string {
 	return fmt.Sprintf("unfinished draft pull request #%d from an ended hive task was updated less than %s ago; the issue is handed out as finish-this-pull-request work once the draft has been quiet that long", d.Number, unfinishedDraftQuietFor)
+}
+
+// unfinishedDraftHeldReason is the live-check refusal for an issue whose task
+// draft another worker is fixing.
+func unfinishedDraftHeldReason(d unfinishedDraft) string {
+	return fmt.Sprintf("draft pull request #%d that covers the issue is being finished by %s", d.Number, d.HeldBy)
 }
 
 // unfinishedDraftPromptSection is appended to the assignment prompt of an
