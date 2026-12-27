@@ -459,7 +459,9 @@ func (s *Server) handleMeetingsWS(w http.ResponseWriter, r *http.Request) {
 // (meetings.vexa.api_key_file), the Discord bot token
 // (meetings.discord.token_file), the transcription service token
 // (meetings.transcribe_token_file), the TTS service token
-// (meetings.tts_token_file) and the project-docs workspace
+// (meetings.tts_token_file), the transcription and TTS service models
+// (meetings.transcribe_model, meetings.tts_model) and the project-docs
+// workspace
 // (meetings.docs_kapa: site id, integration id, url and its API key); the
 // other meetings keys are shown read-only.
 type MeetingsSettings struct {
@@ -483,6 +485,15 @@ type MeetingsSettings struct {
 	TranscribeURLEnvOverride     bool   `json:"transcribe_url_env_override,omitempty"`
 	TTSURLEnvOverride            bool   `json:"tts_url_env_override,omitempty"`
 	PersonaSearxngURLEnvOverride bool   `json:"persona_searxng_url_env_override,omitempty"`
+	// TranscribeModel and TTSModel name the models the transcription and
+	// text-to-speech services are asked to use (QUORUM_TRANSCRIBE_MODEL,
+	// QUORUM_TTS_MODEL). Empty keeps Quorum's own default. Like the URLs
+	// they are saved to hive.yaml, and the *_env_override flags say an
+	// HIVE_MEETINGS_*_MODEL variable shadows the saved value.
+	TranscribeModel            string `json:"transcribe_model"`
+	TTSModel                   string `json:"tts_model"`
+	TranscribeModelEnvOverride bool   `json:"transcribe_model_env_override,omitempty"`
+	TTSModelEnvOverride        bool   `json:"tts_model_env_override,omitempty"`
 	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL are the
 	// project-docs workspace the persona asks documentation questions
 	// (meetings.docs_kapa); none of them is a secret.
@@ -513,6 +524,11 @@ type meetingsSettingsRequest struct {
 	TranscribeURL     *string `json:"transcribe_url,omitempty"`
 	TTSURL            *string `json:"tts_url,omitempty"`
 	PersonaSearxngURL *string `json:"persona_searxng_url,omitempty"`
+	// TranscribeModel and TTSModel name the transcription and TTS service
+	// models. Persisted to hive.yaml like the URLs; an empty string clears
+	// one, so Quorum keeps its own default.
+	TranscribeModel *string `json:"transcribe_model,omitempty"`
+	TTSModel        *string `json:"tts_model,omitempty"`
 	// DocsKapaSiteID, DocsKapaIntegrationID and DocsKapaURL set the
 	// project-docs workspace (meetings.docs_kapa).
 	DocsKapaSiteID        *string `json:"docs_kapa_site_id,omitempty"`
@@ -551,6 +567,10 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 		TranscribeURLEnvOverride:     config.MeetingsTranscribeURLEnvSet(),
 		TTSURLEnvOverride:            config.MeetingsTTSURLEnvSet(),
 		PersonaSearxngURLEnvOverride: config.MeetingsPersonaSearxngURLEnvSet(),
+		TranscribeModel:              m.TranscribeModelOrEmpty(),
+		TTSModel:                     m.TTSModelOrEmpty(),
+		TranscribeModelEnvOverride:   config.MeetingsTranscribeModelEnvSet(),
+		TTSModelEnvOverride:          config.MeetingsTTSModelEnvSet(),
 		DocsKapaSiteID:               m.DocsKapaSiteID(),
 		DocsKapaIntegrationID:        m.DocsKapaIntegrationID(),
 		DocsKapaURL:                  m.DocsKapaURL(),
@@ -561,6 +581,8 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.quorum.listen":                     m.QuorumListen(),
 			"meetings.transcribe_url":                    m.TranscribeURLOrEmpty(),
 			"meetings.tts_url":                           m.TTSURLOrEmpty(),
+			"meetings.transcribe_model":                  m.TranscribeModelOrEmpty(),
+			"meetings.tts_model":                         m.TTSModelOrEmpty(),
 			"meetings.delivery":                          m.DeliveryOrDefault(),
 			"meetings.voice_on_address":                  boolString(m.VoiceOnAddressEnabled()),
 			"meetings.listening_tone":                    boolString(m.ListeningToneEnabled()),
@@ -659,12 +681,14 @@ func (s *Server) handleMeetingsSettingsGet(w http.ResponseWriter, r *http.Reques
 
 // handleMeetingsSettingsPost (owner) updates meetings.enabled,
 // meetings.vexa.url, meetings.transcribe_url, meetings.tts_url,
+// meetings.transcribe_model, meetings.tts_model,
 // meetings.persona.searxng_url and the project-docs workspace
 // (meetings.docs_kapa) in hive.yaml, and writes the Vexa tenant key, the
 // Discord bot token, the transcription service token and the docs API key to
 // their keystore-sealed secret files (an empty string clears one).
 //
-// The three service URLs are saved to hive.yaml on the /data PVC rather than
+// The three service URLs and the two service models are saved to hive.yaml
+// on the /data PVC rather than
 // left as Deployment env vars: the PVC survives image upgrades and spoke
 // re-provisioning, while an out-of-band `kubectl set env` does not, and a
 // regenerated Deployment would otherwise lose the only copy. The Quorum child
@@ -696,6 +720,12 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 	if req.TTSURL != nil {
 		next.TTSURL = strings.TrimRight(strings.TrimSpace(*req.TTSURL), "/")
 	}
+	if req.TranscribeModel != nil {
+		next.TranscribeModel = strings.TrimSpace(*req.TranscribeModel)
+	}
+	if req.TTSModel != nil {
+		next.TTSModel = strings.TrimSpace(*req.TTSModel)
+	}
 	if req.PersonaSearxngURL != nil {
 		next.Persona.SearxngURL = strings.TrimRight(strings.TrimSpace(*req.PersonaSearxngURL), "/")
 	}
@@ -715,7 +745,8 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	changed := req.Enabled != nil || req.VexaURL != nil || req.DocsKapaSiteID != nil || req.DocsKapaIntegrationID != nil || req.DocsKapaURL != nil ||
-		req.TranscribeURL != nil || req.TTSURL != nil || req.PersonaSearxngURL != nil
+		req.TranscribeURL != nil || req.TTSURL != nil || req.PersonaSearxngURL != nil ||
+		req.TranscribeModel != nil || req.TTSModel != nil
 	if req.VexaAPIKey != nil {
 		if err := config.WriteMeetingsSecret(r.Context(), next.VexaAPIKeyFile(), *req.VexaAPIKey); err != nil {
 			jsonError(w, "saving the Vexa key: "+err.Error(), http.StatusInternalServerError)
@@ -758,6 +789,7 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 	}
 	s.auditFromRequest(r, "meetings_settings", auditDetail("enabled", boolString(next.Enabled), "vexa_url", next.Vexa.URL,
 		"transcribe_url", next.TranscribeURL, "tts_url", next.TTSURL, "persona_searxng_url", next.Persona.SearxngURL,
+		"transcribe_model", next.TranscribeModel, "tts_model", next.TTSModel,
 		"vexa_key_changed", boolString(req.VexaAPIKey != nil), "discord_token_changed", boolString(req.DiscordToken != nil),
 		"transcribe_token_changed", boolString(req.TranscribeToken != nil), "tts_token_changed", boolString(req.TTSToken != nil),
 		"docs_kapa_site_id", next.DocsKapa.SiteID, "docs_kapa_integration_id", next.DocsKapa.IntegrationID,

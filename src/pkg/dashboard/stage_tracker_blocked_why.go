@@ -52,6 +52,8 @@ func stageTrackerSetBlockedWhy(items []StageTrackerItem, now time.Time) {
 			continue
 		}
 		w := waits(it)
+		direct := w.Refs
+		it.blockedOpenRefs, it.blockedCycle = len(w.Refs), false
 		for seen := []string{key(it.Repo, it.Number)}; len(w.Refs) > 0 && len(seen) <= blockedChainMax; {
 			first := key(w.Refs[0].Repo, w.Refs[0].Number)
 			before := open[first]
@@ -60,12 +62,20 @@ func stageTrackerSetBlockedWhy(items []StageTrackerItem, now time.Time) {
 			}
 			seen = append(seen, first)
 			earlier := waits(before).Refs
-			if len(earlier) != 1 || slices.Contains(seen, key(earlier[0].Repo, earlier[0].Number)) {
+			if len(earlier) == 1 && slices.Contains(seen, key(earlier[0].Repo, earlier[0].Number)) {
+				// The chain leads back to an issue already on it: a circle
+				// nothing ends (hivecommons/hive#26991).
+				it.blockedCycle = true
+			}
+			if len(earlier) != 1 || it.blockedCycle {
 				break
 			}
 			w.Refs, w.Chain = append(earlier, w.Refs...), true
 		}
 		it.blockedWhy = github.BlockedSentence(it.Repo, w, now)
+		if it.blockedCycle {
+			it.blockedWhy = blockedCycleSentence(it.Repo, direct[len(direct)-1])
+		}
 	}
 }
 

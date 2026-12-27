@@ -109,7 +109,7 @@ A tracker lists work and is not handed out. An issue is one only when:
 
 The umbrella rules of `hub.contribute_umbrella` also keep an issue back; see the contributor relay page. A merged pull request that did part of an issue does not make it a tracker.
 
-"Let hive decide" on a tracker says how many child issues are still open. It closes when the last one does.
+A tracker whose child issues are still open does not ask: its row reads *Actionable · blocked* and says how many are left (*Waiting for its 12 open child issues (0 of 12 done).*), because it closes when the last one does. Once every child issue is closed the sweep closes the tracker, or — where the hive will not close it by itself — the row asks *All 12 child issues are closed. Close this tracker?* A decomposed parent reads and asks the same.
 
 ## A parked pull request with a red check or a conflict
 

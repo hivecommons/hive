@@ -191,7 +191,11 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if simple.nextStep != nil {
 			it.DecisionNeeded = decisionForNextStep(*it, simple)
 		} else if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {
-			it.DecisionNeeded = decisionForOwed(*it, simple.Why)
+			if stageTrackerSupersededAsks(*it) {
+				it.DecisionNeeded = decisionForSuperseded(*it, false)
+			} else {
+				it.DecisionNeeded = decisionForOwed(*it, simple.Why)
+			}
 		}
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)
@@ -200,13 +204,16 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			rules = append(rules, conflictRuleCaptionWithheld)
 		}
 		it.Simple = &simple
+		if stageTrackerOperatorWaitUncontrolled(*it, simple) {
+			rules = append(rules, conflictRuleOperatorWaitNoControl)
+		}
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
 		}
 		if s.stageTrackerSetPRWait(it, simple, now) {
 			rules = append(rules, conflictRulePRWaitUnowned)
 		}
-		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision &&
+		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision && !simple.parked() &&
 			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
 			rules = append(rules, conflictRuleActionableIdle)
 		}
@@ -224,6 +231,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
 	}
+	stageTrackerSetWaitingFor(resp.Items, now)
 	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
 		if it := &resp.Items[i]; it.Kind == "issue" {
@@ -232,6 +240,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 	}
 	stageTrackerKeepOwnAsks(resp.Items, own)
+	stageTrackerPointAtAskingBlocker(resp.Items)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -467,6 +476,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	ready := false
 	switch {
 	case terminal:
+	case stageTrackerSupersededAsks(it):
+		// Its issue is closed and no worker is coming: draft, red or
+		// conflicting, the next step is a person's (hivecommons/hive#27304).
+		ready = true
 	case it.workerFinding != "":
 		// No worker is offered it again: whatever it still needs, the next
 		// step is the owner's.
@@ -549,6 +562,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	if it.remainderDone && out.NeedsDecision {
 		out.Answer, out.Approve, out.Actions = it.workerFinding, "", remainderDoneActions()
 	}
+	stageTrackerApplySupersededAsk(it, &out)
 	// Merge queue means nothing but its turn stands between the row and its
 	// merge: a row on hold or blocked goes back to Review, and one waiting for
 	// a merge train slot stays here, with the fact saying what it waits for.
@@ -676,6 +690,11 @@ func stageTrackerRowQuestion(it StageTrackerItem, review StageTrackerActivity, w
 // stageTrackerRowAsks reports whether a person's answer is what the row waits
 // for. An advisory, an answer already given and an outside blocker are not.
 func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocked string) bool {
+	if stageTrackerSupersededAsks(it) {
+		// A merged pull request replaced this one and the hive will not close
+		// it: a person does, draft or not (hivecommons/hive#27304).
+		return true
+	}
 	if it.Advisory != nil || stageTrackerHumanGateInert(it) || stageTrackerWaitStandingMeta(it) {
 		return false
 	}
@@ -748,6 +767,8 @@ func stageTrackerRowBlocked(it StageTrackerItem, blocker string) string {
 		return "Waiting for a permission only a maintainer can give."
 	case blocker == mergeBlockerBlocked, slices.Contains(it.Modifiers, modBlocked):
 		return github.BlockedReasonUnknown
+	case stageTrackerTracksOpenChildren(it):
+		return stageTrackerOpenChildrenWhy(it)
 	}
 	return ""
 }

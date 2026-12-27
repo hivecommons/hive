@@ -1,6 +1,7 @@
 # RFC #27251: Run Quorum in its own pod
 
-Status: proposed. Nothing here is implemented. The decisions belong on
+Status: proposed. Only slices 1 (split the supervisor) and 2 (no proxy for
+Quorum calls) are implemented. The decisions belong on
 [#27251](https://github.com/hivecommons/hive/issues/27251); per the
 [RFC process](../src/docs/rfc-process.md), the issue is where they are made
 and this page is the design record behind them. It checks the proposal against
@@ -44,8 +45,8 @@ need to change or be added:
 | Piece | Where | Fits as is? |
 | --- | --- | --- |
 | Suspended create, owned Secret and policy, resume | `src/crux/kubejob/copy.go`, `attempt.go` | The sequence fits. The code is tied to one kick with a workspace. |
-| Health checks and restart backoff | `src/pkg/meetings/quorumproc/quorumproc.go` | The loop fits. Start, stop and "exited" are tied to `exec.Cmd`. |
-| Supervisor seam | `quorumSupervisor` in `src/cmd/hive/meetingswire.go` | Mostly. `BaseURL()` is read once, when the client is built, and a pod's address changes with every replacement. |
+| Health checks and restart backoff | `src/pkg/meetings/quorumproc/quorumproc.go` | Yes, since slice 1: the loop is separate from the `exec.Cmd` start and stop. |
+| Supervisor seam | `quorumSupervisor` in `src/cmd/hive/meetingswire.go` | Yes, since slice 1: the client reads `Endpoint()` on every call, so it follows a pod's address. |
 | Hive's own image, by digest | `resolveHiveImagePlan` in `src/crux/kubejob/relays.go` | Yes. |
 | Roles | `sandbox-job-rbac.yaml`, `sandbox-job-copy-rbac.yaml` | Yes, no new verb. |
 | Orphan sweep | `src/crux/kubejob/sweep.go` | No. It skips Jobs whose agent label does not end in `-sandbox` or `-verify`. |
@@ -298,8 +299,11 @@ on the decisions below.
 
 1. **Split the supervisor.** Separate the health and backoff loop in
    `quorumproc` from the `exec.Cmd` runner, and let the client take a new
-   address and token.
+   address and token. Done: the loop supervises an `instance` that a start
+   function returns, and the client asks the supervisor for the current address
+   and token on every call.
 2. **No proxy for Quorum calls.** Give both clients a transport without a proxy.
+   Done: both default clients now use Go's default transport with `Proxy` unset.
 3. **Admission.** Extend both policies and the probe for `hive-quorum-*`, with
    policy tests for each row of the table above. Needs #27252 merged.
 4. **The pod runner.** The manifest, the Secret, the policy, and replacement on
