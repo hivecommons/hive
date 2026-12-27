@@ -154,6 +154,9 @@ highest likely score is below the baseline's lowest), `not_enough_data`
 share or sample counts when they decided. The dashboard row's tooltip and
 screen-reader text show it before the `reason`, and MCP `pr_models_read`
 returns it unchanged.
+`verdict_why.short` is the same reason as one short line; the dashboard shows
+it on the row in the verdict's color, above `numbers`, which is the `reason`
+without the clauses that line already says.
 
 ### Same contributor, different models
 

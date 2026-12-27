@@ -34,6 +34,9 @@ type governorPRModelVerdictWhy struct {
 	// Text is one plain-language sentence; Data the numbers behind it.
 	Text string `json:"text"`
 	Data string `json:"data"`
+	// Short is the same reason as one short line for the page, without the
+	// verdict's name: the page puts "Good:" in front of it.
+	Short string `json:"short,omitempty"`
 	// ScoreInterval and BaselineInterval are the ranges compared, when
 	// the row was compared with a baseline.
 	ScoreInterval    []float64 `json:"score_interval,omitempty"`

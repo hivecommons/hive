@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -189,8 +190,11 @@ type governorPRModelSummaryRow struct {
 	// numbers.
 	VerdictWhy governorPRModelVerdictWhy `json:"verdict_why"`
 	Reason     string                    `json:"reason"`
-	PRs        int                       `json:"prs"`
-	MergedPRs  int                       `json:"merged_prs"`
+	// Numbers is Reason without the leading clauses VerdictWhy.Short
+	// already says; empty on a row that is not judged.
+	Numbers   string `json:"numbers,omitempty"`
+	PRs       int    `json:"prs"`
+	MergedPRs int    `json:"merged_prs"`
 	// DecidedPRs is merged + closed unmerged, the denominator of MergeRate
 	// and MergeRate's reason. It is rendered beside the rate because the
 	// detail bar divides by PRs (which also counts open PRs), so an operator
@@ -576,12 +580,21 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 		}
 		why.row = p.row
 		p.row.VerdictWhy = prModelVerdictWhyFor(why)
+		p.row.VerdictWhy.Short = prModelVerdictShort(p.row, p.row.VerdictWhy)
 		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, prModelSummaryPlaceholder(p.row.Model))
+		if p.row.Verdict != prModelVerdictInsufficient {
+			p.row.Numbers = p.row.Reason
+		}
 		if unavailable {
 			p.row.Reason = "Baseline unavailable (its low bound is 0), so this model cannot be judged better than it; " + p.row.Reason
 		}
 		if p.row.Concentrated && p.row.Verdict != prModelVerdictInsufficient {
-			p.row.Reason = prModelSummaryConcentrationNote(p.row.Contributors, p.row.TopContributorShare, demoted) + "; " + p.row.Reason
+			note := prModelSummaryConcentrationNote(p.row.Contributors, p.row.TopContributorShare, demoted) + "; "
+			p.row.Reason = note + p.row.Reason
+			// Only a Mixed row's short line names the contributor.
+			if !slices.Contains(p.row.VerdictWhy.Codes, prModelWhyMixedConcentrated) {
+				p.row.Numbers = note + p.row.Numbers
+			}
 		}
 		out.Counts[p.row.Verdict]++
 		if p.row.MergeRate != nil {
