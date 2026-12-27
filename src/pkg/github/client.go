@@ -3994,6 +3994,10 @@ func isMetaCheck(name string) bool {
 // names, e.g. "Test (chromium, shard 1)", "Test (chromium, shard 2/4)".
 var chromiumShardCheckRE = regexp.MustCompile(`(?i)^test \(chromium,\s*shard`)
 
+// advisoryMutationCheckPrefix is the lower-cased start of the advisory
+// mutation job's display name.
+const advisoryMutationCheckPrefix = "mutation score"
+
 // isIgnorableCICheck reports check runs this project's standing merge policy
 // treats as non-required: it is the superset used to decide whether a
 // check-run's COMPLETED CONCLUSION (not just its presence) is allowed to
@@ -4035,6 +4039,15 @@ func isIgnorableCICheck(name string) bool {
 		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
+		return true
+	}
+	// The same advisory mutation job under its display name, "Mutation score
+	// of changed files": continue-on-error, and cancelled by its own
+	// timeout-minutes on head after head. Read as red, an approved pull
+	// request with every other check green was sent back to "make CI green"
+	// and sat at fix owed for most of a day (hivecommons/docs#975,
+	// hivecommons/hive#27321).
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), advisoryMutationCheckPrefix) {
 		return true
 	}
 	// A check whose name ends in "(report only)" says it never gates a merge:

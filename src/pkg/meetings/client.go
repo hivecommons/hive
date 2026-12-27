@@ -65,7 +65,8 @@ func IsCode(err error, code string) bool {
 // meeting (404 on /events).
 var ErrStreamGone = errors.New("meetings: quorum has no such meeting")
 
-// Client talks to one Quorum server.
+// Client talks to one Quorum server. The server can be replaced behind it:
+// every request asks source for the current address and token (#27251).
 type Client struct {
 	// source answers where Quorum is now. It is asked on every call, because
 	// a Quorum in its own pod changes address and token with every

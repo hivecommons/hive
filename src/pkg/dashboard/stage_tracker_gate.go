@@ -614,8 +614,11 @@ func stageTrackerHumanGateAnswerer(it StageTrackerItem) (by, via string) {
 func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTrackerHumanGateWait {
 	if it.noChangeWait != "" {
 		kind := gateWaitCIRunning
-		if it.noChangeWait == noChangeWaitPerson {
+		switch it.noChangeWait {
+		case noChangeWaitPerson:
 			kind = gateWaitChecksStuck
+		case noChangeWaitReview:
+			kind = gateWaitReview
 		}
 		return &StageTrackerHumanGateWait{Kind: kind, Text: "nothing to change at this head; " + it.noChangeWait}
 	}

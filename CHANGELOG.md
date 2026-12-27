@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.4)
+
+### Fixed
+
+- The Activity Monitor no longer shows a pull request as "Review · passed" or in the merge queue while a check on the same head is red: the row reads PR in progress, red, and when the workers' turns are spent its question names the failing checks. On a base branch with no required checks CI now reads red or green from the checks on the head instead of "unknown", and an advisory job that was cancelled or timed out (the mutation score) no longer counts as red. ([#27321](https://github.com/hivecommons/hive/issues/27321))
+- A pull request that reads *PR waiting* now always has an owner and a deadline: the row carries `pr_wait` (on offer to a worker, waiting for a contributor with the takeover time, waiting for a named outside thing with a re-check time, or held), and `consistency.by_rule` counts any row in none of these, or past its deadline, as `pr-waiting-without-owner-or-deadline`. In the simple workflow a draft the hive or an owner's account opened is offered to workers to finish or close once nothing has moved it for `hub.pr_wait_own_draft_idle` (default `30m`), and a head on which a worker found nothing to change and every check passed reads *Review* with the hive as its next mover instead of *waiting for a person* ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+## 2026-12-27 (v6.442.3)
+
+### Security
+
+- The role-generic lane worker (`scanner-worker.sh`) now confines its default agent turn with Claude Code's native OS sandbox — the same posture `just contribute-hive claude local` gives the relay — with the relay's own dependency preflight and escape hatches, so the scanner's lane poll defaults to every source wherever the turn is confined (sandbox, contributor container, credential broker) and to the lane-only list only where no boundary exists; the pre-create cover check also matches the issue rows a live hive actually sends (`issue_lane`), so it guards issue turns again (hivecommons/hive#26319).
+
+## 2026-12-27 (v6.442.2)
+
+### Fixed
+
+- Activity Monitor: the page also stays put when a row action re-sorts its row further down the list or by only a few places. The earlier fix held the view only when the row went to the head of the list; the rows that stayed are now found by comparing every row around the viewport instead of the first five ([#27342](https://github.com/hivecommons/hive/issues/27342)).
+
+## 2026-12-27 (v6.442.1)
+
+### Fixed
+
+- A draft pull request whose issue a merged pull request already closed is no longer skipped by the supersession sweep: prow's `do-not-merge/work-in-progress` label no longer counts as a hold, so the draft gets the usual notice, and where `supersession_sweep.close_contributor_prs` is turned on (still off by default) the hive closes it after the grace window. A pull request the hive leaves to an operator now always shows *Needs decision* with **Close as superseded by #N** in the Simple view, a *PR waiting* chevron's hover names who or what it waits for, and the item decision endpoint answers `400` naming any field it does not know (`dry_run`, say) instead of ignoring it and acting ([#27304](https://github.com/hivecommons/hive/issues/27304)).
+- The Activity monitor no longer jumps to the head of the list when a row action finishes and its toast appears: the refresh that follows an action re-sorts the row that was acted on, and the view pin used to chase that row wherever it landed; now only a row with its row menu open is followed. ([#27307](https://github.com/hivecommons/hive/issues/27307))
+- The Activity Monitor no longer asks for a decision on an issue that waits for another open issue or pull request, for an outside event, or for its own open child issues: the row reads *Open · blocked* with what it waits for, and asks only when the wait is not healthy (the blocker is done but the block is still on, two issues wait for each other, the wait is older than 14 days, nothing recorded says what it waits for, or it waits for you). On 2026-12-27 this was 23 of the 40 rows that asked the owner. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+
 ## 2026-12-27 (v6.442.0)
 
 ### Added
