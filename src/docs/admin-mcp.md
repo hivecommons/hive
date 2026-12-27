@@ -1830,7 +1830,8 @@ only.
   one workflow run (0 is the default, 2), and
   `ci_rerun_required_check_report_grace` is a duration (`"0s"` turns the
   missing-check rule off). Turning the re-runs on, or allowing more of them, is
-  named as widening. The preview does not check that the GitHub App has Actions
+  named as widening. It also covers red runs on another bot's pull request.
+  The preview does not check that the GitHub App has Actions
   write, which the re-runs need.
 - **Entries you do not name are kept.** The endpoint replaces each list and
   map it is sent, so the preview reads the current settings and sends the

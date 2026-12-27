@@ -11,10 +11,14 @@
 # the import rewrite outside V7_KEEP is refused instead of reset silently.
 # Stale-pin coverage: a delta already landed on crux main by hand is
 # detected by shape and not re-ported.
+# Pin coverage (#27380): the build pins crux main's tip by commit, never by
+# branch name.
 set -euo pipefail
 
 RESOLVER="$(cd "$(dirname "$0")" && pwd)/v7-sync-resolve.sh"
 DIAG="$(cd "$(dirname "$0")" && pwd)/v7-sync-stale-pin.sh"
+PIN_CRUX="$(cd "$(dirname "$0")" && pwd)/v7-sync-pin-crux.sh"
+SYNC_WORKFLOW="$(cd "$(dirname "$0")/../workflows" && pwd)/v7-sync.yml"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fail=0
@@ -742,6 +746,40 @@ EOF
     || { echo "the pin bump is not staged"; return 1; }
 }
 
+# The module proxy caches what `crux@main` resolves to, so right after a port
+# merges the branch name still means the commit before it (#27380). The pin
+# must name the remote's tip commit, a remote without main must fail instead
+# of leaving the old pin, and the workflow must use the script.
+case_pin_crux_by_commit() {
+  local d="$WORK/pin"
+  mkdir -p "$d/src"
+  make_crux_remote "$d.crux"
+  make_stubs "$d"
+  git clone -q "$d.crux" "$d.crux-work"
+  git -C "$d.crux-work" -c user.name=test -c user.email=test@example.com \
+    commit -q --allow-empty -m "a port that just merged"
+  git -C "$d.crux-work" push -q origin HEAD:main
+  local tip rc=0
+  tip="$(git --git-dir="$d.crux" rev-parse refs/heads/main)"
+  cd "$d/src"
+  printf 'module example.com/hive\n\nrequire github.com/hivecommons/crux v0.4.0\n' > go.mod
+  CRUX_REMOTE="$d.crux" GO_BIN="$d/bin/go" bash "$PIN_CRUX" || return 1
+  grep -qx "require github.com/hivecommons/crux v0.5.0-0.20261215000000-${tip:0:12}" go.mod \
+    || { echo "the pin is not crux main's tip ${tip}"; cat go.mod; return 1; }
+
+  git init -q --bare "$d.empty"
+  CRUX_REMOTE="$d.empty" GO_BIN="$d/bin/go" bash "$PIN_CRUX" 2> "$d.err" || rc=$?
+  [ "$rc" -ne 0 ] || { echo "a remote without main was accepted"; return 1; }
+  grep -q 'cannot read refs/heads/main' "$d.err" \
+    || { echo "the unreadable tip is not named on stderr"; cat "$d.err"; return 1; }
+
+  grep -q 'bash ../.github/scripts/v7-sync-pin-crux.sh' "$SYNC_WORKFLOW" \
+    || { echo "v7-sync.yml does not pin crux by commit"; return 1; }
+  if grep -qE 'go get "?github.com/hivecommons/crux@main' "$SYNC_WORKFLOW"; then
+    echo "v7-sync.yml still pins crux by branch name"; return 1
+  fi
+}
+
 expect resolves case_resolves
 expect no-merge-refused case_no_merge_refused
 expect unrelated-delete-refused case_unrelated_delete_refused
@@ -756,6 +794,7 @@ expect stale-pin-applied case_stale_pin_applied
 expect stale-pin-push-auth case_stale_pin_push_auth
 expect stale-pin-apply-failure case_stale_pin_apply_failure
 expect stale-pin-already-ported case_stale_pin_already_ported
+expect pin-crux-by-commit case_pin_crux_by_commit
 
 [ "$fail" -eq 0 ] || exit 1
 echo "v7-sync-resolve: all cases passed"

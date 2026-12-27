@@ -186,7 +186,10 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 	}
 	if a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer {
 		d.Question = who + " maintains this repository and " + gone + "; adopt the PR? The hive would take it over as it does any contributor's (the author's commits and sign-off are kept)."
-		d.Blocker = "maintainer_policy is ask: the hive never adopts a maintainer's PR on its own; a person decides."
+		d.Blocker = "maintainer_policy is ask: the hive asks a person before it adopts a maintainer's PR."
+		if a.AutoAdoptAt != nil {
+			d.Blocker += " " + stageTrackerAskTakeoverText(*a.AutoAdoptAt, now) + "."
+		}
 	} else {
 		lane := who + " has no live lane, so nothing is moving this PR"
 		if off := strings.TrimSpace(stageTrackerAdoptionOfflineFor(*a, now)); off != "" {

@@ -999,8 +999,9 @@ gate, no Actions write permission, or no failed run to re-run; the comment
 says the re-run was not allowed, with the reason). On a bot PR `ci_rerun`
 needs the opt-in label, like every write-back kind on an item the hive did not
 open, unless `writeback.kinds.ci_rerun.unlabeled_min_level` lets it reach
-unlabeled PRs at your level. Bot PRs never get fix kicks; this re-run is the
-only repair the hive tries on them.
+unlabeled PRs at your level. Bot PRs never get fix kicks; this re-run and the
+opt-in `auto_merge.ci_rerun` re-runs described below are the only CI repairs the
+hive tries on them.
 
 A stranded Dependabot PR (behind its base, with a head commit Dependabot did
 not write) is handed to a person instead of being asked to rebase: Dependabot
@@ -3576,7 +3577,7 @@ run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
-"nothing to change" is re-run this way only in the case below, and the hive never pushes a commit
+"nothing to change" is re-run this way only in the two cases below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old
 one. To let an optional workflow's result not matter, list it in
 `ignore_workflows`.
@@ -3598,6 +3599,19 @@ refuses this re-run, or the write-back gate is closed, the row stays a failed
 optional run (`ci-failed-run:`) for a person and is not parked as
 `unauthorized:rerun-ci`: a refusal can be answered before the hive has read the jobs, so
 it cannot tell a never-got-a-runner run from a real failure.
+
+**Another bot's red pull request is re-run too.** The hive pushes nothing to a
+pull request a dependency bot or a workflow opened, and the bot does not read
+its CI, so a network error left it red until the bot's next run. With
+`auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of its
+red runs, required or optional, at most `max_per_head` times each
+([#27329](https://github.com/hivecommons/hive/issues/27329)). It covers dependency
+bots, `auto_merge.trusted_bot_authors` and the logins `review.bot_authors` names
+exactly, not a bot's pull request the hive adopted. Cancelled runs are left
+alone. If the head is still red after that, the row stays red and waits for the
+bot's next run; it is not parked at 085 for it. On a bot's pull request the
+write-back kind `ci_rerun` needs the opt-in label unless
+`writeback.kinds.ci_rerun.unlabeled_min_level` is set.
 
 **A required check no job produces is named.** An approved head that has waited
 `auto_merge.ci_rerun.required_check_report_grace` for a required check, with

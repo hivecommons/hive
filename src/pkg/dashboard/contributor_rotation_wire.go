@@ -132,6 +132,25 @@ func rotationIssueItem(repo, key string, urgent bool) rotationItem {
 	return rotationItem{Key: key, Repo: repo, Source: clankerLaneSourceIssue, Urgent: urgent}
 }
 
+// rotationOtherRoles lists the other roles with a worker on a more preferred
+// model than rank that could take this issue: every relay with no role, and a
+// role whose lane is the issue lane and holds the issue. It runs outside the
+// turn-keeper's lock, because the role match reads the stage store.
+func (s *Server) rotationOtherRoles(role string, rank int, repo string, issue map[string]any) []string {
+	if s == nil || issue == nil {
+		return nil
+	}
+	matcher := &ContributeWSHub{server: s}
+	var out []string
+	for _, other := range s.contributorRotationStore().rolesAhead(role, rank) {
+		if other == "" || (resolveClankerLane(s.laneConfig(), other).Kind == clankerLaneIssues &&
+			matcher.issueMatchesAgentRole(other, repo, issue)) {
+			out = append(out, other)
+		}
+	}
+	return out
+}
+
 // rotationPriorityItem asks the hive's ONE priority-items classifier
 // (priorityClassifier, hivecommons/hive#26224) whether an item is a priority
 // item: starred by a counted role, an end-user customer's issue, or wearing a
@@ -443,9 +462,15 @@ func (h *ContributeWSHub) issueHeldByAnyone(key string, now time.Time) bool {
 }
 
 // rotationIssueVerdictFor is the selection pass's question for one issue
-// candidate.
-func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, urgent bool, now time.Time) rotationVerdict {
-	return h.rotationRelayVerdict(c, rotationIssueItem(repo, ref.Key(), urgent), now)
+// candidate. issue is its record in the enumeration.
+func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, issue map[string]any, urgent bool, now time.Time) rotationVerdict {
+	item := rotationIssueItem(repo, ref.Key(), urgent)
+	if rot, _ := h.rotationOn(c); rot != nil {
+		if pass := c.rotationPassRef(); pass != nil {
+			item.OtherRoles = h.server.rotationOtherRoles(pass.role, pass.rank, repo, issue)
+		}
+	}
+	return h.rotationRelayVerdict(c, item, now)
 }
 
 // withoutTurnWithheldFixes drops, from what a relay could take at a `ready`,
@@ -625,11 +650,13 @@ func (s *Server) laneWorkerCannotClaim(role, login, holder string) bool {
 	return fleet > 0 && claims.CountByLogin(role, login) >= fleet
 }
 
-// laneRotationItem is a lane item as the rotation reads it: an actionable
-// issue, or else a pull request described by its stage record.
-func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
+// laneRotationItem is a lane item as the rotation reads it for a worker on
+// model: an actionable issue, or else a pull request described by its stage
+// record.
+func (s *Server) laneRotationItem(role, model, repo string, number int) rotationItem {
 	key := fixqueue.Key(repo, number)
 	isIssue, urgent := false, false
+	issueRepo, issueRecord := "", map[string]any(nil)
 	prio := s.priorityClassifier()
 	s.statusMu.RLock()
 	status := s.status
@@ -643,6 +670,7 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 			forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
 				if ref.Number == number {
 					isIssue = true
+					issueRepo, issueRecord = r.Full, issue
 					key = ref.Key()
 					urgent = s.rotationPriorityItem(prio, r.Full, number, stringSliceFromAny(issue["labels"]), actionableIssueRankFromMap(issue).EndUser)
 				}
@@ -650,7 +678,9 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 		}
 	}
 	if isIssue {
-		return rotationIssueItem(repo, key, urgent)
+		item := rotationIssueItem(repo, key, urgent)
+		item.OtherRoles = s.rotationOtherRoles(role, s.modelPreferenceRank(model), issueRepo, issueRecord)
+		return item
 	}
 	author, since := "", time.Time{}
 	if s.contributeHub != nil {
