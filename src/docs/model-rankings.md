@@ -113,7 +113,8 @@ counts stay its own, so nothing is merged on a guess. Only parameter counts
 A contributor who works through a router or proxy may report only an alias.
 Without a recorded real model, those runs stay in **model not recorded**. An
 owner who knows which model the alias serves can say so in Settings >
-Dashboard, or in the config file:
+Dashboard, through the admin MCP operation `dashboard.effective_models`, or in
+the config file:
 
     dashboard:
       effective_models:

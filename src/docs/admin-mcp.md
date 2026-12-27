@@ -2393,6 +2393,8 @@ The preview shows the saved settings and verdict changes on the same data for
 the 7-day, 30-day and all-time windows. A positive effective `min_runs` keeps
 hive-agent-only rows unranked because they have no contributor runs. Changing
 `half_life_days` affects detailed scores, not the Good/Mixed/Poor verdicts.
+The preview shows the saved and proposed `router_aliases`, but does not project
+the verdict changes they cause.
 `write_confirm` refuses if the ranking settings changed after the preview,
 then reads back the saved values.
 
