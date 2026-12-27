@@ -53,6 +53,9 @@ func TestStageTrackerSimpleAskNamesWhoAndWhat(t *testing.T) {
 		{"ownership says the person let it lapse on an older head", ask(func(it *StageTrackerItem) { it.Ownership = &lapsed }), true, ""},
 		{"approved, held for another reason", ask(func(it *StageTrackerItem) { it.ReviewActivity.State = reviewStateApproved }), true, ""},
 		{"nobody can carry a direction", ask(func(it *StageTrackerItem) { it.DecisionNeeded.Options[2].Enabled = false }), false, "sam"},
+		{"a merged pull request replaced it, so the row asks to close it", ask(func(it *StageTrackerItem) {
+			it.Superseded = &github.ReviewQueueSuperseded{Reason: github.ReviewQueueSupersededReason, KeepReason: github.SupersessionHeldReason, CloserPR: 81}
+		}), false, ""},
 		{"a row that asks nothing", consistencyPR(80, "passing", reviewStateApproved), false, ""},
 	} {
 		resp := StageTrackerResponse{GeneratedAt: now, Items: []StageTrackerItem{tc.item}}

@@ -222,7 +222,11 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		if simple.NeedsDecision {
 			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
-			simple.WaitsFor = stageTrackerAskedLogin(*it, simple, swarm.ignoredDeciderMention, now)
+			// A row with an answer asks its own question (a superseded PR's
+			// close), not the review's, so it waits for nobody in particular.
+			if simple.Answer == "" {
+				simple.WaitsFor = stageTrackerAskedLogin(*it, simple, swarm.ignoredDeciderMention, now)
+			}
 		}
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)

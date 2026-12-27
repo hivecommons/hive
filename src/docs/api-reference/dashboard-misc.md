@@ -49,7 +49,7 @@ decision or the marker is the issue's own: its hold, or, when `pr` covers two or
 more issues, its question or its blocker. `send_back` says the decision can be sent back with a note
 (`decide:direction`). `waits_for` is the login of the one person the review's question names, for
 three days after it was asked; the page asks that person and shows everybody else a grey
-*Waiting for …*. `waiting_on_you` equals
+*Waiting for …*. It is absent on a row that carries an `answer`. `waiting_on_you` equals
 `needs_decision`, except that an issue riding its pull request leaves the wait
 to that pull request's row unless it is `own`. The top-level `consistency` is `{rows, resolved,
 by_rule}`: how many rows not on hold carried contradicting signals, how many
