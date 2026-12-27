@@ -91,6 +91,10 @@ func ValidateReasoningEffort(effort string) error {
 	return fmt.Errorf("effort %q must be one of %s, or empty for the backend's default", effort, strings.Join(ReasoningEfforts, ", "))
 }
 
+// BackendPicksModel reports whether backend picks its own model and takes
+// none, so a relay may be saved without one.
+func BackendPicksModel(backend string) bool { return backend == "bob" }
+
 // ValidateRelay checks one relay on its own; Validate adds the uniqueness
 // rule across the whole set.
 func ValidateRelay(r Relay) error {
@@ -100,7 +104,7 @@ func ValidateRelay(r Relay) error {
 	if r.Backend == "" {
 		return fmt.Errorf("relay %q needs a backend", r.Name)
 	}
-	if r.Model == "" {
+	if r.Model == "" && !BackendPicksModel(r.Backend) {
 		return fmt.Errorf("relay %q needs a model", r.Name)
 	}
 	for field, value := range map[string]string{"backend": r.Backend, "model": r.Model} {

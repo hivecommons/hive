@@ -1348,9 +1348,9 @@ implementation of the profiles file here.
 
 Named relays appear beneath their hive and reuse its registration and
 repository selection. `n` asks for a name, a locally checked backend, a model
-and optional effort. Stop a running relay before editing or removing it.
-Starts run in the background and write `relay-launch.log` to the relay's
-instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
+(optional for `bob`, which picks its own) and optional effort. Stop a running
+relay before editing or removing it. Starts run in the background and write
+`relay-launch.log` to the relay's instance directory. See [Several relays on one Hive](contributor-relay.md#several-relays-on-one-hive).
 
 The **REACHABLE** column is the same probe `hivectl hives list --check` runs,
 issued per distinct hub once the list is on screen. Nothing waits on it: the
@@ -1529,7 +1529,7 @@ Use the exact saved name from `list` in place of `acme`. The active Hive is mark
 | --- | --- |
 | Add one Hive | `hivectl hives add acme --hub URL`; for an identity already registered elsewhere, use the [recovery tasks](#contributor-tasks-and-recovery). |
 | Run two Hives concurrently with different models (v6) | [Isolated relay setup and controls](contributor-relay.md#concurrent-isolated-relays); launch an instance for each hive profile. |
-| Run several models on one Hive (v6) | Add named relays to one profile with `hivectl hives add acme --relay NAME --backend BACKEND --model MODEL`. Launch each by its relay name; no new registration. |
+| Run several models on one Hive (v6) | Add named relays to one profile with `hivectl hives add acme --relay NAME --backend BACKEND --model MODEL` (without `--model` for `bob`, which picks its own). Launch each by its relay name; no new registration. |
 | Pause new work without losing credentials | `hivectl hives disable acme`; later `enable acme`. Selecting a disabled profile does not re-enable it. |
 | Limit repositories | [Editing repository selections](#editing-repository-selections); saved consent is not proof of runtime enforcement on old relays. |
 | Review changes visually | `hivectl tui --hives` or `hivectl hives web`; stage changes, review the diff, then Apply. |
@@ -1680,7 +1680,9 @@ them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
-`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24). Moving a relay
+to `bob` drops the saved model unless `--model` is passed too, because Bob picks its own. The relay form in
+`hivectl tui --hives` does the same unless you type another model.
 `hivectl hives relay edit <relay> --model-server <url> [--model-server-key-env NAME]` points one relay
 at a model server on this machine or a private network (Ollama, vLLM, llama.cpp), stored as
 `model_server` on the relay entry (`url`, `key_env`, the name of a host variable holding the key,

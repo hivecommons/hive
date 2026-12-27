@@ -313,13 +313,18 @@ func (e *relayLaunchEnv) environ() []string {
 // over the process environment, then pins the instance's model and effort
 // selection (contribute-hive-instance exports AGENT_MODEL and
 // AGENT_REASONING_EFFORT from the projected env before launching, so the
-// file wins over the shell; an absent selection keeps the shell's value).
+// file wins over the shell; an absent selection keeps the shell's value,
+// except the model of a backend that picks its own: the relay would report the
+// shell's to the hub as that backend's).
 func newRelayLaunchEnv(instance *ProfileStore) (*relayLaunchEnv, error) {
 	e := &relayLaunchEnv{values: map[string]string{}, unsetKeys: map[string]bool{}}
 	for _, name := range []string{"gh-auth.env", "contributor.env"} {
 		if err := e.readRelayEnvFile(filepath.Join(instance.dir, name)); err != nil {
 			return nil, fmt.Errorf("read the relay's %s: %w", name, err)
 		}
+	}
+	if _, saved := e.values["AGENT_MODEL"]; !saved && BackendPicksModel(e.values["AGENT_BACKEND"]) {
+		e.unset("AGENT_MODEL")
 	}
 	return e, nil
 }
@@ -1208,8 +1213,24 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 		if dir == "" {
 			dir = filepath.Join(p.home, ".openhands")
 		}
+		// Stage ONLY the saved setup, never the directory (#27282):
+		// ~/.openhands also holds conversations/, a full JSON transcript
+		// of every session the contributor has run on this machine (the
+		// reader in crux/agent/repeat_failure_openhands.go parses it) —
+		// the same transcript exposure #7836 closed for ~/.claude.
 		if relayFileExists(filepath.Join(dir, "agent_settings.json")) {
-			stage(dir, ".openhands")
+			dst := filepath.Join(st.cliStage, ".openhands")
+			if err := os.MkdirAll(dst, 0o700); err != nil {
+				return nil, err
+			}
+			// A failed copy must not be silent (#27285 review): the launch
+			// still mounts the (empty) staged directory, so say so rather
+			// than let the contributor discover an unauthenticated run.
+			if relayStageCopyFile(filepath.Join(dir, "agent_settings.json"), filepath.Join(dst, "agent_settings.json")) {
+				fmt.Fprintf(p.stderr, "Staged:    agent_settings.json from %s (allowlist: agent_settings.json; conversations/ stays on the host)\n", dir)
+			} else {
+				fmt.Fprintf(p.stderr, "Staged:    nothing from %s (agent_settings.json could not be copied: the container starts without the saved setup)\n", dir)
+			}
 			mount(".openhands", "/home/dev/.openhands")
 		}
 	}

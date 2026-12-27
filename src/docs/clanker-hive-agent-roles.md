@@ -82,10 +82,12 @@ A relay that asks for a role is authorised by the same grant gate
 (#26319) and is handed work from the same lanes by the websocket selector;
 for the ci, adjudication and cadence lanes it is refused outright
 (`agent_role_no_work_lane`) and the lane worker is the only entry point.
-Locally the launcher starts the issue roles (`issue_lane`) as relays, whose
-local mode sandboxes the turn; the lane worker does not yet. An operator may
-still run a mixed fleet — relays and lane workers share one queue, and the
-hub's one-issue and one-fixer rules keep the two consumers
+Locally the launcher starts the issue roles (`issue_lane`) as relays. The
+lane worker confines its own default launch the same way the relay's local
+mode does (Claude Code's native OS sandbox, below), but the launcher keeps
+the issue roles on the relay until that posture is proven live; an operator
+may still run a mixed fleet — relays and lane workers share one queue, and
+the hub's one-issue and one-fixer rules keep the two consumers
 off the same item.
 
 ## Enable the role (default deny)
@@ -1427,9 +1429,10 @@ The lists are read the way `bin/scanner-worker.sh` reads
 `HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
 matched exactly, `*` for every source. Two things differ. An empty farm
 allowlist means every source, where the scanner worker's default is the
-lane-only list (the relay's local mode sandboxes public issue text and the
-lane worker does not yet, so issue work stays with a relay pool; widen the
-worker to `*` only for a pool with no relay beside it). And a LISTED
+lane-only list whenever its agent turn runs behind no boundary (a custom
+launch command, a host the sandbox cannot run on, the operator's opt-out —
+see [Run a scanner worker](#run-a-scanner-worker)); confined, in the
+contributor container or brokered, it is every source too. And a LISTED
 scanner-worker allowlist
 never takes a row with no `source`, where the farm counts
 such a row as its role's default source: `review_queue` for the reviewer role
@@ -1748,18 +1751,38 @@ The lane carries the same sources the websocket relay serves
 (`rework_author_owned`), the board's stage-070 fixing rows
 (`fix_review`/`fix_conflict`/`fix_ci`) and the scanner's stale-claim
 takeovers (`stale_claim`); the fixing and stale-claim rows are never served
-by `selectTask`/`selectFixTask`. The worker's REST poll keeps the lane-only
-sources as its default for the scanner
-(`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`): the
-relay's local mode sandboxes a turn on public issue text and the lane worker
-does not yet, so issue work stays on a relay pool beside the worker — the
-same reason the local launcher starts the issue roles as relays.
-`HIVE_SCANNER_REST_SOURCES` widens the poll: `*` is every source, for a
-scanner pool with no relay beside it (the k8s template pins it, because a
-pod runs no relay — one pool is then the whole scanner fleet). The hub's
-one-issue and one-fixer rules, not a client-side allowlist, are what keep a
-relay and a worker off the same item, so a widened pool costs a relay a
-pass-over, never double work.
+by `selectTask`/`selectFixTask`. The worker's REST poll defaults to every
+source wherever its agent turn is confined, and to the lane-only list
+(`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`) wherever
+it is not:
+
+- **Confined, the default on a host**: the worker's own default launch (no
+  `HIVE_SCANNER_AGENT_CMD`, the claude binary) runs every turn with the same
+  posture `just contribute-hive claude local` gives the relay — Claude
+  Code's native OS sandbox, filesystem writes confined to
+  `HIVE_WORKSPACE_DIR` (default `~/workspace`), the worker's agent cwd, the
+  build cache and the worker's state directory, host-state commands denied,
+  `dontAsk` permissions. The preflight is the relay's too: on Linux,
+  bubblewrap and socat must be installed and a sandboxed no-op must run, or
+  the worker logs why it is not confining and falls back to the lane-only
+  default rather than start turns that would fail. Opt out with
+  `HIVE_SCANNER_AGENT_SANDBOX=0`, or the relay local mode's own escape hatch
+  `HIVE_CLAUDE_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX=1`.
+- **Confined by the deployment**: inside the contributor container and in
+  broker mode ([clanker-isolation.md](clanker-isolation.md)) the container
+  or the broker is the boundary, the sandbox flags stay off, and the default
+  is every source (the k8s template pins it, because a pod runs no relay —
+  one pool is then the whole scanner fleet).
+- **Not confined**: a custom `HIVE_SCANNER_AGENT_CMD`, another agent binary,
+  a host the sandbox cannot run on, or the opt-out above. The default is the
+  lane-only list, so issue work stays on a relay pool beside the worker —
+  the same reason the local launcher starts the issue roles as relays.
+  `HIVE_SCANNER_REST_SOURCES` widens the poll by hand: `*` is every source,
+  and an unconfined worker pinned to it says so once in its log.
+
+The hub's one-issue and one-fixer rules, not a client-side allowlist, are
+what keep a relay and a worker off the same item, so a widened pool costs a
+relay a pass-over, never double work.
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
 claim admits under the fix queue's own dispatch restrictions, applied to the
@@ -1811,8 +1834,9 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 `rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
 `no_matching_work`, not `queue_empty`. The REST poll's default already
-leaves the relay's sources to the relay (see above); a widened
-`HIVE_SCANNER_REST_SOURCES` is the only thing that takes them from it.
+leaves the relay's sources to the relay wherever the worker's turn runs
+unconfined (see above); a widened `HIVE_SCANNER_REST_SOURCES` is what takes
+them from it.
 `bin/reviewer-farm.sh` reads its own source lists the same way
 (`HIVE_REVIEWER_FARM_SOURCES`, `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` and
 `HIVE_REVIEWER_FARM_PREFER_SOURCES`, described with the reviewer farm above). The lane's own `withheld` rows are never in `items`, and an item
@@ -2045,7 +2069,8 @@ with a time limit, never a lock.
 
 - A relay goes on to its next candidate. One that ends with nothing is
   answered `no_matching_work` whose `filtered` counts carry
-  `contributor_turn` or `contributor_continuity`, with the reason in
+  `contributor_turn`, `contributor_continuity` or `model_preference` (see
+  [Model preference](contributor-relay.md#model-preference)), with the reason in
   `message` and `retry_after_s` (a third of the turn bound, 30s by default).
   A relay that reads `retry_after_s` asks again then instead of backing off to
   five minutes; a fix-only relay's `fix_only_no_fix` answer carries the same
@@ -2056,7 +2081,8 @@ with a time limit, never a lock.
   reserved for a relay that comes back in five minutes has lapsed long before;
   on a quiet lane relays back off as before.
 - A lane claim is answered `409` with `status: "withheld"`,
-  `withheld_reason` (`contributor_turn` or `contributor_continuity`), `turn`
+  `withheld_reason` (`contributor_turn`, `contributor_continuity` or
+  `model_preference`), `turn`
   (the contributor it is reserved for), `turn_until` and a plain `reason`
   ("another contributor's turn: ..."). The worker takes its next candidate.
   The lane page carries a `rotation` object: `enabled`, `turn`, `your_turn`,

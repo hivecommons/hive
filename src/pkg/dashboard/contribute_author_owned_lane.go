@@ -130,6 +130,10 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
 		item.reworkAsk = laneReworkAsk(it)
+		if verdict.finishDraft {
+			item.FinishDraft, item.Title, item.reworkAsk = true, finishDraftTitle(it.Title), finishDraftAsk
+			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
+		}
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
@@ -224,6 +228,9 @@ type authorOwnedLaneVerdict struct {
 	// parkedFix: a parked row, offered for this one mechanical job alone
 	// (parkedFixRebase or parkedFixCI). A live holder's verdict carries it too.
 	parkedFix string
+	// finishDraft: the hive's own stale draft, offered to be finished or
+	// closed (workflow_simple_own_draft.go).
+	finishDraft bool
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {

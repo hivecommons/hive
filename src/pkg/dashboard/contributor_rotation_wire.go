@@ -297,7 +297,7 @@ func (h *ContributeWSHub) rotationRelayAskFor(c *ContributorConnection, sources 
 	if rot == nil || pass == nil {
 		return
 	}
-	ask := rotationAsk{Role: pass.role, Worker: relayRotationWorker(c), Login: relayRotationLogin(c), Sources: sources, Rank: pass.rank}
+	ask := rotationAsk{Role: pass.role, Worker: relayRotationWorker(c), Login: relayRotationLogin(c), Sources: sources, Rank: pass.rank, Model: pass.model}
 	if sources == nil && !relaySupportsFixPR(c) {
 		ask.Sources = []string{clankerLaneSourceIssue}
 	}
@@ -554,7 +554,7 @@ func laneRotationSources(raw string) []string {
 // the hive cannot tell that worker's polls from its login's others.
 // model is what the worker says it runs; empty when it sends none.
 func (s *Server) laneRotationAsk(role, login, instance, sources, model string, now time.Time) *clankerRoleWorkRotation {
-	return s.laneRotationAskFor(role, login, instance, laneRotationSources(sources), nil, s.modelPreferenceRank(model), now)
+	return s.laneRotationAskFor(role, login, instance, laneRotationSources(sources), nil, model, s.modelPreferenceRank(model), now)
 }
 
 // laneReviewRotationAsk is laneRotationAsk for the reviewer lane
@@ -571,12 +571,12 @@ func (s *Server) laneReviewRotationAsk(role, login, instance string, now time.Ti
 		ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, repo, cfg.ManagedRepos())
 		return ok
 	}
-	return s.laneRotationAskFor(role, login, instance, nil, granted, 0, now)
+	return s.laneRotationAskFor(role, login, instance, nil, granted, "", 0, now)
 }
 
 // laneRotationAskFor is the shared body of the two asks. sources nil means
 // every lane source; repo nil means every repository.
-func (s *Server) laneRotationAskFor(role, login, instance string, sources []string, repo func(string) bool, rank int, now time.Time) *clankerRoleWorkRotation {
+func (s *Server) laneRotationAskFor(role, login, instance string, sources []string, repo func(string) bool, model string, rank int, now time.Time) *clankerRoleWorkRotation {
 	cfg, on := s.rotationConfig()
 	if !on {
 		return nil
@@ -596,7 +596,7 @@ func (s *Server) laneRotationAskFor(role, login, instance string, sources []stri
 			// max_runners: not an idle worker that could take anything.
 			rot.Forget(role, worker)
 		} else {
-			rot.Ask(rotationAsk{Role: role, Worker: worker, Login: login, Sources: sources, Repo: repo, Polls: true, Rank: rank}, now)
+			rot.Ask(rotationAsk{Role: role, Worker: worker, Login: login, Sources: sources, Repo: repo, Polls: true, Rank: rank, Model: model}, now)
 			out.Waiting = true
 		}
 	}
@@ -713,10 +713,15 @@ func (s *Server) modelPreferenceRank(model string) int {
 }
 
 // logPreferredHandOut records which model got an item while a model preference
-// is set. rank counts from 0, the most preferred group.
+// is set, in the log and for GET /api/config/model-preference. rank counts from 0, the most preferred group.
 func (s *Server) logPreferredHandOut(role, repo string, number int, login, model string, rank int) {
 	s.logger.Info("[contribute] work handed out by model preference",
 		"role", role, "repo", repo, "number", number, "login", login, "model", model, "rank", rank)
+	cfg, _ := s.rotationConfig()
+	s.contributorRotationStore().noteHandOut(modelPreferenceHandOut{
+		At: time.Now().UTC().Format(time.RFC3339), Role: role, Repo: repo, Number: number, Login: login,
+		Model: model, Group: modelPreferenceGroup(rank, len(cfg.ModelPreference)),
+	})
 }
 
 // ── Status payload ──────────────────────────────────────────────────────────

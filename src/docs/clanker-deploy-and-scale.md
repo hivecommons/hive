@@ -12,9 +12,10 @@ item at a time and releases it when done. Since
 the issue roles run either way; the ci, adjudication and cadence lanes are
 served by the lane worker alone (a relay asking for one is refused). The
 lane worker is the one this page starts; a scanner worker pool is the whole
-scanner fleet once widened to every source (below — its default leaves issue
-work to a relay, whose local mode sandboxes the turn, because the lane
-worker's turn is not sandboxed yet).
+scanner fleet once widened to every source (below — its default is every
+source wherever the worker's own turn is confined, and leaves issue work to
+a relay only where it is not: a custom launch command, a host the sandbox
+cannot run on, the operator's opt-out).
 
 This page is the short path: get one reviewer and one scanner working, then
 scale. Every setting is explained in full in
@@ -79,13 +80,17 @@ printf '%s\n' 'HIVE_URL=https://<your-hive-url>' 'HIVE_SCANNER_REST_SOURCES=*' \
 
 `read -rs` takes the token from the keyboard, not the command line, so it never
 lands in the shell history. `HIVE_SCANNER_REST_SOURCES=*` lets this lone
-scanner worker take every kind of scanner work, issues included. The
-scanner's default without it is the lane-only list (rework, the board's
-fixing rows, stale-claim takeovers), because the lane worker's turn is not
-sandboxed for public issue text while a relay's local mode is — leave the
-default when a scanner relay pool runs beside the worker
+scanner worker take every kind of scanner work, issues included, on a host
+where the worker's own sandbox did not engage (no bubblewrap, another agent
+binary, a custom launch command) — there the default without the pin is the
+lane-only list (rework, the board's fixing rows, stale-claim takeovers),
+leaving issue work to a relay pool
 (see [Relays](#relays-instead-of-lane-workers)); the hub's one-issue and
-one-fixer rules keep the two from double-pulling either way.
+one-fixer rules keep the two from double-pulling either way. Where the
+worker's default launch runs confined (Claude's native OS sandbox, the same
+posture the relay's local mode gives) or behind the contributor container
+or the broker, the default is already every source and the pin changes
+nothing.
 
 **4. Check that the hive admits you, then start one worker of each.**
 
@@ -136,13 +141,18 @@ bin/clanker-run.sh --stop --all
 ```
 
 A scanner relay is handed issues and pull request fixes; the lane worker's
-poll keeps the lane-only sources as its default, so a mixed fleet shares one
-queue — the relay takes the issues (its local mode sandboxes the turn on
-public issue text; the lane worker does not yet) and the worker takes rework,
-the board's fixing rows and stale-claim takeovers, while the hub's one-issue
-and one-fixer rules keep them off the same item. A worker pool with no relay
-beside it sets `HIVE_SCANNER_REST_SOURCES=*` to take every source (the k8s
-template pins it, because a pod runs no relay).
+poll defaults to the lane-only sources wherever its turn runs behind no
+boundary (a custom launch command, a host the sandbox cannot run on, the
+opt-out), so a mixed fleet shares one queue — the relay takes the issues
+(its local mode sandboxes the turn on public issue text) and the worker
+takes rework, the board's fixing rows and stale-claim takeovers, while the
+hub's one-issue and one-fixer rules keep them off the same item. Wherever
+the worker's own turn is confined (its default launch now runs Claude's
+native OS sandbox, the same posture the relay's local mode gives) or already
+behind a deployment boundary (the contributor container, the broker), its
+default is every source and the two channels collapse into one. A worker
+pool with no relay beside it sets `HIVE_SCANNER_REST_SOURCES=*` to take
+every source (the k8s template pins it, because a pod runs no relay).
 
 ### Different roles under one login
 
@@ -151,7 +161,8 @@ One login can run several relays at once, each in its own role, for example a
 
 - Each relay asks for its own role with `HIVE_AGENT_ROLE`.
 - Each relay has its own name on the hive: a named relay saved with
-  `hivectl hives add <hive> --relay <name> --backend <backend> --model <model>`,
+  `hivectl hives add <hive> --relay <name> --backend <backend> --model <model>`
+  (no `--model` for `bob`, which picks its own),
   or a different `HIVE_SESSION` label per relay.
 - On the hive, the owner sets **Acting as** on the contributor's card to
   **relay decides**. A role chosen there applies to every relay of that login

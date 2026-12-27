@@ -113,7 +113,7 @@ A tracker lists work and is not handed out. An issue is one only when:
 
 The umbrella rules of `hub.contribute_umbrella` also keep an issue back; see the contributor relay page. A merged pull request that did part of an issue does not make it a tracker.
 
-"Let hive decide" on a tracker says how many child issues are still open. It closes when the last one does.
+A tracker whose child issues are still open does not ask: its row reads *Actionable · blocked* and says how many are left (*Waiting for its 12 open child issues (0 of 12 done).*), because it closes when the last one does. Once every child issue is closed the sweep closes the tracker, or — where the hive will not close it by itself — the row asks *All 12 child issues are closed. Close this tracker?* A decomposed parent reads and asks the same.
 
 ## A parked pull request with a red check or a conflict
 
@@ -127,6 +127,8 @@ A pull request can wait on your decision and be red, or in conflict, at the same
 - **What is never offered:** a pull request with a sentinel alert, on hold, in draft, adopted by the hive, in a merge train, opened by somebody other than the hive or an owner, or parked for a reason that says the job already defeated the fixer or is nobody's to fix (`rebase-failed-twice`, `fixer-exhausted:`, `hive-superseder-hard-stop:`, `fork-guard:`); any one of the four keeps back both jobs. A fork nobody here can push is held as before and keeps asking. The check that `needs-human` itself keeps red (`native-queue-policy`) is not a red check here.
 
 `hub.simple_parked_fix` (default `true`, simple workflow only) switches the red-check offer and the deferred row. Set it to `false` with `PUT /api/config/governor/hub` and `{"simple_parked_fix": false}` to keep a parked pull request with a red check off every lane until you answer; a conflict is still offered as a rebase, and the row keeps asking.
+
+**The hive's own stale draft is offered too.** A draft is its author's work in progress and is offered to nobody, with one exception: a draft the hive opened, or one opened under an owner's account, that nothing has moved for `hub.pr_wait_own_draft_idle` (default `30m`, `off` to never offer it). It is unfinished work of the hive's own, so workers are offered it with the job in the title (*Finish this draft: ...*): bring it up to date, finish it and mark it ready for review, or close it with a comment naming the merged pull request that already did its work. A worker's turn restarts the idle clock, and after 5 turns on one head the row asks you instead. A contributor's draft is never offered; the adoption clock is what takes that over.
 
 Each time the hive starts offering a parked head this way it logs one line: `parked pull request offered for a mechanical fix without a person`, with `repo`, `number`, `head`, `instruction` and `kept_question`.
 

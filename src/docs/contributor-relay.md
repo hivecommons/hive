@@ -1454,8 +1454,9 @@ never registers again. Its name is an instance name: unique across all profiles
 and relays, case-insensitively, using letters, digits, `-`, `_` and `.`.
 
 From the Hives overlay (`just contribute-tui`), select a Hive and press `n`.
-The form takes a name, a backend, a model and an optional effort
-(`none|minimal|low|medium|high|xhigh|max|ultra`). It accepts only backends
+The form takes a name, a backend, a model (optional for `bob`, which picks its
+own) and an optional effort (`none|minimal|low|medium|high|xhigh|max|ultra`).
+It accepts only backends
 this machine has passed `just contribute-check <backend>` for, including the
 one `contribute-setup` configured. Before saving, it asks the Hive's
 `/api/contribute/check` whether its model allow-list
@@ -1482,8 +1483,9 @@ Each relay projects its own `AGENT_BACKEND`, `AGENT_MODEL` and
 name as `HIVE_SESSION`, so two relays under one account hold separate task
 slots on the Hive. `contribute-hive-instance` gives these projected values
 precedence over an `AGENT_MODEL` or `AGENT_REASONING_EFFORT` exported in your
-shell, for profiles and relays alike. Two relays on one Hive pull from the
-same queue; the Hive schedules them as it schedules any two relays.
+shell, for profiles and relays alike. A `bob` relay with no saved model ignores
+an exported `AGENT_MODEL` too, because Bob picks its own. Two relays on one
+Hive pull from the same queue; the Hive schedules them as it schedules any two relays.
 
 #### Files, limits, and troubleshooting
 
@@ -1963,7 +1965,7 @@ A relay that holds no GitHub credential of its own — started without `GH_TOKEN
 
 The key never rides in `task_assign`. The task's PR carries `lent_push: true` with `head_repo` and `head_ref`, and its prompt tells the agent to commit and run `$HIVE_FIX_PUSH --pr <repo>#<n>` instead of `git push`. After `task_accepted` the hub sends a `fix_push_credential` frame (`task_id`, `task_gen`, `repo`, `number`, `github_token`, `token_expires_at`), renews it with the heartbeat like any task token, and revokes every key it minted when the task completes, fails, is declined or revoked, or its lease ends. A dropped socket does not end it. When the key cannot be minted the task is withdrawn with a `task_revoke` and the PR goes back without an attempt counted. The relay reports the push on its `task_complete` or `task_failed` as `lent_push_result` (`pushed`, `refused` or `unusable`) with an optional `lent_push_detail`. A relay that cannot use the key it was sent logs the name of the rejected field, never its value, and hands the task back as `unusable` without working on it; the PR returns to the queue with no attempt counted. A refused lent push returns the PR without counting an attempt, books no push hold on the contributor, and is not lent again until the PR's head changes. The rework run record carries `fix_lent_push`, and the Rework queue's in-progress tip says the push uses a key lent by the hive.
 
-Relays advertise `fix_lent_push_v1` with Git 2.31 or newer. The relay substitutes the push command in the prompt and keeps the key in a private, per-task file separate from the primary task's credential. The command pushes new commits to the PR's head branch over HTTPS without force, using the checkout's Git objects but not its Git configuration or hooks. It refuses changes to `.github/workflows/` and asks the contributor to fetch and merge if the remote branch has advanced. This guard covers workflow files only; code invoked by workflows (including composite actions and scripts) can still change, so it does not protect workflow secrets. The lent credential and result file are readable or writable by the agent’s own UID; use lending only for contributors trusted with the repository-scoped key, and treat the reported result as advisory. It reports `refused` to the hub only when GitHub itself refused the push (`[remote rejected]`, a 403, a permission denial or a protected branch); any other failure, such as a DNS or TLS error, a dropped connection, the timeout, an expired key or missing objects in a shallow checkout, writes no result and asks the agent to run the command again. Before relying on lending for fork PRs, verify in a test repository that your GitHub App's repository-scoped token can push to a fork that allows maintainer edits.
+Relays advertise `fix_lent_push_v1` with Git 2.31 or newer. A relay in remote-task mode (`HIVE_CONTRIBUTOR_REMOTE_TASKS=1`, the brokered split of [clanker-isolation.md](clanker-isolation.md)) does not advertise it — the key file and the fix-push record live beside a CLI in the relay's own pod, and in that mode the CLI runs in a task pod — so a PR needing a lent key is never dispatched to one and stays queued for a relay that can push with its own login. The relay substitutes the push command in the prompt and keeps the key in a private, per-task file separate from the primary task's credential. The command pushes new commits to the PR's head branch over HTTPS without force, using the checkout's Git objects but not its Git configuration or hooks. It refuses changes to `.github/workflows/` and asks the contributor to fetch and merge if the remote branch has advanced. This guard covers workflow files only; code invoked by workflows (including composite actions and scripts) can still change, so it does not protect workflow secrets. The lent credential and result file are readable or writable by the agent’s own UID; use lending only for contributors trusted with the repository-scoped key, and treat the reported result as advisory. It reports `refused` to the hub only when GitHub itself refused the push (`[remote rejected]`, a 403, a permission denial or a protected branch); any other failure, such as a DNS or TLS error, a dropped connection, the timeout, an expired key or missing objects in a shallow checkout, writes no result and asks the agent to run the command again. Before relying on lending for fork PRs, verify in a test repository that your GitHub App's repository-scoped token can push to a fork that allows maintainer edits.
 
 Each row shows:
 
@@ -2005,6 +2007,26 @@ The /contribute page shows an **accepted models** notice on its Onboarding tab, 
 The launchers ask the hive the same question before they start anything, through `GET /api/contribute/check`. If every configured hive refuses the model or effort, nothing is started and the terminal shows the accepted models and the request link. A hive that cannot answer, or a relay with no model set yet, gets a note and starts as usual; the check at connect time still applies. The relay sends each hive its own registration token with the question, so a contributor with a model exception is not stopped. `just contribute-setup` only warns, because an exception can be granted only to someone who has registered.
 
 This is the admin's quality floor: a hive doing subtle refactors can require `claude-opus*`/`claude-sonnet*`, while a hive full of `good-first-issue` label work can accept anything, including local Ollama models.
+
+### Model preference
+
+`hub.contribute_model_preference` puts contributors on some models ahead of others for tasks and rework:
+
+```yaml
+hub:
+  contribute_model_preference:
+    - claude-opus-5* claude-fable-5*
+    - claude-sonnet-5* gpt-6*-sol*
+```
+
+- When a worker asks for an item and a worker on a more preferred model is idle, the item is kept for that worker, at most `contribute.round_robin_turn_pass_after` (90 seconds by default). The asker goes on to the next item. If the preferred worker does not take it, anyone may, and it is not kept for a preferred model again for 10 minutes.
+- Only one item is kept per idle worker, so with more work than idle workers everybody still gets some.
+- Among equally preferred models nothing changes: the contributor round-robin decides when it is on, and the first to ask wins when it is off.
+- It works in both workflows. The simple workflow switches the round-robin off but keeps this preference. In the detailed workflow a pull request's own contributor still has its window first.
+- Priority items are never kept back, and reviews are not affected.
+- A role-work (REST) worker sends its model as `model` on the lane listing and on the claim. Without it, the worker counts as not listed.
+
+While a preference is set, the hive log has one line per hand-out, `work handed out by model preference`, with the item, the login, the model and its `rank` (0 is the first group). **Settings → Hub → Model preference → Show who got work** lists the waiting workers, the items kept for one of them and the last 50 hand-outs since the hive started. Group 1 is the most preferred; group 0 is outside the preference, which is where a reviewer-lane worker reads, since it reports no model and reviews are not kept by the preference. The admin MCP reads the same list with `settings_read` section `model_preference` and changes the setting with `contribute.admission`.
 
 ### Minimum reasoning effort
 
@@ -2274,7 +2296,7 @@ HIVE_K8S_RUNTIME_CLASS=kata-qemu just contribute-k8s my-namespace relay.yaml
 
 The value becomes `runtimeClassName` on the pod; unset or empty emits no field. The cluster must already provide the RuntimeClass — `just contribute-k8s` does not create it, and a pod that names a missing class stays unschedulable. Use the class names your cluster installs: Kata Containers installs names such as `kata-qemu` and `kata-clh`, and gVisor's is typically `gvisor`. A value that is not a valid Kubernetes object name (a DNS-1123 subdomain: lowercase letters, digits, `-` and `.`, starting and ending alphanumeric, at most 253 characters), such as `Kata_QEMU`, is refused with a non-zero exit and no YAML on stdout.
 
-The runtime class is one part of an opt-in isolation option. `HIVE_K8S_ISOLATION=hardened` also makes the pod non-root with no service-account token, no capabilities and a read-only root filesystem, and emits a default-deny NetworkPolicy; `just contribute-k8s-brokered` goes further for the reviewer farm worker and keeps the credentials in a separate pod. Both are off by default and described in [clanker-isolation.md](clanker-isolation.md).
+The runtime class is one part of an opt-in isolation option. `HIVE_K8S_ISOLATION=hardened` also makes the pod non-root with no service-account token, no capabilities and a read-only root filesystem, and emits a default-deny NetworkPolicy; `just contribute-k8s-brokered` goes further for the reviewer farm worker and keeps the credentials in a separate pod. `just contribute-k8s-brokered-relay` splits the relay itself the same way ([#26330](https://github.com/hivecommons/hive/issues/26330)): the relay keeps the websocket and every credential in a broker pod, and each task's coding CLI runs in a task pod that holds none. All are off by default and described in [clanker-isolation.md](clanker-isolation.md).
 
 The generated pod sets `CONTRIBUTOR_MODE=headless` because Kubernetes pods have no TTY; interactive tmux mode would stall. Headless mode is currently verified for `claude`, `litellm`, `copilot`, `codex`, `goose`, `cline`, and `agy` (`agy -p`, verified on 1.1.13) — but **`agy` stays out of `just contribute-k8s`'s `HEADLESS_BACKENDS` allowlist regardless**: it signs in through an interactive Google OAuth flow with no API-key mode, and a pod has no way to complete that sign-in even once (unlike the contributor container path, where an operator can attach and run `agy` interactively; with `HIVE_AGY_PERSIST_AUTH=1` that in-container sign-in is kept in a container-only store, while the host agy home is never staged). Headless `agy` is verified only on a host that has already signed in. `opencode` has a verified one-shot invocation (`opencode run "<prompt>"`, [#4970](https://github.com/hivecommons/hive/issues/4970)) but is **not yet** in `just contribute-k8s`'s `HEADLESS_BACKENDS` allowlist: whether `opencode auth login`'s credential file supports non-interactive, unattended use in a fresh pod is unverified, so it currently runs headless on a host that has already signed in, the same posture as `agy`. The Deployment has one replica per registered contributor identity and uses readiness/liveness probes that read the relay's headless status file (`waiting`, `working`, `done` pass; missing/failed state fails).
 
@@ -2705,7 +2727,7 @@ The one place a declaration DOES shape dispatch is the stage-072 contributor nud
 | `mode` | What the hub expects the relay to do, chosen from its DECLARE: `spawn` (parallel sub-session) or `preempt` (park the primary task, fix, resume). |
 | `fix_prs[]` | One entry per PR. Several of the author's PRs failing for the same cause (same check + error signature) arrive coalesced in ONE task. |
 
-**What the relay advertises.** `relay_capabilities` carries `fix_pr_interrupt_v1` (understands the kind — without it the hub never interrupts, the PR gets the GitHub comment only, and queued fixes are still served at `ready` as ordinary tasks) and, when it can run a one-shot headless child beside the interactive pane, `parallel_sessions` with `max_parallel_fixes: N` — the relay's `HIVE_MAX_PARALLEL_FIXES` (default 1; `0` disables parallel fixes and forces preempt mode). The hub clamps `N` to `contribute.max_parallel_fixes` (default 2) and keeps at most that many fix tasks in flight per relay connection — a contributor running several relays can hold that many on each (hivecommons/hive#25905); the rest wait server-side, oldest PR first, human changes-requested before CI-red. The relay also advertises `fix_lent_push_v1` with Git 2.31 or newer outside `--check-admission` mode. It then accepts the `fix_push_credential` frame for a lent rework task and can run `$HIVE_FIX_PUSH`. A relay whose git credential helper provably holds no token (a container started without `GH_TOKEN`) advertises `no_own_github_credential_v1` instead of silently accepting `fix-pr` rework it could never push (hivecommons/hive#26397).
+**What the relay advertises.** `relay_capabilities` carries `fix_pr_interrupt_v1` (understands the kind — without it the hub never interrupts, the PR gets the GitHub comment only, and queued fixes are still served at `ready` as ordinary tasks) and, when it can run a one-shot headless child beside the interactive pane, `parallel_sessions` with `max_parallel_fixes: N` — the relay's `HIVE_MAX_PARALLEL_FIXES` (default 1; `0` disables parallel fixes and forces preempt mode). The hub clamps `N` to `contribute.max_parallel_fixes` (default 2) and keeps at most that many fix tasks in flight per relay connection — a contributor running several relays can hold that many on each (hivecommons/hive#25905); the rest wait server-side, oldest PR first, human changes-requested before CI-red. The relay also advertises `fix_lent_push_v1` with Git 2.31 or newer outside `--check-admission` mode — but not in remote-task mode (`HIVE_CONTRIBUTOR_REMOTE_TASKS=1`), where the lent key has nowhere to live (see "Lending a push key" above). It then accepts the `fix_push_credential` frame for a lent rework task and can run `$HIVE_FIX_PUSH`. A relay whose git credential helper provably holds no token (a container started without `GH_TOKEN`) advertises `no_own_github_credential_v1` instead of silently accepting `fix-pr` rework it could never push (hivecommons/hive#26397).
 
 Set `HIVE_MAX_PARALLEL_FIXES=0` in `~/.config/hive/contributor.env` and restart the relay to disable parallel fixes. `HIVE_FIX_PR_TIMEOUT_MS` can be set in the same file. Values already supplied in the launcher environment take precedence over the file.
 
