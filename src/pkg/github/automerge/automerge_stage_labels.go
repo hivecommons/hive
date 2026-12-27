@@ -121,6 +121,10 @@ type StageLabelPolicy struct {
 	// (governor.labels.stage.adoption.offline_grace, default 30m;
 	// hivecommons/hive#15307).
 	AdoptOfflineGrace time.Duration
+	// DraftTakeover lets the adoption clock run on a contributor's draft
+	// (automerge_draft_takeover.go). On only where the lane that finishes the
+	// hive's copy exists (config.HubConfig.DraftTakeoverEnabled).
+	DraftTakeover bool
 	// AdoptInPlace allows adoption by pushing to the PR's own branch when
 	// GitHub permits (same-repo head or maintainer_can_modify) instead of a
 	// superseding App PR (governor.labels.stage.adoption.in_place, default on).
@@ -759,6 +763,7 @@ func (c *Engine) recordStage(lane, displayRepo, owner, repo string, pr *gh.PullR
 	obs.URL = pr.GetHTMLURL()
 	obs.Body = pr.GetBody()
 	obs.OpenedAt = pr.GetCreatedAt().Time
+	obs.Draft, obs.UpdatedAt = pr.GetDraft(), pr.GetUpdatedAt().Time
 	obs.SharedCIIncident = stageSharedCIIncident(policy, owner, repo, obs.Number, obs.HeadSHA)
 	obs.BaseRedChecks = stageBaseBranchRed(policy, owner, repo, obs.Number, obs.HeadSHA)
 	obs.ForkGuardChecks = stageForkGuard(policy, owner, repo, obs.Number, obs.HeadSHA)
@@ -1777,6 +1782,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			SentinelAlert:        c.sentinelLabelPresent(obs.Labels),
 			AuthorKindByRegistry: kind == authorkind.Clanker && kindRule == authorkind.RuleRegistry,
 		}
+		if !obs.Draft {
+			store.EndDraftTakeover(key)
+		}
 		// The record this pass starts from; the split reads it to keep an
 		// agent's 072 on a pass that lost the head's verdict.
 		prevRec, hadPrev := store.Get(key)
@@ -1792,6 +1800,8 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// human route reads for the same PR (cached per head).
 			pass.HeadChecksGreen = c.headChecksGreen(ctx, tracker, key, obs, now)
 		}
+		var draftAuthorOnline bool
+		pass.DraftTakeover, draftAuthorOnline = c.draftTakeover(ctx, obs, pass, prevRec, policy, now)
 		// classifyStage ran before the author kind was known: split the
 		// author-blocked outcome by kind now (human 071 / clanker 072), and
 		// send an agent author's approved, green fork-workflow-update back to
@@ -2430,6 +2440,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// list "PRs returned to this contributor" from the store alone.
 			store.NoteAuthor(key, obs.Author)
 			store.NoteHold(key, obs.Hold)
+			if pass.DraftTakeover && prevRec.AdoptedBy == 0 {
+				store.StartDraftTakeover(key, obs.HeadSHA, draftAuthorOnline, draftMovedAt(obs))
+			}
 			// The owed clock is time at 072 for this reason on this head:
 			// it starts when that stage is written for the head, and any
 			// pass that sends the head elsewhere clears it, so the next
@@ -2819,7 +2832,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				kind = c.stageAuthorKind(obs, policy, true)
 			}
 			if kind == authorkind.Clanker {
-				if policy.ContributorNudge && !adoptionRetry {
+				if policy.ContributorNudge && !adoptionRetry && !p.facts.PR.Pass.DraftTakeover {
 					n, err := c.nudgeContributor(ctx, store, key, p.prevRec, p.hadPrev, obs, policy, presence, hasPresence, now)
 					result.Comments += n
 					if err != nil && firstErr == nil {

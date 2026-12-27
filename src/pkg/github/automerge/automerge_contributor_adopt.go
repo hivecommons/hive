@@ -237,11 +237,13 @@ func adoptionDue(rec stagelabels.Record, head string, policy StageLabelPolicy, n
 type adoptionWait struct {
 	red  bool
 	asks []string
+	// draft: the head is a draft that stopped moving; nothing was asked for.
+	draft bool
 }
 
 func adoptionWaitFor(obs stageObservation) adoptionWait {
 	checks, asks, _ := nudgeDiagnosisRouted(obs.Reason, obs.Detail, obs.Route)
-	return adoptionWait{red: len(checks) > 0, asks: asks}
+	return adoptionWait{red: len(checks) > 0, asks: asks, draft: obs.Draft}
 }
 
 // stayed is what stayed unresolved after the nudge.
@@ -278,6 +280,16 @@ func adoptionRetryReason(presence ContributorPresence, hasPresence bool) string 
 
 // adoptReasonText is the human-readable half of the adoption note.
 func adoptReasonText(reason string, grace time.Duration, online bool, wait adoptionWait) string {
+	if wait.draft {
+		switch reason {
+		case AdoptReasonGrace:
+			return "nothing has moved this draft for " + formatGrace(grace)
+		case AdoptReasonOffline:
+			return "nothing has moved this draft and your hive is offline"
+		case AdoptReasonUnregistered:
+			return "nothing has moved this draft and no hive of yours is registered here"
+		}
+	}
 	switch reason {
 	case AdoptReasonOffline:
 		return "your hive has been offline since the nudge"
@@ -568,6 +580,9 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 	b.WriteString("**Hive fix agent:** rebase this branch on `")
 	b.WriteString(nonEmpty(obs.BaseRef, "the base branch"))
 	b.WriteString("`, fix the failing checks / review asks, and push to THIS branch. Keep the original author's commits and their `Signed-off-by`; add your own sign-off on your commits. Do not open another PR.\n")
+	if obs.Draft {
+		fmt.Fprintf(&b, "\n**This is a draft:** #%d was unfinished when its author left it. Finish the work and mark this PR ready for review, or close it with a comment naming the merged pull request that already did its work.\n", obs.Number)
+	}
 	if rec.AdoptDiffFence != "" {
 		fmt.Fprintf(&b, "\n**Merge stays manual** (`%s`, carried from #%d): %s. The hive repairs CI here but will not merge this PR; a maintainer reviews and merges it once green. Do not remove the `%s` marker.\n", rec.AdoptDiffFence, obs.Number, nonEmpty(decisionCause(rec.AdoptDiffFence), "the contributor lane's diff fence tripped"), CarriedFenceMarkerPrefix)
 	}
@@ -645,6 +660,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted because GitHub refused the contributor's push to this repository"
 	}
 	switch {
+	case wait.draft:
+		return "adopted after nothing moved the draft for the takeover wait"
 	case wait.red && len(wait.asks) > 0:
 		return "adopted after CI went red and review asks went unaddressed, and the contributor was unavailable"
 	case len(wait.asks) > 0:
@@ -1387,7 +1404,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 	grace := adoptionGrace(rec, policy)
 	appLogin := strings.TrimSpace(c.transport.AppBotLogin())
 	canPushInPlace := false
-	if policy.AdoptInPlace && !requested && !forced {
+	if policy.AdoptInPlace && !requested && !forced && !obs.Draft {
 		// A fork head whose own diff leaves .github/workflows/ alone may be
 		// adopted in place without syncing the base (hivecommons/hive#22751).
 		headEditsWorkflows := err != nil || fence == contributorLaneReasonWorkflowPath
@@ -1702,12 +1719,18 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 			Inputs: claimInputs(prior, map[string]string{"base": obs.BaseRef, "supersedes": strconv.Itoa(number), "head_sha": obs.HeadSHA}),
 		}, func(ctx context.Context) (effects.Result, error) {
 			var apiErr error
-			created, _, apiErr = c.gh.PullRequests.Create(ctx, owner, repo, &gh.NewPullRequest{
+			copyPR := &gh.NewPullRequest{
 				Title: gh.Ptr(nonEmpty(strings.TrimSpace(obs.Title), fmt.Sprintf("Adopt #%d", number))),
 				Head:  gh.Ptr(branch),
 				Base:  gh.Ptr(obs.BaseRef),
 				Body:  gh.Ptr(signAdoptionCopyBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
-			})
+			}
+			if obs.Draft {
+				// Unfinished work: the merge lanes must not take the copy
+				// before a worker finished it (automerge_draft_takeover.go).
+				copyPR.Draft = gh.Ptr(true)
+			}
+			created, _, apiErr = c.gh.PullRequests.Create(ctx, owner, repo, copyPR)
 			if apiErr != nil {
 				return effects.Result{}, effects.NotApplied(apiErr)
 			}

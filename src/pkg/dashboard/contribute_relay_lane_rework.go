@@ -286,9 +286,15 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			continue
 		}
 		rec, hasRec := store.Get(stagelabels.Key(repo, row.Number))
-		if !hasRec {
+		// The hive's own stale draft has no stage: its lane row says what the
+		// job is, and its turns are counted in ownDraftTurns.
+		if !hasRec && (!row.FinishDraft || strings.TrimSpace(row.HeadSHA) == "") {
 			filtered[filterReworkNoRecord]++
 			continue
+		}
+		since := rec.EnteredAt
+		if !hasRec {
+			since = now.Add(-time.Duration(row.AgeMinutes) * time.Minute)
 		}
 		author := nonEmpty(strings.TrimSpace(row.Author), rec.Author)
 		own := author != "" && strings.EqualFold(author, login)
@@ -306,7 +312,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		// Whose turn it is (hivecommons/hive#26265), asked before a hand-out
 		// is spent on the head: the dispatch below asks again and books it.
-		if turn := h.rotationRelayVerdict(c, s.rotationReworkItem(role, repo, row.Number, author, rec.EnteredAt, row.Priority), now); turn.Withheld {
+		if turn := h.rotationRelayVerdict(c, s.rotationReworkItem(role, repo, row.Number, author, since, row.Priority), now); turn.Withheld {
 			filtered[turn.Reason]++
 			continue
 		}
@@ -318,14 +324,14 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[why]++
 			continue
 		}
-		if laneReworkRecentlyDropped(rec.ReworkRequeue, head, now) {
+		if laneReworkRecentlyDropped(rec.ReworkRequeue, head, now) || s.ownDraftTurns().recentlyDropped(s.canonicalLaneRepo(repo), row.Number, head, now) {
 			filtered[filterReworkCooldown]++
 			continue
 		}
 		checks, asks := automerge.ReasonDiagnosis(rec.Reason)
 		item := fixqueue.Item{
 			Repo: repo, Number: row.Number, HeadSHA: head, Title: row.Title, URL: row.URL,
-			OpenedAt: rec.EnteredAt,
+			OpenedAt: since,
 			Cause:    fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
 			Summary:  strings.Join(append(checks, asks...), "; "),
 			Author:   author,
@@ -333,6 +339,8 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		// A parked row's recorded reason is the person's question, never the
 		// worker's job.
 		switch {
+		case row.FinishDraft:
+			item.Cause, item.Summary = fixqueue.Cause{Signature: finishDraftReason}, finishDraftAsk
 		case row.RebaseOnly:
 			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
 		case row.CIOnly:
@@ -364,7 +372,11 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[filterReworkNoLongerOffered]++
 			continue
 		}
-		if why := h.takeLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now); why != "" {
+		if !hasRec {
+			// The lane's re-check above holds a draft's turn limit and idle
+			// clock; booking restarts the clock.
+			s.simpleBookOwnDraftTurn(repo, row.Number, head, now)
+		} else if why := h.takeLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now); why != "" {
 			filtered[why]++
 			continue
 		}
@@ -374,14 +386,18 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		h.rememberFixOwner("", item.Key())
 		h.logger.Info("[contribute-ws] lane rework queued for an idle relay",
-			"username", login, "role", role, "pr", item.Key(), "author", author, "head", shortSHA(head), "reason", rec.Reason)
+			"username", login, "role", role, "pr", item.Key(), "author", author, "head", shortSHA(head), "reason", item.Cause.Signature)
 		// The ordinary boundary dispatch decides from here: push access,
 		// the one-fixer rule against the lane's claims, the PR's live state.
 		msg, _ := h.dispatchFixesHeld([]*ContributorConnection{c}, true)
 		if !h.fixQueueHolds(item.Key()) {
 			// The dispatch dropped the row (its conflict cleared, its head
 			// moved, it closed): no worker got it.
-			h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
+			if !hasRec {
+				s.ownDraftTurns().unbook(s.canonicalLaneRepo(repo), row.Number, head, now)
+			} else {
+				h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
+			}
 		}
 		if msg != nil {
 			return msg, nil

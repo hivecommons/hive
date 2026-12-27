@@ -88,6 +88,13 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 				it.Presence = &StageTrackerPresence{Login: "sam", Kind: presenceKindClanker, State: presenceStateOffline}
 			}), simple: waiting, facts: facts(nil),
 			state: prWaitContributorOffline, owner: "sam", deadline: now.Add(-4*time.Hour + 15*time.Minute), unowned: true},
+		{name: "a heartbeat after the draft last moved moves its clock as it moves the engine's",
+			item: row(20*time.Minute, func(it *StageTrackerItem) {
+				draft(it)
+				seen := ago(10 * time.Minute)
+				it.Presence = &StageTrackerPresence{Login: "sam", Kind: presenceKindClanker, State: presenceStateOffline, LastSeen: seen}
+			}), simple: waiting, facts: facts(nil),
+			state: prWaitContributorOffline, owner: "sam", deadline: now.Add(5 * time.Minute)},
 		{name: "a person's draft with no relay here counts as offline",
 			item:   row(5*time.Minute, func(it *StageTrackerItem) { draft(it); it.AuthorKind = authorKindHuman }),
 			simple: waiting, facts: facts(nil),

@@ -748,6 +748,9 @@ type Record struct {
 	AdoptAskedHead   string    `json:"adopt_asked_head,omitempty"`
 	AdoptAskedAt     time.Time `json:"adopt_asked_at,omitzero"`
 	AdoptAskAnswered bool      `json:"adopt_ask_answered,omitempty"`
+	// DraftTakeoverHead is the head of a contributor's draft the takeover
+	// clock ran out on (draft_takeover.go, hivecommons/hive#27329).
+	DraftTakeoverHead string `json:"draft_takeover_head,omitempty"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or

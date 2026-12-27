@@ -156,6 +156,16 @@ func AutoAdoption(rec stagelabels.Record, head string, clock AdoptionClock, now 
 	return v
 }
 
+// DraftAdoption is AutoAdoption for a contributor's draft. A draft is not
+// nudged, so its clock counts from when it last moved (movedAt). A push GitHub
+// refused does not end the wait early: a draft waits for its author to go on,
+// not for a fix. The sweep and the tracker read this one function
+// (hivecommons/hive#27329).
+func DraftAdoption(head string, movedAt time.Time, clock AdoptionClock, now time.Time, presence ContributorPresence, hasPresence bool) AdoptionVerdict {
+	presence.PushHeld = false
+	return AutoAdoption(stagelabels.Record{NudgeHead: head, NudgeCount: 1, FirstNudgeAt: movedAt}, head, clock, now, presence, hasPresence)
+}
+
 // AskTakeoverAt is when the hive takes a maintainer's pull request over under
 // maintainer_policy: ask because the owner did not answer: the question gets
 // the same wait the author got, counted from when it was put. ok is false when
