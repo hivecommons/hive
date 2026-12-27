@@ -175,7 +175,7 @@ test('the viewer scrolling is never fought: targets move with the window', () =>
   assert.deepStrictEqual(q.scrolls, [64]);
 });
 
-test('the row under the pointer, the focus or an open row menu is the one held', () => {
+test('the row under the pointer, the focus or an open row menu is the one preferred', () => {
   const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
   p.hoverKey = 'o/r/issue#15';
   assert.strictEqual(p.api.capture().cands[0].key, 'o/r/issue#15');
@@ -287,6 +287,87 @@ test('the row the viewer is holding is followed even when the refresh re-sorts i
   p.api.apply();
   assert.deepStrictEqual(p.scrolls, [1520], 'the view follows the menu row down the list');
   assert.strictEqual(p.topOf('o/r/issue#11'), pin.cands[0].top);
+});
+
+test('a row re-sorted by the result of the viewer\'s own action is not chased', () => {
+  // hivecommons/hive#27307: "Let hive decide" finished, its toast appeared,
+  // and the refresh re-sorted the pressed row to the head of the list — the
+  // pin took the pressed row for held and followed it, and the page jumped
+  // thousands of pixels away from where the reader was. The pressed row is
+  // preferred, never held: the rows that stayed in place keep their position.
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  const pin = p.api.capture();
+  assert.strictEqual(pin.cands[0].key, K, 'the pressed row leads while it stays put');
+  assert.strictEqual(pin.cands[0].held, false, 'a pressed row is not held');
+  const stayed = pin.cands[1];
+  const before = p.topOf(stayed.key);
+  // the action's result re-sorted the pressed row to the head of the list
+  p.rows.unshift(p.rows.splice(p.rows.findIndex(r => r.key === K), 1)[0]);
+  assert.ok(p.topOf(K) < STICKY_BOTTOM, 'the re-sorted row left the viewport upwards');
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [80], 'one row\'s worth of shift, not the distance the pressed row was re-sorted by');
+  assert.strictEqual(p.topOf(stayed.key), before, 'the row that stayed in place keeps its position');
+});
+
+// hivecommons/hive#27342: the re-sorted row was told apart by counting order changes over the first
+// five candidates (the pressed row and the visible rows from the top down), which missed these two.
+test('a pressed row re-sorted to below the viewport is not chased', () => {
+  // The pressed row sits under four visible rows and its result moves it fifteen places down: it
+  // crossed none of the rows above it, only the ones below and the neighbours beyond the viewport.
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#14');
+  p.rows.splice(29, 0, p.rows.splice(14, 1)[0]);
+  assert.ok(p.topOf(K) > VIEW_H, 'the re-sorted row left the viewport downwards');
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the rows above the pressed one stayed put');
+  assert.strictEqual(p.topOf('o/r/issue#14'), above);
+});
+
+test('a pressed row re-sorted by only two places is not chased', () => {
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#13';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#12');
+  p.rows.splice(14, 0, p.rows.splice(12, 1)[0]); // now below #14 and #15
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the pressed row moved, the rows above it did not');
+  assert.strictEqual(p.topOf('o/r/issue#12'), above);
+});
+
+test('a pressed row that stays in its place is still the anchor when a row above it grows', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  p.api.capture();
+  const before = p.topOf(K);
+  p.rows.find(r => r.key === 'o/r/issue#13').h = 140; // a visible row above gained its result line
+  p.api.apply();
+  assert.strictEqual(p.topOf(K), before);
+});
+
+test('choosing an action from the row menu ends the following before the result lands', () => {
+  // The menu closes the moment its item is chosen; the refresh that shows
+  // the action's result lands later. Only while the menu is open is its row
+  // followed across a re-sort (hivecommons/hive#27307).
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.setMenu({ items: [{ key: K }] });
+  const pin = p.api.capture();
+  assert.strictEqual(pin.cands[0].held, true, 'the menu row is held while the menu is open');
+  p.api.setMenu(null); // the action was chosen: the menu closed
+  p.api.apply();       // the menu leaving the DOM re-measures: the held ends with it
+  const stayed = pin.cands[1];
+  const before = p.topOf(stayed.key);
+  p.rows.unshift(p.rows.splice(p.rows.findIndex(r => r.key === K), 1)[0]);
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [80], 'the closed menu\'s row is not chased either');
+  assert.strictEqual(p.topOf(stayed.key), before, 'the row that stayed in place keeps its position');
 });
 
 test('a row that only grows is still followed: growing does not change order', () => {
