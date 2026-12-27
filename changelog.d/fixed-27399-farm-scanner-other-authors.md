@@ -1,1 +1,0 @@
-- A scanner started with `bin/reviewer-farm.sh` no longer takes pull requests that somebody else opened. It may not push to them, so each turn ended with the pull request parked as `needs-human` for every worker. They stay on the lane for a worker that can push. Restart a running farm to pick this up. ([#27399](https://github.com/hivecommons/hive/issues/27399))
