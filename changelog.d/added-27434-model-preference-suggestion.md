@@ -1,0 +1,1 @@
+- Settings → Hub → Model preference → Show who got work now also shows the order this hive's own contributor stats would suggest, next to the groups you set. It is information only and does not change who gets work (#27434).

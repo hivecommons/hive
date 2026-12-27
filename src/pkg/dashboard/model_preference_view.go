@@ -51,6 +51,9 @@ type modelPreferenceView struct {
 	Kept           []modelPreferenceKept    `json:"kept"`
 	// Recent is newest first, since the hive started.
 	Recent []modelPreferenceHandOut `json:"recent"`
+	// Suggested is where the hive's own stats would put each model. Shown to
+	// the owner only; no work is handed out by it.
+	Suggested []modelPreferenceSuggestion `json:"suggested"`
 }
 
 // modelPreferenceGroup turns a rank (config.ModelPreferenceRank) into the
