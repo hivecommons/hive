@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.11)
+
+### Fixed
+
+- A draft pull request left by an ended task is no longer given to two workers at once, one fixing the draft and one working its issue, and an issue the live check refuses keeps its place for a preferred model instead of going to an unlisted one (#27488).
+
 ## 2026-12-27 (v6.443.10)
 
 ### Fixed
