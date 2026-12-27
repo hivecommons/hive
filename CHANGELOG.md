@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.7)
+
+### Fixed
+
+- The contributor model preference now compares idle relays of every role for a pull request's rework too, so a returned pull request is no longer handed to an unlisted model in one role while a relay on a preferred model that could push the fix waits in another ([#27426](https://github.com/hivecommons/hive/issues/27426)).
+- Relays get their answer quickly again when new issues have just been filed: the hive now remembers whether a new issue is still held for its owner instead of asking GitHub about it on every relay scan ([#27460](https://github.com/hivecommons/hive/issues/27460)).
+- Fleet reports the hub files for a hive outside the report repository's organization keep their labels, so a review-stall report stays parked for an owner and closes when the hive recovers, and its review queue depth counts the heads waiting for a reviewer instead of saying 0 ([#27467](https://github.com/hivecommons/hive/issues/27467)).
+
+## 2026-12-27 (v6.443.6)
+
+### Fixed
+
+- Model rankings now count fixes made before the first review, such as repairs of failing checks, so a pull request only counts as passed on the first try when it needed no fix after it was ready for review; stored results of the last 30 days are checked again in the background (#27443).
+
 ## 2026-12-27 (v6.443.5)
 
 ### Fixed
