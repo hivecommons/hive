@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.22)
+
+### Fixed
+
+- A pull request the hive parked after 5 worker turns is offered to workers again when it starts to conflict with its base afterwards, instead of waiting for a person to send it back. ([#27386](https://github.com/hivecommons/hive/issues/27386))
+- Settings text boxes that take one entry per line show saved entries on separate lines again; before, the box showed them as one line and the next edit saved them as one entry ([#27389](https://github.com/hivecommons/hive/issues/27389)).
+- A changes-requested review now answers a pull request the hive parked after its worker turns ran out: the hive takes its own `needs-human` off and offers the pull request to workers again, instead of ignoring the review. ([#27396](https://github.com/hivecommons/hive/issues/27396))
+- A priority pull request that gave up the refresh slot of its base now waits its turn like any other until its head changes, so two priority pull requests that cannot merge in time no longer swap the slot between them while ordinary ones wait (hivecommons/hive#27404).
+- A UID map that exists but is corrupt or unreadable now logs a warning with the path and cause, instead of only reporting that no UID map was found before agents share the dev UID ([#27405](https://github.com/hivecommons/hive/issues/27405)).
+
+## 2026-12-27 (v6.442.21)
+
+### Fixed
+
+- A pull request that gave up the refresh slot of its base now waits until every pull request opened before that moment had its turn, so two pull requests can no longer swap the slot between them for hours while approved ones wait (hivecommons/hive#27268).
+
+## 2026-12-27 (v6.442.20)
+
+### Changed
+
+- Two more waiting pull requests now move on their own. With `auto_merge.ci_rerun.enabled` on, the hive re-runs the failed jobs of another bot's red pull request (up to `max_per_head` times, default 2) and then waits for the bot's next run. Under `governor.labels.stage.adoption.maintainer_policy: ask`, a question about a maintainer's pull request that nobody answers for as long as the author was given ends in the hive adopting it, and one comment on the pull request and its row say when; set `never` to keep the hive off maintainers' pull requests ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
+## 2026-12-27 (v6.442.19)
+
+### Fixed
+
+- `v7 Sync` pins the external Crux module to the exact tip commit of `hivecommons/crux` `main` instead of `go get crux@main`. The Go module proxy caches branch names, so a sync that ran soon after a Crux port merged built against the commit before the port and failed ([#27380](https://github.com/hivecommons/hive/issues/27380)).
+- The contributor model preference now compares idle workers of every role that can take an issue, so a worker on a preferred model that has no role is no longer passed over for an unlisted model in the scanner role ([#27391](https://github.com/hivecommons/hive/issues/27391)).
+- A scanner started with `bin/reviewer-farm.sh` no longer takes pull requests that somebody else opened. It may not push to them, so each turn ended with the pull request parked as `needs-human` for every worker. They stay on the lane for a worker that can push. Restart a running farm to pick this up. ([#27399](https://github.com/hivecommons/hive/issues/27399))
+
 ## 2026-12-27 (v6.442.18)
 
 ### Fixed
