@@ -406,3 +406,26 @@ func TestClientChatPostConfirmed(t *testing.T) {
 		t.Fatalf("failed send = %v", err)
 	}
 }
+
+// TestNewClientDefaultSkipsProxy pins that the default client never sends
+// Quorum calls through HTTP_PROXY. The token and meeting content travel in
+// clear text, and in pod mode Quorum is on a pod IP, which Go does not
+// exempt from the proxy the way it exempts loopback (#27251).
+func TestNewClientDefaultSkipsProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+	c := NewClient("http://10.0.0.5:8477", "tok", nil)
+	tr, ok := c.http.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("default client transport = %T, want *http.Transport", c.http.Transport)
+	}
+	if tr.Proxy != nil {
+		req, _ := http.NewRequest(http.MethodPost, "http://10.0.0.5:8477/mcp", nil)
+		u, _ := tr.Proxy(req)
+		t.Fatalf("default client has a proxy func (resolves to %v); want none", u)
+	}
+
+	own := &http.Client{}
+	if got := NewClient("http://127.0.0.1:1", "tok", own); got.http != own {
+		t.Fatal("NewClient replaced a caller-supplied http.Client")
+	}
+}

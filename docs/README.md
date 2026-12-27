@@ -41,6 +41,7 @@ Proposals and designs here are not commitments; check each page for its status.
 - [RFC #23833: More contributor backends, headless-first](rfc-23833-more-contributor-backends.md)
 - [RFC #25283: Contributor MCP — official easy way for external agents to work Hive tasks](rfc-25283-contributor-mcp.md)
 - [RFC #25721: A consistent, predictable issue-to-merge stage ladder](rfc-25721-consistent-issue-to-merge-ladder.md)
+- [RFC #27251: Run Quorum in its own pod](rfc-27251-quorum-pod.md)
 - [RFC #24265: Reduce human involvement in the merge and decision loop](rfc-24265-delegate-operator-merge-loop.md)
 - [RFC #24999: Local model server and budget declaration for relays](rfc-24999-local-model-and-budget.md)
 - [RFC #22969: Adaptive Experience System part 1 — Hive Skins, experience layers and the skin marketplace](rfc-22969-adaptive-experience-skins.md)

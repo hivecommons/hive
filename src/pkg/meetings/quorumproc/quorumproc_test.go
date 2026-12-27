@@ -473,3 +473,24 @@ func TestStopBeforeStart(t *testing.T) {
 	}
 	s.Stop()
 }
+
+// TestHealthClientSkipsProxy pins that health checks never go through
+// HTTP_PROXY, which Go does not bypass for a pod IP (#27251).
+func TestHealthClientSkipsProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+	s, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", RuntimeDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	tr, ok := s.client.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("health client transport = %T, want *http.Transport", s.client.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Fatal("health client has a proxy func; want none")
+	}
+	if s.client.Timeout != s.opts.HealthTimeout {
+		t.Fatalf("health timeout = %v, want %v", s.client.Timeout, s.opts.HealthTimeout)
+	}
+}
