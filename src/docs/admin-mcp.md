@@ -2382,8 +2382,11 @@ the saved state after a successful write.
 
 `dashboard.effective_models` changes **Settings → Dashboard → Model effectiveness
 rank** through the owner-only `PUT /api/config/dashboard`. Pass one or more of
-`min_merged_prs` and `min_runs` (0–1000), or `half_life_days` (0–365). Only named
-fields are saved. Zero uses the environment or default for the minimums and
+`min_merged_prs` and `min_runs` (0–1000), `half_life_days` (0–365), or
+`router_aliases` (an object of router alias to model). Only named fields are
+saved. `router_aliases` replaces the whole list, so send the aliases to keep too;
+`{}` clears it. Read the saved list with `settings_read` section `dashboard`.
+Zero uses the environment or default for the minimums and
 disables recency weighting for detailed ranking scores.
 
 The preview shows the saved settings and verdict changes on the same data for

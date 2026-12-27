@@ -50434,6 +50434,14 @@
               "minimum": 0,
               "maximum": 365
             }
+          },
+          {
+            "name": "router_aliases",
+            "in": "query",
+            "description": "JSON object of router alias to model. Replaces the whole list; an empty object clears it.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
