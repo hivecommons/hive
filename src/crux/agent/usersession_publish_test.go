@@ -31,6 +31,7 @@ type pushGitCall struct {
 // pushFixture is a runtime whose bundle step and hive-side git are fakes.
 type pushFixture struct {
 	r          *UserSessionRuntime
+	priv       *fakePriv
 	minter     *fakeWorkspaceMinter
 	gitCalls   []pushGitCall
 	streams    []fakePrivCall
@@ -42,17 +43,26 @@ type pushFixture struct {
 	// minted is set when the token was minted before the session's bundle
 	// step ran.
 	minted bool
+	// mintedByCheck is set when the token was minted before the Workflows
+	// provenance check ran.
+	mintedByCheck bool
 }
 
 func newPushFixture(t *testing.T) *pushFixture {
 	t.Helper()
-	r, _ := newTestSessionRuntimeWithPriv(t, sessionLifecycleTmux(""), sessionSecretEnv)
+	r, p := newTestSessionRuntimeWithPriv(t, sessionLifecycleTmux(""), sessionSecretEnv)
 	t.Setenv(userSessionWorkspaceDirEnv, filepath.Join(t.TempDir(), "workspace"))
 	if err := os.MkdirAll(userSessionWorkspaceRoot(), userSessionWorkspaceParentMode); err != nil {
 		t.Fatal(err)
 	}
-	f := &pushFixture{r: r, minter: &fakeWorkspaceMinter{token: testPushToken}}
+	f := &pushFixture{r: r, priv: p, minter: &fakeWorkspaceMinter{token: testPushToken}}
 	r.cloneMinter = f.minter
+	p.handler = func(c fakePrivCall) (bool, []byte, error) {
+		if len(c.argv) > 2 && (c.argv[2] == userSessionPushWorkflowsOwnScript || c.argv[2] == userSessionPushWorkflowsCleanScript) && len(f.minter.repos) != 0 {
+			f.mintedByCheck = true
+		}
+		return false, nil, nil
+	}
 	r.privStream = func(_ context.Context, user string, stdout io.Writer, argv ...string) ([]byte, error) {
 		f.streams = append(f.streams, fakePrivCall{user: user, argv: argv})
 		if len(f.minter.repos) != 0 {

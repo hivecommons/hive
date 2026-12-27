@@ -1068,10 +1068,18 @@ importance:
   helper or symlink cannot capture the token or redirect the push.
   The token asks for GitHub's Workflows permission only when a hive owner
   publishes a session that was never shared (one with no recorded sharing
-  history counts as shared), so on GitHub neither a read-write user nor a
-  shared session can push a workflow file through a publish. GitHub enforces
-  that refusal, not the hive: on another forge, such as Forgejo, what the push
-  token may change is up to how the operator set up that token. See
+  history counts as shared) and the hive can show that the session's branch
+  and worktree are its own uid's work alone: the loose branch ref is owned by
+  that uid and still names the commit that was bundled, every file in the
+  worktree is that uid's and none is group-writable, and the worktree is
+  clean on its own branch. That check exists because every session of a
+  repository shares its clone through the sessions group, so another session
+  can write a session's branch ref or worktree; without the check a
+  read-write user with their own session on the same repository could ride an
+  owner's publish. When the hive cannot show it, the push falls back to the
+  contributor tier. GitHub enforces that refusal, not the hive: on another
+  forge, such as Forgejo, what the push token may change is up to how the
+  operator set up that token. See
   [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 - **Resume ids** never start with `-` and a resume command may carry only the
   vendor binary, a fixed set of resume words and a flag-free id, so a planted
