@@ -3571,7 +3571,8 @@ request is parked at 085 as
 *required* check on an approved head (`check-cancelled:rerun`) is not governed
 by this switch.
 
-While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
+While a re-run is going the row reads *CI · re-running a check* in the Activity
+Monitor (`ci-rerun:running`). If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
