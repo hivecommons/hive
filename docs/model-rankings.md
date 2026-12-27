@@ -200,6 +200,13 @@ same pull request, by anyone, pushed one within 24 hours; any other rework run
 that pushed nothing is in neither count. The rework factor applies only from 10
 rework runs that pushed or missed a fix; below that it is left out. Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
 
+A pull request passed on the first try when nobody had to fix it after it was
+ready for review: no review asked for changes, and no commit was written
+between that moment and the merge. Work done while it was a draft, merges from
+the base branch and the changelog commits of github-actions do not count.
+Pull requests of the last 30 days that were measured before this rule are
+checked again in the background, a few per pass.
+
 A row is ranked only when it meets the sample minimums (`dashboard.effective_models.min_merged_prs`, default 5, and `min_runs`, default 0). Rows under them are listed under **Not enough data yet**. Rows with an unknown model are listed but never ranked.
 
 ## Runs that opened no PR, and rework runs (#24302)

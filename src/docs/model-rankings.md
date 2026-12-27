@@ -135,7 +135,7 @@ has one model for all time, so do not list one that has served several models.
 ## The score
 
 A model row's score is the Wilson 95% lower bound of its first-pass merge
-rate (merged without a review-requested fix round), multiplied by one minus
+rate (nobody had to fix it after it was ready for review, see below), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
 its nothing-to-ship rate (completed runs that gave up or named the wrong
 branch: no pull request and no conclusion, see below), and by one minus the
@@ -147,6 +147,13 @@ does not prove that the earlier run could have made it. Wilson bounds are pessim
 purpose: a perfect record over a handful of PRs or runs scores below a
 near-perfect record over many, and the bounds use the same 95% confidence
 level everywhere.
+
+A pull request passed on the first try when nobody had to fix it after it was
+ready for review: no review asked for changes, and no commit was written
+between that moment and the merge. Work done while it was a draft, merges from
+the base branch and the changelog commits of github-actions do not count.
+Pull requests of the last 30 days that were measured before this rule are
+checked again in the background, a few per pass.
 
 Failure attribution changes which failures enter the failure factor. In the
 default `model` mode only task failures the model earned are charged;
