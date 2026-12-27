@@ -54,8 +54,8 @@ var difficultyLabelBuckets = map[string]string{
 	"complexity/complex": difficultyHard,
 	"size/xs":            difficultyEasy,
 	"size/s":             difficultyEasy,
-	"size/m":             difficultyMedium,
-	"size/l":             difficultyHard,
+	"size/m":             difficultyEasy,
+	"size/l":             difficultyMedium,
 	"size/xl":            difficultyHard,
 	"size/xxl":           difficultyHard,
 }
