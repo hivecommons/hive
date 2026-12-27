@@ -1577,7 +1577,7 @@ func authorUpdateLapsed(rec stagelabels.Record, head string, policy StageLabelPo
 		return false
 	}
 	wait := stagelabels.Dwell(stagelabels.ReturnedToContributor, policy.Dwell)
-	if wait > 0 && rec.ForkRehomeRefused(head) && !rec.AdoptionLive(head) && rec.NudgeHead == head && !rec.NudgeStart().IsZero() {
+	if wait > 0 && rec.ForkRehomeRefused(head) && !rec.AdoptionLive(head) && rec.TakeoverClock().Head == head && !rec.TakeoverClock().Since.IsZero() {
 		return false
 	}
 	if wait <= 0 {
@@ -2816,7 +2816,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// superseded: no "fix your CI" nudge, no adoption — there is
 			// nothing to fix, and adopting it would land the issue twice.
 			// Its one notice is the duplicate-fix sweep's gated comment.
-			if rec, ok := store.Get(key); !ok || rec.NudgeHead != obs.HeadSHA {
+			if rec, ok := store.Get(key); !ok || rec.TakeoverClock().Head != obs.HeadSHA {
 				c.info("stage labels: 07x duplicate held without interrupt", "stage", want.Stage.String(), "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "duplicate_of", dup)
 			}
 		} else if !hasLabel(obs.Labels, delegatedecision.LabelAdoptSupersede) && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor || adoptionRetry) && (policy.ContributorNudge || policy.Adoption) {

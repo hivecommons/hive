@@ -1071,13 +1071,11 @@ func delegatedAdvisoryChecklist(labels []string, body string) *delegatedecision.
 }
 
 // delegatedAdoptionGraceElapsed reads the stage store: adoption at the PR's
-// nudged head came due and the engine held it (hivecommons/hive#15038).
+// waiting head came due and the engine held it (hivecommons/hive#15038).
 func (s *Server) delegatedAdoptionGraceElapsed(repoFull string, number int) bool {
 	rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repoFull, number))
-	if !ok || rec.NudgeHead == "" {
-		return false
-	}
-	return rec.AdoptionBlocked(rec.NudgeHead) != ""
+	head := rec.TakeoverClock().Head
+	return ok && head != "" && rec.AdoptionBlocked(head) != ""
 }
 
 // delegatedSentinelReason is the sentinel reason the decider and its comment

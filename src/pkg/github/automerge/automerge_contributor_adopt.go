@@ -74,9 +74,9 @@ var adoptHiveRunPattern = regexp.MustCompile(`(?im)^\s*Hive-Run\s*:\s*(?:[\w.-]+
 // The number must end before the note starts.
 var adoptRefsNotePattern = regexp.MustCompile(`(?im)^[ \t]*refs[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)[^\w\r\n][^\r\n]*\r?$`)
 
-// adoptionGrace returns the grace that applies to the record's first nudge.
+// adoptionGrace returns the grace that applies to the record's takeover clock.
 func adoptionGrace(rec stagelabels.Record, policy StageLabelPolicy) time.Duration {
-	if rec.NudgeOnline {
+	if rec.TakeoverClock().Online {
 		if policy.GraceOnline > 0 {
 			return policy.GraceOnline
 		}
@@ -1075,7 +1075,11 @@ func ForkNotAdoptedComment(obs stageObservation, reason string, sat time.Duratio
 func forkNotAdoptedComment(obs stageObservation, reason string, sat time.Duration, block forkUpdateBlock) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s head=%s reason=%s -->\n", AdoptionStalledMarker, obs.HeadSHA, reason)
-	fmt.Fprintf(&b, "Head `%s` has waited on its author at `%s` for %s since the nudge (lane reason `%s`). The hive did not adopt it: it cannot push to this fork's branch, and it does not move a fork's commits into this repository for this head.\n\n", shortSHA(obs.HeadSHA), stagelabels.ReturnedToContributor.Label(), formatSat(sat), nonEmpty(obs.LaneReason, obs.Reason))
+	since := "since the nudge"
+	if obs.Draft {
+		since = "since the draft last moved"
+	}
+	fmt.Fprintf(&b, "Head `%s` has waited on its author at `%s` for %s %s (lane reason `%s`). The hive did not adopt it: it cannot push to this fork's branch, and it does not move a fork's commits into this repository for this head.\n\n", shortSHA(obs.HeadSHA), stagelabels.ReturnedToContributor.Label(), formatSat(sat), since, nonEmpty(obs.LaneReason, obs.Reason))
 	b.WriteString("**Blocker:** ")
 	b.WriteString(forkRehomeBlockerTextFor(obs, block))
 	b.WriteString("\n\n")
@@ -1480,7 +1484,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			store.MarkAdoptedForReview(key, obs.HeadSHA)
 		}
 		c.recordContributorAbandon(ctx, obs, reason, 0, now)
-		body := AdoptionInPlaceComment(obs, policy.HiveID, reason, grace, rec.NudgeOnline) + adoptionFenceNote(mergeFence)
+		body := AdoptionInPlaceComment(obs, policy.HiveID, reason, grace, rec.TakeoverClock().Online) + adoptionFenceNote(mergeFence)
 		if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
 			c.warn("stage labels: adoption comment failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 			return 0, err
@@ -1489,7 +1493,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		return 1, nil
 	}
 
-	online := rec.NudgeOnline
+	online := rec.TakeoverClock().Online
 	if forced && hasPresence {
 		// The forced note tells an online author the maintainer took over.
 		online = presence.Online
@@ -3830,10 +3834,10 @@ func (c *Engine) supersedeRefusedFork(ctx context.Context, store *stagelabels.St
 // the number of comments posted.
 func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, now time.Time) (adoptionEscape, int, error) {
 	rec, ok := store.Get(key)
-	if !ok || obs.HeadSHA == "" || !rec.ForkRehomeRefused(obs.HeadSHA) || rec.AdoptionLive(obs.HeadSHA) || rec.NudgeHead != obs.HeadSHA {
+	if !ok || obs.HeadSHA == "" || !rec.ForkRehomeRefused(obs.HeadSHA) || rec.AdoptionLive(obs.HeadSHA) || rec.TakeoverClock().Head != obs.HeadSHA {
 		return adoptionEscape{}, 0, nil
 	}
-	start := rec.NudgeStart()
+	start := rec.TakeoverClock().Since
 	wait := stagelabels.Dwell(stagelabels.ReturnedToContributor, policy.Dwell)
 	reason := stagelabels.LaneReasonAdoptionStalledPrefix + adoptStallForkRehomeRefused
 	// since is when the author's turn began: the nudge, or a person's

@@ -61,6 +61,9 @@ func TestDraftTakeoverAdoptsAnIdleContributorDraft(t *testing.T) {
 	if !ok || rec.AdoptedBy != 90 || rec.AdoptedInPlace() || rec.DraftTakeoverHead != "aaa" {
 		t.Fatalf("record = %+v", rec)
 	}
+	if rec.NudgeCount != 0 || rec.NudgeHead != "" || !rec.LastNudgeAt.IsZero() {
+		t.Fatalf("record counts a nudge nobody was sent: %+v", rec)
+	}
 	if n := nudgeComments(h.api); len(n) != 0 {
 		t.Fatalf("a draft's author is not nudged: %v", n)
 	}

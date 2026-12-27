@@ -316,7 +316,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[turn.Reason]++
 			continue
 		}
-		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.NudgeHead)
+		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.TakeoverClock().Head)
 		if h.simpleWorkflow() {
 			rec.ReworkRequeue = h.simpleCountSinceDecision(stagelabels.Key(repo, row.Number), rec.ReworkRequeue)
 		}
