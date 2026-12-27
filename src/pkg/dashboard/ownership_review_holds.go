@@ -650,10 +650,14 @@ func reviewDeciderWaitReason(decider string, since, now time.Time) string {
 	return "Waits on " + decider + reviewDeciderAskedPhrase + reviewDeciderDate(since, now)
 }
 
+// reviewDeciderLapsedPhrase is in every reviewDeciderLapsedReason;
+// stageTrackerAskedLogin reads it back.
+const reviewDeciderLapsedPhrase = " has not answered since "
+
 // reviewDeciderLapsedReason is the your-turn reason once the decider has had
 // the question for reviewDeciderAnswerWindow.
 func reviewDeciderLapsedReason(decider string, since, now time.Time) string {
-	return "Hive's review needs a human decision: " + decider + " has not answered since " + reviewDeciderDate(since, now)
+	return "Hive's review needs a human decision: " + decider + reviewDeciderLapsedPhrase + reviewDeciderDate(since, now)
 }
 
 // reviewDeciderWaiting reports a waiting decision reviewDeciderOwnership

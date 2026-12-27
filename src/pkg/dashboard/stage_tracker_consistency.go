@@ -201,6 +201,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
 	personClaimStall := s.personClaimWindow()
+	var swarm reviewSwarmState
+	if s != nil && s.deps != nil {
+		swarm.selfLogins, _ = reviewDeciderLoginsFor(s.deps.Config)
+	}
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
@@ -215,6 +219,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			} else {
 				it.DecisionNeeded = decisionForOwed(*it, simple.Why)
 			}
+		}
+		if simple.NeedsDecision {
+			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
+			simple.WaitsFor = stageTrackerAskedLogin(*it, simple, swarm.ignoredDeciderMention, now)
 		}
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)
@@ -369,6 +377,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 		}
 		kept := *s
 		kept.NeedsDecision, kept.Marker, kept.Why, kept.Approve = mine.NeedsDecision, mine.Marker, mine.Why, mine.Approve
+		kept.SendBack, kept.WaitsFor = mine.SendBack, mine.WaitsFor
 		kept.Blocked = mine.Blocked
 		if mine.Blocked {
 			kept.Fact = mine.Fact
@@ -895,6 +904,31 @@ func stageTrackerOffersDecision(d *StageTrackerDecision) bool {
 	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
 		return o.Enabled && (strings.HasPrefix(o.Action, "decide:") || o.Action == decisionActionAcceptTriage)
 	})
+}
+
+// stageTrackerOffersDirection reports a decision a person can send back with a
+// note now.
+func stageTrackerOffersDirection(d *StageTrackerDecision) bool {
+	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
+		return o.Enabled && o.Action == decisionActionDirection
+	})
+}
+
+// stageTrackerAskedLogin is the one person the review's own question names, ""
+// when it names nobody or several, or once that person has had it for
+// reviewDeciderAnswerWindow: then the row asks everybody. It reads only the
+// question the verdict recorded: a login in a reviewer's summary is not who is
+// asked. The dashboard owner counts like anybody else here, because the page
+// is read by more people than the owner.
+func stageTrackerAskedLogin(it StageTrackerItem, simple StageTrackerSimple, ignored func(string) bool, now time.Time) string {
+	a := it.ReviewActivity
+	if it.Kind != "pr" || simple.Fact != simpleFactAsksPerson || a == nil || a.Since == nil || now.Sub(*a.Since) >= reviewDeciderAnswerWindow {
+		return ""
+	}
+	if o := it.Ownership; o != nil && o.YourTurn && strings.Contains(o.Reason, reviewDeciderLapsedPhrase) {
+		return ""
+	}
+	return reviewQuestionDecider(a.Blocker, it.Author, ignored)
 }
 
 // decisionForOwed is the generic ask, for a row that needs a person and
