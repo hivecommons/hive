@@ -198,14 +198,17 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 		return false, ""
 	}
 	full := h.server.canonicalLaneRepo(repo)
+	// Every refusal below logs one line and keeps the ask.
+	log := func(why string) (bool, string) {
+		if h.logger != nil {
+			h.logger.Info("[contribute-ws] verified report: issue not closed; the owner is asked", "repo", full, "number", number, "reason", why)
+		}
+		return false, why
+	}
 	// Before any forge read: an untrusted report costs nothing and closes
 	// nothing.
 	if !h.verifiedCloseReporterTrusted(reporter) {
-		if h.logger != nil {
-			h.logger.Info("[contribute-ws] verified report: issue not closed; the owner is asked", "repo", full, "number", number,
-				"reason", "the report is not from the hive, an owner's worker or a contributor at the "+verifiedCloseMinTier+" tier or above")
-		}
-		return false, "the report is from a worker below the " + verifiedCloseMinTier + " tier"
+		return log("the report is not from the hive, an owner's worker or a contributor at the " + verifiedCloseMinTier + " tier or above")
 	}
 	forge := h.verifiedCloseForge
 	if forge == nil {
@@ -219,12 +222,6 @@ func (h *ContributeWSHub) closeIssueOnVerifiedReport(repo string, number int, re
 		if r.Number > 0 {
 			refs = append(refs, r)
 		}
-	}
-	log := func(why string) (bool, string) {
-		if h.logger != nil {
-			h.logger.Info("[contribute-ws] verified report: issue not closed; the owner is asked", "repo", full, "number", number, "reason", why)
-		}
-		return false, why
 	}
 	if len(refs) == 0 {
 		return log("the report names no pull request")

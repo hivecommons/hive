@@ -177,3 +177,43 @@ func TestAPullRequestRedOnItsBaseWaitsForTheBase(t *testing.T) {
 		t.Fatalf("an ordinary report = %+v, want the owner asked", v)
 	}
 }
+
+// The base going red under a live holder is the #27293 scenario itself: the
+// holder is remediating the row, so the wait for the base is not put on it —
+// a row that reads both remediating and blocked asks two things at once. Once
+// nobody holds the head, the same report waits for the base as above.
+func TestTheBaseRedWaitIsNotPutOnALiveHeldPullRequest(t *testing.T) {
+	s := stallFallbackServer(t, &stallFallbackGH{})
+	simpleMode(s, true)
+	it, claims := baseRedPR(nil), s.clankerLaneClaims()
+	rec := clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeNoWorkNeeded, At: time.Now(),
+		Reason: "all five failing checks trace to the untagged-control ratchet, which fails on v6 too (#27293); this diff changes no dashboard file"}
+	if !claims.recordNoWork(it.Repo, it.Number, rec) {
+		t.Fatal("not recorded")
+	}
+	if v := s.simpleReworkLaneVerdict(it, claims); v.withheldReason != fixingWithheldBaseRed {
+		t.Fatalf("verdict = %+v, want withheld for the base", v)
+	}
+	// The live-holder pass runs before this one and names the holder on the
+	// row; the wait must not override it.
+	held := it
+	held.LiveHolder = &StageTrackerLiveHolder{Login: "clubanderson", Role: "scanner", Source: stageTrackerLiveHolderClaimSource}
+	items := []StageTrackerItem{held}
+	s.stageTrackerApplyWorkerFindings(items, time.Now())
+	if items[0].baseRedWait != "" {
+		t.Fatalf("a live-held row waits for the base: %q", items[0].baseRedWait)
+	}
+	resp := StageTrackerResponse{Items: items}
+	s.stageTrackerApplyConsistency(&resp)
+	if row := resp.Items[0].Simple; row.Marker == simpleMarkerBlocked || strings.HasPrefix(row.Why, "Waiting for v6") {
+		t.Fatalf("a live-held row says it waits for the base: %+v", *row)
+	}
+	consistencyInvariants(t, "base red, held", resp.Items[0])
+
+	// The holder gone, the same head waits for the base.
+	items = []StageTrackerItem{it}
+	s.stageTrackerApplyWorkerFindings(items, time.Now())
+	if items[0].baseRedWait == "" {
+		t.Fatal("an unheld row does not wait for the base")
+	}
+}

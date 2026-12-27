@@ -419,14 +419,19 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			if deferQuestion && v.parkedFix != "" && v.withheldReason != completionVerdictNeedsDecision && !parkedPersonOnly(*it) {
 				it.ParkedFix = v.parkedFix
 			}
-			// Red only because its base is: the row says what it waits for. A
-			// pull request parked on a person keeps its own question.
-			if v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
-				it.baseRedWait = v.detail
-			}
 		}
 		if it.LiveHolder != nil {
 			continue
+		}
+		if it.Kind == "pr" && v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
+			// Red only because its base is: the row says what it waits for. A
+			// pull request parked on a person keeps its own question, and one
+			// a live holder works on reads as claimed until the holder is
+			// done (the base going red under a holder is the #27293
+			// scenario), so the wait is recorded only for a head nobody
+			// holds: a row both remediating and blocked would ask two things
+			// at once.
+			it.baseRedWait = v.detail
 		}
 		finding, done := "", false
 		switch it.Kind {
