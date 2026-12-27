@@ -139,19 +139,20 @@ func TestRelayMCPDoesNotStartInsideAnAgent(t *testing.T) {
 // recipesWithoutHivectl are the `just contribute-*` recipes that do not run
 // hivectl, so `hivectl mcp` cannot offer them, each with the reason.
 var recipesWithoutHivectl = map[string]string{
-	"contribute-browse":        "opens The Commons in a web browser",
-	"contribute-check":         "checks an AI tool; the backends tools cover it",
-	"contribute-check-backend": "checks an AI tool; the backends tools cover it",
-	"contribute-k8s":           "writes a Kubernetes manifest, not a relay on this computer",
-	"contribute-k8s-brokered":  "runs relays on Kubernetes, not on this computer",
-	"contribute-mlx":           "runs a local model",
-	"contribute-mlx-serve":     "runs a local model server",
-	"contribute-mlx-setup":     "installs a local model",
-	"contribute-quota":         "maintains the quota readings",
-	"contribute-setup":         "first registration, which creates a credential",
-	"contribute-standby":       "hands work over between AI tools",
-	"contribute-status":        "shows the hub, not this computer's relays",
-	"contribute-stop":          "same as hivectl relay stop",
+	"contribute-browse":             "opens The Commons in a web browser",
+	"contribute-check":              "checks an AI tool; the backends tools cover it",
+	"contribute-check-backend":      "checks an AI tool; the backends tools cover it",
+	"contribute-k8s":                "writes a Kubernetes manifest, not a relay on this computer",
+	"contribute-k8s-brokered":       "runs relays on Kubernetes, not on this computer",
+	"contribute-k8s-brokered-relay": "writes the brokered relay's Kubernetes manifest, not a relay on this computer",
+	"contribute-mlx":                "runs a local model",
+	"contribute-mlx-serve":          "runs a local model server",
+	"contribute-mlx-setup":          "installs a local model",
+	"contribute-quota":              "maintains the quota readings",
+	"contribute-setup":              "first registration, which creates a credential",
+	"contribute-standby":            "hands work over between AI tools",
+	"contribute-status":             "shows the hub, not this computer's relays",
+	"contribute-stop":               "same as hivectl relay stop",
 }
 
 // A new `just contribute-*` recipe must run a hivectl command, which gives the
