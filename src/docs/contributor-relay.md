@@ -1454,8 +1454,9 @@ never registers again. Its name is an instance name: unique across all profiles
 and relays, case-insensitively, using letters, digits, `-`, `_` and `.`.
 
 From the Hives overlay (`just contribute-tui`), select a Hive and press `n`.
-The form takes a name, a backend, a model and an optional effort
-(`none|minimal|low|medium|high|xhigh|max|ultra`). It accepts only backends
+The form takes a name, a backend, a model (optional for `bob`, which picks its
+own) and an optional effort (`none|minimal|low|medium|high|xhigh|max|ultra`).
+It accepts only backends
 this machine has passed `just contribute-check <backend>` for, including the
 one `contribute-setup` configured. Before saving, it asks the Hive's
 `/api/contribute/check` whether its model allow-list
@@ -1482,8 +1483,9 @@ Each relay projects its own `AGENT_BACKEND`, `AGENT_MODEL` and
 name as `HIVE_SESSION`, so two relays under one account hold separate task
 slots on the Hive. `contribute-hive-instance` gives these projected values
 precedence over an `AGENT_MODEL` or `AGENT_REASONING_EFFORT` exported in your
-shell, for profiles and relays alike. Two relays on one Hive pull from the
-same queue; the Hive schedules them as it schedules any two relays.
+shell, for profiles and relays alike. A `bob` relay with no saved model ignores
+an exported `AGENT_MODEL` too, because Bob picks its own. Two relays on one
+Hive pull from the same queue; the Hive schedules them as it schedules any two relays.
 
 #### Files, limits, and troubleshooting
 

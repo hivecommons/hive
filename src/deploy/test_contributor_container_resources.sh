@@ -869,6 +869,27 @@ for runtime in docker podman; do
     "$(env_args | grep '^HIVE_CONTRIBUTOR_QUOTA_COMPLEX_MIN_REMAINING_PCT=')"
 done
 
+# A Bob relay saves no model. The one this shell exports for another backend
+# must not reach the relay, which would report it to the hub as Bob's; a saved
+# model, and the shell's model for a backend override, still do.
+cp "$INSTANCE_DIR/contributor.env" "$WORK/instance.env.orig"
+grep -v '^AGENT_\(BACKEND\|MODEL\)=' "$WORK/instance.env.orig" > "$INSTANCE_DIR/contributor.env"
+echo 'AGENT_BACKEND=bob' >> "$INSTANCE_DIR/contributor.env"
+OUT="$(run_launch_recipe podman contribute-hive-instance acme-codex \
+  HIVECTL="$STUB_BIN/hivectl" BOB_API_KEY=bob-fixture AGENT_MODEL=shell-model)"; RC=$?
+check "named bob launch without a model succeeds" "0" "$RC"
+check "a bob relay without a model ignores the shell's model" "" "$(env_args | grep '^AGENT_MODEL=')"
+OUT="$(run_launch_recipe podman contribute-hive-instance "acme-codex codex" \
+  HIVECTL="$STUB_BIN/hivectl" AGENT_MODEL=shell-model)"; RC=$?
+check "named bob launch with a codex override succeeds" "0" "$RC"
+check "a backend override keeps the shell's model" "AGENT_MODEL=shell-model" "$(env_args | grep '^AGENT_MODEL=')"
+echo 'AGENT_MODEL=bob-saved' >> "$INSTANCE_DIR/contributor.env"
+OUT="$(run_launch_recipe podman contribute-hive-instance acme-codex \
+  HIVECTL="$STUB_BIN/hivectl" BOB_API_KEY=bob-fixture AGENT_MODEL=shell-model)"; RC=$?
+check "named bob launch with a saved model succeeds" "0" "$RC"
+check "a bob relay's saved model wins over the shell" "AGENT_MODEL=bob-saved" "$(env_args | grep '^AGENT_MODEL=')"
+cp "$WORK/instance.env.orig" "$INSTANCE_DIR/contributor.env"
+
 # The pool directory is shared state, not a setting: the host's
 # `just contribute-quota` writes overrides into it and the relay reads them,
 # so the host directory is mounted and the relay is pointed at the mount.

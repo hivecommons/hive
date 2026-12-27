@@ -438,7 +438,11 @@ func relaySummary(r hivectl.Relay) string {
 	} else {
 		effort = "effort " + effort
 	}
-	return r.Backend + ", " + r.Model + ", " + effort
+	model := r.Model
+	if model == "" {
+		model = "-"
+	}
+	return r.Backend + ", " + model + ", " + effort
 }
 
 func refuseRunningRelay(env hivesEnv, name string) error {

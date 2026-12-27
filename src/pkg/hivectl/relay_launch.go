@@ -313,13 +313,18 @@ func (e *relayLaunchEnv) environ() []string {
 // over the process environment, then pins the instance's model and effort
 // selection (contribute-hive-instance exports AGENT_MODEL and
 // AGENT_REASONING_EFFORT from the projected env before launching, so the
-// file wins over the shell; an absent selection keeps the shell's value).
+// file wins over the shell; an absent selection keeps the shell's value,
+// except the model of a backend that picks its own: the relay would report the
+// shell's to the hub as that backend's).
 func newRelayLaunchEnv(instance *ProfileStore) (*relayLaunchEnv, error) {
 	e := &relayLaunchEnv{values: map[string]string{}, unsetKeys: map[string]bool{}}
 	for _, name := range []string{"gh-auth.env", "contributor.env"} {
 		if err := e.readRelayEnvFile(filepath.Join(instance.dir, name)); err != nil {
 			return nil, fmt.Errorf("read the relay's %s: %w", name, err)
 		}
+	}
+	if _, saved := e.values["AGENT_MODEL"]; !saved && BackendPicksModel(e.values["AGENT_BACKEND"]) {
+		e.unset("AGENT_MODEL")
 	}
 	return e, nil
 }
