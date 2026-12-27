@@ -370,6 +370,13 @@ func stageTrackerDecisionNeededAt(it StageTrackerItem, verdict *review.Aggregate
 // server context a blocked row's options need (the App settings link).
 func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel string, now time.Time, bctx blockerOptionsContext) *StageTrackerDecision {
 	d := stageTrackerDecisionForRow(it, verdict, sentinelLabel, now, bctx)
+	// A superseded PR the hive leaves to a person always carries the ask,
+	// with the close as its lead, whatever else the row asks about
+	// (hivecommons/hive#27304).
+	if d == nil && stageTrackerSupersededAsks(it) {
+		d = decisionForSuperseded(it, slices.Contains(it.Modifiers, modHold))
+	}
+	d = decisionLeadSupersededClose(it, d)
 	// A PR whose head's CI is red or produced no verdict cannot be approved
 	// or merged, whatever parked it: the options for the row's state are
 	// narrowed here, once, so every ask (a reviewer's question, a human

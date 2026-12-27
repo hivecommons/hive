@@ -235,7 +235,7 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 	// Holds gate writes, not detection: a sentinel must not hide supersession
 	// from the tracker. No comments, labels or closes happen while held.
 	labels := labelNames(pr.Labels)
-	held := c.isHeld(labels) || c.isExempt(labels)
+	held := c.supersessionSweepHeld(labels)
 	candidate, closer, detected, err := c.detectSupersession(ctx, prRepo, pr, identity, now)
 	if err != nil {
 		return SupersessionSweepEvent{}, "", err
@@ -285,7 +285,7 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 	if held {
 		if opts.Audit != nil && !ownPR {
 			event.Action = SupersessionActionDetectedContributor
-			event.Reason = "held; awaiting an operator decision"
+			event.Reason = supersessionHeldReason
 			opts.Audit(event)
 		}
 		return event, "", nil
@@ -401,6 +401,35 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 		return c.releaseStaleSupersessionPark(ctx, prRepo, prOwner, prRepoName, pr)
 	}
 	return event, "commented", nil
+}
+
+// supersessionHeldReason is the audit reason on a superseded PR whose hold or
+// exempt label stops the sweep from writing on it: only a person can end
+// that wait, and the tracker row asks them to.
+const supersessionHeldReason = "held; awaiting an operator decision"
+
+// SupersessionHeldReason is supersessionHeldReason for the dashboard, which
+// reads it back from the audit record.
+const SupersessionHeldReason = supersessionHeldReason
+
+// supersessionSweepHeld reports whether a label on the PR stops the sweep
+// from writing on it: a hold label, or an exempt label other than prow's
+// do-not-merge/work-in-progress. That one only mirrors the draft state (or a
+// WIP title) and says the PR must not merge; it does not ask the hive to
+// keep a PR open whose issue a merged PR already closed. Counting it as a
+// hold left superseded drafts open with nobody coming for them
+// (hivecommons/hive#27304).
+func (c *Client) supersessionSweepHeld(labels []string) bool {
+	if c.isHeld(labels) {
+		return true
+	}
+	rest := make([]string, 0, len(labels))
+	for _, l := range labels {
+		if !strings.EqualFold(strings.TrimSpace(l), wipMirrorLabel) {
+			rest = append(rest, l)
+		}
+	}
+	return c.isExempt(rest)
 }
 
 // detectSupersession finds the claim whose issue another merged PR closed.
