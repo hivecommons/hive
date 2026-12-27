@@ -328,6 +328,26 @@ test('a row arriving at the head of the screen still shifts the view with the ro
   assert.strictEqual(p.topOf('o/r/issue#11'), top11, 'the row being read keeps its place on screen');
 });
 
+test('at the very tail of the list the rows being read outweigh the rows above the viewport', () => {
+  // Reading the end of a list of tall rows there is no neighbour below the
+  // viewport and only a couple of rows fit on screen, so the six unmoved
+  // rows above it outnumber the readable ones: the anchor is the group the
+  // rows being read belong to, or a change just above the reading position
+  // is not corrected.
+  const rows = keys(40).map(r => Object.assign(r, { h: 300 }));
+  const p = makePage(rows, { scrollY: 16150 });
+  const pin = p.api.capture();
+  assert.deepStrictEqual(pin.cands.filter(c => c.read).map(c => c.key), ['o/r/issue#39', 'o/r/issue#40']);
+  const cut = pin.cands.find(c => c.key === 'o/r/issue#38');
+  assert.ok(cut && cut.top < STICKY_BOTTOM, 'the row cut by the sticky chrome sits above the reading rows');
+  const before = p.topOf('o/r/issue#39');
+  // the cut row grows (a result line appeared on it): every readable row is pushed down
+  p.rows.find(r => r.key === 'o/r/issue#38').h += 120;
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [120], 'the shift of the rows being read is corrected');
+  assert.strictEqual(p.topOf('o/r/issue#39'), before);
+});
+
 test('a row re-sorted by the result of the viewer\'s own action is not chased', () => {
   // hivecommons/hive#27307: "Let hive decide" finished, its toast appeared,
   // and the refresh re-sorted the pressed row to the head of the list — the
@@ -351,6 +371,62 @@ test('a row re-sorted by the result of the viewer\'s own action is not chased', 
   p.api.apply();
   assert.deepStrictEqual(p.scrolls, [], 'the view does not follow the re-sort at all');
   assert.strictEqual(p.topOf(stayed.key), before, 'the row that stayed in place keeps its position');
+});
+
+// hivecommons/hive#27342: the re-sorted row was told apart by counting order changes over the first
+// five candidates (the pressed row and the visible rows from the top down), which missed these two.
+test('a pressed row re-sorted to below the viewport is not chased', () => {
+  // The pressed row sits under four visible rows and its result moves it fifteen places down: it
+  // crossed none of the rows above it, only the ones below and the neighbours beyond the viewport.
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#14');
+  p.rows.splice(29, 0, p.rows.splice(14, 1)[0]);
+  assert.ok(p.topOf(K) > VIEW_H, 'the re-sorted row left the viewport downwards');
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the rows above the pressed one stayed put');
+  assert.strictEqual(p.topOf('o/r/issue#14'), above);
+});
+
+test('a pressed row re-sorted by only two places is not chased', () => {
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#13';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#12');
+  p.rows.splice(14, 0, p.rows.splice(12, 1)[0]); // now below #14 and #15
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the pressed row moved, the rows above it did not');
+  assert.strictEqual(p.topOf('o/r/issue#12'), above);
+});
+
+test('a pressed row that stays in its place is still the anchor when a row above it grows', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  p.api.capture();
+  const before = p.topOf(K);
+  p.rows.find(r => r.key === 'o/r/issue#13').h = 140; // a visible row above gained its result line
+  p.api.apply();
+  assert.strictEqual(p.topOf(K), before);
+});
+
+test('a row arriving between the top of the screen and the row under the pointer is counteracted', () => {
+  // The row the viewer is on is followed while the refresh did not re-sort
+  // it, so whatever is inserted above it is corrected and the row stays
+  // under the pointer — the same rule as a row above it growing (#27342).
+  // A refresh that re-sorts the row itself still does not chase it (#27307).
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.hoverKey = 'o/r/issue#15';
+  const pin = p.api.capture();
+  assert.strictEqual(pin.cands[0].key, 'o/r/issue#15');
+  const before = p.topOf('o/r/issue#15');
+  p.rows.splice(12, 0, { key: 'o/r/pr#900', h: 80 }); // between the top of the screen and the hovered row
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [80], 'the view shifts with the row under the pointer');
+  assert.strictEqual(p.topOf('o/r/issue#15'), before);
 });
 
 test('choosing an action from the row menu ends the following before the result lands', () => {

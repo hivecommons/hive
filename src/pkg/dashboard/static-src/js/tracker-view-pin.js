@@ -93,7 +93,11 @@
         // read: a row the viewer could be reading — fully shown below the
         // sticky chrome when the pin was taken. Only such a row can say the
         // list did not move under the viewer (hamViewPinDelta).
-        out.push({ key: r.key, top: r.top, held: r.key === heldKey, read: whole.indexOf(r) >= 0 });
+        // preferred: the row the viewer is on (its menu open, pressed,
+        // focused, hovered) or the last one a correction anchored on —
+        // the one hamViewPinDelta keeps in place while the refresh did
+        // not re-sort it.
+        out.push({ key: r.key, top: r.top, held: r.key === heldKey, read: whole.indexOf(r) >= 0, preferred: r.key === preferKey });
       }
       return out;
     }
@@ -105,20 +109,29 @@
     // null when no candidate survives (nothing to anchor to: leave the
     // scroll position alone).
     // A data refresh can re-sort the list (a row was acted on and sorted
-    // elsewhere, a sort key changed). Which rows moved is not in their
-    // order: when a group of rows sorts across the head of the screen, every
-    // row on either side swapped with the other side just as much, and
-    // following either one scrolls the view by the distance the group was
-    // re-sorted by (#27337). What the rows did is in their displacements:
-    // the candidates pushed by the same amount are the rows that stayed
-    // together, and the anchor is the first row the viewer could be reading
-    // that did not move at all — a re-sorted row changes place on screen,
-    // the rows around it keep theirs — unless it is the row with its menu
-    // open, which is followed wherever the refresh put it. When every
-    // readable row moved (rows were added, removed or re-ordered above the
-    // reading position) the largest group that moved together is the anchor
-    // instead — the candidate order picks between groups of a size — and a
-    // list where no two candidates moved alike is left to the first of them.
+    // elsewhere, a sort key changed). The row the viewer is on — the one
+    // they pressed, focused or left the pointer on, or the last one a
+    // correction anchored on — is followed while the refresh did not
+    // re-sort it, told by it having changed order against none of the
+    // other survivors: whatever pushed it, a row above it growing or
+    // arriving, is corrected so it stays where the viewer is looking
+    // (hivecommons/hive#27342), and once a refresh re-sorts it, it is set
+    // aside like any other row (hivecommons/hive#27307). For the rest,
+    // which rows moved is not in their order: when a group of rows sorts
+    // across the head of the screen, every row on either side swapped
+    // with the other side just as much, and following either one scrolls
+    // the view by the distance the group was re-sorted by (#27337). What
+    // the rows did is in their displacements: the candidates pushed by
+    // the same amount are the rows that stayed together, and the anchor
+    // is the first row the viewer could be reading that did not move at
+    // all — a re-sorted row changes place on screen, the rows around it
+    // keep theirs. When every readable row moved (rows were added,
+    // removed or re-ordered above the reading position) the largest
+    // group that moved together is the anchor instead — the readable
+    // rows outweigh the off-screen neighbours, so rows above the
+    // viewport staying put never silences a correction the reading rows
+    // need — and a list where no two candidates moved alike is left to
+    // the first of them.
     function hamViewPinDelta(cands, topOf, scrolled) {
       const live = [];
       for (const c of (cands || [])) {
@@ -127,12 +140,24 @@
       }
       if (!live.length) return null;
       if (live[0].c.held) return { key: live[0].c.key, delta: live[0].d };
+      // The row the viewer is on is kept where it is while the refresh did
+      // not re-sort it: it changed order against none of the other
+      // survivors. A row that only shifted — something above it grew or
+      // arrived — is still the row they are on; a row that the refresh
+      // re-sorted is not chased (hivecommons/hive#27307, #27342).
+      const reSorted = a => live.some(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top));
+      if (live[0].c.preferred && !reSorted(live[0])) return { key: live[0].c.key, delta: live[0].d };
       const stayed = live.find(a => a.c.read && Math.abs(a.d) <= HAM_VIEW_PIN_TOGETHER_PX);
       if (stayed) return { key: stayed.c.key, delta: stayed.d };
-      let hit = live[0], size = 0;
+      // Every readable row moved: the anchor is the largest group displaced
+      // alike, the rows the viewer could be reading outweigh the stationary
+      // rows beyond the viewport, and the candidate order picks between
+      // groups of a size.
+      let hit = live[0], nRead = -1, nAll = -1;
       for (const a of live) {
-        const n = live.filter(b => Math.abs(b.d - a.d) <= HAM_VIEW_PIN_TOGETHER_PX).length;
-        if (n > size) { hit = a; size = n; }
+        const grp = live.filter(b => Math.abs(b.d - a.d) <= HAM_VIEW_PIN_TOGETHER_PX);
+        const read = grp.filter(b => b.c.read).length;
+        if (read > nRead || (read === nRead && grp.length > nAll)) { hit = a; nRead = read; nAll = grp.length; }
       }
       return { key: hit.c.key, delta: hit.d };
     }
