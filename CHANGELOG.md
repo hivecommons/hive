@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.444.1)
+
+### Changed
+
+- The Activity Monitor's chevrons say who is next: *Review · asks a person* when the review handed the decision to a person (it used to read *Review · passed*, which now always means approved), and *CI · re-running a check* while the hive re-runs a failed check ([#27275](https://github.com/hivecommons/hive/issues/27275)).
+
 ## 2026-12-27 (v6.444.0)
 
 ### Added
