@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,7 +82,7 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 	for _, group := range review.GroupReviewStalls(stalls) {
 		queueDepth := 0
 		for _, s := range group.Stalls {
-			queueDepth += reviewStallQueueDepth(actionable, s.Repo)
+			queueDepth += reviewStallQueueDepth(actionable, plan.Waiting, cfg.Project.Org, s.Repo)
 		}
 		finding := fleetreport.ObservationFinding{
 			Kind:           group.ReviewStallCauseLabel(),
@@ -116,30 +117,33 @@ func reviewStallResolvedConfig(cfg *config.Config) string {
 		cfg.Review.TrustedApprovalSatisfies, cfg.Governor.ReviewGate.ModeOrDefault(), verdict)
 }
 
-// reviewStallQueueDepth is the reviewer backlog the report names: open PRs in
-// repo wearing the review-pending stage label, the same queue the reviewer
-// lane depth counts. The dispatch plan's Waiting list is empty while dispatch
-// is disabled, so reporting its length said "review queue depth: 0" beside
-// the green heads the gate was holding (hivecommons/hive#23203).
-func reviewStallQueueDepth(actionable *github.ActionableResult, repo string) int {
-	if actionable == nil {
-		return 0
+// reviewStallQueueDepth is the reviewer backlog the report names for repo: open
+// PRs wearing the review-pending stage label, plus the heads the planner left
+// waiting. The dispatch plan's Waiting list is empty while dispatch is
+// disabled, so its length alone said "review queue depth: 0" beside the green
+// heads the gate was holding (hivecommons/hive#23203). The label alone said the
+// same with dispatch on: the planner names repos org/repo while the scan keeps
+// the bare name, so nothing matched, and a contributor's PR may wait without
+// the label (hivecommons/hive#27467).
+func reviewStallQueueDepth(actionable *github.ActionableResult, waiting []review.ReviewWait, org, repo string) int {
+	wantRepo := fullRepoName(strings.TrimSpace(repo), org)
+	inRepo := func(r string) bool {
+		return strings.EqualFold(fullRepoName(strings.TrimSpace(r), org), wantRepo)
 	}
-	want := stagelabels.ReviewPending.Label()
-	wantRepo := strings.TrimSpace(repo)
-	count := 0
-	for _, pr := range actionable.PRs.Items {
-		if !strings.EqualFold(strings.TrimSpace(pr.Repo), wantRepo) {
-			continue
+	queued := map[int]bool{}
+	for _, w := range waiting {
+		if inRepo(w.Repo) {
+			queued[w.Number] = true
 		}
-		for _, label := range pr.Labels {
-			if label == want {
-				count++
-				break
+	}
+	if actionable != nil {
+		for _, pr := range actionable.PRs.Items {
+			if inRepo(pr.Repo) && slices.Contains(pr.Labels, stagelabels.ReviewPending.Label()) {
+				queued[pr.Number] = true
 			}
 		}
 	}
-	return count
+	return len(queued)
 }
 
 func reviewStallCandidates(actionable *github.ActionableResult) []review.StallCandidate {
