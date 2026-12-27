@@ -1581,9 +1581,9 @@ type PullRequest struct {
 	HiveTool        string `json:"hive_tool,omitempty"`
 	HiveToolVersion string `json:"hive_tool_version,omitempty"`
 	HiveVersion     string `json:"hive_version,omitempty"`
-	// IssueQuality is the coarse specification grade ("specified", "partial",
-	// "bare") of the issue this PR addresses, recorded at claim/enumeration
-	// time (#24046).
+	// IssueQuality is the coarse specification grade ("code_given",
+	// "specified", "partial", "bare") of the issue this PR addresses,
+	// recorded at claim/enumeration time (#24046).
 	IssueQuality string `json:"issue_quality,omitempty"`
 	// ReviewModel, ReviewHarnessName, ReviewHarnessVersion, ReviewHiveVersion
 	// record the reviewer model, harness and hive version from the PR's

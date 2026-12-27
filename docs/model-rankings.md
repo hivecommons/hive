@@ -274,14 +274,21 @@ A concentrated row is not wrong, but its rank describes one setup, not the model
 
 Each merged PR gets a difficulty bucket. The first rule that applies decides it:
 
-1. **An explicit size or complexity label.** `complexity/simple`, `size/xs` and `size/s` are easy. `complexity/medium` and `size/m` are medium. `complexity/complex`, `size/l`, `size/xl` and `size/xxl` are hard. When a PR has several of these labels, the hardest one wins.
+1. **An explicit size or complexity label.** `complexity/simple`, `size/xs`, `size/s` and `size/m` are easy (`size/M` ends at 99 changed lines). `complexity/medium` and `size/l` are medium. `complexity/complex`, `size/xl` and `size/xxl` are hard (`size/XL` starts at 500). When a PR has several of these labels, the hardest one wins.
 2. **The diff size.** A PR is easy with at most 2 files and at most 50 changed lines (additions plus deletions), hard with 8 or more files or 400 or more lines, and medium otherwise.
 3. **An issue-type label that leans one way.** Docs, typo and dependency labels (`kind/docs`, `kind/documentation`, `kind/typo`, `kind/dependencies`, `dependencies` and similar) lean easy. `kind/feature`, `kind/refactor`, `kind/epic` and `kind/design` lean hard.
 4. Otherwise the PR is **unknown**.
 
 The diff size comes from the single-PR fetch Hive already makes for open PRs, and the attributed PR history keeps it after the PR closes. A low-priority backfill looks up merged PRs with missing sizes or labels, at most five requests per pass and five incomplete reads per PR. Temporary GitHub errors don't use up a PR's tries. While a PR's size is unavailable, its difficulty falls back to its labels or stays unknown.
 
-`difficulty_mix` gives a row's merged PRs per bucket (`easy`, `medium`, `hard`, `unknown`). The four counts add up to `merged_prs`. Buckets are computed when the rankings are read, so the thresholds can change without a migration.
+`difficulty_mix` gives a row's merged PRs per bucket (`easy`, `medium`, `hard`, `unknown`). The four counts add up to `merged_prs`. Buckets are computed when the rankings are read, so the thresholds can change without a migration. `first_pass_by_difficulty` counts the ones among them that passed on the first try. Compare models within one bucket: on small changes most models do equally well, and the differences show on large ones.
+
+An issue with at least 20 lines of program code in fenced blocks is graded
+`code_given`: the worker mostly copies the code, so the result says little about
+the model. `issue_quality_mix` counts these issues apart from `specified`,
+`partial` and `bare`, and `first_pass_by_issue_quality` counts the ones that
+passed on the first try. The grade is recorded when the work is handed out, so
+older pull requests keep the grade they had.
 
 ## Difficulty-adjusted score
 
@@ -328,7 +335,7 @@ A run whose relay or backend exposed no token counts is not a zero: it lowers `u
 ## Known limits
 
 - **Task assignment is not random.** Models got different issues, repos, contributors and time periods. The difficulty and issue-quality adjustments correct for the PR difficulty and issue-specification buckets (`sort=adjusted` and `sort=issue_quality_adjusted`), not for repo or who triaged it.
-- **Issue specification, fixer attribution, and reviewer pauses.** Each PR records its issue-specification grade (`specified`, `partial`, `bare`), who pushed fix commits after the first review (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, and hive version. Merges that needed the hive fixer are tracked via `hive_fixer_share` next to `maintainer_edit_rate` and do not earn first-pass credit for the author model. PRs reviewed during a recorded reviewer pause are marked (`reviewer_pause_delayed`) and excluded from `median_pr_to_merge_minutes` / `time_to_merge_samples`. Rankings can be filtered (`harness`, `harness_version`, `reviewer_model`, `hive_version`, `issue_quality`) and include `segments` summaries by harness version, reviewer model, hive version, and issue quality.
+- **Issue specification, fixer attribution, and reviewer pauses.** Each PR records its issue-specification grade (`code_given`, `specified`, `partial`, `bare`), who pushed fix commits after the first review (`contributor`, `hive_fixer`, `maintainer`), harness name/version, reviewer model, and hive version. Merges that needed the hive fixer are tracked via `hive_fixer_share` next to `maintainer_edit_rate` and do not earn first-pass credit for the author model. PRs reviewed during a recorded reviewer pause are marked (`reviewer_pause_delayed`) and excluded from `median_pr_to_merge_minutes` / `time_to_merge_samples`. Rankings can be filtered (`harness`, `harness_version`, `reviewer_model`, `hive_version`, `issue_quality`) and include `segments` summaries by harness version, reviewer model, hive version, and issue quality.
 - **Repo and contributor spread.** The verdict summary's per-repo baseline and the one-contributor note cover repo and contributor effects where the ranking itself does not; a row flagged as single-contributor is that model's work for one person, not a population.
 - **Difficulty is a proxy.** A large diff is not always a hard task (generated files, vendored code), and a small one is not always easy. Labels are only as good as whoever applied them. Many older PRs have no known size.
 - **The baseline includes the row itself.** Each bucket's population rate pools every model, including the one being scored, so a model with most of the PRs pulls the baseline toward its own record.

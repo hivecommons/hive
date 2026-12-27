@@ -246,3 +246,10 @@ hard / unknown) and an adjusted score that scales for how hard the row's mix
 was, plus `sort=adjusted` to order by it. Ranked rows are grouped into tiers
 whose score intervals overlap the tier leader's; differences within a tier
 are not statistically significant.
+
+An issue with at least 20 lines of program code in fenced blocks is graded
+`code_given`: the worker mostly copies the code, so the result says little about
+the model. `issue_quality_mix` counts these issues apart from `specified`,
+`partial` and `bare`, and `first_pass_by_issue_quality` counts the ones that
+passed on the first try. The grade is recorded when the work is handed out, so
+older pull requests keep the grade they had.
