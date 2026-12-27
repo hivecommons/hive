@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/agent/tmux"
+	"github.com/hivecommons/hive/crux/internal/testutil"
 )
 
 func TestSelectDefaultsToTmux(t *testing.T) {
@@ -215,7 +217,7 @@ func TestTmuxFinalOutputSurvivesSlowServer(t *testing.T) {
 	s, err := b.Spawn(SpawnOptions{ID: "slow-server", Env: []string{"START=" + start, "DONE=" + done},
 		Argv: []string{"sh", "-c", "while [ ! -e \"$START\" ]; do sleep 0.01; done; " +
 			"i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo \"row-$i " + strings.Repeat("x", 40) + "\"; done; " +
-			"echo final-out; : > \"$DONE\"; exit 3"}})
+			"echo final-out; echo $$ > \"$DONE\"; exit 3"}})
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
@@ -236,34 +238,27 @@ func TestTmuxFinalOutputSurvivesSlowServer(t *testing.T) {
 	if err := os.WriteFile(start, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	wrote := false
-	for deadline := time.Now().Add(10 * time.Second); !wrote && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-		_, err := os.Stat(done)
-		wrote = err == nil
-	}
-	time.Sleep(100 * time.Millisecond) // let the command exit after its last write
+	cmdPid := testutil.EventuallyValue(t, 10*time.Second, func() (string, bool) {
+		data, _ := os.ReadFile(done)
+		return strings.TrimSpace(string(data)), strings.HasSuffix(string(data), "\n")
+	}, "the command never finished writing")
+	// A command nobody has reaped yet is a zombie: it has exited too.
+	testutil.Eventually(t, 10*time.Second, func() bool {
+		stat, _ := exec.Command("ps", "-o", "stat=", "-p", cmdPid).Output()
+		state := strings.TrimSpace(string(stat))
+		return state == "" || strings.HasPrefix(state, "Z")
+	}, "the command (pid %s) never exited", cmdPid)
 	resume()
-	if !wrote {
-		t.Fatal("the command never finished writing")
-	}
-	for deadline := time.Now().Add(10 * time.Second); !s.Exited() && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !s.Exited() {
-		t.Fatal("session never exited")
-	}
+	testutil.Eventually(t, 10*time.Second, s.Exited, "session never exited")
 	if out, err := s.Capture(); err != nil || !strings.Contains(out, "final-out") {
 		t.Fatalf("final output lost at exit: %v; capture ends %q", err, out[max(0, len(out)-200):])
 	}
 	// tmux can report the pane dead just before it records the status.
-	status := ""
-	for deadline := time.Now().Add(5 * time.Second); status == "" && time.Now().Before(deadline); {
+	status := testutil.EventuallyValue(t, 5*time.Second, func() (string, bool) {
 		out, _ := b.cmd("list-panes", "-t", s.ID(), "-F", "#{pane_dead_status}").Output()
-		if status = strings.TrimSpace(string(out)); status == "" {
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+		status := strings.TrimSpace(string(out))
+		return status, status != ""
+	}, "tmux never recorded the pane's exit status")
 	if status != "3" {
 		t.Fatalf("pane exit status = %q, want the command's 3", status)
 	}
@@ -294,6 +289,33 @@ func TestTmuxSpawnRetriesExitingServer(t *testing.T) {
 	}
 	if s.Exited() {
 		t.Fatal("session is not running after the retry")
+	}
+}
+
+// Spawn gives up on a server that never stops exiting, after a bounded
+// number of attempts, and reports what tmux said.
+func TestTmuxSpawnStopsRetryingExitingServer(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho x >> '%s'\necho 'server exited unexpectedly' >&2\nexit 1\n", calls)
+	if err := os.WriteFile(filepath.Join(dir, tmux.Program()), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s, err := NewTmux().Spawn(SpawnOptions{ID: "always-exiting", Argv: []string{"true"}})
+	if err == nil {
+		_ = s.Kill()
+		t.Fatal("Spawn succeeded on a server that always exits")
+	}
+	if !strings.Contains(err.Error(), "server exited unexpectedly") {
+		t.Fatalf("Spawn error = %v, want tmux's own message", err)
+	}
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(data), "x"); got != newSessionAttempts {
+		t.Fatalf("new-session ran %d times, want %d", got, newSessionAttempts)
 	}
 }
 
