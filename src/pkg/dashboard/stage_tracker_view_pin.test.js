@@ -311,6 +311,46 @@ test('a row re-sorted by the result of the viewer\'s own action is not chased', 
   assert.strictEqual(p.topOf(stayed.key), before, 'the row that stayed in place keeps its position');
 });
 
+// hivecommons/hive#27342: the re-sorted row was told apart by counting order changes over the first
+// five candidates (the pressed row and the visible rows from the top down), which missed these two.
+test('a pressed row re-sorted to below the viewport is not chased', () => {
+  // The pressed row sits under four visible rows and its result moves it fifteen places down: it
+  // crossed none of the rows above it, only the ones below and the neighbours beyond the viewport.
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#14');
+  p.rows.splice(29, 0, p.rows.splice(14, 1)[0]);
+  assert.ok(p.topOf(K) > VIEW_H, 'the re-sorted row left the viewport downwards');
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the rows above the pressed one stayed put');
+  assert.strictEqual(p.topOf('o/r/issue#14'), above);
+});
+
+test('a pressed row re-sorted by only two places is not chased', () => {
+  const p = makePage(keys(60), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#13';
+  p.api.touch(K, p.now);
+  assert.strictEqual(p.api.capture().cands[0].key, K);
+  const above = p.topOf('o/r/issue#12');
+  p.rows.splice(14, 0, p.rows.splice(12, 1)[0]); // now below #14 and #15
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'no scroll: the pressed row moved, the rows above it did not');
+  assert.strictEqual(p.topOf('o/r/issue#12'), above);
+});
+
+test('a pressed row that stays in its place is still the anchor when a row above it grows', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const K = 'o/r/issue#15';
+  p.api.touch(K, p.now);
+  p.api.capture();
+  const before = p.topOf(K);
+  p.rows.find(r => r.key === 'o/r/issue#13').h = 140; // a visible row above gained its result line
+  p.api.apply();
+  assert.strictEqual(p.topOf(K), before);
+});
+
 test('choosing an action from the row menu ends the following before the result lands', () => {
   // The menu closes the moment its item is chosen; the refresh that shows
   // the action's result lands later. Only while the menu is open is its row
