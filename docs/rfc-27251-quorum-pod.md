@@ -24,7 +24,8 @@ The statements about code come from reading it. Nothing was run on a cluster.
 
 The proposal fits the code: a suspended Job, an owned Secret, an owned ingress
 policy and a resume are what the copy transport already does. Five things
-need to change or be added:
+needed to change or be added; the third is done in slice 2, the rest are
+open:
 
 1. **The gate is too narrow.** "Every enabled agent is a Job" does not cover
    everything that runs a model CLI in the hive pod. User sessions, on by
@@ -32,7 +33,7 @@ need to change or be added:
 2. **Admission needs more than a new name prefix.** Quorum reads secrets from
    files, and the policy in #27252 denies Secret volumes. It also denies the
    reserved role label the operator's egress rule would select.
-3. **The bearer token can leak to a proxy.** Hive's two Quorum HTTP clients
+3. **The bearer token could leak to a proxy.** Hive's two Quorum HTTP clients
    honoured `HTTP_PROXY`. That is harmless on loopback and not on a pod IP.
    Fixed in slice 2: both default clients now use a transport with no proxy.
 4. **Restarts need an explicit rule.** Hive cannot read the Secret back, so it
@@ -129,8 +130,9 @@ Before slice 2, `quorumproc.New` and `meetings.NewClient` both built an
 `HTTP_PROXY`. Go exempts loopback but not a pod IP. On a spoke with
 `HTTP_PROXY` set, every call would have gone to the proxy with the bearer
 token and meeting content in clear text. Slice 2 fixed this: both default
-clients now clone Go's default transport with `Proxy` unset, the way
-`bridgeDo` in `copy.go` always has. A caller-supplied `http.Client` is still
+clients now clone Go's default transport with `Proxy` unset. (`bridgeDo` in
+`copy.go` also never proxies, though it builds a bare `http.Transport`
+rather than cloning the default.) A caller-supplied `http.Client` is still
 used as given. The request to `/healthz` needs no token, so it proves only
 that Quorum is up.
 
