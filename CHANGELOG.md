@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.440.2)
+
+### Fixed
+
+- `hivectl hives add <hive> --relay <name> --backend bob` no longer asks for a model, because Bob picks its own and a made-up one was reported to the hub as Bob's, and starting that relay ignores an `AGENT_MODEL` exported in the shell; an older hivectl cannot read a profiles file with such a relay ([#27258](https://github.com/hivecommons/hive/issues/27258)).
+- The "Show who got work" button in the Hub settings now carries an experience tier like the settings next to it, which also clears a dashboard check that failed on every pull request. ([#27293](https://github.com/hivecommons/hive/issues/27293))
+
+## 2026-12-27 (v6.440.1)
+
+### Fixed
+
+- A pull request is no longer held back because an issue it closes or refers to is `blocked` waiting for that same pull request; the hive merges it, which ends the wait, instead of asking a maintainer to remove the label by hand ([#27065](https://github.com/hivecommons/hive/issues/27065)).
+
 ## 2026-12-27 (v6.440.0)
 
 ### Added
