@@ -396,10 +396,12 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 
 // stageTrackerResolveRow settles one row's signals and names the ones that
 // contradicted each other. When they disagree the first of these wins: on
-// hold; a conflict, a red check or a fix owed (PR in progress); CI running;
-// a review running or owed; and then the review has passed, so either a
-// person is asked or the item is in the merge queue. A red check or a fix
-// that no worker will ever pick up is a person's to decide, not a worker's.
+// hold; a conflict (PR in progress); the hive re-running a failed check (CI,
+// even while the last reading of it is still red); a red check or a fix owed
+// (PR in progress); CI running; a review running or owed; and then the review
+// has passed, so either a person is asked or the item is in the merge queue.
+// A red check or a fix that no worker will ever pick up is a person's to
+// decide, not a worker's.
 func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) {
 	pr := it.Kind == "pr"
 	stage := it.Stage
