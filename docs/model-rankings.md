@@ -55,8 +55,8 @@ The rule:
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x merged / decided PRs x
   (1 - task failures / model-attributable runs) x (1 - nothing-to-ship runs /
-  those runs) x (1 - rework runs that pushed nothing / rework runs whose push
-  is known, #24302). The merge rate is part of the baseline because a model that
+  those runs) x (1 - rework runs that missed a fix / rework runs that pushed
+  or missed a fix, #24302; see [what a miss is](#runs-that-opened-no-pr-and-rework-runs-24302)). The merge rate is part of the baseline because a model that
   rejects most of the PRs it decides cannot be doing good work on the few it
   merges. It is served as `baseline`. A row with no recorded runs (hive-agent
   PRs) is compared with `baseline_first_pass`, the first-pass and merge
@@ -91,9 +91,9 @@ The rule:
   `baseline_first_pass_interval` for rows without recorded runs).
 - **Small run samples (#24701).** A run factor enters a score only once it
   rests on at least 10 runs: the failure and nothing-to-ship factors on 10
-  model-attributable runs, the rework factor on 10 rework runs whose push is
-  known. Below that the factor is left out of the row and of the baseline it
-  is compared with, so one rework run that pushed nothing cannot zero the
+  model-attributable runs, the rework factor on 10 rework runs that
+  pushed or missed a fix. Below that the factor is left out of the row and of
+  the baseline it is compared with, so one rework run that missed a fix cannot zero the
   baseline. The pooled counts behind the baseline are served as
   `baseline_counts` (`merged`, `first_pass`, `closed`, `runs`, `failed`,
   `empty`, `rework_known`, `rework_no_push`, `min_rate_denominator`). When a
@@ -115,7 +115,7 @@ The rule:
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
 words (merge rate, first-pass rate, the split of its runs when at least a
-quarter of runs failed or gave up or a rework run pushed nothing (see below),
+quarter of runs failed or gave up or a rework run missed a fix (see below),
 and the typical time to merge) and at most
 five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
 first-pass rate, median time to merge and cost per merged PR. The reason says
@@ -192,11 +192,13 @@ A row is one canonical model (spellings such as `openai-codex/gpt-6.1-sol` and `
 score = WilsonLow(first-pass merges / merged PRs)
         × (1 − WilsonHigh(failed runs / runs))
         × (1 − WilsonHigh(nothing-to-ship runs / runs))
-        × (1 − WilsonLow(rework runs that pushed nothing / rework runs with a known push))
+        × (1 − WilsonLow(rework runs that missed a fix / rework runs that pushed or missed a fix))
 ```
 
-The rework factor applies only from 10 rework runs with a known push; below
-that it is left out. Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
+A rework run missed a fix when it pushed nothing and the next rework run of the
+same pull request, by anyone, pushed one within 24 hours; any other rework run
+that pushed nothing is in neither count. The rework factor applies only from 10
+rework runs that pushed or missed a fix; below that it is left out. Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
 
 A row is ranked only when it meets the sample minimums (`dashboard.effective_models.min_merged_prs`, default 5, and `min_runs`, default 0). Rows under them are listed under **Not enough data yet**. Rows with an unknown model are listed but never ranked.
 
@@ -237,15 +239,22 @@ counts, so a relay's self-report alone is never charged and records written
 before the check existed stop moving the rankings. Rework runs the
 contributor's own environment refused are left out. The score and the verdict
 interval multiply in one more factor, one minus the lower Wilson bound of
-rework runs that pushed nothing over the rework runs with a known push —
-applied only once at least 10 such runs are known, so one rework run cannot
+rework runs that missed a fix over those that pushed or missed one —
+applied only once there are at least 10 such runs, so one rework run cannot
 move a model's rank.
+
+A rework run that pushed nothing counts in `rework_no_push_runs` only when it
+missed a fix: the next rework run of the same pull request, by anyone, pushed
+one within 24 hours. In every other case nothing shows that a fix was needed
+(the checks already passed, the failure was on the base branch, a person had to
+act), so the run counts in `rework_runs` only and the rework
+factor leaves it out.
 
 The summary reason names the split instead of a single "shipped nothing"
 share, for example "...; of 40 runs: 25 opened a PR, 5 found nothing to do, 3
 asked a person, 7 gave up; 6 rework runs pushed nothing". It is shown when at
-least a quarter of runs gave up or failed, or when a rework run pushed
-nothing.
+least a quarter of runs gave up or failed, or when a rework run missed a fix;
+"pushed nothing" there counts only the runs that missed one.
 
 ## Evidence breadth
 

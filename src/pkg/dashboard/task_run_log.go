@@ -142,10 +142,14 @@ type TaskRunRecord struct {
 	// (#25017); only checked records enter the rework factor, so the relay's
 	// self-report alone is never charged. False on records written before the
 	// field existed.
-	Kind           string   `json:"kind,omitempty"`
-	FixPush        string   `json:"fix_push,omitempty"`
-	FixPushChecked bool     `json:"fix_push_checked,omitempty"`
-	FixPRs         []string `json:"fix_prs,omitempty"`
+	Kind           string `json:"kind,omitempty"`
+	FixPush        string `json:"fix_push,omitempty"`
+	FixPushChecked bool   `json:"fix_push_checked,omitempty"`
+	// reworkExcused is set by the rankings on their own copy of a rework run
+	// that pushed nothing where no fix was missed
+	// (excuseReworkWithNothingToFix). It is never stored.
+	reworkExcused bool
+	FixPRs        []string `json:"fix_prs,omitempty"`
 	// FixLentPush marks a rework run the hive lent a push key
 	// (hivecommons/hive#25022).
 	FixLentPush bool `json:"fix_lent_push,omitempty"`
