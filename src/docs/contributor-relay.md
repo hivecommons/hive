@@ -2024,7 +2024,7 @@ hub:
 
 - When a worker asks for an item and a worker on a more preferred model is idle, the item is kept for that worker, at most `contribute.round_robin_turn_pass_after` (90 seconds by default). The asker goes on to the next item. If the preferred worker does not take it, anyone may, and it is not kept for a preferred model again for 10 minutes.
 - Only one item is kept per idle worker, so with more work than idle workers everybody still gets some.
-- For an issue, idle workers of every role that can take it are compared: a relay with no role, and each role whose lane holds the issue. Rework is compared inside one role only.
+- For an issue, idle workers of every role that can take it are compared: a relay with no role, and each role whose lane holds the issue. For a pull request's rework, it is every idle relay that could push the fix, in a role whose lane is issues or, once the fix is queued, with no role.
 - Among equally preferred models nothing changes: the contributor round-robin decides when it is on, and the first to ask wins when it is off.
 - It works in both workflows. The simple workflow switches the round-robin off but keeps this preference. In the detailed workflow a pull request's own contributor still has its window first.
 - Priority items are never kept back, and reviews are not affected.

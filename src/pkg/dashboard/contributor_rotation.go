@@ -120,8 +120,11 @@ type rotationItem struct {
 	// window. Zero means no window.
 	Since time.Time
 	// OtherRoles are the other roles whose waiting workers could take the
-	// item too, for the model preference. Set for an issue only.
+	// item too, for the model preference. Empty for a review.
 	OtherRoles []string
+	// OtherWorkers names the workers of OtherRoles that could push to the
+	// pull request; the item is kept for no other. nil (an issue) = any.
+	OtherWorkers map[string]bool
 }
 
 // rotationAsk is one worker saying "I am idle and eligible; give me work".
@@ -621,7 +624,10 @@ func (r *contributorRotation) Decide(role, login string, item rotationItem, cfg 
 			if other == nil {
 				continue
 			}
-			for _, w := range other.workers {
+			for key, w := range other.workers {
+				if item.OtherWorkers != nil && !item.OtherWorkers[key] {
+					continue
+				}
 				if w.rank >= rank || (next.login != "" && (w.rank > next.rank ||
 					(w.rank == next.rank && (lane != other || w.login >= next.login)))) {
 					continue
@@ -711,14 +717,15 @@ func (r *contributorRotation) preferenceRestsLocked(key string, now time.Time) b
 }
 
 // dropInOtherRolesLocked ends what other roles keep of an item role just
-// took, and gives those turns back.
-func (r *contributorRotation) dropInOtherRolesLocked(role, key string) {
+// took, and gives those turns back. A review of the same pull request is
+// other work and stays kept.
+func (r *contributorRotation) dropInOtherRolesLocked(role string, item rotationItem) {
 	for name, lane := range r.lanes {
-		res := lane.reserved[key]
-		if name == role || res == nil {
+		res := lane.reserved[item.Key]
+		if name == role || res == nil || res.item.Source != item.Source {
 			continue
 		}
-		delete(lane.reserved, key)
+		delete(lane.reserved, item.Key)
 		if c := lane.contributor(res.login); res.spent != 0 && c.Served == res.spent {
 			c.Served = res.prevServed
 		}
@@ -742,8 +749,8 @@ func (r *contributorRotation) Grant(role, worker, login string, item rotationIte
 		role: role, login: login, worker: worker, itemKey: item.Key, continuity: continuity,
 		prevServed: c.Served, prevLastGivenAt: c.LastGivenAt, stamp: lane.workers[worker], valid: true,
 	}
-	if item.Source == clankerLaneSourceIssue {
-		r.dropInOtherRolesLocked(role, item.Key)
+	if item.Source != rotationSourceReview {
+		r.dropInOtherRolesLocked(role, item)
 	}
 	res := lane.reserved[item.Key]
 	if res != nil {
