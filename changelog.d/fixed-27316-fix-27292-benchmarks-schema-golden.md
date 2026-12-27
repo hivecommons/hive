@@ -1,0 +1,1 @@
+- sync the benchmarks schema golden test and assert knownHarnesses coverage (#27292) (#27316)
