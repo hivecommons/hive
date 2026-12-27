@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.1)
+
+### Fixed
+
+- A draft pull request whose issue a merged pull request already closed is no longer skipped by the supersession sweep: prow's `do-not-merge/work-in-progress` label no longer counts as a hold, so the draft gets the usual notice, and where `supersession_sweep.close_contributor_prs` is turned on (still off by default) the hive closes it after the grace window. A pull request the hive leaves to an operator now always shows *Needs decision* with **Close as superseded by #N** in the Simple view, a *PR waiting* chevron's hover names who or what it waits for, and the item decision endpoint answers `400` naming any field it does not know (`dry_run`, say) instead of ignoring it and acting ([#27304](https://github.com/hivecommons/hive/issues/27304)).
+- The Activity monitor no longer jumps to the head of the list when a row action finishes and its toast appears: the refresh that follows an action re-sorts the row that was acted on, and the view pin used to chase that row wherever it landed; now only a row with its row menu open is followed. ([#27307](https://github.com/hivecommons/hive/issues/27307))
+- The Activity Monitor no longer asks for a decision on an issue that waits for another open issue or pull request, for an outside event, or for its own open child issues: the row reads *Open · blocked* with what it waits for, and asks only when the wait is not healthy (the blocker is done but the block is still on, two issues wait for each other, the wait is older than 14 days, nothing recorded says what it waits for, or it waits for you). On 2026-12-27 this was 23 of the 40 rows that asked the owner. ([#27312](https://github.com/hivecommons/hive/issues/27312))
+
+## 2026-12-27 (v6.442.0)
+
+### Added
+
+- A hive can name the models Quorum asks its speech services for, through `meetings.transcribe_model` and `meetings.tts_model` (`HIVE_MEETINGS_TRANSCRIBE_MODEL` / `HIVE_MEETINGS_TTS_MODEL`, editable in Settings, Meetings beside the service URLs), passed to the Quorum child as `QUORUM_TRANSCRIBE_MODEL` / `QUORUM_TTS_MODEL`; empty keeps Quorum's own defaults, so an operator pointing `meetings.transcribe_url` at an OpenAI-compatible gateway in front of a local model can now name that model, and the setting is read once a Quorum release after v0.7.5 is pinned ([#27113](https://github.com/hivecommons/hive/issues/27113)).
+
+### Fixed
+
+- The Quiet, Busy and Surge text boxes in Settings now save the number that was typed instead of a value silently clamped to the gauge's width, which made a surge of 200 save as 31 or fail with "busy threshold (41) must be <= surge threshold (31)"; a bad value is refused with both numbers named, such as "Surge (60) must be greater than Busy (75)", and the server checks a one-threshold update against the stored thresholds of the other modes ([#27314](https://github.com/hivecommons/hive/issues/27314)).
+
 ## 2026-12-27 (v6.441.1)
 
 ### Changed
