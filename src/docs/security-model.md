@@ -1084,7 +1084,11 @@ importance:
     session, and any session from before the ledger count as another person's.
     So one session of a read-write user turns this off for the whole hive;
   - the hive made its clone of the repository after the ledger. An older clone
-    has an unknown history;
+    has an unknown history. A downgrade can hide sessions: one that was both
+    created and deleted under a release without the ledger is in neither the
+    ledger nor the sessions store. After such a downgrade, delete
+    `session-clones.json` before upgrading again; every existing clone then
+    stays off this tier;
   - the session's branch was moved only from the session's own worktree. Other
     sessions can write the branch ref, so the hive compares it with the
     worktree's own `HEAD` reflog, which no other session can write. The reflog

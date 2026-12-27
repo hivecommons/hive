@@ -380,7 +380,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	if err != nil {
 		err = outputErr("git push "+branch+" to "+repo, err, out)
 		if userSessionWorkflowRefusalPattern.Match(out) {
-			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared, no session but a hive owner's has ever used this hive's clone of the repository, the session's branch was moved only from its own clean worktree, and the hive's GitHub App has the Workflows: write permission. Commit or clean uncommitted work first, or push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
+			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared, this hive has never had a session but hive owners' and made its clone of the repository after it began recording them, the session's branch was moved only from its own clean worktree, and the hive's GitHub App has the Workflows: write permission. Commit or clean uncommitted work first, or push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
 		}
 		return "", err
 	}
