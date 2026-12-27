@@ -64,3 +64,64 @@ func TestMergeTrainFrontThatYieldedWaitsForEveryOlderMember(t *testing.T) {
 		t.Fatalf("line after a push to #1 = %v, want %v", got, want)
 	}
 }
+
+// The class is compared before the opening time, so two priority members that
+// cannot merge in time must not swap the slot ahead of the ordinary ones
+// (hivecommons/hive#27404).
+func TestMergeTrainPriorityFrontThatYieldedWaitsForOrdinaryMembers(t *testing.T) {
+	h := newDrainHarness(t, 1)
+	opened := h.now.Add(-time.Hour)
+	member := func(number int, head string, class int) preparationCandidate {
+		return preparationCandidate{Number: number, Head: head, Since: h.now, Created: opened.Add(time.Duration(number) * time.Minute), Priority: class}
+	}
+	// The ordinary members are the older ones: only the class puts #3 and #4 first.
+	line := func(headOf3 string) []preparationCandidate {
+		return []preparationCandidate{
+			member(1, "head1", mergeTrainClassOrdinary),
+			member(2, "head2", mergeTrainClassOrdinary),
+			member(3, headOf3, mergeTrainClassPriority),
+			member(4, "head4", mergeTrainClassPriority),
+		}
+	}
+	order := func(st *basePreparation) []int {
+		h.c.preparationOrderWaiting(st, h.now)
+		var out []int
+		for _, w := range st.Waiting {
+			out = append(out, w.Number)
+		}
+		return out
+	}
+
+	st := &basePreparation{}
+	var turns []int
+	for range 6 {
+		st.Waiting = line("head3")
+		turns = append(turns, order(st)[0])
+		front := st.Waiting[0]
+		h.now = h.now.Add(h.c.preparationWindow())
+		h.c.preparationNoteYield(st, front.Number, front.Head, mergeTrainYieldSlotExpired, h.now)
+	}
+	if want := []int{3, 4, 1, 2, 3, 4}; !slices.Equal(turns, want) {
+		t.Fatalf("fronts in turn = %v, want %v", turns, want)
+	}
+
+	// A priority member that has not yielded still leads.
+	h.now = h.now.Add(DefaultMergeTrainFrontGreenWithin + time.Minute)
+	fresh := member(5, "head5", mergeTrainClassPriority)
+	fresh.Created = h.now.Add(-time.Minute)
+	st.Waiting = append(line("head3"), fresh)
+	if got, want := order(st), []int{5, 1, 2, 3, 4}; !slices.Equal(got, want) {
+		t.Fatalf("line with a new priority pull request = %v, want %v", got, want)
+	}
+	for _, w := range st.Waiting {
+		if want := w.Number >= 3; (w.Priority == mergeTrainClassPriority) != want {
+			t.Errorf("stored class of #%d = %d; ordering must not change the ticket", w.Number, w.Priority)
+		}
+	}
+
+	// A new head gives #3 its class back.
+	st.Waiting = line("head3-pushed")
+	if got, want := order(st), []int{3, 1, 2, 4}; !slices.Equal(got, want) {
+		t.Fatalf("line after a push to #3 = %v, want %v", got, want)
+	}
+}
