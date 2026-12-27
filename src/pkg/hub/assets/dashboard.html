@@ -12495,7 +12495,7 @@
         return a.outcome === 'missed' && a.trigger !== 'window' &&
           (Date.parse(a.endedAt || a.startedAt) || 0) > succeededAt;
       }).length;
-      if (!asDetails && !missed && !rows.some(function(a) { return a.startedBy; })) return '';
+      if (!asDetails && !missed && !rows.some(function(a) { return a.startedBy && a.trigger !== 'manual'; })) return '';
       var lines = rows.slice(0, UPGRADE_HISTORY_MAX_ROWS).map(function(a) {
         var when = a.endedAt && a.endedAt !== '0001-01-01T00:00:00Z' ? a.endedAt : a.startedAt;
         var d = when ? new Date(when) : null;
@@ -12503,7 +12503,7 @@
         var what = a.outcome ? upgradeProgressLabel(a.outcome) : 'In progress';
         var to = a.target ? ' → ' + (asDetails ? a.target : String(a.target).substring(0, 7)) : '';
         var why = a.reason ? ' — ' + a.reason : '';
-        var early = a.startedBy ? ' · started early by ' + a.startedBy : '';
+        var early = a.startedBy ? (a.trigger === 'manual' ? ' · requested by ' : ' · started early by ') + a.startedBy : '';
         return ts + ': ' + what + to + (a.trigger ? ' (' + a.trigger + ')' : '') + early + why;
       });
       if (asDetails) {
