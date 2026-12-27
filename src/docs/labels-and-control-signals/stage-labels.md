@@ -1317,8 +1317,10 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    adopts the PR (hivecommons/hive#27329). One comment per head
    (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
    time and how to answer; the clock starts only once that comment is posted.
-   Releasing it to the fix queue,
-   rerouting it, or a `hold` label stops that;
+   Releasing it to the fix queue or rerouting it answers the question for
+   that head. A `hold` label stops the adoption only while it is on: it does
+   not answer the question or stop the clock, so if the hold comes off after
+   the takeover time, the next sweep adopts the PR without asking again;
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.
    Under every setting a human-authored PR (no `author/clanker`) is never

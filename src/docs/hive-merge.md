@@ -999,8 +999,9 @@ gate, no Actions write permission, or no failed run to re-run; the comment
 says the re-run was not allowed, with the reason). On a bot PR `ci_rerun`
 needs the opt-in label, like every write-back kind on an item the hive did not
 open, unless `writeback.kinds.ci_rerun.unlabeled_min_level` lets it reach
-unlabeled PRs at your level. Bot PRs never get fix kicks; this re-run is the
-only repair the hive tries on them.
+unlabeled PRs at your level. Bot PRs never get fix kicks; this re-run and the
+opt-in `auto_merge.ci_rerun` re-runs described below are the only CI repairs the
+hive tries on them.
 
 A stranded Dependabot PR (behind its base, with a head commit Dependabot did
 not write) is handed to a person instead of being asked to rebase: Dependabot

@@ -66,7 +66,7 @@ func AdoptionAskComment(obs stageObservation, takeover time.Time) string {
 	return fmt.Sprintf("%s-->\n@%s this pull request is waiting on its author, and the hive can adopt it and finish it. "+
 		"This repository asks before the hive adopts a maintainer's pull request (`maintainer_policy: ask`).\n\n"+
 		"**With no answer, the hive adopts it after %s.** That time can move if your relay connects or disconnects.\n\n"+
-		"- **Keep it:** push a new head, or add the `hold` label.\n"+
+		"- **Keep it:** push a new head, or add the `hold` label. The hold works only while the label is on: if it comes off after that time, the hive adopts this head without asking again.\n"+
 		"- **Hand it over now:** choose **Adopt now** on its row in the activity monitor.\n"+
 		"- **Give it to a worker:** choose **Release to the fix queue** on the same row.",
 		adoptionAskMarkerFor(obs.HeadSHA), obs.Author, takeover.UTC().Format(markerHistoryTimeLayout))
