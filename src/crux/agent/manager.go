@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -953,11 +955,17 @@ func NewManagerWithOptions(agents map[string]config.AgentConfig, logger *slog.Lo
 		uidMapCandidates = []string{PersistedUIDMapPath, loadUIDMapPath}
 	}
 	for _, candidate := range uidMapCandidates {
-		if loaded, err := LoadUIDMap(candidate); err == nil {
+		loaded, err := LoadUIDMap(candidate)
+		if err == nil {
 			uidMap = loaded
 			selectedUIDMapPath = candidate
 			logger.Info("UID map loaded", "path", candidate, "agents", len(uidMap.Agents), "iptables", uidMap.IptablesActive)
 			break
+		}
+		// A missing map is normal without UID isolation. A map that exists but
+		// cannot be used means isolation was provisioned and is being dropped.
+		if !errors.Is(err, fs.ErrNotExist) {
+			logger.Warn("UID map unusable", "path", candidate, "error", err)
 		}
 	}
 	if uidMap == nil {
