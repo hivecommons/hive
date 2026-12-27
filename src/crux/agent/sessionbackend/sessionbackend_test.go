@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/crux/agent/tmux"
 )
 
 func TestSelectDefaultsToTmux(t *testing.T) {
@@ -197,6 +202,99 @@ func conformScrubbedEnv(t *testing.T, b Backend) {
 
 func TestTmuxConformance(t *testing.T) {
 	conformance(t, NewTmux())
+}
+
+// tmux reaps a pane's process and closes its PTY without reading the rest,
+// so output still queued at exit was lost (hivecommons/hive#27382). Stopping
+// the server while the command writes more than one PTY read and exits makes
+// that ordering certain.
+func TestTmuxFinalOutputSurvivesSlowServer(t *testing.T) {
+	b := NewTmux()
+	dir := t.TempDir()
+	start, done := filepath.Join(dir, "start"), filepath.Join(dir, "done")
+	s, err := b.Spawn(SpawnOptions{ID: "slow-server", Env: []string{"START=" + start, "DONE=" + done},
+		Argv: []string{"sh", "-c", "while [ ! -e \"$START\" ]; do sleep 0.01; done; " +
+			"i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo \"row-$i " + strings.Repeat("x", 40) + "\"; done; " +
+			"echo final-out; : > \"$DONE\"; exit 3"}})
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer s.Kill()
+	out, err := b.cmd("display-message", "-p", "#{pid}").Output()
+	if err != nil {
+		t.Fatalf("tmux server pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("tmux server pid = %q, %v", out, err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatalf("stop tmux server: %v", err)
+	}
+	resume := func() { _ = syscall.Kill(pid, syscall.SIGCONT) }
+	defer resume()
+	if err := os.WriteFile(start, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrote := false
+	for deadline := time.Now().Add(10 * time.Second); !wrote && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+		_, err := os.Stat(done)
+		wrote = err == nil
+	}
+	time.Sleep(100 * time.Millisecond) // let the command exit after its last write
+	resume()
+	if !wrote {
+		t.Fatal("the command never finished writing")
+	}
+	for deadline := time.Now().Add(10 * time.Second); !s.Exited() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !s.Exited() {
+		t.Fatal("session never exited")
+	}
+	if out, err := s.Capture(); err != nil || !strings.Contains(out, "final-out") {
+		t.Fatalf("final output lost at exit: %v; capture ends %q", err, out[max(0, len(out)-200):])
+	}
+	// tmux can report the pane dead just before it records the status.
+	status := ""
+	for deadline := time.Now().Add(5 * time.Second); status == "" && time.Now().Before(deadline); {
+		out, _ := b.cmd("list-panes", "-t", s.ID(), "-F", "#{pane_dead_status}").Output()
+		if status = strings.TrimSpace(string(out)); status == "" {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if status != "3" {
+		t.Fatalf("pane exit status = %q, want the command's 3", status)
+	}
+}
+
+// A new-session that reaches a server exiting after its last session was
+// killed fails with "server exited unexpectedly"; Spawn must try again. The
+// stand-in tmux fails that way once and is the real one afterwards.
+func TestTmuxSpawnRetriesExitingServer(t *testing.T) {
+	realTmux, err := tmux.LookPath()
+	if err != nil {
+		t.Fatalf("tmux not on PATH: %v", err)
+	}
+	dir := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nif mkdir '%s/failed' 2>/dev/null; then\n"+
+		"\techo 'server exited unexpectedly' >&2\n\texit 1\nfi\nexec '%s' \"$@\"\n", dir, realTmux)
+	if err := os.WriteFile(filepath.Join(dir, tmux.Program()), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s, err := NewTmux().Spawn(SpawnOptions{ID: "exiting-server", Argv: []string{"sleep", "30"}})
+	if err != nil {
+		t.Fatalf("Spawn on an exiting server: %v, want a retry", err)
+	}
+	defer s.Kill()
+	if _, err := os.Stat(filepath.Join(dir, "failed")); err != nil {
+		t.Fatalf("the stand-in tmux never ran: %v", err)
+	}
+	if s.Exited() {
+		t.Fatal("session is not running after the retry")
+	}
 }
 
 func TestLibghosttySelection(t *testing.T) {
