@@ -50,6 +50,15 @@ type StageTrackerActivity struct {
 	// not block on them (github.CheckConclusionNonBlocking), so the strip
 	// never shows one as running or stuck.
 	ChecksSkipped []string `json:"checks_skipped,omitempty"`
+	// ChecksAdvisory names the counted checks that finished red, cancelled or
+	// timed out but that the merge policy never lets block a merge
+	// (github.IsIgnorableCICheck: an advisory, continue-on-error job such as
+	// the mutation score, a report-only job, the browser suites). Where the
+	// required set is not known by name they are finished and count in
+	// ChecksPassed, never in ChecksFailed: nobody owes a fix for them, so the
+	// head does not read red and no worker is sent to it
+	// (hivecommons/hive#27321, hivecommons/docs#975).
+	ChecksAdvisory []string `json:"checks_advisory,omitempty"`
 	// ChecksStuck names the pending checks that have been queued or in
 	// progress longer than trackerCheckStuckAfter: they are not running in
 	// any useful sense and will not finish on their own
@@ -557,6 +566,11 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 	for _, name := range order {
 		t := byName[name]
 		switch {
+		case t.failing && github.IsIgnorableCICheck(name):
+			// Red, but advisory: the merge gate, the Let hive decide plan
+			// (summarizeChecks) and this tally read the one list.
+			out.ChecksPassed++
+			out.ChecksAdvisory = append(out.ChecksAdvisory, name)
 		case t.failing:
 			out.ChecksFailed++
 			out.ChecksFailing = append(out.ChecksFailing, name)
@@ -581,10 +595,14 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 	out.Since = stageTrackerLatestCheckTime(a)
 	observed := plural(out.ChecksTotal, "check") + " observed on the head"
 	unknownSet, setWord := "hive has not seen which checks branch protection requires", "required set unknown"
-	if a.RequiredKnown && a.RequiredSource != "" && len(a.Required) == 0 {
+	noRequired := stageTrackerNoRequiredChecks(a)
+	if noRequired {
 		// The policy was read and names no test check (hivecommons/hive#26488).
 		unknownSet, setWord = "branch protection on the base requires no CI check by name", "no required checks"
 	}
+	// The red checks that are a CI failure: not a merge policy's verdict, and
+	// not one the standing merge policy never lets block a merge.
+	realRed := stageTrackerRealRedChecks(out.ChecksFailing)
 	switch {
 	case len(out.ChecksPending) > 0:
 		// Motion leads: a ring that is not full is running, however red
@@ -597,9 +615,19 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 			out.Caption += fmt.Sprintf(" · %d failing", out.ChecksFailed)
 			out.Detail += fmt.Sprintf(" %s already red: %s.", plural(out.ChecksFailed, "check"), strings.Join(out.ChecksFailing, ", "))
 		}
+	case noRequired && len(realRed) > 0:
+		// The policy was read and requires nothing by name, so the checks on
+		// the head are the whole of CI and a red one is a verdict: CI is red.
+		// "Unknown" here let a row read "Review · passed" beside failing
+		// checks, with nobody sent to fix them (hivecommons/hive#27321).
+		out.State, out.Blocker = "failing", realRed[0]
+		out.Caption = "CI red · " + stageTrackerRedChecksWord(realRed) + " red · " + setWord
+		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit: %s. %s, so every check on the head counts and CI is red until they pass.", plural(len(realRed), "check"), observed, strings.Join(realRed, ", "), stageTrackerSentence(unknownSet))
 	case out.ChecksFailed > 0:
 		// Fail closed to unknown, never to a verdict, without the required
-		// set — but the caption carries the red name.
+		// set, but the caption carries the red name. With the set read and
+		// empty this is a head whose only red is a policy verdict or a check
+		// that never gates a merge.
 		out.Blocker = out.ChecksFailing[0]
 		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · " + setWord
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
@@ -623,6 +651,9 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 			// partial (stageTrackerUnknownSetAdmissible).
 			out.State = "passing"
 			out.Caption = fmt.Sprintf("CI green · all %s passed · %s", observed, setWord)
+			if n := len(out.ChecksAdvisory); n > 0 {
+				out.Caption = fmt.Sprintf("CI green · %d of %s passed, %s advisory · %s", out.ChecksTotal-n, observed, stageTrackerRedChecksWord(out.ChecksAdvisory), setWord)
+			}
 			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
 		} else {
 			out.Caption = fmt.Sprintf("CI unknown · all %s passed · %s", observed, setWord)
@@ -632,26 +663,82 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 	if len(out.ChecksSkipped) > 0 {
 		out.Detail += " " + stageTrackerSkippedChecksSentence(out.ChecksSkipped)
 	}
+	if len(out.ChecksAdvisory) > 0 {
+		out.Detail += " " + stageTrackerAdvisoryChecksSentence(out.ChecksAdvisory)
+	}
+}
+
+// stageTrackerAdvisoryChecksSentence names the checks that finished red,
+// cancelled or timed out and never gate a merge, once, for the Detail.
+func stageTrackerAdvisoryChecksSentence(names []string) string {
+	return fmt.Sprintf("%s did not succeed but %s advisory and never %s a merge, so nobody owes a fix for %s: %s.",
+		plural(len(names), "check"), pluralVerb(len(names), "is", "are"), pluralVerb(len(names), "blocks", "block"), pluralVerb(len(names), "it", "them"), strings.Join(names, ", "))
 }
 
 // stageTrackerUnknownSetAdmissible reports whether a head whose every
 // observed check passed may read green for merge admission although the
-// required set is unknown. Only when hive holds no required names at all
-// (RequiredKnown false and Required empty: no protection, ruleset or config
-// read named one — a branch GitHub reports unprotected reads as a known
-// empty set and never reaches here), and only when nothing says the observed
+// required set is unknown or known to be empty. Only when hive holds no
+// required names at all (RequiredKnown false and Required empty: no
+// protection, ruleset or config read named one; or the policy was read and
+// names no check, stageTrackerNoRequiredChecks), and only when nothing says the observed
 // set is partial: a workflow run GitHub holds for approval or refused to
 // start produces no check runs, so the checks that did report cannot stand
 // for it. The merge endpoint still enforces the real required checks; this
 // gate only decides whether approval and merge are offered.
 func stageTrackerUnknownSetAdmissible(a *github.PRCIActivity) bool {
-	if a.RequiredKnown || len(a.Required) > 0 {
+	// A policy that was read and requires no check by name is not an unknown
+	// set: every observed check passing is CI green (hivecommons/hive#27321).
+	if !stageTrackerNoRequiredChecks(a) && (a.RequiredKnown || len(a.Required) > 0) {
 		return false
 	}
 	if wa := a.WorkflowApproval; wa != nil && wa.Pending > 0 {
 		return false
 	}
 	return len(a.WorkflowStartupFailures) == 0
+}
+
+// stageTrackerNoRequiredChecks reports a base branch whose policy hive read
+// and which requires no CI check by name (merges go through labels, a merge
+// bot or a queue). The checks observed on the head are then the one CI truth:
+// red when a real check is red, green when all of them passed.
+func stageTrackerNoRequiredChecks(a *github.PRCIActivity) bool {
+	return a != nil && a.RequiredKnown && a.RequiredSource != "" && len(a.Required) == 0
+}
+
+// stageTrackerRealRedChecks are the red check names that are a CI failure: a
+// merge policy's verdict (github.IsPolicyVerdictCheck) and a check the merge
+// policy never lets block a merge (github.IsIgnorableCICheck) are left out.
+func stageTrackerRealRedChecks(failing []string) []string {
+	var out []string
+	for _, name := range failing {
+		if n := strings.TrimSpace(name); n != "" && !github.IsPolicyVerdictCheck(n) && !github.IsIgnorableCICheck(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// stageTrackerRedChecksWord: `'test'`, `'lint', 'test'`, `'lint' and 4 more`.
+func stageTrackerRedChecksWord(names []string) string {
+	switch {
+	case len(names) == 0:
+		return ""
+	case len(names) <= stageTrackerPendingChecksNamed:
+		quoted := make([]string, 0, len(names))
+		for _, n := range names {
+			quoted = append(quoted, stageTrackerCheckName(n))
+		}
+		return strings.Join(quoted, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", stageTrackerCheckName(names[0]), len(names)-1)
+}
+
+// stageTrackerSentence capitalises the first letter of a clause.
+func stageTrackerSentence(clause string) string {
+	if clause == "" {
+		return ""
+	}
+	return strings.ToUpper(clause[:1]) + clause[1:]
 }
 
 // stageTrackerLatestCheckTime is the newest timestamp of any check run or

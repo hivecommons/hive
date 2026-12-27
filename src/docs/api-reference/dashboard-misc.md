@@ -5,7 +5,7 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 
 `GET /api/stage-tracker` adds independent PR `ci_activity`, `review_activity`
 and `code_activity` observations, also copied to `linked_prs[]`. Each is
-`{head, state, caption, detail?, actor?, source, observed_at?, since?, blocker?, url?, active?, checks_passed?, checks_total?, checks_failed?, checks_failing?, checks_pending?, checks_skipped?, checks_stuck?, stuck_since?, perspectives_done?, perspectives_total?, perspectives?, tide?}`.
+`{head, state, caption, detail?, actor?, source, observed_at?, since?, blocker?, url?, active?, checks_passed?, checks_total?, checks_failed?, checks_failing?, checks_pending?, checks_skipped?, checks_advisory?, checks_stuck?, stuck_since?, perspectives_done?, perspectives_total?, perspectives?, tide?}`.
 These are display evidence, **not merge authorization**. An absent timestamp
 means unknown freshness; a different head invalidates the observation.
 `detail?` is the longer, plain-language sentence behind caption. `checks_failing?`
@@ -23,6 +23,15 @@ the caption reads `CI stuck · …` and `active` is false.
 `neutral` (a job left out by its own `if:` condition, such as a Pages deploy
 that runs only on push): the merge gate does not block on them, so they count in
 `checks_passed`, never in `checks_pending`, and are never called stuck.
+`checks_advisory?` names the counted checks that finished red, cancelled or timed
+out but never gate a merge (an advisory `continue-on-error` job such as the
+mutation score, a report-only job, the browser suites). Where the base branch's
+required checks are not known by name they count in `checks_passed`, never in
+`checks_failed`: the head does not read red for them and no worker is sent to fix
+them. On a base branch whose policy was read and requires no check by name, the
+checks on the head are the whole of CI: `state` is `failing` (`CI red · …`) when
+any other check is red, `passing` when all of them passed, `running` while one
+still runs, and `unknown` only when no check was observed.
 
 The response also carries `base_preparation[]`: the durable base-refresh FIFO per
 repository and destination (`{repo, base_ref, observed_at, state, message?,
