@@ -513,7 +513,7 @@ func TestMergerSelfSignedFixDashboardApprovalElectsMergeCommit(t *testing.T) {
 	defer done()
 	h.e.SetMergerAuthorizer(func(login string) bool { return strings.EqualFold(login, "clubanderson") })
 	h.api.commitDetails = map[int][]stageCommitFixture{7: maintainerFixCommits}
-	h.api.issueComments = map[int][]map[string]any{
+	h.adopt.issueComments = map[int][]map[string]any{
 		7: {dashboardApproveComment(1, "clubanderson", "b1f2c3d", "2026-10-16T11:00:00Z")},
 	}
 	key := stageKey("acme", "widget", 7)
@@ -548,7 +548,7 @@ func TestMergerSelfSignedFixDashboardApprovalStaleHeadRefused(t *testing.T) {
 	defer done()
 	h.e.SetMergerAuthorizer(func(login string) bool { return strings.EqualFold(login, "clubanderson") })
 	h.api.commitDetails = map[int][]stageCommitFixture{7: maintainerFixCommits}
-	h.api.issueComments = map[int][]map[string]any{
+	h.adopt.issueComments = map[int][]map[string]any{
 		7: {dashboardApproveComment(1, "clubanderson", "aaa111", "2026-10-16T11:00:00Z")},
 	}
 
