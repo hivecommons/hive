@@ -152,6 +152,13 @@ type StageTrackerSimple struct {
 	// Approve is the row action behind "Approve" when NeedsDecision is true;
 	// empty when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
+	// SendBack is true when the row also offers "Send back": the decision has
+	// an enabled `decide:direction`, and the ask is not an early-stage one.
+	SendBack bool `json:"send_back,omitempty"`
+	// WaitsFor is the login of the one person the review's question asks,
+	// while that person still has time to answer. The page draws the ask for
+	// them and "Waiting for <login>" for everybody else.
+	WaitsFor string `json:"waits_for,omitempty"`
 	// Answer is what "Let hive decide" answered when it could not decide, or
 	// what a worker concluded about the rest of a partly done issue: what
 	// the owner must do. Actions then take the place of the two buttons, so
