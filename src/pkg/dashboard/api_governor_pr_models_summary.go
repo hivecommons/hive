@@ -186,8 +186,11 @@ type governorPRModelSummaryRow struct {
 	// numbers.
 	VerdictWhy governorPRModelVerdictWhy `json:"verdict_why"`
 	Reason     string                    `json:"reason"`
-	PRs        int                       `json:"prs"`
-	MergedPRs  int                       `json:"merged_prs"`
+	// Numbers is Reason without its leading clauses, which VerdictWhy.Short
+	// already says; empty on a row that is not judged.
+	Numbers   string `json:"numbers,omitempty"`
+	PRs       int    `json:"prs"`
+	MergedPRs int    `json:"merged_prs"`
 	// DecidedPRs is merged + closed unmerged, the denominator of MergeRate
 	// and MergeRate's reason. It is rendered beside the rate because the
 	// detail bar divides by PRs (which also counts open PRs), so an operator
