@@ -403,7 +403,7 @@ export AGENT_MODEL=claude-sonnet-4-6   # or gpt-4o, gemini-2.5-pro, …
 just contribute-hive
 ```
 
-(`GOOSE_MODEL` is honored for goose.) The model is declared to the hive when the relay connects. If the hive's Model Filter rejects it, the relay prints the hive's accepted patterns and exits — switch models and reconnect:
+(For goose, the container passes `AGENT_MODEL` on as `GOOSE_MODEL`; a `GOOSE_MODEL` of your own is used only when `AGENT_MODEL` is unset.) The model is declared to the hive when the relay connects. If the hive's Model Filter rejects it, the relay prints the hive's accepted patterns and exits — switch models and reconnect:
 
 ```text
 This hive accepts the following models:
