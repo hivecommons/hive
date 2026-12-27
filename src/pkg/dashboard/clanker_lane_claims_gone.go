@@ -139,6 +139,17 @@ func clankerLaneOpenItemsFrom(actionable *ghpkg.ActionableResult) clankerLaneOpe
 	for _, held := range actionable.Hold.Items {
 		add(held.Repo, held.Number)
 	}
+	// An item the enumeration withholds is still open: an issue that a claim or
+	// a pull request covers leaves the actionable list and keeps a work-detail
+	// row, so releasing its lane claim would take live work from its holder.
+	for _, details := range actionable.WorkDetailsByRepo {
+		for _, issue := range details.Issues {
+			add(issue.Repo, issue.Number)
+		}
+		for _, pr := range details.PRs {
+			add(pr.Repo, pr.Number)
+		}
+	}
 	unattributedStale := !actionable.StaleSince.IsZero() && len(actionable.StaleRepos) == 0
 	view.authoritative = !actionable.GeneratedAt.IsZero() && actionable.RestoredAt.IsZero() && !unattributedStale && len(view.open) > 0
 	return view
