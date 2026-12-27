@@ -567,6 +567,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		// ownership says "your turn". Not the merge queue: the label that
 		// called the adjudicator also holds the merge.
 		out.Stage, out.Why = simpleStageReview, it.Ownership.Reason
+		out.Fact = ""
 		if review.State == reviewStateApproved {
 			out.Fact = simpleFactPassed
 		}

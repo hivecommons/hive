@@ -23,7 +23,7 @@ var simpleReviewCountRE = regexp.MustCompile(`^\d+/\d+$`)
 // simpleFactSaysPastPR reports a fact that only a row past the PR-work stage
 // may carry: the review passed, a review count, a merge train slot.
 func simpleFactSaysPastPR(fact string) bool {
-	return fact == "" || fact == simpleFactPassed || fact == simpleFactTrainSlot || simpleReviewCountRE.MatchString(fact)
+	return fact == "" || fact == simpleFactPassed || fact == simpleFactAsksPerson || fact == simpleFactTrainSlot || simpleReviewCountRE.MatchString(fact)
 }
 
 // stageTrackerKeepRedInPR enforces the invariant on a resolved pull request
