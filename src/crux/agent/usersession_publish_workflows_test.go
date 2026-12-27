@@ -148,7 +148,8 @@ func TestUserSessionWorkflowsOwnScript(t *testing.T) {
 	branch := userSessionWorktreeBranch(testSessionID)
 	ws, _ := w.add("own", branch)
 	commit := w.git(ws, "rev-parse", "HEAD")
-	parent := w.git(ws, "rev-parse", "HEAD~1")
+	// The fixture has a single commit, so make another one that no ref names.
+	otherCommit := w.git(ws, "commit-tree", "-p", "HEAD", "-m", "other", "HEAD^{tree}")
 	ref := "refs/heads/" + branch
 	refFile := filepath.Join(w.clone, ".git", ref)
 	me := strconv.Itoa(os.Getuid())
@@ -157,7 +158,7 @@ func TestUserSessionWorkflowsOwnScript(t *testing.T) {
 
 	w.script(script, clone, ref, me, commit, ws) // the session's own work alone
 
-	if _, err := w.scriptErr(script, clone, ref, me, parent, ws); err == nil {
+	if _, err := w.scriptErr(script, clone, ref, me, otherCommit, ws); err == nil {
 		t.Error("a ref naming a commit other than the bundled one passed")
 	}
 	if _, err := w.scriptErr(script, clone, ref, other, commit, ws); err == nil {
