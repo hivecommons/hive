@@ -71,6 +71,11 @@ type StageTrackerWork struct {
 	Total    int               `json:"total,omitempty"`
 	Checks   []string          `json:"checks,omitempty"`
 	Why      string            `json:"why,omitempty"`
+	// WaitingFor is who or what a pull request in progress with nobody on
+	// it waits for, to follow "Waiting for": "the author (sam) to mark this
+	// draft ready for review" (stage_tracker_waiting_for.go). Empty when
+	// nothing recorded names it.
+	WaitingFor string `json:"waiting_for,omitempty"`
 }
 
 // stageTrackerHolder is one candidate for the item's worker.

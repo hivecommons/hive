@@ -54,6 +54,9 @@ const cases = [
   ['nobody', { active: false, idle: 'nobody', last_push_at: ago(27) }, [], 'Waiting for a worker: no one is working on this. Last push 27h ago.'],
   ['nobody, no push on record', { active: false, idle: 'nobody', last_progress_at: ago(5) }, [], 'Waiting for a worker: no one is working on this. Last activity 5h ago.'],
   ['a draft nobody is on', { active: false, idle: 'nobody', last_push_at: ago(27) }, ['draft'], 'Draft. Waiting for a worker: no one is working on this. Last push 27h ago.'],
+  // hivecommons/hive#27304: a waiting chevron names who or what it waits for.
+  ['a draft waiting for its author', { active: false, idle: 'nobody', waiting_for: 'the author (kellyaa) to mark this draft ready for review', last_push_at: ago(27) }, ['draft'], 'Draft. Waiting for the author (kellyaa) to mark this draft ready for review. Last push 27h ago.'],
+  ['a relay with other work first', { active: false, idle: 'nobody', waiting_for: 'kellyaa\'s relay (online, 2 other pull requests also wait for it)' }, [], 'Waiting for kellyaa\'s relay (online, 2 other pull requests also wait for it).'],
   ['held without a push', { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35), last_push_at: ago(40) }, [], 'Waiting on sam (clanker): held for 35h with no push.'],
   ['held, gone quiet after a push', { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35), last_push_at: ago(9) }, [], 'Waiting on sam (clanker): held for 35h. Last push 9h ago.'],
 ];
@@ -449,4 +452,19 @@ test('Simple: the lit chevron\'s column is never narrower than its words, at any
   assert.match(rule('      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap)'), /flex: 0 1 1\.5em; min-width: 0;/);
   // Nothing in the Simple row puts an icon's gap before the words any more.
   assert.ok(!css.includes('.ham-simple .ham-seg .ham-chevron-copy { margin-left'));
+});
+
+// hivecommons/hive#27304: a pull request a merged one replaced, left to the
+// operator, shows the decision and its one button. The fix is the server's
+// (it now sends needs_decision with the question as `answer` and the close as
+// the only action; stage_tracker_waiting_for_27304_test.go fails without it).
+// This holds the rendering that payload relies on, which did not change.
+test('Simple: a superseded pull request left to the operator shows Needs decision and its close', () => {
+  const question = '#26995 merged and closed the issue this pull request was for. Close this one as replaced by #26995?';
+  const state = { stage: 'Review', needs_decision: true, why: question, answer: question, actions: [{ id: 'decide:close-superseded', label: 'Close as superseded by #26995' }] };
+  const html = ctx.stageTrackerSimpleMarkerHtml(Object.assign({}, PR, { number: 26881, url: 'https://github.com/acme/api/pull/26881' }), state);
+  assert.ok(html.includes('>Needs decision<'), html);
+  assert.match(html, /<button[^>]*data-ham-act="decide:close-superseded"[^>]*>Close as superseded by #26995<\/button>/);
+  assert.ok(html.includes('merged and closed the issue this pull request was for'), html);
+  assert.ok(!html.includes('Let hive decide') && !html.includes('>Approve<'), 'the close is the only button: ' + html);
 });
