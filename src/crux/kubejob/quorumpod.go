@@ -52,7 +52,7 @@ const (
 	quorumContainerName = "quorum"
 	quorumPortName      = "quorum"
 	quorumSecretVolume  = "quorum-secrets"
-	quorumSecretMount   = "/etc/quorum"
+	quorumSecretMount   = "/etc/quorum" // #nosec G101 -- mount path of the Secret volume, not a credential
 	quorumTmpVolume     = "quorum-tmp"
 	// quorumTmpSizeLimit bounds the emptyDir at /tmp.
 	quorumTmpSizeLimit = "1Gi"

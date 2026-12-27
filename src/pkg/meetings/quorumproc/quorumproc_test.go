@@ -533,6 +533,9 @@ func TestSuperviseFollowsNewEndpoint(t *testing.T) {
 			return &Instance{BaseURL: second.URL, Token: "second", Exited: make(chan error), Stop: func() { close(secondStopped) }}, nil
 		}
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
