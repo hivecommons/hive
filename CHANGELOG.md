@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.16)
+
+### Fixed
+
+- The `v7 Sync` conflict resolver no longer refuses a v6 → v7 forward-merge while v7 still carries `changelog.d` fragments that v6's releases have already consumed, and no longer lets the merge silently delete them: v7's unconsumed fragments are kept and restored so its own releases compile them, which unblocks the sync line ([#27380](https://github.com/hivecommons/hive/issues/27380)).
+
 ## 2026-12-27 (v6.442.15)
 
 ### Fixed
