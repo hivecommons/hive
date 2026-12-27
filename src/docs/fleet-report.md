@@ -412,7 +412,10 @@ per-instance `component:…`/`version:…`/`instance:…` labels are gone — th
 report repo rejected them and the retry used to drop *every* label
 (hivecommons/hive#13465 landed with none). If GitHub rejects a label set the
 hub relay retries with the core five, then with `hive/selfreport` alone, never
-with none. Observation issues additionally carry `hive-observation` and
+with none. A report for `hivecommons/hive` is written with the App installation
+of a hive in that organization when one is registered, because GitHub silently
+drops the labels of an issue opened by an installation that does not cover the
+repository. Observation issues additionally carry `hive-observation` and
 `observation:<kind>`.
 
 ### What it does not send

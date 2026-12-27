@@ -141,6 +141,57 @@ func TestHubSelfReportIngestCreatesUnderAppIdentity(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27467: a hive whose App installation does not cover the
+// report repo can open an issue there but not label it, so the park was lost.
+// The hub's own repo is written through a hive of that org; any other repo a
+// spoke names keeps the reporting hive's own installation.
+func TestHubSelfReportUsesReportRepoOrgInstallation(t *testing.T) {
+	cases := []struct {
+		name, repo string
+		unmintable string
+		wantToken  string
+	}{
+		{"default repo uses the org's hive", "", "", "token-home"},
+		{"org hive cannot mint, falls back to the reporter", "", "home", "token-h1"},
+		{"another repo never borrows the org's token", "acme/widgets", "", "token-h1"},
+		{"another repo of the same org never borrows it either", "hivecommons/private", "", "token-h1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetSelfReportRate(t)
+			gh := interceptFeedbackGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/search/issues" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"number": 42})
+			})
+			mintHubFeedbackAppToken = func(_ context.Context, _ *HubServer, id string) (string, string) {
+				if id == tc.unmintable {
+					return "", ""
+				}
+				return "token-" + id, "hub-bot"
+			}
+			s := npsTestHub("h1")
+			s.registry.Hives[0].Org = "acme"
+			s.registry.Hives = append(s.registry.Hives, RegistryEntry{ID: "home", Org: "hivecommons", GitHubAppID: 1, GitHubInstallationID: 2})
+			body := selfReportValidBody
+			if tc.repo != "" {
+				body = strings.Replace(body, `"version":"v5.1.0"`, `"version":"v5.1.0","repo":"`+tc.repo+`"`, 1)
+			}
+			if rec := selfReportIngest(s, body, s.heartbeatKeyFor("h1")); rec.Code != http.StatusCreated {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			for _, req := range gh.requests {
+				if got := req.Header.Get("Authorization"); got != "Bearer "+tc.wantToken {
+					t.Fatalf("%s %s Authorization = %q, want %q", req.Method, req.URL.Path, got, "Bearer "+tc.wantToken)
+				}
+			}
+		})
+	}
+}
+
 func TestHubSelfReportObservationCreatesThenJoins(t *testing.T) {
 	resetSelfReportRate(t)
 	oldSaaSHivesDir := saasHivesDir
