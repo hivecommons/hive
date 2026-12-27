@@ -189,6 +189,8 @@ func TestRuntimeFilesAndEnv(t *testing.T) {
 		TTSURL:          "http://kokoro:8880",
 		TTSToken:        "tts-secret",
 		TTSVoice:        "af_heart",
+		TranscribeModel: "whisper-large-v3",
+		TTSModel:        "kokoro-v1_0",
 		RuntimeDir:      t.TempDir(),
 		Getenv:          func(k string) string { return env[k] },
 	})
@@ -210,6 +212,7 @@ func TestRuntimeFilesAndEnv(t *testing.T) {
 		"PATH": "/bin", "HTTPS_PROXY": "http://proxy", "QUORUM_LISTEN": "127.0.0.1:8765",
 		"QUORUM_VEXA_URL": "https://vexa", "QUORUM_TRANSCRIBE_URL": "http://whisper", "QUORUM_CHAT_MAX_CHARS": "1500",
 		"QUORUM_TTS_URL": "http://kokoro:8880", "QUORUM_TTS_VOICE": "af_heart",
+		"QUORUM_TRANSCRIBE_MODEL": "whisper-large-v3", "QUORUM_TTS_MODEL": "kokoro-v1_0",
 	} {
 		if got[k] != want {
 			t.Errorf("%s = %q, want %q", k, got[k], want)
@@ -256,7 +259,7 @@ func TestOptionalEnvOmitted(t *testing.T) {
 	}
 	defer s.Stop()
 	for _, kv := range s.Env() {
-		for _, k := range []string{"QUORUM_VEXA_URL=", "QUORUM_VEXA_API_KEY_FILE=", "QUORUM_DISCORD_TOKEN_FILE=", "QUORUM_TRANSCRIBE_URL=", "QUORUM_TRANSCRIBE_TOKEN_FILE=", "QUORUM_TTS_URL=", "QUORUM_TTS_TOKEN_FILE=", "QUORUM_TTS_VOICE="} {
+		for _, k := range []string{"QUORUM_VEXA_URL=", "QUORUM_VEXA_API_KEY_FILE=", "QUORUM_DISCORD_TOKEN_FILE=", "QUORUM_TRANSCRIBE_URL=", "QUORUM_TRANSCRIBE_TOKEN_FILE=", "QUORUM_TTS_URL=", "QUORUM_TTS_TOKEN_FILE=", "QUORUM_TTS_VOICE=", "QUORUM_TRANSCRIBE_MODEL=", "QUORUM_TTS_MODEL="} {
 			if strings.HasPrefix(kv, k) {
 				t.Errorf("unset option leaked as %s", kv)
 			}
