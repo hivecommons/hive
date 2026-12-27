@@ -1,1 +1,0 @@
-- docs: reconcile RFC 27251 record with the landed slices (#27344)
