@@ -90,6 +90,15 @@ func (h HubConfig) PRWaitOwnDraftIdleAfter() (after time.Duration, ok bool) {
 	return parseDurationOr(h.PRWaitOwnDraftIdle, DefaultPRWaitOwnDraftIdle), true
 }
 
+// DraftTakeoverEnabled reports whether the hive takes over a contributor's
+// draft nobody moves. Its copy opens as a draft of the hive's own, and only the
+// simple workflow's own-draft offer hands such a draft to a worker, so without
+// that offer the copy would replace one waiting draft with another.
+func (h HubConfig) DraftTakeoverEnabled() bool {
+	_, offered := h.PRWaitOwnDraftIdleAfter()
+	return h.SimpleWorkflow() && offered
+}
+
 // EffectivePRWaitOfferLimit resolves hub.pr_wait_offer_limit.
 func (h HubConfig) EffectivePRWaitOfferLimit() time.Duration {
 	return parseDurationOr(h.PRWaitOfferLimit, DefaultPRWaitOfferLimit)
