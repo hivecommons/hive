@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.7)
+
+### Fixed
+
+- In the simple workflow the hive now takes its own `needs-human` off a pull request once the reason is gone (a new head is green, or the failed check passed on a re-run) — but only for the worker reports a green head answers (`no_work_needed`, `unmoved`, `not_writable`); a `superseded` or `blocked` report keeps asking until a person decides; with `auto_merge.ci_rerun` on, the hive re-runs the red CI before it asks ([#27272](https://github.com/hivecommons/hive/issues/27272)).
+- After a restart the Activity Monitor no longer asks "Blocked, and nobody recorded why." on a blocked issue whose marker is in a comment: the row keeps the reason its stage record holds, waits quietly while the blocked sweep has not read the issue again, and an outside-event wait that comes back to the owner after 60 days says how long it has waited and for what. ([#27354](https://github.com/hivecommons/hive/issues/27354))
+
 ## 2026-12-27 (v6.442.6)
 
 ### Fixed
