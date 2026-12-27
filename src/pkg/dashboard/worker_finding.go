@@ -319,6 +319,19 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 // simplePRFinding is why no worker may be handed this head again, "" when one
 // may: a worker's own report, or the full number of turns that moved nothing.
 func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimStore) string {
+	finding := s.simplePRFindingText(it, claims)
+	if finding != "" && stageTrackerRedOnHead(it) {
+		// Asked only once the workers' turns on this head are spent or one of
+		// them reported it: the question, on the row and in the comment, says
+		// CI is red and which checks before anything else
+		// (hivecommons/hive#27321).
+		finding = simpleRedWhy(*it.CIActivity, finding)
+	}
+	return finding
+}
+
+// simplePRFindingText is simplePRFinding before the head's red checks are named.
+func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneClaimStore) string {
 	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
 		return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 	}

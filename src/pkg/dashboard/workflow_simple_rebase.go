@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -158,9 +159,50 @@ func stageTrackerRedOnHead(it StageTrackerItem) bool {
 
 // stageTrackerActivityRed is the row's own reading of a red CI activity.
 // Without a known required set the state stays "unknown" beside a red check; a
-// red one the merge policy counts is still a push somebody owes.
+// red one the merge policy counts is still a push somebody owes. Where the
+// base requires no check by name the activity itself says "failing"
+// (stageTrackerCountHeadChecks), so the row, the gate and the lanes read one
+// answer.
 func stageTrackerActivityRed(ci StageTrackerActivity) bool {
 	return ci.State == "failing" || (ci.State == "unknown" && slices.ContainsFunc(ci.ChecksFailing, func(name string) bool { return !github.IsIgnorableCICheck(name) }))
+}
+
+// simpleRedChecksNamed is how many failing checks a red row's question names.
+const simpleRedChecksNamed = 3
+
+// stageTrackerRedChecks names the checks that make ci red, the real failures
+// first and alone when there are any.
+func stageTrackerRedChecks(ci StageTrackerActivity) []string {
+	if real := stageTrackerRealRedChecks(ci.ChecksFailing); len(real) > 0 {
+		return real
+	}
+	var out []string
+	for _, name := range append([]string{ci.Blocker}, ci.ChecksFailing...) {
+		if n := strings.TrimSpace(name); n != "" && !slices.Contains(out, n) && !github.IsIgnorableCICheck(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// simpleRedLead opens every question a row asks while CI is red on its head:
+// "CI is red on this head (build-and-test, coverage and 3 more)."
+const simpleRedLead = "CI is red on this head"
+
+// simpleRedWhy puts the red checks before the question a red row asks, so the
+// owner reads why the pull request cannot move before what is asked of them.
+func simpleRedWhy(ci StageTrackerActivity, why string) string {
+	why = strings.TrimSpace(why)
+	if strings.HasPrefix(why, simpleRedLead) {
+		return why
+	}
+	lead, names := simpleRedLead, stageTrackerRedChecks(ci)
+	if len(names) > simpleRedChecksNamed {
+		lead += fmt.Sprintf(" (%s and %d more)", strings.Join(names[:simpleRedChecksNamed], ", "), len(names)-simpleRedChecksNamed)
+	} else if len(names) > 0 {
+		lead += " (" + strings.Join(names, ", ") + ")"
+	}
+	return strings.TrimSpace(lead + ". " + why)
 }
 
 // parkedFixKept is the question the park keeps for a person, in the row's own
