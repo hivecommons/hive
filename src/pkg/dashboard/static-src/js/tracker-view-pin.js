@@ -99,11 +99,19 @@
     // A data refresh can re-sort the list (a row was acted on and sorted to
     // the top, a sort key changed): following a row that changed order
     // against its neighbours would drag the whole view after it, so such a
-    // row is skipped for the first candidate that stayed in place, unless
-    // it is the row with its menu open, which is followed wherever the
-    // refresh put it. A row that only grew or shrank did not change order
-    // and is still followed.
-    function hamViewPinDelta(cands, topOf, scrolled) {
+    // row is skipped for the candidate that stayed in place.
+    // That includes the row the viewer pressed, focused or left the pointer
+    // on: a row action changes the row's state, the refresh that follows the
+    // result toast re-sorts it (often to the head of the list), and following
+    // it there threw the reader thousands of pixels away from where they
+    // were (hivecommons/hive#27307). Only the row an open row menu hangs on
+    // (held) is followed wherever the refresh put it, so the menu stays on
+    // its row. A row that only grew or shrank did not change order and is
+    // still followed.
+    // Rows whose positions changed by the same amount, to within this many
+    // pixels, moved together (layout rounds each row to a fraction of one).
+    const HAM_VIEW_PIN_TOGETHER_PX = 2;
+    function hamViewPinDelta(cands, topOf, scrolled, view) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
@@ -135,8 +143,32 @@
           stayed.splice(worst, 1);
         }
       }
-      const hit = stayed[0];
-      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
+      const off = Number(scrolled) || 0;
+      // How far a row is from where it was, the viewer's own scrolling netted out.
+      const shift = a => a.top - (a.c.top - off);
+      let hit = stayed[0];
+      // A re-sort alone is not a reason to scroll. When rows sort from the
+      // screen to above its first rows, those first rows stayed in order and
+      // are pushed down by what landed above them: holding them scrolls the
+      // page by that much and moves everything below, which had not moved.
+      // Measured on a replay of a live hive with nobody touching the page:
+      // three rows sorted above the two at the head of the screen, the six
+      // rows under them stood still, and the page scrolled 261px down to
+      // hold the two (463px up before #27307, which followed one of the
+      // three). So after a re-sort, when more of the rows on screen have not
+      // moved at all than would be held by following the anchor, the page is
+      // left where it is and the first of those rows becomes the anchor
+      // (hivecommons/hive#27337). view is the part of the viewport the list
+      // shows in ({ top, bottom }); without it every candidate counts.
+      if (stayed.length < live.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX) {
+        const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
+        const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
+        const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
+        const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        if (still.length > held.length) hit = still[0];
+      }
+      return { key: hit.c.key, delta: shift(hit) };
     }
 
     function hamViewPinPanel() {
@@ -259,7 +291,7 @@
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
       if (!panel) { _hamViewPin = null; return 0; }
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
       if (!hit) { hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;

@@ -1,0 +1,1 @@
+- The Activity Monitor no longer scrolls by itself when a refresh sorts rows from the screen to above its first rows: when most of the rows on screen have not moved the page is left where it is, where before it jumped several hundred pixels with nobody touching it. ([#27337](https://github.com/hivecommons/hive/issues/27337))

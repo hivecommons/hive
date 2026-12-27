@@ -446,3 +446,122 @@ test('a pressed row that comes back one row lower while its stand-in collapses i
   assert.strictEqual(p.topOf(K), before, 'the pressed row is back where it was pressed');
   assert.strictEqual(p.topOf('o/r/issue#11'), top);
 });
+
+// ── A re-sort is not a reason to scroll (hivecommons/hive#27337) ──
+// The dashboard scrolled by itself, hundreds of pixels at a time, when a
+// refresh sorted rows from the screen to above its first rows. The stand-in window has
+// no scroll anchoring of its own (its scrollY changes only through
+// scrollBy), which is the Safari case: the pin is the only thing that moves
+// the page, so every pixel below is the pin's.
+
+// The two decisions recorded on a replay of a live hive (1440x900, page 2 of
+// the list, nobody touching the page), as [row, top when captured, top now].
+const RESORT_UP = [['pr#26961', 51, 312], ['issue#26969', 128, 389], ['issue#26973', 232, -231], ['issue#26984', 308, -155], ['issue#26864', 387, -76], ['issue#463', 466, 466], ['issue#146', 543, 543], ['issue#26972', 621, 622], ['issue#465', 698, 699], ['issue#26977', 775, 776], ['issue#26981', 854, 855], ['pr#26955', -26, 235], ['issue#26985', 931, 932], ['issue#446', 1008, 1009], ['issue#26992', 1087, 1088], ['issue#26993', 1164, 1165], ['issue#26889', 1241, 1242], ['issue#26996', 1320, 1320], ['pr#26941', -103, 158], ['issue#954', -182, 79], ['pr#26914', -259, 2]];
+const RESORT_DOWN = [['issue#954', 540, 283], ['issue#26973', 229, 697], ['issue#26984', 305, 773], ['issue#26864', 384, 852], ['pr#26914', 463, 207], ['pr#26941', 618, 361], ['pr#26955', 695, 438], ['pr#26961', 772, 515], ['issue#26969', 850, 592], ['issue#463', 927, 930], ['issue#146', 1004, 1007], ['issue#26972', 1082, 1086], ['issue#465', 1159, 1163], ['issue#26977', 1236, 1240], ['issue#26981', 1315, 1319]];
+const RECORDED_VIEW = { top: 50, bottom: 900 };
+const RESORT_TOGETHER_PX = 2;
+function recordedDelta(rec) {
+  const p = makePage(keys(1));
+  const now = {}; rec.forEach(r => { now[r[0]] = r[2]; });
+  return p.api.delta(rec.map(r => ({ key: r[0], top: r[1], held: false })), key => now[key], 0, RECORDED_VIEW);
+}
+// How many of the rows that were on screen end up moved by more than a
+// rounding error when the page scrolls by delta.
+function recordedMoved(rec, delta) {
+  return rec.filter(r => r[1] >= RECORDED_VIEW.top && r[1] < RECORDED_VIEW.bottom && Math.abs(r[2] - r[1] - delta) > RESORT_TOGETHER_PX).length;
+}
+
+test('recorded: three rows sorting above the head of the screen do not scroll the page (was 463px up)', () => {
+  const hit = recordedDelta(RESORT_UP);
+  assert.ok(Math.abs(hit.delta) <= RESORT_TOGETHER_PX, 'the six rows that did not move stay put, got ' + hit.delta);
+  assert.strictEqual(hit.key, 'issue#463');
+  assert.strictEqual(recordedMoved(RESORT_UP, hit.delta), 5, 'only the five rows that changed places move');
+  assert.strictEqual(recordedMoved(RESORT_UP, -463.25), 8, 'what v6 did moved eight of the eleven');
+});
+
+test('recorded: three rows sorting below the rows on screen do not drag the page down after them (was 468px down)', () => {
+  const hit = recordedDelta(RESORT_DOWN);
+  assert.strictEqual(hit.key, 'issue#954', 'the lead stayed with the largest group, so it is still the anchor');
+  assert.strictEqual(hit.delta, -257);
+  assert.strictEqual(recordedMoved(RESORT_DOWN, hit.delta), 3, 'only the three re-sorted rows move');
+  assert.strictEqual(recordedMoved(RESORT_DOWN, 467.609375), 6, 'what v6 did moved every other row on screen');
+});
+
+test('a held row is followed through a re-sort, and a re-sort that moves most of the screen still holds the anchor', () => {
+  const p = makePage(keys(1));
+  const view = { top: 100, bottom: 800 };
+  const cands = [{ key: 'a', top: 100 }, { key: 'b', top: 200 }, { key: 'c', top: 300 }, { key: 'd', top: 400 }];
+  // the menu row sorted far down the list: the view goes with it
+  const held = [{ key: 'c', top: 300, held: true }].concat(cands.filter(c => c.key !== 'c'));
+  const far = { a: 100, b: 200, c: 900, d: 320 };
+  assert.deepStrictEqual(p.api.delta(held, k => far[k], 0, view), { key: 'c', delta: 600 });
+  // d sorted to the head: a, b and c were pushed down together and nothing
+  // on screen stood still, so the anchor is held as before
+  const pushed = { a: 180, b: 280, c: 380, d: 100 };
+  assert.deepStrictEqual(p.api.delta(cands, k => pushed[k], 0, view), { key: 'a', delta: 80 });
+});
+
+test('no re-sort: a row arriving on screen below the lead leaves the lead where it is', () => {
+  const p = makePage(keys(40), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const pin = p.api.capture();
+  p.rows.splice(11, 0, { key: 'o/r/issue#900', h: 80 });
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'eight rows below moved together, but nothing changed order');
+  assert.strictEqual(p.topOf('o/r/issue#11'), pin.cands[0].top);
+});
+
+// N refreshes with the churn a live list has: rows arrive and leave above
+// the viewport, a row above grows and shrinks, and three rows sort from the
+// screen to above its first rows and back. The page scrolls by exactly what
+// arrived above the viewer and by nothing when rows only changed places, so
+// the scrolling never adds up: every cycle ends where it began.
+const CHURN_CYCLES = 20;
+const CHURN_ROW_H = 80;
+const CHURN_GROW_PX = 20.4;
+const CHURN_ARRIVE = 2;
+const CHURN_RESORT = 3;
+function churn(whole) {
+  const p = makePage(keys(40), { scrollY: 5000 + 10 * CHURN_ROW_H - STICKY_BOTTOM, whole });
+  p.api.capture();
+  const start = p.scrollY;
+  const at = key => p.rows.findIndex(r => r.key === key);
+  // each step changes the list and returns how much taller the content above the viewer became
+  const steps = [
+    () => { for (let n = CHURN_ARRIVE; n > 0; n--) p.rows.unshift({ key: 'o/r/pr#' + n, h: CHURN_ROW_H }); return CHURN_ARRIVE * CHURN_ROW_H; },
+    // three rows on screen sort above the head of the screen
+    () => { const trio = p.rows.splice(at('o/r/issue#13'), CHURN_RESORT); p.rows.splice(at('o/r/issue#8'), 0, ...trio); return 0; },
+    // a row above the viewport grows by a fraction of a pixel short of a line
+    () => { p.rows[at('o/r/issue#3')].h += CHURN_GROW_PX; return CHURN_GROW_PX; },
+    // the three rows sort back
+    () => { const trio = p.rows.splice(at('o/r/issue#13'), CHURN_RESORT); p.rows.splice(at('o/r/issue#12') + 1, 0, ...trio); return 0; },
+    () => { p.rows.splice(0, CHURN_ARRIVE); return -CHURN_ARRIVE * CHURN_ROW_H; },
+    () => { p.rows[at('o/r/issue#3')].h -= CHURN_GROW_PX; return -CHURN_GROW_PX; },
+  ];
+  let above = 0, worst = 0, resortScroll = 0;
+  const ends = [];
+  for (let i = 0; i < CHURN_CYCLES * steps.length; i++) {
+    const before = p.scrollY;
+    const grew = steps[i % steps.length]();
+    p.api.apply();
+    above += grew;
+    if (!grew) resortScroll += Math.abs(p.scrollY - before);
+    // how far the page is from where the content above the viewer puts it
+    worst = Math.max(worst, Math.abs(p.scrollY - start - above));
+    if (i % steps.length === steps.length - 1) ends.push(p.scrollY - start);
+  }
+  return { worst, resortScroll, ends };
+}
+
+test('120 refreshes of churn and re-sorts: the page scrolls only by what arrived above the viewer', () => {
+  const r = churn(false);
+  assert.strictEqual(r.resortScroll, 0, 'rows changing places scrolled the page ' + r.resortScroll + 'px in all (#27307 alone: 240px per cycle, v6: 400px each way)');
+  assert.ok(r.worst < 0.01, 'the page was ' + r.worst + 'px off at its worst');
+  assert.ok(r.ends.every(e => Math.abs(e) < 0.01), 'every cycle ends where it began: ' + r.ends.join(' '));
+});
+
+test('the same churn where the window scrolls whole pixels only (Safari): no drift either', () => {
+  const r = churn(true);
+  assert.strictEqual(r.resortScroll, 0, 'rows changing places scrolled the page ' + r.resortScroll + 'px in all');
+  assert.ok(r.worst <= 1, 'the page was ' + r.worst + 'px off at its worst: a fraction of a pixel is owed, never more');
+  assert.ok(r.ends.every(e => Math.abs(e) <= 1), 'every cycle ends where it began: ' + r.ends.join(' '));
+});
