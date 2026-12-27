@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.3)
+
+### Fixed
+
+- An interactive contributor relay no longer starts the review of its own pull requests, which it does after every fifth finished task, while it takes no new work (`hivectl relay drain`, `relay intake --stop`, the quota reserve, an expired login): the review waits for the next fifth task ([#27440](https://github.com/hivecommons/hive/issues/27440)).
+- `hivectl relay status` now lists the review of its own pull requests that an interactive relay does after every fifth finished task (in `tasks`, with `role: review_round`), so the image auto-update waits for it instead of stopping the container halfway ([#27441](https://github.com/hivecommons/hive/issues/27441)).
+- Model rankings now show how often each model passed on the first try for easy, medium and hard changes, no longer count every pull request over 100 lines as hard, and tell apart issues that already contained the code (#27444).
+- Settings saved on the dashboard are no longer lost when a config file reload is waiting for the governor pass to finish; before, the older file replaced them a few minutes after the save, with no message (#27454).
+
 ## 2026-12-27 (v6.443.2)
 
 ### Fixed
