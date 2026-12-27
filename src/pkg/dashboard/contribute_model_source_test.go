@@ -409,7 +409,8 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 				return false
 			}, "terminal run record")
 			// The terminal frame's handler may still be between its run-record
-			// append and its profile save; settle it before this iteration's
+			// append and its profile save. This only drains the read loop; the
+			// subtest teardown is what waits for the handler before the
 			// contributors dir stops being the env dir (#26292).
 			settleReadLoop(t, conn)
 			if rec.Outcome != tc.wantOutcome {
@@ -528,12 +529,14 @@ func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
 			t.Errorf("%s: profile provenance = %q/%q, want %q/%q", user, profSrc, profRes, modelSourceRouterAlias, wantResolved)
 		}
 
-		// No run record may exist once the frame is fully handled. Frames
-		// dispatch sequentially on the read loop, so round-tripping a
-		// ping past the task_failed proves its handler has returned
-		// (and with it any run-ledger write it would have made) — a
-		// deterministic barrier, not a fixed sleep.
-		settleReadLoop(t, conn)
+		// No run record may exist once the frame is fully handled. The
+		// task_failed handler runs on the connection's worker goroutine
+		// (ws_inbox.go), which a ping round-trip does not wait for, so
+		// close the socket and wait for HandleWS to return: its
+		// stopInbound blocks until the worker has finished the handler,
+		// and with it any run-ledger write it would have made.
+		conn.Close()
+		s.contributeHub.handlers.Wait()
 		recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
 		if err != nil {
 			t.Fatalf("%s: read run log: %v", user, err)
