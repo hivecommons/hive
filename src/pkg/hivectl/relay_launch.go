@@ -1208,8 +1208,19 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 		if dir == "" {
 			dir = filepath.Join(p.home, ".openhands")
 		}
+		// Stage ONLY the saved setup, never the directory (#27282):
+		// ~/.openhands also holds conversations/, a full JSON transcript
+		// of every session the contributor has run on this machine (the
+		// reader in crux/agent/repeat_failure_openhands.go parses it) —
+		// the same transcript exposure #7836 closed for ~/.claude.
 		if relayFileExists(filepath.Join(dir, "agent_settings.json")) {
-			stage(dir, ".openhands")
+			dst := filepath.Join(st.cliStage, ".openhands")
+			if err := os.MkdirAll(dst, 0o700); err != nil {
+				return nil, err
+			}
+			if relayStageCopyFile(filepath.Join(dir, "agent_settings.json"), filepath.Join(dst, "agent_settings.json")) {
+				fmt.Fprintf(p.stderr, "Staged:    agent_settings.json from %s (allowlist: agent_settings.json; conversations/ stays on the host)\n", dir)
+			}
 			mount(".openhands", "/home/dev/.openhands")
 		}
 	}

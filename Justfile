@@ -2841,11 +2841,18 @@ contribute-hive backend="" mode="docker": check-version
           ;;
         openhands)
           # OpenHands keeps provider credentials in agent_settings.json under
-          # OPENHANDS_PERSISTENCE_DIR (default ~/.openhands). Stage it when
-          # present; LLM_* env vars are forwarded separately below.
+          # OPENHANDS_PERSISTENCE_DIR (default ~/.openhands). Stage ONLY that
+          # file, never the directory: ~/.openhands also holds conversations/,
+          # a full JSON transcript of every session the contributor has run
+          # on this machine (src/crux/agent/repeat_failure_openhands.go
+          # parses it) — the same transcript exposure #7836 closed for
+          # ~/.claude (#27282). LLM_* env vars are forwarded separately below.
           OPENHANDS_DIR="${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}"
           if [ -f "${OPENHANDS_DIR}/agent_settings.json" ]; then
-            stage_copy "${OPENHANDS_DIR}" ".openhands"
+            mkdir -p "${CLI_STAGE}/.openhands"
+            if cp -p "${OPENHANDS_DIR}/agent_settings.json" "${CLI_STAGE}/.openhands/agent_settings.json" 2>/dev/null; then
+              echo "Staged:    agent_settings.json from ${OPENHANDS_DIR} (allowlist: agent_settings.json; conversations/ stays on the host)"
+            fi
             CLI_MOUNTS="-v ${CLI_STAGE}/.openhands:/home/dev/.openhands${VOLSUF}"
           fi
           ;;
