@@ -540,14 +540,25 @@ func TestSuperviseFollowsNewEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "first instance healthy", s.Healthy)
-	if base, token := s.Endpoint(); base != first.URL || token != "first" {
+	base, token, firstLive := s.Endpoint()
+	if base != first.URL || token != "first" {
 		t.Fatalf("endpoint = %s %s, want the first instance", base, token)
+	}
+	if firstLive == nil || firstLive.Err() != nil {
+		t.Fatal("a running instance must be live")
 	}
 
 	firstExit <- errors.New("pod failed")
 	waitFor(t, "second instance healthy", func() bool { return s.Healthy() && s.Status().Restarts == 2 })
-	if base, token := s.Endpoint(); base != second.URL || token != "second" {
+	base, token, secondLive := s.Endpoint()
+	if base != second.URL || token != "second" {
 		t.Fatalf("endpoint = %s %s, want the second instance", base, token)
+	}
+	if firstLive.Err() == nil {
+		t.Fatal("the first instance exited but is still live")
+	}
+	if secondLive == nil || secondLive.Err() != nil {
+		t.Fatal("the second instance must be live on its own context")
 	}
 	if st := s.Status(); st.BaseURL != second.URL || !strings.Contains(st.LastErr, "no room for the pod") {
 		t.Fatalf("status = %+v", st)
@@ -584,4 +595,40 @@ func TestNewWithStartRequiresStart(t *testing.T) {
 	waitFor(t, "the failed start to be recorded", func() bool {
 		return strings.Contains(s.Status().LastErr, "no room for the pod")
 	})
+}
+
+// TestSuperviseEndsLiveBeforeStop pins that callers are told to let go of an
+// address before the instance is stopped, because a pod's address can be reused
+// once the pod is gone, and that the ended context stays readable until the
+// next start (#27251).
+func TestSuperviseEndsLiveBeforeStop(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	opts, _ := fastOpts(t, "")
+	opts.Listen, opts.Binary, opts.RuntimeDir = "", "", ""
+	var s *Supervisor
+	endedAtStop := make(chan bool, 1)
+	s, err := NewWithStart(opts, func(context.Context) (*Instance, error) {
+		return &Instance{BaseURL: srv.URL, Token: "t", Exited: make(chan error), Stop: func() {
+			_, _, live := s.Endpoint()
+			endedAtStop <- live.Err() != nil
+		}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, live := s.Endpoint(); live != nil {
+		t.Fatal("nothing is live before the first start")
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "instance healthy", s.Healthy)
+	s.Stop()
+	if !<-endedAtStop {
+		t.Fatal("the instance was stopped while its address was still live")
+	}
+	if _, _, live := s.Endpoint(); live.Err() == nil {
+		t.Fatal("a stopped instance must not be live")
+	}
 }
