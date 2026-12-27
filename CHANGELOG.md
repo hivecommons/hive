@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.0)
+
+### Added
+
+- The upgrade history now names who requested a manual upgrade (`startedBy`), on the hub and in each hive's `/api/version` and admin MCP `version_read`, so an operator can tell who caused a restart ([#27417](https://github.com/hivecommons/hive/issues/27417)).
+
 ## 2026-12-27 (v6.442.23)
 
 ### Changed
