@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.440.0)
+
+### Added
+
+- The contributor model preference can now be changed from the admin MCP (`contribute.admission`), and Settings > Hub and `settings_read` section `model_preference` show who is waiting, what is kept for whom, and which model got each recent item ([#27177](https://github.com/hivecommons/hive/issues/27177)).
+
+### Fixed
+
+- A pull request whose agent filed its issue for help is no longer held for an owner because of the claim the hive keeps for that same pull request, and the Activity Monitor now says that approving such a pull request releases it ([#27273](https://github.com/hivecommons/hive/issues/27273)).
+- A pull request that still waits for the adjudicator no longer reads **Needs decision** in the Activity Monitor and no longer counts in *Your turn*: it reads *Review*, its hover says when it becomes your turn, and the buttons appear only then ([#27274](https://github.com/hivecommons/hive/issues/27274)).
+
 ## 2026-12-27 (v6.439.0)
 
 ### Added

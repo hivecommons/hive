@@ -1,1 +1,0 @@
-- The contributor model preference can now be changed from the admin MCP (`contribute.admission`), and Settings > Hub and `settings_read` section `model_preference` show who is waiting, what is kept for whom, and which model got each recent item ([#27177](https://github.com/hivecommons/hive/issues/27177)).
