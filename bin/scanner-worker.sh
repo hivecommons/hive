@@ -123,8 +123,10 @@
 #                                directory; host-state commands denied;
 #                                dontAsk. `0` keeps the launch exactly as it
 #                                was (and the scanner's source default
-#                                lane-only). The relay local mode's own
-#                                escape hatch
+#                                lane-only — unless the contributor container
+#                                or the broker is already the boundary, where
+#                                it stays every source). The relay local
+#                                mode's own escape hatch
 #                                HIVE_CLAUDE_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX=1
 #                                does the same.
 #   HIVE_SCANNER_REPOS           optional comma-separated allowlist of repos
@@ -1605,10 +1607,12 @@ one_cycle() {
     return 0
   fi
   # The lane may carry sources this poll's allowlist
-  # (HIVE_SCANNER_REST_SOURCES, lane-only by default for the scanner) narrows
-  # out — issue work left to a websocket relay pool beside this worker. The
-  # hub's one-issue and one-fixer rules keep the two channels from
-  # double-pulling whatever the allowlist says.
+  # (HIVE_SCANNER_REST_SOURCES; the scanner's default is every source
+  # wherever its turn is confined and the lane-only list where it is not —
+  # see resolve_agent_sandbox above) narrows out — issue work left to a
+  # websocket relay pool beside this worker. The hub's one-issue and
+  # one-fixer rules keep the two channels from double-pulling whatever the
+  # allowlist says.
   rows="$(lane_rows "$(lane_claims_order <<<"$lane")")"
   candidates="$(printf '%s' "$rows" | grep -c . 2>/dev/null || true)"
   [[ -n "$candidates" ]] || candidates=0

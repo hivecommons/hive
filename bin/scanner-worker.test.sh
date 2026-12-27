@@ -882,12 +882,12 @@ fi
 rm -f "$claim_answers"
 
 # ── 11. the scanner default leaves issue_lane to the relay ──────────────────
-# hivecommons/hive#27099 review: the lane worker's agent turn has no sandbox
-# for public issue text (the relay's local mode does — the same reason
-# bin/clanker-run.sh starts the issue roles as relays), so with no
-# HIVE_SCANNER_REST_SOURCES set the scanner's default is the lane-only list:
-# the issue_lane row is left for a relay pool and the rework row is taken.
-# The hub's one-issue and one-fixer rules (not this allowlist) keep a relay
+# This suite runs a custom HIVE_SCANNER_AGENT_CMD, and a custom launch
+# command is the operator's posture: the worker confines only its own
+# default launch (section 26), so with no HIVE_SCANNER_REST_SOURCES set the
+# default here is the lane-only list (hivecommons/hive#26319) — the
+# issue_lane row is left for a relay pool and the rework row is taken. The
+# hub's one-issue and one-fixer rules (not this allowlist) keep a relay
 # and a worker from double-pulling one item once an operator widens to `*`.
 state="$(instance case11)"
 : >"$INVOCATIONS"

@@ -546,9 +546,11 @@ kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
 # ── 13. an issue-lane role keeps the sandboxed relay ───────────────────────
-# hivecommons/hive#26319: the relay's local mode sandboxes turns on public
-# issue text and the lane worker does not yet, so the launcher must not move
-# the scanner (or any issue role) to the lane worker.
+# hivecommons/hive#26319: the lane worker now sandboxes its own default
+# launch the same way the relay's local mode confines a turn, but the
+# launcher keeps the issue roles on the relay until that posture is proven
+# live, so it must not move the scanner (or any issue role) to the lane
+# worker.
 iss_dir="$tmp/issue-lane"
 mkdir -p "$iss_dir"
 cat >"$iss_dir/stub.py" <<'PY'
