@@ -892,3 +892,46 @@ func TestParkedIssueNudgeCommentNamesTheIssue(t *testing.T) {
 		t.Fatalf("comment = %q, want no fix task", got)
 	}
 }
+
+// An issue the blocked sweep marked as waiting only on this PR must not hold
+// it: the PR would wait for the issue and the issue for the PR. A wait on
+// another PR, a missing hive/waiting-on-pr label and any other hold still do.
+func TestLinkedIssueWaitingOnThisPRDoesNotBlockMerge(t *testing.T) {
+	const issueNumber = 4242
+	waiting := []string{"blocked", hgithub.WaitingOnPRLabel}
+	for _, tc := range []struct {
+		name       string
+		body       string
+		labels     []string
+		blockerPR  int
+		wantReason string
+	}{
+		{name: "closes the issue that waits on it", body: "Fixes #4242", labels: waiting, blockerPR: 7},
+		{name: "refers to the issue that waits on it", body: "Refs #4242", labels: waiting, blockerPR: 7},
+		{name: "issue waits on another PR", body: "Fixes #4242", labels: waiting, blockerPR: 8, wantReason: "linked-issue:hold:#4242:blocked"},
+		{name: "no waiting-on-pr label", body: "Fixes #4242", labels: []string{"blocked"}, blockerPR: 7, wantReason: "linked-issue:hold:#4242:blocked"},
+		{name: "another hold stays", body: "Fixes #4242", labels: []string{"hold", hgithub.WaitingOnPRLabel, "blocked"}, blockerPR: 7, wantReason: "linked-issue:hold:#4242:hold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(hgithub.NoteBlockedOnSeenForTest("acme/widget", issueNumber, "acme/widget", tc.blockerPR))
+			merges := 0
+			api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+			defer api.Close()
+			front := &linkedIssueFront{body: tc.body, issues: map[string]linkedIssue{
+				"acme/widget#4242": {state: "open", labels: tc.labels},
+			}}
+			srv := newLinkedIssueFront(t, api.URL, front)
+			defer srv.Close()
+
+			c := newAutoMergeSweepClient(srv.URL)
+			_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if err != nil || reason != tc.wantReason || merges != wantMerges {
+				t.Fatalf("reason = %q, err = %v, merges = %d; want reason %q and %d merges", reason, err, merges, tc.wantReason, wantMerges)
+			}
+		})
+	}
+}

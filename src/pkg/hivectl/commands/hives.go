@@ -338,7 +338,7 @@ func printHivesRelays(out io.Writer, set *hivectl.ProfileSet) {
 				_, _ = fmt.Fprintln(out, "\nRelays (start one with: just contribute-hive-instance <relay>):")
 				listed = true
 			}
-			_, _ = fmt.Fprintf(out, "  %s on %s: %s, %s, effort %s\n", r.Name, p.Name, r.Backend, r.Model, dashIfEmpty(r.Effort))
+			_, _ = fmt.Fprintf(out, "  %s on %s: %s, %s, effort %s\n", r.Name, p.Name, r.Backend, dashIfEmpty(r.Model), dashIfEmpty(r.Effort))
 		}
 	}
 }
@@ -463,7 +463,7 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().StringVar(&opts.contributorID, "contributor-id", "", "existing contributor id, with --token-stdin")
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
-	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend and --model)")
+	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend, and --model unless the backend is bob)")
 	addRegistrationClientFlags(cmd, &opts.clientName, &opts.clientVersion)
 	return cmd
 }
@@ -919,7 +919,7 @@ func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hiv
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Added relay %q to hive %q (%s, %s, effort %s)\n  start it: just contribute-hive-instance %s\n",
-		relay.Name, profile.Name, relay.Backend, relay.Model, dashIfEmpty(relay.Effort), relay.Name)
+		relay.Name, profile.Name, relay.Backend, dashIfEmpty(relay.Model), dashIfEmpty(relay.Effort), relay.Name)
 	return nil
 }
 
