@@ -764,7 +764,10 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is. In the
 [simple workflow](simple-workflow.md) any of these reports also asks the owner,
-and no clock puts the item back on offer. A pull request report asks at once. An
+and no clock puts the item back on offer. A pull request report asks at once,
+unless `auto_merge.ci_rerun` is on: a `no_work_needed` report on a red head then
+waits up to an hour for the hive's own re-run
+([simple-workflow.md](simple-workflow.md)). An
 issue report asks after the 90-second settle window, so the hive can verify and
 close a `no_work_needed` issue itself first. A `blocked` report that starts with
 an open issue or pull request of a repository this hive manages
