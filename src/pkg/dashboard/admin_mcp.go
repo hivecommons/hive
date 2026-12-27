@@ -244,6 +244,13 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 		if err != nil {
 			return nil, err
 		}
+		if path, ok := adminmcp.StageTrackerStarsPath(args); ok {
+			stars, err := p.get(tool, path)
+			if err != nil {
+				return nil, err
+			}
+			data = adminmcp.StageTrackerWithStars(data, stars)
+		}
 		return adminmcp.StageTrackerReadResult(data, args)
 	}
 	if tool == adminmcp.ToolDelegatedDecisionStatus {

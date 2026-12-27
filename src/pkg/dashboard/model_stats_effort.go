@@ -116,6 +116,8 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 		projected[i].RunConfig = &rc
 		projected[i].Effort, projected[i].EffortSource = effort, source
 	}
+	confirmed := s.confirmedRouterAliases()
+	applyConfirmedRouterAliasRuns(projected, confirmed)
 	// Router aliases (#23362): rank by the resolved upstream, or keep an
 	// unresolved alias in its own bucket. Copies only; stored runs untouched.
 	// The split and configuration rows key on RunConfig.ExecutorModel, which
@@ -181,6 +183,7 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 	if needProfiles {
 		applyContributorProfileModelProjection(prCopies, byPR, listContributorProfiles())
 	}
+	applyConfirmedRouterAliasPRs(prs, prCopies, byPR, confirmed)
 	return prCopies, projected
 }
 

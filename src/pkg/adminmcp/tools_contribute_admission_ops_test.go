@@ -21,6 +21,7 @@ func newAdmissionProvider() *admissionProvider {
 	return &admissionProvider{
 		hub: map[string]any{
 			"contribute_allow_models":          []any{},
+			"contribute_model_preference":      nil,
 			"contribute_accepted_model_names":  nil,
 			"contribute_model_request_url":     "",
 			"contribute_reject_unknown_models": false,

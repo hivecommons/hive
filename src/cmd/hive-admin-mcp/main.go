@@ -633,6 +633,13 @@ func (p readProvider) Read(ctx context.Context, tool string, args map[string]any
 		return adminmcp.BandReadResult(tool, data, args)
 	}
 	if tool == adminmcp.ToolStageTrackerRead {
+		if path, ok := adminmcp.StageTrackerStarsPath(args); ok {
+			stars, err := getPath(ctx, client, path)
+			if err != nil {
+				return nil, err
+			}
+			data = adminmcp.StageTrackerWithStars(data, stars)
+		}
 		return adminmcp.StageTrackerReadResult(data, args)
 	}
 	if tool == adminmcp.ToolDelegatedDecisionStatus {

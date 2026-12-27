@@ -276,8 +276,8 @@ func (e authFileEntry) identity() accountIdentity {
 }
 
 // openhandsAccountIdentity: the OpenHands CLI calls its LLM with a key, from
-// LLM_API_KEY or the llm_api_key its interactive setup saves in
-// ~/.openhands/settings.json (checked for presence only).
+// LLM_API_KEY or the llm.api_key its interactive setup saves in
+// ~/.openhands/agent_settings.json (checked for presence only).
 func openhandsAccountIdentity(home string) accountIdentity {
 	if acct := anyKeyEnv("LLM_API_KEY"); !acct.empty() {
 		return acct
@@ -286,9 +286,11 @@ func openhandsAccountIdentity(home string) accountIdentity {
 		return accountIdentity{}
 	}
 	var settings struct {
-		LLMAPIKey keyPresence `json:"llm_api_key"`
+		LLM struct {
+			APIKey keyPresence `json:"api_key"`
+		} `json:"llm"`
 	}
-	if readJSONFile(filepath.Join(home, ".openhands", "settings.json"), &settings) && bool(settings.LLMAPIKey) {
+	if readJSONFile(filepath.Join(home, ".openhands", "agent_settings.json"), &settings) && bool(settings.LLM.APIKey) {
 		return accountIdentity{Method: accountMethodAPIKey}
 	}
 	return accountIdentity{}

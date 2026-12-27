@@ -47,11 +47,11 @@ contributor_agent_pane_command() {
 # hivecommons/hive#25110: HIVE_LITELLM_API_KEY stays with the relay, so an
 # operator who set only that key now gives Claude no inference key.
 contributor_agent_warn_litellm_key() {
-  if [[ -n "${HIVE_LITELLM_API_KEY:-}" && -z "${ANTHROPIC_API_KEY:-}" ]]; then
+  if [[ -n "${HIVE_LITELLM_API_KEY:-}" && -z "${ANTHROPIC_API_KEY:-}" && -z "${ANTHROPIC_AUTH_TOKEN:-}" ]]; then
     printf '%s\n' \
       "WARNING: HIVE_LITELLM_API_KEY is set but ANTHROPIC_API_KEY is not set." \
       "  Claude Code no longer receives HIVE_LITELLM_API_KEY for inference (hivecommons/hive#25110)." \
-      "  If your LiteLLM proxy requires a key, export ANTHROPIC_API_KEY as well." >&2
+      "  If your LiteLLM proxy requires a key, export ANTHROPIC_API_KEY as well (ANTHROPIC_AUTH_TOKEN if it takes a bearer token)." >&2
   fi
   return 0
 }

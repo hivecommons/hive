@@ -163,8 +163,16 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// (hivecommons/hive#26056), plus pkg/tracing, the shared span helper the
 	// request-log middleware uses to run each request under one
 	// dashboard.request span and stamp its trace_id/span_id on the record
-	// (hivecommons/hive#26076).
-	const maxDashboardInternalImports = 101
+	// (hivecommons/hive#26076), plus pkg/cistatus, the commit-CI reason
+	// predicates leaf whose ReasonAwaitsCheck the contribute hub's fix-task
+	// keep (Resolve on a PR that left 072 only because a check is not yet
+	// finished on the head a live fix dispatch works on) judges the stage
+	// record's hop and reason with, so it stays the same judgement the
+	// report side (automerge's leftReviewPendingAfterPendingCheck) uses and
+	// a removal that report asks for is never re-kept
+	// (hivecommons/hive#27141); already a transitive dependency via
+	// pkg/stageengine.
+	const maxDashboardInternalImports = 102
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

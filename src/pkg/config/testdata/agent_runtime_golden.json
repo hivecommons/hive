@@ -692,6 +692,7 @@
     ],
     "ContributeAllowModels": null,
     "ContributeRejectUnknownModels": false,
+    "ContributeModelPreference": null,
     "ContributeAcceptedModelNames": null,
     "ContributeModelRequestURL": "",
     "ContributeMinReasoningEffort": "",

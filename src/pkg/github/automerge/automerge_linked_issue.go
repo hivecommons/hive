@@ -29,6 +29,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -64,6 +65,37 @@ func (c *Engine) filedForHelpReleased(createdAt time.Time) bool {
 	return hgithub.FiledForHelpReleased(off, after, createdAt, c.clock())
 }
 
+// withoutOwnClaimLabel returns issue without its hive/claimed-by-human label
+// when the claim behind the label is the one the hive keeps for pull request
+// prFullRepo#prNumber itself (hgithub.Client.IssueClaimHeldForPR): a relay
+// finished the issue with that pull request, so nobody else holds the issue.
+// Every other taker is still counted by hgithub.FiledForHelpTakenBy. Any doubt
+// returns the issue unchanged, and a failed read is an error, on which the
+// caller refuses the merge this tick.
+func (c *Engine) withoutOwnClaimLabel(ctx context.Context, issue *gh.Issue, issueRepo, prFullRepo string, prNumber int) (*gh.Issue, error) {
+	human := func(l *gh.Label) bool { return claims.IsClaimedByHumanLabel(strings.TrimSpace(l.GetName())) }
+	if issue == nil || !slices.ContainsFunc(issue.Labels, human) {
+		return issue, nil
+	}
+	t, ok := c.transport.(interface {
+		IssueClaimHeldForPR(ctx context.Context, repo string, number int, prRepo string, prNumber int, now time.Time) (bool, error)
+	})
+	if !ok {
+		return issue, nil
+	}
+	own, err := t.IssueClaimHeldForPR(ctx, issueRepo, issue.GetNumber(), prFullRepo, prNumber, c.clock())
+	if err != nil {
+		return nil, fmt.Errorf("reading who claimed filed-for-help issue %s#%d: %w", issueRepo, issue.GetNumber(), err)
+	}
+	if !own {
+		return issue, nil
+	}
+	// A copy: the caller still reads the issue's own labels for holds.
+	rest := *issue
+	rest.Labels = slices.DeleteFunc(slices.Clone(issue.Labels), human)
+	return &rest, nil
+}
+
 // filedForHelpContested reports whether someone other than the filer has
 // taken mark's filed-for-help issue (owner/repo#N, its body already read): a
 // claim, or another open pull request (hgithub.FiledForHelpTakenBy). When
@@ -87,7 +119,11 @@ func (c *Engine) filedForHelpContested(ctx context.Context, mark hgithub.FiledFo
 	if strings.EqualFold(owner+"/"+name, prFullRepo) {
 		skipRepo = prFullRepo
 	}
-	who, err := hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, mark.Issue, mark.Filer, c.transport.AppBotLogin(), skipRepo, prNumber, c.logger)
+	issue, err := c.withoutOwnClaimLabel(ctx, mark.Issue, owner+"/"+name, prFullRepo, prNumber)
+	if err != nil {
+		return true, err
+	}
+	who, err := hgithub.FiledForHelpTakenBy(ctx, c.gh, owner, name, issue, mark.Filer, c.transport.AppBotLogin(), skipRepo, prNumber, c.logger)
 	return who != "", err
 }
 
@@ -232,6 +268,30 @@ func (c *Engine) linkedIssueBlock(labels []string) (string, string) {
 	return "", ""
 }
 
+// labelsHoldingPR drops `blocked` from an issue's labels when the blocked
+// sweep found that the issue waits only on this pull request: the
+// hive/waiting-on-pr label is set and the blocker it last read is pr. Such a
+// block lifts when pr merges, so holding pr for it deadlocks both. Every other
+// label still counts. With no blocker on record (right after a restart) the
+// labels are unchanged and the merge waits for the next blocked sweep.
+func labelsHoldingPR(owner, repo string, issue, pr int, labels []string) []string {
+	if !hasLabelFold(labels, hgithub.WaitingOnPRLabel) {
+		return labels
+	}
+	fullRepo := owner + "/" + repo
+	// The sweep records the issue under the repository name it was configured
+	// with, which may lack the owner.
+	for _, key := range []string{fullRepo, repo} {
+		blockerRepo, n, ok := hgithub.ParseBlockedOnReason(hgithub.BlockedOnSeenReason(key, issue))
+		if ok && n == pr && strings.EqualFold(blockerRepo, fullRepo) {
+			return slices.DeleteFunc(slices.Clone(labels), func(label string) bool {
+				return strings.EqualFold(strings.TrimSpace(label), hgithub.BlockedLabel)
+			})
+		}
+	}
+	return labels
+}
+
 // linkedIssueGate refuses a merge while an open issue in the PR's own repo
 // that the PR body closes or refers to is blocked, held or parked. The reason
 // (`linked-issue:hold:#N:<label>` / `linked-issue:needs-decision:#N:<label>`)
@@ -276,7 +336,11 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 				// is nobody to hold it for, so the PR is released on its
 				// own and only the issue's own gates below still apply
 				// (hivecommons/hive#26992).
-				who, err := hgithub.FiledForHelpTakenBy(caller, c.gh, owner, repo, issue, filer, c.transport.AppBotLogin(), fullRepo, pr.GetNumber(), c.logger)
+				taken, err := c.withoutOwnClaimLabel(caller, issue, fullRepo, fullRepo, pr.GetNumber())
+				if err != nil {
+					return linkedIssueReasonCheck, err
+				}
+				who, err := hgithub.FiledForHelpTakenBy(caller, c.gh, owner, repo, taken, filer, c.transport.AppBotLogin(), fullRepo, pr.GetNumber(), c.logger)
 				if err != nil {
 					return linkedIssueReasonCheck, err
 				}
@@ -300,7 +364,7 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 				}
 			}
 		}
-		if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind != "" {
+		if kind, label := c.linkedIssueBlock(labelsHoldingPR(owner, repo, n, pr.GetNumber(), labelNames(issue.Labels))); kind != "" {
 			if kind == linkedIssueReasonNeedsDecisionPrefix {
 				if decidedBy, decided := decision(); decided {
 					c.info("automerge: a person's decision on this PR's head releases the linked issue's park", "repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "label", label, "head", pr.GetHead().GetSHA(), "decided_by", decidedBy)
@@ -368,7 +432,7 @@ func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, 
 		if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
 			continue
 		}
-		kind, label := c.linkedIssueBlock(labelNames(issue.Labels))
+		kind, label := c.linkedIssueBlock(labelsHoldingPR(owner, repo, n, number, labelNames(issue.Labels)))
 		if kind == "" {
 			continue
 		}
