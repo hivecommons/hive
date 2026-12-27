@@ -62,6 +62,17 @@ func modelPreferenceGroup(rank, groups int) int {
 	return rank + 1
 }
 
+// modelPreferenceGroupForLane is modelPreferenceGroup for one lane's rows.
+// The reviewer lane's workers are recorded with no model, and reviews are
+// not affected by the preference, so that lane reads as group 0 — outside
+// the preference — however its workers are ranked inside the rotation.
+func modelPreferenceGroupForLane(role string, reviewLane map[string]bool, rank, groups int) int {
+	if reviewLane[role] {
+		return 0
+	}
+	return modelPreferenceGroup(rank, groups)
+}
+
 func (r *contributorRotation) noteHandOut(h modelPreferenceHandOut) {
 	if r == nil {
 		return
@@ -75,7 +86,9 @@ func (r *contributorRotation) noteHandOut(h modelPreferenceHandOut) {
 }
 
 // preferenceActivity reads who waits, what is kept and who got work.
-func (r *contributorRotation) preferenceActivity(cfg rotationSettings, now time.Time) modelPreferenceView {
+// reviewLane is the set of roles whose work lane is the review queue
+// (Server.reviewLaneRoles): their rows read as outside the groups.
+func (r *contributorRotation) preferenceActivity(cfg rotationSettings, reviewLane map[string]bool, now time.Time) modelPreferenceView {
 	view := modelPreferenceView{
 		Groups:         append([]string{}, cfg.ModelPreference...),
 		TurnPassAfterS: int(cfg.TurnPassAfter / time.Second),
@@ -93,7 +106,7 @@ func (r *contributorRotation) preferenceActivity(cfg rotationSettings, now time.
 		for _, w := range lane.workers {
 			if now.Sub(w.at) <= cfg.TurnPassAfter {
 				view.Waiting = append(view.Waiting, modelPreferenceWaiting{
-					Role: role, Login: w.login, Model: w.model, Group: modelPreferenceGroup(w.rank, groups),
+					Role: role, Login: w.login, Model: w.model, Group: modelPreferenceGroupForLane(role, reviewLane, w.rank, groups),
 					AskedAt: w.at.UTC().Format(time.RFC3339),
 				})
 			}
@@ -101,7 +114,7 @@ func (r *contributorRotation) preferenceActivity(cfg rotationSettings, now time.
 		for key, res := range lane.reserved {
 			if now.Before(res.until) {
 				view.Kept = append(view.Kept, modelPreferenceKept{
-					Role: role, Item: key, Login: res.login, Group: modelPreferenceGroup(res.rank, groups),
+					Role: role, Item: key, Login: res.login, Group: modelPreferenceGroupForLane(role, reviewLane, res.rank, groups),
 					Reason: res.verdict().Reason, Until: res.until.UTC().Format(time.RFC3339),
 				})
 			}
@@ -129,5 +142,24 @@ func (s *Server) handleModelPreferenceGet(w http.ResponseWriter, r *http.Request
 		return
 	}
 	cfg, _ := s.rotationConfig()
-	jsonResponse(w, s.contributorRotationStore().preferenceActivity(cfg, time.Now()))
+	jsonResponse(w, s.contributorRotationStore().preferenceActivity(cfg, s.reviewLaneRoles(), time.Now()))
+}
+
+// reviewLaneRoles is the set of agent roles whose work lane is the review
+// queue. laneReviewRotationAsk records those lanes' workers with no model
+// and rank 0 so the review round-robin works while a preference is set, and
+// reviews are not affected by the preference, so its view reports the whole
+// lane as outside the groups instead of their most preferred one.
+func (s *Server) reviewLaneRoles() map[string]bool {
+	cfg := s.laneConfig()
+	if cfg == nil {
+		return nil
+	}
+	roles := map[string]bool{}
+	for role := range cfg.Agents {
+		if resolveClankerLane(cfg, role).Kind == clankerLaneReviewQueue {
+			roles[normalizeAgentRole(role)] = true
+		}
+	}
+	return roles
 }

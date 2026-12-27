@@ -2024,7 +2024,7 @@ hub:
 - Priority items are never kept back, and reviews are not affected.
 - A role-work (REST) worker sends its model as `model` on the lane listing and on the claim. Without it, the worker counts as not listed.
 
-While a preference is set, the hive log has one line per hand-out, `work handed out by model preference`, with the item, the login, the model and its `rank` (0 is the first group). **Settings → Hub → Model preference → Show who got work** lists the waiting workers, the items kept for one of them and the last 50 hand-outs since the hive started. The admin MCP reads the same list with `settings_read` section `model_preference` and changes the setting with `contribute.admission`.
+While a preference is set, the hive log has one line per hand-out, `work handed out by model preference`, with the item, the login, the model and its `rank` (0 is the first group). **Settings → Hub → Model preference → Show who got work** lists the waiting workers, the items kept for one of them and the last 50 hand-outs since the hive started. Group 1 is the most preferred; group 0 is outside the preference, which is where a reviewer-lane worker reads, since it reports no model and reviews are not kept by the preference. The admin MCP reads the same list with `settings_read` section `model_preference` and changes the setting with `contribute.admission`.
 
 ### Minimum reasoning effort
 

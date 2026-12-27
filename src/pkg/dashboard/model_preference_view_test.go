@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -56,6 +57,55 @@ func TestModelPreferenceActivityIsReadable(t *testing.T) {
 	}
 	if rec := roleWorkGet(t, s, "/api/config/model-preference", "alice"); rec.Code != http.StatusForbidden {
 		t.Errorf("a contributor's read = %d, want 403", rec.Code)
+	}
+}
+
+// The reviewer lane's workers are recorded with no model and rank 0 (that is
+// what keeps the review round-robin working while a preference is set), and
+// reviews are not affected by the preference: the view must read them as
+// outside the groups, not as its most preferred group.
+func TestModelPreferenceActivityPutsWaitingReviewersOutsideTheGroups(t *testing.T) {
+	s := reviewerRotationServer(t, []string{reviewerRotationRepo},
+		reviewerRotationHead("repo1", 1001, "alice"), reviewerRotationHead("repo1", 1002, "alice"))
+	s.deps.Config.Hub.ContributeModelPreference = []string{"claude-opus-5*"}
+	read := func() modelPreferenceView {
+		t.Helper()
+		rec := doOwnerGet(s, "/api/config/model-preference")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("owner read = %d: %s", rec.Code, rec.Body.String())
+		}
+		var view modelPreferenceView
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return view
+	}
+	reviewerRotationAsk(t, s, reviewerRotationSecond, "w1")
+	for _, instance := range []string{"w1", "w2"} {
+		reviewerRotationAsk(t, s, admissionReviewer, instance)
+	}
+
+	view := read()
+	if len(view.Waiting) == 0 {
+		t.Fatalf("waiting is empty in %+v", view)
+	}
+	for _, w := range view.Waiting {
+		if w.Group != 0 || w.Model != "" {
+			t.Errorf("waiting reviewer %s = model %q group %d, want no model outside the groups", w.Login, w.Model, w.Group)
+		}
+	}
+
+	// A head kept for a waiting reviewer's turn reads the same way.
+	if code, body := reviewerRotationClaim(t, s, admissionReviewer, "w1", reviewerRotationRepo, 1001); code != http.StatusOK || body["status"] != "claimed" {
+		t.Fatalf("rev's first claim = %d %v, want claimed", code, body)
+	}
+	if code, body := reviewerRotationClaim(t, s, admissionReviewer, "w2", reviewerRotationRepo, 1002); code != http.StatusConflict || body["status"] != laneClaimStatusWithheld {
+		t.Fatalf("rev's second claim = %d %v, want withheld for the other reviewer's turn", code, body)
+	}
+	if view = read(); len(view.Kept) != 1 {
+		t.Fatalf("kept = %+v, want the one reserved head", view.Kept)
+	} else if kept := view.Kept[0]; kept.Login != reviewerRotationSecond || kept.Group != 0 {
+		t.Errorf("kept head = %+v, want it kept for %s outside the groups", kept, reviewerRotationSecond)
 	}
 }
 

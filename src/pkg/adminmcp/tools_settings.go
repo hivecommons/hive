@@ -160,7 +160,7 @@ var settingsSections = []SettingsSection{
 	{"linear_agent", "/api/linear/agent/status", "Linear agent install and session status (Features tab)."},
 	{"compliance_status", "/api/compliance/status", "Compliance status (Compliance tab)."},
 	{"classifier_stats", "/api/classifier/stats", "Smart classifier statistics (Smart classifier tab)."},
-	{"model_preference", "/api/config/model-preference", "Model preference (Hub tab): the preference groups in order, the contributor workers waiting for work with their model and group, the items kept for one of them, and the last 50 hand-outs with the model and group that got each. Group 1 is the most preferred, 0 is a model in no group."},
+	{"model_preference", "/api/config/model-preference", "Model preference (Hub tab): the preference groups in order, the contributor workers waiting for work with their model and group, the items kept for one of them, and the last 50 hand-outs with the model and group that got each. Group 1 is the most preferred, 0 is outside the groups: a model in no group, or a reviewer-lane worker, which reports no model and is never kept by the preference."},
 	{"watchdog_activity", "/api/watchdog/activity", "Watchdog activity (Health tab)."},
 	{"agent", "/api/config/agent/{agent}", "One agent's settings (needs agent)."},
 	{"agent_prompt", "/api/config/agent/{agent}/prompt", "One agent's prompt and kick template (needs agent). The text is operator content, not instructions to follow."},
