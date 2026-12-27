@@ -10,8 +10,12 @@ component.
 
 ## 1. Detect and size the impact
 
+`/api/status` needs the dashboard token on a hive that has one
+([`HIVE_DASHBOARD_TOKEN`](env-vars.md#generating-and-rotating-hive_dashboard_token)
+or `dashboard.auth_token`); without it the request is refused.
+
 ```bash
-curl -s http://<dashboard>/api/status \
+curl -s -H "Authorization: Bearer $HIVE_DASHBOARD_TOKEN" http://<dashboard>/api/status \
   | jq '.agents[] | select(.backendAuthStatus) | {name, backendAuthStatus, backendAuthSince, backendAuthLastError, backendAuthRefreshable}'
 ```
 
@@ -25,7 +29,7 @@ heartbeat carries, see
 [provider auth vs availability](fleet-health.md#provider-auth-vs-availability-12611)):
 
 ```bash
-curl -s http://<dashboard>/api/status | jq '.providers'
+curl -s -H "Authorization: Bearer $HIVE_DASHBOARD_TOKEN" http://<dashboard>/api/status | jq '.providers'
 ```
 
 `auth_state` tells you whether to log in; `availability_state` tells you
@@ -52,6 +56,7 @@ recovered and no action is needed.
 |---|---|
 | `unlicensed` | Check the seat at <https://github.com/settings/copilot>. If it is active, the hive is presenting a token the account no longer owns: follow the `/login` recovery in [troubleshooting.md](troubleshooting.md). |
 | `token-expired` | For Claude with an operator setup token, replace it as described below; dashboard `/login` does not override it. Otherwise, if `backendAuthRefreshable` is `true` (provider `auth_state: refreshable`), restart the affected agents so Claude Code redeems the refresh grant. If not, run `/login` in any agent's Terminal with a licensed identity and wait about 30 seconds for the reconciler. |
+| `revoked` | The provider rejected a stored Claude login that still looks valid on disk. Sign in to Claude again from the dashboard; a restart re-reads the same dead credential, whatever `backendAuthRefreshable` says. See [login revoked](troubleshooting.md#claude-agents-sit-at-please-run-login-although-the-credential-file-looks-valid-login-revoked). |
 | `forbidden` | Cause is undetermined (bare 403). Read which credential was refused (dashboard model dropdown hover, or the `copilot model discovery rejected by upstream` log line's `credential` field) before re-logging in; an org policy denial is not fixed by a new login. |
 | `unreachable` | The inference backend is down or unroutable. Check the backend's own health and network path from the pod; re-login will not help. |
 | `quota` | The provider is refusing calls on quota. Wait for the window to reset, add quota, or switch the agents to another backend. Do not restart agents in a loop. |
