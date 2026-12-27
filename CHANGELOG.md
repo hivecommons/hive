@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.444.0)
+
+### Added
+
+- `read_surface.block_unlisted_repos` lets an operator make the GitHub proxy refuse a listed lane's reads of a repository in neither `project.repos` nor `project.reference_repos` — REST `/repos/<owner>/<repo>` paths, git fetch and clone, `repo:` search qualifiers and GraphQL `repository` fields — with a `403` that names `reference_repos`, so the agent keeps working instead of being paused by trajectory review afterwards ([#27484](https://github.com/hivecommons/hive/issues/27484)).
+
+### Fixed
+
+- A hive whose GitHub App installation is suspended no longer files each failing GitHub call (such as `failed to fetch check runs`) as an `unclassified_error_repeated` fleet issue; it is now recorded under the local-only `github_credentials_rejected` class, since only the installation's owner can lift the suspension ([#27498](https://github.com/hivecommons/hive/issues/27498)).
+
 ## 2026-12-27 (v6.443.12)
 
 ### Fixed
