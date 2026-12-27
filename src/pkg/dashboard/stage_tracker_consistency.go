@@ -47,6 +47,12 @@ const (
 	simpleFactFixOwed   = "fix owed"
 	simpleFactDraft     = "draft"
 	simpleFactPassed    = "passed"
+	// simpleFactAsksPerson is a finished review whose verdict asks a person;
+	// "passed" is one that approved.
+	simpleFactAsksPerson = "asks a person"
+	// simpleFactRerunning is CI while the hive's own re-run of a check is in
+	// flight.
+	simpleFactRerunning = "re-running a check"
 	simpleFactTrainSlot = "waits for merge train slot"
 	// simpleFactDeferred follows "red" or "conflicts" on a pull request that
 	// waits on a decision while workers are offered that one job.

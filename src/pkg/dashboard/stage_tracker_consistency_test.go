@@ -119,7 +119,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.NeedsHuman, it.Ownership, it.AuthorKind, it.CodeActivity = true, person, authorKindClanker, consistencyActivity(codeStateUnassigned)
 				it.Decided = &StageTrackerDecided{Action: "let-hive-decide", Verdict: "direction", Rule: delegatedecision.RuleReturnToAuthor, Effect: decidedEffectAdoptable, StageBefore: 85, Stage: 70}
 				return it
-			}(), stage: simpleStageReview, decision: true, fact: simpleFactPassed, rule: conflictRuleHumanAndWorker},
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactAsksPerson, rule: conflictRuleHumanAndWorker},
 		{name: "the same question beside a real finding is a fix",
 			item: func() StageTrackerItem {
 				it := consistencyPR(70, "passing", "changes_requested")
