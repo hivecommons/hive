@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.15)
+
+### Fixed
+
+- A dashboard tab left open no longer accumulates one size-watcher (and the detached summary element it still references) for every full redraw of the agent detail pane; the summary's height persistence now reuses a single watcher across redraws, so this part of the page's memory stops growing with detail redraws ([#27352](https://github.com/hivecommons/hive/issues/27352)).
+
 ## 2026-12-27 (v6.442.14)
 
 ### Fixed
