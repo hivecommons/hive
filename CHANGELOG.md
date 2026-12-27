@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.443.1)
+
+### Fixed
+
+- A Cline relay with the effort `max`, `minimal` or `ultra` no longer fails every task: Cline has no such effort, so the relay leaves it out and Cline works at its own default ([#27265](https://github.com/hivecommons/hive/issues/27265)).
+
 ## 2026-12-27 (v6.443.0)
 
 ### Added
