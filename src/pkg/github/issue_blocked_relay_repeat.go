@@ -8,6 +8,11 @@ import (
 )
 
 // relayMarkerFooter ends every comment the contributor relay posts itself.
+// bin/contributor-relay.js builds the footer inline into the comments it
+// posts; keep this spelling in sync with the relay. A restyled footer would
+// silently blind relayRepeatsOutsideEvent (#27305 would regress while every
+// Go test stayed green), so TestRelayMarkerFooterMatchesContributorRelay
+// pins the spelling against the relay's source.
 const relayMarkerFooter = "<sub>-- hive contributor relay</sub>"
 
 // relayRepeatWindow is how soon after its worker's outside-event marker a

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +27,7 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	past := now.Add(-time.Hour)
 	future := now.Add(24 * time.Hour)
 	worker := time.Date(2026, 12, 26, 16, 36, 58, 0, time.UTC)
-	const footer = "\n\n<sub>-- hive contributor relay</sub>"
+	const footer = "\n\n" + relayMarkerFooter
 	relayOwner := BlockedOwnerMarker("waiting on the build run") + "\nWaiting on the build run" + footer
 	relayFollowUp := "<!-- hive:blocked-on " + "issue=o/s#7 -->\nFiled for the change this issue needs there" + footer
 
@@ -92,5 +93,20 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	}
 	if got, want := c.blockedReasonFor("o/r", 97, ""), blockedOwnerFilterReason("waiting on the build run"); got != want {
 		t.Errorf("issue 97 reason = %q, want %q", got, want)
+	}
+}
+
+// relayMarkerFooter copies the footer bin/contributor-relay.js builds inline
+// into the comments it posts itself. If the relay restyled its footer,
+// relayRepeatsOutsideEvent would silently stop seeing the relay's repeats
+// (#27305 would regress) while every Go test stayed green, so this pins the
+// spelling against the relay's source.
+func TestRelayMarkerFooterMatchesContributorRelay(t *testing.T) {
+	relay, err := os.ReadFile("../../../bin/contributor-relay.js")
+	if err != nil {
+		t.Fatalf("read bin/contributor-relay.js: %v", err)
+	}
+	if !strings.Contains(string(relay), relayMarkerFooter) {
+		t.Fatalf("bin/contributor-relay.js no longer posts the footer %q; restyle the relay's footer and relayMarkerFooter together", relayMarkerFooter)
 	}
 }
