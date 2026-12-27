@@ -304,8 +304,14 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	reason := strings.TrimSpace(req.Reason)
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
-		// Off the request: it reads the forge several times.
-		go s.contributeHub.settleIssueFromVerdict(repo, req.Number, reason, time.Now(), login)
+		// reporterProven=true: the release endpoint resolved this login with
+		// resolveVerifiedContributorIdentity (a session the auth middleware
+		// validated, or a GitHub token checked against the API), so it is a
+		// server-verified identity, not the self-asserted WS registration
+		// login the close otherwise demands GitHubVerifiedAt for
+		// (verifiedCloseReporterTrusted). Off the request: it reads the forge
+		// several times.
+		go s.contributeHub.settleThenCloseVerified(repo, req.Number, reason, "", nil, time.Now(), login, true)
 	}
 	if outcome == completionVerdictBlocked {
 		if blocker := s.parkLaneIssueOnBlocker(repo, req.Number, reason); blocker != "" {
@@ -422,6 +428,16 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		}
 		if it.LiveHolder != nil {
 			continue
+		}
+		if it.Kind == "pr" && v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
+			// Red only because its base is: the row says what it waits for. A
+			// pull request parked on a person keeps its own question, and one
+			// a live holder works on reads as claimed until the holder is
+			// done (the base going red under a holder is the #27293
+			// scenario), so the wait is recorded only for a head nobody
+			// holds: a row both remediating and blocked would ask two things
+			// at once.
+			it.baseRedWait = v.detail
 		}
 		finding, done := "", false
 		switch it.Kind {

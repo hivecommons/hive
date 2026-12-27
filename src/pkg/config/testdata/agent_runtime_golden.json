@@ -705,6 +705,7 @@
     "PRWaitOwnDraftIdle": "",
     "PRWaitOfferLimit": "",
     "PRWaitRecheck": "",
+    "CloseOnVerifiedReport": null,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,

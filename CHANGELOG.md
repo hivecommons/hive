@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.4)
+
+### Fixed
+
+- The Activity Monitor no longer shows a pull request as "Review · passed" or in the merge queue while a check on the same head is red: the row reads PR in progress, red, and when the workers' turns are spent its question names the failing checks. On a base branch with no required checks CI now reads red or green from the checks on the head instead of "unknown", and an advisory job that was cancelled or timed out (the mutation score) no longer counts as red. ([#27321](https://github.com/hivecommons/hive/issues/27321))
+- A pull request that reads *PR waiting* now always has an owner and a deadline: the row carries `pr_wait` (on offer to a worker, waiting for a contributor with the takeover time, waiting for a named outside thing with a re-check time, or held), and `consistency.by_rule` counts any row in none of these, or past its deadline, as `pr-waiting-without-owner-or-deadline`. In the simple workflow a draft the hive or an owner's account opened is offered to workers to finish or close once nothing has moved it for `hub.pr_wait_own_draft_idle` (default `30m`), and a head on which a worker found nothing to change and every check passed reads *Review* with the hive as its next mover instead of *waiting for a person* ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
 ## 2026-12-27 (v6.442.3)
 
 ### Security
