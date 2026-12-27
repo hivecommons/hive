@@ -54,7 +54,7 @@
     const STAGE_TRACKER_CHEVRON_SHORT = {
       'waits for merge train slot': 'Waiting', 'released to agents': 'Released', 'claim released': 'Released', 'hive is deciding': 'Deciding',
       'decision not applied': 'Not applied', 'owner must decide': 'Decide', 'owner must choose an option': 'Choose', 'Queued for merge': 'Queued',
-      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting',
+      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting', 'asks a person': 'Asks', 're-running a check': 'Re-running',
       'Hive deciding…': 'Deciding', 'Asking the hive…': 'Asking…', 'Hive deciding each PR…': 'Deciding', 'Hive deciding again…': 'Deciding', 'Releasing claim…': 'Releasing…', 'Releasing hold…': 'Releasing…',
     };
     // Pure: what a narrow chevron shows instead of `words`; '' when they have no

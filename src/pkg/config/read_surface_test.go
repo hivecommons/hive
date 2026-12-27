@@ -85,3 +85,57 @@ func TestPRListingBlocked(t *testing.T) {
 		t.Error(`"*" must cover every named lane and no unnamed caller`)
 	}
 }
+
+func TestUnlistedRepoReadsBlocked(t *testing.T) {
+	var nilCfg *Config
+	if nilCfg.UnlistedRepoReadsBlocked("guide") || nilCfg.RepoListedForReads("o/r") {
+		t.Error("nil config must not block or list anything")
+	}
+	issueOnly := &Config{ReadSurface: ReadSurfaceConfig{BlockIssueListing: []string{"guide"}}}
+	if issueOnly.UnlistedRepoReadsBlocked("guide") {
+		t.Error("block_issue_listing must not block unlisted repo reads; it is a separate opt-in")
+	}
+
+	cfg := &Config{
+		AgentRuntimeConfig: AgentRuntimeConfig{
+			Agents: map[string]AgentConfig{
+				"sec-check":   {},
+				"sec-check-2": {ReplicaOf: "sec-check"},
+				"scanner":     {},
+			},
+		},
+		Project: ProjectConfig{
+			Org:            "marinated",
+			Repos:          []string{"config", "other/tool"},
+			ReferenceRepos: []ReferenceRepo{{Repo: "Publisher/Image"}},
+		},
+	}
+	if err := yaml.Unmarshal([]byte("block_unlisted_repos: [\" Sec-Check \"]\n"), &cfg.ReadSurface); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{
+		"sec-check":   true,
+		"SEC-CHECK":   true,
+		"sec-check-2": true,
+		"scanner":     false,
+		"":            false,
+	} {
+		if got := cfg.UnlistedRepoReadsBlocked(name); got != want {
+			t.Errorf("UnlistedRepoReadsBlocked(%q) = %v, want %v", name, got, want)
+		}
+	}
+	for repo, want := range map[string]bool{
+		"marinated/config": true,
+		"Marinated/Config": true,
+		"other/tool":       true,
+		"publisher/image":  true,
+		"publisher/other":  false,
+		"marinated/secret": false,
+		"config":           false,
+		"":                 false,
+	} {
+		if got := cfg.RepoListedForReads(repo); got != want {
+			t.Errorf("RepoListedForReads(%q) = %v, want %v", repo, got, want)
+		}
+	}
+}
