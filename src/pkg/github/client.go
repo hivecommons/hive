@@ -1890,8 +1890,12 @@ type PRReworkStats struct {
 	TimeToMergeMinutes  int       `json:"time_to_merge_minutes,omitempty"`
 	FirstReviewAt       time.Time `json:"first_review_at,omitempty"`
 	FirstPass           bool      `json:"first_pass,omitempty"`
-	FixerModels         []string  `json:"fixer_models,omitempty"`
-	FixerBackends       []string  `json:"fixer_backends,omitempty"`
+	// FirstPassChecked marks a FirstPass that also counted the fixes made
+	// before the first review. Results stored earlier lack it, and
+	// recheckStoredFirstPass checks them again.
+	FirstPassChecked bool     `json:"first_pass_checked,omitempty"`
+	FixerModels      []string `json:"fixer_models,omitempty"`
+	FixerBackends    []string `json:"fixer_backends,omitempty"`
 	// FixCommitAuthors lists the distinct author classes ("contributor",
 	// "hive_fixer", "maintainer") that pushed fix commits after the first
 	// review (#24046).
