@@ -184,6 +184,16 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 						}
 					}
 				}
+				// A read of a repository in neither project.repos nor
+				// project.reference_repos, from a lane under
+				// read_surface.block_unlisted_repos (#27484).
+				if !blocked && (host == "" || IsGitHubHost(host)) {
+					if reason, refused := p.restUnlistedRepoReadRefusal(agentName, req); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonUnlistedRepo
+					}
+				}
 			}
 		}
 
@@ -262,6 +272,15 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 							blockReason = reason
 							blockCode = DenyReasonPRListing
 						}
+					}
+				}
+				if !blocked && (host == "" || IsGitHubHost(host)) {
+					// read_surface.block_unlisted_repos (#27484): a
+					// `repository` field or a repo: qualifier in `search`.
+					if reason, refused := p.graphQLUnlistedRepoReadRefusal(agentName, body); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonUnlistedRepo
 					}
 				}
 			}

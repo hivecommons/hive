@@ -25,6 +25,7 @@ which of those rules a component of the hive enforces, and which are advice.
 | Do not list open issues any other way (`gh api`, `curl`) | no, advice | `read_surface.block_issue_listing` (proxy) |
 | Do not list open pull requests with `gh api` or `curl` | no, advice | `read_surface.block_pr_listing` (proxy), exempting the exact `hive-baseline-check.sh` lookup |
 | Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items; `read_surface.block_pr_listing` refuses one confined to pull requests |
+| Read only `project.repos` and `project.reference_repos` | no, advice | [`read_surface.block_unlisted_repos`](#blocking-reads-of-unlisted-repositories-for-a-lane) (proxy) |
 | Do not write above your ACMM mode | proxy and wrapper | |
 | Write only through the hive's relays | no, advice | [`write_surface.enforce`](github-write-surface.md#enforcing-the-write-surface) (proxy and wrapper) |
 | Do not reply on, or delete comments from, someone else's PR threads | proxy, the [review-thread gate](github-write-surface.md#review-thread-replies-on-the-hives-own-prs) | `write_surface.enforce` also refuses every other direct comment |
@@ -145,6 +146,55 @@ proxy violation. If the proxy cannot evaluate the setting, a listing is refused.
   documented, not secret; trajectory review catches the copy afterwards.
 - Closed and merged pull requests stay readable by design (history, not a
   work queue), so a listed lane can still page through what already happened.
+
+## Blocking reads of unlisted repositories for a lane
+
+```yaml
+project:
+  repos: [config]
+  reference_repos:
+    - repo: example-publisher/image-base
+read_surface:
+  block_unlisted_repos: [sec-check]
+```
+
+- **Default off.** With no list nothing changes. A replica follows its base
+  agent, `"*"` covers every lane, and names match without regard to case or
+  surrounding spaces, as for the listing gates above. The lists are
+  independent.
+- **Refused,** for a repository in neither `project.repos` nor
+  `project.reference_repos` ([#27484](https://github.com/hivecommons/hive/issues/27484)):
+  REST reads under `/repos/{owner}/{repo}` from any client (`gh api`, `curl`,
+  `gh repo view`); git fetch and clone (`info/refs`, `git-upload-pack`),
+  with or without the `.git` suffix; a `repo:<owner>/<repo>` qualifier in
+  `GET /search/issues`, `/search/code` or `/search/commits`; and a GraphQL
+  query that selects `repository(owner:, name:)` at any depth, or a `search`
+  whose query carries such a qualifier. A GraphQL document the proxy cannot
+  read, or a `repository` field whose owner or name it cannot resolve, is
+  refused too.
+- **Still works:** every read of the listed repositories, the hive owner's
+  fork of a reference repository, a search that names no repository
+  (keyword search, including the duplicate lookup above), and the hive's own
+  traffic. Writes are governed by the repo filter and `reference_repos`, as
+  before.
+- **To let the lane read a repository,** list it under
+  `project.reference_repos`. That is the operator's decision; the refusal
+  tells the agent to ask for it in its report instead of retrying.
+
+A refused request gets a `403` with the code `unlisted_repo_read` and counts
+as a proxy violation. If the proxy cannot evaluate the setting, the read is
+refused.
+
+### What it does not cover
+
+- Reads that do not name the repository: `/repositories/{id}/...`, GraphQL
+  `node`/`resource` lookups, and org- or user-level reads such as
+  `/orgs/{org}/repos`.
+- `org:` and `user:` search qualifiers, and owner wildcards in
+  `reference_repos`: each repository is listed by name.
+- Traffic that never reaches the proxy's inspection: the hosts the issue gate
+  above lists, plus `raw.githubusercontent.com` and `codeload.github.com`
+  archive downloads.
 
 ## Holding a lane to a tool set at launch
 

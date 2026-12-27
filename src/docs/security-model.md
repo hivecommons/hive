@@ -537,6 +537,8 @@ refuses the request. Each branch below has a test that injects the failure.
 | Issue-listing query string or GraphQL document that cannot be read, for a lane under `read_surface.block_issue_listing` | Treated as a listing and refused, `403`. |
 | `read_surface.block_pr_listing` predicate panics or hangs | The pull request listing is refused, `403` naming the failed check ([#27104](https://github.com/hivecommons/hive/issues/27104)). Other reads do not ask it. |
 | PR-listing query string or GraphQL document that cannot be read, for a lane under `read_surface.block_pr_listing` | Treated as a listing and refused, `403`. |
+| `read_surface.block_unlisted_repos` predicates panic or hang | The read is refused, `403` naming the failed check ([#27484](https://github.com/hivecommons/hive/issues/27484)). Reads that name no repository do not ask them. |
+| Search query or GraphQL document that cannot be read, for a lane under `read_surface.block_unlisted_repos` | Refused, `403`. |
 | Review-thread ownership seams (which agent opened a PR, the hive's own logins) panic or hang | Refused, `403` naming the failed check ([#19224](https://github.com/hivecommons/hive/issues/19224)). |
 | GitHub lookup behind the reference-repo and review-thread gates errors, panics or hangs | Refused, naming the lookup failure. |
 | Canary scanner panics or hangs | Refused, also in advisory canary mode ([#19224](https://github.com/hivecommons/hive/issues/19224)). |

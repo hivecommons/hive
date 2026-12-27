@@ -106,7 +106,15 @@ func (p *GitHubProxy) relayLanePushGuarded(client, upstream net.Conn, host, agen
 	if reason := p.lanePushGuardRefusal(req, agentName); reason != "" {
 		_ = client.SetReadDeadline(time.Time{})
 		p.recordViolation(agentName, req.Method, reason)
-		p.writeLanePushRefusal(client, agentName, req.Method, reason)
+		p.writeLanePushRefusal(client, agentName, req.Method, reason, DenyReasonPushPersonPR)
+		return
+	}
+	// read_surface.block_unlisted_repos (#27484): git fetch and clone of a
+	// repository in neither project.repos nor project.reference_repos.
+	if reason, refused := p.restUnlistedRepoReadRefusal(agentName, req); refused {
+		_ = client.SetReadDeadline(time.Time{})
+		p.recordViolation(agentName, req.Method, reason)
+		p.writeLanePushRefusal(client, agentName, req.Method, reason, DenyReasonUnlistedRepo)
 		return
 	}
 	// One request per connection: nothing pipelined behind this request is
@@ -137,11 +145,11 @@ func (p *GitHubProxy) lanePushGuardRefusal(req *http.Request, agentName string) 
 	return p.personPRPushRefusal(req, agentName)
 }
 
-// writeLanePushRefusal answers a refused lane push with the same 403 shape the
-// full gate chain uses, and closes the connection: the push body may be
-// partly unread.
-func (p *GitHubProxy) writeLanePushRefusal(client net.Conn, agentName, method, reason string) {
-	body := ProxyDenialBody(agentName, readAgentMode(agentName), method, reason, DenyReasonPushPersonPR)
+// writeLanePushRefusal answers a refused lane request with the same 403 shape
+// the full gate chain uses, carrying code, and closes the connection: the
+// request body may be partly unread.
+func (p *GitHubProxy) writeLanePushRefusal(client net.Conn, agentName, method, reason, code string) {
+	body := ProxyDenialBody(agentName, readAgentMode(agentName), method, reason, code)
 	resp := &http.Response{
 		StatusCode: http.StatusForbidden,
 		Proto:      "HTTP/1.1",
@@ -153,7 +161,7 @@ func (p *GitHubProxy) writeLanePushRefusal(client net.Conn, agentName, method, r
 	}
 	resp.Header.Set("Content-Type", "text/plain")
 	resp.Header.Set("X-Hive-Proxy-Blocked", "true")
-	resp.Header.Set(ProxyDenialHeader, DenyReasonPushPersonPR)
+	resp.Header.Set(ProxyDenialHeader, code)
 	_ = client.SetWriteDeadline(time.Now().Add(httpWriteTimeout))
 	if err := resp.Write(client); err != nil {
 		p.logTimeout("proxy blocked response write timed out", err, "agent", agentName)
