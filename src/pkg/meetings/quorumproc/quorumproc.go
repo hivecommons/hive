@@ -364,12 +364,15 @@ func (s *Supervisor) setEndpoint(baseURL, token string) {
 }
 
 // BaseURL is the current Quorum's base URL (http://<listen> for a child).
+// Tests use it today; the pod runner planned for #27251 is expected to need
+// it.
 func (s *Supervisor) BaseURL() string {
 	baseURL, _ := s.Endpoint()
 	return baseURL
 }
 
-// Token is the current Quorum's bearer token. A secret; never log it.
+// Token is the current Quorum's bearer token. A secret; never log it. Tests
+// use it today; the pod runner planned for #27251 is expected to need it.
 func (s *Supervisor) Token() string {
 	_, token := s.Endpoint()
 	return token

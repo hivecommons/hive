@@ -24,7 +24,8 @@ The statements about code come from reading it. Nothing was run on a cluster.
 
 The proposal fits the code: a suspended Job, an owned Secret, an owned ingress
 policy and a resume are what the copy transport already does. Five things
-need to change or be added:
+needed to change or be added; the third is done in slice 2, the rest are
+open:
 
 1. **The gate is too narrow.** "Every enabled agent is a Job" does not cover
    everything that runs a model CLI in the hive pod. User sessions, on by
@@ -32,8 +33,9 @@ need to change or be added:
 2. **Admission needs more than a new name prefix.** Quorum reads secrets from
    files, and the policy in #27252 denies Secret volumes. It also denies the
    reserved role label the operator's egress rule would select.
-3. **The bearer token can leak to a proxy.** Hive's two Quorum HTTP clients
-   honour `HTTP_PROXY`. That is harmless on loopback and not on a pod IP.
+3. **The bearer token could leak to a proxy.** Hive's two Quorum HTTP clients
+   honoured `HTTP_PROXY`. That is harmless on loopback and not on a pod IP.
+   Fixed in slice 2: both default clients now use a transport with no proxy.
 4. **Restarts need an explicit rule.** Hive cannot read the Secret back, so it
    cannot adopt a running Quorum. It must remove the old pod before it starts
    a new one, or two Quorums share one Discord bot token.
@@ -123,12 +125,16 @@ moving the last agent, and use a short-lived projected token as
 
 ### Hive's client
 
-`quorumproc.New` and `meetings.NewClient` both build an `http.Client` with no
-transport, so Go's default applies and honours `HTTP_PROXY`. Go exempts
-loopback but not a pod IP. On a spoke with `HTTP_PROXY` set, every call would
-go to the proxy with the bearer token and meeting content in clear text. Pod
-mode needs a transport with no proxy, as `bridgeDo` in `copy.go` has. The
-request to `/healthz` needs no token, so it proves only that Quorum is up.
+Before slice 2, `quorumproc.New` and `meetings.NewClient` both built an
+`http.Client` with no transport, so Go's default applied and honoured
+`HTTP_PROXY`. Go exempts loopback but not a pod IP. On a spoke with
+`HTTP_PROXY` set, every call would have gone to the proxy with the bearer
+token and meeting content in clear text. Slice 2 fixed this: both default
+clients now clone Go's default transport with `Proxy` unset. (`bridgeDo` in
+`copy.go` also never proxies, though it builds a bare `http.Transport`
+rather than cloning the default.) A caller-supplied `http.Client` is still
+used as given. The request to `/healthz` needs no token, so it proves only
+that Quorum is up.
 
 ### Replacement and restart
 
@@ -309,7 +315,13 @@ on the decisions below.
 4. **The pod runner.** The manifest, the Secret, the policy, and replacement on
    boot and failure, against a fake API server. This slice also decides the
    ownership claim that keeps a surge rollout to one manager, and any RBAC it
-   needs.
+   needs. Two follow-ups from the slice-1 review belong here: `call()` arms
+   its single retry only around the `tools/call` request, so a Quorum that
+   moves during `initialize` surfaces `errSessionExpired` for that one call
+   instead of a retry — fold a retry around `ensureInit`; and a request
+   already in flight when Quorum moves still goes to the old address (with
+   that Quorum's own token, so the pairing invariant holds), which matters
+   once a pod IP is recycled.
 5. **Config, gate and documentation.** `meetings.quorum.mode`, the gate at boot
    and on every write, and the operator guide. The mode becomes reachable only
    here.
