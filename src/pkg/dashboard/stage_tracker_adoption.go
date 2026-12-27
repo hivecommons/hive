@@ -66,7 +66,8 @@ type StageTrackerAdoption struct {
 	QueuedBy string `json:"queued_by,omitempty"`
 	// AutoAdoptAt is when the engine's predicate (automerge.AutoAdoption)
 	// adopts this head on its own, while its clock runs and nothing holds
-	// it; AutoDue is true once it has fired (the next sweep adopts).
+	// it, or when an unanswered maintainer_policy: ask question ends in the
+	// adoption; AutoDue is true once it has fired (the next sweep adopts).
 	AutoAdoptAt *time.Time `json:"auto_adopt_at,omitempty"`
 	AutoDue     bool       `json:"auto_due,omitempty"`
 	// AuthorClanker is true when the row's author is a clanker identity.
@@ -220,6 +221,15 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		if by == stagelabels.AdoptBlockedAuthorMaintainer && policy == config.AdoptionMaintainerPolicyAsk {
 			out.Action = decisionActionAdopt
 			out.ReleaseAction = decisionActionReleaseQueue
+			// Unanswered, the question ends in the takeover it asked about.
+			var p automerge.ContributorPresence
+			hasPresence := false
+			if presence != nil && it.Author != "" {
+				p, hasPresence = presence(it.Author)
+			}
+			if at, ok := automerge.AskTakeoverAt(rec, head, clock.AdoptionClock, p, hasPresence); ok && clock.Enabled {
+				out.AutoAdoptAt, out.AutoDue = &at, !now.Before(at)
+			}
 		}
 	} else if forkRefused {
 		// The engine declined this fork head: it cannot push to the fork's
@@ -608,6 +618,9 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 	switch {
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer && a.Policy == config.AdoptionMaintainerPolicyAsk:
 		text += " — adopt?"
+		if a.AutoAdoptAt != nil {
+			text += " " + stageTrackerAskTakeoverText(*a.AutoAdoptAt, now)
+		}
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer:
 		text += " — maintainer-owned: automatic adoption is disabled by maintainer_policy=never"
 	case a.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused:
@@ -620,6 +633,15 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		text += " — hive adopts it in " + stageTrackerShortDuration(max(a.AutoAdoptAt.Sub(now), time.Minute)) + " unless a new head lands" + stageTrackerAdoptionNeverHedge(a, " or")
 	}
 	return text
+}
+
+// stageTrackerAskTakeoverText says what an unanswered maintainer_policy: ask
+// question ends in, and when.
+func stageTrackerAskTakeoverText(at, now time.Time) string {
+	if !at.After(now) {
+		return "With no answer, the hive adopts it on the next sweep"
+	}
+	return "With no answer, the hive adopts it in " + stageTrackerShortDuration(max(at.Sub(now), time.Minute))
 }
 
 // poolOfferedAdoptionText is the wording of a row the shared worker lane offers.

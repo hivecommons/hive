@@ -77,10 +77,21 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
   The notice names the files the merged PR did not touch. Once the notice is
   on the PR, the sweep re-escalates only when the notice changes (a different
   merged PR or reason); clearing the label for an unchanged notice sticks.
+- **A draft is swept like any other PR.** A hold label (`hold`,
+  `do-not-merge/hold`, a configured hold label) or an exempt label stops the
+  sweep from writing on a superseded PR; the detection is still recorded and
+  the activity monitor row asks the operator, with **Close as superseded by
+  #N** as its lead action. `do-not-merge/work-in-progress` is not such a
+  hold: prow puts it on every draft, and it says the PR must not merge, not
+  that it must stay open after a merged PR closed its issue. Before
+  hivecommons/hive#27304 it counted as one, so a superseded draft got no
+  notice and no close and waited for an operator who was never asked. Now it
+  gets the notice like any other PR; whether the hive then closes it or a
+  person decides follows `supersession_sweep.close_contributor_prs` below.
 - **Human-authored PRs** get the notice and are surfaced to operators in the
   dashboard Review Queue and inbox (below); they are never closed automatically
   unless `supersession_sweep.close_contributor_prs` is set (and the repo is at L6).
-  With it set, the sweep closes the PR only when **all** of these hold: every
+  With it set, the sweep closes the PR, a draft included, only when **all** of these hold: every
   file it touches was also touched by the merged PR; it is
   `size/XS`–`size/M` (or under 100 changed lines when unlabeled);
   the author has no unresolved review threads; review threads could be read;
@@ -119,7 +130,7 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, but are never closed automatically. |
+| `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, but are never closed automatically. On, at ACMM L6, it also covers drafts and other PRs wearing `do-not-merge/work-in-progress`, which the sweep skipped before hivecommons/hive#27304; a hold label or another exempt label still keeps the PR open for a person. |
 | `supersession_sweep.grace_period` | `24h` (`DefaultSupersessionGracePeriod`) when 0/unset | How long a human-authored PR stays open after the grace-window notice. Changing it rewrites the notice and restarts the window. |
 
 ## Stage labels (`governor.labels.stage`)
@@ -168,7 +179,10 @@ hive's to stand in for when that hive disconnects, maintainer or not).
 (decision API `adopt`, which sets `adoption/supersede` for the next sweep; on a
 row whose takeover clock has also run out, the one **Adopt now** offered is the
 takeover's below, `adopt` + `force: true`, when that offer is live — switched
-off or already spent, the ask's own `adopt` entry is the one that survives);
+off or already spent, the ask's own `adopt` entry is the one that survives),
+and adopts it when the question goes unanswered for as long as the author was
+given (hivecommons/hive#27329; one comment per head on the PR names the time; a release to the fix queue or a reroute
+stops that, and `hold` stops it only while the label is on);
 `never` keeps the earlier hands-off rule and releases any existing adoption
 of a maintainer's head. Human-authored PRs stay unadopted under all three.
 Dashboard: Settings → Labels → "When the PR author maintains the
@@ -940,7 +954,7 @@ that level, the power the write-back exists to govern?
 | Reporter-trust reconcile (`pr_reporter_trust.go`, `reporter_trust_wait.go`) | PR watcher | hold comment + `needs-human` | PRs tracing to issues from untrusted reporters | `reporter_trust_hold` → L5 + label. Held issues read **Triage needed** in the Activity Monitor from the moment the gate holds them and carry `needs-triage` (`reporter_trust.awaiting_label`) once the wait notice is posted. |
 | PR↔issue linker (`pr_issue_link.go`, `pr_contributor_link.go`, `linked_prs.go`) | PR watcher | "covered by PR" label on the issue, link comments | issues referenced by any PR | `covered_by_pr_label` → L5 + label |
 | Verdict / decision labels (`pr_decision_operator.go`, `human_decision_label.go`, `legacy_decision_labels.go`, `contribute_verdict_settle.go`) | review verdicts, dashboard decisions | `hive:verdict-*`, decision labels | reviewed PRs | `verdict_label` → L3 + label; dashboard-triggered decisions are solicited |
-| Contributor adopt / nudge / bot takeover (`automerge/automerge_contributor_*.go`, `automerge_bot_takeover.go`) | auto-merge sweep | adopt comment, update-branch push, workflow approval, nudge comments | contributor PRs in the contributor lane | `contributor_adopt` → L6 + label |
+| Contributor adopt / nudge / bot takeover (`automerge/automerge_contributor_*.go`, `automerge_bot_takeover.go`) | auto-merge sweep | adopt comment, `maintainer_policy: ask` question, update-branch push, workflow approval, nudge comments | contributor PRs in the contributor lane | `contributor_adopt` → L6 + label |
 | Adoption close-first (`automerge/automerge_adoption_close_first.go`) | auto-merge sweep, when a supersede adoption opens the hive's copy; close-first poll | close-first note, `hive/superseded` label and close on the original; reopen, copy-failed note and label removal when the copy fails | the contributor's original PR | `contributor_adopt` → L6 + label (an agent-authored original closes without the label, `adoption.close_superseded: on_adopt`); refused: the original stays open until the copy merges, and a due reopen waits for the next poll |
 | Claims (`prclaims.go`, `claimed_by_label.go`, `cmd/hive/claimswire.go`, `claimescalation.go`) | claim ledger changes | `claimed-by:*` labels, claim/escalation comments | claimed issues | `claim_comment` → L4 + label (hive-claimed issues are own items) |
 | Issue close / task-list / decomposed parents (`issue_close.go`, `task_list_sweep.go`, `decomposed_parents.go`, `close_on_merge.go`, `tracking_issue.go`) | merges, sweeps | close, body edits (checkbox ticks), `Refs` rewrites | issues linked from hive PRs | `issue_close`, `parent_issue_edit` → L5 + label; hive-filed issues are own items |

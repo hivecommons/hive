@@ -288,6 +288,11 @@ type clankerRoleWorkItem struct {
 	RebaseOnly bool `json:"rebase_only,omitempty"`
 	// CIOnly is the same for its red checks alone (hub.simple_parked_fix).
 	CIOnly bool `json:"ci_only,omitempty"`
+	// FinishDraft marks the hive's own draft that nothing has moved for
+	// hub.pr_wait_own_draft_idle: the job is to finish it and mark it ready,
+	// or to close it when its work is already merged; the title starts with
+	// the ask (hivecommons/hive#27329).
+	FinishDraft bool `json:"finish_draft,omitempty"`
 	// residentFixer marks a row whose claimed_by is the hive's resident
 	// fixer (markResidentFixerHolders), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.
@@ -3206,7 +3211,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 				// (hivecommons/hive#26271).
 				turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
 			} else {
-				turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+				turnItem = s.laneRotationItem(role, req.Model, canonicalRepo, req.Number)
 			}
 			turn = s.laneRotationVerdict(role, username, req.Model, turnItem, time.Now())
 		}

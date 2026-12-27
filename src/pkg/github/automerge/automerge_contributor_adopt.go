@@ -1334,12 +1334,16 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedHumanClaim, now)
 		c.info("stage labels: adoption due but a person holds a claim on the issue; not adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "claim", claim, "requested", requested)
 		return 0, nil
-	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); held || deferred {
+	} else if held, deferred := c.maintainerHoldsAdoption(ctx, obs, policy, requested, now); deferred || held && !c.askWentUnanswered(obs, rec, policy, presence, hasPresence, now) {
 		if held && !deferred {
 			// Recorded so the activity monitor says why (hivecommons/hive#14524):
 			// under ask the row offers Adopt, under never it names the policy.
 			store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedAuthorMaintainer, now)
 			c.info("stage labels: adoption due but the author maintains the repository; not adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "policy", policy.maintainerPolicy(), "deferred", false)
+			if policy.maintainerPolicy() == config.AdoptionMaintainerPolicyAsk {
+				return c.askBeforeAdopting(ctx, store, key, obs, rec, policy, presence, hasPresence, now)
+			}
+			store.DropAdoptionAsk(key)
 		} else {
 			c.info("stage labels: adoption due but the author's repository permission is unreadable; deferred", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "policy", policy.maintainerPolicy())
 		}
@@ -2466,7 +2470,8 @@ func (p StageLabelPolicy) maintainerPolicy() string {
 // role is not read and never holds (a clanker PR whose hive disconnected
 // is adoptable whoever its author is). never: a maintainer's PR is held
 // outright. ask: held until a person asks for it — the owner's Adopt
-// (the adoption/supersede request label, `requested`) lifts the hold.
+// (the adoption/supersede request label, `requested`) lifts the hold — or
+// until the question went unanswered (askWentUnanswered).
 // deferred is true when the role could not be read; the caller then
 // neither adopts nor records anything.
 func (c *Engine) maintainerHoldsAdoption(ctx context.Context, obs stageObservation, policy StageLabelPolicy, requested bool, now time.Time) (held, deferred bool) {
@@ -2485,10 +2490,26 @@ func (c *Engine) maintainerHoldsAdoption(ctx context.Context, obs stageObservati
 	return maintainer, false
 }
 
+// askWentUnanswered reports a maintainer's PR whose maintainer_policy: ask
+// question stood on this head for its whole wait with no answer: ask means
+// "tell me first", not "wait for me forever", so the hive adopts it as it
+// would any contributor's (hivecommons/hive#27329).
+func (c *Engine) askWentUnanswered(obs stageObservation, rec stagelabels.Record, policy StageLabelPolicy, presence ContributorPresence, hasPresence bool, now time.Time) bool {
+	if policy.maintainerPolicy() != config.AdoptionMaintainerPolicyAsk {
+		return false
+	}
+	at, ok := AskTakeoverAt(rec, obs.HeadSHA, policy.AdoptionClock(), presence, hasPresence)
+	if !ok || now.Before(at) {
+		return false
+	}
+	c.info("stage labels: the owner did not answer whether to adopt a maintainer's PR; adopting", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "asked_at", rec.AdoptAskedAt)
+	return true
+}
+
 // maintainerReleasesAdoption is the settle-side twin: only under
 // maintainer_policy: never does an existing adoption of a maintainer's PR
 // get released (or a re-home refused). Under adopt and ask the adoption
-// stands — under ask it was a person's decision.
+// stands — under ask a person decided it, or was asked and did not answer.
 func (c *Engine) maintainerReleasesAdoption(ctx context.Context, obs stageObservation, policy StageLabelPolicy, now time.Time) (maintainer, deferred bool) {
 	if policy.maintainerPolicy() != config.AdoptionMaintainerPolicyNever {
 		return false, false

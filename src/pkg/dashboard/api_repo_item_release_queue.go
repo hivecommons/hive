@@ -154,6 +154,9 @@ func (s *Server) releaseQueueClearClaims(ctx context.Context, store *stagelabels
 		store.ClearAdoptionForced(key)
 		out.forced = true
 	}
+	// The release answers a maintainer_policy: ask question: its clock must
+	// not take the head over from the queue (hivecommons/hive#27329).
+	store.AnswerAdoptionAsk(key)
 	// A standing reroute is cancelled: its queued copy leaves with the
 	// caller's enqueue, and its pickup timer finds nothing to fall back
 	// from.

@@ -51,6 +51,7 @@ type jobList struct {
 			Name              string            `json:"name"`
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
 		} `json:"metadata"`
 		Status struct {
 			Active     int `json:"active"`

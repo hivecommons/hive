@@ -82,10 +82,12 @@ A relay that asks for a role is authorised by the same grant gate
 (#26319) and is handed work from the same lanes by the websocket selector;
 for the ci, adjudication and cadence lanes it is refused outright
 (`agent_role_no_work_lane`) and the lane worker is the only entry point.
-Locally the launcher starts the issue roles (`issue_lane`) as relays, whose
-local mode sandboxes the turn; the lane worker does not yet. An operator may
-still run a mixed fleet — relays and lane workers share one queue, and the
-hub's one-issue and one-fixer rules keep the two consumers
+Locally the launcher starts the issue roles (`issue_lane`) as relays. The
+lane worker confines its own default launch the same way the relay's local
+mode does (Claude Code's native OS sandbox, below), but the launcher keeps
+the issue roles on the relay until that posture is proven live; an operator
+may still run a mixed fleet — relays and lane workers share one queue, and
+the hub's one-issue and one-fixer rules keep the two consumers
 off the same item.
 
 ## Enable the role (default deny)
@@ -395,17 +397,24 @@ Secret. Treat the files as secrets. See
 
 #### With Forager
 
-[Forager](https://github.com/hivecommons/forager) is the desktop app that runs
-a relay for you. A role setting for it is proposed in
-[hivecommons/forager#293](https://github.com/hivecommons/forager/issues/293)
-and is not in a release yet. Once it is: in the **Choose a hive** window,
-under **Before you start**, type the role into the **Agent role** box (leave
-it empty for general work) and press **Start**. Forager passes the role to
-`hivectl` as `HIVE_AGENT_ROLE` and shows it with the relay's details.
+[Forager](https://github.com/hivecommons/forager) is a Linux desktop app that
+runs relays for you. It has no releases yet. What follows applies to its test
+builds, which [Testing Forager](https://github.com/hivecommons/forager/blob/main/docs/testing.md)
+shows how to install, and to builds from source.
 
-Forager runs one relay at a time. Until
-[hivecommons/forager#294](https://github.com/hivecommons/forager/issues/294)
-is done, start the second and later relays with `hivectl` as shown above.
+- **The first relay.** On the **Choose a hive** screen, under **Before you
+  start**, type the role into the **Agent role** box (leave it empty for
+  general work) and press **Start**. Forager remembers the role for that hive
+  and passes it to `hivectl` as `HIVE_AGENT_ROLE` each time it starts the
+  relay. A role you change while the relay runs is used at its next start.
+- **The second and later relays.** On the same screen, choose **Run more than
+  one relay**. On the **Your relays** screen, add a relay with its own name,
+  role, model and effort, then press **Start** on its row. To change
+  its role, remove the relay and add it again. The screen also lists named
+  relays of that hive that you started with `hivectl` as shown above.
+
+Forager's own guide has the details:
+[Run two or more ClankeRs with different roles](https://github.com/hivecommons/forager/blob/main/docs/using-forager.md#run-two-or-more-clankers-with-different-roles).
 
 ### Check that each relay got its role
 
@@ -762,7 +771,10 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is. In the
 [simple workflow](simple-workflow.md) any of these reports also asks the owner,
-and no clock puts the item back on offer. A pull request report asks at once. An
+and no clock puts the item back on offer. A pull request report asks at once,
+unless `auto_merge.ci_rerun` is on: a `no_work_needed` report on a red head then
+waits up to an hour for the hive's own re-run
+([simple-workflow.md](simple-workflow.md)). An
 issue report asks after the 90-second settle window, so the hive can verify and
 close a `no_work_needed` issue itself first. A `blocked` report that starts with
 an open issue or pull request of a repository this hive manages
@@ -1424,9 +1436,10 @@ The lists are read the way `bin/scanner-worker.sh` reads
 `HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
 matched exactly, `*` for every source. Two things differ. An empty farm
 allowlist means every source, where the scanner worker's default is the
-lane-only list (the relay's local mode sandboxes public issue text and the
-lane worker does not yet, so issue work stays with a relay pool; widen the
-worker to `*` only for a pool with no relay beside it). And a LISTED
+lane-only list whenever its agent turn runs behind no boundary (a custom
+launch command, a host the sandbox cannot run on, the operator's opt-out —
+see [Run a scanner worker](#run-a-scanner-worker)); confined, in the
+contributor container or brokered, it is every source too. And a LISTED
 scanner-worker allowlist
 never takes a row with no `source`, where the farm counts
 such a row as its role's default source: `review_queue` for the reviewer role
@@ -1745,18 +1758,38 @@ The lane carries the same sources the websocket relay serves
 (`rework_author_owned`), the board's stage-070 fixing rows
 (`fix_review`/`fix_conflict`/`fix_ci`) and the scanner's stale-claim
 takeovers (`stale_claim`); the fixing and stale-claim rows are never served
-by `selectTask`/`selectFixTask`. The worker's REST poll keeps the lane-only
-sources as its default for the scanner
-(`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`): the
-relay's local mode sandboxes a turn on public issue text and the lane worker
-does not yet, so issue work stays on a relay pool beside the worker — the
-same reason the local launcher starts the issue roles as relays.
-`HIVE_SCANNER_REST_SOURCES` widens the poll: `*` is every source, for a
-scanner pool with no relay beside it (the k8s template pins it, because a
-pod runs no relay — one pool is then the whole scanner fleet). The hub's
-one-issue and one-fixer rules, not a client-side allowlist, are what keep a
-relay and a worker off the same item, so a widened pool costs a relay a
-pass-over, never double work.
+by `selectTask`/`selectFixTask`. The worker's REST poll defaults to every
+source wherever its agent turn is confined, and to the lane-only list
+(`rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`) wherever
+it is not:
+
+- **Confined, the default on a host**: the worker's own default launch (no
+  `HIVE_SCANNER_AGENT_CMD`, the claude binary) runs every turn with the same
+  posture `just contribute-hive claude local` gives the relay — Claude
+  Code's native OS sandbox, filesystem writes confined to
+  `HIVE_WORKSPACE_DIR` (default `~/workspace`), the worker's agent cwd, the
+  build cache and the worker's state directory, host-state commands denied,
+  `dontAsk` permissions. The preflight is the relay's too: on Linux,
+  bubblewrap and socat must be installed and a sandboxed no-op must run, or
+  the worker logs why it is not confining and falls back to the lane-only
+  default rather than start turns that would fail. Opt out with
+  `HIVE_SCANNER_AGENT_SANDBOX=0`, or the relay local mode's own escape hatch
+  `HIVE_CLAUDE_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX=1`.
+- **Confined by the deployment**: inside the contributor container and in
+  broker mode ([clanker-isolation.md](clanker-isolation.md)) the container
+  or the broker is the boundary, the sandbox flags stay off, and the default
+  is every source (the k8s template pins it, because a pod runs no relay —
+  one pool is then the whole scanner fleet).
+- **Not confined**: a custom `HIVE_SCANNER_AGENT_CMD`, another agent binary,
+  a host the sandbox cannot run on, or the opt-out above. The default is the
+  lane-only list, so issue work stays on a relay pool beside the worker —
+  the same reason the local launcher starts the issue roles as relays.
+  `HIVE_SCANNER_REST_SOURCES` widens the poll by hand: `*` is every source,
+  and an unconfined worker pinned to it says so once in its log.
+
+The hub's one-issue and one-fixer rules, not a client-side allowlist, are
+what keep a relay and a worker off the same item, so a widened pool costs a
+relay a pass-over, never double work.
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
 claim admits under the fix queue's own dispatch restrictions, applied to the
@@ -1808,8 +1841,9 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 `rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
 `no_matching_work`, not `queue_empty`. The REST poll's default already
-leaves the relay's sources to the relay (see above); a widened
-`HIVE_SCANNER_REST_SOURCES` is the only thing that takes them from it.
+leaves the relay's sources to the relay wherever the worker's turn runs
+unconfined (see above); a widened `HIVE_SCANNER_REST_SOURCES` is what takes
+them from it.
 `bin/reviewer-farm.sh` reads its own source lists the same way
 (`HIVE_REVIEWER_FARM_SOURCES`, `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` and
 `HIVE_REVIEWER_FARM_PREFER_SOURCES`, described with the reviewer farm above). The lane's own `withheld` rows are never in `items`, and an item

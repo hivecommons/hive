@@ -761,6 +761,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			scanned = err == nil
 			if scanned {
 				verdicts[i] = waitNo
+				c.noteBlockedScanned(t.repo, t.number)
 			}
 			if scan.ok {
 				prRepo, prNumber, onIssue, ok = scan.prRepo, scan.pr, scan.issue, scan.ok

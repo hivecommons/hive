@@ -1,0 +1,1 @@
+- Settings text boxes that take one entry per line show saved entries on separate lines again; before, the box showed them as one line and the next edit saved them as one entry ([#27389](https://github.com/hivecommons/hive/issues/27389)).

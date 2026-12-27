@@ -87,6 +87,13 @@ const GOVERNOR_MODE_COLORS = { idle: 'var(--green)', quiet: 'var(--blue)', busy:
 let _configState = {dirty:{}};
 let window = {_lastStatus:{governor:{issues:30, prs:10}}};
 ` + strings.Join([]string{
+		jsConstLine(t, html, "GOVERNOR_THRESHOLD_MIN"),
+		jsConstLine(t, html, "GOVERNOR_THRESHOLD_KEYS"),
+		jsConstLine(t, html, "GOVERNOR_THRESHOLD_NAMES"),
+		jsConstLine(t, html, "GOVERNOR_THRESHOLD_DEFAULTS"),
+		jsFunc(t, html, "governorThresholdLadderError"),
+		jsFunc(t, html, "governorPendingThresholds"),
+		jsFunc(t, html, "governorThresholdsSaveError"),
 		jsFunc(t, html, "governorTrackMax"),
 		jsFunc(t, html, "governorPct"),
 		jsFunc(t, html, "governorSegmentBoundaries"),
