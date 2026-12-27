@@ -19283,6 +19283,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     let _ocSummaryTailing = true;
     let _ocSummaryScrollTop = null;
+    // The summary's height-persisting observer must survive across full
+    // redraws of the detail pane as ONE instance: ocRenderAgentDetail()
+    // rebuilds #oc-summary-scroll via innerHTML on every full redraw, and an
+    // observer created per redraw is never disconnected, so a long-lived tab
+    // accumulated one (and its detached target) per redraw (#27352).
+    let _ocSummaryResizeObserver = null;
+    function ocBindSummaryResize(summaryEl) {
+      if (typeof ResizeObserver === 'undefined') return;
+      if (!_ocSummaryResizeObserver) {
+        _ocSummaryResizeObserver = new ResizeObserver(entries => {
+          for (const entry of entries) {
+            const el = entry.target;
+            localStorage.setItem('hive-oc-summary-height', el.style.height || el.offsetHeight + 'px');
+          }
+        });
+      } else {
+        // The previous redraw's element is gone; stop watching it before
+        // taking the new one so the observer's target list stays bounded.
+        _ocSummaryResizeObserver.disconnect();
+      }
+      _ocSummaryResizeObserver.observe(summaryEl);
+    }
 
     // One human-readable sentence answering WHO paused this agent, WHY and
     // WHEN — e.g. "paused by bketelsen via dashboard, 3d ago" or
@@ -19659,10 +19681,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (summaryEl) {
         const savedHeight = localStorage.getItem('hive-oc-summary-height');
         if (savedHeight) summaryEl.style.height = savedHeight;
-        const resizeObs = new ResizeObserver(() => {
-          localStorage.setItem('hive-oc-summary-height', summaryEl.style.height || summaryEl.offsetHeight + 'px');
-        });
-        resizeObs.observe(summaryEl);
+        ocBindSummaryResize(summaryEl);
         if (_ocSummaryTailing) {
           summaryEl.scrollTop = summaryEl.scrollHeight;
         } else if (_ocSummaryScrollTop !== null) {
