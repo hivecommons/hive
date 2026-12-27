@@ -292,7 +292,8 @@ test('the row the viewer is holding is followed even when the refresh re-sorts i
 test('a refresh that re-sorts rows across the head of the screen does not scroll', () => {
   // Three rows sorting above the two rows at the top of the screen (or back
   // below them) swap order with those two just as much as those two swap
-  // with the three, so order cannot say which side moved (#27337). The rows
+  // with the three, so order cannot say which side moved
+  // (hivecommons/hive#27337). The rows
   // that did not move are the anchor: the view stays where it is and only
   // the re-sorted rows change place on screen.
   const rows = keys(40).map(r => Object.assign(r, { h: 60 }));
@@ -314,13 +315,43 @@ test('a refresh that re-sorts rows across the head of the screen does not scroll
   assert.strictEqual(p.topOf('o/r/issue#16'), top16);
 });
 
+test('the row a correction anchored on is not adopted as a row the viewer is on', () => {
+  // A refresh with no changes anchors the first readable row, and apply()
+  // re-captures with it as the kept lead. The kept row only leads the
+  // candidate order — it is not a row the viewer is on — so when the group
+  // sorts back below the top two, the displacement rule decides and the view
+  // stays where it is: nobody has touched the page. The kept lead used to be
+  // marked preferred, and the pin followed the re-sorted group by +120
+  // (hivecommons/hive#27337's rework review; the re-sort test above misses
+  // this because its anchor happens to be a row that does not move).
+  const rows = keys(40).map(r => Object.assign(r, { h: 60 }));
+  const p = makePage(rows, { scrollY: 5000 + 10 * 60 - STICKY_BOTTOM });
+  // the list as the re-sort test above leaves it: #13..#15 above the top two
+  const moving = p.rows.splice(12, 3);
+  p.rows.splice(10, 0, moving[0], moving[1], moving[2]);
+  p.api.capture();
+  p.api.apply(); // nothing changed: the anchor is re-captured as the kept lead
+  const lead = p.api.pin().cands[0];
+  assert.strictEqual(lead.key, 'o/r/issue#13', 'the group\'s head row leads the re-capture');
+  assert.strictEqual(lead.preferred, false, 'the kept lead is not a row the viewer is on');
+  const top13 = p.topOf('o/r/issue#13'), top16 = p.topOf('o/r/issue#16');
+  // the group sorts back below the top two: the kept lead is pushed down
+  const back = p.rows.splice(10, 3);
+  p.rows.splice(12, 0, back[0], back[1], back[2]);
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'a re-sort is not a reason to scroll');
+  assert.strictEqual(p.topOf('o/r/issue#16'), top16, 'the rows that stayed together keep their place');
+  assert.strictEqual(p.topOf('o/r/issue#13'), top13 + 120, 'the re-sorted rows change place on screen');
+});
+
 test('the row under the pointer is still followed when another row is re-sorted above it', () => {
   // The preferred row is set aside only when it is the row that moved. A
   // row from below sorting to above the pointer's row pushes it down by
   // one row's worth: the mover changed order against every candidate
   // between its old and new place, the pushed row against the mover alone,
   // so v6's worst-first removal sets the mover aside and the pushed row
-  // survives — followed, like a row above it growing or arriving (#27342).
+  // survives — followed, like a row above it growing or arriving
+  // (hivecommons/hive#27342).
   // Taking any crossing for the preferred row having moved let it slide
   // out from under the pointer (this change's review).
   const p = makePage(keys(12), { scrollY: 5000 - STICKY_BOTTOM });

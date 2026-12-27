@@ -80213,8 +80213,8 @@ function burnAreaChart() {
     // puts the first of the rows that stayed together back at the same
     // viewport offset. Positions are compared net of the viewer's own
     // scrolling, so wheel, touch momentum and keyboard scrolling are never
-    // fought: a row's
-    // target moves with every pixel the window scrolled since the capture.
+    // fought: a row's target moves with every pixel the window scrolled
+    // since the capture.
     // Native scroll anchoring is turned off for the section in CSS
     // (overflow-anchor: none) so the two never double-count.
     //
@@ -80281,9 +80281,11 @@ function burnAreaChart() {
         // sticky chrome when the pin was taken. Only such a row can say the
         // list did not move under the viewer (hamViewPinDelta).
         // preferred: the row the viewer is on (its menu open, pressed,
-        // focused, hovered) or the last one a correction anchored on —
-        // the one hamViewPinDelta keeps in place while the refresh did
-        // not re-sort it.
+        // focused, hovered) — the one hamViewPinDelta keeps in place
+        // while the refresh did not re-sort it. The row a correction
+        // anchored on is passed as preferKey to lead the list, and
+        // hamViewPinCapture clears the flag on it: a correction's anchor
+        // is not a row the viewer chose.
         out.push({ key: r.key, top: r.top, held: r.key === heldKey, read: whole.indexOf(r) >= 0, preferred: r.key === preferKey });
       }
       return out;
@@ -80297,10 +80299,10 @@ function burnAreaChart() {
     // scroll position alone).
     // A data refresh can re-sort the list (a row was acted on and sorted
     // elsewhere, a sort key changed). The row the viewer is on — the one
-    // they pressed, focused or left the pointer on, or the last one a
-    // correction anchored on — is followed while the refresh did not
-    // re-sort it, told by the worst-first removal below leaving it among
-    // the rows that stayed in order: whatever pushed it, a row above it
+    // they pressed, focused or left the pointer on — is followed while
+    // the refresh did not re-sort it, told by the worst-first removal
+    // below leaving it among the rows that stayed in order: whatever
+    // pushed it, a row above it
     // growing, arriving or sorting above it, is corrected so it stays
     // where the viewer is looking (hivecommons/hive#27342), and once a
     // refresh re-sorts it, it is set aside like any other row
@@ -80308,7 +80310,8 @@ function burnAreaChart() {
     // which rows moved is not in their order: when a group of rows sorts
     // across the head of the screen, every row on either side swapped
     // with the other side just as much, and following either one scrolls
-    // the view by the distance the group was re-sorted by (#27337). What
+    // the view by the distance the group was re-sorted by
+    // (hivecommons/hive#27337). What
     // the rows did is in their displacements: the candidates pushed by
     // the same amount are the rows that stayed together, and the anchor
     // is the first row the viewer could be reading that did not move at
@@ -80436,7 +80439,11 @@ function burnAreaChart() {
     // Measure the rows and remember the candidates. Returns the pin, or null
     // when no tracker row is on screen.
     // keepKey is the row the last correction anchored on: an automatic
-    // re-measure keeps it in the lead while it is still on screen. A
+    // re-measure keeps it in the lead while it is still on screen — but
+    // leading is all it gets: it is not preferred for it, preferred is a
+    // row the viewer chose, and a correction adopting its anchor as one
+    // made a later group re-sort across it scroll the view after all
+    // (hivecommons/hive#27337's rework review). A
     // different row takes the lead only on something the viewer did (a
     // press, focus, the pointer entering a row, a scroll), which measures
     // afresh. Otherwise a pressed row that comes back from a re-read one row
@@ -80459,7 +80466,14 @@ function burnAreaChart() {
       }
       const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
-      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
+      const pref = hamViewPinPreferKey(panel);
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : pref, HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
+      // The kept row is not a row the viewer chose: it leads the candidate
+      // order only, the displacement rule decides for it like for any other
+      // row. Left preferred, a correction that anchored on a row a group
+      // later re-sorts across turned the row into one the pin followed, and
+      // the view scrolled by the distance the group was re-sorted by.
+      if (kept && cands.length && cands[0].key === kept.key && kept.key !== pref) cands[0].preferred = false;
       _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
       return _hamViewPin;
     }
