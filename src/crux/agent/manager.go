@@ -2,9 +2,7 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -919,13 +917,6 @@ func NewManagerWithOptions(agents map[string]config.AgentConfig, logger *slog.Lo
 			option(&opts)
 		}
 	}
-	loadUIDMapPath := UIDMapPath
-	if opts.uidMapPathSet {
-		loadUIDMapPath = opts.uidMapPath
-		if loadUIDMapPath == "" {
-			loadUIDMapPath = UIDMapPath
-		}
-	}
 
 	// Save COPILOT_GITHUB_TOKEN for explicit injection via tmux set-environment.
 	// The token stays in the process env so all agents can authenticate for AI
@@ -948,31 +939,7 @@ func NewManagerWithOptions(agents map[string]config.AgentConfig, logger *slog.Lo
 	}
 	claudeToken := claude.ReadAccessToken(claude.CredentialsPath)
 
-	var uidMap *UIDMap
-	selectedUIDMapPath := opts.uidMapPath
-	uidMapCandidates := []string{loadUIDMapPath}
-	if !opts.uidMapPathSet && PersistedUIDMapPath != "" && PersistedUIDMapPath != loadUIDMapPath {
-		uidMapCandidates = []string{PersistedUIDMapPath, loadUIDMapPath}
-	}
-	for _, candidate := range uidMapCandidates {
-		loaded, err := LoadUIDMap(candidate)
-		if err == nil {
-			uidMap = loaded
-			selectedUIDMapPath = candidate
-			logger.Info("UID map loaded", "path", candidate, "agents", len(uidMap.Agents), "iptables", uidMap.IptablesActive)
-			break
-		}
-		// A missing map is normal without UID isolation. A map that exists but
-		// cannot be used means isolation was provisioned and is being dropped.
-		if !errors.Is(err, fs.ErrNotExist) {
-			logger.Warn("UID map unusable", "path", candidate, "error", err)
-		}
-	}
-	if uidMap == nil {
-		logger.Info("no UID map found, agents will share dev UID", "path", loadUIDMapPath,
-			"shared_uid_read_token", project.SharedUIDReadToken,
-			"cross_agent_read_isolation", false)
-	}
+	uidMap, selectedUIDMapPath := loadManagerUIDMap(logger, opts.uidMapPath, opts.uidMapPathSet, project.SharedUIDReadToken)
 
 	kickLogDir, kickLogRetention, kickLogMaxBytes := kickLogSettingsFromEnv()
 
