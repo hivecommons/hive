@@ -64,7 +64,11 @@ func TestStoreAdoptionAsk(t *testing.T) {
 	if err := st.Save(); err != nil {
 		t.Fatal(err)
 	}
-	again, _ := NewStore(path, func() time.Time { return now }).Get(key)
+	reloaded := NewStore(path, func() time.Time { return now })
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := reloaded.Get(key)
 	if since, open := again.AdoptionAskOpen("ccc"); !open || !since.Equal(now.Add(4*time.Hour)) {
 		t.Fatalf("the question did not survive a reload: %+v", again)
 	}
