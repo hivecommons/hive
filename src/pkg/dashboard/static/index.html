@@ -49034,7 +49034,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const mix = eff.difficulty_mix || {};
       const iq = eff.issue_quality_mix;
       const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
+      const fp = eff.first_pass_by_difficulty;
+      const fpParts = fp ? ['easy', 'medium', 'hard'].filter(k => mix[k]).map(k => `${k} ${fp[k] || 0} of ${mix[k]}`) : [];
+      const fpText = fpParts.length ? ` · first try: ${fpParts.join(', ')}` : '';
+      const givenText = iq && iq.code_given ? ` · issue gave the code: ${iq.code_given} (first try ${(eff.first_pass_by_issue_quality || {}).code_given || 0})` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}${fpText}${givenText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
@@ -49140,7 +49144,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the narrow breakpoint.
     const GOV_PR_MODEL_COLUMNS = [
       ['merged', 'Merged', 'Merged PRs in the window. Rank requires at least the minimum shown in the subtitle.'],
-      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
+      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round or commit written after they were ready for review. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
       ['pr_runs', 'PR runs', 'Share of recorded task runs (from the contributor run log) that ended with a verified pull request.'],
       ['fail', 'Fail', 'Share of recorded task runs that failed. With the default model-attributable view this counts only task failures the model earned; the toggle restores counting every failure. Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
       ['task_fail', 'Task fails', 'Failed runs the model earned on its merits (the relay declared the work was attempted and failed). These are the failures charged to the model in the default view.'],

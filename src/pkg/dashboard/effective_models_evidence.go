@@ -67,13 +67,15 @@ type effectiveModelEvidence struct {
 	prConfigs map[string]int
 	prs       int
 	// Merged PRs and first-pass merges per difficulty bucket.
-	mix       effectiveDifficultyMix
-	merged    map[string]int
-	firstPass map[string]int
+	mix          effectiveDifficultyMix
+	firstPassMix effectiveDifficultyMix
+	merged       map[string]int
+	firstPass    map[string]int
 	// Merged PRs and first-pass merges per issue-specification grade (#24046).
-	issueMix       effectiveIssueQualityMix
-	issueMerged    map[string]int
-	issueFirstPass map[string]int
+	issueMix          effectiveIssueQualityMix
+	issueFirstPassMix effectiveIssueQualityMix
+	issueMerged       map[string]int
+	issueFirstPass    map[string]int
 	// Distinct harness versions, reviewer models, and hive versions (#24046).
 	harnessVersions map[string]bool
 	reviewerModels  map[string]bool
@@ -146,12 +148,14 @@ func collectEffectiveModelEvidence(prs []ghpkg.PullRequest, runs []TaskRunRecord
 		ev.merged[bucket]++
 		if firstPass {
 			ev.firstPass[bucket]++
+			ev.firstPassMix.add(bucket)
 		}
 		iq := prIssueQualityBucket(pr)
 		ev.issueMix.add(iq)
 		ev.issueMerged[iq]++
 		if firstPass {
 			ev.issueFirstPass[iq]++
+			ev.issueFirstPassMix.add(iq)
 		}
 	}
 	if normalizeEffectiveModelsFilter(filter) == effectiveModelsFilterHive {
@@ -215,6 +219,8 @@ func (row *contributeEffectiveModelRow) setBreadth(ev *effectiveModelEvidence, t
 	row.DifficultyMix = &mix
 	iqMix := ev.issueMix
 	row.IssueQualityMix = &iqMix
+	firstPassMix, iqFirstPassMix := ev.firstPassMix, ev.issueFirstPassMix
+	row.FirstPassByDifficulty, row.FirstPassByIssueQuality = &firstPassMix, &iqFirstPassMix
 	row.HarnessVersions = sortedSetKeys(ev.harnessVersions)
 	row.ReviewerModels = sortedSetKeys(ev.reviewerModels)
 	row.HiveVersions = sortedSetKeys(ev.hiveVersions)

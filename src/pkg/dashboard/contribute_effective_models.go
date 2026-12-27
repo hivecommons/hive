@@ -320,6 +320,11 @@ type contributeEffectiveModelRow struct {
 	// DifficultyMix counts merged PRs per difficulty bucket; the counts sum
 	// to MergedPRs.
 	DifficultyMix *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
+	// FirstPassByDifficulty and FirstPassByIssueQuality count the merged PRs
+	// of each mix that needed no fix, so models can be compared on the same
+	// kind of work.
+	FirstPassByDifficulty   *effectiveDifficultyMix   `json:"first_pass_by_difficulty,omitempty"`
+	FirstPassByIssueQuality *effectiveIssueQualityMix `json:"first_pass_by_issue_quality,omitempty"`
 	// AdjustedScore is Score times DifficultyFactor (capped at 1): how much
 	// harder this row's mix of easy, medium and hard PRs was than the
 	// population's. AdjustedFallback marks a row with no merged PR of known
@@ -465,6 +470,7 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	// Rework (fix-pr) records join the scored runs (#24302); coverage
 	// describes the primary run history only.
 	runs, rotated, _ := readEffectiveModelRunsWithRework(s.effectiveModelTaskRunLogPath(), windowDur)
+	excuseReworkWithNothingToFix(runs)
 	now := time.Now()
 	opts.Now = now
 	// #22324: the PR-history window clamp must run BEFORE aggregation, so no
@@ -1099,9 +1105,9 @@ func wilsonCI(successes, n int) []float64 {
 // prove they are the model's fault. Nothing-to-ship stays charged: the agent
 // ran, reached no conclusion and gave up. "all" restores the previous
 // behavior. A run that found the issue already done, asked a person or was
-// blocked is not nothing-to-ship (#24302); a rework run that pushed nothing
-// is charged by its own factor over the rework runs whose push GitHub
-// confirmed, and only from ten of them (#25017).
+// blocked is not nothing-to-ship (#24302); a rework run that missed a fix
+// is charged by its own factor over the rework runs that pushed or missed
+// one (reworkPushKnown), and only from ten of them (#25017).
 //
 // Recency weighting (#22346): when the row carries half-life weighted counts
 // the bounds read those instead of the raw counts, with the weighted sum as
@@ -1137,15 +1143,15 @@ func effectiveModelScore(row contributeEffectiveModelRow) float64 {
 		score *= math.Max(0, 1-wilsonUpperBoundF(failed, runs))
 		score *= math.Max(0, 1-wilsonUpperBoundF(nothingToShip, runs))
 	}
-	// Rework runs that pushed nothing (#24302) are charged over the rework
-	// runs whose push GitHub confirmed (#25017), as their own factor: a
+	// Rework runs that missed a fix (#24302) are charged over the rework
+	// runs that pushed or missed one (reworkPushKnown), as their own factor: a
 	// rework run is not a primary run, so it never joins the primary
 	// denominator. Unlike the run factors above, this one is not scored
-	// pessimistically: below prModelSummaryMinRateDenominator known runs it
+	// pessimistically: below prModelSummaryMinRateDenominator such runs it
 	// is left out entirely (the same rule PRs by model set, #24701 — one
 	// rework run must not move a rank), and from there it charges the lower
-	// bound, because a rework run that pushes nothing is not always a miss
-	// (the PR may already be fixed, or need a person). The minimum reads the
+	// bound, because a later push does not prove that the earlier run could
+	// have made it. The minimum reads the
 	// raw count, not the recency-weighted one: a weighted sum is always
 	// smaller, and the rule is about how many runs there are.
 	reworkKnownRaw := row.ReworkPushedRuns + row.ReworkNoPushRuns

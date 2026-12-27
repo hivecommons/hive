@@ -87,6 +87,15 @@ func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec, dir s
 	// Without su-exec (UID 0, shared-home setups) it runs as hive itself and
 	// keeps the full environment as before.
 	if userSpec != "" {
+		// The install clones from GitHub as the agent UID, whose egress goes
+		// through the hive proxy. Git ignores SSL_CERT_FILE, so without
+		// GIT_SSL_CAINFO the clone fails TLS verification wherever the proxy
+		// CA is not in the system store, and no plugin is registered
+		// (#27485). Use the manager's bundle (public roots plus proxy CA)
+		// rather than the proxy CA alone: it also verifies direct egress.
+		if bundle := os.Getenv("SSL_CERT_FILE"); bundle != "" {
+			env = append(env, "GIT_SSL_CAINFO="+bundle)
+		}
 		cmd.Env = agentSubprocessEnv(env...)
 	} else {
 		cmd.Env = append(os.Environ(), env...)
