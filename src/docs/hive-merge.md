@@ -1748,7 +1748,9 @@ A front that yielded rejoins **behind the other ready members** while its
 yield is younger than `front_green_within` and its head is the one it
 yielded at; a pull request parked for a person therefore does not take the
 slot back from one that can use it, and takes it only when nobody else is
-waiting. A new head clears that. It does not lose its age: the order among
+waiting. After that time it stands in line as if it had been opened when it yielded:
+every ready member opened before that has its turn first, and none opened
+later passes it. A new head clears that. The order among
 ready members is one comparator (`preparationTicketLess` in
 `automerge_merge_train_front.go`), the priority class first, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
