@@ -70,6 +70,11 @@ func meetingsQuorumOptions(ctx context.Context, m config.MeetingsConfig, logger 
 		TranscribeToken: transcribeToken,
 		TTSURL:          m.TTSURLOrEmpty(),
 		TTSToken:        ttsToken,
+		// The service models (meetings.transcribe_model and
+		// meetings.tts_model) are empty unless set, so Quorum keeps its
+		// own defaults (hivecommons/hive#27113).
+		TranscribeModel: m.TranscribeModelOrEmpty(),
+		TTSModel:        m.TTSModelOrEmpty(),
 		// Discord speaks in the persona's voice by default.
 		TTSVoice: m.Persona.Resolve().Voice,
 		Logger:   logger,

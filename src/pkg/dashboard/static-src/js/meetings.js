@@ -561,7 +561,7 @@
     function renderGovMeetings() {
       return '<div class="config-section" data-config-section="Meetings"><h3>Meetings ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Send hive into Google Meet, Teams, Zoom or Discord meetings to take notes, ask clarifying questions and run research. ' +
-        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' Changes apply after a restart.</p>' +
+        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' ' + yamlHint('meetings.transcribe_model') + ' ' + yamlHint('meetings.tts_model') + ' Changes apply after a restart.</p>' +
         '<div id="meetings-settings-inline"><p class="muted-xs">Loading…</p></div></div>';
     }
 
@@ -575,7 +575,9 @@
         '<label class="muted-note inbox-field">Vexa gateway URL<input class="kb-search-box mt-2" type="url" data-meetings-setting="vexa_url" placeholder="https://vexa.example.org" autocomplete="off" value="' + escapeHtml(s.vexa_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Vexa tenant key ' + (s.vexa_key_set ? '(set)' : '(not set)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="vexa_api_key" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription service URL' + (s.transcribe_url_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="transcribe_url" placeholder="http://vexa-transcription.meetings.svc.cluster.local:8000" autocomplete="off" value="' + escapeHtml(s.transcribe_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">Transcription model' + (s.transcribe_model_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="transcribe_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.transcribe_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">TTS service URL' + (s.tts_url_env_override ? ' (set by HIVE_MEETINGS_TTS_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="tts_url" placeholder="http://vexa-tts.meetings.svc.cluster.local:8880" autocomplete="off" value="' + escapeHtml(s.tts_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">TTS model' + (s.tts_model_env_override ? ' (set by HIVE_MEETINGS_TTS_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="tts_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.tts_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">Web search (SearXNG) URL' + (s.persona_searxng_url_env_override ? ' (set by HIVE_MEETINGS_PERSONA_SEARXNG_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="persona_searxng_url" placeholder="http://searxng.meetings.svc.cluster.local:8080" autocomplete="off" value="' + escapeHtml(s.persona_searxng_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Discord bot token ' + (s.discord_token_set ? '(set)' : '(not set, optional)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="discord_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription token ' + (s.transcribe_token_set ? '(set)' : '(not set, needed for Discord)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="transcribe_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
@@ -608,6 +610,8 @@
       const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim(),
         transcribe_url: ((meetingsSetting('transcribe_url') || {}).value || '').trim(),
         tts_url: ((meetingsSetting('tts_url') || {}).value || '').trim(),
+        transcribe_model: ((meetingsSetting('transcribe_model') || {}).value || '').trim(),
+        tts_model: ((meetingsSetting('tts_model') || {}).value || '').trim(),
         persona_searxng_url: ((meetingsSetting('persona_searxng_url') || {}).value || '').trim() };
       const key = ((meetingsSetting('vexa_api_key') || {}).value || '').trim();
       const tok = ((meetingsSetting('discord_token') || {}).value || '').trim();

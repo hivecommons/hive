@@ -879,6 +879,28 @@ jobs:
           echo "Deleting any stale ${scratch} left by a prior failed attempt (#5629)..."
           git push origin --delete "refs/heads/${scratch}" >/dev/null 2>&1 || true
 
+          # #27069: pushing the release commit to a ref that does not exist
+          # yet makes GitHub decide whether the push creates or updates
+          # workflow files with no cheap base to diff against, and that check
+          # timed out on three consecutive v5 runs ("Unable to determine if
+          # workflow can be created or updated due to timeout"), wedging
+          # every release at this push. Give GitHub that cheap base: create
+          # the ref first through the GitHub API at ${SHA} — the release-line
+          # commit the release commit is parented on, whose workflow files
+          # are already on the release line — so the push below updates an
+          # EXISTING ref by fast-forward and the workflow-file comparison is
+          # the one-commit diff between that ref's old and new tips.
+          # contents:write already covers creating a ref: no token is added
+          # and no permission is widened. Like the delete above this touches
+          # only the ephemeral release-gate/v<VERSION> ref this workflow
+          # owns; a run that dies between the create and the push leaves the
+          # ref at ${SHA}, which the next retry's pre-push delete (#5629)
+          # removes.
+          echo "Creating ${scratch} at built commit ${SHA} via the GitHub API (#27069)..."
+          gh api --method POST "repos/${{ github.repository }}/git/refs" \
+            -f ref="refs/heads/${scratch}" \
+            -f sha="${SHA}"
+
           # Failure-path cleanup (#5629): if this step fails after the push
           # (gate red, wait timeout), delete the scratch ref on the way out so
           # the next retry starts clean even before the pre-push delete above.
