@@ -3591,8 +3591,9 @@ such a run, up to 8 times (or `max_per_head`, if that is higher), when every job
 neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
 and no steps, and carries that annotation. The first re-run starts at once; each
 later one waits until 3 hours after the last attempt ended, because a shortage
-of a runner type can last for hours. The row reads `ci-rerun:running` while it
-waits. A run on the same head that timed out or ended `stale` is re-run with it,
+of a runner type can last for hours. While it waits the row reads *CI ·
+re-running a check* in the Activity Monitor (`ci-rerun:running`). A run on the
+same head that timed out or ended `stale` is re-run with it,
 within the `max_per_head` bound. Any other
 `failure` run on the head stops it, because that one needs a fix. Where GitHub
 refuses this re-run, or the write-back gate is closed, the row stays a failed

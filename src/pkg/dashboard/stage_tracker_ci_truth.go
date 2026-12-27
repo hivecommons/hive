@@ -21,7 +21,8 @@ import "regexp"
 var simpleReviewCountRE = regexp.MustCompile(`^\d+/\d+$`)
 
 // simpleFactSaysPastPR reports a fact that only a row past the PR-work stage
-// may carry: the review passed, a review count, a merge train slot.
+// may carry: the review passed, a person is asked, a review count, a merge
+// train slot.
 func simpleFactSaysPastPR(fact string) bool {
 	return fact == "" || fact == simpleFactPassed || fact == simpleFactAsksPerson || fact == simpleFactTrainSlot || simpleReviewCountRE.MatchString(fact)
 }
