@@ -33,7 +33,7 @@ func (c *Engine) askBeforeAdopting(ctx context.Context, store *stagelabels.Store
 	}
 	asked := stagelabels.Record{AdoptAskedHead: obs.HeadSHA, AdoptAskedAt: now, NudgeOnline: rec.NudgeOnline}
 	at, _ := AskTakeoverAt(asked, obs.HeadSHA, policy.AdoptionClock(), presence, hasPresence)
-	body := AdoptionAskComment(obs, at)
+	body := AdoptionAskComment(obs, at, policy.AdoptAskWait)
 	existing, err := c.findOwnMarkerComment(ctx, obs.Owner, obs.Repo, obs.Number, func(b string) bool {
 		return strings.HasPrefix(b, adoptionAskMarkerFor(obs.HeadSHA))
 	})
@@ -61,13 +61,23 @@ func (c *Engine) askBeforeAdopting(ctx context.Context, store *stagelabels.Store
 }
 
 // AdoptionAskComment is that comment. takeover is when the hive acts with no
-// answer, as it stands now: the wait follows the author's relay.
-func AdoptionAskComment(obs stageObservation, takeover time.Time) string {
+// answer, as it stands now. wait is AdoptionClock.AskWait: zero follows the
+// author's relay, negative means there is no takeover time.
+func AdoptionAskComment(obs stageObservation, takeover time.Time, wait time.Duration) string {
+	deadline := fmt.Sprintf("**With no answer, the hive adopts it after %s.**", takeover.UTC().Format(markerHistoryTimeLayout))
+	keep := "push a new head, or add the `hold` label. The hold works only while the label is on: if it comes off after that time, the hive adopts this head without asking again."
+	switch {
+	case wait < 0:
+		deadline = "**The hive waits for your answer: while `adoption.ask_wait` is `0` it does not adopt this head on its own.**"
+		keep = "do nothing, push a new head, or add the `hold` label."
+	case wait == 0:
+		deadline += " That time can move if your relay connects or disconnects."
+	}
 	return fmt.Sprintf("%s-->\n@%s this pull request is waiting on its author, and the hive can adopt it and finish it. "+
 		"This repository asks before the hive adopts a maintainer's pull request (`maintainer_policy: ask`).\n\n"+
-		"**With no answer, the hive adopts it after %s.** That time can move if your relay connects or disconnects.\n\n"+
-		"- **Keep it:** push a new head, or add the `hold` label. The hold works only while the label is on: if it comes off after that time, the hive adopts this head without asking again.\n"+
+		"%s\n\n"+
+		"- **Keep it:** %s\n"+
 		"- **Hand it over now:** choose **Adopt now** on its row in the activity monitor.\n"+
 		"- **Give it to a worker:** choose **Release to the fix queue** on the same row.",
-		adoptionAskMarkerFor(obs.HeadSHA), obs.Author, takeover.UTC().Format(markerHistoryTimeLayout))
+		adoptionAskMarkerFor(obs.HeadSHA), obs.Author, deadline, keep)
 }

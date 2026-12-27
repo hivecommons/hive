@@ -286,8 +286,11 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 on a bot PR it needs the opt-in label unless
 `writeback.kinds.ci_rerun.unlabeled_min_level` is set, and a refused re-run
 hands the PR to a person with the reason. With `auto_merge.ci_rerun.enabled` on
-(default off) it also covers the re-runs of red runs on another bot's PR, trusted or not, at
-most `max_per_head` times per run, under the same label rule; when the gate
+(default off) it also covers the re-runs of red runs on another bot's PR, at
+most `max_per_head` times per run, under the same label rule. Another bot here is
+a Renovate, Dependabot or Mergeraptor login, an `auto_merge.trusted_bot_authors`
+login, a login `review.bot_authors` names exactly, or a `[bot]` login on a
+`renovate/` branch; other `[bot]` logins and people are left out. When the gate
 refuses one of those, the PR stays red and waits for the bot's next run.
 `bot_rebase_request` only ticks
 Renovate's rebase/retry box, for a stranded bot PR or for a red bot PR the

@@ -210,6 +210,7 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 			AdoptionStrictAttribution: stage.Adoption.StrictAttributionEnabled(),
 			AdoptionAutoMerge:         stage.Adoption.AutoMergeEnabled(),
 			AdoptionMaintainerPolicy:  stage.Adoption.EffectiveMaintainerPolicy(),
+			AdoptAskWait:              stage.Adoption.EffectiveAskWait(),
 			AdoptSupersedeCloseFirst:  stage.Adoption.Supersede.CloseFirstEnabled(),
 			AdoptCloseSuperseded:      stage.Adoption.EffectiveCloseSuperseded(),
 			HiveID:                    cfg.HiveID,
