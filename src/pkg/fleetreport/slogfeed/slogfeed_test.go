@@ -2667,3 +2667,21 @@ func TestMeetingJoinBlockedStaysInLogs(t *testing.T) {
 		t.Fatalf("other join failures = %+v", ev)
 	}
 }
+
+// #27475: a suspended App installation is the owner's to lift, so neither the
+// publisher's write nor its recovery lookup is filed as a defect.
+func TestSelfReportSuspendedInstallationStaysInLogs(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const suspended = "getting app token: creating installation token: 403 This installation has been suspended []"
+	for _, msg := range []string{selfReportLookupFailedMessage, selfReportWriteFailedMessage} {
+		for range 6 {
+			logger.Warn(msg, "fingerprint", "fp-1", "error", suspended)
+		}
+	}
+	if n := strings.Count(out.String(), "\n"); n != 12 {
+		t.Fatalf("wrapped handler saw %d records, want 12", n)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("suspended installation produced observations: %+v", *seen)
+	}
+}
