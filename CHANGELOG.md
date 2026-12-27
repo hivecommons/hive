@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-27 (v6.442.20)
+
+### Changed
+
+- Two more waiting pull requests now move on their own. With `auto_merge.ci_rerun.enabled` on, the hive re-runs the failed jobs of another bot's red pull request (up to `max_per_head` times, default 2) and then waits for the bot's next run. Under `governor.labels.stage.adoption.maintainer_policy: ask`, a question about a maintainer's pull request that nobody answers for as long as the author was given ends in the hive adopting it, and one comment on the pull request and its row say when; set `never` to keep the hive off maintainers' pull requests ([#27329](https://github.com/hivecommons/hive/issues/27329)).
+
 ## 2026-12-27 (v6.442.19)
 
 ### Fixed
