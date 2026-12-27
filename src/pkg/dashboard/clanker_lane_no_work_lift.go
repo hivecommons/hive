@@ -163,6 +163,13 @@ func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, numb
 		claims.liftNoWork(repo, number, rec)
 		return clankerLaneNoWork{}, false
 	}
+	if ok && rec.Outcome == clankerLaneOutcomeUnmoved && s.conflictSinceTurnsSpent(repo, number, rec) {
+		// The turns were spent before there was a conflict to resolve.
+		if claims.liftNoWork(repo, number, rec) {
+			slog.Info("lane: spent-turns record lifted", "repo", repo, "pr", number, "head", rec.HeadSHA, "why", "the pull request now conflicts with its base")
+		}
+		return clankerLaneNoWork{}, false
+	}
 	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
 		return rec, ok
 	}
@@ -195,6 +202,15 @@ func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, numb
 		slog.Info("lane: nothing-to-change record lifted", "repo", repo, "pr", number, "head", rec.HeadSHA, "why", why)
 	}
 	return clankerLaneNoWork{}, false
+}
+
+// conflictSinceTurnsSpent reports that the head rec was written for conflicts
+// with its base now and did not when its worker turns were spent. A record
+// with no Seen is from a build that did not keep it: it lifts once, and the
+// next one says what it saw.
+func (s *Server) conflictSinceTurnsSpent(repo string, number int, rec clankerLaneNoWork) bool {
+	pr, listed := s.listedPR(repo, number)
+	return listed && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) && prConflictsWithBase(pr) && (rec.Seen == nil || !rec.Seen.Conflict)
 }
 
 // changeNoWork applies fn to the record for repo#number if it is still rec's:
