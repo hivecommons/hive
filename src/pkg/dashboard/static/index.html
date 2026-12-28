@@ -81900,8 +81900,8 @@ function burnAreaChart() {
     //
     // This keeps ONE owner of the scroll position while a tracker row is on
     // screen. It remembers where a short list of rows sits (the row under
-    // the pointer, focus or open menu first, then the visible rows top to
-    // bottom, then their nearest neighbours), and after anything changes it
+    // the pointer, focus or open menu first, then the visible rows from the
+    // middle of the view outward, then their nearest neighbours), and after anything changes it
     // puts the first of them that still exists back at the same viewport
     // offset. Positions are compared net of the viewer's own scrolling, so
     // wheel, touch momentum and keyboard scrolling are never fought: a row's
@@ -81956,7 +81956,16 @@ function burnAreaChart() {
       const n = Number(neighbours) >= 0 ? Number(neighbours) : 0;
       // A row cut by the sticky chrome is still a better anchor than none,
       // but a fully shown row below it is what the viewer is reading.
-      const whole = visible.filter(r => r.top >= viewTop);
+      // Of those, the row nearest the middle of the view leads: it is the
+      // one the reader's eyes are on, and rows arriving anywhere above it
+      // (between it and the head of the screen too) then leave it where it
+      // is. With the head row leading, rows that arrived under the head row
+      // pushed the middle of the screen down by their height (measured: 45
+      // to 541px after a reconnect, hivecommons/hive#27640). Rows equally
+      // near keep their order on the page.
+      const mid = (viewTop + viewBottom) / 2;
+      const away = r => (r.top <= mid && r.bottom >= mid ? 0 : Math.min(Math.abs(r.top - mid), Math.abs(r.bottom - mid)));
+      const whole = visible.filter(r => r.top >= viewTop).map((r, i) => ({ r, i, d: away(r) })).sort((a, b) => (a.d - b.d) || (a.i - b.i)).map(x => x.r);
       const cut = visible.filter(r => r.top < viewTop);
       const below = live.filter(r => r.top >= viewBottom).slice(0, n);
       const above = live.filter(r => r.bottom <= viewTop).slice(-n).reverse();

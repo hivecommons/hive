@@ -107,7 +107,10 @@ function awayTab() {
 test('scrolling stores the place without waiting for the page to close, and takes over from the browser', () => {
   const tab = readTab();
   const saved = JSON.parse(tab.store[KEY]);
-  assert.deepStrictEqual(saved.rows[0], { key: 'o/r/issue#21', top: 130 });
+  // Best first: the row nearest the middle of the screen leads (the pin's
+  // own choice of anchor), and the head row is stored with it.
+  assert.deepStrictEqual(saved.rows[0], { key: 'o/r/issue#24', top: 370 });
+  assert.ok(saved.rows.some(r => r.key === 'o/r/issue#21' && r.top === 130), 'the first row on screen is stored too');
   assert.strictEqual(saved.page, 2);
   assert.strictEqual(tab.history.scrollRestoration, 'manual');
 });
