@@ -173,9 +173,12 @@ type Supervisor struct {
 	childToken string
 
 	mu sync.Mutex
-	// baseURL and token are the current instance's; they change together.
+	// baseURL, token and live are the current instance's; they change
+	// together. live ends when hive stops the instance or it exits; it is
+	// nil before the first start.
 	baseURL  string
 	token    string
+	live     context.Context
 	envMu    sync.RWMutex
 	healthy  bool
 	restarts int
@@ -377,33 +380,37 @@ func (s *Supervisor) writeRuntimeFiles() error {
 	return nil
 }
 
-// Endpoint returns the current Quorum's base URL and bearer token as one pair.
-// Both can change when Quorum is restarted, so callers must ask again for each
-// request instead of keeping them. The token is a secret; never log it.
-func (s *Supervisor) Endpoint() (baseURL, token string) {
+// Endpoint returns the current Quorum's base URL and bearer token as one pair,
+// and a context that ends when that Quorum does. All three can change when
+// Quorum is restarted, so callers must ask again for each request instead of
+// keeping them, and must drop a request once live ends: a pod's address can
+// then go to another pod (#27251). Between a stop and the next start Endpoint
+// still returns the stopped Quorum, with live ended. live is nil before the
+// first start. The token is a secret; never log it.
+func (s *Supervisor) Endpoint() (baseURL, token string, live context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.baseURL, s.token
+	return s.baseURL, s.token, s.live
 }
 
-func (s *Supervisor) setEndpoint(baseURL, token string) {
+func (s *Supervisor) setEndpoint(baseURL, token string, live context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.baseURL, s.token = baseURL, token
+	s.baseURL, s.token, s.live = baseURL, token, live
 }
 
 // BaseURL is the current Quorum's base URL (http://<listen> for a child).
 // Tests use it today; the pod runner planned for #27251 is expected to need
 // it.
 func (s *Supervisor) BaseURL() string {
-	baseURL, _ := s.Endpoint()
+	baseURL, _, _ := s.Endpoint()
 	return baseURL
 }
 
 // Token is the current Quorum's bearer token. A secret; never log it. Tests
 // use it today; the pod runner planned for #27251 is expected to need it.
 func (s *Supervisor) Token() string {
-	_, token := s.Endpoint()
+	_, token, _ := s.Endpoint()
 	return token
 }
 
@@ -560,7 +567,15 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	s.setEndpoint(inst.BaseURL, inst.Token)
+	live, end := context.WithCancel(context.Background())
+	defer end()
+	s.setEndpoint(inst.BaseURL, inst.Token, live)
+	// Callers let go of the address before the stop, not after it: a pod's
+	// address is free to be reused as soon as the pod is gone.
+	stop := func() {
+		end()
+		inst.Stop()
+	}
 
 	var healthySince time.Time
 	failures := 0
@@ -570,7 +585,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 	for {
 		select {
 		case <-ctx.Done():
-			inst.Stop()
+			stop()
 			return healthySince, nil
 		case err := <-inst.Exited:
 			return healthySince, fmt.Errorf("quorum exited: %v", err)
@@ -588,7 +603,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			}
 			if healthySince.IsZero() {
 				if time.Now().After(startDeadline) {
-					inst.Stop()
+					stop()
 					return time.Time{}, fmt.Errorf("quorum not healthy within %s: %w", s.opts.StartupTimeout, err)
 				}
 				continue
@@ -596,7 +611,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			s.setHealthy(false)
 			failures++
 			if failures >= s.opts.UnhealthyThreshold {
-				inst.Stop()
+				stop()
 				return healthySince, fmt.Errorf("quorum failed %d health checks: %w", failures, err)
 			}
 		}
@@ -645,7 +660,7 @@ func (s *Supervisor) healthPollInterval() time.Duration {
 }
 
 func (s *Supervisor) check(ctx context.Context) error {
-	baseURL, token := s.Endpoint()
+	baseURL, token, _ := s.Endpoint()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/healthz", nil)
 	if err != nil {
 		return err
