@@ -30059,7 +30059,7 @@
           "Contributors"
         ],
         "summary": "Assign a contributor's agent role",
-        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
+        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role, for all of the contributor's relays or, with relay_key or session, for one relay. A role for all relays removes the single-relay roles. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
         "parameters": [
           {
             "name": "id",
@@ -30084,6 +30084,14 @@
                   "role": {
                     "type": "string",
                     "description": "Fallback field name if agent_role is empty"
+                  },
+                  "relay_key": {
+                    "type": "string",
+                    "description": "Set the role only for the connected relay with this relay_key in GET /api/contribute/fleet"
+                  },
+                  "session": {
+                    "type": "string",
+                    "description": "Set the role only for the relay with this session name; it may be offline"
                   }
                 }
               }
@@ -30106,6 +30114,10 @@
                     },
                     "effective_role": {
                       "type": "string"
+                    },
+                    "session": {
+                      "type": "string",
+                      "description": "The relay the role was set for; empty for all relays"
                     },
                     "agent_role_grants": {
                       "type": "array",
@@ -30132,6 +30144,9 @@
           },
           "404": {
             "description": "Contributor not found"
+          },
+          "409": {
+            "description": "The relay with this relay_key is no longer connected"
           },
           "500": {
             "description": "Failed to save"
@@ -50403,7 +50418,7 @@
           "System"
         ],
         "summary": "Preview model ranking settings",
-        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Omitted parameters keep their saved values. The preview does not save changes.",
+        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Verdict changes caused by router_aliases are not projected; the effects say so. Omitted parameters keep their saved values. The preview does not save changes.",
         "parameters": [
           {
             "name": "min_merged_prs",
@@ -50433,6 +50448,14 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 365
+            }
+          },
+          {
+            "name": "router_aliases",
+            "in": "query",
+            "description": "JSON object of router alias to model. Replaces the whole list; an empty object clears it.",
+            "schema": {
+              "type": "string"
             }
           }
         ],

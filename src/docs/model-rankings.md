@@ -37,8 +37,8 @@ The rule:
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x (1 - task failures /
   model-attributable runs) x (1 - nothing-to-ship runs / those runs) x
-  (1 - rework runs that pushed nothing / rework runs whose push is known,
-  #24302). It is served as `baseline`. A row with no recorded runs
+  (1 - rework runs that missed a fix / rework runs that pushed or missed a
+  fix, #24302; see [what a miss is](#runs-that-opened-no-pr-and-rework-runs-24302)). It is served as `baseline`. A row with no recorded runs
   (hive-agent PRs) is compared with `baseline_first_pass`, the first-pass
   factor alone, because its own score has no run factors.
 - **Per-repo baseline and one contributor (#24043).** Each row is compared
@@ -47,6 +47,19 @@ The rule:
   resting on one contributor, or mostly on one, says so in its reason and is
   never Good. `contributor_comparison` puts each contributor's models side
   by side. The full rule is in the repository's `docs/model-rankings.md`.
+- **Only the other models.** A row's own PRs and runs are left out of the
+  baseline it is compared with. Otherwise a model with half of the hive's PRs
+  would mostly be compared with itself. Where the other models have fewer than
+  10 merged PRs in a repo, or fewer than 10 runs, there is too little to
+  compare with, so that part of the baseline keeps every model. The whole
+  baseline does when the other models' low bound is 0. The served
+  `baseline`, `baseline_interval` and `baseline_counts` also keep every model.
+  A larger sample alone is never Good: the row must also beat the other
+  models' rates counted over as many PRs and runs as all models have together.
+- **Why a baseline.** A rate means little by itself, because some repos are
+  stricter than others. Comparing with the same repos over the same period
+  shows whether a model does better or worse than this hive normally gets. It
+  says nothing about how good the model is elsewhere.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bound
   of first pass, upper bounds of the failure, nothing-to-ship and rework
@@ -54,9 +67,9 @@ The rule:
   `score_interval`.
 - **Small run samples (#24701).** A run factor enters a score only once it
   rests on at least 10 runs: the failure and nothing-to-ship factors on 10
-  model-attributable runs, the rework factor on 10 rework runs whose push is
-  known. Below that the factor is left out of the row and of the baseline it
-  is compared with, so one rework run that pushed nothing cannot zero the
+  model-attributable runs, the rework factor on 10 rework runs that
+  pushed or missed a fix. Below that the factor is left out of the row and of
+  the baseline it is compared with, so one rework run that missed a fix cannot zero the
   baseline. The pooled counts behind the baseline are served as
   `baseline_counts` (`merged`, `first_pass`, `closed`, `runs`, `failed`,
   `empty`, `rework_known`, `rework_no_push`, `min_rate_denominator`). When a
@@ -74,7 +87,7 @@ The rule:
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
 words (merge rate, first-pass rate, the split of its runs when at least a
-quarter of runs failed or gave up or a rework run pushed nothing (see
+quarter of runs failed or gave up or a rework run missed a fix (see
 below), and the typical time to merge) and at most five numbers: merged
 PRs, merge rate (merged over merged + closed unmerged), first-pass rate,
 median time to merge and cost per merged PR. `columns`
@@ -90,8 +103,15 @@ asked a person, was blocked or flagged a wrong base is reported on its own
 count (`no_work_needed_runs`, `needs_decision_runs`, `blocked_runs`,
 `wrong_base_runs`) and not charged. Rework (fix-pr) runs are counted
 too (`rework_runs`, `rework_pushed_runs`, `rework_no_push_runs`), and one that
-pushed nothing is charged by its own factor. The full rule, including how a
+missed a fix is charged by its own factor. The full rule, including how a
 push is recorded, is in the repository's `docs/model-rankings.md`.
+
+A rework run that pushed nothing counts in `rework_no_push_runs` only when it
+missed a fix: the next rework run of the same pull request, by anyone, pushed
+one within 24 hours. In every other case nothing shows that a fix was needed
+(the checks already passed, the failure was on the base branch, a person had to
+act), so the run counts in `rework_runs` only and the rework
+factor leaves it out.
 
 ## Model spellings: one model, one row
 
@@ -113,7 +133,8 @@ counts stay its own, so nothing is merged on a guess. Only parameter counts
 A contributor who works through a router or proxy may report only an alias.
 Without a recorded real model, those runs stay in **model not recorded**. An
 owner who knows which model the alias serves can say so in Settings >
-Dashboard, or in the config file:
+Dashboard, through the admin MCP operation `dashboard.effective_models`, or in
+the config file:
 
     dashboard:
       effective_models:
@@ -128,18 +149,25 @@ has one model for all time, so do not list one that has served several models.
 ## The score
 
 A model row's score is the Wilson 95% lower bound of its first-pass merge
-rate (merged without a review-requested fix round), multiplied by one minus
+rate (nobody had to fix it after it was ready for review, see below), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
 its nothing-to-ship rate (completed runs that gave up or named the wrong
 branch: no pull request and no conclusion, see below), and by one minus the
-lower bound of its rework no-push rate (fix-pr runs that pushed nothing, over
-fix-pr runs whose push the hub confirmed against GitHub). The rework factor
-applies only from 10 rework runs with a known push; below that it is left
-out, and from there it charges the lower bound because a rework run that
-pushed nothing is not always a miss. Wilson bounds are pessimistic on
+lower bound of its rework no-push rate (fix-pr runs that missed a fix, over
+fix-pr runs that pushed or missed one, with the push confirmed by the hub
+against GitHub). The rework factor applies only from 10 such runs; below that
+it is left out, and from there it charges the lower bound because a later push
+does not prove that the earlier run could have made it. Wilson bounds are pessimistic on
 purpose: a perfect record over a handful of PRs or runs scores below a
 near-perfect record over many, and the bounds use the same 95% confidence
 level everywhere.
+
+A pull request passed on the first try when nobody had to fix it after it was
+ready for review: no review asked for changes, and no commit was written
+between that moment and the merge. Work done while it was a draft, merges from
+the base branch and the changelog commits of github-actions do not count.
+Pull requests of the last 30 days that were measured before this rule are
+checked again in the background, a few per pass.
 
 Failure attribution changes which failures enter the failure factor. In the
 default `model` mode only task failures the model earned are charged;
@@ -239,3 +267,10 @@ hard / unknown) and an adjusted score that scales for how hard the row's mix
 was, plus `sort=adjusted` to order by it. Ranked rows are grouped into tiers
 whose score intervals overlap the tier leader's; differences within a tier
 are not statistically significant.
+
+An issue with at least 20 lines of program code in fenced blocks is graded
+`code_given`: the worker mostly copies the code, so the result says little about
+the model. `issue_quality_mix` counts these issues apart from `specified`,
+`partial` and `bare`, and `first_pass_by_issue_quality` counts the ones that
+passed on the first try. The grade is recorded when the work is handed out, so
+older pull requests keep the grade they had.

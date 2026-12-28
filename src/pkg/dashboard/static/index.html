@@ -2669,6 +2669,8 @@
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
     .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+    .ham-pr-group-issue > .ham-simple-why { order: 2; flex: 1 1 100%; }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-toast-more { font-size: var(--fs-xs); }
@@ -2680,7 +2682,7 @@
     .ham-pr-group > .ham-train-head { align-items: center; margin-top: 0; padding: 0; font-size: var(--fs-sm); }
     .ham-pr-group > .ham-train-head .ham-pr-ref { font-size: inherit; color: inherit; vertical-align: bottom; }
     .ham-pr-group > .ham-strip-row { position: relative; }
-    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-simple-why::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
     .ham-pr-group > .ham-train-head::before { top: 50%; }
     .ham-pr-group-issue::before { top: 0; bottom: 0; }
     .ham-pr-group-issue:last-child::before { bottom: 50%; }
@@ -2895,6 +2897,10 @@
     .gov-pr-verdict-secondary, .gov-pr-verdict-marker { font-size:var(--fs-xs); }
     .gov-pr-verdict-low-sample { color:var(--muted); }
     .gov-pr-verdict-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+    .gov-pr-verdict-why { white-space:normal; color:var(--text); }
+    .verdict-good .gov-pr-verdict-why { color:var(--green); }
+    .verdict-mixed .gov-pr-verdict-why { color:var(--amber); }
+    .verdict-poor .gov-pr-verdict-why { color:var(--red); }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -29970,7 +29976,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_CHEVRON_SHORT = {
       'waits for merge train slot': 'Waiting', 'released to agents': 'Released', 'claim released': 'Released', 'hive is deciding': 'Deciding',
       'decision not applied': 'Not applied', 'owner must decide': 'Decide', 'owner must choose an option': 'Choose', 'Queued for merge': 'Queued',
-      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting',
+      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting', 'asks a person': 'Asks', 're-running a check': 'Re-running',
       'Hive deciding…': 'Deciding', 'Asking the hive…': 'Asking…', 'Hive deciding each PR…': 'Deciding', 'Hive deciding again…': 'Deciding', 'Releasing claim…': 'Releasing…', 'Releasing hold…': 'Releasing…',
     };
     // Pure: what a narrow chevron shows instead of `words`; '' when they have no
@@ -32034,6 +32040,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_RELEASE = 'claim:release';
     const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
     const STAGE_TRACKER_SIMPLE_WHY_MAX = 90;
+    const STAGE_TRACKER_SIMPLE_WHY_LINE_MAX = 160;
+    // The approvals after which the hive merges the pull request.
+    const STAGE_TRACKER_SIMPLE_MERGES = ['decide:approve', 'decide:queue-merge', 'decide:merge-now'];
     const STAGE_TRACKER_SIMPLE_TRAIN_MIN = 2;
     const STAGE_TRACKER_SIMPLE_DATE_CHARS = 10;
 
@@ -32130,6 +32139,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // A PR parked at 085 on the filed-for-help issue its own agent filed
     // names the park on the chevron (hivecommons/hive#26992).
     const STAGE_TRACKER_SIMPLE_FILED_FOR_HELP = 'filed for help';
+    // The facts these two columns say on the chevron itself. "passed" is an
+    // approval; "asks a person" a verdict that left the decision to one.
+    const STAGE_TRACKER_SIMPLE_SAID = { Review: [STAGE_TRACKER_SIMPLE_PASSED, STAGE_TRACKER_SIMPLE_FILED_FOR_HELP, 'asks a person'], CI: ['re-running a check'] };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
     // What a chevron nobody is on reads in place of its stage name. The stage
     // itself (simple.stage, the filters, the counts) keeps its name.
@@ -32149,9 +32161,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   PR waiting            nobody is
     //   PR · hold, PR · blocked
     //   CI · 13/30
+    //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          somebody is reviewing, or the server does not say
     //   Review waiting        nobody is, and the review is not finished
-    //   Review · passed
+    //   Review · passed       the review approved
+    //   Review · asks a person  the review left the decision to a person
     //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
@@ -32177,15 +32191,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
       else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
-      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && (fact === STAGE_TRACKER_SIMPLE_PASSED || fact === STAGE_TRACKER_SIMPLE_FILED_FOR_HELP)) said = fact;
+      else if ((STAGE_TRACKER_SIMPLE_SAID[stage] || []).indexOf(fact) >= 0) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
-    function stageTrackerSimpleClip(text) {
+    function stageTrackerSimpleClip(text, max) {
+      const most = max || STAGE_TRACKER_SIMPLE_WHY_MAX;
       const t = String(text || '').replace(/\s+/g, ' ').replace(/^@[\w-]+[,:]?\s+/, '').trim();
-      return t.length > STAGE_TRACKER_SIMPLE_WHY_MAX ? t.slice(0, STAGE_TRACKER_SIMPLE_WHY_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+      return t.length > most ? t.slice(0, most - 1).replace(/\s+\S*$/, '') + '…' : t;
     }
 
     // ---- age ----
@@ -32224,9 +32239,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return esc(text).replace(/(^|[\s(])((?:[\w.-]+\/[\w.-]+)?)#(\d+)\b/g, (all, lead, repo, number) => (base
         ? `${lead}<a class="ham-ref" href="${esc(base[1] + '/' + (repo || item.repo) + '/issues/' + number)}" target="_blank" rel="noopener">${repo}#${number}</a>` : all));
     }
+    // Whose answer the row waits for when it is not the reader's, else ''. A
+    // reader the page cannot name on GitHub is asked: hiding the question from
+    // the person it is for is worse than showing it to one more.
+    function stageTrackerSimpleWaitsFor(state) {
+      const who = String(state.waits_for || '');
+      const me = String((typeof window !== 'undefined' && window._hiveGitHubLogin) || '');
+      return me && who.toLowerCase() !== me.toLowerCase() ? who : '';
+    }
+    // Pure: what the row wants, in the words of its own buttons.
+    function stageTrackerSimpleAskWord(state) {
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return 'You: release the claim';
+      return state.approve && state.send_back && !state.answer ? 'You: approve or send back' : 'You: decide';
+    }
     // The only pill of a Simple row, and its buttons. They come and go
     // together: a decision nobody can press would say nothing. "Approve" is
-    // drawn where approving moves the item.
+    // drawn where approving moves the item, "Send back" where somebody can
+    // carry the note. The first button is filled, the others are outlined.
     function stageTrackerSimpleMarkerHtml(subject, state) {
       const why = esc(stageTrackerSimpleClip(state.why));
       // Why it is blocked stands beside the pill; the answer slot below shows
@@ -32235,13 +32264,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>${reason}`;
       if (!state.needs_decision) return '';
       const ref = stageTrackerRefOf(subject);
-      const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
-      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>`;
+      const other = stageTrackerSimpleWaitsFor(state);
+      if (other) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc('Waiting for ' + other)}</span>`;
+      const button = ([id, label], i) => `<button type="button" class="ham-lead-act ham-simple-act${i ? ' ham-act-secondary' : ''}" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(stageTrackerSimpleAskWord(state))}</span>`;
       // The hive answered and could not decide: its sentence, and what the
       // owner can do. "Let hive decide" would only repeat the answer.
-      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => button(a.id, a.label)).join('')}`;
-      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button(state.approve, 'Release');
-      return `${pill}${reason}${state.approve ? button(state.approve, 'Approve') : ''}${button('decide:delegate', 'Let hive decide')}`;
+      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button([state.approve, 'Release'], 0);
+      const approve = subject.kind === 'pr' && STAGE_TRACKER_SIMPLE_MERGES.indexOf(state.approve) >= 0 ? 'Approve and merge' : 'Approve';
+      const offers = [state.approve && [state.approve, approve], state.send_back && ['decide:direction', 'Send back'], ['decide:delegate', 'Let hive decide']].filter(Boolean);
+      return `${pill}${reason}${offers.map(button).join('')}`;
+    }
+    // The line under the title that says why the reader is asked, without the
+    // server's own lead-in; the full text is its tooltip. None where the reason
+    // already stands beside the pill (blocked, or the hive's answer).
+    function stageTrackerSimpleWhyHtml(subject, state) {
+      if (!state.needs_decision || state.marker || state.blocked || state.answer || !state.why || stageTrackerSimpleWaitsFor(state)) return '';
+      const said = String(state.why).replace(/^A reviewer handed this to a person: /, '').replace(/^[\w-]+ requires human: /, '');
+      return `<p class="ham-simple-why" title="${esc(state.why)}">Why you: ${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(said, STAGE_TRACKER_SIMPLE_WHY_LINE_MAX), subject)}</p>`;
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -32315,6 +32356,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(state.own ? item : subject, state) + notes)}</div>
+        ${stageTrackerSimpleWhyHtml(state.own ? item : subject, state)}
         ${stageTrackerSimpleStripRowHtml(item, subject, state, stageTrackerSimpleTrain(item, stages), key, open, nowMs)}
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;
@@ -35254,6 +35296,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<li class="ham-sub ham-pr-group-issue" tabindex="-1" data-ham-sub-key="${esc(stageTrackerItemKey(item))}"${state.own ? ' data-ham-own="1"' : ''}>
           ${stageTrackerRowToolsHtml(item)}
           <div class="ham-row-head">${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
+          ${state.own ? stageTrackerSimpleWhyHtml(item, state) : ''}
           ${stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
         </li>`;
     }
@@ -35272,6 +35315,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row ham-simple ham-pr-group${ctx.simpleTrain || ''}" role="group" aria-label="${esc('Pull request #' + number + ' ' + says)}" tabindex="0" data-ham-kind="pr" data-ham-repo="${esc(subject.repo || '')}" data-ham-stage="${Number(subject.stage) || 0}" data-ham-prs="${esc(stageTrackerPRKey(subject.repo, number))}">
         ${stageTrackerPRGroupToolsHtml(subject, starred, stageTrackerItemStarred(subject, ctx.starred))}
         <div class="ham-row-head ham-train-head"><span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
+        ${stageTrackerSimpleWhyHtml(subject, state)}
         ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
         <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>
         ${open ? stageTrackerSimpleDetailHtml(subject, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(subject, hamNotesCtx(subject))}
@@ -48403,10 +48447,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // numbers that decided it, before the summary of its numbers.
           const why = governorPRModelVerdictWhyText(r);
           const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${why ? `${why}\n` : ''}${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          // The short reason is always visible; the numbers that decided it
+          // stay in the tooltip and the screen-reader text.
+          const short = (r.verdict_why && r.verdict_why.short) || '';
+          const whyHtml = short
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
+            : '';
+          const reasonHtml = short
+            ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
+            : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div></div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
@@ -48414,7 +48467,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
       const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
+      const baselineNote = 'Each model is compared with how the other models did in the same repos over the same period (the baseline). Failed and rework runs are compared across the whole hive, not per repo. Some repos are stricter than others, so a rate like “70% on the first try” means little by itself. The comparison shows whether a model does better or worse than you would normally get here.';
+      return `<div class="gov-pr-verdicts"><div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(baselineNote)}</div>${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }
@@ -49029,7 +49083,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const mix = eff.difficulty_mix || {};
       const iq = eff.issue_quality_mix;
       const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
+      const fp = eff.first_pass_by_difficulty;
+      const fpParts = fp ? ['easy', 'medium', 'hard'].filter(k => mix[k]).map(k => `${k} ${fp[k] || 0} of ${mix[k]}`) : [];
+      const fpText = fpParts.length ? ` · first try: ${fpParts.join(', ')}` : '';
+      const givenText = iq && iq.code_given ? ` · issue gave the code: ${iq.code_given} (first try ${(eff.first_pass_by_issue_quality || {}).code_given || 0})` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}${fpText}${givenText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
@@ -49135,7 +49193,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the narrow breakpoint.
     const GOV_PR_MODEL_COLUMNS = [
       ['merged', 'Merged', 'Merged PRs in the window. Rank requires at least the minimum shown in the subtitle.'],
-      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
+      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round or commit written after they were ready for review. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
       ['pr_runs', 'PR runs', 'Share of recorded task runs (from the contributor run log) that ended with a verified pull request.'],
       ['fail', 'Fail', 'Share of recorded task runs that failed. With the default model-attributable view this counts only task failures the model earned; the toggle restores counting every failure. Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
       ['task_fail', 'Task fails', 'Failed runs the model earned on its merits (the relay declared the work was attempted and failed). These are the failures charged to the model in the default view.'],

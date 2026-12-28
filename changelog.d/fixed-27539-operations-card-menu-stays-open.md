@@ -1,0 +1,1 @@
+- Operations: the Tier, Acting as and + grant menus on a contributor card now stay open until you choose, instead of closing at the next 4-second refresh, and admin actions no longer add extra refresh loops (#27539).

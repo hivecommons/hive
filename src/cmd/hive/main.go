@@ -5104,6 +5104,10 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// listed lane cannot enumerate open pull requests either, except the
 		// exact hive-baseline-check.sh lookup.
 		b.githubProxy.SetPRListingBlockedFunc(b.cfg.PRListingBlocked)
+		// Per-lane read_surface.block_unlisted_repos (#27484, default off): a
+		// listed lane cannot read a repository in neither project.repos nor
+		// project.reference_repos.
+		b.githubProxy.SetUnlistedRepoReadPolicy(b.cfg.UnlistedRepoReadsBlocked, b.cfg.RepoListedForReads)
 		// Uninspected-egress audit (#21080), observation only: one metadata
 		// row per tunnelled CONNECT and per plain-HTTP forward, written through
 		// the same hash-chained audit log. It never refuses or delays a

@@ -211,6 +211,8 @@ func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human 
 		asks = append(asks, dcoAsk(d))
 	case r == stagelabels.LaneReasonHiveSignoffAttribution:
 		asks = append(asks, signoffAttributionAsk(d))
+	case r == stagelabels.LaneReasonDraftIdle:
+		asks = append(asks, "nothing has moved this draft: finish the work and mark it ready for review")
 	case closingLinkAsk(r) != "":
 		asks = append(asks, closingLinkAsk(r))
 	case r != "":

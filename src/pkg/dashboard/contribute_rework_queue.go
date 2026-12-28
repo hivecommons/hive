@@ -483,6 +483,16 @@ func stageReasonChangesRequested(reason string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(reason)), reviewerVerdictReasonPrefix) || reasonNamesChangesRequested(reason)
 }
 
+// reasonIsReviewerVerdict reports whether a lane reason is the review lane's own
+// verdict: the reviewer-verdict: prefix, or the changes_requested and
+// request_changes spellings. The hyphenated changes-requested reasons are not
+// verdicts: they come from a standing GitHub review, which
+// `/hive decision approve` does not clear.
+func reasonIsReviewerVerdict(reason string) bool {
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	return strings.HasPrefix(lower, reviewerVerdictReasonPrefix) || strings.Contains(lower, "changes_requested") || strings.Contains(lower, "request_changes")
+}
+
 // reasonNamesRedCheck reports whether a recorded lane reason names a red
 // check on the current head, in any spelling the hive writes: the
 // check-failing:, required-check-failing: and optional-check-failing:

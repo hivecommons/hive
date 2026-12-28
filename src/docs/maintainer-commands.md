@@ -196,7 +196,7 @@ session.
 A refused direction is shown on the row and booked in the item's action log
 as failed with the reason, never as "no change". **Approve** on an issue that
 is not parked is answered by what the board says about the issue. When the
-row carries the needs-decision marker (the Simple row's *Needs decision*, the
+row carries the needs-decision marker (the Simple row's *You: …* pill, the
 same marker that offers the Approve button), the approval is recorded as the
 direction "go with the recommendation": `approved-direction` is added and Hive
 replies once, exactly as the table's "open and not parked" row describes for a
