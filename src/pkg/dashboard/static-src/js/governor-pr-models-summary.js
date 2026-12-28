@@ -2,7 +2,7 @@
     // model (one row per canonical model, #24297) is Good, Mixed, Poor or Not enough data against this
     // hive's baseline, with a one-line reason and at most five numbers. The
     // server computes it (GET /api/governor/pr-models?view=summary, which
-    // depends on the window only), so this view, Operations → Most effective
+    // depends on the window and the source below only), so this view, Operations → Most effective
     // models and MCP pr_models_read show the same verdicts. The detailed
     // table and its controls stay behind "Detailed analysis", unchanged; the
     // choice lives in the page URL (?gov_pr_view=detailed).
@@ -38,24 +38,79 @@
       },
     };
 
+    // Whose work the card counts: all work, the hive's own agents (one agent
+    // or all of them) or contributor relays. It applies to the summary and the
+    // detailed table, and stays in the page URL (?models_filter=, ?models_agent=).
+    const GOV_PR_MODEL_SOURCES = [
+      ['all', 'All work', 'Every pull request with a recorded model'],
+      ['hive', 'Hive agents', 'Only pull requests this hive’s own agents opened, so the ratings compare models on the hive’s own work'],
+      ['contributor', 'Contributor relays', 'Only pull requests that came from a contributor relay’s run'],
+    ];
+    let govPRModelsSource = (() => {
+      try {
+        const q = new URLSearchParams(window.location.search);
+        const filter = q.get('models_filter');
+        if (filter === 'hive') return { filter, agent: q.get('models_agent') || '' };
+        if (filter === 'contributor') return { filter, agent: '' };
+      } catch (_) { /* no URL: all work */ }
+      return { filter: 'all', agent: '' };
+    })();
+
+    function governorPRModelsSourceQuery() {
+      const { filter, agent } = govPRModelsSource;
+      return filter === 'all' ? '' : `&filter=${filter}${agent ? `&agent=${encodeURIComponent(agent)}` : ''}`;
+    }
+
+    function applyGovernorPRModelsSource(filter, agent) {
+      govPRModelsSource = { filter: filter === 'hive' || filter === 'contributor' ? filter : 'all', agent: filter === 'hive' ? String(agent || '') : '' };
+      try {
+        const u = new URL(window.location.href);
+        const { filter: f, agent: a } = govPRModelsSource;
+        if (f !== 'all') u.searchParams.set('models_filter', f); else u.searchParams.delete('models_filter');
+        if (a) u.searchParams.set('models_agent', a); else u.searchParams.delete('models_agent');
+        window.history.replaceState(window.history.state, '', u.toString());
+      } catch (_) { /* the view still switches */ }
+      govPRModelsData = null; // never show the previous source's table under the new button
+      renderGovernorFromLastStatus();
+      loadGovernorPRModelsSummary(true, govPRModelsWindow);
+      return loadGovernorPRModels(true, govPRModelsWindow);
+    }
+    function setGovernorPRModelsSource(filter) { return applyGovernorPRModelsSource(filter, ''); }
+    window.setGovernorPRModelsSource = setGovernorPRModelsSource;
+    function setGovernorPRModelsAgent(agent) { return applyGovernorPRModelsSource('hive', agent); }
+    window.setGovernorPRModelsAgent = setGovernorPRModelsAgent;
+
+    function governorPRModelsSourceHtml() {
+      const { filter, agent } = govPRModelsSource;
+      const buttons = GOV_PR_MODEL_SOURCES.map(([v, label, help]) => `<button type="button" class="${filter === v ? 'active' : ''}" aria-pressed="${filter === v}" data-ux-tier="beginner" data-action="setGovernorPRModelsSource" data-arg0="${v}" title="${escapeHtml(help)}">${label}</button>`).join('');
+      let agents = '';
+      if (filter === 'hive') {
+        const list = Array.isArray(govPRModelsSummaryData?.agents) ? govPRModelsSummaryData.agents : [];
+        const known = !agent || list.some(a => a.agent === agent) ? list : [{ agent, prs: 0 }, ...list];
+        agents = `<label>agent <select class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-change-action="setGovernorPRModelsAgent" data-arg-types="v" aria-label="Hive agent"><option value="">All agents</option>${known.map(a => `<option value="${escapeHtml(a.agent)}"${a.agent === agent ? ' selected' : ''}>${escapeHtml(a.agent)} (${Number(a.prs) || 0} PRs)</option>`).join('')}</select></label>`;
+      }
+      return `<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Whose work">${buttons}${agents}</div>`;
+    }
+
     async function loadGovernorPRModelsSummary(force, windowName = govPRModelsWindow) {
       const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
       if (govPRModelsSummaryLoading) return;
-      if (!force && govPRModelsSummaryData && govPRModelsSummaryData.window === requestedWindow) return;
+      const source = governorPRModelsSourceQuery();
+      if (!force && govPRModelsSummaryData && govPRModelsSummaryData.window === requestedWindow && govPRModelsSummaryData._source === source) return;
       govPRModelsSummaryLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&view=summary`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${source}&view=summary`);
         if (res.ok) {
           const data = await res.json();
-          govPRModelsSummaryData = { ...data, window: data?.window || requestedWindow };
+          govPRModelsSummaryData = { ...data, window: data?.window || requestedWindow, _source: source };
         }
       } catch (_) {
-        govPRModelsSummaryData = { window: requestedWindow, rows: [], columns: [], counts: {} };
+        govPRModelsSummaryData = { window: requestedWindow, rows: [], columns: [], counts: {}, _source: source };
       } finally {
         govPRModelsSummaryLoading = false;
         renderGovernorFromLastStatus();
       }
-      if (govPRModelsWindow !== requestedWindow) loadGovernorPRModelsSummary(true, govPRModelsWindow);
+      if (govPRModelsWindow !== requestedWindow || governorPRModelsSourceQuery() !== source) loadGovernorPRModelsSummary(true, govPRModelsWindow);
     }
 
     function setGovernorPRModelsDetailed(on) {
@@ -129,7 +184,7 @@
 
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
-      return d && d.window === govPRModelsWindow ? d : null;
+      return d && d.window === govPRModelsWindow && (d._source || '') === governorPRModelsSourceQuery() ? d : null;
     }
 
     function governorPRModelsSummaryBaselineHtml(d) {
@@ -141,6 +196,10 @@
     }
 
     function governorPRModelsSummaryHtml() {
+      return governorPRModelsSourceHtml() + governorPRModelsVerdictsHtml();
+    }
+
+    function governorPRModelsVerdictsHtml() {
       const d = governorPRModelsSummaryCurrent();
       if (!d) return '<div class="gov-pr-models-empty">Loading verdicts…</div>';
       const rows = Array.isArray(d.rows) ? d.rows : [];
@@ -171,18 +230,28 @@
           // numbers that decided it, before the summary of its numbers.
           const why = governorPRModelVerdictWhyText(r);
           const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${why ? `${why}\n` : ''}${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          // The short reason is always visible; the numbers that decided it
+          // stay in the tooltip and the screen-reader text.
+          const short = (r.verdict_why && r.verdict_why.short) || '';
+          const whyHtml = short
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
+            : '';
+          const reasonHtml = short
+            ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
+            : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div></div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
+      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}${d.filter === 'hive' ? '' : '; one that rests on a single contributor is never listed as Good'}.`;
+      const baselineNote = 'Each model is compared with how the other models did in the same repos over the same period (the baseline). Failed and rework runs are compared across the whole hive, not per repo. Some repos are stricter than others, so a rate like “70% on the first try” means little by itself. The comparison shows whether a model does better or worse than you would normally get here.';
+      return `<div class="gov-pr-verdicts"><div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(baselineNote)}</div>${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }

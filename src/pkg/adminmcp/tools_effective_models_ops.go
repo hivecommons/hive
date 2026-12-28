@@ -2,10 +2,13 @@ package adminmcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -26,18 +29,53 @@ var effectiveModelsFields = [...]struct {
 	{"half_life_days", 365, "Recency half-life for detailed effectiveness scores. 0 disables weighting."},
 }
 
+// effectiveModelsRouterAliases is the one field that is not a whole number:
+// alias -> model, replaced as a whole.
+const effectiveModelsRouterAliases = "router_aliases"
+
+func effectiveModelsRouterAliasesArg(v any) (map[string]any, error) {
+	in, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s must be an object of alias to model", effectiveModelsRouterAliases)
+	}
+	for alias, model := range in {
+		if _, ok := model.(string); !ok {
+			return nil, fmt.Errorf("%s: the model of %q must be text", effectiveModelsRouterAliases, alias)
+		}
+	}
+	return in, nil
+}
+
+// effectiveModelsRouterAliasesText is an alias map in words, sorted.
+func effectiveModelsRouterAliasesText(v any) string {
+	aliases, _ := v.(map[string]any)
+	if len(aliases) == 0 {
+		return "none"
+	}
+	lines := make([]string, 0, len(aliases))
+	for alias, model := range aliases {
+		lines = append(lines, fmt.Sprintf("%s = %v", alias, model))
+	}
+	sort.Strings(lines)
+	return strings.Join(lines, ", ")
+}
+
 type effectiveModelsOp struct{}
 
 func (effectiveModelsOp) Name() string { return WriteOpEffectiveModels }
 
 func (effectiveModelsOp) Description() string {
-	return "Change the dashboard model effectiveness settings through the owner-only Settings → Dashboard endpoint. Pass one or more of min_merged_prs, min_runs and half_life_days. Preview shows saved values and projected verdict changes for 7d, 30d and all; confirm refuses stale settings, writes only the named fields, then reads back the saved values."
+	return "Change the dashboard model effectiveness settings through the owner-only Settings → Dashboard endpoint. Pass one or more of min_merged_prs, min_runs, half_life_days and router_aliases (alias to model; replaces the whole list, and an empty object clears it). Preview shows saved values and projected verdict changes for 7d, 30d and all; confirm refuses stale settings, writes only the named fields, then reads back the saved values."
 }
 
 func (effectiveModelsOp) InputSchema() map[string]any {
 	properties := make(map[string]any, len(effectiveModelsFields))
 	for _, field := range effectiveModelsFields {
 		properties[field.key] = map[string]any{"type": "integer", "minimum": 0, "maximum": field.max, "description": field.description}
+	}
+	properties[effectiveModelsRouterAliases] = map[string]any{
+		"type": "object", "additionalProperties": map[string]any{"type": "string"},
+		"description": "Router alias to the model it serves, e.g. {\"team/glm\": \"glm-5.3\"}. Replaces the whole list, so send the aliases to keep too; {} clears it.",
 	}
 	return map[string]any{"type": "object", "properties": properties, "minProperties": 1, "additionalProperties": false}
 }
@@ -63,6 +101,13 @@ func effectiveModelsArgs(args map[string]any) (map[string]any, error) {
 		}
 		want[field.key] = n
 	}
+	if v, exists := args[effectiveModelsRouterAliases]; exists {
+		aliases, err := effectiveModelsRouterAliasesArg(v)
+		if err != nil {
+			return nil, err
+		}
+		want[effectiveModelsRouterAliases] = aliases
+	}
 	for key := range args {
 		if _, ok := want[key]; !ok {
 			return nil, fmt.Errorf("%s: unknown field %q", WriteOpEffectiveModels, key)
@@ -81,7 +126,15 @@ func EffectiveModelsImpactReadPath(args map[string]any) (string, error) {
 	}
 	q := make(url.Values, len(want))
 	for key, v := range want {
-		q.Set(key, strconv.Itoa(v.(int)))
+		if n, ok := v.(int); ok {
+			q.Set(key, strconv.Itoa(n))
+			continue
+		}
+		data, err := json.Marshal(v)
+		if err != nil {
+			return "", err
+		}
+		q.Set(key, string(data))
 	}
 	return effectiveModelsSettingsPath + "/effective-models/preview?" + q.Encode(), nil
 }
@@ -96,6 +149,10 @@ func effectiveModelsSaved(data any) (map[string]any, error) {
 			return nil, fmt.Errorf("dashboard settings did not report effective_models.%s: %w", field.key, err)
 		}
 		values[field.key] = n
+	}
+	// Absent while no alias is saved, as in the settings answer.
+	if aliases, _ := saved[effectiveModelsRouterAliases].(map[string]any); len(aliases) > 0 {
+		values[effectiveModelsRouterAliases] = aliases
 	}
 	return values, nil
 }
@@ -131,6 +188,10 @@ func (effectiveModelsOp) PreviewWithProvider(ctx context.Context, args map[strin
 			after = v
 		}
 		effects = append(effects, fmt.Sprintf("%s: %d → %d (saved)", field.key, before[field.key], after))
+	}
+	if after, ok := want[effectiveModelsRouterAliases]; ok {
+		effects = append(effects, fmt.Sprintf("%s: %s → %s (saved)", effectiveModelsRouterAliases,
+			effectiveModelsRouterAliasesText(before[effectiveModelsRouterAliases]), effectiveModelsRouterAliasesText(after)))
 	}
 	impact, ok := data.(map[string]any)["effects"].([]any)
 	if !ok {

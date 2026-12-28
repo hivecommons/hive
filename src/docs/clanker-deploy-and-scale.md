@@ -131,8 +131,11 @@ HIVE_AGENT_ROLE=scanner just contribute-hive claude local
 ```
 
 `bin/clanker-run.sh` starts several runners at once and gives each its own
-instance name (the reviewer as farm workers, the scanner and other issue roles
-as relays):
+instance name (the reviewer as farm workers; every issue role — scanner,
+quality, guide, ... — as a lane worker where the worker can confine an issue
+turn under the role's own policy, the backend is `claude` and a worker token
+is readable, else as a relay, and `HIVE_CLANKER_ISSUE_ROLES=relay` always as a
+relay):
 
 ```bash
 bin/clanker-run.sh --role reviewer --count 2 --role scanner --count 2
@@ -165,7 +168,7 @@ One login can run several relays at once, each in its own role, for example a
   (no `--model` for `bob`, which picks its own),
   or a different `HIVE_SESSION` label per relay.
 - On the hive, the owner sets **Acting as** on the contributor's card to
-  **relay decides**. A role chosen there applies to every relay of that login
+  **relay decides**. A role chosen for all relays applies to every relay of that login
   and overrides `HIVE_AGENT_ROLE`.
 
 ```bash
@@ -225,8 +228,9 @@ A layout that works: one Deployment per role, one worker per pod.
   pod runs one worker. The role picks the turn adapter — `reviewer` runs the
   reviewer farm's worker loop, every other role the role-generic lane worker
   (`bin/scanner-worker.sh run`; a pod runs no relay, so every role works the
-  lane pull directly — locally `bin/clanker-run.sh` starts a relay for the
-  issue roles instead) — so the same command covers the whole fleet:
+  lane pull directly — locally `bin/clanker-run.sh` starts the scanner on the
+  lane worker too, wherever its turn is confined, and keeps every other issue
+  role on the relay) — so the same command covers the whole fleet:
 
   ```bash
   HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh scanner >scanner.yaml
@@ -312,8 +316,8 @@ repositories setting is required — the comma-separated `owner/name` list, one
 of which is the focus of each run — and the governor's cadence, not the
 schedule, decides how often a turn really runs.
 
-A producer role with no item lane (`strategist`, `redteam`) can also run as a
-lane worker: its cadence lane offers exactly one turn item while the
+A producer role with no item lane (`strategist`, `redteam`), or `dedupe`, can
+also run as a lane worker: its cadence lane offers exactly one turn item while the
 governor's cadence allows a turn to start and nothing while it holds the role
 ([details](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item)),
 so `bin/clanker-worker-k8s.sh <role>` without the producer kind emits a

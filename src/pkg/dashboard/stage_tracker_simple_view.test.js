@@ -1,6 +1,6 @@
 // The Activity Monitor's Simple view: a row is the issue, its PR, seven
-// chevrons with one lit, and an age. The only pill is "Needs decision" (with
-// its two buttons), "On hold" or "Blocked". The server decides which
+// chevrons with one lit, and an age. The only pill is what the row wants from
+// you (with its buttons), "Waiting for <login>", "On hold" or "Blocked". The server decides which
 // (stage_tracker_consistency_test.go); this runs the shipped renderer.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -75,11 +75,12 @@ test('a row that needs nothing has no pill, no button and one lit chevron', () =
   }
 });
 
-test('Needs decision comes with something to press, or not at all', () => {
+test('a pill that asks comes with something to press, or not at all', () => {
   const app = load();
   const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'gate:confirm-sentinel', why: '@owner should confirm the choice' });
   assert.equal(pills(html).length, 1);
-  assert.match(html, /title="should confirm the choice">Needs decision</);
+  assert.match(html, /title="should confirm the choice">You: decide</);
+  assert.match(html, /<p class="ham-simple-why" title="@owner should confirm the choice">Why you: should confirm the choice<\/p>/);
   assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['gate:confirm-sentinel', 'Approve'], ['decide:delegate', 'Let hive decide']]);
   assert.deepEqual(lit(html), ['Review · passed']);
   for (const [marker, word] of [['hold', 'On hold'], ['blocked', 'Blocked']]) {
@@ -92,7 +93,7 @@ test('Needs decision comes with something to press, or not at all', () => {
 test('a PR parked on its own filed-for-help issue names the park on the chevron', () => {
   const app = load();
   // hivecommons/hive#26992: the park used to read only "Review", with the
-  // reason hidden behind the Needs decision pill's tooltip.
+  // reason hidden behind the pill's tooltip.
   const html = row(app, { stage: 'Review', fact: 'filed for help', needs_decision: true, why: 'guide, which opened this PR, filed #134 without claiming it, so the hive holds this PR for someone else' });
   assert.deepEqual(lit(html), ['Review · filed for help']);
 });
@@ -103,7 +104,7 @@ test('an early-stage row nobody is moving offers Let hive decide, and Approve on
   const acts = html => [...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[1] + '=' + m[2]);
   for (const [stage, approve] of [['Open', ''], ['Actionable', 'decide:approve'], ['Claimed', '']]) {
     const html = issue({ stage, needs_decision: true, approve, why: 'nobody is moving it' });
-    assert.ok(html.includes('>Needs decision<'), stage);
+    assert.ok(html.includes('>You: decide<'), stage);
     assert.deepEqual(acts(html), (approve ? [approve + '=Approve'] : []).concat('decide:delegate=Let hive decide'), stage);
   }
 });
@@ -259,8 +260,8 @@ test('the decision is asked once, on the heading; an issue asks only for itself'
   const lines = linesOf(html);
   const heading = html.slice(0, html.indexOf('<ul'));
   assert.deepEqual([...heading.matchAll(/data-ham-act="([^"]+)"/g)].map(m => m[1]), ['decide:queue-merge', 'decide:delegate']);
-  assert.ok(!lines[0].includes('Needs decision'), 'not again on the issue');
-  assert.ok(lines[1].includes('Needs decision') && lines[1].includes('data-ham-act="decide:approve"') && lines[1].includes('data-ham-own="1"'));
+  assert.ok(!lines[0].includes('>You: '), 'not again on the issue');
+  assert.ok(lines[1].includes('>You: decide<') && lines[1].includes('Why you: Is it wanted?') && lines[1].includes('data-ham-act="decide:approve"') && lines[1].includes('data-ham-own="1"'));
   assert.ok(lines[2].includes('On hold') && !lines[2].includes('ham-lead-act'));
   assert.equal(app.stageTrackerSimpleActionItems([issues[1]], 'decide:delegate')[0], issues[1], 'its button acts on the issue');
   assert.equal(app.stageTrackerSimpleActionItems([pr], 'decide:delegate')[0], pr);
@@ -272,8 +273,8 @@ test('the heading never takes over a question that is an issue\'s own', () => {
   pr.simple = undefined; // a payload whose pull request has no resolved state
   app._stageTracker.items.splice(0, 1, pr);
   const html = draw()[0].html;
-  assert.ok(!html.slice(0, html.indexOf('<ul')).includes('Needs decision'));
-  assert.equal(linesOf(html).filter(l => l.includes('Needs decision')).length, 2);
+  assert.ok(!html.slice(0, html.indexOf('<ul')).includes('>You: '));
+  assert.equal(linesOf(html).filter(l => l.includes('>You: decide<')).length, 2);
 });
 
 test('a starred issue shows on the heading, which has no star of its own', () => {

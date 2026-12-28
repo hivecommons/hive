@@ -61,7 +61,8 @@ const plain = v => JSON.parse(JSON.stringify(v));
 function drawnStage(it) {
   const state = it.simple;
   const pill = app.stageTrackerSimpleMarkerHtml(it, state).replace(/<button.*$/, '').replace(/<[^>]+>/g, '');
-  if (pill === 'On hold' || pill === 'Needs decision') return pill;
+  if (pill === 'On hold') return pill;
+  if (/^(You: |Waiting for )/.test(pill)) return 'Needs decision';
   const lit = app.stageTrackerSimpleStripHtml(state, app.stageTrackerSimpleWords(state, it, 0), id(it), false, {}).match(/<li class="ham-seg active[^>]*>(.*?)<\/li>/)[1].replace(/<[^>]+>/g, '');
   const word = lit.split(' · ')[0];
   return ['Soaking', 'Merging', 'Merged'].includes(word) ? 'Merge queue' : word;
