@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.456.0)
+
+### Added
+
+- **The token usage source is now a setting, changed without a restart ([#26111](https://github.com/hivecommons/hive/issues/26111)).** `tokens.source` could only be edited in `hive.yaml` and was read once at boot, so switching the report-only ccusage comparison on meant a hand edit and a restart. It is now in Settings, Budget, "Token usage source", and at the owner-only `GET`/`PUT /api/config/tokens/source`: the mode (`current`, `ccusage`, `hybrid`), the backends ccusage covers, the backends compared side by side, and the two scan bounds. A change is validated, applied to the running token collector, saved and audited as `config_tokens_source`; the next scan after switching on starts a comparison run, and switching back to `current` stops it and drops its report. The endpoint refuses unknown fields by name and does not accept the binary path or version: switching the mode on fills in the bundled binary when the block names none, so an API caller never names a program for the hive to run. Totals and budget input are unchanged in every mode, and the default is still `current`.
+
+### Fixed
+
+- A pull request whose commit message closes an issue (`Fixes #N`) is no longer merged while that issue is on hold, blocked or parked on a person, even when the pull request's body only refers to the issue or never names it. Before, only the issues the body closes were checked for a hold, so such a merge could close an issue a maintainer had put on hold ([#27685](https://github.com/hivecommons/hive/issues/27685)).
+
 ## 2026-12-28 (v6.455.0)
 
 ### Added
