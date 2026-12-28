@@ -24,6 +24,9 @@ type BasePreparationSnapshot struct {
 	Owner      *BasePreparationMember
 	Waiting    []BasePreparationMember
 	ObservedAt time.Time
+	// History is the train's length over time, oldest first
+	// (automerge_train_length_history.go).
+	History []TrainLengthSample
 }
 
 // BasePreparationSnapshot never mutates/adopts/expires state or calls GitHub.
@@ -43,6 +46,7 @@ func (c *Engine) BasePreparationSnapshot(repo, base string) (BasePreparationSnap
 		return out, err
 	}
 	out.Present = snapshot.Present
+	out.History = c.preparationStore().trainLengths().samples(preparationKey(owner, name, base), out.ObservedAt)
 	member := func(candidate preparationCandidate) BasePreparationMember {
 		return BasePreparationMember{Number: candidate.Number, HeadSHA: candidate.Head,
 			Since: candidate.Since, ExpiresAt: candidate.Since.Add(c.preparationWindow())}

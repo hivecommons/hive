@@ -19,7 +19,19 @@ type StageTrackerPreparation struct {
 	Number      int       `json:"number"`
 	CurrentHead string    `json:"current_head,omitempty"`
 	Pipeline    string    `json:"pipeline,omitempty"`
+	// Position is, on a waiting ticket, its 1-based place among the tickets
+	// waiting for a refresh slot on the base, in the store's order (first in,
+	// first out). Zero on the owner's ticket.
+	Position int `json:"position,omitempty"`
 }
+
+// The roles of a base-preparation ticket (StageTrackerPreparation.Role) and
+// the state of one that matches the open pull request's current head.
+const (
+	preparationRoleOwner    = "owner"
+	preparationRoleWaiting  = "waiting"
+	preparationStateCurrent = "current"
+)
 
 type StageTrackerPreparationQueue struct {
 	Repo       string                    `json:"repo"`
@@ -29,6 +41,9 @@ type StageTrackerPreparationQueue struct {
 	Message    string                    `json:"message,omitempty"`
 	Owner      *StageTrackerPreparation  `json:"owner,omitempty"`
 	Waiting    []StageTrackerPreparation `json:"waiting,omitempty"`
+	// history is the train's length over time as the engine sampled it; the
+	// merge train mode of the base carries it (stage_tracker_merge_train_history.go).
+	history []automerge.TrainLengthSample
 }
 
 func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time, state ...func(string, int) string) []StageTrackerPreparationQueue {
@@ -75,6 +90,7 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 			continue
 		}
 		q.State, q.ObservedAt = "observed", snapshot.ObservedAt
+		q.history = snapshot.History
 		front := 0
 		project := func(m automerge.BasePreparationMember, role string, behind int) *StageTrackerPreparation {
 			p := &StageTrackerPreparation{Role: role, Behind: behind, Number: m.Number, HeadSHA: m.HeadSHA, Since: m.Since, State: "unverified", Detail: "PR absent from current open snapshot"}
@@ -122,10 +138,11 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 			return p
 		}
 		if snapshot.Owner != nil {
-			q.Owner = project(*snapshot.Owner, "owner", 0)
+			q.Owner = project(*snapshot.Owner, preparationRoleOwner, 0)
 		}
-		for _, m := range snapshot.Waiting {
-			p := project(m, "waiting", front)
+		for i, m := range snapshot.Waiting {
+			p := project(m, preparationRoleWaiting, front)
+			p.Position = i + 1
 			q.Waiting = append(q.Waiting, *p)
 		}
 		if q.Owner == nil && len(q.Waiting) == 0 {
