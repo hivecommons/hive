@@ -1766,7 +1766,8 @@ type blockedSweepScan struct {
 // blockedSweepComments reads the issue's comments once: the newest
 // blocked-on marker of either form (the scanner's blocked note carries
 // one), though a relay's repeat of its worker's outside-event marker
-// does not count, and, when recheckAfter is set, whether the unblocked
+// does not count, nor does an outside-event marker of an untrusted author
+// (dropUntrustedOutsideEvents), and, when recheckAfter is set, whether the unblocked
 // note for that deadline or a soak-evidence comment is already there.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
@@ -1775,6 +1776,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	if err != nil {
 		return scan, err
 	}
+	comments = c.dropUntrustedOutsideEvents(repo, number, comments)
 	var passed string
 	if !recheckAfter.IsZero() {
 		passed = "deadline " + recheckAfter.UTC().Format(time.RFC3339) + " passed"
