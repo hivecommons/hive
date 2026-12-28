@@ -333,6 +333,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 		releaseLabelClaim = nil
 	}
 	client.SetHumanClaimLabelHooks(recordLabelClaim, releaseLabelClaim)
+	client.SetHumanClaimWithdrawn(humanClaimWithdrawn(func() *claims.Ledger { return b.issueClaims }, b.cfg))
 	// The ledger is the atomic guard for a `claim` request: two autoscaled
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).

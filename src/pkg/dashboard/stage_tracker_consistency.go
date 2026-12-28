@@ -302,7 +302,6 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	stageTrackerSetBlockedWhy(resp.Items, now)
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
-	personClaimStall := s.personClaimWindow()
 	var swarm reviewSwarmState
 	if s != nil && s.deps != nil {
 		swarm.selfLogins, _ = reviewDeciderLoginsFor(s.deps.Config)
@@ -310,7 +309,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
-		it.hiveID, it.personClaimStall = hiveID, personClaimStall
+		it.hiveID = hiveID
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		if simple.nextStep != nil {
