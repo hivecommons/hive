@@ -219,6 +219,7 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&quotaReserve, "quota-reserve", "", "this run's quota reserve, a whole percentage from 0 to 100")
 	cmd.Flags().StringVar(&memory, "memory", "", "memory limit of each container for this start, such as 6g or 6144m, or none (default: $HIVE_CONTAINER_MEMORY, else 4g)")
+	cmd.Flags().String("quota-guard", "", "quota guard of this start: ask or pause hold new work when quota is low or cannot be read; off takes work with no quota check (default: $HIVE_CONTRIBUTOR_QUOTA_GUARD, else ask)")
 	cmd.Flags().DurationVar(&wait, "wait", 10*time.Minute, "how long to wait for the relay's first status")
 	cmd.Flags().IntVar(&count, "count", 1, "keep exactly this many copies of the relay running, from 1 to 32")
 	cmd.Flags().BoolVar(&ignoreMemory, "ignore-memory", false, "with --count, start copies even when free memory looks too small")
