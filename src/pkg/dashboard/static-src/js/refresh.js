@@ -838,6 +838,9 @@
       dashboardRenderSection('faq', ['faq-section'], () => renderFAQ(), data);
       dashboardRenderSection('inbox', ['inbox-section'], () => renderInbox(), data);
       initializeDashboardSectionCards();
+      // Self-rendering sections (governor, token and cost panels) re-wrote
+      // their markup above and dropped their resize bar; re-wire them (#27644).
+      initSectionResize();
       // Restore persisted collapsed state for all collapsible sections
       const COLLAPSIBLE_SECTION_IDS = [
         'advisory-section', 'hive-advice-section', 'acmm-reco-section', 'lifecycle-section', 'pr-throughput-section',
