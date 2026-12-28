@@ -5,7 +5,8 @@ package automerge
 // whose body closes a held issue merged anyway (projectbluefin/utah#874,
 // "Fixes #551", while #551 waited on a maintainer's test). Each lane now
 // reads every open same-repo issue the PR closes or refers to ("Refs #605"),
-// once the head is otherwise ready to merge. It refuses while an issue the PR
+// once the head is otherwise ready to merge. An issue only a commit message on
+// the head closes counts as one the PR closes. It refuses while an issue the PR
 // closes is blocked, held or parked on a person, and while one it only refers
 // to is parked on a person. No state is kept: removing the label lets the
 // next sweep merge.
@@ -295,8 +296,8 @@ func labelsHoldingPR(labels []string) []string {
 }
 
 // linkedIssueGate refuses a merge while an open issue in the PR's own repo
-// that the PR body closes is blocked, held or parked, or one it only refers to
-// is parked. The reason
+// that the PR body or a commit message on its head closes is blocked, held or
+// parked, or one the body only refers to is parked. The reason
 // (`linked-issue:hold:#N:<label>` / `linked-issue:needs-decision:#N:<label>`)
 // routes the PR to 085 naming the issue and label. It then runs
 // closingKeywordPRGate: a closing keyword that names an open pull request
@@ -381,14 +382,50 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 	}
 	// Filed-for-help stays a closing-only marker, and so does a hold: an issue
 	// the PR only refers to stops it for a park alone.
-	referenced := referencedOnlyIssues(pr.GetBody(), fullRepo, closing)
-	if reason, err := c.referencedIssueReason(ctx, owner, repo, pr.GetNumber(), referenced, nil, decision); err != nil || reason != "" {
+	// An issue a commit message on the head closes is closed by the merge just
+	// as one the body closes, whether the body only refers to it or never
+	// names it, so its hold counts too (hivecommons/hive#27685).
+	fromCommits, err := c.commitOnlyClosedIssues(ctx, owner, repo, pr, closing)
+	if err != nil {
+		return linkedIssueReasonCheck, err
+	}
+	issues := slices.Clone(fromCommits)
+	for _, n := range referencedOnlyIssues(pr.GetBody(), fullRepo, closing) {
+		if !slices.Contains(issues, n) {
+			issues = append(issues, n)
+		}
+	}
+	if reason, err := c.referencedIssueReason(ctx, owner, repo, pr.GetNumber(), issues, fromCommits, readThisTick, decision); err != nil || reason != "" {
 		return reason, err
 	}
 	// A closing keyword that names an open pull request (in the body, or in
 	// a commit message on the head) would close that PR on merge
 	// (hivecommons/hive#15025); the issues read above are not read again.
 	return c.closingKeywordPRGate(ctx, owner, repo, pr, readThisTick)
+}
+
+// commitOnlyClosedIssues returns the repo numbers the commit messages on the
+// PR's head close that are not among bodyClosing, without duplicates. It is
+// empty when the commit scan is off or the PR's base is not the default
+// branch, where GitHub closes nothing. A number the body says stays open is
+// left out: closingKeywordPRGate refuses that merge with the reason the author
+// can act on, and once it is fixed the merge no longer closes the issue.
+func (c *Engine) commitOnlyClosedIssues(ctx context.Context, owner, repo string, pr *gh.PullRequest, bodyClosing []int) ([]int, error) {
+	if !c.scanCommitClosingKeywords || !closingKeywordsApply(pr) {
+		return nil, nil
+	}
+	refs, err := c.commitClosingRefs(ctx, owner, repo, pr)
+	if err != nil {
+		return nil, err
+	}
+	staysOpen := hgithub.CommitClosingContradictions(pr.GetBody(), owner+"/"+repo, refs)
+	var out []int
+	for _, n := range refs {
+		if !slices.Contains(bodyClosing, n) && !slices.Contains(staysOpen, n) && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }
 
 // referencedOnlyIssues returns the same-repo issues the PR body names after
@@ -419,7 +456,9 @@ func linkedIssueParkLabel(labels []string) string {
 // block on an issue the PR only refers to is not the PR's
 // (hivecommons/hive#27631). An approval can release a park, but the remaining
 // issues are still checked. Missing issues do not block; other read errors do.
-func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, number int, issues, closing []int, decision func() (string, bool)) (string, error) {
+// Each number read is recorded in readThisTick (number → open pull request),
+// which must be non-nil; a caller with no use for it passes an empty map.
+func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, number int, issues, closing []int, readThisTick map[int]bool, decision func() (string, bool)) (string, error) {
 	fullRepo := owner + "/" + repo
 	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue")
 	for _, n := range issues {
@@ -430,11 +469,13 @@ func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, 
 		if err != nil {
 			if isGitHubStatus(err, http.StatusNotFound) || isGitHubStatus(err, http.StatusGone) {
 				c.noteClosingTarget(owner, repo, n, nil)
+				readThisTick[n] = false
 				continue
 			}
 			return linkedIssueReasonCheck, fmt.Errorf("reading referenced issue %s#%d: %w", fullRepo, n, err)
 		}
 		c.noteClosingTarget(owner, repo, n, issue)
+		readThisTick[n] = isOpenPullRequest(issue)
 		if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
 			continue
 		}
