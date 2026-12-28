@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.448.2)
+
+### Fixed
+
+- A contribute live-activity stream that ends because the browser went away now logs at Info instead of WARN, so routine disconnects no longer file an `unclassified_error_repeated` self-report; write failures and server-side teardowns still log at WARN ([#27563](https://github.com/hivecommons/hive/issues/27563)).
+
 ## 2026-12-28 (v6.448.1)
 
 ### Fixed
