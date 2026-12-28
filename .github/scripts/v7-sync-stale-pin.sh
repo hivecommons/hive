@@ -31,10 +31,12 @@
 # blocked the sync) - the port is skipped and the pin is re-bumped to main's
 # tip instead, so a landed port never fails the cycle twice. The port runs
 # commit by commit (#27573): a v6 commit named by a crux commit's
-# `Hive-Commit: <full v6 sha>` trailer, or whose patch reverse-applies, is
-# skipped; one that applies is committed with that trailer; only the ones
+# `Hive-Commit: <full v6 sha>` trailer, or whose changes are already there,
+# is skipped; one that applies is committed with that trailer; only the ones
 # that do neither are named for a person, and the ones that did apply are
-# still pushed as a (partial) port PR. Hand ports add the same trailer, so a
+# still pushed as a (partial) port PR. Port commits that follow a failed one
+# get a subject suffix, so merging a partial port cannot move the pin-to-delta
+# mapping past the failed commit. Hand ports add the same trailer, so a
 # squashed or reshaped port is not retried. Exit 3
 # (EXIT_APPLIED): the port PR is open (or was not needed) and the v7 tree is
 # ready to commit. Exit 4 (EXIT_APPLY_FAILED): a named step failed; the
@@ -321,7 +323,7 @@ write_port_outcome() {
   echo "**Per-commit port of the v6 \`src/crux\` window (${total} commits):**"
   echo ''
   echo "- Ported now: ${#port_ported[@]}"
-  echo "- Already on \`${CRUX_REPO}\` (reverse-applies): ${#port_present[@]}"
+  echo "- Already on \`${CRUX_REPO}\` (nothing left to apply): ${#port_present[@]}"
   echo "- Recorded by a \`Hive-Commit:\` trailer on \`${CRUX_REPO}\`: ${#port_recorded[@]}"
   echo "- Do not apply: ${#port_failed[@]}"
   local c
@@ -388,8 +390,9 @@ apply_cycle() {
   #   recorded - a crux commit carries `Hive-Commit: <full v6 sha>` (an
   #              earlier port, or a hand port that may be squashed or
   #              reshaped, adds the same trailer), so it is not retried;
-  #   present  - its rewritten patch reverse-applies on the port branch
-  #              (ported by hand without the trailer, #25247);
+  #   present  - its changes are already there (ported by hand without the
+  #              trailer, #25247): its rewritten patch reverse-applies, or
+  #              --3way leaves nothing to commit;
   #   ported   - it applies, and is committed with its v6 subject and the
   #              trailer, so the next run sees it as recorded;
   #   failed   - none of those; named, and left to a person.
@@ -398,7 +401,26 @@ apply_cycle() {
     | sed -nE 's/^Hive-Commit:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' \
     | sort -u > "${recorded}"
 
+  # A later commit can rewrite an earlier one's lines, so with both on main
+  # the earlier one no longer reverse-applies on its own. Undo the window
+  # newest first on a scratch index; every patch that comes off is present.
   local c patch subj
+  local present="${WORK}/present.txt" index="${WORK}/present.index"
+  : > "${present}"
+  GIT_INDEX_FILE="${index}" git -C "${crux}" read-tree HEAD \
+    || apply_fail port "cannot read ${CRUX_REPO} main into a scratch index"
+  while IFS= read -r c; do
+    patch="${WORK}/${c}.patch"
+    git show --format= --no-renames --binary "${c}" -- "${RETIRED_DIR}" > "${patch}" \
+      || apply_fail port "cannot compute the src/crux patch of v6 ${c:0:12}"
+    if [ -s "${patch}" ]; then
+      rewrite_patch "${patch}"
+      GIT_INDEX_FILE="${index}" git -C "${crux}" apply --cached --reverse "${patch}" 2>/dev/null \
+        || continue
+    fi
+    echo "${c}" >> "${present}"
+  done < <(git rev-list --no-merges "${base}..${v6_ref}" -- "${RETIRED_DIR}")
+
   while IFS= read -r c; do
     [ -n "${c}" ] || continue
     subj="$(git log -1 --format=%s "${c}")"
@@ -407,22 +429,23 @@ apply_cycle() {
       continue
     fi
     patch="${WORK}/${c}.patch"
-    git show --format= --no-renames --binary "${c}" -- "${RETIRED_DIR}" > "${patch}" \
-      || apply_fail port "cannot compute the src/crux patch of v6 ${c:0:12}"
-    if [ ! -s "${patch}" ]; then
-      port_present+=("${c}")
-      continue
-    fi
-    rewrite_patch "${patch}"
-    if git -C "${crux}" apply --check --reverse "${patch}" 2>/dev/null; then
+    if grep -qxF "${c}" "${present}" \
+       || git -C "${crux}" apply --check --reverse "${patch}" 2>/dev/null; then
       port_present+=("${c}")
       continue
     fi
     if git -C "${crux}" apply --index "${patch}" 2>>"${err}" \
        || git -C "${crux}" apply --3way --index "${patch}" 2>>"${err}"; then
+      if git -C "${crux}" diff --cached --quiet; then
+        port_present+=("${c}")
+        continue
+      fi
+      # The pin maps to a v6 commit by subject, and everything before it
+      # counts as ported. A commit ported past a failed one must not map,
+      # or merging the partial port would drop the failed one for good.
       git -C "${crux}" -c user.name="${PORT_BOT_NAME}" -c user.email="${PORT_BOT_EMAIL}" \
         commit -q --signoff \
-        -m "${subj}" \
+        -m "${subj}${port_failed[0]:+ [after unported commits]}" \
         -m "Mechanical port of hivecommons/hive@${c:0:12} (v6 src/crux; path + module-path rewrite). Refs hivecommons/hive#24038." \
         -m "Hive-Commit: ${c}" \
         || apply_fail port "cannot commit the port of v6 ${c:0:12} in the ${CRUX_REPO} checkout"

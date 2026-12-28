@@ -831,7 +831,7 @@ case_stale_pin_partly_ported() {
   git --git-dir="$d.crux" log -1 --format=%s "refs/heads/${branch}" | grep -qx 'v6 adds Third' \
     || { echo "the port commit does not keep the v6 subject"; return 1; }
   grep -q 'Ported now: 1' "$WORK/partly-report.md" \
-    && grep -q 'reverse-applies): 1' "$WORK/partly-report.md" \
+    && grep -q 'nothing left to apply): 1' "$WORK/partly-report.md" \
     && grep -q 'trailer on `hivecommons/crux`: 1' "$WORK/partly-report.md" \
     || { echo "the per-commit outcome is missing from the report"; cat "$WORK/partly-report.md"; return 1; }
 }
@@ -866,6 +866,80 @@ case_stale_pin_names_failed_commits() {
     || { echo "the commit that applies was not pushed as a partial port"; return 1; }
   ! git diff --cached --name-only | grep -qx 'src/go.mod' \
     || { echo "the pin was bumped although the port is partial"; return 1; }
+
+  # Merge the partial port (rebase-merge: the port commit becomes main's tip)
+  # and run again with the pin mapped from that tip. The mapping must not move
+  # the window past the commit that still needs a hand port.
+  git --git-dir="$d.crux" update-ref refs/heads/main "refs/heads/${branch}"
+  rc=0
+  CRUX_PINNED_SUBJECT="$(git --git-dir="$d.crux" log -1 --format=%s refs/heads/main)" \
+    CRUX_REMOTE="$d.crux" GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+    bash "$DIAG" "$d-build.log" --apply \
+    > "$WORK/named-again-report.md" 2> "$WORK/named-again.err" || rc=$?
+  [ "$rc" -eq 4 ] || { echo "rerun: want rc 4, got $rc"; cat "$WORK/named-again.err"; return 1; }
+  grep -qF "\`${second}\` v6 adds Second" "$WORK/named-again-report.md" \
+    || { echo "the merged partial port hid the commit that does not apply"; cat "$WORK/named-again.err"; return 1; }
+}
+
+# run_already_on_main NAME DIR: --apply must find the whole window on crux
+# main: exit 3, nothing pushed.
+run_already_on_main() {
+  local name="$1" d="$2" rc=0
+  CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" \
+    GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+    bash "$DIAG" "$d-build.log" --apply \
+    > "$WORK/${name}-report.md" 2> "$WORK/${name}.err" || rc=$?
+  [ "$rc" -eq 3 ] || { echo "want rc 3 (applied), got $rc"; cat "$WORK/${name}.err"; return 1; }
+  [ -z "$(git --git-dir="$d.crux" for-each-ref 'refs/heads/v6-port-*')" ] \
+    || { echo "a port branch was pushed although the window is already on main"; return 1; }
+}
+
+# Two v6 commits on the same line, hand-ported as their final state with no
+# trailer (the crux-publish.sh shape). The older one neither applies nor
+# reverse-applies on its own; undoing newest-first shows both are present.
+add_dependent_window() {
+  mkdir -p src/crux/agent
+  printf 'package agent\n\nfunc Second() string { return "second" }\n' > src/crux/agent/second.go
+  git add -A && git commit -qm "v6 adds Second"
+  printf 'package agent\n\nfunc Second() string { return "final" }\n' > src/crux/agent/second.go
+  git add -A && git commit -qm "v6 changes Second"
+}
+
+case_stale_pin_dependent_commits_present() {
+  local d="$WORK/dependent"
+  stale_pin_fixture "$d" add_dependent_window || return 1
+  cd "$d"
+  git clone -q "$d.crux" "$d.crux-work"
+  printf 'package agent\n\nfunc New() string { return "new" }\n' > "$d.crux-work/agent/new.go"
+  printf 'package agent\n\nfunc Second() string { return "final" }\n' > "$d.crux-work/agent/second.go"
+  git -C "$d.crux-work" add -A
+  git -C "$d.crux-work" -c user.name=test -c user.email=test@example.com \
+    commit -qm "hand port of the final state"
+  git -C "$d.crux-work" push -q origin HEAD:main
+  run_already_on_main dependent "$d"
+}
+
+# crux main has a v6 change plus its own edit inside the patch context: the
+# plain and reverse checks fail, and --3way succeeds without changing anything.
+add_name_change() {
+  mkdir -p src/crux/agent
+  printf 'package agent\n\nfunc Name() string { return "renamed" }\n' > src/crux/agent/m.go
+  git add -A && git commit -qm "v6 renames the agent"
+}
+
+case_stale_pin_empty_three_way() {
+  local d="$WORK/empty-3way"
+  stale_pin_fixture "$d" add_name_change || return 1
+  cd "$d"
+  git clone -q "$d.crux" "$d.crux-work"
+  printf 'package agent\n\nfunc New() string { return "new" }\n' > "$d.crux-work/agent/new.go"
+  printf 'package agent\n// crux-only note\n\nfunc Name() string { return "renamed" }\n' \
+    > "$d.crux-work/agent/m.go"
+  git -C "$d.crux-work" add -A
+  git -C "$d.crux-work" -c user.name=test -c user.email=test@example.com \
+    commit -qm "hand port with a crux-only note"
+  git -C "$d.crux-work" push -q origin HEAD:main
+  run_already_on_main empty-3way "$d"
 }
 
 # The module proxy caches what `crux@main` resolves to, so right after a port
@@ -920,6 +994,8 @@ expect stale-pin-apply-failure ok case_stale_pin_apply_failure
 expect stale-pin-already-ported ok case_stale_pin_already_ported
 expect stale-pin-partly-ported ok case_stale_pin_partly_ported
 expect stale-pin-names-failed-commits ok case_stale_pin_names_failed_commits
+expect stale-pin-dependent-commits-present ok case_stale_pin_dependent_commits_present
+expect stale-pin-empty-three-way ok case_stale_pin_empty_three_way
 expect pin-crux-by-commit ok case_pin_crux_by_commit
 
 [ "$fail" -eq 0 ] || exit 1
