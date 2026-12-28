@@ -51,6 +51,8 @@
 #     carries is kept (and restored when the merge deleted it); v7's own
 #     releases compile them and drop them then. A fragment v7's release
 #     already consumed is allowed to stay deleted even while v6 still has it.
+#     A fragment v6 both added and released between two syncs never existed
+#     on v7, so it is restored from v6's history instead (#27408).
 #
 # Every other conflicted file takes v6's side. That discards v7's side, which
 # is only ever v6's older content plus the rewrite above; the rewrite below
@@ -278,6 +280,28 @@ while IFS="$(printf '\t')" read -r status path rest; do
     changelog.d/*) git checkout HEAD -- "${path}" ;;
   esac
 done <<<"$(git diff --name-status HEAD -- changelog.d/)"
+
+# A fragment v6 added and released since the last sync never reached v7, so
+# HEAD has no copy to restore. Take the text v6 released from the parent of
+# the first-parent commit that deleted it. Only a deletion that also changed
+# CHANGELOG.md is a release (a revert drops the note for good), and a path
+# v7's own history already touched is v7's to keep or release.
+while IFS= read -r path; do
+  [ -n "${path}" ] || continue
+  case "${path}" in
+    changelog.d/*.md) ;;
+    *) continue ;;
+  esac
+  [ ! -e "${path}" ] || continue
+  ! git cat-file -e "${theirs}:${path}" 2>/dev/null || continue
+  [ -z "$(git log -1 --format=%H "${base}..HEAD" -- "${path}")" ] || continue
+  released="$(git log -1 --first-parent -m --diff-filter=D --format=%H \
+    "${base}..${theirs}" -- "${path}")"
+  [ -n "${released}" ] || continue
+  ! git diff --quiet "${released}^1" "${released}" -- CHANGELOG.md || continue
+  git checkout "${released}^1" -- "${path}"
+done <<<"$(git log --first-parent -m --diff-filter=D --name-only --format= \
+  "${base}..${theirs}" -- changelog.d/ | sort -u)"
 
 # --- 2. Pin everything the merge touched back to v6's content --------------
 #
