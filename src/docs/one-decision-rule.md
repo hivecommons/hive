@@ -159,6 +159,18 @@ A row that needs nothing from the owner gives him nothing to read.
 | `· hold`, `· blocked` | Held by a person; waiting on something named. |
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
 | `· stuck` | The stuck state, in the attention colour. |
+| `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
+
+"Passed" and an approval need positive knowledge that the checks on the pull
+request's current head are green: the required checks passed, or, where no
+required set is known, every check that reported passed and none is red or
+pending. Checks that are running read `CI` with their count. Checks that are
+missing, stale or another head's read `checking` and the row offers no
+approval. A row an earlier derivation resolved to "Review, passed" against
+this is counted (`passed-without-green-ci`, expected to be zero) and corrected
+in the same pass, in `report` mode too (`passed_needs_green_ci`). An ask the
+rule makes ahead of readiness (a security flag, a trust hold) stays, without
+the word "passed".
 
 No clock time, no name and no reason is printed on the chevron. What the row
 waits for, or who has it, is one sentence on the chevron's hover, from the same
@@ -221,6 +233,7 @@ All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
 | `mode` | `report` | `report`: nothing is refused or rewritten; every park the rule would refuse is audited (`one_rule_park_would_refuse`), every row that asks against the rule is counted, and each row carries the rule's answer. `enforce`: the rule decides. `off`: the rule is not consulted. The default is `report` so a first deploy shows what would change before anything does. |
 | `security_review_asks` | `true` | The security review perspective's "requires a person" is a security flag. Off, it is sent back like any other perspective's. |
 | `send_back_non_security_verdict` | `true` | A perspective other than security asking for a person is sent back as changes requested. |
+| `passed_needs_green_ci` | `true` | A row reads "Review, passed" and offers an approval only when the checks on the pull request's current head are known to be green. Running checks read CI; missing, stale or another head's checks read "checking". Applies in `report` mode too, since it corrects a row that says something untrue. A repository with no checks at all never reads "passed" under it: set it to `false` there. |
 | `dismiss_stale_change_request` | `false` | Reserved for hivecommons/hive#27694. It has no effect yet: nothing dismisses a person's review. |
 | `upgrade_sweep` | `dry-run` | `dry-run`, `on` or `off`. See below. |
 | `limits.rerun_ci` | `3` | Re-runs of failed checks per head. |

@@ -164,7 +164,8 @@ const (
 // CIState is the state of the checks on a pull request's head.
 type CIState string
 
-// CI states. The zero value is unknown and is treated as pending.
+// CI states. The zero value is unknown: nothing says the checks on the
+// current head are green, so the head is never ready and never "passed".
 const (
 	CIUnknown   CIState = ""
 	CIGreen     CIState = "green"

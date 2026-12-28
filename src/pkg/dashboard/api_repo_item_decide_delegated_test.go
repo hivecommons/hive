@@ -81,7 +81,7 @@ func TestDelegatedDecisionIssueDefaultApproveUnparksWithMarker(t *testing.T) {
 	if len(mock.comments) != 2 || !strings.HasPrefix(mock.comments[0], "/hive decision ") || !strings.Contains(mock.comments[0], job.Marker) {
 		t.Fatalf("comments = %v", mock.comments)
 	}
-	if !strings.Contains(mock.comments[1], "Un-parked by @writer") {
+	if !strings.Contains(mock.comments[1], "Un-parked by writer") {
 		t.Fatalf("unpark reply missing: %v", mock.comments)
 	}
 	joined := strings.Join(mock.added, ",")
@@ -728,7 +728,7 @@ func TestDelegatedDecisionRepeatLiftsAStuckPark(t *testing.T) {
 	if len(mock.comments) != 1 || strings.HasPrefix(mock.comments[0], "/hive decision ") {
 		t.Fatalf("comments = %v", mock.comments)
 	}
-	if !strings.Contains(mock.comments[0], "Un-parked by @writer") {
+	if !strings.Contains(mock.comments[0], "Un-parked by writer") {
 		t.Fatalf("expected the un-park reply, got %v", mock.comments)
 	}
 }
@@ -805,7 +805,7 @@ func TestDelegatedDecisionReadyForHumanMergeAnswersWithMergeOptions(t *testing.T
 	}
 	res := job.Result
 	t.Logf("outcome: %s\nnext: %s\nwhy: %s", res.Outcome, res.Next, res.Why)
-	for _, want := range []string{"I can't merge this: author @someone is untrusted on testrepo", "isn't a trusted author yet", "trusted tier under 👥 Contributors"} {
+	for _, want := range []string{"I can't merge this: author someone is untrusted on testrepo", "isn't a trusted author yet", "trusted tier under 👥 Contributors"} {
 		if !strings.Contains(res.Outcome, want) {
 			t.Errorf("outcome %q missing %q", res.Outcome, want)
 		}
@@ -1091,7 +1091,7 @@ func TestDelegatedOfflineClankerAdoptsWithClankerWording(t *testing.T) {
 const delegatedSelfreportBody = "<!-- hive:selfreport fp=929efbb7d686368f1108570c hive=hosted-ibm-alchemy-logg-ptoo -->\n\n" +
 	"A hive hit an unusual runtime error (class `agent_login_required`) and is reporting it.\n\n" +
 	"| Field | Value |\n|---|---|\n| hive | hosted-ibm-alchemy-logg-ptoo |\n" +
-	"| spoke | [hosted-ibm-alchemy-logg-ptoo](https://hosted-ibm-alchemy-logg-ptoo.example) |\n| owner(s) | @clubanderson |\n"
+	"| spoke | [hosted-ibm-alchemy-logg-ptoo](https://hosted-ibm-alchemy-logg-ptoo.example) |\n| owner(s) | clubanderson |\n"
 
 const delegatedEvidenceFreeProposalBody = "## Finding\n\nThis is now the third time a freshly-landed shell-checker change shipped with arms no self-test pins (#248, #257, #295).\n\n## Recommendation\n\nAdd a mutation gate for the shell checkers.\n"
 
@@ -1111,7 +1111,7 @@ func TestDelegatedSelfreportOperatorAction(t *testing.T) {
 	if job.Decision == nil || job.Decision.Verdict != delegatedecision.VerdictOperatorAction || job.Decision.Rule != "selfreport-operator-action" {
 		t.Fatalf("decision = %+v (error %q)", job.Decision, job.Error)
 	}
-	if len(mock.comments) != 1 || strings.Contains(mock.comments[0], "/hive decision") || !strings.Contains(mock.comments[0], "@clubanderson: re-authenticate the agent provider") || !strings.Contains(mock.comments[0], "`stage/045-needs-decision` stays") {
+	if len(mock.comments) != 1 || strings.Contains(mock.comments[0], "/hive decision") || !strings.Contains(mock.comments[0], "clubanderson: re-authenticate the agent provider") || !strings.Contains(mock.comments[0], "`stage/045-needs-decision` stays") {
 		t.Fatalf("comments = %q", mock.comments)
 	}
 	added := strings.Join(mock.added, ",")
@@ -1152,7 +1152,7 @@ func TestDelegatedSelfreportRedecideIsNoopNotLoop(t *testing.T) {
 	if !strings.Contains(job.Result.Outcome, " at 2026-10-28T12:01:00Z") || strings.Contains(job.Result.Outcome, "hasn't taken effect") {
 		t.Fatalf("outcome = %q", job.Result.Outcome)
 	}
-	if !strings.Contains(job.Result.Next, "Waiting on the spoke owner: @clubanderson") {
+	if !strings.Contains(job.Result.Next, "Waiting on the spoke owner: clubanderson") {
 		t.Fatalf("next = %q", job.Result.Next)
 	}
 	if len(mock.comments) != 0 || len(mock.added) != 0 || len(mock.removed) != 0 {

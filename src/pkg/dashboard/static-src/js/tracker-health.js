@@ -85,7 +85,7 @@
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -97,7 +97,8 @@
       if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
-      else if (o.state === 'asks' && state.stage === 'Review') said = 'passed';
+      else if (o.checking) said = 'checking';
+      else if (o.state === 'asks' && state.stage === 'Review' && state.needs_decision) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
       const hover = o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];

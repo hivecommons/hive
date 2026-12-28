@@ -31,18 +31,18 @@ func TestLadderStandingChangeRequest(t *testing.T) {
 			name:    "1057: maintainer CHANGES_REQUESTED, author offline → direction naming the request",
 			in:      with(pr1057, func(i *Input) { i.ChangesRequestedBy = []string{"Danathar"} }),
 			verdict: VerdictDirection, rule: "fix-then-merge",
-			textHas: []string{"address the changes @Danathar requested on GitHub"},
+			textHas: []string{"address the changes Danathar requested on GitHub"},
 			ruledOutHas: []string{
-				RuleMergeableAsIs + ": the changes @Danathar requested on GitHub still stand",
-				RuleContributorOffline + ": nothing but the changes @Danathar requested on GitHub holds the head back",
+				RuleMergeableAsIs + ": the changes Danathar requested on GitHub still stand",
+				RuleContributorOffline + ": nothing but the changes Danathar requested on GitHub holds the head back",
 			},
 		},
 		{
 			name:    "maintainer CHANGES_REQUESTED, author connected → returned with the request",
 			in:      with(pr1057, func(i *Input) { i.ChangesRequestedBy = []string{"Danathar", "castrojo"}; i.ContributorOnline = true }),
 			verdict: VerdictDirection, rule: RuleReturnToContributor,
-			textHas:     []string{"the author's clanker is connected: address the changes @Danathar, @castrojo requested on GitHub on #1057"},
-			ruledOutHas: []string{RuleMergeableAsIs + ": the changes @Danathar, @castrojo requested on GitHub still stand"},
+			textHas:     []string{"the author's clanker is connected: address the changes Danathar, castrojo requested on GitHub on #1057"},
+			ruledOutHas: []string{RuleMergeableAsIs + ": the changes Danathar, castrojo requested on GitHub still stand"},
 		},
 		{
 			name:    "only the swarm's changes_requested on the head → not approved",

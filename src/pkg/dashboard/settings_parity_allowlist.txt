@@ -1110,6 +1110,7 @@ decisions.one_rule.limits.rebase # yaml-only bound on branch updates per head (#
 decisions.one_rule.limits.redispatch # yaml-only bound on re-offers of one issue (#27691); default 2
 decisions.one_rule.limits.rerun_ci # yaml-only bound on CI re-runs per head (#27691); default 3
 decisions.one_rule.limits.shared_ci_failure_min_prs # yaml-only: how many open pull requests must fail the same check before it is one shared failure the hive waits on (#27691); default 3
+decisions.one_rule.passed_needs_green_ci # yaml-only switch: a row reads "passed" and offers an approval only when the checks on the current head are known green (#27736); default on
 decisions.one_rule.security_review_asks # yaml-only switch: the security review perspective asking for a person is a security flag (#27691); default on
 decisions.one_rule.send_back_non_security_verdict # yaml-only switch: another perspective asking for a person is sent back as changes requested (#27691); default on
 decisions.one_rule.upgrade_sweep # yaml-only: dry-run, on or off for the one-time sweep of the hive's own needs-human labels (#27691); default dry-run

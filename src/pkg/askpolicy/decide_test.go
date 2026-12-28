@@ -568,6 +568,22 @@ func TestAReviewersQuestionForTheOwnerIsAChoice(t *testing.T) {
 	}
 }
 
+// Checks nobody has read on the current head are not checks that passed: the
+// hive says it is checking, and nobody is asked on the strength of them.
+func TestUnknownCIIsCheckingNeverReady(t *testing.T) {
+	s := DefaultSettings()
+	for _, author := range []Trust{TrustHive, TrustTrusted, TrustUntrusted} {
+		f := with(readyPR(author), func(f *Facts) { f.CI = CIUnknown })
+		o := s.Resolve(f, Tried{})
+		if o.Asks() || o.State != StateMoving || o.Step == nil || o.Step.Kind != StepWait {
+			t.Fatalf("author %v: outcome = %+v, want the hive waiting", author, o)
+		}
+		if line := o.Line(); !strings.Contains(line, whyCIChecking) || strings.Contains(line, whyCIRunning) {
+			t.Fatalf("author %v: line = %q, want it to say the hive is checking", author, line)
+		}
+	}
+}
+
 func TestPlainLogins(t *testing.T) {
 	for in, want := range map[string]string{
 		"@sam should decide":           "sam should decide",
