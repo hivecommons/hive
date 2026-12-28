@@ -146,6 +146,53 @@
         (data.statusSeq >= _statusSeqFloor && data.statusSeq >= _lastStatusSeq &&
           (!data.statusInstance || !_statusInstance || data.statusInstance === _statusInstance));
     }
+
+    // ── Warm-up content hold (#27643) ─────────────────────────────────
+    // While the hive restarts or warms up, /api/status polls and SSE status
+    // frames move past "initializing" (the first eval published) but still
+    // carry empty section data: the token collector has not counted a
+    // session, the advisory digest has not been read, the run registry is
+    // empty until agents run again. Painting those frames collapses every
+    // such section at once — the page becomes shorter than the scroll
+    // position and the reader is thrown to the top (measured on #27640:
+    // 6,875 px to 0 in one frame). The frame itself says when the hive is
+    // still starting, so while it does each section keeps its last good
+    // render; a genuinely empty list from a ready hive still renders as
+    // empty. Each entry's emptiness test mirrors its renderer's own
+    // empty-input branch, so the hold fires exactly when the renderer
+    // would have collapsed the section.
+    const DASHBOARD_STATUS_SECTION_EMPTY = {
+      'agents': d => !(d.agents || []).length,
+      'repos': d => !(d.repos || []).length,
+      'runs': d => !(d.runs || []).length && !((d.runHistory || {}).recent || []).length,
+      'tokens': d => !d.tokens || !d.tokens.totals || !d.tokens.totals.sessions,
+      'advisory': d => !d.advisoryDigest || !d.advisoryDigest.total_count,
+      'hive-advice': d => !d.hiveAdvice || !(d.hiveAdvice.recommendations || []).length,
+      'fleet-report': d => !d.fleetReport || (!(d.fleetReport.reports || []).length && !(d.fleetReport.recoveries || []).length),
+    };
+    const _warmupSectionHadContent = {};
+    // A frame is from a hive that is still starting: the pre-first-eval
+    // {"status":"initializing"} body, or the post-restart window where the
+    // served snapshot is the one this process restored from disk and no
+    // fresh enumeration has replaced it yet (restartRefresh,
+    // status_builder.go restartRefreshInfo). It clears with the stale badge
+    // as soon as the first fresh enumeration publishes, so the hold cannot
+    // outlive the warm-up.
+    function dashboardFrameStillStarting(data) {
+      if (!data) return false;
+      if (data.status === 'initializing') return true;
+      return data.restartRefresh != null;
+    }
+    // True when the section must keep its last good render: this frame comes
+    // from a starting hive, carries nothing for the section, and an earlier
+    // frame did carry something. A non-empty frame records the content and
+    // renders as usual; an empty frame from a ready hive renders empty.
+    function dashboardWarmupHoldSection(key, data) {
+      const isEmpty = (DASHBOARD_STATUS_SECTION_EMPTY[key] || (() => false))(data || {});
+      if (!isEmpty) { _warmupSectionHadContent[key] = true; return false; }
+      if (!dashboardFrameStillStarting(data)) { _warmupSectionHadContent[key] = false; return false; }
+      return _warmupSectionHadContent[key] === true;
+    }
     var SCROLL_SETTLE_DELAY_MS = 500;
     var _deferredLoadPromise = null;
     function _afterPaint(callback) {
@@ -765,7 +812,7 @@
       renderSystemAlerts(data.systemAlerts || []);
       if (!_dropdownOpen && !_configModalOpen) {
         applyPinOverrides(data.agents || []);
-        dashboardRenderSection('agents', ['agents-section', 'agent-activity-section'], () => {
+        if (!dashboardWarmupHoldSection('agents', data)) dashboardRenderSection('agents', ['agents-section', 'agent-activity-section'], () => {
           if (!_dropdownOpen && !_configModalOpen) renderAgents(data.agents || []);
         }, data);
         dashboardRenderSection('governor', ['governor'], () => {
@@ -775,16 +822,16 @@
         // fast path only rebuilds when the config fingerprint changes.
         if (_ocSelectedAgent) ocRenderAgentDetail();
       }
-      dashboardRenderSection('tokens', ['token-panel'], () => renderTokens(data.tokens || {}), data);
-      dashboardRenderSection('advisory', ['advisory-section'], () => renderAdvisoryDigest(data.advisoryDigest || null), data);
-      dashboardRenderSection('repos', ['repos-section', 'overview-section'], () => renderRepos(data.repos || []), data);
-      dashboardRenderSection('runs', ['runs-section'], () => renderRuns(dashboardRunsFromStatus(data)), data);
+      if (!dashboardWarmupHoldSection('tokens', data)) dashboardRenderSection('tokens', ['token-panel'], () => renderTokens(data.tokens || {}), data);
+      if (!dashboardWarmupHoldSection('advisory', data)) dashboardRenderSection('advisory', ['advisory-section'], () => renderAdvisoryDigest(data.advisoryDigest || null), data);
+      if (!dashboardWarmupHoldSection('repos', data)) dashboardRenderSection('repos', ['repos-section', 'overview-section'], () => renderRepos(data.repos || []), data);
+      if (!dashboardWarmupHoldSection('runs', data)) dashboardRenderSection('runs', ['runs-section'], () => renderRuns(dashboardRunsFromStatus(data)), data);
       dashboardRenderSection('swarm', ['repos-section'], () => renderSwarm(data.swarm || {}), data);
       var reposBadge = document.getElementById('repos-sidebar-badge');
       if (reposBadge) setSidebarCountBadge(reposBadge, (data.repos || []).length, (data.repos || []).length + ' repositories');
       renderPlatform(data.platform || null);
-      dashboardRenderSection('hive-advice', ['advisory-section'], () => renderHiveAdvice(data.hiveAdvice || null), data);
-      dashboardRenderSection('fleet-report', ['advisory-section'], () => renderFleetReport(data.fleetReport || null), data);
+      if (!dashboardWarmupHoldSection('hive-advice', data)) dashboardRenderSection('hive-advice', ['advisory-section'], () => renderHiveAdvice(data.hiveAdvice || null), data);
+      if (!dashboardWarmupHoldSection('fleet-report', data)) dashboardRenderSection('fleet-report', ['advisory-section'], () => renderFleetReport(data.fleetReport || null), data);
       dashboardRenderSection('system-gauges', ['debug-section'], () => renderSystemGauges(data.systemResources || null), data);
       ocUpdateSidebarAgents();
       dashboardRenderSection('debug', ['debug-section'], () => renderDebugSection(), data);

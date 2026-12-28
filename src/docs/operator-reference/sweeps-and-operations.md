@@ -1042,6 +1042,15 @@ the repo mode and `own_only` still decide the write as they would for a
 newer PR. Such a write is not counted among the pre-existing items left
 untouched.
 
+A fourth write is let through for a different reason: the CI re-run a worker
+asked for (`worker-requested-rerun`,
+[#27632](https://github.com/hivecommons/hive/issues/27632)). The hive handed
+the pull request to a worker, the worker reported its head as needing no
+change, and the worker may not re-run a job. The re-run restarts jobs that
+already ran and writes nothing on the pull request, so neither the guard nor
+the opt-in label applies to it. The `ci_rerun` level, a pause, the repo mode
+and `own_only` still decide.
+
 ### Duplicate-write suppression
 
 Policy decides whether a kind may write to an item; the content layer under

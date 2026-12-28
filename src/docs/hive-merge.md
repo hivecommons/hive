@@ -2673,9 +2673,15 @@ moved.
 not merge a member on its own (the lanes, the merge relay and the forge
 adapter all refuse; a relay request stays queued without spending an
 attempt), does not update a member's branch, and does not offer a member or
-the train pull request itself as rework or fix work. A push or a merge by a
+the train pull request itself as rework or fix work. On a repository Prow
+Tide merges, the [Prow self-satisfaction pass](#prow-merge-gate-self-satisfaction-lgtm--approved)
+applies no `lgtm` or `approved` label to any pull request on that base, the
+train pull request included, and logs the skip as `train-pr:open#<n>`: Tide
+would merge on those labels within the minute and void the train
+([#27654](https://github.com/hivecommons/hive/issues/27654)). A push or a merge by a
 person or another bot is outside its control and voids the train, and so
-does a person's own merge from the dashboard. The merge relay is held back
+does a person's own merge from the dashboard; a person's `/lgtm` and
+`/approve` still let Tide merge. The merge relay is held back
 for members only: when it merges another pull request on the same base, the
 base moves and the train is rebuilt.
 
@@ -2949,6 +2955,9 @@ A PR is labelled only when all of these hold:
   re-arm it); a new push does;
 - it is older than the soak, and its current head is too, so a new push
   re-arms the pass only after another soak;
+- no [train pull request](#the-train-pull-request-one-pull-request-lands-a-train)
+  is open on its base: a merge by Tide would void the train that is being
+  tested ([#27654](https://github.com/hivecommons/hive/issues/27654));
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
 
 The write is recorded under the `self_satisfy_approval` write-back kind and
@@ -3559,11 +3568,25 @@ green. By default a person re-runs it. With `auto_merge.ci_rerun.enabled: true`
 the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
 through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
-attempt, so a restart does not reset it). The same switch lets it re-run the red
-runs on a head a worker released as `no_work_needed`. Turn it on under
+attempt, so a restart does not reset it). Turn it on under
 **Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
+
+**A head a worker called "nothing to change" is re-run without that switch.**
+A worker that finds a red head needs no commit, because a check is a flake or
+needs a re-run, may not press "Re-run jobs" itself. The stage pass re-runs the
+red runs on that head, at most `max_per_head` times per run, unless
+`auto_merge.ci_rerun.enabled` is `false`
+([#27632](https://github.com/hivecommons/hive/issues/27632)). The worker asked
+for it, so the write-back gate does not ask for a review opt-in label on a pull
+request the hive did not open (`worker-requested-rerun`); the `ci_rerun` level,
+a paused repository, the repository mode and `own_only` still decide. Only runs
+that already ran on the head and ended `failure`, `timed_out` or `stale` are
+restarted: a run that waits for a maintainer's approval is never started this
+way, so a fork's first run stays a maintainer's to approve. A cancelled run is
+left alone. Once the re-runs are spent the pull request is parked with the run
+named, as below.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
 that timed out or never got a runner (not on the `no_work_needed` path, which

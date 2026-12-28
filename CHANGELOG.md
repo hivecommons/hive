@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.4)
+
+### Changed
+
+- The hive image bundles Quorum v0.8.0 (was v0.7.5), so `meetings.transcribe_model` and `meetings.tts_model` now reach a bundle that reads them: an operator whose transcription or TTS URL is an OpenAI-compatible gateway in front of a local model can name that model. The release also brings Quorum's join notice (hive keeps it off and posts its own consent notice), `GET /readyz`, the schedule tools and the Discord audio-path rewrite, checked end to end with the betty-sim realistic batteries before the release. Six new non-secret Quorum settings now pass from hive's environment to the Quorum pod: `QUORUM_DISCORD_COMMAND_NAME`, `QUORUM_DISCORD_GATEWAY_GRACE_S`, `QUORUM_MAX_MEETINGS`, `QUORUM_METRICS_WATCH_S`, `QUORUM_SCHEDULE_MAX_PENDING` and `QUORUM_VEXA_RESYNC_RETRY_MS`. A hive that set `meetings.quorum.binary` to run a newer bundle by hand should remove that override once it runs this image, because the override keeps winning over the image ([#27113](https://github.com/hivecommons/hive/issues/27113)).
+
+## 2026-12-28 (v6.453.3)
+
+### Fixed
+
+- A hive owner can now publish an Inception (spek) session whose branch changes a file under `.github/workflows/`, as long as the session was never shared and never used by anyone but a hive owner, the hive has only ever had hive owners' sessions, and the branch was moved only from the session's own clean worktree. Any other publish, including from a hive that still lists a session from before this release or from a clone made before it, still uses the contributor tier, and GitHub's refusal of a workflow file now says what to do next. The publish audit and the push log now name the token tier each push used, so a workflow push can be found afterwards ([#26981](https://github.com/hivecommons/hive/issues/26981)).
+- A worker now finishes a complete draft pull request that the hive or its own login opened by adding its results and marking it ready, even when it may not push to the branch; the `gh` wrapper refuses `gh pr ready` on another author's draft and on a held, draft-first or fact-checked one. An issue with a hive task's open draft is no longer parked as left without a pull request ([#27621](https://github.com/hivecommons/hive/issues/27621)).
+- The dashboard keeps each section's last good content while the hive restarts or warms up, instead of collapsing every section the moment a status frame arrives with empty lists and throwing the reader from deep in the page back to the top; a genuinely empty list from a ready hive still renders as empty ([#27643](https://github.com/hivecommons/hive/issues/27643)).
+
+## 2026-12-28 (v6.453.2)
+
+### Fixed
+
+- **The report-only ccusage parallel run can now start, and fits a busy hive ([#26111](https://github.com/hivecommons/hive/issues/26111)).** With `tokens.source.mode` `ccusage` or `hybrid`, every backend in the parallel-run report showed a source failure (`env: 'node': No such file or directory`) instead of a comparison: the bundled ccusage is an npm launcher that looks `node` up on `PATH`, and Hive ran it with an environment that had none. Hive now adds a fixed `PATH` (the directory holding the binary, then the standard system directories); nothing is inherited from the hive process. Two more changes keep the comparison usable once it runs. ccusage is now asked for the same 30-day window Hive's scanners read (`--since`), so it no longer counts every older transcript still on disk and reports the difference as a delta. And the bounds of one scan are settings with larger defaults: `tokens.source.ccusage.timeout_seconds` (default 180, was a fixed 60) and `tokens.source.ccusage.max_output_mib` (default 64, was a fixed 16), because the pinned release prints about 1 KiB per session and a hive with more than roughly sixteen thousand sessions in the window overflowed the old bound. Totals and budget input are unchanged, and `tokens.source.mode` still defaults to `current`.
+- A dashboard reload now returns the reader to their place anywhere on the page, not only to an Activity Monitor row: the same section at the same scroll position is restored and held there while the page fills in after a restart or an upgrade, and the stored place wins over the section named in the address, which is the last one clicked in the sidebar ([#27645](https://github.com/hivecommons/hive/issues/27645)).
+
+### Security
+
+- Both sandbox admission policies now carry the rules the Quorum pod needs ([#27251](https://github.com/hivecommons/hive/issues/27251)): `src/deploy/k8s/sandbox-job-copy-admission.yaml` admits objects named `hive-quorum-*`, and `src/deploy/k8s/sandbox-job-admission.yaml` admits the Quorum Job only under pinned rules — one container running hive's pinned Quorum command with no hooks or probes, only hive's own volume mounts, a Secret volume naming the Job's own Secret, the reserved `hive.kubestellar.io/role: quorum` pod label (required on a Quorum Job, denied on every other, so a kick can never take Quorum's egress route), no host access whatever the namespace opted into, and only `QUORUM_*`, proxy and `TZ` environment as plain values. Hive probes both policies with a server-side dry run before it starts a Quorum pod, requiring each new rule's own denial message, so a policy from before this change fails closed instead of failing at the pod's first create; cluster administrators must re-apply both files. The Quorum pod mode itself stays unreachable until its config and gate land.
+
 ## 2026-12-28 (v6.453.1)
 
 ### Fixed

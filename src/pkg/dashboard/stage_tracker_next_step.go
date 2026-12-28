@@ -339,6 +339,9 @@ func stageTrackerNextStepAnswer(it StageTrackerItem, step *trackerNextStep, now 
 	if since := nextStepClaimantSince(it.Claimant); since != nil && since.After(a.At) {
 		return nil, ""
 	}
+	if nextStepStageOutranAction(it, a.At) {
+		return nil, ""
+	}
 	if step != nil && a.Action == operatorActionLetHiveDecide && a.Rule == delegatedecision.CannotDecideRule(step.Kind) {
 		return nil, delegatedecision.CapitalizeFirst(strings.TrimPrefix(a.Detail, delegatedecision.CannotDecidePrefix))
 	}
@@ -350,9 +353,54 @@ func stageTrackerNextStepAnswer(it StageTrackerItem, step *trackerNextStep, now 
 	}
 	approved := a.Action == operatorActionApprove || a.Action == operatorActionLetHiveDecide && delegatedDecisionResolves(delegatedecision.Verdict(a.Verdict))
 	if step != nil && approved && !delegatedecision.IsEarlyStageRule(a.Rule) && !strings.HasPrefix(a.Verdict, "close") {
+		if nextStepApprovalLeftPark(it, a.At, now) {
+			return nil, ""
+		}
 		return nextStepApprovedMove(it, step.Kind)
 	}
 	return nil, ""
+}
+
+// nextStepActionSettle is how long after a recorded action a stage change is
+// still read as that action's own write: the stage store books the labels a
+// decision moved within the same few seconds.
+const nextStepActionSettle = time.Minute
+
+// nextStepStageOutranAction reports an issue that entered the stage it is in
+// after the action at was recorded and had settled: the action was carried
+// out and something newer holds the issue. An approval a worker answered with
+// a new question is the case: the issue is parked again, and a row that still
+// read "Actionable, approved" asked nobody while no worker was offered it.
+func nextStepStageOutranAction(it StageTrackerItem, at time.Time) bool {
+	return it.StageSince != nil && it.StageSince.After(at.Add(nextStepActionSettle))
+}
+
+// nextStepApprovalSettle is how long an approval may show an issue as
+// "Actionable, approved" while its stage still reads parked: well past the
+// label writes and the next stage pass. A park that is still there after it
+// was not lifted, and no worker is offered a parked issue.
+const nextStepApprovalSettle = 10 * time.Minute
+
+// nextStepApprovalLeftPark reports an approval recorded at at that left the
+// issue at the decision park: the row asks again instead of reading
+// "Actionable" while the dispatcher withholds the issue.
+func nextStepApprovalLeftPark(it StageTrackerItem, at, now time.Time) bool {
+	return it.Kind == "issue" && stageByNumber(it.Stage) == stagelabels.IssueNeedsDecision && now.Sub(at) >= nextStepApprovalSettle
+}
+
+// conflictRuleApprovedStillParked counts an issue a person approved that is
+// still parked on the decision the approval answered
+// (stageTrackerApprovedStillParked).
+const conflictRuleApprovedStillParked = "approved-but-still-parked"
+
+// stageTrackerApprovedStillParked is the consistency rule: a person approved
+// the issue, the approval was applied, and the issue is still parked on a
+// decision that began before the approval. The row asks again; the count names
+// an un-park that did not take.
+func stageTrackerApprovedStillParked(it StageTrackerItem, now time.Time) bool {
+	a := it.LastOperatorAction
+	return a != nil && a.Action == operatorActionApprove && a.Outcome == operatorActionOutcomeApplied &&
+		nextStepApprovalLeftPark(it, a.At, now) && !nextStepStageOutranAction(it, a.At)
 }
 
 // nextStepApprovedMove is where an approval just given shows the row, nil

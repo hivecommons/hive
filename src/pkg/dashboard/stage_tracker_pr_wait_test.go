@@ -160,6 +160,19 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 			if got.unowned() != tc.unowned {
 				t.Fatalf("counted = %v, want %v (%+v)", got.unowned(), tc.unowned, *got)
 			}
+			// Every waiting row has words for its chevron, so none reads a
+			// bare "PR waiting" (hivecommons/hive#27632). A time is shown
+			// only where the row has a deadline to show.
+			words, until := got.words()
+			if strings.TrimSpace(words) == "" {
+				t.Fatalf("no words for the chevron (%+v)", *got)
+			}
+			if until != nil && (got.Deadline == nil || !until.Equal(*got.Deadline)) {
+				t.Fatalf("the chevron's time %s is not the row's deadline %v", until, got.Deadline)
+			}
+			if got.Overdue && got.State != prWaitHold && until == nil {
+				t.Fatalf("an overdue row shows no time (%+v)", *got)
+			}
 			// Every state but a hold, and the row in none, says what the hive
 			// does when the deadline passes; none of them names a person.
 			if got.State != prWaitHold && got.State != "" && (got.Then == "" || strings.Contains(got.Then, "person") || strings.Contains(got.Then, "maintainer")) {
@@ -238,5 +251,74 @@ func TestNothingToChangeAndGreenGoesToReview(t *testing.T) {
 	red.noChangeWait = noChangeWaitPerson
 	if got, _ := stageTrackerResolveRow(red); got.Stage != simpleStagePR {
 		t.Fatalf("red head: %+v, want PR in progress", got)
+	}
+}
+
+// hivecommons/hive#27632: the chevron of a waiting pull request says what it
+// waits for, in a few words, and the time the wait ends where there is one.
+func TestPRWaitWordsForTheChevron(t *testing.T) {
+	at := time.Date(2026, 12, 28, 16, 27, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		wait  StageTrackerPRWait
+		words string
+		timed bool
+	}{
+		{"the hive's own draft resting", StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, For: prWaitWordsOwnDraftFor, Deadline: &at}, "worker takes it", true},
+		{"on offer", StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, For: "a worker to take it; it is on offer now", Deadline: &at}, "offered to a worker", false},
+		{"on offer and nobody took it", StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, Deadline: &at, Overdue: true}, "offered to a worker", true},
+		{"a contributor's relay, takeover clock running", StageTrackerPRWait{State: prWaitContributorOnline, Owner: "sam", Deadline: &at}, "hive takes it over from sam", true},
+		{"a contributor with adoption off", StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam"}, "sam to push", false},
+		{"a bot's next run", StageTrackerPRWait{State: prWaitOutside, Owner: "dependabot[bot]", Deadline: &at}, "dependabot's next run", false},
+		{"a bot's next run that did not come", StageTrackerPRWait{State: prWaitOutside, Owner: "dependabot[bot]", Deadline: &at, Overdue: true}, "dependabot's next run", true},
+		{"the hive re-runs CI after a worker's report", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: noChangeWaitRerun, Deadline: &at}, "hive re-runs its CI", false},
+		{"the re-run is going", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: noChangeWaitRunning, Deadline: &at}, "CI is running again", false},
+		{"replaced by a merged pull request", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, Deadline: &at, Then: "the hive closes it, unless someone replied on it"}, "hive closes it", true},
+		{"another step of the hive's", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: stageTrackerAdoptHeldCI, Deadline: &at}, "the hive has it", false},
+		{"a hold", StageTrackerPRWait{State: prWaitHold, Owner: prWaitOwnerPerson}, "on hold", false},
+		{"in no state", StageTrackerPRWait{}, "nobody has it", false},
+	} {
+		words, until := tc.wait.words()
+		if words != tc.words || (until != nil) != tc.timed {
+			t.Fatalf("%s: %q, time %v; want %q, timed %v", tc.name, words, until, tc.words, tc.timed)
+		}
+	}
+}
+
+// The words are on the Simple row of every pull request that carries pr_wait,
+// and a bot's pull request that is on offer does not also say the hive never
+// fixes a bot's pull request.
+func TestPRWaitIsSaidOnTheSimpleRow(t *testing.T) {
+	old := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	item := StageTrackerItem{Kind: "pr", Repo: "acme/api", Number: 7, Head: consistencyHead, Stage: trackerNumberFixing, Author: "hive-bot[bot]", AuthorKind: authorKindHive,
+		Work: &StageTrackerWork{Idle: workIdleNobody, LastProgressAt: &old}}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{item}, GeneratedAt: old.Add(24 * time.Hour)}
+	(&Server{}).stageTrackerApplyConsistency(resp)
+	if got := resp.Items[0]; got.PRWait == nil || got.Simple == nil || got.Simple.Wait != prWaitWordsUnowned {
+		t.Fatalf("pr_wait %+v, simple %+v: want the row to say nobody has it", got.PRWait, got.Simple)
+	}
+
+	deadline := old.Add(time.Hour)
+	bot := StageTrackerItem{Kind: "pr", Author: "dependabot[bot]", Actor: StageActorBot, Simple: &StageTrackerSimple{Stage: simpleStagePR},
+		Caption:        "Red or changes requested; " + stageTrackerBotWhy("dependabot[bot]"),
+		FinisherReason: "Bot-authored PR: " + stageTrackerBotWaitWords,
+		PRWait:         &StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, For: "a worker to take it; it is on offer now", Deadline: &deadline, Overdue: true}}
+	stageTrackerSayPRWait(&bot)
+	if bot.Simple.Wait != prWaitWordsOffered || bot.Simple.WaitUntil == nil || !bot.Simple.WaitOverdue {
+		t.Fatalf("simple = %+v, want the overdue offer with its time", bot.Simple)
+	}
+	for name, text := range map[string]string{"caption": bot.Caption, "finisher reason": bot.FinisherReason, "hover": stageTrackerWaitingFor(bot, 0, old)} {
+		if strings.Contains(text, "does not fix bot PRs") || strings.Contains(text, "does not push to a bot") || !strings.Contains(text, "offer") {
+			t.Fatalf("%s = %q: a pull request on offer must say so, and not that the hive leaves it to the bot", name, text)
+		}
+	}
+	// One the lane does not offer keeps the old words.
+	waits := bot
+	waits.Simple = &StageTrackerSimple{Stage: simpleStagePR}
+	waits.Caption = "Red or changes requested; " + stageTrackerBotWhy("dependabot[bot]")
+	waits.PRWait = &StageTrackerPRWait{State: prWaitOutside, Owner: "dependabot[bot]", Deadline: &deadline}
+	stageTrackerSayPRWait(&waits)
+	if !strings.Contains(waits.Caption, stageTrackerBotWaitWords) || waits.Simple.Wait != "dependabot's next run" {
+		t.Fatalf("not on offer: caption %q, wait %q", waits.Caption, waits.Simple.Wait)
 	}
 }
