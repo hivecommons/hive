@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -57,13 +58,20 @@ func TestTokensValidateSourceRejects(t *testing.T) {
 		cc   func(CCUsageSourceConfig) CCUsageSourceConfig
 		want string
 	}{
-		"unknown mode":    {"auto", nil, "tokens.source.mode"},
-		"no path":         {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Path = ""; return c }, "path"},
-		"relative path":   {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Path = "bin/ccusage"; return c }, "path"},
-		"no version":      {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Version = ""; return c }, "version"},
-		"no backends":     {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Backends = nil; return c }, "backends"},
-		"bob":             {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Backends = []string{"bob"}; return c }, "bob"},
-		"diff not listed": {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.ParallelDiff = []string{"copilot"}; return c }, "parallel_diff"},
+		"unknown mode":     {"auto", nil, "tokens.source.mode"},
+		"no path":          {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Path = ""; return c }, "path"},
+		"relative path":    {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Path = "bin/ccusage"; return c }, "path"},
+		"no version":       {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Version = ""; return c }, "version"},
+		"no backends":      {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Backends = nil; return c }, "backends"},
+		"bob":              {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.Backends = []string{"bob"}; return c }, "bob"},
+		"diff not listed":  {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.ParallelDiff = []string{"copilot"}; return c }, "parallel_diff"},
+		"negative timeout": {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.TimeoutSeconds = -1; return c }, "timeout_seconds"},
+		"timeout too long": {"hybrid", func(c CCUsageSourceConfig) CCUsageSourceConfig {
+			c.TimeoutSeconds = MaxCCUsageTimeoutSeconds + 1
+			return c
+		}, "timeout_seconds"},
+		"negative output":  {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.MaxOutputMiB = -1; return c }, "max_output_mib"},
+		"output too large": {"ccusage", func(c CCUsageSourceConfig) CCUsageSourceConfig { c.MaxOutputMiB = MaxCCUsageMaxOutputMiB + 1; return c }, "max_output_mib"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -81,5 +89,45 @@ func TestTokensValidateSourceRejects(t *testing.T) {
 	c := TokensConfig{Source: &TokenSourceConfig{Mode: "ccusage", CCUsage: ok}}
 	if err := c.ValidateSource(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
+	}
+}
+
+// TestCCUsageScanLimits covers tokens.source.ccusage.timeout_seconds and
+// max_output_mib: unset means the documented defaults, a set value is used,
+// and the documented maxima validate.
+func TestCCUsageScanLimits(t *testing.T) {
+	var unset CCUsageSourceConfig
+	if got := unset.ScanTimeoutSeconds(); got != DefaultCCUsageTimeoutSeconds {
+		t.Errorf("unset timeout = %d, want %d", got, DefaultCCUsageTimeoutSeconds)
+	}
+	if got := unset.ScanMaxOutputMiB(); got != DefaultCCUsageMaxOutputMiB {
+		t.Errorf("unset output bound = %d, want %d", got, DefaultCCUsageMaxOutputMiB)
+	}
+
+	var cfg Config
+	doc := `
+tokens:
+  source:
+    mode: hybrid
+    ccusage:
+      path: /usr/local/bin/ccusage
+      version: "20.0.20"
+      backends: [claude]
+      parallel_diff: [claude]
+      timeout_seconds: 900
+      max_output_mib: 512
+`
+	if err := yaml.Unmarshal([]byte(doc), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cc := cfg.Tokens.Source.CCUsage
+	if cc.ScanTimeoutSeconds() != MaxCCUsageTimeoutSeconds || cc.ScanMaxOutputMiB() != MaxCCUsageMaxOutputMiB {
+		t.Fatalf("parsed limits = %d s / %d MiB", cc.ScanTimeoutSeconds(), cc.ScanMaxOutputMiB())
+	}
+	if cc.ScanTimeout() != 15*time.Minute || cc.ScanMaxOutputBytes() != 512<<20 {
+		t.Fatalf("converted limits = %s / %d bytes", cc.ScanTimeout(), cc.ScanMaxOutputBytes())
+	}
+	if err := cfg.Tokens.ValidateSource(); err != nil {
+		t.Fatalf("the documented maxima must validate: %v", err)
 	}
 }
