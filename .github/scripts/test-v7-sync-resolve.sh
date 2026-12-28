@@ -89,17 +89,51 @@ var sleepRatchetRoots = []string{
 	"..",
 	"../crux",
 }
+
+// sleepBudget reports the ratchet's budget. Shared filler so v6's and v7's
+// edits to this file land in separate merge hunks instead of one conflict.
+func sleepBudget() int { return sleepBaseline }
+
+// sleepAudit names the audit log. Shared filler, unchanged on both lines.
+func sleepAudit() string { return "audit.log" }
+
+// sleepVerbose toggles trace output. Shared filler, unchanged on both lines.
+func sleepVerbose() bool { return false }
 EOF
   cat > src/Dockerfile.contributor <<'EOF'
 FROM golang:1.26
 COPY src/go.mod src/go.sum ./
 COPY src/crux/go.mod src/crux/go.sum ./crux/
 RUN go build ./crux/cmd/crux
+
+# Filler stage one, unchanged on both lines so v6's and v7's edits stay in
+# separate merge hunks.
+FROM alpine:3
+RUN echo filler-one
+
+# Filler stage two, unchanged on both lines.
+FROM busybox:1
+RUN echo filler-two
 EOF
+  # src/scripts must carry a committed file: pin_governance records the
+  # subtree's tree hash, and the resolver re-pins it the same way.
+  cat > src/scripts/generate-notice.sh <<'EOF'
+#!/usr/bin/env bash
+# Regenerates NOTICE from the module graph (fixture stand-in).
+set -euo pipefail
+printf 'NOTICE generated from the fixture module graph\n' > "${1:-NOTICE}"
+EOF
+  # The base carries the in-tree crux/agent test shard; the v7 cut removes
+  # it, so v6's continued edits to the shard meet v7's deletion as a
+  # conflict the resolver must settle on v7's side.
   cat > .github/workflows/v2-tests.yml <<'EOF'
 name: v2 tests
 on: push
 jobs:
+  test-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "agent"
   test:
     runs-on: ubuntu-latest
     steps:
@@ -168,9 +202,17 @@ use (
 	.
 )
 EOF
-  # v7 keeps the current branch's side of the v2-tests hunk.
-  sed -i.bak 's#- run: echo "./..."#- run: echo "./... (crux external)"#' .github/workflows/v2-tests.yml
-  rm -f .github/workflows/v2-tests.yml.bak
+  # The cut removes the in-tree agent shard and keeps v7's side of the
+  # v2-tests hunk (the external-module run line).
+  cat > .github/workflows/v2-tests.yml <<'EOF'
+name: v2 tests
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "./... (crux external)"
+EOF
   drop_crux_entry .github/release-lines.yml
   echo "# go-module-crux-dependency" > src/docs/knowledge/go-module-crux-dependency.md
   echo "Consumes github.com/hivecommons/crux." >> src/docs/knowledge/go-module-crux-dependency.md
@@ -205,7 +247,9 @@ import "github.com/hivecommons/hive/crux/agent"
 
 func Extra() string { return agent.Name() + "-extra" }
 EOF
-  # The in-tree agent shard v7 removed.
+  # The in-tree agent shard v7 removed, still developing on v6: the merge
+  # must conflict on it (v6's edit against v7's deletion) so the resolver
+  # settles it on v7's side while v6's other changes to the file merge.
   cat > .github/workflows/v2-tests.yml <<'EOF'
 name: v2 tests
 # v6-only comment
@@ -214,7 +258,7 @@ jobs:
   test-agent:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "agent"
+      - run: echo "agent shard developed on v6"
   test:
     runs-on: ubuntu-latest
     steps:
@@ -249,7 +293,9 @@ case_resolves() {
   grep -q 'crux external' .github/workflows/v2-tests.yml || { echo "lost v7's hunk"; return 1; }
   [ -f src/docs/knowledge/go-module-crux-dependency.md ] || { echo "v7-only crux doc dropped"; return 1; }
   ! grep -rqE '^(<<<<<<<|=======|>>>>>>>)' src .github CHANGELOG.md || { echo "markers remain"; return 1; }
-  grep -qF "const TRUSTED_SCRIPTS_TREE = '$(git rev-parse :src/scripts)';" \
+  # `:src/scripts` cannot name a directory (it is index-entry syntax), so
+  # read the subtree the same way the resolver does: from the written tree.
+  grep -qF "const TRUSTED_SCRIPTS_TREE = '$(git rev-parse "$(git write-tree)":src/scripts)';" \
     .github/scripts/integration-governance.cjs || { echo "pin not re-pinned"; return 1; }
 }
 
@@ -284,13 +330,18 @@ case_v7_only_add_refused() {
   git checkout -q v6
   echo "- another v6 entry" >> CHANGELOG.md
   # Force a conflict so the resolver reaches the v7-only addition check
-  # instead of stopping at "no conflicts".
+  # instead of stopping at "no conflicts": v6 reorganizes the import block
+  # v7's cut rewrote, so the two sides' edits overlap.
   cat > src/pkg/app/app.go <<'EOF'
 package app
 
-import "github.com/hivecommons/hive/crux/agent"
+import (
+	"fmt"
 
-func Run() string { return "v6:" + agent.Name() }
+	"github.com/hivecommons/hive/crux/agent"
+)
+
+func Run() string { return fmt.Sprint("v6:" + agent.Name()) }
 EOF
   git add -A && git commit -qm "v6 edits app"
   git checkout -q v7
@@ -309,6 +360,7 @@ EOF
 # v7's own release already consumed.
 case_changelog_fragments_kept() {
   new_repo "$WORK/frag" && cd "$WORK/frag"
+  git checkout -q base
   # Two fragments on the shared base, so both lines inherit them.
   mkdir -p changelog.d
   echo "- fixed: both lines still owe this note (#1)" > changelog.d/fixed-1-both.md
@@ -369,6 +421,16 @@ var sleepRatchetRoots = []string{
 	"..",
 }
 
+// sleepBudget reports the ratchet's budget. Shared filler so v6's and v7's
+// edits to this file land in separate merge hunks instead of one conflict.
+func sleepBudget() int { return sleepBaseline }
+
+// sleepAudit names the audit log. Shared filler, unchanged on both lines.
+func sleepAudit() string { return "audit.log" }
+
+// sleepVerbose toggles trace output. Shared filler, unchanged on both lines.
+func sleepVerbose() bool { return false }
+
 // probe locates the external module's source checkout.
 func probe() string { return ".crux-src" }
 EOF
@@ -377,10 +439,20 @@ EOF
 FROM golang:1.26
 COPY src/go.mod src/go.sum ./
 RUN go build github.com/hivecommons/crux/cmd/crux
+
+# Filler stage one, unchanged on both lines so v6's and v7's edits stay in
+# separate merge hunks.
+FROM alpine:3
+RUN echo filler-one
+
+# Filler stage two, unchanged on both lines.
+FROM busybox:1
+RUN echo filler-two
 EOF
   git add -A && git commit -qm "v7 adapts the ratchet and the contributor image"
   # v6 bumps its own baseline (conflicts with the adaptation) and adds an
-  # unrelated helper (must survive the merge).
+  # unrelated helper in the middle of the shared filler (must survive the
+  # merge as its own hunk, away from both conflicting regions).
   git checkout -q v6
   cat > src/internal/testutil/sleep_ratchet_test.go <<'EOF'
 package testutil
@@ -395,16 +467,36 @@ var sleepRatchetRoots = []string{
 	"../crux",
 }
 
+// sleepBudget reports the ratchet's budget. Shared filler so v6's and v7's
+// edits to this file land in separate merge hunks instead of one conflict.
+func sleepBudget() int { return sleepBaseline }
+
 // helper is v6's unrelated addition to the same file.
 func helper() string { return "v6-helper" }
+
+// sleepAudit names the audit log. Shared filler, unchanged on both lines.
+func sleepAudit() string { return "audit.log" }
+
+// sleepVerbose toggles trace output. Shared filler, unchanged on both lines.
+func sleepVerbose() bool { return false }
 EOF
   # v6 edits the build line (conflicts with v7's external form) and appends
-  # an unrelated stage (must survive the merge).
+  # an unrelated stage after the shared filler (must survive the merge).
   cat > src/Dockerfile.contributor <<'EOF'
 FROM golang:1.26
 COPY src/go.mod src/go.sum ./
 COPY src/crux/go.mod src/crux/go.sum ./crux/
 RUN go build -trimpath ./crux/cmd/crux
+
+# Filler stage one, unchanged on both lines so v6's and v7's edits stay in
+# separate merge hunks.
+FROM alpine:3
+RUN echo filler-one
+
+# Filler stage two, unchanged on both lines.
+FROM busybox:1
+RUN echo filler-two
+
 COPY node:26-slim /opt/node
 EOF
   git add -A && git commit -qm "v6 bumps the baseline and edits the contributor image"
@@ -1175,15 +1267,13 @@ case_pin_crux_by_commit() {
   fi
 }
 
-# The resolver cases below still omit the result argument, so expect runs
-# nothing for them (#27491); the stale-pin and pin cases pass `ok` and run.
-expect resolves case_resolves
-expect no-merge-refused case_no_merge_refused
-expect unrelated-delete-refused case_unrelated_delete_refused
-expect v7-only-add-refused case_v7_only_add_refused
-expect changelog-fragments-kept case_changelog_fragments_kept
-expect v7-owned-conflict-kept case_v7_owned_conflict_kept
-expect unknown-go-adaptation-refused case_unknown_go_adaptation_refused
+expect resolves ok case_resolves
+expect no-merge-refused ok case_no_merge_refused
+expect unrelated-delete-refused ok case_unrelated_delete_refused
+expect v7-only-add-refused ok case_v7_only_add_refused
+expect changelog-fragments-kept ok case_changelog_fragments_kept
+expect v7-owned-conflict-kept ok case_v7_owned_conflict_kept
+expect unknown-go-adaptation-refused ok case_unknown_go_adaptation_refused
 expect stale-pin-diagnosed ok case_stale_pin_diagnosed
 expect stale-pin-other-failure-refused ok case_stale_pin_other_failure_refused
 expect stale-pin-unmapped-fallback ok case_stale_pin_unmapped_fallback

@@ -99,7 +99,7 @@ test('original compact pill and connector decorate actual rows with FIFO help an
   assert.deepEqual(rootKeys(rows), [45, 9, 2].map(n => REPO + '/pr#' + n));
   assert.equal(rows[0].key, 'preparation:' + REPO + '/pr#45');
   assert.match(rows[0].html, /ham-train-head ham-train-k3 ham-preparation-head/);
-  assert.match(rows[0].html, /ham-train-chip.*Merge train · 3 PRs · front: #45/);
+  assert.match(rows[0].html, /ham-train-chip.*Merge train · one at a time · 3 PRs · front: #45/);
   assert.match(rows[1].html, /class="ham-row ham-train ham-train-k3 ham-preparation-member ham-train-front"/);
   assert.match(rows[2].html, /class="ham-row ham-train ham-train-k3 ham-preparation-member"/);
   assert.match(rows[3].html, /ham-train-last/);
@@ -444,7 +444,7 @@ test('a lone ticket draws no train header: the owner row keeps its comment and r
   f.data.items = [f.owner, f.first];
   html = content(render(ctx, f));
   assert.equal((html.match(/ham-preparation-head/g) || []).length, 1);
-  assert.match(html, /Merge train · 1 confirmed PRs · recorded front: #45/);
+  assert.match(html, /Merge train · one at a time · 1 confirmed PRs · recorded front: #45/);
   const issue = { kind: 'issue', repo: REPO, number: 500, stage: 40, linked_prs: [f.owner] };
   f.q.waiting = []; f.data.items = [issue];
   assert.doesNotMatch(content(render(ctx, f)), /ham-preparation-head/);
