@@ -47,7 +47,13 @@ func (s *Server) simpleOwnDraft(it StageTrackerItem) bool {
 	if it.Kind != "pr" || !slices.Contains(it.Modifiers, modDraft) {
 		return false
 	}
-	return s.hiveAuthoredReworkItem(it) || s.authorOwnedReworkItem(it)
+	// Only a draft the hive's own App opened is the hive's to finish once it
+	// rests. A draft under a person's login (an owner's account, a
+	// maintainer's relay) is that author's: it waits for the author and
+	// follows the takeover clock every contributor's pull request does
+	// (stageTrackerPRWaitContributor), and no row says a worker takes it
+	// (hivecommons/hive#27691).
+	return s.hiveAuthoredReworkItem(it)
 }
 
 // ownDraftIdleAfter resolves hub.pr_wait_own_draft_idle. ok is false when the

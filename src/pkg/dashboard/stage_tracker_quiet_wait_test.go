@@ -198,6 +198,7 @@ func TestABlockedReportOnAnIssueThatWaitsForAnOpenItemAsksNobody(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, hub, it := issueFindingServer(t, &stallFallbackGH{})
+			upstreamOfTheOneRule(s)
 			it.Stage, it.Labels, it.Modifiers = stagelabels.Excluded.Number(), []string{"blocked"}, []string{modBlocked}
 			tc.edit(&it)
 			hub.completedMu.Lock()

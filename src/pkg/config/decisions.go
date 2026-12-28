@@ -28,6 +28,10 @@ type DecisionsConfig struct {
 	// FixLoop (`decisions.fix_loop:`) gates the fix-loop stall detector
 	// (hivecommons/hive#24842, RFC #24265). Default off.
 	FixLoop FixLoopDecisionsConfig `yaml:"fix_loop,omitempty" json:"fix_loop,omitempty"`
+	// OneRule (`decisions.one_rule:`) tunes the one rule that says when the
+	// hive asks a person (hivecommons/hive#27691). Unset means the rule
+	// reports what it would change and changes nothing.
+	OneRule *OneRuleConfig `yaml:"one_rule,omitempty" json:"one_rule,omitempty"`
 }
 
 // FixLoopDecisionsConfig (`decisions.fix_loop:`) gates the fix-loop stall

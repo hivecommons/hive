@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/advisory"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -391,7 +392,13 @@ func (m *Manager) review(ctx context.Context, tr Tracker, e Entry, cand github.I
 		return
 	}
 	if containsFold(reactors, thread.Author) {
-		if err := tr.AddLabels(cctx, e.Repo, e.Issue, []string{m.settings.HumanLabel}); err != nil {
+		// The asker says the hive's answer did not help: a question for a
+		// person, shown as a plain "Waiting for you" (hivecommons/hive#27691).
+		parkCtx := github.WithParkIntent(cctx, github.ParkIntent{
+			Producer: "question-autoclose",
+			Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, OwnerQuestion: e.Key()},
+		})
+		if err := tr.AddLabels(parkCtx, e.Repo, e.Issue, []string{m.settings.HumanLabel}); err != nil {
 			m.warn("question-autoclose: could not add human label; will retry", "issue", e.Key(), "error", err)
 			return
 		}

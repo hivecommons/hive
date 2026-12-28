@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -260,6 +261,15 @@ type StageTrackerSimple struct {
 	// stuckOn is, on a row that reads simpleFactStuck, the fact it would have
 	// read: "red", "conflicts", "changes requested", "not started".
 	stuckOn string
+	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,
+	// pkg/askpolicy): whether a person owes a decision, a plain "Waiting for
+	// you", the automatic step the hive is on, or the stuck state. Everything
+	// above that concerns asking is set from it (stageTrackerApplyAskPolicy).
+	Outcome *StageTrackerOutcome `json:"outcome,omitempty"`
+	// Surface is everything the row offers a person: two buttons when it
+	// asks, and the same three-entry menu on every row
+	// (askpolicy.RowActions). The page draws this and nothing of its own.
+	Surface *askpolicy.RowActionSet `json:"surface,omitempty"`
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
 	// Own is true when the decision or the marker is the issue's, not PR's:
@@ -340,6 +350,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if s.stageTrackerSetPRWait(it, simple, now) {
 			rules = append(rules, conflictRulePRWaitUnowned)
 		}
+		if stageTrackerWaitDeadlinePast(*it, now) {
+			rules = append(rules, conflictRuleWaitDeadlinePast)
+		}
 		if it.Kind == "issue" && it.Withheld != nil && simple.Stage == simpleStageActionable && !simple.NeedsDecision && !simple.parked() &&
 			!slices.ContainsFunc(it.LinkedPRs, stageTrackerHumanGateOpenLinkedPR) {
 			rules = append(rules, conflictRuleActionableIdle)
@@ -378,6 +391,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			conflicts[i] = append(conflicts[i], conflictRuleMergeQueueBare)
 		}
 	}
+	// Last: the one rule has the final word on whether a row asks.
+	for i, rules := range s.stageTrackerApplyAskPolicy(resp) {
+		conflicts[i] = append(conflicts[i], rules...)
+	}
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -392,6 +409,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 	}
 	stageTrackerAlignWaiting(resp)
+	stageTrackerCountBeyondDecisions(resp)
 	if s != nil && s.deps != nil && s.deps.Logger != nil {
 		s.deps.Logger.Info("activity monitor rows resolved", "rows", len(resp.Items), "conflicting_rows", resp.Consistency.Rows, "conflicts", resp.Consistency.Resolved, "by_rule", resp.Consistency.ByRule)
 	}

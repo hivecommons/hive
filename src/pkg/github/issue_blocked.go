@@ -43,6 +43,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/prstatus"
 	"log/slog"
 	"net/http"
@@ -1161,8 +1162,15 @@ func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIss
 	if named && recordRefusedVerdictBlocker(ctx, client, t, blocker, logger) {
 		return true
 	}
-	if !issueHasLabel(t.labels, issueNeedsHumanLabel) {
-		if err := client.AddLabels(ctx, t.repo, t.number, []string{issueNeedsHumanLabel}); err != nil { // writeback:gated
+	// A worker that reported a block without naming one has not asked a
+	// person anything: under the one rule (hivecommons/hive#27691) the block
+	// is lifted and the issue is offered again.
+	parkCtx, _, asks := client.ParkForPerson(ctx, t.repo, t.number, ParkIntent{
+		Producer: "blocked-markerless",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true},
+	})
+	if asks && !issueHasLabel(t.labels, issueNeedsHumanLabel) {
+		if err := client.AddLabels(parkCtx, t.repo, t.number, []string{issueNeedsHumanLabel}); err != nil { // writeback:gated
 			res.Errors++
 			logger.Warn("blocked sweep: needs-human not added; marker-less block left alone", "repo", t.repo, "issue", t.number, "error", err)
 			return false
@@ -1172,6 +1180,10 @@ func askHumanBlockedMarkerless(ctx context.Context, client *Client, t blockedIss
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
 		return false
+	}
+	if !asks {
+		logger.Info("blocked sweep: marker-less hive-applied block lifted; the issue is on offer again", "repo", t.repo, "issue", t.number, "actor", actor)
+		return true
 	}
 	client.postUnblockedNote(ctx, t.repo, t.number, blockedMarkerlessAskNote, logger)
 	res.AskedHuman++

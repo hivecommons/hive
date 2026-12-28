@@ -18,6 +18,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/crux/sessiontaint"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
@@ -1193,7 +1194,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			}
 		}
 		if err == nil && parkLabel != "" {
-			err = c.AddLabels(ctx, req.Repo, req.Number, []string{parkLabel})
+			// A worker's verdict that the issue is not agent work is a step
+			// only a person can take (hivecommons/hive#27691): a plain wait.
+			parkCtx := WithParkIntent(ctx, ParkIntent{
+				Producer: "not-agent-work",
+				Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, OwnerOnlyStep: notAgentWorkOwnerStep},
+			})
+			err = c.AddLabels(parkCtx, req.Repo, req.Number, []string{parkLabel})
 			switch {
 			case err != nil:
 			case parkLabel == BlockedLabel:
@@ -1267,7 +1274,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			// Journaled against a fresh read: keyed on the labels alone, a
 			// label added once and removed since dedupes as already applied
 			// and never comes back (hivecommons/hive#22379).
-			err = c.AddLabelsFresh(ctx, req.Repo, req.Number, plainLabels...)
+			// A park label among these passed the one rule already
+			// (issueDecisionDowngradeForLabel above asked it, and a park it
+			// does not admit never reaches here), so the write carries the
+			// rule's grant and is not dropped while the response says it
+			// was added (hivecommons/hive#27691).
+			err = c.AddLabelsFresh(askpolicy.WithGrant(ctx, askpolicy.Grant{Source: askpolicy.GrantSourceRule}), req.Repo, req.Number, plainLabels...)
 		}
 		if err == nil && issueHasLabel(plainLabels, VerifiedOpenLabel) {
 			// The agent's verdict that the work is not finished supersedes
@@ -1880,7 +1892,7 @@ func (c *Client) issueDecisionDowngrade(title, body string) issueDecisionDowngra
 	}
 	text := strings.TrimSpace(title + "\n" + body)
 	if !decisionpolicy.ResolvesWithoutHuman(text) {
-		return issueDecisionDowngrade{}
+		return c.oneRuleDecisionDowngrade(title, body)
 	}
 	question := decisionQuestionSummary(title, body)
 	return issueDecisionDowngrade{Active: true, Question: question, Note: hiveDecisionDowngradeNote(question)}
