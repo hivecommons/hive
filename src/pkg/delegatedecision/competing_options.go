@@ -64,6 +64,19 @@ var irreversibleOptionRE = regexp.MustCompile(`(?i)\b(?:delete|drop|destroy|purg
 // one is refused rather than approved.
 var crossRepoScopeRE = regexp.MustCompile(`(?i)\b(?:different repo(?:sitory)?|another repo(?:sitory)?|other repo(?:sitory)?|cross[- ]repo|out[- ]of[- ]scope|out of scope)\b`)
 
+// credentialOptionRE names an option that creates an access token or a key.
+// issueOwnerAskRE leaves the bare word token out, because prose mentions tokens
+// all the time; an option that creates one is a step only the owner can take
+// (hivecommons/hotshot#456).
+var credentialOptionRE = regexp.MustCompile(`(?i)\b(?:add|create|generate|issue|mint|provision)\b[^\n.]{0,30}\b(?:access|classic|deploy|fine-grained|scoped)\s+(?:keys?|tokens?)\b`)
+
+// optionNeedsCredential reports an option whose own step is to create or change
+// a credential or a permission. No agent can do that, so approving it for
+// agents only sends one to report that the step is the owner's.
+func optionNeedsCredential(o Option) bool {
+	return credentialOptionRE.MatchString(o.Summary) || issueOwnerAskRE.MatchString(o.Summary)
+}
+
 // recommendedChoice is the option the issue recommends: the one the caller
 // read out of the text (RecommendedOption), else the single option that marks
 // itself recommended. ok is false when none is recommended or when more than
@@ -161,6 +174,17 @@ func competingOptionsDecision(in Input) (Decision, bool) {
 	chosen, ok := recommendedChoice(in)
 	if !ok {
 		return competingOptionsRefusal(in, labels), true
+	}
+	if optionNeedsCredential(chosen) {
+		text := ownerStepLead + "do the recommended option yourself (" + strings.TrimSuffix(chosen.Name(), ".") + "), then remove `decision-needed` and `needs-owner`; or give another direction"
+		return Decision{
+			Verdict: VerdictOwnerOnly, Rule: "owner-only", Text: text, KeepsPark: true,
+			Rationale: "the recommended option creates or changes a credential or a permission, which only the owner can do",
+			Actions: []Action{
+				{Kind: ActionLabelsAdd, Labels: []string{LabelNeedsOwner, LabelDecisionNeeded}},
+				{Kind: ActionRecommendOnly, Text: text},
+			},
+		}, true
 	}
 	d := approveIssue(RuleRecommendedOption, "go with "+chosen.Name(),
 		fmt.Sprintf("the issue offers %d options and recommends option %s", len(in.Options), chosen.Label))

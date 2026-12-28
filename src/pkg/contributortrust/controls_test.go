@@ -342,7 +342,7 @@ func TestFromRegistryTier(t *testing.T) {
 	if _, err := ParseTier("revoked"); err == nil {
 		t.Fatal("ParseTier must not accept revoked as a ladder tier")
 	}
-	if TierRevoked.Rank() != 0 || TierRevoked.MayClaimSensitive() || TierRevoked.AtLeast(TierNewcomer) {
+	if TierRevoked.Rank() != 0 || TierRevoked.MayClaimSecurity() || TierRevoked.AtLeast(TierNewcomer) {
 		t.Fatal("revoked must rank below every ladder tier")
 	}
 }

@@ -1,1 +1,0 @@
-- The Activity Monitor no longer offers **Send back** on a parked pull request the hive cannot carry a direction for. The button is greyed out and says to leave a changes-requested review instead. ([#27395](https://github.com/hivecommons/hive/issues/27395))

@@ -46,6 +46,18 @@ spec:
               {{ $labels.kind }} stage transition(s) from {{ $labels.from }} to
               {{ $labels.to }} in the last 30 minutes.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivestagetransitionanomalies
+        - alert: HiveNotificationAuthRejected
+          expr: hive_notification_auth_rejected == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The Hive Discord bot token or permission is rejected
+            description: >-
+              Hive {{ $labels.hive_id }} has had its Discord bot polls answered
+              401/403 for 5 minutes. Discord chat commands do not get through
+              until the bot token or channel permissions are fixed.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationauthrejected
 
     # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery
     # backup (src/deploy/k8s/backup-cronjob.yaml, daily 03:17 UTC in

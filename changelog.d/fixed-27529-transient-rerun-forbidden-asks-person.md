@@ -1,1 +1,0 @@
-- When GitHub does not allow the hive to re-run a job that failed for an outside reason, the hive now asks a person to re-run it at once; before, it sent the agent that opened the pull request back to fix it up to six times, although there was nothing to fix ([#27529](https://github.com/hivecommons/hive/issues/27529)).

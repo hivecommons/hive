@@ -305,3 +305,102 @@ func TestMaintainerPolicyAskTellsTheOwnerOncePerHead(t *testing.T) {
 		t.Fatalf("question not moved to %s: comments %v, edits %v", at, h.api.comments, h.api.commentEdits)
 	}
 }
+
+// askHarness is a maintainer's due adoption under maintainer_policy: ask with
+// its question just put. pass observes the same head again after the wait.
+func askHarness(t *testing.T, policy StageLabelPolicy, presence *ContributorPresence) (*adoptHarness, func(time.Duration, ...string) stagelabels.Record) {
+	t.Helper()
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, policy)
+	t.Cleanup(done)
+	h.adopt.permissions = map[string]string{"mallory": "admin"}
+	h.adopt.allowMaintainerEdits(7, true)
+	h.sink.presence = presence
+	pass := func(after time.Duration, extra ...string) stagelabels.Record {
+		h.clock.advance(after)
+		labels := append([]string{maintainerLabels072, "role/contributor", "author/clanker"}, extra...)
+		h.observe(adoptPR(7, "aaa", labels...), "check-failing:unit")
+		rec, _ := h.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7))
+		return rec
+	}
+	h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+	if rec := pass(2 * time.Hour); rec.AdoptAskedHead != "aaa" || rec.AdoptedHead != "" {
+		t.Fatalf("setup: not asked: %+v", rec)
+	}
+	return h, pass
+}
+
+// hivecommons/hive#27407: `hold` stops the takeover before and after the
+// deadline, for as long as the label is on.
+func TestMaintainerPolicyAskHoldBlocksTheDeadline(t *testing.T) {
+	_, pass := askHarness(t, maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk), nil)
+	for _, after := range []time.Duration{time.Minute, 3 * time.Hour} {
+		if rec := pass(after, "hold"); rec.AdoptedHead != "" {
+			t.Fatalf("adopted over hold after %s: %+v", after, rec)
+		}
+	}
+	if rec := pass(time.Minute); rec.AdoptedHead != "aaa" {
+		t.Fatalf("not adopted once the hold came off past the deadline: %+v", rec)
+	}
+}
+
+// An online author's question stays open for the online grace, not the
+// shorter offline wait.
+func TestMaintainerPolicyAskGivesAnOnlineAuthorTheOnlineWait(t *testing.T) {
+	_, pass := askHarness(t, maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk), &ContributorPresence{Registered: true, Online: true})
+	if rec := pass(2*time.Hour - time.Minute); rec.AdoptedHead != "" {
+		t.Fatalf("adopted before the online wait ran out: %+v", rec)
+	}
+	if rec := pass(2 * time.Minute); rec.AdoptedHead != "aaa" {
+		t.Fatalf("not adopted after the online wait: %+v", rec)
+	}
+}
+
+// Past the deadline, an unreadable permission defers instead of adopting.
+func TestMaintainerPolicyAskDefersOnUnreadablePermission(t *testing.T) {
+	h, pass := askHarness(t, maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk), nil)
+	h.adopt.failPermission = true
+	if rec := pass(maintainerPermTTL + 3*time.Hour); rec.AdoptedHead != "" {
+		t.Fatalf("adopted on an unreadable permission: %+v", rec)
+	}
+	h.adopt.failPermission = false
+	if rec := pass(time.Minute); rec.AdoptedHead != "aaa" {
+		t.Fatalf("not adopted after the read recovered: %+v", rec)
+	}
+}
+
+// adoption.ask_wait replaces the author's waits with its own deadline, and
+// "0" removes the deadline (hivecommons/hive#27407).
+func TestMaintainerPolicyAskWait(t *testing.T) {
+	policy := maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk)
+	policy.AdoptAskWait = 24 * time.Hour
+	h, pass := askHarness(t, policy, nil)
+	at := h.clock.now().Add(24 * time.Hour).UTC().Format(markerHistoryTimeLayout)
+	if asks := adoptionAskComments(h.api); len(asks) != 1 || !strings.Contains(asks[0], at) {
+		t.Fatalf("question does not name %s: %v", at, asks)
+	}
+	if rec := pass(23 * time.Hour); rec.AdoptedHead != "" {
+		t.Fatalf("adopted before ask_wait ran out: %+v", rec)
+	}
+	if rec := pass(2 * time.Hour); rec.AdoptedHead != "aaa" {
+		t.Fatalf("not adopted after ask_wait: %+v", rec)
+	}
+
+	policy.AdoptAskWait = config.AdoptionAskWaitForever
+	h, pass = askHarness(t, policy, nil)
+	if asks := adoptionAskComments(h.api); len(asks) != 1 || !strings.Contains(asks[0], "waits for your answer") {
+		t.Fatalf("question promises a deadline: %v", asks)
+	}
+	if rec := pass(30 * 24 * time.Hour); rec.AdoptedHead != "" {
+		t.Fatalf("adopted with no deadline: %+v", rec)
+	}
+}
+
+func TestAdoptionAskWaitSetting(t *testing.T) {
+	for in, want := range map[string]time.Duration{
+		"": 0, "soon": 0, "-1h": 0, "24h": 24 * time.Hour, "0": config.AdoptionAskWaitForever, " 0s ": config.AdoptionAskWaitForever,
+	} {
+		if got := (config.StageAdoptionConfig{AskWait: in}).EffectiveAskWait(); got != want {
+			t.Errorf("EffectiveAskWait(%q) = %s, want %s", in, got, want)
+		}
+	}
+}

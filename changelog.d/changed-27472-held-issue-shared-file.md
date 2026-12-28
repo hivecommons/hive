@@ -1,1 +1,0 @@
-- An agent's pull request that says which issue it is for is no longer refused because it changes a file mentioned by another issue that was left for outside help and is held by someone else; a pull request that names no issue is still refused, so a contributor's work stays protected (#27472).

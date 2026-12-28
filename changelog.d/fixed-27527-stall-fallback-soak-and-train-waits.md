@@ -1,1 +1,0 @@
-- The stall fallback no longer labels a pull request `needs-human` while it only waits out its pre-merge soak or its turn in the merge train; an approved, green pull request was parked for a person although the hive would have merged it by itself ([#27527](https://github.com/hivecommons/hive/issues/27527)).
