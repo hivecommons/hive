@@ -939,10 +939,11 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 	}
 	if (stage == stagelabels.NeedsAuthor || stage == stagelabels.ReturnedToContributor) && strings.TrimSpace(reason) == stagelabels.LaneReasonHiveSignoffAttribution {
 		commits, _, _ := rec.DCOHiveCommitsFor(head)
-		clause = hiveSignedCommitsAre(commits) + " signed by the hive's bot, not by " + who + "; make it their own commit and credit the bot as Co-authored-by"
+		own := "it their own commit"
 		if len(commits) > 1 {
-			clause = hiveSignedCommitsAre(commits) + " signed by the hive's bot, not by " + who + "; make them their own commits and credit the bot as Co-authored-by"
+			own = "them their own commits"
 		}
+		clause = hiveSignedCommitsAre(commits) + " signed by the hive's bot, not by " + who + "; make " + own + " and credit the bot as Co-authored-by"
 	}
 	switch stage {
 	case stagelabels.Excluded:

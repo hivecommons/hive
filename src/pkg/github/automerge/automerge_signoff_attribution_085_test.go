@@ -413,7 +413,7 @@ func TestAuthorCarriedHiveCommitGoesBackToAuthor(t *testing.T) {
 	if len(asks) != 1 {
 		t.Fatalf("comments = %q, want one author note", api.comments)
 	}
-	for _, want := range []string{"(`c0`)", "git rebase -i c0^", "Co-authored-by", "git commit --amend --reset-author -s"} {
+	for _, want := range []string{"(`c0`)", "git rebase -i c0^", `sed '/\[bot\]/s/^Signed-off-by:/Co-authored-by:/'`, "git commit --amend --reset-author -s"} {
 		if !strings.Contains(asks[0], want) {
 			t.Fatalf("author note missing %q:\n%s", want, asks[0])
 		}

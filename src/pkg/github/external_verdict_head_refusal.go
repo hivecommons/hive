@@ -46,8 +46,8 @@ func externalVerdictRedHead(failingGating []string) bool {
 // give first. ok is false when none applies.
 //
 // The red read differs in freshness only: the queue entry carries the last
-// enumeration's FailingGatingChecks, the route reads the checks live. Both
-// apply externalVerdictRedHead to the same PullRequest.FailingGatingChecks
+// enumeration's ReviewBlockingChecks, the route reads the checks live. Both
+// apply externalVerdictRedHead to the same PullRequest.ReviewBlockingChecks
 // rule, so a head the lane withholds as red is one the route refuses until
 // its checks change, and the next enumeration lifts the withhold.
 func (c *Client) ExternalVerdictHeadRefusal(login string, e ReviewQueueEntry) (ExternalVerdictStatus, bool) {

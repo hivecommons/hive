@@ -511,9 +511,9 @@ func hiveCommitList(commits []string) string {
 }
 
 // resignHiveCommitCommand makes the checked-out commit the author's own:
-// authored and signed off by them, with every other sign-off on it turned
-// into credit.
-const resignHiveCommitCommand = "git log -1 --format=%B | sed 's/^Signed-off-by:/Co-authored-by:/' | git commit --amend --reset-author -s -F -"
+// authored and signed off by them, with a bot's sign-off on it turned into
+// credit. A person's sign-off is their own DCO certification and stays.
+const resignHiveCommitCommand = `git log -1 --format=%B | sed '/\[bot\]/s/^Signed-off-by:/Co-authored-by:/' | git commit --amend --reset-author -s -F -`
 
 // signoffResignSteps is signoffResetCommand for known commits: it rewrites
 // only the hive's, so the rest of the branch keeps its authorship.
