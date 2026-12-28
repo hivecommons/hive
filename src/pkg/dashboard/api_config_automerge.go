@@ -44,6 +44,9 @@ func (s *Server) autoMergeSectionResponseWithBots(cfg *config.Config) map[string
 		}
 	}
 	resp["bot_authors"] = botAuthorCatalogue(cfg.AutoMerge, discovered)
+	// What the merge engine does with the train pull request right now, beside
+	// the saved setting (stage_tracker_merge_train_mode.go).
+	resp["train_pull_request_live"] = s.trainPullRequestLive(cfg.AutoMerge.TrainPullRequest.Enabled)
 	return resp
 }
 

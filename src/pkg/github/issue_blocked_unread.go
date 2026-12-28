@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // What a restart forgets about a blocked issue (hivecommons/hive#27354).
@@ -79,6 +81,38 @@ func (c *Client) BlockedReasonUnread(repo string, number int, now time.Time) boo
 		return false
 	}
 	return c.blockedScans.unread(blockedScanKey(repo, number), now)
+}
+
+// blockedScannedSinceStart reports that the sweep has read repo#number's comments in
+// this process, however long ago it started.
+func (c *Client) blockedScannedSinceStart(repo string, number int) bool {
+	if c == nil {
+		return false
+	}
+	c.blockedScans.mu.Lock()
+	defer c.blockedScans.mu.Unlock()
+	return c.blockedScans.scanned[blockedScanKey(repo, number)]
+}
+
+// keepRecordedBlockedReason returns the reason the stage record should carry
+// for a blocked issue: reason, unless it is the bare `blocked` only because
+// this process has not read the issue's comments yet, and the record on disk
+// still names what the issue waits for. The stage record is the one place a
+// comment-held reason survives a restart (stageTrackerBlockedReasonSource reads
+// it back), and the first enumeration after a restart, which runs before the
+// blocked sweep, used to overwrite it with the bare label: the row then read
+// "Blocked, and nobody recorded why" for a reason that was on record
+// (hivecommons/hive#27631). Once the sweep has read the comments, a bare reason
+// is the truth (the marker is gone) and it is recorded. An issue the sweep
+// never reaches keeps its recorded reason for as long as it stays blocked.
+func (c *Client) keepRecordedBlockedReason(store *stagelabels.Store, key, repo string, number int, reason string) string {
+	if store == nil || !IsBareBlockedReason(reason) || c.blockedScannedSinceStart(repo, number) {
+		return reason
+	}
+	if rec, ok := store.Get(key); ok && IsBlockedIssueReason(rec.Reason) && !IsBareBlockedReason(strings.TrimSpace(rec.Reason)) {
+		return rec.Reason
+	}
+	return reason
 }
 
 // IsBareBlockedReason reports a blocked reason that names nothing: the label

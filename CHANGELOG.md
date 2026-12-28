@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.4)
+
+### Changed
+
+- The hive image bundles Quorum v0.8.0 (was v0.7.5), so `meetings.transcribe_model` and `meetings.tts_model` now reach a bundle that reads them: an operator whose transcription or TTS URL is an OpenAI-compatible gateway in front of a local model can name that model. The release also brings Quorum's join notice (hive keeps it off and posts its own consent notice), `GET /readyz`, the schedule tools and the Discord audio-path rewrite, checked end to end with the betty-sim realistic batteries before the release. Six new non-secret Quorum settings now pass from hive's environment to the Quorum pod: `QUORUM_DISCORD_COMMAND_NAME`, `QUORUM_DISCORD_GATEWAY_GRACE_S`, `QUORUM_MAX_MEETINGS`, `QUORUM_METRICS_WATCH_S`, `QUORUM_SCHEDULE_MAX_PENDING` and `QUORUM_VEXA_RESYNC_RETRY_MS`. A hive that set `meetings.quorum.binary` to run a newer bundle by hand should remove that override once it runs this image, because the override keeps winning over the image ([#27113](https://github.com/hivecommons/hive/issues/27113)).
+
 ## 2026-12-28 (v6.453.3)
 
 ### Fixed
