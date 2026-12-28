@@ -1,1 +1,0 @@
-- Operations: the "Acting as" menu on a contributor card can now set the role of just that relay, or of all of the contributor's relays; before, choosing a role on one card changed every relay of that person (#27544).
