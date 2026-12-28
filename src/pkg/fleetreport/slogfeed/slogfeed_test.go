@@ -1379,6 +1379,46 @@ func TestGitHubUpstreamUnavailableLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #27657: a Forgejo, Gitea or GitLab 502/503/504 fails one enumeration pass and
+// is retried on the next. One pass logs it twice (per repo, then for the whole
+// hive), and neither line is a hive defect.
+func TestForgeUpstreamUnavailableLogsWithoutFleetReport(t *testing.T) {
+	const (
+		repoMsg = "forge enumeration failed for repo; skipping it this pass (marked stale)"
+		allMsg  = "failed to enumerate actionable items"
+		forgejo = "listing issues for guinea-pig: forgejo: list issues for \"o/guinea-pig\": forgejo API /repos/o/guinea-pig/issues returned status 503: <html>\n  <head>..."
+		gitlab  = `listing issues for widget: gitlab: list issues for "o/widget": gitlab API /projects/o%2Fwidget/issues returned status 503: upstream down`
+	)
+	for _, cause := range []string{forgejo, gitlab} {
+		for _, code := range []string{"502", "503", "504"} {
+			err := errors.New(strings.Replace(cause, "status 503", "status "+code, 1))
+			logger, seen, out := newFeed(t)
+			for range 5 {
+				logger.Warn(repoMsg, "repo", "guinea-pig", "error", err)
+				logger.Error(allMsg, "error", fmt.Errorf("all 1 repos failed to enumerate on their forge (last error: %w)", err))
+			}
+			if len(*seen) != 0 {
+				t.Errorf("forge %s was observed for fleet reporting: %+v", code, *seen)
+			}
+			if n := strings.Count(out.String(), "\n"); n != 10 {
+				t.Errorf("wrapped handler saw %d records for %s, want 10", n, code)
+			}
+		}
+	}
+
+	logger, seen, _ := newFeed(t)
+	for _, cause := range []string{
+		"forgejo API /repos/o/r/issues returned status 500: internal error",
+		"forgejo API /repos/o/r/issues returned status 401: token is invalid",
+		"forgejo API /repos/o/r/issues/503 returned status 404: not found",
+	} {
+		logger.Error(allMsg, "error", errors.New(cause))
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("other forge failures must stay reportable, observed %+v", *seen)
+	}
+}
+
 // #20853: the GitHub client serving a repo's last-good snapshot after a
 // transient enumeration failure (here a refused connection) has already
 // handled the failure, so it is not reported as unclassified.
