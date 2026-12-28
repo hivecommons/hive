@@ -34,13 +34,22 @@ func TestSecurityReadOnlyScopesReleaseRefusedShapes(t *testing.T) {
 	cases := []struct {
 		name  string
 		tweak func(in *Input)
+		// keepsToday: the shape was never a security hand-off, so the
+		// security gate never parked it and the head keeps today's answer
+		// — the reversible default approves a green head — instead of
+		// keeping the park. The case proves only that the release is not
+		// this rule's.
+		keepsToday bool
 	}{
 		{name: "no proved additions", tweak: func(in *Input) { in.SecurityReadOnlyScopes = nil }},
 		{name: "security not the sole holdout", tweak: func(in *Input) { in.SecuritySoleHoldout = false }},
-		{name: "not security-routed at all", tweak: func(in *Input) {
+		// The proof stays set: even a proved read-only diff earns no
+		// release when the security review did not route the head to a
+		// person. Without the routing the head falls through to the
+		// ordinary rules, exactly as before the opt-in.
+		{name: "not security-routed at all", keepsToday: true, tweak: func(in *Input) {
 			in.SecurityRequiresPerson = false
 			in.SecuritySoleHoldout = false
-			in.SecurityReadOnlyScopes = nil
 		}},
 		{name: "checks not green", tweak: func(in *Input) { in.CIGreen = false }},
 		{name: "DCO missing", tweak: func(in *Input) { in.DCOMissing = true }},
@@ -55,7 +64,19 @@ func TestSecurityReadOnlyScopesReleaseRefusedShapes(t *testing.T) {
 				SecurityReadOnlyScopes: []string{"actions: read"}}
 			tc.tweak(&in)
 			d := Run(in)
-			if d.Rule == RuleSecurityReadOnlyScopes || d.Verdict == VerdictApprove {
+			if d.Rule == RuleSecurityReadOnlyScopes {
+				t.Fatalf("%s: the read-only-scopes release must not fire: %+v", tc.name, d)
+			}
+			if tc.keepsToday {
+				// A head the security review never routed to a person was
+				// never parked by it: it keeps today's reversible default,
+				// which approves a green head (hivecommons/hive#582).
+				if d.Rule != "default-release" || d.Verdict != VerdictApprove {
+					t.Fatalf("%s: keeps today's default-release approve, got %+v", tc.name, d)
+				}
+				return
+			}
+			if d.Verdict == VerdictApprove {
 				t.Fatalf("%s: must not be released: %+v", tc.name, d)
 			}
 			// Without the proof the head is a person's again, exactly as
