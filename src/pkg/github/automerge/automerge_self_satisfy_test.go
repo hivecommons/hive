@@ -57,6 +57,8 @@ func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 		{name: "closed", mutate: func(f *selfSatisfyFacts) { f.State = "closed" }, want: "not-open"},
 		{name: "draft", mutate: func(f *selfSatisfyFacts) { f.Draft = true }, want: "draft"},
 		{name: "missing base", mutate: func(f *selfSatisfyFacts) { f.BaseRef = "" }, want: "missing-base"},
+		{name: "open train pull request on the base", mutate: func(f *selfSatisfyFacts) { f.TrainPRHold = "train-pr:open#500" }, want: "train-pr:open#500"},
+		{name: "train pull requests unreadable", mutate: func(f *selfSatisfyFacts) { f.TrainPRHold = "train-pr:unknown" }, want: "train-pr:unknown"},
 		{name: "not default branch", mutate: func(f *selfSatisfyFacts) { f.BaseRef = "release-1" }, want: "not-default-branch"},
 		{name: "unknown default branch is rechecked later", mutate: func(f *selfSatisfyFacts) { f.DefaultBranch = "" }, want: ""},
 		{name: "contributor author", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/clanker"} }, want: "untrusted-author"},
@@ -130,6 +132,12 @@ type selfSatisfyTransport struct {
 	mu      sync.Mutex
 	calls   []selfSatisfyLabelCall
 	failAdd error
+	// trainPRs is what ListOpenTrainPullRequests answers: the open train
+	// pull requests on a base. failListTrain makes the listing fail, and
+	// listedTrainBases records the bases the pass asked about.
+	trainPRs         []*gh.PullRequest
+	failListTrain    error
+	listedTrainBases []string
 }
 
 func (t *selfSatisfyTransport) GoGitHub() *gh.Client   { return t.client.GoGitHub() }
@@ -155,6 +163,19 @@ func (t *selfSatisfyTransport) AddLabels(_ context.Context, repo string, number 
 	}
 	t.calls = append(t.calls, selfSatisfyLabelCall{Repo: repo, Number: number, Labels: append([]string(nil), labels...)})
 	return nil
+}
+
+// ListOpenTrainPullRequests is the train surface the pass asks about an
+// open train pull request on a base (hgithub.Client's method of the same
+// name, hivecommons/hive#27654).
+func (t *selfSatisfyTransport) ListOpenTrainPullRequests(_ context.Context, repo, base string) ([]*gh.PullRequest, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.listedTrainBases = append(t.listedTrainBases, repo+"#"+base)
+	if t.failListTrain != nil {
+		return nil, t.failListTrain
+	}
+	return append([]*gh.PullRequest(nil), t.trainPRs...), nil
 }
 
 type selfSatisfyPRSpec struct {

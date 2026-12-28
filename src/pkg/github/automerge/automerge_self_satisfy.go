@@ -36,6 +36,11 @@ package automerge
 //     (hivecommons/hive#24363);
 //   - the repository's auto-merge is on and the PR carries no
 //     needs-owner-merge label: a person's merge keeps a person's labels;
+//   - no train pull request is open on the PR's base: the train's own
+//     landing owns the base while its proof runs, and a Tide merge of any
+//     pull request on that base — a member, a sibling, the train pull
+//     request itself — moves the base and throws the running checks away
+//     (hivecommons/hive#27654);
 //   - the PR carries no size/xl or size/xxl label: an oversize change stays
 //     a person's call even from a trusted lane (hivecommons/hive#24266);
 //   - Tide reports a `tide` status on the head: a repository that merges
@@ -265,6 +270,13 @@ type selfSatisfyFacts struct {
 	// AllowReviewPending admits stage/050-review-pending alongside
 	// 080/095/100 (governor.merge_gate_self_satisfy_stage_050).
 	AllowReviewPending bool
+	// TrainPRHold is the open-train hold on the PR's base: the
+	// `train-pr:open#<n>` reason while a train pull request is open on it,
+	// `train-pr:unknown` when the repository cannot say, "" when the base
+	// is clear. Any pull request on a held base — the train's own
+	// included — must wait: Tide merging it moves the base and voids the
+	// train's proof (hivecommons/hive#27654).
+	TrainPRHold string
 	// Verdict is the recorded aggregate for the PR. VerdictResolved is true
 	// when a resolver is installed and returned a verdict for this PR; the
 	// pass then decides the approval question from it instead of the stage
@@ -389,6 +401,16 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	base := strings.TrimSpace(f.BaseRef)
 	if base == "" {
 		return "missing-base"
+	}
+	// An open train pull request on the base owns the base's landing: Tide
+	// merging any pull request on it — the train's members and siblings,
+	// the train pull request itself — moves the base and voids the proof
+	// the train is running, so nothing on the base is labelled until the
+	// train has landed or was closed (hivecommons/hive#27654). This comes
+	// before every other gate: the hold does not depend on the PR's own
+	// trust, stage or soak, only on its base.
+	if f.TrainPRHold != "" {
+		return f.TrainPRHold
 	}
 	// When the default branch is unknown the caller has only the list payload;
 	// it re-checks on the fresh read, which carries base.repo.default_branch.
@@ -586,6 +608,55 @@ func (c *Engine) selfSatisfyTideGates(ctx context.Context, owner, repo, headSHA 
 	}
 }
 
+// selfSatisfyTrainLister is the train surface the pass asks for the open
+// train pull requests on a base (hgithub.Client.ListOpenTrainPullRequests).
+type selfSatisfyTrainLister interface {
+	ListOpenTrainPullRequests(ctx context.Context, repo, base string) ([]*gh.PullRequest, error)
+}
+
+// selfSatisfyTrainPRHold resolves the open-train hold on owner/repo#base:
+// `train-pr:open#<n>` while a train pull request is open on the base,
+// `train-pr:unknown` when the repository cannot say, "" when the base is
+// clear. The engine's own session record is not consulted — a train a
+// restart, or a lane pass the merge budget stopped short of the
+// repository, has not adopted back yet is open on GitHub all the same,
+// and GitHub is the ledger the adoption itself reads, so the base is
+// asked directly (hivecommons/hive#27654). The train pull request setting
+// gates the ask: a base it does not cover can hold no train of this
+// hive's, and a hive that never enabled it pays nothing.
+func (c *Engine) selfSatisfyTrainPRHold(ctx context.Context, owner, repo, base string) string {
+	base = strings.TrimSpace(base)
+	if c == nil || base == "" {
+		return ""
+	}
+	full := owner + "/" + repo
+	if !c.trainPRPolicy().baseAllowed(full, base) {
+		return ""
+	}
+	lister, ok := c.transport.(selfSatisfyTrainLister)
+	if !ok {
+		return ""
+	}
+	prs, err := lister.ListOpenTrainPullRequests(ctx, full, base)
+	if err != nil {
+		// Refusing to label is the safe direction: the base cannot be
+		// proven clear, and labelling on it is exactly what voids a
+		// running train.
+		c.warn("self-satisfy merge gate could not list the train pull requests", "repo", full, "base", base, "error", err)
+		return "train-pr:unknown"
+	}
+	number := 0
+	for _, pr := range prs {
+		if pr != nil && pr.GetNumber() > number {
+			number = pr.GetNumber() // the newest attempt is the open train, as adoption reads it
+		}
+	}
+	if number == 0 {
+		return ""
+	}
+	return trainPROpenBaseReason(number)
+}
+
 // selfSatisfyLabelsRemovedSince reports whether an account other than the App
 // removed `lgtm` or `approved` after the App applied one of them at or after
 // headPushedAt, i.e. on the current head. A person (or a bot such as Prow's
@@ -690,6 +761,25 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			continue
 		}
 		swept = append(swept, displayRepo)
+		// While a train pull request is open on a base, no pull request on
+		// that base — the train's own included — may be handed to Tide:
+		// Tide merges it, the base moves and the train's running proof is
+		// thrown away (hivecommons/hive#27654). The hold is resolved once
+		// per base per pass and shared by the cheap pre-filter and the
+		// fresh read.
+		trainHolds := map[string]string{}
+		trainHold := func(base string) string {
+			base = strings.TrimSpace(base)
+			if base == "" {
+				return ""
+			}
+			if reason, ok := trainHolds[base]; ok {
+				return reason
+			}
+			reason := c.selfSatisfyTrainPRHold(ctx, owner, repo, base)
+			trainHolds[base] = reason
+			return reason
+		}
 		for _, listed := range prs {
 			if result.Applied >= maxPerPass {
 				break
@@ -713,6 +803,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				HeadSHA:            listed.GetHead().GetSHA(),
 				LastAppliedHead:    c.selfSatisfyLastApplied(owner, repo, number),
 				AllowReviewPending: policy.Stage050,
+				TrainPRHold:        trainHold(listed.GetBase().GetRef()),
 			}
 			if d := listed.GetBase().GetRepo().GetDefaultBranch(); d != "" {
 				pre.DefaultBranch = d
@@ -760,6 +851,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				Mergeable:          pr.Mergeable,
 				RequireMergeable:   true,
 				AllowReviewPending: policy.Stage050,
+				TrainPRHold:        trainHold(pr.GetBase().GetRef()),
 			}
 			if policy.Verdict != nil {
 				if v, ok := policy.Verdict(displayRepo, number, head, review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody())); ok {

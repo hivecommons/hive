@@ -403,6 +403,14 @@ func trainPROpenReason(number, position, size int) string {
 	return fmt.Sprintf("%s:open#%d:%d/%d", prstage.AutoMergeReasonTrainPRPrefix, number, position, size)
 }
 
+// trainPROpenBaseReason is the base-level hold while a train pull request
+// is open on a base, with no member position: the reason a pass that is
+// not the train's own reports for any pull request on that base, the
+// train pull request's own included (hivecommons/hive#27654).
+func trainPROpenBaseReason(number int) string {
+	return fmt.Sprintf("%s:open#%d", prstage.AutoMergeReasonTrainPRPrefix, number)
+}
+
 // trainPRMergedReason is the one-pass reason after the train pull
 // request merged its members.
 func trainPRMergedReason(number int) string {
