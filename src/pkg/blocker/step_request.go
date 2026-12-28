@@ -102,7 +102,7 @@ func requestable(step HiveStep) bool {
 // the OWNERS change") asks for something else and stays a person's. Keep the
 // pieces in sync with HIVE_STEP_* in bin/contributor-relay.js.
 const (
-	stepWhoPart    = `(?:(?:(?:a|an|the|some) )?(?:maintainer|person|owner|human|hive|someone|somebody) (?:must|has to|needs to|should) |please )?`
+	stepActorPart  = `(?:(?:(?:a|an|the|some) )?(?:maintainer|person|owner|human|hive|someone|somebody) (?:must|has to|needs to|should) |please )?`
 	stepRunPart    = `(?:(?:the|failed|failing|cancelled|canceled|timed-out|live) )*(?:ci|checks?|jobs?|workflows?(?: runs?)?|pipelines?|builds?)`
 	stepNeedsPart  = `(?:must|needs? to|has to|have to|should) be `
 	stepHeadPart   = `(?:the |this )?(?:branch|pull request|head)`
@@ -111,15 +111,15 @@ const (
 	stepAfterPart  = `(?: on (?:github|the pull request|this pull request|#\d+))?` +
 		`(?:,? (?:and|but) (?:i|my session|this session) (?:may not|cannot|can't|could not|am not allowed to|is not allowed to) (?:push|do it|do that|re-?run it|re-?run them|rebase it))?[.!]?`
 
-	rerunAsk = stepWhoPart + `re-?(?:run|start|trigger|kick) ` + stepRunPart +
+	rerunAsk = stepActorPart + `re-?(?:run|start|trigger|kick) ` + stepRunPart +
 		`|` + stepRunPart + ` ` + stepNeedsPart + `re-?(?:run|started|triggered|kicked)` +
 		`|(?:` + stepRunPart + ` )?needs? a re-?run` +
-		`|(?:` + stepWhoPart + `(?:post|comment) )?/retest`
-	rebaseAsk = stepWhoPart + `rebase ` + stepHeadPart + `(?: ` + stepBasePart + `)?` +
+		`|(?:` + stepActorPart + `(?:post|comment) )?/retest`
+	rebaseAsk = stepActorPart + `rebase ` + stepHeadPart + `(?: ` + stepBasePart + `)?` +
 		`|` + stepHeadPart + ` ` + stepNeedsPart + `(?:rebased(?: ` + stepBasePart + `)?|updated ` + stepBasePart + `)` +
-		`|` + stepWhoPart + `update (?:` + stepHeadPart + ` )?` + stepBasePart +
-		`|` + stepWhoPart + `merge (?:the )?base (?:branch )?in`
-	openPRAsk = stepWhoPart + `(?:open|create) (?:the|a) pull request (?:from|for) (?:the|my) (?:pushed )?branch` +
+		`|` + stepActorPart + `update (?:` + stepHeadPart + ` )?` + stepBasePart +
+		`|` + stepActorPart + `merge (?:the )?base (?:branch )?in`
+	openPRAsk = stepActorPart + `(?:open|create) (?:the|a) pull request (?:from|for) (?:the|my) (?:pushed )?branch` +
 		`|(?:the|my) branch (?:is|was) pushed,? (?:and|but) (?:i )?(?:cannot|could not|may not) open (?:the|a) pull request`
 )
 
