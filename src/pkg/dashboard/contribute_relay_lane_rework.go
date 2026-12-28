@@ -273,12 +273,12 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			}
 			continue
 		}
-		if row.FinishDraft {
-			// A relay already works the issue this draft covers.
-			if _, worked := h.draftIssueWorker(repo, row.Number); worked {
-				filtered[filterReworkClaimed]++
-				continue
-			}
+		// A relay already works the issue this pull request covers: one worker,
+		// whoever's draft it is, and also when a do-not-merge label parks a
+		// ready one (draft_worker_exclusivity.go).
+		if _, worked := h.draftIssueWorker(repo, row.Number); worked {
+			filtered[filterReworkClaimed]++
+			continue
 		}
 		if config.RepoMatchesAny(repo, row.Repo, cfg.Hub.DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++

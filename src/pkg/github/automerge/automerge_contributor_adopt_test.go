@@ -113,6 +113,10 @@ type adoptAPI struct {
 	deletedRefs []string
 	// failComments makes POST issues/n/comments answer 500.
 	failComments bool
+	// failIssueEvents makes GET issues/n/events answer 500 (the park-label
+	// authorship read); otherwise the route falls through to the stageAPI's
+	// issueEvents.
+	failIssueEvents bool
 }
 
 type adoptCommit struct {
@@ -130,6 +134,14 @@ func (a *adoptAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 	defer a.mu.Unlock()
 	path := r.URL.Path
 	switch {
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/issues/") && strings.HasSuffix(path, "/events"):
+		if a.failIssueEvents {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "scripted failure"})
+			return true
+		}
+		// Served by the stageAPI's issueEvents; fall through to it.
+		return false
 	case r.Method == http.MethodGet && path == "/repos/acme/widget/pulls":
 		out := a.openPRs
 		if out == nil {

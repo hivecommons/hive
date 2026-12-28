@@ -53,9 +53,10 @@
 #   kubectl apply -f sandbox-job-admission.yaml
 #
 # What it enforces on requests from that service account:
-#  - CREATE, UPDATE and DELETE only of Jobs named hive-kick-* and labelled
-#    app.kubernetes.io/managed-by=hive-kubejob. An UPDATE (the resume patch)
-#    must leave the pod template unchanged.
+#  - CREATE, UPDATE and DELETE only of Jobs named hive-kick-* or hive-quorum-*
+#    (the Quorum pod, #27251) and labelled app.kubernetes.io/managed-by=
+#    hive-kubejob. An UPDATE (the resume patch) must leave the pod template
+#    unchanged.
 #  - On CREATE, the rules above, and: no hostPort (the hostNetwork opt-in lifts
 #    this); no added capability, unmasked /proc, Unconfined seccomp or AppArmor
 #    profile (field or the older pod annotation), SELinux user, role or type
@@ -67,15 +68,45 @@
 #    the Job's name), never from a ConfigMap; pod labels only hive's own, the
 #    Job controller's, and the allowed ones.
 #
-# What it does NOT limit: the command, imagePullSecrets, node placement, the
-# runtime class, resources, pod annotations other than AppArmor's, and the value
-# of the hive.kubestellar.io/agent label. Do not write an egress allow rule that
-# trusts only that label.
+# A Job named hive-quorum-* is the Quorum pod (#27251), which a compromised
+# hive could otherwise shape into a kick Job that carries Quorum's egress
+# route. On top of the rules above, and with no exception:
+#  - exactly one container, no init containers, running hive's pinned Quorum
+#    command (node /usr/local/lib/quorum/quorum.mjs serve) with no args —
+#    NODE_OPTIONS and any other code-loading environment name is denied, only
+#    QUORUM_*, the proxy variables and TZ may be set, and only as plain values;
+#  - no lifecycle hooks or probes, whose exec handlers would run a second
+#    command in the pod;
+#  - volume mounts only of the Job's Secret, read-only at /etc/quorum, and of
+#    the scratch volume at /tmp, without a subPath, so nothing can be mounted
+#    over the pinned bundle;
+#  - volumes only of type emptyDir, and a Secret volume naming the Job's own
+#    Secret (the Job of the same name); no claims, no hostPath;
+#  - the reserved pod label hive.kubestellar.io/role: quorum is required, and
+#    a Job that is not a Quorum Job may not carry it — the operator's egress
+#    policy for Quorum selects pods by that label;
+#  - none of the namespace opt-ins apply: no host access, privileged mode,
+#    hostPath or service-account token, whatever a kick is allowed. A Quorum
+#    Job is also held to the sandbox-job-service-account annotation, like every
+#    other Job. Hive sets no service account on it, so it runs as default, and
+#    a namespace whose annotation names another account refuses it.
+#
+# What it does NOT limit: the command of a kick Job, imagePullSecrets, node
+# placement, the runtime class, resources, pod annotations other than
+# AppArmor's, and the value of the hive.kubestellar.io/agent label. Do not
+# write an egress allow rule that trusts only that label (the Quorum role
+# label above is the one reserved for it).
 #
 # Hive checks the policy is live: at boot and before kicks it sends a
 # server-side dry run of a Job named hive-job-admission-probe. Unless this
 # policy, by its name hive-sandbox-jobs, denies it, hive warns, or refuses the
-# kick when job.admission_policy is require. Keep the name. To check by hand, dry-run as hive's service account; it must
+# kick when job.admission_policy is require. Keep the name. Before it starts a
+# Quorum pod, hive also sends a server-side dry run of a Job named
+# hive-quorum-admission-probe, which is the Quorum Job itself with the pinned
+# command replaced, and requires this policy to deny it with the pinned-command
+# rule's own message — a copy of this policy from before the Quorum change
+# (#27251) denies it with the name rule instead, which fails the probe, so the
+# Quorum pod never starts against an outdated policy. To check by hand, dry-run as hive's service account; it must
 # be DENIED:
 #   kubectl create job probe -n <ns> --image=probe --dry-run=server \
 #     --as system:serviceaccount:<ns>:<sa>
@@ -102,10 +133,12 @@ spec:
       expression: "request.userInfo.username == variables.hiveUser"
     - name: notCreate
       expression: "request.operation != 'CREATE'"
+    - name: isQuorum
+      expression: "object.metadata.name.startsWith('hive-quorum-')"
     - name: newOwned
-      expression: "object.metadata.name.startsWith('hive-kick-') && has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'hive-kubejob'"
+      expression: "(object.metadata.name.startsWith('hive-kick-') || variables.isQuorum) && has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'hive-kubejob'"
     - name: oldOwned
-      expression: "oldObject.metadata.name.startsWith('hive-kick-') && has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels && oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'hive-kubejob'"
+      expression: "(oldObject.metadata.name.startsWith('hive-kick-') || oldObject.metadata.name.startsWith('hive-quorum-')) && has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels && oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'hive-kubejob'"
     - name: nsAnnotations
       expression: "has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}"
     - name: optIns
@@ -147,21 +180,21 @@ spec:
     - expression: >-
         !variables.fromHive ||
         ((request.operation == 'DELETE' || variables.newOwned) && (variables.notCreate == false || variables.oldOwned))
-      message: "hive's service account may only touch Jobs named hive-kick-* and labelled app.kubernetes.io/managed-by=hive-kubejob"
+      message: "hive's service account may only touch Jobs named hive-kick-* or hive-quorum-* and labelled app.kubernetes.io/managed-by=hive-kubejob"
     - expression: "!variables.fromHive || request.operation != 'UPDATE' || object.spec.template == oldObject.spec.template"
       message: "hive's service account may not change a Job's pod template"
     - expression: >-
         !variables.fromHive || variables.notCreate ||
-        ((!has(variables.podSpec.hostNetwork) || variables.podSpec.hostNetwork == false || 'hostNetwork' in variables.optIns) &&
-         (!has(variables.podSpec.hostPID) || variables.podSpec.hostPID == false || 'hostPID' in variables.optIns) &&
-         (!has(variables.podSpec.hostIPC) || variables.podSpec.hostIPC == false || 'hostIPC' in variables.optIns))
-      message: "a sandbox Job may not set hostNetwork, hostPID or hostIPC unless the namespace annotation hivecommons.dev/sandbox-job-allow lists it"
+        ((!has(variables.podSpec.hostNetwork) || variables.podSpec.hostNetwork == false || (!variables.isQuorum && 'hostNetwork' in variables.optIns)) &&
+         (!has(variables.podSpec.hostPID) || variables.podSpec.hostPID == false || (!variables.isQuorum && 'hostPID' in variables.optIns)) &&
+         (!has(variables.podSpec.hostIPC) || variables.podSpec.hostIPC == false || (!variables.isQuorum && 'hostIPC' in variables.optIns)))
+      message: "a sandbox Job may not set hostNetwork, hostPID or hostIPC unless the namespace annotation hivecommons.dev/sandbox-job-allow lists it (never for a Quorum Job)"
     - expression: >-
-        !variables.fromHive || variables.notCreate || 'hostNetwork' in variables.optIns ||
+        !variables.fromHive || variables.notCreate || (!variables.isQuorum && 'hostNetwork' in variables.optIns) ||
         variables.allContainers.all(c, !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))
-      message: "a sandbox Job may not set a hostPort unless the namespace annotation hivecommons.dev/sandbox-job-allow lists hostNetwork"
+      message: "a sandbox Job may not set a hostPort unless the namespace annotation hivecommons.dev/sandbox-job-allow lists hostNetwork (never for a Quorum Job)"
     - expression: >-
-        !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
+        !variables.fromHive || variables.notCreate || (!variables.isQuorum && 'privileged' in variables.optIns) ||
         (variables.allContainers.all(c, !has(c.securityContext) ||
            ((!has(c.securityContext.privileged) || c.securityContext.privileged == false) &&
             (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0) &&
@@ -173,64 +206,105 @@ spec:
            ((!has(variables.podSpec.securityContext.seccompProfile) || variables.podSpec.securityContext.seccompProfile.type != 'Unconfined') &&
             (!has(variables.podSpec.securityContext.appArmorProfile) || variables.podSpec.securityContext.appArmorProfile.type != 'Unconfined') &&
             (!has(variables.podSpec.securityContext.windowsOptions) || !has(variables.podSpec.securityContext.windowsOptions.hostProcess) || variables.podSpec.securityContext.windowsOptions.hostProcess == false))))
-      message: "a sandbox Job may not run a privileged container, add capabilities, unmask /proc, use an Unconfined profile or a HostProcess container unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+      message: "a sandbox Job may not run a privileged container, add capabilities, unmask /proc, use an Unconfined profile or a HostProcess container unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged (never for a Quorum Job)"
     - expression: >-
-        !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
+        !variables.fromHive || variables.notCreate || (!variables.isQuorum && 'privileged' in variables.optIns) ||
         variables.seLinuxOptions.all(o,
           (!has(o.type) || o.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']) &&
           (!has(o.user) || o.user == '') && (!has(o.role) || o.role == ''))
-      message: "a sandbox Job may not set an SELinux user, role or non-container type unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+      message: "a sandbox Job may not set an SELinux user, role or non-container type unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged (never for a Quorum Job)"
     - expression: >-
-        !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
+        !variables.fromHive || variables.notCreate || (!variables.isQuorum && 'privileged' in variables.optIns) ||
         !has(variables.podSpec.securityContext) || !has(variables.podSpec.securityContext.sysctls) ||
         size(variables.podSpec.securityContext.sysctls) == 0
-      message: "a sandbox Job may not set sysctls unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+      message: "a sandbox Job may not set sysctls unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged (never for a Quorum Job)"
     - expression: >-
-        !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
+        !variables.fromHive || variables.notCreate || (!variables.isQuorum && 'privileged' in variables.optIns) ||
         variables.podAnnotations.all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/') ||
           variables.podAnnotations[k] == 'runtime/default' || variables.podAnnotations[k].startsWith('localhost/'))
-      message: "a sandbox Job may not turn AppArmor off through a pod annotation unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+      message: "a sandbox Job may not turn AppArmor off through a pod annotation unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged (never for a Quorum Job)"
     - expression: >-
         !variables.fromHive || variables.notCreate ||
         (variables.probes.all(h, (!has(h.httpGet) || !has(h.httpGet.host) || h.httpGet.host == '') && (!has(h.tcpSocket) || !has(h.tcpSocket.host) || h.tcpSocket.host == '')) &&
          variables.hooks.all(h, (!has(h.httpGet) || !has(h.httpGet.host) || h.httpGet.host == '') && (!has(h.tcpSocket) || !has(h.tcpSocket.host) || h.tcpSocket.host == '')))
       message: "a sandbox Job may not set a host on a probe or lifecycle hook"
     - expression: >-
-        !variables.fromHive || variables.notCreate ||
+        !variables.fromHive || variables.notCreate || variables.isQuorum ||
         variables.podVolumes.all(v, has(v.emptyDir) ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName in variables.okClaims) ||
           (has(v.hostPath) && 'hostPath' in variables.optIns))
       message: "a sandbox Job may only mount emptyDir volumes and the claims in the namespace annotation hivecommons.dev/sandbox-job-claims (hostPath needs hivecommons.dev/sandbox-job-allow)"
     - expression: >-
-        !variables.fromHive || variables.notCreate ||
-        (has(variables.podSpec.serviceAccountName) && variables.podSpec.serviceAccountName != '' ? variables.podSpec.serviceAccountName : 'default') == variables.okServiceAccount
-      message: "a sandbox Job must run as the service account in the namespace annotation hivecommons.dev/sandbox-job-service-account (default when it is absent)"
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        variables.podVolumes.all(v, has(v.emptyDir) ||
+          (has(v.secret) && has(v.secret.secretName) && v.secret.secretName == object.metadata.name))
+      message: "a Quorum Job may only mount emptyDir volumes and the Secret of its own name"
     - expression: >-
-        !variables.fromHive || variables.notCreate || 'automountServiceAccountToken' in variables.optIns ||
+        !variables.fromHive || variables.notCreate || (!variables.isQuorum && 'automountServiceAccountToken' in variables.optIns) ||
         (has(variables.podSpec.automountServiceAccountToken) && variables.podSpec.automountServiceAccountToken == false)
-      message: "a sandbox Job must set automountServiceAccountToken: false unless the namespace annotation hivecommons.dev/sandbox-job-allow lists automountServiceAccountToken"
+      message: "a sandbox Job must set automountServiceAccountToken: false unless the namespace annotation hivecommons.dev/sandbox-job-allow lists automountServiceAccountToken (a Quorum Job always must)"
     - expression: >-
-        !variables.fromHive || variables.notCreate ||
+        !variables.fromHive || variables.notCreate || variables.isQuorum ||
         variables.allContainers.all(c,
           (!has(c.envFrom) || c.envFrom.all(e, has(e.secretRef) && !has(e.configMapRef) && e.secretRef.name in variables.okSecrets)) &&
           (!has(c.env) || c.env.all(e, !has(e.valueFrom) || (!has(e.valueFrom.configMapKeyRef) &&
             (!has(e.valueFrom.secretKeyRef) || e.valueFrom.secretKeyRef.name == object.metadata.name || e.valueFrom.secretKeyRef.name in variables.okSecrets)))))
       message: "a sandbox Job may only read environment from the Secrets in the namespace annotation hivecommons.dev/sandbox-job-secrets and its own bridge token Secret"
     - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        variables.allContainers.all(c,
+          !has(c.envFrom) &&
+          (!has(c.env) || c.env.all(e, !has(e.valueFrom) &&
+            (e.name.startsWith('QUORUM_') || e.name == 'TZ' ||
+             e.name in ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']))))
+      message: "a Quorum Job may set only QUORUM_*, proxy and TZ environment variables, as plain values"
+    - expression: >-
+        !variables.fromHive || variables.notCreate ||
+        (has(variables.podSpec.serviceAccountName) && variables.podSpec.serviceAccountName != '' ? variables.podSpec.serviceAccountName : 'default') == variables.okServiceAccount
+      message: "a sandbox Job must run as the service account in the namespace annotation hivecommons.dev/sandbox-job-service-account (default when it is absent)"
+    - expression: >-
         !variables.fromHive || variables.notCreate ||
         variables.allContainers.all(c, has(c.image) && variables.okImages.exists(i,
           i.endsWith('@*') ? c.image.startsWith(i.substring(0, size(i) - 1) + 'sha256:') : c.image == i))
       message: "a sandbox Job may only run the images in the namespace annotation hivecommons.dev/sandbox-job-images (exact references, or <repository>@* for any digest)"
     - expression: >-
-        !variables.fromHive || variables.notCreate ||
+        !variables.fromHive || variables.notCreate || variables.isQuorum ||
         ((!has(object.spec.manualSelector) || object.spec.manualSelector == false) &&
          'app.kubernetes.io/managed-by' in variables.podLabels && variables.podLabels['app.kubernetes.io/managed-by'] == 'hive-kubejob' &&
          'hive.kubestellar.io/job' in variables.podLabels && variables.podLabels['hive.kubestellar.io/job'] == object.metadata.name &&
+         !('hive.kubestellar.io/role' in variables.podLabels) &&
          variables.podLabels.all(k,
            k in ['app.kubernetes.io/managed-by', 'hive.kubestellar.io/job', 'hive.kubestellar.io/agent',
                  'controller-uid', 'job-name', 'batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name'] ||
            (k + '=' + variables.podLabels[k]) in variables.okPodLabels))
-      message: "a sandbox Job's pods may only carry hive's own labels and the key=value labels in the namespace annotation hivecommons.dev/sandbox-job-pod-labels"
+      message: "a sandbox Job's pods may only carry hive's own labels and the key=value labels in the namespace annotation hivecommons.dev/sandbox-job-pod-labels, and never the Quorum role label"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        ((!has(object.spec.manualSelector) || object.spec.manualSelector == false) &&
+         'app.kubernetes.io/managed-by' in variables.podLabels && variables.podLabels['app.kubernetes.io/managed-by'] == 'hive-kubejob' &&
+         'hive.kubestellar.io/job' in variables.podLabels && variables.podLabels['hive.kubestellar.io/job'] == object.metadata.name &&
+         'hive.kubestellar.io/role' in variables.podLabels && variables.podLabels['hive.kubestellar.io/role'] == 'quorum' &&
+         variables.podLabels.all(k,
+           k in ['app.kubernetes.io/managed-by', 'hive.kubestellar.io/job', 'hive.kubestellar.io/role',
+                 'controller-uid', 'job-name', 'batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name']))
+      message: "a Quorum Job's pods must carry hive's own labels and the Quorum role label hive.kubestellar.io/role: quorum, and no others"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        (size(variables.podSpec.containers) == 1 && !has(variables.podSpec.initContainers) &&
+         variables.podSpec.containers[0].command == ['node', '/usr/local/lib/quorum/quorum.mjs', 'serve'] &&
+         (!has(variables.podSpec.containers[0].args) || size(variables.podSpec.containers[0].args) == 0))
+      message: "a Quorum Job may run only the pinned command node /usr/local/lib/quorum/quorum.mjs serve, in one container, with no init containers"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        variables.allContainers.all(c, !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe))
+      message: "a Quorum Job may not set lifecycle hooks or probes, which could run another command"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        variables.allContainers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m,
+          (!has(m.subPath) || m.subPath == '') && (!has(m.subPathExpr) || m.subPathExpr == '') &&
+          ((m.name == 'quorum-secrets' && m.mountPath == '/etc/quorum' && has(m.readOnly) && m.readOnly == true) ||
+           (m.name == 'quorum-tmp' && m.mountPath == '/tmp'))))
+      message: "a Quorum Job may mount only quorum-secrets read-only at /etc/quorum and quorum-tmp at /tmp, without a subPath"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -537,6 +537,11 @@
     }
 
     function restoreScrollAnchor(anchor) {
+      // A reload place is being put back (tracker-reload-place.js): it holds
+      // the window where the reader was until the page is populated or they
+      // scroll, so an anchor captured before it moved the window only fights
+      // it.
+      if (typeof hamReloadPlacePending === 'function' && hamReloadPlacePending()) return;
       // A sidebar or agent navigation is settling: ocSettleScroll owns the
       // scroll until its window ends, recomputing the target's document Y on
       // every frame. An anchor captured before the click measures the
@@ -819,10 +824,12 @@
             }
           });
         } else {
-          const savedSection = _ocSectionFromHash();
+          // A reload that returns to the reader's place keeps that place
+          // (tracker-reload-place.js): the section they were in is only made
+          // active, and it wins over the section in the address, which is
+          // the last section clicked in the sidebar, not where they were.
+          const savedSection = (typeof hamReloadPlaceSection === 'function' && hamReloadPlaceSection()) || _ocSectionFromHash();
           if (savedSection) {
-            // A reload that returns to a tracker row keeps that row
-            // (tracker-reload-place.js); the section is only made active.
             _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }

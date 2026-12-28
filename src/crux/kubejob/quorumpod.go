@@ -204,6 +204,12 @@ func (l *Launcher) StartQuorumPod(ctx context.Context, opts QuorumPodOptions) (*
 	if err != nil {
 		return nil, err
 	}
+	// Before anything is created, both admission policies must carry the
+	// Quorum rules and admit the Job this plan sends (#27251, slice 3); a
+	// copy from before the change denies hive-quorum-* objects outright.
+	if err := l.verifyQuorumAdmission(ctx, ns, plan); err != nil {
+		return nil, err
+	}
 	if err := l.takeOverQuorum(ctx, ns, plan); err != nil {
 		return nil, err
 	}

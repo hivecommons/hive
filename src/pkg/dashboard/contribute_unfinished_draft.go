@@ -27,6 +27,10 @@ const (
 	// without an update before the issue is handed out as "finish this pull
 	// request" work. It is twice the draft-first settle default.
 	unfinishedDraftQuietFor = 30 * time.Minute
+	// forkDraftMaxWithhold is the longest a fork's draft withholds its issue
+	// for a takeover, counted from when the draft was opened. The draft's
+	// author can move updated_at at will, but not this.
+	forkDraftMaxWithhold = 24 * time.Hour
 	// unfinishedDraftRESTCaller tags the one pull request read.
 	unfinishedDraftRESTCaller = "hive:contribute_unfinished_draft"
 	// unfinishedDraftPromptHeading opens the section the assignment prompt
@@ -45,6 +49,7 @@ type unfinishedDraftFacts struct {
 	Body      string
 	Labels    []string
 	URL       string
+	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
@@ -76,20 +81,30 @@ const (
 	// unfinishedDraftHeld: another worker was handed the draft itself as
 	// rework; nobody is handed the issue meanwhile.
 	unfinishedDraftHeld
+	// unfinishedDraftTakeover: a contributor's hive task left the draft on a
+	// branch of its fork, and the hive's takeover clock still runs on it.
+	// Nobody is handed the issue as fresh work meanwhile.
+	unfinishedDraftTakeover
 )
 
-// isUnfinishedTaskDraft reports whether f is a hive task's own unfinished
-// draft in repoFull (owner/name): open, a draft, on a branch of repoFull
-// itself, with the hive's identity footer or attribution trailer in its body,
+// isUnfinishedTaskDraft reports whether f is a hive task's draft
+// (isHiveTaskDraft) on a branch of repoFull itself, which another worker can
+// be told to finish.
+func isUnfinishedTaskDraft(repoFull string, f unfinishedDraftFacts) bool {
+	return strings.EqualFold(strings.TrimSpace(f.HeadRepo), strings.TrimSpace(repoFull)) && isHiveTaskDraft(repoFull, f)
+}
+
+// isHiveTaskDraft reports whether f is a hive task's own unfinished draft
+// into repoFull (owner/name), on a branch of repoFull or of a fork: open, a
+// draft, with the hive's identity footer or attribution trailer in its body,
 // not a draft-first draft, with no do-not-merge label other than prow's
 // work-in-progress label, and not held. A person's own draft has no hive
 // mark in its body and is never one.
-func isUnfinishedTaskDraft(repoFull string, f unfinishedDraftFacts) bool {
+func isHiveTaskDraft(repoFull string, f unfinishedDraftFacts) bool {
 	if !f.Open || !f.Draft || strings.TrimSpace(f.HeadRef) == "" {
 		return false
 	}
-	repoFull = strings.TrimSpace(repoFull)
-	if !strings.EqualFold(strings.TrimSpace(f.HeadRepo), repoFull) || !strings.EqualFold(strings.TrimSpace(f.BaseRepo), repoFull) {
+	if !strings.EqualFold(strings.TrimSpace(f.BaseRepo), strings.TrimSpace(repoFull)) {
 		return false
 	}
 	if ghpkg.HasDraftFirstMarker(f.Body) {
@@ -123,6 +138,7 @@ func unfinishedDraftFactsFromPR(pr *gh.PullRequest) unfinishedDraftFacts {
 		HeadRef:   pr.GetHead().GetRef(),
 		Body:      pr.GetBody(),
 		URL:       pr.GetHTMLURL(),
+		CreatedAt: pr.GetCreatedAt().Time,
 		UpdatedAt: pr.GetUpdatedAt().Time,
 	}
 	for _, label := range pr.Labels {
@@ -167,11 +183,16 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 	if !ok {
 		return nil, unfinishedDraftNone, nil
 	}
+	// Asked before the draft is read and whoever owns its branch: a draft on
+	// a contributor's fork is finished from the fix queue too.
+	if holder, held := h.draftFixHolder(repoFull, claim.PRNumber, now); held {
+		return &unfinishedDraft{Number: claim.PRNumber, URL: claim.PRURL, HeldBy: holder.Holder}, unfinishedDraftHeld, nil
+	}
 	facts, read, err := h.readUnfinishedDraftFacts(ctx, repoFull, claim.PRNumber)
 	if err != nil {
 		return nil, unfinishedDraftNone, fmt.Errorf("draft pull request #%d that covers the issue could not be read: %w", claim.PRNumber, err)
 	}
-	if !read || !isUnfinishedTaskDraft(repoFull, facts) || h.server.deps.GHClient.IsHeldLabels(facts.Labels) {
+	if !read || !isHiveTaskDraft(repoFull, facts) || h.server.deps.GHClient.IsHeldLabels(facts.Labels) {
 		return nil, unfinishedDraftNone, nil
 	}
 	prURL := strings.TrimSpace(facts.URL)
@@ -179,9 +200,12 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 		prURL = claim.PRURL
 	}
 	draft := &unfinishedDraft{Number: claim.PRNumber, URL: prURL, Branch: strings.TrimSpace(facts.HeadRef)}
-	if holder, held := h.draftFixHolder(repoFull, claim.PRNumber, now); held {
-		draft.HeldBy = holder.Holder
-		return draft, unfinishedDraftHeld, nil
+	if !isUnfinishedTaskDraft(repoFull, facts) {
+		// The sweep takes over no draft that is parked for a person.
+		if !hasLabelFold(facts.Labels, config.DefaultNeedsHumanLabel) && h.server.draftTakeoverPending(facts.CreatedAt, facts.UpdatedAt, now) {
+			return draft, unfinishedDraftTakeover, nil
+		}
+		return nil, unfinishedDraftNone, nil
 	}
 	if facts.UpdatedAt.IsZero() || now.Sub(facts.UpdatedAt) < unfinishedDraftQuietFor {
 		return draft, unfinishedDraftFresh, nil
@@ -190,6 +214,38 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 		return draft, unfinishedDraftCannotPush, nil
 	}
 	return draft, unfinishedDraftAdopt, nil
+}
+
+// draftTakeoverPending reports whether the hive may still take over a
+// contributor's draft that was opened at createdAt and last moved at movedAt:
+// the longest wait of automerge.DraftAdoption, plus unfinishedDraftQuietFor for
+// the sweep to stage it and a worker to be given it. After that the issue is
+// handed out again, so a draft the hive never takes over cannot keep its issue
+// from everybody. Neither can one that its author keeps moving:
+// forkDraftMaxWithhold, or that window when an operator set longer waits, ends
+// the hold however recent movedAt is. It is false when the hive takes no draft
+// over.
+func (s *Server) draftTakeoverPending(createdAt, movedAt, now time.Time) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil || movedAt.IsZero() {
+		return false
+	}
+	clock := s.stageTrackerAdoptionClock()
+	if !clock.Enabled || !s.deps.Config.Hub.DraftTakeoverEnabled() {
+		return false
+	}
+	// A heartbeat extends the offline wait by at most one more window.
+	wait := max(clock.GraceOnline, clock.GraceOffline, 2*clock.AdoptAfterOffline, clock.AdoptAfterUnregistered)
+	window := wait + unfinishedDraftQuietFor
+	if !createdAt.IsZero() && now.Sub(createdAt) >= max(forkDraftMaxWithhold, window) {
+		return false
+	}
+	return now.Sub(movedAt) < window
+}
+
+// unfinishedDraftTakeoverReason is the live-check refusal for an issue whose
+// draft is on a contributor's fork and still has its takeover clock running.
+func unfinishedDraftTakeoverReason(d unfinishedDraft) string {
+	return fmt.Sprintf("draft pull request #%d from a contributor's fork covers the issue; the hive hands that draft to a worker when nobody moves it, so the issue is not handed out as fresh work meanwhile", d.Number)
 }
 
 // unfinishedDraftFreshReason is the live-check refusal for an issue whose
@@ -218,6 +274,7 @@ func unfinishedDraftPromptSection(repoFull string, d unfinishedDraft) string {
 		"Where the issue's own steps tell you to start a new branch, to leave another agent's branch alone, or to open a pull request, this section replaces those steps: the existing branch and pull request #%[1]d are yours now. "+
 		"When the issue's steps say the pull request may be opened or marked ready, put the results in the existing pull request's body with 'gh pr edit %[1]d --repo %[4]s --body-file <file>' and then run 'gh pr ready %[1]d --repo %[4]s'. "+
 		"Never leave it as a draft when the work is done: a draft is not reviewed or merged. "+
+		"The one exception is a draft your own GitHub login did not open ('gh pr view %[1]d --repo %[4]s --json author' names who did): 'gh pr ready' is refused for it. Push the missing work, leave its description and its draft state alone, post the results and what is still owed in one comment on #%[1]d, and print 'HIVE_VERDICT: blocked — a person has to mark %[4]s#%[1]d ready' as the final line. "+
 		"If a gh command is refused with a message that tells you to stop and print no_work_needed because pull request #%[1]d already covers the issue, that message is about opening a second pull request and does not apply to finishing #%[1]d: do not print no_work_needed for it. "+
 		"If you cannot push to that branch (a permission or credential error), do not open another pull request: say what failed and end the task the way these instructions tell you to for a failure of your own environment.",
 		d.Number, d.URL, d.Branch, repoFull)
