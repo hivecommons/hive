@@ -377,12 +377,20 @@ func (h *ContributeWSHub) fixQueueRowClaimableBy(ctx context.Context, login, rep
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
 // access caches make that cheap.
 func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []fixqueue.Item) map[string]fixTake {
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
+	return h.takeableFixesCtx(ctx, target, items)
+}
+
+// takeableFixesCtx is takeableFixes under the caller's deadline: the rework
+// across-roles probe asks it once per idle preferred relay, so one shared
+// deadline keeps a slow forge from stretching a dispatch pass by as many
+// budgets as there are relays.
+func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *ContributorConnection, items []fixqueue.Item) map[string]fixTake {
 	if target == nil || target.profile == nil || len(items) == 0 {
 		return nil
 	}
 	login := target.profile.GitHubUsername
-	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
-	defer cancel()
 	now := time.Now()
 	var takeable map[string]fixTake
 	take := func(key string, t fixTake) {

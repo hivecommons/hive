@@ -113,6 +113,9 @@ type boot struct {
 	pendingReloadMu sync.Mutex
 	pendingReload   *config.Config
 	parkedSaveSeq   uint64
+	// parkedDashboardSeq is config.DashboardSaveSeq() at the same moment;
+	// guarded by pendingReloadMu.
+	parkedDashboardSeq uint64
 	// configSaveSeq and saveConfig default to config.SaveSeq and cfg.Save;
 	// tests replace them.
 	configSaveSeq func() uint64

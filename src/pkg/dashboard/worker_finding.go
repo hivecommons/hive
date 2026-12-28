@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -482,6 +483,28 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		it.workerFinding = finding
 		it.Caption, it.Actor = finding, "maintainer"
 		it.DecisionNeeded = decisionForWorkerFinding(*it, finding, done)
+		s.greyUncarriedDirection(it)
+	}
+}
+
+// greyUncarriedDirection turns off Send back on a pull request the decision
+// endpoint refuses a direction for (delegatedecision.DirectionCarrier). The
+// row's own author kind does not decide it: a registered contributor's pull
+// request reads clanker without the label the endpoint asks for. Like the
+// endpoint, it counts every account of the hive's own as the hive.
+func (s *Server) greyUncarriedDirection(it *StageTrackerItem) {
+	if it.Kind != "pr" || it.DecisionNeeded == nil {
+		return
+	}
+	names := s.deps.Config.Governor.Labels.Author.Names()
+	own := it.hiveAuthored || s.deps.GHClient.IsOwnAccountLogin(it.Author)
+	if delegatedecision.DirectionCarrier(delegatedecision.Input{Labels: it.Labels, HiveAuthored: own}, names) {
+		return
+	}
+	for i := range it.DecisionNeeded.Options {
+		if o := &it.DecisionNeeded.Options[i]; o.Action == decisionActionDirection {
+			o.Enabled, o.ReasonIfDisabled, o.Consequence = false, decisionWhyNoDirectionCarrier, ""
+		}
 	}
 }
 

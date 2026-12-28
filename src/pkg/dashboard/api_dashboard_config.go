@@ -339,6 +339,7 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	publishBefore := cfg.Dashboard.Sessions.PublishOrDefault()
+	config.MarkDashboardSave()
 	cfg.Dashboard = next
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after dashboard settings update", "error", err)

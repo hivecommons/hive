@@ -6,7 +6,23 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/effects"
 )
+
+// BranchUpdateAPIErrorNotApplied wraps a definite GitHub refusal of an
+// update-branch call (a rate limit, or a 4xx such as a merge conflict, an
+// already current branch or a missing permission) in effects.NotApplied, so
+// the mutation journal records NotApplied. A refusal repeats for as long as
+// the head and base stand; journaled Unknown, every retry of it was first
+// refused pending reconciliation and reported stuck (hivecommons/hive#27521).
+// Ambiguous failures (5xx, transport errors) are returned unchanged and stay
+// Unknown.
+func BranchUpdateAPIErrorNotApplied(err error) error {
+	if isDefiniteIssueWriteRefusal(err) {
+		return effects.NotApplied(err)
+	}
+	return MergeAPIErrorNotApplied(err)
+}
 
 // BranchUpdateFailure is the class of a refused update-branch call. The
 // automerge sweep and the hold guard's keep-mergeable update both read it.
