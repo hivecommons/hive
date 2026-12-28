@@ -131,12 +131,11 @@ HIVE_AGENT_ROLE=scanner just contribute-hive claude local
 ```
 
 `bin/clanker-run.sh` starts several runners at once and gives each its own
-instance name (the reviewer as farm workers; the scanner as a lane worker
-where the worker can confine an issue turn, the backend is `claude` and a
-worker token is readable, else as a relay, and `HIVE_CLANKER_ISSUE_ROLES=relay`
-always as a relay; the other issue roles always as relays, because the
-worker's issue turn runs one policy while the relay's payload carries the
-role's own prompt):
+instance name (the reviewer as farm workers; every issue role — scanner,
+quality, guide, ... — as a lane worker where the worker can confine an issue
+turn under the role's own policy, the backend is `claude` and a worker token
+is readable, else as a relay, and `HIVE_CLANKER_ISSUE_ROLES=relay` always as a
+relay):
 
 ```bash
 bin/clanker-run.sh --role reviewer --count 2 --role scanner --count 2

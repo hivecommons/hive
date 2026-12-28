@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.445.3)
+
+### Fixed
+
+- The Activity Monitor says "Approved 5/5" on an approved pull request that only waits for a base-refresh slot, instead of saying that it waits for a review verdict ([#27536](https://github.com/hivecommons/hive/issues/27536)).
+
+## 2026-12-28 (v6.445.2)
+
+### Changed
+
+- `bin/clanker-run.sh` now starts the scanner on the lane worker, like every other role, wherever that worker can confine the turn (Claude's native sandbox, the contributor container or the broker) with `issue_lane` among its sources, the backend is claude and a worker token is readable, and keeps the sandboxed relay elsewhere; set `HIVE_CLANKER_ISSUE_ROLES=relay` to keep it on the relay. The other issue roles (quality, guide, ...) keep the relay, whose task payload carries the role's own prompt — the worker's issue turn runs one policy (`HIVE_SCANNER_POLICY`), so a local fleet of another issue role runs `bin/scanner-worker.sh` directly with `HIVE_SCANNER_ROLE` and that policy ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+
 ## 2026-12-28 (v6.445.1)
 
 ### Changed
