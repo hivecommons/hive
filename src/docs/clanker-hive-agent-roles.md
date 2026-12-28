@@ -814,7 +814,7 @@ it too. While the pull request still conflicts, is red or has changes requested,
 the record ends after `governor.labels.stage.contributor_grace_online` (default
 2h) in any case; each further report on the same head doubles that, up to 24
 hours. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
-on re-runs the red runs itself, except cancelled ones (see
+on re-runs the red runs itself, except ones somebody cancelled (see
 [hive-merge](hive-merge.md)); otherwise a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
 `withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,

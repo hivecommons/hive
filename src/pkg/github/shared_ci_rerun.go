@@ -561,6 +561,17 @@ func (c *Client) sharedCIRerunRefused(repo string) bool {
 	return ok && time.Since(at) < sharedCIRerunForbiddenTTL
 }
 
+// CIRerunRefused reports whether GitHub refused the hive a workflow re-run on
+// repo ("owner/name") within the last hour: the App has no Actions write
+// there. Until that is granted, a head that only needs a re-run needs a person.
+func (c *Client) CIRerunRefused(repo string) bool {
+	if c == nil {
+		return false
+	}
+	owner, name := c.splitRepo(repo)
+	return c.sharedCIRerunRefused(owner + "/" + name)
+}
+
 // markSharedCIRerunForbidden records a refusal and reports whether it is the
 // first one in the current TTL window (so the caller logs it once).
 func (c *Client) markSharedCIRerunForbidden(repo string) bool {

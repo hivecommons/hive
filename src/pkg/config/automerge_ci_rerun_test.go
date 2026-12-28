@@ -47,3 +47,30 @@ func TestCIRerunConfigDefaultsAndValidation(t *testing.T) {
 		t.Fatal("a negative requeue_turns_per_pass validated")
 	}
 }
+
+// auto_merge.ci_rerun.before_asking is on unless switched off, and the re-run
+// nobody asked for also stops with `enabled: false`.
+func TestCIRerunBeforeAsking(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		name          string
+		cfg           CIRerunConfig
+		acts, cutOffs bool
+	}{
+		{"nothing set", CIRerunConfig{}, true, true},
+		{"before_asking: true", CIRerunConfig{BeforeAsking: &on}, true, true},
+		{"before_asking: false", CIRerunConfig{BeforeAsking: &off}, false, false},
+		{"enabled: false", CIRerunConfig{Enabled: &off}, true, false},
+		{"enabled: true, before_asking: false", CIRerunConfig{Enabled: &on, BeforeAsking: &off}, false, false},
+	} {
+		if got := tc.cfg.ActsBeforeAsking(); got != tc.acts {
+			t.Errorf("%s: acts before asking = %v, want %v", tc.name, got, tc.acts)
+		}
+		if got := tc.cfg.CutOffIsEnabled(); got != tc.cutOffs {
+			t.Errorf("%s: re-runs a cut-off head = %v, want %v", tc.name, got, tc.cutOffs)
+		}
+		if err := tc.cfg.Validate(); err != nil {
+			t.Errorf("%s: Validate = %v", tc.name, err)
+		}
+	}
+}
