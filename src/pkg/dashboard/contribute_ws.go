@@ -2402,6 +2402,11 @@ type ContributeWSHub struct {
 	retiredRuns map[string]string // guarded by leaseMu; persisted with leases
 	leases      map[string]*taskLease
 	leaseMu     sync.Mutex
+	// leaseSeen is the highest generation of each lease this hub loaded, wrote
+	// or adopted, and leasesLoadedAt when it read the file at boot
+	// (contribute_leases_xprocess.go). Both are guarded by leaseMu.
+	leaseSeen      map[string]uint64
+	leasesLoadedAt time.Time
 	// evalRunLogFile is the eval result log (contribute_eval_store.go,
 	// #22316 family): a store SEPARATE from taskRunLogFile so eval rows can
 	// never enter a production score. The operator-enqueued eval queue itself
