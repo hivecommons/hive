@@ -515,6 +515,10 @@ Fix it now, while the branch is still writable:
         git push --force-with-lease
   * A commit an agent authored for you: add YOUR Signed-off-by (the human who
     owns or dispatched it); keep any Assisted-by or Co-authored-by agent trailer.
+  * A bot's commit you started your branch from (a hive candidate branch, a
+    closed hive PR): make it yours. On that commit run
+        git commit --amend --reset-author -s
+    and change the bot's Signed-off-by line to Co-authored-by.
   * A collaborator's commit: they sign it themselves, or add a
     `Co-authored-by: Name <email>` trailer for them so the squash represents
     them. Never sign off for someone else, and never add a bot Signed-off-by.

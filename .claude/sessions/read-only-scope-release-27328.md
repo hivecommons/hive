@@ -1,0 +1,21 @@
+# scanner/read-only-scope-release-27328 (#27328)
+
+Implements the owner-accepted narrow form of the security hand-off release (option A, A1-strict): when the only reason the security perspective routed a PR to a person is the addition of a read-only workflow permission, the hive may release it itself. Off by default behind `decisions.delegate.requires_human_default_approve.read_only_scopes` (nested under `requires_human_default_approve`, so the parent rule must be enabled too).
+
+Pieces:
+- `review.WorkflowPermissionsReadOnlyAdditions` (pkg/review/permissions_delta.go): the mechanical proof, next to `WorkflowPermissionsTighteningOnly`. True only when every changed file is a modified-in-place `.github/workflows/*.yml|yaml` (no other file may change — A1: the PR cannot edit a workflow-permissions allowlist test alongside the grant; renames/adds/deletes disqualify) and every changed line is a `permissions:` line. Unpaired added scopes must be level `read`, key ≠ `id-token`; an added bare `permissions:` header may introduce a block; added shorthand headers (`read-all`) and removed headers fail. Returns the exact added lines, sorted and deduplicated, for the audit record. Fails closed everywhere.
+- `Aggregate.SecuritySoleHoldout` (pkg/review/review.go): security is the only requires_human perspective, every other perspective approved, no decision question.
+- Config `read_only_scopes` sub-flag on `RequiresHumanDefaultApproveConfig` (pkg/config/decisions.go), default off, requires `enabled`.
+- Policy: `RuleSecurityReadOnlyScopes` (`security-read-only-scopes`) with glossary entry + JS mirror; `readOnlyScopesRelease` in decidePR's security gate re-checks sole holdout, trusted author, green CI, DCO, no sentinel; everything missing keeps `person-only` exactly as before. Adopted PRs keep `adopted-security-finding`.
+- Dashboard gather (delegated_gather_parallel.go): proves the diff onto `Input.SecurityReadOnlyScopes` only when security-routed + sole holdout + setting on + files read succeeded; `gatherDelegatedRecordedPark` sets `Input.SecuritySoleHoldout` (sole holdout AND no unresolved findings).
+- Sweep (requires_human_default_approve.go): `ReadOnlyScopesCandidate`/`ReadOnlyScopes`/`ReadOnlyScopesKnown` on the eligibility; the files pass proves the diff (own fetch, head-pinned, truncated listing fails closed) so the sweep never spends a delegate run on a head it cannot prove; marker class `requires-human-read-only-scopes`.
+- Audit: `executeDelegatedDecision` writes a dedicated `repo_item_decision_delegated_read_only_scopes` row naming the exact permission lines (owner's condition), on top of the decision text which lists them.
+- Docs row in src/docs/operator-reference/sweeps-and-operations.md; changelog.d/added-27328-read-only-scope-release.md.
+
+Decisions taken by hive: A1 (strict) over A2 — the owner accepted "the narrow form proposed" and A1 is the narrower option; the PR that edits the allowlist in the same diff (rationguard#582) still waits for a person. The allowlist-test precondition from the proposal's condition 4 is subsumed: the whole diff must be workflow permission lines (so no test edit) and all checks must be green. Go tests were not run locally (AGENTS.md: CI is the verdict); gofmt clean.
+
+Review follow-up (#27639):
+- The line proof alone was unsound: an added bare `permissions:` header re-parents unchanged lines beneath it (`env:` entries become grants). `review.WorkflowPermissionsReadOnlyPostState` (pkg/review/permissions_post_state.go) now also parses each workflow at the merge base and the head: everything outside `permissions:` must be the same tree, grants are compared per block, and only ordinary triggers qualify. `provedReadOnlyScopes` runs both for the sweep and the gather; a failed read refuses.
+- A candidate no longer skips the sweep's remaining gates (findings, question, owner, provenance, role, CI, DCO).
+- `securityHoldIsBare` is the one review-side condition for sweep and gather. The policy also refuses the owner's own PR and a verdict inside the sensitive soak (`SecurityHoldSoaked`), so an operator-started decision meets the same gates.
+- `SecuritySoleHoldout` requires every owed perspective to have reported; a verdict with no recorded `Owed` fails closed.

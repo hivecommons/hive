@@ -2367,7 +2367,7 @@ func TestApplyStageLabelsHiveBotSignoffOnHumanHeadNeedsAuthorWithInstructions(t 
 	if len(api.comments) != 1 {
 		t.Fatalf("comments %q", api.comments)
 	}
-	for _, want := range []string{SignoffAttributionMarker + "\n", "Current head: `sha`.", "@clubanderson", "`stage/071-needs-author`", "git commit --amend --reset-author -s && git push --force-with-lease", "git config user.email"} {
+	for _, want := range []string{SignoffAttributionMarker + "\n", "Current head: `sha`.", "@clubanderson", "`stage/071-needs-author`", "(`c0`)", "git commit --amend --reset-author -s -F - && git push --force-with-lease", "git config user.email"} {
 		if !strings.Contains(api.comments[0], want) {
 			t.Fatalf("comment lacks %q:\n%s", want, api.comments[0])
 		}
@@ -2578,7 +2578,7 @@ func TestDCOCommitStatsForHiveCountsHiveIdentities(t *testing.T) {
 	if stats.unsigned != 3 || stats.unsignedHive != 1 || stats.unsignedOther != 2 {
 		t.Fatalf("nil predicate: %+v, want unsigned=3 hive=1 other=2", stats)
 	}
-	if old := dcoCommitStatsForSquashAuthor(commits, testHiveAppBotLogin, "thatguywob", true); old != stats {
+	if old := dcoCommitStatsForSquashAuthor(commits, testHiveAppBotLogin, "thatguywob", true); !reflect.DeepEqual(old, stats) {
 		t.Fatalf("dcoCommitStatsForSquashAuthor=%+v, want App-only split %+v", old, stats)
 	}
 }
@@ -2716,6 +2716,34 @@ func TestStageDCOSignoffSplitCachedPerHead(t *testing.T) {
 	api.commitDetails[42] = maintainerFixCommits[:1]
 	if stats, err = e.stageDCO(context.Background(), store, key, obs, StageLabelPolicy{}); err != nil || stats.squashUnsafeOther != 0 || api.commitReads != 3 {
 		t.Fatalf("head change: stats=%+v err=%v reads=%d, want a fresh read reporting 0", stats, err, api.commitReads)
+	}
+}
+
+// hivecommons/hive#27633: a record that counted the hive's signed commits
+// before their SHAs were kept is read once more, so the note can name them,
+// then the refreshed cache is trusted.
+func TestStageDCORereadsRecordWithoutHiveCommitSHAs(t *testing.T) {
+	api := &stageAPI{labels: map[string]string{}, commitDetails: map[int][]stageCommitFixture{
+		42: {testsuite991Commits[1], testsuite991Commits[0]},
+	}}
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	e, _, _ := newStageEngine(t, srv.URL, &contributorLaneClock{at: time.Now()})
+	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "dco.json"), nil)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	key := stageKey("acme", "widget", 42)
+	store.Observe(key, stagelabels.ReviewPending, contributorLaneReasonNoVerdict)
+	store.NoteDCO(key, "c1", 2, 0, 0, 1, false)
+	store.NoteDCOSignoff(key, "c1", 0, 0)
+	obs := stageObservation{Owner: "acme", Repo: "widget", Number: 42, Author: testsuite991Commits[0].authorLogin, HeadSHA: "c1"}
+	for _, pass := range []string{"stored without SHAs", "refreshed"} {
+		stats, err := e.stageDCO(context.Background(), store, key, obs, StageLabelPolicy{})
+		if err != nil || !reflect.DeepEqual(stats.hiveCommits, []string{"c0"}) || !stats.hiveCommitsFirst || api.commitReads != 1 {
+			t.Fatalf("%s: stats=%+v err=%v reads=%d, want hive commit c0 first after one read", pass, stats, err, api.commitReads)
+		}
+		store.NoteDCOHiveCommits(key, "c1", stats.hiveCommits, stats.hiveCommitsFirst)
 	}
 }
 
