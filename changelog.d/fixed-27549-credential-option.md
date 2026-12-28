@@ -1,1 +1,0 @@
-- Let hive decide no longer approves a recommended option for agents when that option is to create a token or set a secret; it keeps the issue with the owner and names the step ([#27549](https://github.com/hivecommons/hive/issues/27549)).
