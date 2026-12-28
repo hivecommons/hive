@@ -452,16 +452,18 @@ func changeRunNarrowsOrAddsReadOnly(removed, added []permissionLineChange) ([]st
 		if paired {
 			continue
 		}
-		if a.key == "id-token" || a.level != permissionLevelRead {
-			return nil, false
-		}
 		if a.key == "permissions" {
 			// Only a bare header may introduce a block; a shorthand header
-			// is a blanket grant, not an auditable line.
+			// is a blanket grant, not an auditable line. This must be
+			// decided before the level check: a bare header's level is
+			// permissionHeaderBare, not read.
 			if a.level != permissionHeaderBare {
 				return nil, false
 			}
 			continue
+		}
+		if a.key == "id-token" || a.level != permissionLevelRead {
+			return nil, false
 		}
 		additions = append(additions, a.key+": read")
 	}
