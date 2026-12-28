@@ -121,6 +121,10 @@ type StageLabelPolicy struct {
 	// (governor.labels.stage.adoption.offline_grace, default 30m;
 	// hivecommons/hive#15307).
 	AdoptOfflineGrace time.Duration
+	// DraftTakeover lets the adoption clock run on a contributor's draft
+	// (automerge_draft_takeover.go). On only where the lane that finishes the
+	// hive's copy exists (config.HubConfig.DraftTakeoverEnabled).
+	DraftTakeover bool
 	// AdoptInPlace allows adoption by pushing to the PR's own branch when
 	// GitHub permits (same-repo head or maintainer_can_modify) instead of a
 	// superseding App PR (governor.labels.stage.adoption.in_place, default on).
@@ -759,6 +763,7 @@ func (c *Engine) recordStage(lane, displayRepo, owner, repo string, pr *gh.PullR
 	obs.URL = pr.GetHTMLURL()
 	obs.Body = pr.GetBody()
 	obs.OpenedAt = pr.GetCreatedAt().Time
+	obs.Draft, obs.UpdatedAt = pr.GetDraft(), pr.GetUpdatedAt().Time
 	obs.SharedCIIncident = stageSharedCIIncident(policy, owner, repo, obs.Number, obs.HeadSHA)
 	obs.BaseRedChecks = stageBaseBranchRed(policy, owner, repo, obs.Number, obs.HeadSHA)
 	obs.ForkGuardChecks = stageForkGuard(policy, owner, repo, obs.Number, obs.HeadSHA)
@@ -1572,7 +1577,7 @@ func authorUpdateLapsed(rec stagelabels.Record, head string, policy StageLabelPo
 		return false
 	}
 	wait := stagelabels.Dwell(stagelabels.ReturnedToContributor, policy.Dwell)
-	if wait > 0 && rec.ForkRehomeRefused(head) && !rec.AdoptionLive(head) && rec.NudgeHead == head && !rec.NudgeStart().IsZero() {
+	if wait > 0 && rec.ForkRehomeRefused(head) && !rec.AdoptionLive(head) && rec.TakeoverClock().Head == head && !rec.TakeoverClock().Since.IsZero() {
 		return false
 	}
 	if wait <= 0 {
@@ -1777,6 +1782,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			SentinelAlert:        c.sentinelLabelPresent(obs.Labels),
 			AuthorKindByRegistry: kind == authorkind.Clanker && kindRule == authorkind.RuleRegistry,
 		}
+		if !obs.Draft {
+			store.EndDraftTakeover(key)
+		}
 		// The record this pass starts from; the split reads it to keep an
 		// agent's 072 on a pass that lost the head's verdict.
 		prevRec, hadPrev := store.Get(key)
@@ -1792,6 +1800,8 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// human route reads for the same PR (cached per head).
 			pass.HeadChecksGreen = c.headChecksGreen(ctx, tracker, key, obs, now)
 		}
+		var draftAuthorOnline bool
+		pass.DraftTakeover, draftAuthorOnline = c.draftTakeover(ctx, obs, pass, prevRec, policy, now)
 		// classifyStage ran before the author kind was known: split the
 		// author-blocked outcome by kind now (human 071 / clanker 072), and
 		// send an agent author's approved, green fork-workflow-update back to
@@ -2095,11 +2105,17 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				approved := obs.Detail.HumanApprover != "" && obs.Detail.HumanApprovalHead == obs.HeadSHA
 				election := mergerCommitElection(stats, role, approved, policy, stageRepoFullName(obs))
 				_, mergersConfigured := c.isTrustedMerger("")
-				if election.Refused == mergeCommitRefusedRole && mergersConfigured && obs.HeadSHA != "" && !(obs.Detail.ReviewsKnown && obs.Detail.Reviews == 0) {
+				if election.Refused == mergeCommitRefusedRole && mergersConfigured && obs.HeadSHA != "" {
 					// No lane asked for the approval on this head yet:
 					// read it once here rather than leave a PR a
 					// maintainer already approved waiting on nothing.
-					if login, ok := c.latestTrustedHumanApproval(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA); ok {
+					// Every head-bound form the lane treats as a trusted
+					// approval counts (mergerApprovalForHead), not only a
+					// GitHub review: a maintainer approving a multi-author
+					// contributor PR from the dashboard leaves no review,
+					// and a review-only read refused elections the anchors
+					// allow (hivecommons/hive#27431).
+					if login, ok := c.mergerApprovalForHead(ctx, obs, obs.Detail.ReviewsKnown && obs.Detail.Reviews == 0); ok {
 						obs.Detail.HumanApprover, obs.Detail.HumanApprovalHead = login, obs.HeadSHA
 						election = mergerCommitElection(stats, role, true, policy, stageRepoFullName(obs))
 					}
@@ -2430,6 +2446,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// list "PRs returned to this contributor" from the store alone.
 			store.NoteAuthor(key, obs.Author)
 			store.NoteHold(key, obs.Hold)
+			if pass.DraftTakeover && prevRec.AdoptedBy == 0 {
+				store.StartDraftTakeover(key, obs.HeadSHA, draftAuthorOnline, draftMovedAt(obs))
+			}
 			// The owed clock is time at 072 for this reason on this head:
 			// it starts when that stage is written for the head, and any
 			// pass that sends the head elsewhere clears it, so the next
@@ -2803,7 +2822,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// superseded: no "fix your CI" nudge, no adoption — there is
 			// nothing to fix, and adopting it would land the issue twice.
 			// Its one notice is the duplicate-fix sweep's gated comment.
-			if rec, ok := store.Get(key); !ok || rec.NudgeHead != obs.HeadSHA {
+			if rec, ok := store.Get(key); !ok || rec.TakeoverClock().Head != obs.HeadSHA {
 				c.info("stage labels: 07x duplicate held without interrupt", "stage", want.Stage.String(), "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "duplicate_of", dup)
 			}
 		} else if !hasLabel(obs.Labels, delegatedecision.LabelAdoptSupersede) && (want.Stage == stagelabels.ReturnedToContributor || want.Stage == stagelabels.NeedsAuthor || adoptionRetry) && (policy.ContributorNudge || policy.Adoption) {
@@ -2819,7 +2838,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				kind = c.stageAuthorKind(obs, policy, true)
 			}
 			if kind == authorkind.Clanker {
-				if policy.ContributorNudge && !adoptionRetry {
+				if policy.ContributorNudge && !adoptionRetry && !p.facts.PR.Pass.DraftTakeover {
 					n, err := c.nudgeContributor(ctx, store, key, p.prevRec, p.hadPrev, obs, policy, presence, hasPresence, now)
 					result.Comments += n
 					if err != nil && firstErr == nil {

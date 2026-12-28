@@ -423,8 +423,13 @@ func (e *commandEnv) startRelayTarget(ctx context.Context, cmd *cobra.Command, d
 	if err != nil {
 		return none, false, fmt.Errorf("start relay %s: locate hivectl: %w", display, err)
 	}
-	cwd, _ := os.Getwd()
-	launcher, err := hivectl.ResolveRelayLauncher(cwd)
+	launcher := ""
+	// An AI client starts `hivectl mcp` in its own project folder, which must
+	// not pick the launcher; a Justfile named by the person still counts.
+	if ctx.Value(mcpCallKey{}) == nil || os.Getenv(hivectl.RelayLauncherEnv) != "" {
+		cwd, _ := os.Getwd()
+		launcher, err = hivectl.ResolveRelayLauncher(cwd)
+	}
 	if err != nil {
 		return none, false, fmt.Errorf("start relay %s: %w", display, err)
 	}

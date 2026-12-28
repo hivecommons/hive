@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // hubUpgradeDebounce is the minimum gap between hub self-upgrade rollout
@@ -802,7 +800,7 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		detail = "upgrade requested from the hub dashboard (" + mode + ", interrupting in-flight agent turns)"
 	}
 	s.recordTimeline(id, TimelineUpgradeStarted, detail, username)
-	s.noteUpgradeStarted(id, currentSHA, latestSHA, spoke.UpgradeTriggerManual)
+	s.noteManualUpgradeStarted(id, currentSHA, latestSHA, username)
 	w.Header().Set("Content-Type", "application/json")
 	if interrupt {
 		_, _ = w.Write([]byte(`{"status":"upgrading","mode":"` + mode + `","interrupt":true}`))

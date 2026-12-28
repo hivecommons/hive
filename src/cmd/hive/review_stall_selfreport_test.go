@@ -162,3 +162,35 @@ func TestReviewStallSelfReportQueueDepthCountsReviewPendingPRs(t *testing.T) {
 		t.Fatalf("report should count this repo's review-pending PRs, not the empty dispatch wait list:\n%s", body)
 	}
 }
+
+// hivecommons/hive#27467: with dispatch on, the report said "review queue
+// depth: 0" while naming six waiting heads. The planner names repos org/repo,
+// the scan keeps the bare name, and a waiting head may carry no stage label.
+func TestReviewStallSelfReportQueueDepthCountsWaitingHeads(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.HiveID = "hive-a"
+	cfg.Project.Org = "acme"
+	cfg.Review.RequireApproval = true
+	pending := []string{stagelabels.ReviewPending.Label()}
+	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{
+		{Repo: "widget", Number: 1, HeadSHA: "a", CIStatus: "success", Mergeable: github.MergeableYes, Labels: pending},
+		{Repo: "widget", Number: 2, HeadSHA: "b", CIStatus: "success", Mergeable: github.MergeableYes},
+		{Repo: "widget", Number: 3, HeadSHA: "c", CIStatus: "success", Mergeable: github.MergeableYes, Labels: pending},
+		{Repo: "other", Number: 4, HeadSHA: "d", CIStatus: "success", Mergeable: github.MergeableYes, Labels: pending},
+	}}}
+	plan := review.DispatchPlan{}
+	for n, head := range map[int]string{1: "a", 2: "b"} {
+		plan.Waiting = append(plan.Waiting, review.ReviewWait{Repo: "acme/widget", Number: n, HeadSHA: head, Reason: review.ReviewWaitNoFreeReviewer})
+		plan.State.Waits = append(plan.State.Waits, review.ReviewWaitRecord{Repo: "acme/widget", Number: n, HeadSHA: head, Reason: review.ReviewWaitNoFreeReviewer, Cycles: 6})
+	}
+	payload := &dashboard.StatusPayload{FleetReport: &fleetreport.Result{}}
+	appendReviewStallSelfReports(cfg, actionable, plan, payload, nil)
+	if len(payload.FleetReport.Reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(payload.FleetReport.Reports))
+	}
+	// #1 waits and is labelled, #2 only waits, #3 is only labelled; #4 is
+	// another repository's.
+	if body := payload.FleetReport.Reports[0].Body; !strings.Contains(body, "review queue depth: 3") {
+		t.Fatalf("report should count this repo's waiting and review-pending PRs once each:\n%s", body)
+	}
+}

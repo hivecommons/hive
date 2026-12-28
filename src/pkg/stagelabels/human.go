@@ -486,6 +486,10 @@ const (
 	LaneReasonDCOMissing             = "dco-missing"
 	LaneReasonHiveSignoffAttribution = "hive-signoff-attribution"
 	LaneReasonConflicting            = "conflicting"
+	// LaneReasonDraftIdle is the 072 reason of a contributor's draft nothing
+	// moved for the takeover wait, so the hive takes it over
+	// (hivecommons/hive#27329).
+	LaneReasonDraftIdle = "draft-idle"
 	// mergeConflictReason is the route reason for a conflicting head; the
 	// contributor nudge matches its "merge conflict" prefix.
 	mergeConflictReason = "merge conflict with the base branch"

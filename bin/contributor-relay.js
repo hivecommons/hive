@@ -51,8 +51,8 @@
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
 //                           (--effort low|medium|high), by muse and copilot
-//                           (--reasoning-effort) and by claude
-//                           (--effort low|medium|high|xhigh|max, #8377);
+//                           (--reasoning-effort), by omp (--thinking) and by
+//                           claude (--effort low|medium|high|xhigh|max, #8377);
 //                           ignored elsewhere. When unset, the relay
 //                           reports the effort the CLI records (omp's
 //                           `:level`, codex's turn_context effort or config.toml
@@ -3724,8 +3724,8 @@ function relayQuotaStatus() {
 }
 
 // relayTaskTable lists every task this relay holds, keyed by task id (#24846
-// H13): the primary task and each parallel fix session, with whether it runs
-// or is frozen. current_task stays in the status file for older readers.
+// H13): the primary task or the relay's own review round, and each parallel fix
+// session, with whether it runs or is frozen. current_task stays the primary task.
 function statusTaskID(task) {
   return task && typeof task.task_id === 'string' && task.task_id.length <= 256 && !/\s/.test(task.task_id) ? task.task_id : null;
 }
@@ -3737,14 +3737,14 @@ function relayTaskTable() {
     role,
     hive: hub ? canonicalHiveID(hub.sourceURL) : null,
     repository: currentTaskRepository(task),
-    issue: Number.isSafeInteger(task.number) ? task.number : null,
+    issue: Number.isSafeInteger(task.number) && !task.synthetic ? task.number : null,
     started_at: startedAt,
     state: held ? 'paused' : 'running',
     paused_at: held ? held.paused_at : null,
     hold_deadline: held ? held.hold_deadline : null,
   });
-  if (currentTask && !currentTask.synthetic) {
-    rows.push(row(currentTask, currentTask._hub, 'primary', currentTaskStartedAt || new Date().toISOString(),
+  if (currentTask) {
+    rows.push(row(currentTask, currentTask._hub, currentTask.synthetic ? 'review_round' : 'primary', currentTaskStartedAt || new Date(taskAssignedAt || Date.now()).toISOString(),
       pausedTaskIsCurrent() ? heldPause() : null));
   }
   for (const entry of parallelFixes.values()) {
@@ -7047,7 +7047,7 @@ function modelRejectionLines(msg) {
     }
   }
   if (floor) {
-    lines.push(`Minimum reasoning effort: ${floor}. To set it: export AGENT_REASONING_EFFORT=<level>`);
+    lines.push(`Minimum reasoning effort: ${floor}. ` + (['agy', 'claude', 'cline', 'codex', 'copilot', 'muse', 'omp'].includes(BACKEND) ? 'To set it: export AGENT_REASONING_EFFORT=<level>' : `AGENT_REASONING_EFFORT does nothing for ${BACKEND}`));
   }
   if (models.length || guidance) {
     const link = sanitizeHubText(msg.model_request_url);
@@ -7423,16 +7423,16 @@ const COPILOT_LAUNCH_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhi
 function requestedReasoningEffort() {
   // agy and copilot are the only backends whose effort is conditional on the model.
   if (BACKEND === 'agy') return modelFlagFor() ? agyModelEffort() : '';
-  // muse applies effort with or without a model, but only for values it takes.
+  // cline, muse and claude apply effort with or without a model, but only for values they take.
+  if (BACKEND === 'cline') return ['none', 'low', 'medium', 'high', 'xhigh'].includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   if (BACKEND === 'muse') return MUSE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  // claude likewise: --effort with or without --model, only for its own levels.
   if (BACKEND === 'claude') return CLAUDE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // copilot likewise takes only its own levels, and only with a concrete
   // model: auto picks a model per task, so the effort has nothing to attach to.
   if (BACKEND === 'copilot') return MODEL && !/^auto$/i.test(MODEL) && COPILOT_LAUNCH_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  // omp takes its effort from its own config (the `:level` suffix on the model selection),
-  // read by detectOmpSelection; the env var still wins when set, as in effectiveModel() (#7760).
-  return REASONING_EFFORT || detectedEffort || '';
+  // omp takes the levels the hive's own omp agents take (ompThinkingLevels). Unset, its own config decides (#7760).
+  if (BACKEND === 'omp') return /^(off|minimal|low|medium|high|xhigh|max|auto)$/.test(REASONING_EFFORT) ? REASONING_EFFORT : '';
+  return BACKEND === 'codex' || BACKEND === 'cline' ? REASONING_EFFORT : ''; // every other backend, litellm and pi too, never gets it
 }
 
 // effortFlagFor is the effort flag the builder adds for this backend, or ''
@@ -7444,9 +7444,9 @@ function effortFlagFor() {
   // agy: paired with --model, never on its own — requestedReasoningEffort()
   // is '' without one. claude: only claude-valid levels (#8377). muse: only
   // values muse accepts, so the report never advertises an effort it rejected.
-  // agy also gets none for Orchestrator and suffixed ids (#23603).
-  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : '';
+  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : ''; // none for Orchestrator and suffixed ids (#23603)
   if (BACKEND === 'claude') return `--effort ${effort}`;
+  if (BACKEND === 'omp') return `--thinking ${effort}`;
   if (BACKEND === 'muse' || BACKEND === 'copilot') return `--reasoning-effort ${effort}`;
   return '';
 }
@@ -7536,7 +7536,7 @@ function effectiveReasoningEffort() {
   // as observed (#22390). An entrypoint launch line without --model drops the
   // effort with it (#16222): agy never applied the pair.
   if (BACKEND === 'agy' && modelFlagFor() && !launchLineDropsModel()) return agyModelEffort();
-  if (!launchLineDropsEffort() && !REASONING_EFFORT && detectedEffort) return detectedEffort;
+  if (!launchLineDropsEffort() && !requestedReasoningEffort() && detectedEffort) return detectedEffort;
   return '';
 }
 
@@ -10293,7 +10293,7 @@ function buildHeadlessArgv(prompt) {
   if (!spec) return null;
   if (BACKEND === 'cline') {
     const args = ['cline-turn', '--model', MODEL];
-    if (REASONING_EFFORT) args.push('--thinking', REASONING_EFFORT);
+    if (requestedReasoningEffort()) args.push('--thinking', requestedReasoningEffort());
     return { bin: process.env.HIVE_CLINE_RUNNER || 'crux', args, input: prompt };
   }
   if (BACKEND === 'pi' && !PI_SELECTION.valid) throw new Error(PI_SELECTION.error);
@@ -15311,7 +15311,7 @@ function alreadyDoneAwaitsNextRun(reason) {
 }
 
 function isAlreadyDoneNoWork(noWork) {
-  if (!noWork || noWork.verdict !== HIVE_VERDICT_NO_WORK) return false;
+  if (!noWork || noWork.verdict !== HIVE_VERDICT_NO_WORK || noWork.needsDecision) return false;
   return alreadyDoneVerdictFields(noWork.reason).verdict_reason_kind === ALREADY_DONE_REASON_KIND;
 }
 
@@ -17614,7 +17614,15 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       reposShippedSinceReview.push(completedRepo);
     }
   }
-  const reviewPrompt = (tasksCompletedCount % PR_REVIEW_EVERY_N === 0 && prsShippedSinceReview > 0)
+  const reviewDue = tasksCompletedCount % PR_REVIEW_EVERY_N === 0 && prsShippedSinceReview > 0;
+  // The round is new work, so it starts only when this relay may ask for new
+  // work: the same holds as for a `ready` in sendTo(). An intake stop for one
+  // hive holds the whole round, because authorizedRepos does not say which hive
+  // a repository came from. The counters are kept, so the next round has these PRs.
+  const reviewHeld = reviewDue && (relayDrained || shuttingDown || hubs.some(hubIntakeStopped) ||
+    quotaHoldActive() || loginHoldActive() ||
+    !evaluateContributorQuota(null, readContributorQuotaReading(), { baseReserveOnly: true }).admit);
+  const reviewPrompt = reviewDue && !reviewHeld
     ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN)
     : '';
   if (reviewPrompt) {
@@ -17624,16 +17632,9 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       `checking open PRs in ${authorizedRepos.size} authorized repo(s): ${Array.from(authorizedRepos).join(', ')}`);
     prsShippedSinceReview = 0;
     reposShippedSinceReview = [];
-    // `synthetic: true` is the explicit half of isLocalOnlyTask() (#5715):
-    // this object is built HERE, by us, and no hub holds a lease for it. The
-    // `pr-review-` id prefix says the same thing and is what survives a
-    // round-trip through HIVE_TASK_FILE, but stating it on the object is what
-    // makes the property legible at the one place it becomes true.
-    //
-    // `repo` is the most recent repo we actually shipped to (#6664) rather
-    // than "whichever repo the fifth task happened to be in". It is local
-    // bookkeeping — taskKey() and the log line — and the review itself is not
-    // scoped to it.
+    // `synthetic: true` is the explicit half of isLocalOnlyTask() (#5715): no
+    // hub holds a lease for this task. `repo` is the repo we last shipped to
+    // (#6664), for taskKey() and the log; the review is not scoped to it.
     const reviewRepo = shippedRepos[shippedRepos.length - 1] || completedRepo;
     currentTask = { task_id: `${LOCAL_TASK_ID_PREFIX}${Date.now()}`, kind: 'review', repo: reviewRepo, number: 0, title: 'Review open PRs for comments', synthetic: true };
     writeRelayStatus();
@@ -17644,12 +17645,11 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
     console.log('Standby mode: task complete; remaining connected without requesting ordinary work');
   } else {
     if (tasksCompletedCount % PR_REVIEW_EVERY_N === 0) {
-      // Say why the cycle did not run. Silence here reads as "the review
-      // cadence is broken"; it is doing exactly what it should. Name the
-      // actual reason: "no PRs shipped" and "no repo authorized" are
-      // different states and an operator debugging a quiet cycle needs to
-      // know which one they are in.
-      const reason = prsShippedSinceReview > 0
+      // Say why the cycle did not run: an operator debugging a quiet cycle
+      // needs to know which of these states they are in.
+      const reason = reviewHeld
+        ? 'this relay takes no new work now (drain, intake stop, quota or login hold), so its PRs wait for the next cycle'
+        : prsShippedSinceReview > 0
         ? `no hub has assigned work for any repository in this session, so there is no authorized scope to review (#6908)`
         : `no PRs shipped since the last review, so there is nothing new to follow up on (#6664)`;
       console.log(`Skipping the PR review cycle at ${tasksCompletedCount} completions — ${reason}`);
