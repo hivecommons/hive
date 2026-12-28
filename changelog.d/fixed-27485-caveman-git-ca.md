@@ -1,0 +1,1 @@
+- The Caveman install for per-user agents now gives git the hive's CA bundle, so on hives where the egress proxy's certificate is not in the system trust store the plugin's GitHub clone no longer fails certificate verification, which left the plugin unregistered and reinstalled at every launch ([#27485](https://github.com/hivecommons/hive/issues/27485)).
