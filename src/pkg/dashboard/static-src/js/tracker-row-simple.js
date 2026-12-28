@@ -134,34 +134,6 @@
     // What a chevron nobody is on reads in place of its stage name. The stage
     // itself (simple.stage, the filters, the counts) keeps its name.
     const STAGE_TRACKER_SIMPLE_WAITING = { 'PR in progress': 'PR waiting', Review: 'Review waiting' };
-    // What a waiting pull request waits for stands after "PR waiting", so the
-    // chevron never reads those two words alone (hivecommons/hive#27632). The
-    // server sends the words (simple.wait, from pr_wait) and, where the wait
-    // ends on its own, the time (simple.wait_until). A row that asks a person
-    // says so; a payload without the words says that nobody has the row.
-    const STAGE_TRACKER_SIMPLE_WAIT_DECISION = 'needs a decision';
-    const STAGE_TRACKER_SIMPLE_WAIT_UNSAID = 'nobody has it';
-    const STAGE_TRACKER_SIMPLE_CLOCK_DIGITS = 2;
-    const STAGE_TRACKER_SIMPLE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    // Pure: a time of day in the reader's zone, "16:27", with the date before
-    // it when that is not today: "Dec 29 16:27". '' for no time.
-    function stageTrackerSimpleClock(iso, nowMs) {
-      const at = Date.parse(iso || '');
-      if (!at) return '';
-      const when = new Date(at), now = new Date(nowMs || Date.now());
-      const two = n => String(n).padStart(STAGE_TRACKER_SIMPLE_CLOCK_DIGITS, '0');
-      const time = two(when.getHours()) + ':' + two(when.getMinutes());
-      const today = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
-      return today ? time : STAGE_TRACKER_SIMPLE_MONTHS[when.getMonth()] + ' ' + when.getDate() + ' ' + time;
-    }
-    // Pure: the words after "PR waiting": "worker takes it at 16:27",
-    // "offered to a worker", "offered to a worker, overdue since 08:25".
-    function stageTrackerSimpleWaitWords(state, nowMs) {
-      const wait = String((state && state.wait) || '').trim();
-      if (!wait) return state && state.needs_decision ? STAGE_TRACKER_SIMPLE_WAIT_DECISION : STAGE_TRACKER_SIMPLE_WAIT_UNSAID;
-      const clock = stageTrackerSimpleClock(state.wait_until, nowMs);
-      return !clock ? wait : wait + (state.wait_overdue ? ', overdue since ' : ' at ') + clock;
-    }
     // Pure: a fact as hover sentences: "red, decision deferred" is two.
     function stageTrackerSimpleFactLine(fact) {
       return String(fact || '').split(/, (?=decision deferred$)/).map(part => {
@@ -174,8 +146,7 @@
     //     "<Stage> · hold", "<Stage> · blocked"
     //   Claimed · 7m          the claim's age
     //   PR in progress        somebody is working, or the server does not say
-    //   PR waiting · worker takes it at 16:27   nobody is, and what the row
-    //                         waits for (stageTrackerSimpleWaitWords)
+    //   PR waiting            nobody is
     //   PR · hold, PR · blocked
     //   CI · 13/30
     //   CI · re-running a check  the hive re-runs a check that failed
@@ -186,8 +157,7 @@
     //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
-    // work ('working' / 'waiting' / ''), finished (the review is), now (ms, for
-    // the day a wait's time is on). parked is
+    // work ('working' / 'waiting' / ''), finished (the review is). parked is
     // the word the chevron ends with, '' on a row that is not parked. reasons
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
@@ -208,10 +178,7 @@
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
-      else if (stage === STAGE_TRACKER_SIMPLE_PR) {
-        name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
-        if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
-      }
+      else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
       else if ((STAGE_TRACKER_SIMPLE_SAID[stage] || []).indexOf(fact) >= 0) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
@@ -353,7 +320,7 @@
       const answer = worked ? stageTrackerWorkAnswer(item, review) : null;
       const label = stageTrackerSimpleLabel(state, subject, seated ? train.place : 0, {
         age: claim ? claim.age : '', parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
-        work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'), now: nowMs,
+        work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
       const on = worked && !label.parked;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
