@@ -343,6 +343,7 @@ func newLauncher(srv *httptest.Server, opts Options) *Launcher {
 	// cached for an earlier test must not answer a later test's probe.
 	copyAdmissionVerified.Clear()
 	jobAdmissionVerified.Clear()
+	quorumAdmissionVerified.Clear()
 	claimGrantChecked.Clear()
 	claimGrantWarned.Clear()
 	return &Launcher{

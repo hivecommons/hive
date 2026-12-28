@@ -1,8 +1,9 @@
 # RFC #27251: Run Quorum in its own pod
 
 Status: proposed. Slices 1 (split the supervisor), 2 (no proxy for Quorum
-calls) and 4 (the pod runner) are implemented; slice 3 waits on #27252, and
-slices 5 and 6 wait on the decisions below. The decisions belong on
+calls), 3 (admission) and 4 (the pod runner) are implemented; the four
+decisions below are answered on the issue, and slices 5 and 6 remain. The
+decisions belong on
 [#27251](https://github.com/hivecommons/hive/issues/27251); per the
 [RFC process](../src/docs/rfc-process.md), the issue is where they are made
 and this page is the design record behind them. It checks the proposal against
@@ -12,8 +13,8 @@ into slices.
 
 Depends on: the sandbox Job admission policy,
 [#27248](https://github.com/hivecommons/hive/issues/27248)
-([#27252](https://github.com/hivecommons/hive/pull/27252), open when this was
-written). Related: the copy transport
+([#27252](https://github.com/hivecommons/hive/pull/27252), merged).
+Related: the copy transport
 ([#19621](https://github.com/hivecommons/hive/issues/19621),
 [#19971](https://github.com/hivecommons/hive/issues/19971)) and Quorum's
 transport posture
@@ -340,7 +341,17 @@ on the decisions below.
 2. **No proxy for Quorum calls.** Give both clients a transport without a proxy.
    Done: both default clients now use Go's default transport with `Proxy` unset.
 3. **Admission.** Extend both policies and the probe for `hive-quorum-*`, with
-   policy tests for each row of the table above. Needs #27252 merged.
+   policy tests for each row of the table above. Done: both policies admit
+   `hive-quorum-*` (the copy policy by name prefix, the Jobs policy under the
+   rules of the table above — pinned command, one container, no init
+   containers, its own Secret, the reserved role label required on a Quorum
+   Job and denied on every other, no opt-in host access, only `QUORUM_*`,
+   proxy and `TZ` environment as plain values), and
+   `Launcher.verifyQuorumAdmission` in `src/crux/kubejob/quorum_admission.go`
+   probes both with a server-side dry run before `StartQuorumPod` creates
+   anything, requiring each new rule's own denial message so a policy from
+   before the change fails the probe. There is no warn mode: the probe fails
+   closed, per "never fall back" below.
 4. **The pod runner.** The manifest, the Secret, the policy, and replacement on
    boot and failure, against a fake API server. This slice also decides the
    ownership claim that keeps a surge rollout to one manager, and any RBAC it
