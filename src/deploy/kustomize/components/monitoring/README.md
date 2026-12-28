@@ -28,7 +28,7 @@ It provides:
   `hive-unattended-jobs` alerts below: they read the standard
   `kube_job_status_failed` and `kube_cronjob_status_last_successful_time`
   series rather than Hive's own `/metrics`. Without kube-state-metrics those
-  six alerts simply never fire; the three `hive` group alerts are unaffected.
+  six alerts simply never fire; the four `hive` group alerts are unaffected.
   The two `HiveCephUsageReport*` alerts additionally need the
   `ceph-usage-report` CronJob (applied separately via
   `src/deploy/vllm-d/ceph-usage-report`, by default to the storage cluster)
@@ -89,7 +89,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with nine alerts
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with ten alerts
 in two groups. The `hive` group uses only series Hive exports today; the
 `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics series to
 turn the failed Jobs of the unattended CronJobs into alerts (see Prerequisites
@@ -101,6 +101,7 @@ at the matching section below.
 | `HiveMetricsDown` | `up{job="hive"} == 0` for 10m | critical |
 | `HiveCostBurnHigh` | `increase(hive_estimated_cost_usd_total[1h])` is above the threshold | warning |
 | `HiveStageTransitionAnomalies` | `increase(hive_stage_transition_anomaly_total[30m]) > 0` | warning |
+| `HiveNotificationAuthRejected` | `hive_notification_auth_rejected == 1` for 5m | warning |
 | `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
 | `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
 | `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
@@ -150,6 +151,16 @@ Hive's stage engine rejected one or more label transitions in the last 30
 minutes. The `kind`, `from` and `to` labels name the rejected transition. Look
 for the matching `stage transition` warnings in the hive logs and for items
 stuck in an unexpected stage.
+
+### HiveNotificationAuthRejected
+
+The Discord bot's polls have been answered 401/403 for 5 minutes. The `backend`
+label names the delivery backend (`discord`). Check that the bot token is current
+and that the bot can still read the channel (see
+[notifications.md](../../../../docs/notifications.md#delivery-health)). The alert
+clears on the next poll that is not answered 401/403. Route it to a receiver that
+does not depend on the rejected bot. Only the Discord bot reports poll rejection:
+the Slack, Telegram and Matrix bots are not covered.
 
 ### HiveBackupJobFailed
 
@@ -231,7 +242,8 @@ alert to fire. CI runs it through `.github/workflows/prometheusrule-check.yml`.
 
 To see each alert fire on a kind cluster: scale the Deployment to 0 for
 `HiveMetricsDown`, patch the cost threshold to `> 0` for `HiveCostBurnHigh`,
-and trigger a rejected transition for `HiveStageTransitionAnomalies`. For the
+trigger a rejected transition for `HiveStageTransitionAnomalies`, and give the
+Discord bot a revoked token for `HiveNotificationAuthRejected`. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /
