@@ -807,11 +807,24 @@
       } catch (e) { /* transient — keep the last good attribution */ }
     }
 
+    // Pure: how much a cost answer carries: its model, agent and gateway
+    // rows. 0 exactly when renderCost would draw the empty panel.
+    function costAnswerSize(cost) {
+      if (!cost) return 0;
+      const gateways = Array.isArray(cost.gateways) ? cost.gateways.length : 0;
+      if (!cost.estimated && !gateways) return 0;
+      const est = cost.estimated || {};
+      const len = v => (Array.isArray(v) ? v.length : 0);
+      return Math.max(1, len(est.by_model) + len(est.by_agent) + gateways);
+    }
     async function fetchCost() {
       try {
         const [resp] = await Promise.all([fetch('/api/cost'), fetchCostHistory(), fetchRepoCost(), fetchAdvisorSpend(), fetchLaunchCost(), fetchCostAgentWindow()]);
         if (!resp.ok) return;
         const cost = await resp.json();
+        // A hive that is still starting has no spend read yet, or part: the
+        // panel on screen stays (refresh.js dashboardWarmupHoldPoll).
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('cost', costAnswerSize(cost))) return;
         renderCost(cost);
       } catch (e) { /* transient — leave last render in place */ }
     }

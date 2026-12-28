@@ -193,6 +193,36 @@
       if (!dashboardFrameStillStarting(data)) { _warmupSectionHadContent[key] = false; return false; }
       return _warmupSectionHadContent[key] === true;
     }
+    // The same for the sections that read their own endpoint instead of the
+    // status frame (Throughput, Cost, the review queue): a hive that has just
+    // restarted answers their polls with nothing, then with the part it has
+    // read so far. Drawing that emptied the section's box, which threw away
+    // the reader's place inside it, and filled it again a poll later
+    // (hivecommons/hive#27640, up to 1,430px inside a box). While the hive
+    // says it is still starting, an answer that carries nothing, or less
+    // than this share of what the section shows, is not drawn.
+    const DASHBOARD_WARMUP_POLL_KEEP_RATIO = 0.5;
+    const _warmupPollHad = {};
+    // Pure: true when an answer of `size` must not replace what `had` drew.
+    // size and had count what the answer carries (rows, cards, events); 0 is
+    // an empty answer. With nothing on screen there is nothing to keep, and
+    // outside the starting window a short or empty answer is the truth.
+    function dashboardWarmupKeepPoll(had, size, warming) {
+      const have = Math.max(0, Number(had) || 0), next = Math.max(0, Number(size) || 0);
+      if (!warming || !have) return false;
+      return next < have * DASHBOARD_WARMUP_POLL_KEEP_RATIO;
+    }
+    // True when the poller named `key` must leave its section as it is.
+    // key names what is being shown, the reader's own selection included (a
+    // window of hours, a page of the queue): another selection is another
+    // list and is always drawn. An answer that is drawn is remembered as
+    // what the section shows.
+    function dashboardWarmupHoldPoll(key, size) {
+      const warming = typeof hiveWarmingUp === 'function' && hiveWarmingUp();
+      if (dashboardWarmupKeepPoll(_warmupPollHad[key], size, warming)) return true;
+      _warmupPollHad[key] = Math.max(0, Number(size) || 0);
+      return false;
+    }
     var SCROLL_SETTLE_DELAY_MS = 500;
     var _deferredLoadPromise = null;
     function _afterPaint(callback) {

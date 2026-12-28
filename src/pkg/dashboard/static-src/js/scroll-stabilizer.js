@@ -102,7 +102,17 @@
         if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
       } else if (typeof hamViewPinActive === 'function' && hamViewPinActive()) hamViewPinKick();
       // A reload is still on its way back to its stored place (js/page-place.js).
-      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) { _ssQueueCapture(); return; }
+      // The hold puts the place back once per frame, from an animation frame,
+      // which runs BEFORE that frame's layout: a banner that appears in the
+      // notices slot after it was drawn 44px (114px for a release banner)
+      // off, and put right in the next frame. This callback runs after the
+      // layout and before the paint, so the place is put back here, in the
+      // frame the shift happened in.
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) {
+        if (typeof dashboardPlaceApply === 'function') dashboardPlaceApply();
+        _ssQueueCapture();
+        return;
+      }
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);

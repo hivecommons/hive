@@ -564,6 +564,99 @@ test('a banner that comes and goes does not leave the page a pixel off each time
   assert.strictEqual(page.y, 1371);
 });
 
+test('a banner that appears while a reload is still being put back is corrected in the frame it appears in', () => {
+  // The hold re-applies the stored place from an animation frame, which runs
+  // before that frame's layout: a banner inserted afterwards was painted 44px
+  // off and put right one frame later. The resize callback runs after the
+  // layout and before the paint, so the place is put back from there.
+  let holding = true, applied = 0, scrolled = 0;
+  const env = {
+    window: { scrollY: 900, scrollBy: () => { scrolled++; } },
+    performance: { now: () => 0 },
+    requestAnimationFrame: () => 0,
+    sectionSizeOn: () => true,
+    captureScrollAnchor: () => null,
+    dashboardPlaceHolding: () => holding,
+    dashboardPlaceApply: () => { applied++; return true; },
+  };
+  const names = Object.keys(env);
+  const correct = new Function(...names, `const SCROLL_STABILIZER_MIN_DELTA_PX = 1; let _ssAnchor = { el: { isConnected: true, getClientRects: () => [1], getBoundingClientRect: () => ({ top: 144 }) }, top: 100 }, _ssCaptureQueued = false, _ssSelfScroll = false, _ssResizeQuietUntil = 0, _ssOwedPx = 0; var _hashScrollPending = false;
+    ${fnSrc('_ssQueueCapture')}\n${fnSrc('_ssSuppressed')}\n${fnSrc('_ssDrift')}\n${fnSrc('_ssCorrect')}\nfunction _ssCapture() {}
+    return _ssCorrect;`)(...names.map(n => env[n]));
+  correct();
+  assert.strictEqual(applied, 1, 'the stored place is put back before the paint');
+  assert.strictEqual(scrolled, 0, 'and the stabilizer does not add a correction of its own on top');
+  holding = false;
+  correct();
+  assert.strictEqual(applied, 1, 'with no hold the place is not touched');
+  assert.strictEqual(scrolled, 1, 'and the stabilizer corrects the 44px itself, as before');
+});
+
+// ---- sections with their own polls ---------------------------------------
+test('Throughput, Cost and the review queue keep what they show while a starting hive answers with nothing or a part', () => {
+  let warming = false;
+  const api = new Function('hiveWarmingUp', `${between('const DASHBOARD_WARMUP_POLL_KEEP_RATIO', 'var SCROLL_SETTLE_DELAY_MS')}
+    ${fnSrc('prtAnswerSize')}\n${fnSrc('costAnswerSize')}
+    return { keep: dashboardWarmupKeepPoll, hold: dashboardWarmupHoldPoll, prt: prtAnswerSize, cost: costAnswerSize };`)(() => warming);
+  // Pure rule.
+  assert.strictEqual(api.keep(40, 0, true), true, 'an empty answer from a starting hive is not drawn over 40 rows');
+  assert.strictEqual(api.keep(40, 19, true), true, 'nor is under half of them');
+  assert.strictEqual(api.keep(40, 20, true), false, 'half or more is drawn');
+  assert.strictEqual(api.keep(40, 0, false), false, 'a ready hive that answers empty is telling the truth');
+  assert.strictEqual(api.keep(0, 0, true), false, 'nothing on screen: nothing to keep');
+  assert.strictEqual(api.keep(undefined, 5, true), false);
+  // Per poller: what was drawn is remembered; another selection is another list.
+  assert.strictEqual(api.hold('pr-throughput:24::all', 30), false, 'the first answer is drawn');
+  warming = true;
+  assert.strictEqual(api.hold('pr-throughput:24::all', 0), true, 'the restart empties the answer: the cards stay');
+  assert.strictEqual(api.hold('pr-throughput:24::all', 3), true, 'a tenth of the data: they still stay');
+  assert.strictEqual(api.hold('pr-throughput:1::all', 0), false, 'the reader picked another window: that is drawn, whatever it holds');
+  assert.strictEqual(api.hold('pr-throughput:24::all', 28), false, 'most of it is back: drawn');
+  warming = false;
+  assert.strictEqual(api.hold('pr-throughput:24::all', 0), false, 'the hive is up and the window really is empty: drawn');
+  warming = true;
+  assert.strictEqual(api.hold('pr-throughput:24::all', 0), false, 'an empty section has nothing to keep');
+  // What each answer carries.
+  assert.strictEqual(api.prt({ opened: 4, merged: 3, closed: 1 }), 8);
+  assert.strictEqual(api.prt({}), 0);
+  assert.strictEqual(api.prt(null), 0);
+  assert.strictEqual(api.cost(null), 0);
+  assert.strictEqual(api.cost({ gateways: [] }), 0, 'exactly the answer renderCost draws as the empty panel');
+  assert.strictEqual(api.cost({ estimated: { by_model: [1, 2], by_agent: [1] }, gateways: [1] }), 4);
+  assert.strictEqual(api.cost({ estimated: {} }), 1, 'an estimate with no rows is still not the empty panel');
+});
+
+test('each of the three pollers asks before it draws, and a held answer is not kept as the last one', async () => {
+  let warming = false;
+  const drawn = [];
+  const answers = [];
+  const env = {
+    fetch: async () => ({ ok: true, json: async () => answers.shift() }),
+    hiveWarmingUp: () => warming,
+    renderPRThroughput: dto => { drawn.push(dto); },
+    fetchEvidenceSummary() {}, fetchBuzzsawPanel() {},
+  };
+  const names = Object.keys(env);
+  const api = new Function(...names, `let prtHours = 24, prtRepo = '', prtRole = 'all', prtLast = null;
+    ${between('const DASHBOARD_WARMUP_POLL_KEEP_RATIO', 'var SCROLL_SETTLE_DELAY_MS')}
+    ${fnSrc('prtAnswerSize')}\nasync ${fnSrc('fetchPRThroughput')}
+    return { poll: fetchPRThroughput, last: () => prtLast };`)(...names.map(n => env[n]));
+  const full = { opened: 20, merged: 15, closed: 5 }, part = { opened: 2, merged: 1, closed: 0 }, none = { opened: 0, merged: 0, closed: 0 };
+  answers.push(full, none, part, full);
+  await api.poll();
+  warming = true;
+  await api.poll();
+  await api.poll();
+  assert.deepStrictEqual(drawn, [full], 'the empty and the partial answer of a starting hive are not drawn');
+  assert.strictEqual(api.last(), full, 'and a change of window redraws from the good one');
+  warming = false;
+  await api.poll();
+  assert.strictEqual(drawn.length, 2);
+  // Cost and the review queue use the same gate.
+  assert.match(fnSrc('fetchCost'), /dashboardWarmupHoldPoll\('cost', costAnswerSize\(cost\)\)\) return;\s+renderCost\(cost\);/);
+  assert.match(fnSrc('fetchReviewQueue'), /dashboardWarmupHoldPoll\('review-queue:' \+ offset, [^;]*\) return;\s+renderReviewQueue\(data\);/);
+});
+
 // ---- a hive that is restarting -----------------------------------------
 test('an answer from a hive that is still starting is never drawn over good rows', () => {
   const keep = new Function(`const STAGE_TRACKER_WARMING_KEEP_RATIO = ${/const STAGE_TRACKER_WARMING_KEEP_RATIO = ([\d.]+);/.exec(html)[1]};\n${fnSrc('stageTrackerKeepLastGood')}\nreturn stageTrackerKeepLastGood;`)();
