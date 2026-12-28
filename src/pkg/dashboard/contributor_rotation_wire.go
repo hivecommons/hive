@@ -433,8 +433,9 @@ func (h *ContributeWSHub) rotationRelayUngrant(c *ContributorConnection) {
 
 // betterFixTarget reports whether a pushed fix goes to c rather than to cur,
 // two relays that may both take it. Without a model preference the fresher one
-// wins. With one, an idle relay comes before a busy one, then the more
-// preferred model, then the fresher.
+// wins. With one, a relay with a free fix slot comes before a full one, which
+// could not be handed anything, then an idle relay before a busy one, then the
+// more preferred model, then the fresher.
 func (h *ContributeWSHub) betterFixTarget(c, cur *ContributorConnection, fresher bool) bool {
 	if h.server == nil {
 		return fresher
@@ -443,6 +444,9 @@ func (h *ContributeWSHub) betterFixTarget(c, cur *ContributorConnection, fresher
 	if !on || len(cfg.ModelPreference) == 0 {
 		return fresher
 	}
+	if room := h.fixTargetHasRoom(c); room != h.fixTargetHasRoom(cur) {
+		return room
+	}
 	if idle := fixTargetIdle(c); idle != fixTargetIdle(cur) {
 		return idle
 	}
@@ -450,6 +454,18 @@ func (h *ContributeWSHub) betterFixTarget(c, cur *ContributorConnection, fresher
 		return rank < curRank
 	}
 	return fresher
+}
+
+// fixTargetHasRoom reports whether c has a free slot for a pushed fix, by the
+// limits the scheduler applies to it: the whole capacity when it runs nothing,
+// the slots beside its primary session otherwise.
+func (h *ContributeWSHub) fixTargetHasRoom(c *ContributorConnection) bool {
+	limit := h.fixCapacity(c)
+	slots := limit.Slots()
+	if fixTargetIdle(c) {
+		slots = limit.BoundarySlots()
+	}
+	return h.connectionHeldFixes(c) < slots
 }
 
 // relayModel is the model a connection runs.
