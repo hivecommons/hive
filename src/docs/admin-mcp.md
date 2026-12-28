@@ -1833,6 +1833,10 @@ only.
   `ci_rerun_required_check_report_grace` is a duration (`"0s"` turns the
   missing-check rule off). Turning the re-runs on, or allowing more of them, is
   named as widening. It also covers red runs on another bot's pull request.
+  `{"ci_rerun_before_asking": false}` makes the hive ask the owner again for
+  the steps it otherwise takes itself (re-running cut-off CI, sending a pull
+  request back to be rebased or to get CI green); turning it back on is named
+  as widening.
   The preview does not check that the GitHub App has Actions
   write, which the re-runs need.
 - **Entries you do not name are kept.** The endpoint replaces each list and

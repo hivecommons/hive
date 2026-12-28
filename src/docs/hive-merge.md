@@ -3585,8 +3585,45 @@ a paused repository, the repository mode and `own_only` still decide. Only runs
 that already ran on the head and ended `failure`, `timed_out` or `stale` are
 restarted: a run that waits for a maintainer's approval is never started this
 way, so a fork's first run stays a maintainer's to approve. A cancelled run is
-left alone. Once the re-runs are spent the pull request is parked with the run
-named, as below.
+re-run only when it was cut off: a job of it ran, and no annotation GitHub
+wrote on its jobs says that a person, an app or a newer run of its concurrency
+group cancelled it. A cancel somebody chose stands. Once the re-runs are spent
+the pull request is parked with the run named, as below.
+
+**The hive does not ask for a step it may take itself.** Before a pull request
+is parked for its owner, the hive works out what **Let hive decide** would
+answer. Where that answer is one of four steps that approve nothing and can be
+undone, it takes the step and does not ask:
+
+1. Re-run CI that ended without a verdict. When every red run on a head ended
+   `timed_out` or `stale`, or `cancelled` without anybody having chosen to
+   cancel it, and none ended `failure`, nothing on the head is a worker's or the
+   author's to fix. The stage pass re-runs those runs, at most `max_per_head`
+   times per run, with nobody asking. Nobody asked, so the write-back gate
+   applies as for any CI re-run: on a pull request the hive did not open it
+   wants the review opt-in label. The same goes for an optional run that timed
+   out. A head that is still red afterwards is left the red head it was; it is
+   not parked by this re-run.
+2. Send the pull request back to be rebased onto its base.
+3. Send it back to get CI green.
+4. Hand the hive's own pull request, or one it adopted in place, back to its
+   fix lane with the rest of its fix list.
+
+Steps 2 to 4 are taken where the simple workflow would otherwise put
+`needs-human` on the pull request (see
+[When a worker cannot act](simple-workflow.md#when-a-worker-cannot-act)), at
+most `max_per_head` times on one head. After that the owner is asked, as
+before. Never taken this way: an approval, a merge, a close, an adoption, a
+label change, clearing a security flag, a plan that keeps the park for a person
+(owner-only, person-only, a recommendation), and anything on a pull request
+that carries `hold`, `needs-human`, `needs-owner`, `decision-needed`,
+`human-only` or a `do-not-merge` label. Each step is in the audit log as
+`hive_auto_action`, a send-back is also in the pull request's operator action
+history as the hive's own *Let hive decide*, and the row carries the newest one
+as `auto_action`. `auto_merge.ci_rerun.before_asking: false` switches all four
+off (`ci_rerun_before_asking` in `PUT /api/config/auto-merge` and in the admin
+MCP's `auto_merge.update`); `auto_merge.ci_rerun.enabled: false` also stops
+step 1.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
 that timed out or never got a runner (not on the `no_work_needed` path, which

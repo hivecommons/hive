@@ -775,6 +775,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerMergeTrainStallWarnings(&s.mergeTrains, resp.Items, now)
 	stageTrackerLineageFillAuthors(resp.Items)
 	s.applyOperatorActions(resp.Items, now)
+	s.applyAutoActions(resp.Items)
 	// A row the operator just closed from the dashboard leaves at once,
 	// before GitHub's list catches up (hivecommons/hive#15436).
 	resp.Items = stageTrackerDropOperatorClosed(resp.Items, now, operatorActionClosedGrace())

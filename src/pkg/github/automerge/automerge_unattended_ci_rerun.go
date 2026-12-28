@@ -23,12 +23,20 @@ package automerge
 //     (hivecommons/hive#27329). A head still red after its re-runs waits for
 //     that run, as before; it is not parked for a person here.
 //
+//   - Every red run on a head ended without a verdict (timed out, stale, or
+//     cancelled with nobody having chosen to cancel it) and none failed.
+//     Nothing on it is a worker's or the author's to fix, so the only step
+//     there is, the re-run, is the hive's (auto_merge.ci_rerun.before_asking).
+//
 // All but the missing check are re-run at most auto_merge.ci_rerun.max_per_head
 // times. The first, a worker's own request, is on unless
-// auto_merge.ci_rerun.enabled is false (hivecommons/hive#27632); the others
-// only where it is set, and they are off by default. A
-// cancelled run is re-run only for an optional run GitHub says hit a job's time
-// limit, never for a no-change report or a bot's pull request; a head other cancelled runs hold back is
+// auto_merge.ci_rerun.enabled is false (hivecommons/hive#27632), and so is the
+// last unless auto_merge.ci_rerun.before_asking is false too; the others
+// only where enabled is set, and they are off by default. A
+// cancelled run is re-run for an optional run GitHub says hit a job's time
+// limit, and, for a no-change report and a cut-off head, when a job of it ran
+// and no annotation names who cancelled it; never for a bot's pull request.
+// A person's cancel stands: a head such cancelled runs hold back is
 // parked with them named.
 // While a re-run is going the pull request reads as CI pending. Once the
 // budget is spent, or where GitHub refuses the re-run, it is parked at 085
@@ -69,6 +77,15 @@ type CIRerunPolicy struct {
 	// NoChangeReported reports whether a worker's "nothing to change" stands
 	// for the pull request (repo "owner/name") at head.
 	NoChangeReported func(repo string, number int, head string) bool
+	// CutOff turns on the re-run of a head whose every red run was cut off
+	// and none failed, although nobody asked for it
+	// (config.CIRerunConfig.CutOffIsEnabled). Enabled does not imply it.
+	CutOff bool
+	// CutOffReported reports whether the pull request listing shows every
+	// red check on head as cut off and none as failed. The transport judges
+	// the runs themselves; this keeps it from listing the runs of every red
+	// head.
+	CutOffReported func(repo string, number int, head string) bool
 }
 
 // ciRerunTransport is the optional transport hook for the bounded re-runs
@@ -85,6 +102,12 @@ type ciUnassignedRunnerTransport interface {
 	RerunUnassignedRunnerHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
 }
 
+// ciCutOffTransport is the optional transport hook for re-running a head whose
+// every red run was cut off (hgithub.Client, ci_head_rerun.go).
+type ciCutOffTransport interface {
+	RerunCutOffHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (hgithub.CIShutdownRerunOutcome, error)
+}
+
 // ciBotPRTransport is the optional transport hook for re-running the red runs
 // of another bot's pull request (hgithub.Client, ci_head_rerun.go).
 type ciBotPRTransport interface {
@@ -92,6 +115,10 @@ type ciBotPRTransport interface {
 }
 
 const workflowRunActionRequired = "action_required"
+
+// ciRerunCauseCutOff names, in the log, the re-run of a head whose every red
+// run was cut off.
+const ciRerunCauseCutOff = "every red run was cut off"
 
 func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
 	if c == nil || c.ciRerunPolicy == nil {
@@ -106,7 +133,7 @@ func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
 // refused, its budget is spent, or only cancelled runs are left.
 func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, verdict stageVerdict) (running bool, parked string) {
 	policy := c.currentCIRerunPolicy()
-	if (!policy.Enabled && !policy.NoChange) || obs == nil || c.transport == nil || verdict.Terminal || verdict.Human ||
+	if (!policy.Enabled && !policy.NoChange && !policy.CutOff) || obs == nil || c.transport == nil || verdict.Terminal || verdict.Human ||
 		obs.Err || obs.Owner == "" || obs.Repo == "" || obs.Number <= 0 || obs.HeadSHA == "" {
 		return false, ""
 	}
@@ -120,8 +147,16 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	failedRun := strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")
 	noChange := !isUnfinished && policy.NoChangeReported != nil && (red || failedRun) &&
 		policy.NoChangeReported(fullRepo, obs.Number, obs.HeadSHA)
-	if !policy.Enabled && !noChange {
-		// Only the re-run a worker asked for is on: every other cause below
+	// Every red run on the head was cut off and none failed: nobody asked,
+	// and nobody but the hive can do anything about it. An unfinished
+	// optional run is that case by its own reason; any other red head is
+	// asked about only where the listing shows nothing but cut-off checks.
+	cutHook, canRerunCutOff := c.transport.(ciCutOffTransport)
+	cutOffHead := policy.CutOff && canRerunCutOff && !isUnfinished && !noChange && (red || failedRun) &&
+		policy.CutOffReported != nil && policy.CutOffReported(fullRepo, obs.Number, obs.HeadSHA)
+	cutOff := cutOffHead || (policy.CutOff && isUnfinished)
+	if !policy.Enabled && !noChange && !cutOff {
+		// Only the re-runs above are on: every other cause below
 		// is the operator's to allow, and the head is left as it was. A
 		// refused re-run's mark goes once the report that asked for it lifts.
 		c.clearRerunUnauthorized(ctx, obs)
@@ -131,10 +166,10 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	// GitHub never gave its jobs a runner. Only the transport can tell, so it
 	// is asked for every failed-run hold (hivecommons/hive#26444).
 	unassigned, canAskUnassigned := c.transport.(ciUnassignedRunnerTransport)
-	maybeUnassigned := canAskUnassigned && !isUnfinished && !noChange && failedRun
+	maybeUnassigned := policy.Enabled && canAskUnassigned && !isUnfinished && !noChange && failedRun
 	botHook, canRerunBot := c.transport.(ciBotPRTransport)
-	botPR := canRerunBot && !isUnfinished && !noChange && (red || failedRun) && c.otherBotsPR(*obs)
-	if !isUnfinished && !noChange && !maybeUnassigned && !botPR {
+	botPR := policy.Enabled && canRerunBot && !isUnfinished && !noChange && (red || failedRun) && c.otherBotsPR(*obs)
+	if !isUnfinished && !noChange && !maybeUnassigned && !botPR && !cutOffHead {
 		// Also on a red head: once a no-change record lifts, the red is a
 		// fixer's again and the missing permission is not what blocks it.
 		c.clearRerunUnauthorized(ctx, obs)
@@ -147,6 +182,9 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 		return false, ""
 	}
 	rerun, cause := hook.RerunNoChangeHead, "no change reported"
+	if cutOffHead {
+		rerun, cause = cutHook.RerunCutOffHead, ciRerunCauseCutOff
+	}
 	if isUnfinished {
 		rerun, cause = hook.RerunUnfinishedOptionalHead, "unfinished optional run"
 	}
@@ -177,6 +215,17 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 			return false, ""
 		}
 		maybeUnassigned = false
+	}
+	if (cause == ciRerunCauseCutOff || (!policy.Enabled && !noChange)) && !out.Rerun && !out.Waiting {
+		// The re-run nobody asked for did not happen: a real failure is among
+		// the red runs after all, somebody chose to cancel what is left, the
+		// re-runs are spent or the write-back gate is closed. The row stays
+		// the red head it was, for a worker or a person, as before this
+		// re-run existed. Parking it with the runs named stays what
+		// auto_merge.ci_rerun.enabled turns on.
+		c.clearRerunUnauthorized(ctx, obs)
+		c.debug("stage labels: CI re-run not taken", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "skipped", out.Skipped)
+		return false, ""
 	}
 	if botPR && !maybeUnassigned && !out.Rerun && !out.Waiting && out.Skipped != hgithub.CIRerunSkippedForbidden {
 		// The budget is spent, only cancelled runs are left, or the

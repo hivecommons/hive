@@ -203,3 +203,45 @@ func TestCIRerunSettingsRenderInFeatures(t *testing.T) {
 		t.Error("the settings search has no entry for the CI re-runs")
 	}
 }
+
+// The before_asking key of the auto_merge.ci_rerun block is on until it is
+// switched off: the GET says so, a PUT of false is live, saved and audited,
+// and it leaves the other keys of the block alone.
+func TestCIRerunBeforeAskingSetting(t *testing.T) {
+	s, deps := apiServer(t)
+	overlay := capTestLayers(t, deps.Config)
+	beforeAsking := func() any {
+		t.Helper()
+		rec := doOwnerGet(s, "/api/config/governor")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("governor GET: %d: %s", rec.Code, rec.Body.String())
+		}
+		am, _ := decodeJSON(t, rec)["auto_merge"].(map[string]any)
+		return am["ci_rerun_before_asking"]
+	}
+	if got := beforeAsking(); got != true {
+		t.Fatalf("not set: ci_rerun_before_asking = %v, want true", got)
+	}
+	if rec := doPut(s, "/api/config/auto-merge", map[string]any{"ci_rerun_before_asking": false}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d: %s", rec.Code, rec.Body.String())
+	}
+	live := deps.Config.AutoMerge.CIRerun
+	if live.ActsBeforeAsking() || live.Enabled != nil || live.MaxPerHead != 0 {
+		t.Fatalf("live config after the PUT: %+v, want only before_asking switched off", live)
+	}
+	if saved := readOverlayConfig(t, overlay).AutoMerge.CIRerun; saved.ActsBeforeAsking() {
+		t.Fatalf("saved config after the PUT: %+v, want before_asking switched off", saved)
+	}
+	if got := beforeAsking(); got != false {
+		t.Fatalf("switched off: ci_rerun_before_asking = %v, want false", got)
+	}
+	if e := lastCapAudit(t, s); !strings.Contains(e.Detail, "ci_rerun=before_asking") {
+		t.Fatalf("audit after the PUT: %+v", e)
+	}
+	if rec := doPut(s, "/api/config/auto-merge", map[string]any{"ci_rerun_before_asking": true}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := beforeAsking(); got != true {
+		t.Fatalf("switched on again: ci_rerun_before_asking = %v, want true", got)
+	}
+}

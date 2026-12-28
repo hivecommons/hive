@@ -1141,6 +1141,10 @@ type StageTrackerItem struct {
 	// became of it, and OperatorActionCount how many were recorded; the
 	// row's ✓ badge and its hover read these (operator_actions.go).
 	LastOperatorAction *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
+	// AutoAction is the newest step the hive took by itself on this head
+	// instead of asking a person: a send-back to rebase or to get CI green, a
+	// hand-back to the fix lane, or a CI re-run (simple_auto_action.go).
+	AutoAction *StageTrackerAutoAction `json:"auto_action,omitempty"`
 	// ActorKind says who produced the item's most recent recorded activity,
 	// human (a dashboard action) or clanker (a relay session holding the
 	// work), recorded from evidence, never guessed from the shared
