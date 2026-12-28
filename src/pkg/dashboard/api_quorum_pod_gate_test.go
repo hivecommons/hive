@@ -99,3 +99,28 @@ func TestQuorumPodGateRefusesSettingsBeforeTheyApply(t *testing.T) {
 		})
 	}
 }
+
+// TestQuorumPodGateRefusedCreateLeavesNoPromptFile pins the create path's
+// ordering: the gate runs before the prompt template is written, so a refused
+// create leaves no orphan <name>.md behind (the inline review of #27688).
+func TestQuorumPodGateRefusedCreateLeavesNoPromptFile(t *testing.T) {
+	srv := newQuorumPodServer(t)
+	body := `{"name":"fresh","agent":{"backend":"claude","prompt_template":"steer the meeting"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/agents", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	markOwnerRequest(req)
+	w := httptest.NewRecorder()
+	srv.handleAgentCreate(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "meetings.quorum.mode pod") {
+		t.Fatalf("create = %d %s, want 400 from the gate", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(promptTemplateSaveDir, "fresh.md")); !os.IsNotExist(err) {
+		t.Errorf("a refused create left an orphan prompt template: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srv.deps.Config.Data.AgentsDir, "fresh.yaml")); !os.IsNotExist(err) {
+		t.Errorf("a refused create left an agent file: %v", err)
+	}
+	if _, ok := srv.deps.Config.Agents["fresh"]; ok {
+		t.Error("a refused create added the agent to the config")
+	}
+}
