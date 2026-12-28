@@ -6900,6 +6900,9 @@
       overflow-y: auto;
     }
     body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
+    @media (min-width: 641px) and (pointer: fine) {
+      body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable]:not(.collapsed) > .dash-card > .dash-card-body { scrollbar-gutter: stable; margin-inline-end: calc(-1 * var(--dash-card-padding)); }
+    }
     #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
     [data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
     [data-dashboard-section][data-section-resizable][data-section-loading] {

@@ -66,6 +66,11 @@
        the box, not below the navbar; the id outranks the phone layout's
        overflow: clip, which would cut off every row past the fixed height. */
     body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
+    /* That box's scrollbar goes in the card's padding, not out of the rows: at
+       1110px losing its width clipped the decision status text. */
+    @media (min-width: 641px) and (pointer: fine) {
+      body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable]:not(.collapsed) > .dash-card > .dash-card-body { scrollbar-gutter: stable; margin-inline-end: calc(-1 * var(--dash-card-padding)); }
+    }
     /* With that offset gone, scrolling the bar into view would put it under the
        page's fixed navbar; the section still has the real navbar height. No id
        here: .ham-sticky lines must stay free of # (stage_tracker_actor_icon_test.go). */
