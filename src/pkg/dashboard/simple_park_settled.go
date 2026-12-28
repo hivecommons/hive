@@ -31,7 +31,7 @@ const simpleCIRerunWait = time.Hour
 // CI is red, and whose red runs the stage pass may still re-run by itself or is
 // re-running now.
 func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
-	if it.Kind != "pr" || !s.ciRerunEnabled() || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
+	if it.Kind != "pr" || !s.noChangeRerunAllowed(it) || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
 		return false
 	}
 	rec, ok := s.standingNoWork(s.clankerLaneClaims(), it.Repo, it.Number, it.Head)

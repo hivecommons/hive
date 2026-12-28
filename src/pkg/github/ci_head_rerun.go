@@ -65,7 +65,7 @@ const (
 )
 
 var (
-	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true}
+	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true, workerRequested: true}
 	ciRerunCauseUnfinishedOptional = ciHeadRerunCause{label: "unfinished optional check", caller: "hive:unfinished_check_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true}
 )
 
@@ -89,7 +89,14 @@ var (
 
 // RerunNoChangeHead re-runs the red workflow runs on a head a worker reported
 // as needing no change, at most maxPerHead times each. A cancelled run is left
-// as it is. It never pushes.
+// as it is. It never pushes. The worker asked for the re-run, so the
+// write-back gate does not ask for an opt-in label on a pull request the hive
+// did not open (writeback.ReasonWorkerRequestedRerun, hivecommons/hive#27632).
+//
+// Only a run that already ran on the head and ended failure, timed out or
+// stale is restarted (ciShutdownHeadRuns). A run that waits for a maintainer's
+// approval (action_required) is never listed and nothing here approves one, so
+// a fork's first run is not started this way.
 func (c *Client) RerunNoChangeHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseNoChange)
 }

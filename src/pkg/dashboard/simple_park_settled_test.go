@@ -177,24 +177,31 @@ func TestNoWorkRecordLiftsWhenACancelledCheckTurnsGreen(t *testing.T) {
 // needs-human stops the automatic CI re-run, so the owner is asked only after
 // the re-run had its time.
 func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
+	on, off := true, false
 	for _, tc := range []struct {
 		name    string
-		rerun   bool
-		running bool // one check is red again while the others still run
+		rerun   *bool // auto_merge.ci_rerun.enabled; nil is not set
+		running bool  // one check is red again while the others still run
 		after   time.Duration
 		parks   bool
 	}{
-		{"re-runs on, just reported", true, false, time.Minute, false},
-		{"re-runs on, the re-run is going", true, true, 30 * time.Minute, false},
-		{"re-runs on, an hour later", true, false, 61 * time.Minute, true},
-		{"re-runs on, still going an hour later", true, true, 61 * time.Minute, true},
-		{"re-runs off", false, false, time.Minute, true},
+		{"re-runs on, just reported", &on, false, time.Minute, false},
+		{"re-runs on, the re-run is going", &on, true, 30 * time.Minute, false},
+		{"re-runs on, an hour later", &on, false, 61 * time.Minute, true},
+		{"re-runs on, still going an hour later", &on, true, 61 * time.Minute, true},
+		// Not set, the re-run a worker asked for is on: the owner is not
+		// asked, and needs-human is not put on, while it has its time
+		// (hivecommons/hive#27632).
+		{"setting not set, just reported", nil, false, time.Minute, false},
+		{"setting not set, the re-run is going", nil, true, 30 * time.Minute, false},
+		{"setting not set, an hour later", nil, false, 61 * time.Minute, true},
+		{"re-runs switched off", &off, false, time.Minute, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &stallFallbackGH{}
 			s := stallFallbackServer(t, fake)
 			simpleMode(s, true)
-			s.deps.Config.AutoMerge.CIRerun.Enabled = &tc.rerun
+			s.deps.Config.AutoMerge.CIRerun.Enabled = tc.rerun
 			s.stageStore = stagelabels.NewStore("", nil)
 			it := StageTrackerItem{Kind: "pr", Repo: "myorg/repo1", Number: 7, Head: parkedHead,
 				Stage: stagelabels.ReturnedToContributor.Number(), Reason: "check-failing:unit"}

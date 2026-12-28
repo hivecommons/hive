@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // listPR replaces #number of the lane fixture's status with pr.
@@ -72,11 +74,14 @@ func TestRowsNameTheRealBlocker(t *testing.T) {
 		if !s.clankerLaneClaims().recordNoWork("hivecommons/hive", 25724, clankerLaneNoWork{HeadSHA: "aaa", Outcome: clankerLaneOutcomeNoWorkNeeded, Reason: "flaky test in a package this PR does not touch"}) {
 			t.Fatal("record refused")
 		}
+		off := false
+		s.deps.Config.AutoMerge.CIRerun.Enabled = &off
 		if it := realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, "check-failure"); !strings.Contains(it.Caption, noChangeWaitPerson) || it.Actor != "maintainer" {
-			t.Fatalf("with re-runs off, the default: %q, actor %q", it.Caption, it.Actor)
+			t.Fatalf("with re-runs switched off: %q, actor %q", it.Caption, it.Actor)
 		}
-		on := true
-		s.deps.Config.AutoMerge.CIRerun.Enabled = &on
+		// Not set is the default, and the re-run a worker asked for is on
+		// then (hivecommons/hive#27632).
+		s.deps.Config.AutoMerge.CIRerun.Enabled = nil
 		it := realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, "check-failure")
 		if !strings.HasPrefix(it.Caption, "Nothing to change at this head") || !strings.Contains(it.Caption, noChangeWaitRerun) || !strings.Contains(it.Caption, "flaky test") {
 			t.Fatalf("caption = %q", it.Caption)
@@ -179,5 +184,33 @@ func TestReviewerVerdictNewerThanTheRecordAsksForChanges(t *testing.T) {
 	}
 	if bundleAsksForChangesSince(bundle("changes_requested", at.Add(-time.Minute)), at) || bundleAsksForChangesSince(bundle("approve", at.Add(time.Minute)), at) {
 		t.Fatal("an older or approving verdict lifted the record")
+	}
+}
+
+// hivecommons/hive#27632: the row promises the hive's re-run only where it will
+// happen. The setting decides first; then the write-back gate is asked what the
+// re-run itself asks it. A worker asked for the re-run, so it needs no opt-in
+// label on somebody else's pull request, but it does need the level.
+func TestNoChangeRerunIsPromisedOnlyWhereItHappens(t *testing.T) {
+	s := authorOwnedLaneTestServer(t)
+	s.deps.GHClient = ghpkg.NewClientForTest("http://127.0.0.1:0", "hivecommons", []string{"hive"}, slog.New(slog.DiscardHandler))
+	it := StageTrackerItem{Kind: "pr", Repo: "hivecommons/hive", Number: 25725, Author: "sam-contributor"}
+	gate := func(level int) {
+		s.deps.GHClient.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return level }}, ""))
+	}
+	const below, enough = 5, 6
+	gate(enough)
+	if !s.noChangeRerunAllowed(it) {
+		t.Fatal("setting not set, level 6, no opt-in label: the re-run is not promised")
+	}
+	gate(below)
+	if s.noChangeRerunAllowed(it) {
+		t.Fatal("level 5: the row promises a re-run the gate refuses")
+	}
+	gate(enough)
+	off := false
+	s.deps.Config.AutoMerge.CIRerun.Enabled = &off
+	if s.noChangeRerunAllowed(it) {
+		t.Fatal("auto_merge.ci_rerun.enabled: false: the row still promises the re-run")
 	}
 }
