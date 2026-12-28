@@ -589,7 +589,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		// out of Actionable (the `blocked` label), and is asked about all the same.
 		return "", false
 	case !found:
-		if s.simpleIssueHasOpenPR(it) {
+		if s.simpleIssueHasOpenPR(it) || s.simpleIssueHasTaskDraft(it) {
 			return "", false
 		}
 		return h.simpleIssueUnmovedFinding(itemKey), true
@@ -613,6 +613,35 @@ func (s *Server) simpleIssueHasOpenPR(it StageTrackerItem) bool {
 	}
 	_, linked := h.openPRLinkingIssue(contributorAdmissionCandidate{repoFull: repo, repoName: it.Repo, number: it.Number, labels: it.Labels})
 	return linked
+}
+
+// simpleIssueHasTaskDraft reports that an open draft of a hive task covers the
+// issue. The draft is then what a worker finishes and what asks a person, so the
+// issue does not ask that it was left without a pull request. A person's own
+// draft does not count.
+func (s *Server) simpleIssueHasTaskDraft(it StageTrackerItem) bool {
+	repo := s.canonicalLaneRepo(it.Repo)
+	claim, ok := s.contributeHub.neverMergePRClaim(repo, it.Number)
+	if !ok {
+		return false
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return false
+	}
+	for _, r := range status.Repos {
+		if !sameRepoSpelling(r.Full, repo) {
+			continue
+		}
+		for _, d := range frontendRepoDraftPRs(r) {
+			if d.pr.Number == claim.PRNumber {
+				return d.pr.HiveAttributed
+			}
+		}
+	}
+	return false
 }
 
 // noteSuperseded copies the forge check's result onto the record.

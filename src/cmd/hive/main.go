@@ -3437,11 +3437,13 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// default) leaves it off; totals and budget input never change.
 	if src := b.cfg.Tokens.Source; src != nil && b.cfg.Tokens.SourceMode() != config.TokenSourceModeCurrent {
 		if err := b.tokenCollector.SetSourceDiff(tokens.SourceDiffSettings{
-			Mode:         b.cfg.Tokens.SourceMode(),
-			Path:         src.CCUsage.Path,
-			Version:      src.CCUsage.Version,
-			Backends:     src.CCUsage.Backends,
-			ParallelDiff: src.CCUsage.ParallelDiff,
+			Mode:           b.cfg.Tokens.SourceMode(),
+			Path:           src.CCUsage.Path,
+			Version:        src.CCUsage.Version,
+			Backends:       src.CCUsage.Backends,
+			ParallelDiff:   src.CCUsage.ParallelDiff,
+			Timeout:        src.CCUsage.ScanTimeout(),
+			MaxOutputBytes: src.CCUsage.ScanMaxOutputBytes(),
 		}); err != nil {
 			b.logger.Warn("ccusage parallel run disabled", "error", err)
 		}
