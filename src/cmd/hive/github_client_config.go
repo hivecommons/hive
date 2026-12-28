@@ -26,6 +26,7 @@ import (
 	"github.com/hivecommons/hive/pkg/mergelane"
 	"github.com/hivecommons/hive/pkg/notify"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -169,6 +170,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// The one rule for asking a person (hivecommons/hive#27691): a label that
 	// parks an item on a person is written only through the park gate. The
 	// closures read b.cfg at call time so a config reload takes effect.
+	// The stage engine lifts at their source the parks the rule does not ask
+	// about, once the rule is enforced (hivecommons/hive#27747).
+	stageengine.SetOneRuleEnforced(b.cfg.Decisions.OneRuleMode() == config.OneRuleModeEnforce)
 	client.SetOneRule(github.OneRuleHooks{
 		Mode:     func() string { return b.cfg.Decisions.OneRuleMode() },
 		Settings: func() askpolicy.Settings { return b.cfg.Decisions.OneRuleSettings() },

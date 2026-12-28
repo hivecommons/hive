@@ -147,6 +147,14 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	}
 	mergerRole := config.RoleAtLeast(r.Header.Get("X-Hive-Role"), config.RoleMerger) &&
 		(!isOwnerRole(r.Header.Get("X-Hive-Role")) || r.Header.Get(ownerRoleVerifiedHeader) == "true")
+	// The row and this dialog are built from one answer (hivecommons/hive#27736):
+	// where the one rule says nobody is asked about the item, there is
+	// nothing for the hive to decide, and the dialog says what the hive is
+	// doing instead of proposing a decision of its own.
+	if plan := s.delegatedPlanFromOutcome(repoFull, number, itemType); plan != nil {
+		jsonResponse(w, plan)
+		return
+	}
 	// The gather must outlive a request whose budget runs out, so it never
 	// hangs off the request's own context.
 	ctx := context.WithoutCancel(r.Context())

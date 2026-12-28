@@ -50,3 +50,31 @@ func TestPersonStageReasonsTheOneRuleDoesNotPark(t *testing.T) {
 		}
 	}
 }
+
+// Under enforce the engine stops deriving the decision stage for a reason
+// the rule does not park for, and keeps it for every reason the rule does.
+func TestStageParkReasonFollowsTheRuleWhenEnforced(t *testing.T) {
+	defer SetOneRuleEnforced(OneRuleEnforced())
+	const hiveOwn = "native-merge-queue-rejected-repeatedly"
+
+	SetOneRuleEnforced(false)
+	if !stageParkReason(hiveOwn) || !stageParkReason(contributorLaneReasonWorkflowPath) {
+		t.Fatal("with the rule not enforced every listed reason derives the decision stage")
+	}
+	if stageParkReason("something nobody listed") {
+		t.Fatal("a reason outside the list never derives the decision stage here")
+	}
+
+	SetOneRuleEnforced(true)
+	if stageParkReason(hiveOwn) {
+		t.Fatalf("%q is the hive's own work: under enforce it must not derive the decision stage", hiveOwn)
+	}
+	for reason := range stageNeedsHumanReasons {
+		if reason == hiveOwn {
+			continue
+		}
+		if !stageParkReason(reason) {
+			t.Errorf("%q is a reason the rule parks for and lost its stage under enforce", reason)
+		}
+	}
+}

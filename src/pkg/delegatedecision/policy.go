@@ -1460,7 +1460,8 @@ func ownerQuestionDecision(ref, question string) Decision {
 // (the 090 human-merge decider): the person's PR goes back to them with
 // the fix list and the reviewer's question; ok=false when nothing is owed.
 func ReturnToAuthor(in Input) (Decision, bool) {
-	return decideReturnToAuthor(in, "#"+strconv.Itoa(in.Number))
+	d, ok := decideReturnToAuthor(in, "#"+strconv.Itoa(in.Number))
+	return PlainDecision(d), ok
 }
 
 func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
@@ -1597,7 +1598,24 @@ func ApplyRails(d Decision, r Rails) Decision {
 
 // Run is Decide followed by ApplyRails with the hold rail read from the labels.
 func Run(in Input) Decision {
-	return ApplyRails(Decide(in), Rails{Held: HeldByLabels(in.Labels), PersonAuthored: in.PersonAuthored()})
+	return PlainDecision(ApplyRails(Decide(in), Rails{Held: HeldByLabels(in.Labels), PersonAuthored: in.PersonAuthored()}))
+}
+
+// PlainDecision writes every login in a decision's text without its at sign:
+// what the hive shows in the "Let hive decide" dialog, and what it posts as
+// its own decision, must not notify anybody by a mention
+// (hivecommons/hive#27736). A person is named; nobody is pinged.
+func PlainDecision(d Decision) Decision {
+	d.Text, d.Rationale = askpolicy.PlainLogins(d.Text), askpolicy.PlainLogins(d.Rationale)
+	if len(d.Actions) > 0 {
+		actions := make([]Action, len(d.Actions))
+		for i, a := range d.Actions {
+			a.Text = askpolicy.PlainLogins(a.Text)
+			actions[i] = a
+		}
+		d.Actions = actions
+	}
+	return d
 }
 
 // HeldByLabels is the hold rail: a person's `hold`, or the decision-needed

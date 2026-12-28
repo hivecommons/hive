@@ -829,7 +829,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	_, reReview := prstage.ParseReReviewRequested(reason)
 	_, checkRefused := prstage.ParseMergeRefusedRequiredCheck(reason)
 	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked || reReview || checkRefused ||
-		strings.HasPrefix(reason, "excluded-label:") || strings.HasPrefix(reason, prstage.MergeHoldReasonPrefix) || stageNeedsHumanReasons[reason] || emptyDiffNotOurs {
+		strings.HasPrefix(reason, "excluded-label:") || strings.HasPrefix(reason, prstage.MergeHoldReasonPrefix) || stageParkReason(reason) || emptyDiffNotOurs {
 		if HasLabelFold(o.Labels, "needs-rebase") {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 		}
