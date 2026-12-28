@@ -427,6 +427,14 @@ type roleCadenceInfo struct {
 //     in-pod agent whose last kick was the role's last turn start
 //     (config.Cadence.DueOccurrence).
 func roleCadenceDecision(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time) roleCadenceInfo {
+	return roleCadenceDecisionEnforced(cfg, role, mode, last, now, cfg != nil && cfg.ClankerCadenceApplies(normalizeAgentRole(role)))
+}
+
+// roleCadenceDecisionEnforced is roleCadenceDecision with the class rule
+// (precedence 1) already decided by the caller. The cadence lane holds a
+// non-producer role to its cadence whatever the class list says
+// (cadenceLaneRoleCadence); every other caller uses roleCadenceDecision.
+func roleCadenceDecisionEnforced(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time, enforced bool) roleCadenceInfo {
 	role = normalizeAgentRole(role)
 	if mode = strings.ToLower(strings.TrimSpace(mode)); mode == "" {
 		mode = config.IdleModeKey
@@ -440,7 +448,7 @@ func roleCadenceDecision(cfg *config.Config, role, mode string, last roleTurnRec
 		return info
 	}
 	info.QueueEffect = cfg.AgentQueueEffect(role)
-	info.Enforced = cfg.ClankerCadenceApplies(role)
+	info.Enforced = enforced
 	rc := cfg.RoleCadenceForMode(role, mode)
 	info.Source = rc.Source
 	if rc.Set() {

@@ -126,6 +126,24 @@ func cadenceLaneUnpaced(cadence roleCadenceInfo) bool {
 	return strings.EqualFold(strings.TrimSpace(cadence.Cadence), config.CadenceModeContinuous)
 }
 
+// cadenceLaneRoleCadence is the governor's decision the cadence lane follows.
+// For a producer it is the shared one (roleCadenceFor), so taking `produces`
+// off governor.clanker_cadence_classes still turns its cadence off here. A role
+// of another class (dedupe resolves) is held to its own cadence even though its
+// class is not listed by default: drainers are left unpaced because their work
+// is bounded by a queue, and on this lane the unit of work is the turn, which
+// only a cadence bounds. Without this, dedupe's daily repository-wide turn
+// would run at the lane's one-hour minimum.
+func (s *Server) cadenceLaneRoleCadence(role string, now time.Time) roleCadenceInfo {
+	cfg := s.laneConfig()
+	role = normalizeAgentRole(role)
+	if cfg == nil || cfg.AgentQueueEffect(role) == config.QueueEffectProduces {
+		return s.roleCadenceFor(role, now)
+	}
+	last, _ := s.roleTurns().get(role)
+	return roleCadenceDecisionEnforced(cfg, role, s.roleCadenceMode(), last, now, true)
+}
+
 // cadenceLaneDecision is the governor's decision for role with the lane's
 // own minimum spacing applied: due exactly when a turn may start through the
 // lane, with the decision returned as the listing should carry it — the
@@ -136,7 +154,7 @@ func cadenceLaneUnpaced(cadence roleCadenceInfo) bool {
 // of its own (cadenceLaneUnpaced). Without it, an unpaced role's lane worker
 // would start a new turn one POLL_SEC after releasing the previous one.
 func (s *Server) cadenceLaneDecision(role string, now time.Time) (bool, roleCadenceInfo) {
-	cadence := s.roleCadenceFor(role, now)
+	cadence := s.cadenceLaneRoleCadence(role, now)
 	if !cadenceLaneTurnDue(cadence) {
 		return false, cadence
 	}

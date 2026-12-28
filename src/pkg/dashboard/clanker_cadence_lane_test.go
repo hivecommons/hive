@@ -17,8 +17,8 @@ import (
 // unit is served by the same role-work listing, claim protocol and scaling
 // signal as every other role. The invariants pinned here:
 //
-//   - the lane resolves for produces-class roles the table marks none, and
-//     only for them (dedupe resolves, brainstorm is unclassified);
+//   - the lane resolves for produces-class roles the table marks none and for
+//     dedupe, whose table row names it (brainstorm is unclassified: none);
 //   - the listing offers ONE item while a turn is due and zero while the
 //     cadence holds the role, with the decision carried either way;
 //   - the claim IS the turn: it starts the role's turn record (restarting
@@ -55,19 +55,19 @@ func startCadenceTurn(t *testing.T, s *Server, d time.Duration) {
 	}
 }
 
-func TestCadenceLaneResolvesForProducesClassTableNoneRolesOnly(t *testing.T) {
+func TestCadenceLaneResolvesForTurnShapedRolesOnly(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Agents = map[string]config.AgentConfig{}
 	for _, role := range []string{"strategist", "redteam", "dedupe", "brainstorm", "supervisor", "quality"} {
 		cfg.Agents[role] = config.AgentConfig{Role: role, Enabled: true}
 	}
 	cfg.Agents["quality"] = config.AgentConfig{Role: "quality", Enabled: true, LaneKeywords: []string{"test-coverage"}}
-	for _, role := range []string{"strategist", "redteam"} {
+	for _, role := range []string{"strategist", "redteam", "dedupe"} {
 		if lane := resolveClankerLane(cfg, role); lane.Kind != clankerLaneCadence || strings.TrimSpace(lane.Source) == "" {
 			t.Errorf("%s lane = %+v, want the cadence lane with a source", role, lane)
 		}
 	}
-	for _, role := range []string{"dedupe", "brainstorm", "supervisor"} {
+	for _, role := range []string{"brainstorm", "supervisor"} {
 		if lane := resolveClankerLane(cfg, role); lane.Kind != clankerLaneNone {
 			t.Errorf("%s lane = %+v, want none: its turns are not governor-paced Clanker work", role, lane)
 		}
@@ -77,13 +77,63 @@ func TestCadenceLaneResolvesForProducesClassTableNoneRolesOnly(t *testing.T) {
 	if lane := resolveClankerLane(cfg, "quality"); lane.Kind != clankerLaneIssues {
 		t.Errorf("quality lane = %+v, want an issue lane", lane)
 	}
-	// The class, not the table, decides: a dedupe reclassed as a producer
-	// gains the cadence lane.
-	dc := cfg.Agents["dedupe"]
-	dc.QueueEffect = config.QueueEffectProduces
-	cfg.Agents["dedupe"] = dc
-	if lane := resolveClankerLane(cfg, "dedupe"); lane.Kind != clankerLaneCadence {
-		t.Errorf("produces-reclassed dedupe lane = %+v, want the cadence lane", lane)
+	// The class, not the table, decides for a role the table marks none: a
+	// brainstorm reclassed as a producer gains the cadence lane.
+	bc := cfg.Agents["brainstorm"]
+	bc.QueueEffect = config.QueueEffectProduces
+	cfg.Agents["brainstorm"] = bc
+	if lane := resolveClankerLane(cfg, "brainstorm"); lane.Kind != clankerLaneCadence {
+		t.Errorf("produces-reclassed brainstorm lane = %+v, want the cadence lane", lane)
+	}
+}
+
+// dedupe resolves work, so its class is off governor.clanker_cadence_classes
+// by default. Its lane still follows its own governor cadence (the packs set
+// 24h), never the one-hour minimum, and Drain mode does not hold it.
+func TestCadenceLaneHoldsDedupeToItsOwnCadence(t *testing.T) {
+	s := roleWorkTestServer(t)
+	cfg := s.deps.Config
+	cfg.Agents["dedupe"] = config.AgentConfig{Role: "dedupe", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = append(cfg.Hub.ClankerAgentRoles, "dedupe")
+	cfg.Hub.ClankerAgentGrants = append(cfg.Hub.ClankerAgentGrants, config.ClankerAgentGrant{Login: "alice", Role: "dedupe"})
+	cfg.Governor.Modes = map[string]config.ModeConfig{
+		"idle": {Cadences: map[string]config.Cadence{"dedupe": "24h"}},
+	}
+	cfg.CompileModePolicies()
+	setDrain(cfg, drainDeadline(time.Hour))
+
+	list := func() clankerRoleWorkResponse {
+		t.Helper()
+		var resp clankerRoleWorkResponse
+		rec := roleWorkGet(t, s, "/api/contribute/role-work?role=dedupe", "alice")
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("listing: %d %s", rec.Code, rec.Body.String())
+		}
+		return resp
+	}
+	if first := list(); first.Lane != clankerLaneCadence || first.OfferableTotal != 1 || len(first.Items) != 1 {
+		t.Fatalf("first listing = lane %q offerable %d items %d, want cadence/1/1 during Drain mode", first.Lane, first.OfferableTotal, len(first.Items))
+	}
+
+	// Past the lane's one-hour minimum, inside the role's own 24h.
+	s.roleTurns().start("dedupe", roleTurnTransportOneShot, "alice", time.Now().UTC().Add(-2*time.Hour))
+	if held := list(); held.OfferableTotal != 0 || held.Refusal != refusalGovernorCadence || held.Cadence == nil || held.Cadence.NextAllowedAt == "" {
+		t.Fatalf("listing 2h after a turn = offerable %d refusal %q, want 0/%s with a next turn time", held.OfferableTotal, held.Refusal, refusalGovernorCadence)
+	}
+	// The scheduled entry point is unchanged: its class is not enforced.
+	if got := producerAllowed(t, s, "role=dedupe&peek=true", "alice"); !got.Allowed {
+		t.Fatalf("scheduled dedupe turn = %+v, want still allowed", got)
+	}
+
+	// A day later the claim is the turn.
+	s.roleTurns().start("dedupe", roleTurnTransportOneShot, "alice", time.Now().UTC().Add(-25*time.Hour))
+	claim := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "dedupe", "repo": clankerCadenceTurnRepo, "number": clankerCadenceTurnNumber, "instance": "w1"})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("claim a day later = %d %s, want 200", claim.Code, claim.Body.String())
+	}
+	if rec, _ := s.roleTurns().get("dedupe"); rec.Transport != roleTurnTransportLane {
+		t.Fatalf("claim started no lane turn: %+v", rec)
 	}
 }
 

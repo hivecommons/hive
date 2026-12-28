@@ -316,8 +316,8 @@ repositories setting is required — the comma-separated `owner/name` list, one
 of which is the focus of each run — and the governor's cadence, not the
 schedule, decides how often a turn really runs.
 
-A producer role with no item lane (`strategist`, `redteam`) can also run as a
-lane worker: its cadence lane offers exactly one turn item while the
+A producer role with no item lane (`strategist`, `redteam`), or `dedupe`, can
+also run as a lane worker: its cadence lane offers exactly one turn item while the
 governor's cadence allows a turn to start and nothing while it holds the role
 ([details](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item)),
 so `bin/clanker-worker-k8s.sh <role>` without the producer kind emits a
