@@ -12,9 +12,8 @@ import (
 	"github.com/hivecommons/hive/pkg/review"
 )
 
-// A row that asks says whether it can be sent back, and names the one person
-// the review's question asks.
-func TestStageTrackerSimpleAskNamesWhoAndWhat(t *testing.T) {
+// A row that asks names the one person the review's question asks.
+func TestStageTrackerSimpleAskNamesWho(t *testing.T) {
 	now := time.Date(2026, 12, 26, 23, 0, 0, 0, time.UTC)
 	hoursAgo := func(h int) *time.Time { at := now.Add(-time.Duration(h) * time.Hour); return &at }
 	const named = "@sam should merge (or decline) this new workflow."
@@ -33,40 +32,38 @@ func TestStageTrackerSimpleAskNamesWhoAndWhat(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		item     StageTrackerItem
-		sendBack bool
 		waitsFor string
 	}{
-		{"the question names one person", ask(nil), true, "sam"},
+		{"the question names one person", ask(nil), "sam"},
 		{"it names nobody", ask(func(it *StageTrackerItem) {
 			it.ReviewActivity.askedQuestion = "Should this alert page a person?"
-		}), true, ""},
+		}), ""},
 		{"it names two people", ask(func(it *StageTrackerItem) {
 			it.ReviewActivity.askedQuestion = "@sam or @ann should decide."
-		}), true, ""},
+		}), ""},
 		{"the name is only in a reviewer's summary", ask(func(it *StageTrackerItem) {
 			it.ReviewActivity.askedQuestion = ""
 			it.ReviewActivity.Blocker = "security requires human: @sam wrote the token code."
 			it.DecisionNeeded.Question = "A reviewer handed this to a person: " + it.ReviewActivity.Blocker
-		}), true, ""},
-		{"the person had three days", ask(func(it *StageTrackerItem) { it.ReviewActivity.Since = hoursAgo(73) }), true, ""},
-		{"the time of the question is unknown", ask(func(it *StageTrackerItem) { it.ReviewActivity.Since = nil }), true, ""},
-		{"ownership says the person let it lapse on an older head", ask(func(it *StageTrackerItem) { it.Ownership = &lapsed }), true, ""},
-		{"approved, held for another reason", ask(func(it *StageTrackerItem) { it.ReviewActivity.State = reviewStateApproved }), true, ""},
-		{"nobody can carry a direction", ask(func(it *StageTrackerItem) { it.DecisionNeeded.Options[2].Enabled = false }), false, "sam"},
+		}), ""},
+		{"the person had three days", ask(func(it *StageTrackerItem) { it.ReviewActivity.Since = hoursAgo(73) }), ""},
+		{"the time of the question is unknown", ask(func(it *StageTrackerItem) { it.ReviewActivity.Since = nil }), ""},
+		{"ownership says the person let it lapse on an older head", ask(func(it *StageTrackerItem) { it.Ownership = &lapsed }), ""},
+		{"approved, held for another reason", ask(func(it *StageTrackerItem) { it.ReviewActivity.State = reviewStateApproved }), ""},
 		{"a merged pull request replaced it, so the row asks to close it", ask(func(it *StageTrackerItem) {
 			it.Superseded = &github.ReviewQueueSuperseded{Reason: github.ReviewQueueSupersededReason, KeepReason: github.SupersessionHeldReason, CloserPR: 81}
-		}), false, ""},
-		{"a row that asks nothing", consistencyPR(80, "passing", reviewStateApproved), false, ""},
+		}), ""},
+		{"a row that asks nothing", consistencyPR(80, "passing", reviewStateApproved), ""},
 	} {
 		resp := StageTrackerResponse{GeneratedAt: now, Items: []StageTrackerItem{tc.item}}
 		(&Server{}).stageTrackerApplyConsistency(&resp)
 		s := resp.Items[0].Simple
-		if s.SendBack != tc.sendBack || s.WaitsFor != tc.waitsFor {
-			t.Errorf("%s: send_back=%v waits_for=%q, want %v %q", tc.name, s.SendBack, s.WaitsFor, tc.sendBack, tc.waitsFor)
+		if s.WaitsFor != tc.waitsFor {
+			t.Errorf("%s: waits_for=%q, want %q", tc.name, s.WaitsFor, tc.waitsFor)
 		}
 	}
-	raw, err := json.Marshal(StageTrackerSimple{SendBack: true, WaitsFor: "sam"})
-	if err != nil || !strings.Contains(string(raw), `"send_back":true`) || !strings.Contains(string(raw), `"waits_for":"sam"`) {
+	raw, err := json.Marshal(StageTrackerSimple{SecuritySignOff: true, WaitsFor: "sam"})
+	if err != nil || !strings.Contains(string(raw), `"security_sign_off":true`) || !strings.Contains(string(raw), `"waits_for":"sam"`) {
 		t.Errorf("wire = %s, %v", raw, err)
 	}
 }
@@ -136,22 +133,21 @@ const issue = { kind: 'issue', repo: 'acme/api', number: 3, url: 'https://github
 const pill = html => (/<span class="ham-badge[^>]*>([^<]*)</.exec(html) || [])[1];
 const buttons = html => [...html.matchAll(/<button type="button" class="([^"]*)" data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[2] + '=' + m[3] + (m[1].includes('ham-act-secondary') ? '' : '*'));
 const why = (state, subject) => stageTrackerSimpleWhyHtml(subject || pr, state).replace(/<[^>]+>/g, '');
-const ask = extra => Object.assign({ stage: 'Review', fact: 'asks a person', needs_decision: true, approve: 'decide:approve', send_back: true, why: 'Is it wanted?' }, extra);
+const ask = extra => Object.assign({ stage: 'Review', fact: 'asks a person', needs_decision: true, approve: 'decide:approve', why: 'Is it wanted?' }, extra);
 const row = (state, subject) => { const html = stageTrackerSimpleMarkerHtml(subject || pr, state); return [pill(html)].concat(buttons(html)); };
 
-assert.deepStrictEqual(row(ask()), ['You: approve or send back', 'decide:approve=Approve and merge*', 'decide:direction=Send back', 'decide:delegate=Let hive decide']);
+assert.deepStrictEqual(row(ask()), ['You: decide', 'decide:approve=Approve and merge*', 'decide:delegate=Let hive decide']);
 assert.deepStrictEqual(row(ask({ approve: 'decide:queue-merge' }))[1], 'decide:queue-merge=Approve and merge*');
-assert.deepStrictEqual(row(ask(), issue), ['You: approve or send back', 'decide:approve=Approve*', 'decide:direction=Send back', 'decide:delegate=Let hive decide'], 'an issue has nothing to merge');
-assert.deepStrictEqual(row(ask({ approve: 'gate:confirm-sentinel', send_back: false })), ['You: decide', 'gate:confirm-sentinel=Approve*', 'decide:delegate=Let hive decide'], 'confirming a flag does not merge');
-assert.deepStrictEqual(row(ask({ approve: '', send_back: false }), issue), ['You: decide', 'decide:delegate=Let hive decide*']);
-assert.deepStrictEqual(row(ask({ approve: 'claim:release', send_back: false }), issue), ['You: release the claim', 'claim:release=Release*']);
-assert.deepStrictEqual(row(ask({ approve: '', send_back: false, answer: 'It stays blocked.', actions: [{ id: 'decide:approve', label: 'Unblock' }, { id: 'hold', label: 'Put on hold' }] }), issue), ['You: decide', 'decide:approve=Unblock*', 'hold=Put on hold']);
+assert.deepStrictEqual(row(ask(), issue), ['You: decide', 'decide:approve=Approve*', 'decide:delegate=Let hive decide'], 'an issue has nothing to merge');
+assert.deepStrictEqual(row(ask({ approve: '' }), issue), ['You: decide', 'decide:delegate=Let hive decide*']);
+assert.deepStrictEqual(row(ask({ approve: 'claim:release' }), issue), ['You: release the claim', 'claim:release=Release*']);
+assert.deepStrictEqual(row(ask({ approve: '', answer: 'It stays blocked.', actions: [{ id: 'decide:approve', label: 'Unblock' }, { id: 'hold', label: 'Put on hold' }] }), issue), ['You: decide', 'decide:approve=Unblock*', 'hold=Put on hold']);
 
 assert.deepStrictEqual(row(ask({ waits_for: 'sam' })), ['Waiting for sam'], 'another person: nothing to press');
 assert.strictEqual(why(ask({ waits_for: 'sam' })), '');
-assert.strictEqual(row(ask({ waits_for: 'Ann' }))[0], 'You: approve or send back', 'the reader is that person');
+assert.strictEqual(row(ask({ waits_for: 'Ann' }))[0], 'You: decide', 'the reader is that person');
 window._hiveGitHubLogin = '';
-assert.strictEqual(row(ask({ waits_for: 'sam' }))[0], 'You: approve or send back', 'a reader the page cannot name is still asked');
+assert.strictEqual(row(ask({ waits_for: 'sam' }))[0], 'You: decide', 'a reader the page cannot name is still asked');
 window._hiveGitHubLogin = 'ann';
 
 assert.strictEqual(why(ask()), 'Why you: Is it wanted?');

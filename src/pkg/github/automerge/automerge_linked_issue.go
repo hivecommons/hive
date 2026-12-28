@@ -5,9 +5,11 @@ package automerge
 // whose body closes a held issue merged anyway (projectbluefin/utah#874,
 // "Fixes #551", while #551 waited on a maintainer's test). Each lane now
 // reads every open same-repo issue the PR closes or refers to ("Refs #605"),
-// once the head is otherwise ready to merge, and refuses while one is
-// blocked, held or parked on a person. No state is kept: removing the label
-// lets the next sweep merge.
+// once the head is otherwise ready to merge, and refuses while one is parked
+// on a person, or while one the PR closes is blocked or held. A hold on an
+// issue the PR only mentions is about that issue, not about this PR
+// (hivecommons/hive#27631). No state is kept: removing the label lets the
+// next sweep merge.
 //
 // A park asks a person to decide, and that person often answers on the PR
 // that closes the issue rather than on the issue (`/hive decision approve`,
@@ -246,7 +248,7 @@ func (c *Engine) filedForHelpTargetHold(ctx context.Context, target string) (str
 	if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
 		return "", nil
 	}
-	if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind == linkedIssueReasonHoldPrefix {
+	if kind, label := c.linkedIssueBlock(labelsHoldingPR(labelNames(issue.Labels))); kind == linkedIssueReasonHoldPrefix {
 		return prstage.LinkedIssueReason(kind, n, label), nil
 	}
 	return "", nil
@@ -269,31 +271,23 @@ func (c *Engine) linkedIssueBlock(labels []string) (string, string) {
 }
 
 // labelsHoldingPR drops `blocked` from an issue's labels when the blocked
-// sweep found that the issue waits only on this pull request: the
-// hive/waiting-on-pr label is set and the blocker it last read is pr. Such a
-// block lifts when pr merges, so holding pr for it deadlocks both. Every other
-// label still counts. With no blocker on record (right after a restart) the
-// labels are unchanged and the merge waits for the next blocked sweep.
-func labelsHoldingPR(owner, repo string, issue, pr int, labels []string) []string {
+// sweep found that the issue waits only on an open pull request
+// (hive/waiting-on-pr, kept only while that is its one park). Such a block
+// says when to work on the issue and lifts by itself; the work is already in
+// the pull request being gated, and when that is the one the issue waits for,
+// holding it would deadlock both. Every other label still counts.
+func labelsHoldingPR(labels []string) []string {
 	if !hasLabelFold(labels, hgithub.WaitingOnPRLabel) {
 		return labels
 	}
-	fullRepo := owner + "/" + repo
-	// The sweep records the issue under the repository name it was configured
-	// with, which may lack the owner.
-	for _, key := range []string{fullRepo, repo} {
-		blockerRepo, n, ok := hgithub.ParseBlockedOnReason(hgithub.BlockedOnSeenReason(key, issue))
-		if ok && n == pr && strings.EqualFold(blockerRepo, fullRepo) {
-			return slices.DeleteFunc(slices.Clone(labels), func(label string) bool {
-				return strings.EqualFold(strings.TrimSpace(label), hgithub.BlockedLabel)
-			})
-		}
-	}
-	return labels
+	return slices.DeleteFunc(slices.Clone(labels), func(label string) bool {
+		return strings.EqualFold(strings.TrimSpace(label), hgithub.BlockedLabel)
+	})
 }
 
 // linkedIssueGate refuses a merge while an open issue in the PR's own repo
-// that the PR body closes or refers to is blocked, held or parked. The reason
+// that the PR body closes is blocked, held or parked, or one it only refers to
+// is parked. The reason
 // (`linked-issue:hold:#N:<label>` / `linked-issue:needs-decision:#N:<label>`)
 // routes the PR to 085 naming the issue and label. It then runs
 // closingKeywordPRGate: a closing keyword that names an open pull request
@@ -364,7 +358,7 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 				}
 			}
 		}
-		if kind, label := c.linkedIssueBlock(labelsHoldingPR(owner, repo, n, pr.GetNumber(), labelNames(issue.Labels))); kind != "" {
+		if kind, label := c.linkedIssueBlock(labelsHoldingPR(labelNames(issue.Labels))); kind != "" {
 			if kind == linkedIssueReasonNeedsDecisionPrefix {
 				if decidedBy, decided := decision(); decided {
 					c.info("automerge: a person's decision on this PR's head releases the linked issue's park", "repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "label", label, "head", pr.GetHead().GetSHA(), "decided_by", decidedBy)
@@ -376,9 +370,9 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 			return reason, nil
 		}
 	}
-	// Filed-for-help stays a closing-only marker. Both link types honor holds.
+	// Filed-for-help and holds are closing-only; both link types honor parks.
 	referenced := referencedOnlyIssues(pr.GetBody(), fullRepo, closing)
-	if reason, err := c.referencedIssueReason(ctx, owner, repo, pr.GetNumber(), referenced, decision); err != nil || reason != "" {
+	if reason, err := c.referencedIssueReason(ctx, owner, repo, pr.GetNumber(), referenced, nil, decision); err != nil || reason != "" {
 		return reason, err
 	}
 	// A closing keyword that names an open pull request (in the body, or in
@@ -410,10 +404,11 @@ func linkedIssueParkLabel(labels []string) string {
 	return ""
 }
 
-// referencedIssueReason checks open issues, never PRs, for holds and parks.
-// An approval can release a park, but all remaining references still need
-// checking for holds. Missing issues do not block; other read errors do.
-func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, number int, issues []int, decision func() (string, bool)) (string, error) {
+// referencedIssueReason checks open issues, never PRs, for parks, and those
+// among them that the PR closes (closing) for holds too. An approval can
+// release a park, but the remaining issues still need checking. Missing
+// issues do not block; other read errors do.
+func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, number int, issues, closing []int, decision func() (string, bool)) (string, error) {
 	fullRepo := owner + "/" + repo
 	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue")
 	for _, n := range issues {
@@ -432,7 +427,15 @@ func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, 
 		if issue.IsPullRequest() || !strings.EqualFold(issue.GetState(), "open") {
 			continue
 		}
-		kind, label := c.linkedIssueBlock(labelsHoldingPR(owner, repo, n, number, labelNames(issue.Labels)))
+		labels := labelNames(issue.Labels)
+		kind, label := c.linkedIssueBlock(labelsHoldingPR(labels))
+		if kind == linkedIssueReasonHoldPrefix && !slices.Contains(closing, n) {
+			// The hold is not this PR's, but a park beside it still is.
+			kind, label = "", linkedIssueParkLabel(labels)
+			if label != "" {
+				kind = linkedIssueReasonNeedsDecisionPrefix
+			}
+		}
 		if kind == "" {
 			continue
 		}

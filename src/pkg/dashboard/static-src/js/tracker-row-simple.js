@@ -29,8 +29,6 @@
     const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
     const STAGE_TRACKER_SIMPLE_WHY_MAX = 90;
     const STAGE_TRACKER_SIMPLE_WHY_LINE_MAX = 160;
-    // The approvals after which the hive merges the pull request.
-    const STAGE_TRACKER_SIMPLE_MERGES = ['decide:approve', 'decide:queue-merge', 'decide:merge-now'];
     const STAGE_TRACKER_SIMPLE_TRAIN_MIN = 2;
     const STAGE_TRACKER_SIMPLE_DATE_CHARS = 10;
 
@@ -127,8 +125,11 @@
     // A PR parked at 085 on the filed-for-help issue its own agent filed
     // names the park on the chevron (hivecommons/hive#26992).
     const STAGE_TRACKER_SIMPLE_FILED_FOR_HELP = 'filed for help';
+    const STAGE_TRACKER_SIMPLE_SECURITY = 'Waits for a security sign-off.';
     // The facts these two columns say on the chevron itself. "passed" is an
-    // approval; "asks a person" a verdict that left the decision to one.
+    // approval, or nothing to change with only a security sign-off owed (then
+    // with the security icon); "asks a person" a verdict that left the decision
+    // to one.
     const STAGE_TRACKER_SIMPLE_SAID = { Review: [STAGE_TRACKER_SIMPLE_PASSED, STAGE_TRACKER_SIMPLE_FILED_FOR_HELP, 'asks a person'], CI: ['re-running a check'] };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
     // What a chevron nobody is on reads in place of its stage name. The stage
@@ -152,7 +153,8 @@
     //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          somebody is reviewing, or the server does not say
     //   Review waiting        nobody is, and the review is not finished
-    //   Review · passed       the review approved
+    //   Review · passed       the review approved (with the security icon, not
+    //                         a word, while a security sign-off is owed)
     //   Review · asks a person  the review left the decision to a person
     //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
@@ -182,7 +184,8 @@
       else if ((STAGE_TRACKER_SIMPLE_SAID[stage] || []).indexOf(fact) >= 0) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
-      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
+      const security = state.security_sign_off ? [STAGE_TRACKER_SIMPLE_SECURITY] : [];
+      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: security.concat(dropped(said), seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
     function stageTrackerSimpleClip(text, max) {
@@ -237,13 +240,12 @@
     }
     // Pure: what the row wants, in the words of its own buttons.
     function stageTrackerSimpleAskWord(state) {
-      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return 'You: release the claim';
-      return state.approve && state.send_back && !state.answer ? 'You: approve or send back' : 'You: decide';
+      return state.approve === STAGE_TRACKER_SIMPLE_RELEASE ? 'You: release the claim' : 'You: decide';
     }
     // The only pill of a Simple row, and its buttons. They come and go
     // together: a decision nobody can press would say nothing. "Approve" is
-    // drawn where approving moves the item, "Send back" where somebody can
-    // carry the note. The first button is filled, the others are outlined.
+    // drawn where approving moves the item; giving a direction is in the row's
+    // menu. The first button is filled, the others are outlined.
     function stageTrackerSimpleMarkerHtml(subject, state) {
       const why = esc(stageTrackerSimpleClip(state.why));
       // Why it is blocked stands beside the pill; the answer slot below shows
@@ -260,8 +262,8 @@
       // owner can do. "Let hive decide" would only repeat the answer.
       if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
       if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button([state.approve, 'Release'], 0);
-      const approve = subject.kind === 'pr' && STAGE_TRACKER_SIMPLE_MERGES.indexOf(state.approve) >= 0 ? 'Approve and merge' : 'Approve';
-      const offers = [state.approve && [state.approve, approve], state.send_back && ['decide:direction', 'Send back'], ['decide:delegate', 'Let hive decide']].filter(Boolean);
+      const approve = subject.kind === 'pr' ? 'Approve and merge' : 'Approve';
+      const offers = [state.approve && [state.approve, approve], ['decide:delegate', 'Let hive decide']].filter(Boolean);
       return `${pill}${reason}${offers.map(button).join('')}`;
     }
     // The line under the title that says why the reader is asked, without the
@@ -279,7 +281,7 @@
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span>${state.security_sign_off ? stageTrackerIcon('security', 'ham-ico ham-simple-security', 'security sign-off needed') : ''}</span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;

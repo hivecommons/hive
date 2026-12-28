@@ -181,7 +181,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.Reason, it.ChangesRequestedBy = "re-review-requested:reviewer", []string{"reviewer"}
 				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerChanges, Text: "held by the change request"}
 				return it
-			}(), stage: simpleStageReview, decision: true, fact: simpleFactPassed, rule: conflictRuleMergeBlocked},
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactAsksPerson, rule: conflictRuleMergeBlocked},
 		{name: "an approved head another blocker holds is not in the merge queue",
 			item: func() StageTrackerItem {
 				it := consistencyPR(80, "passing", "approved")

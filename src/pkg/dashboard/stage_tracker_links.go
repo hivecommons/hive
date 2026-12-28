@@ -270,7 +270,10 @@ func stageTrackerPruneSoftLinks(pr *StageTrackerItem, prs, issues map[string]*St
 // stageTrackerResolveLinkedPRs fills each issue's linked PR entries from the
 // PR items in the same response (title, author, stage, since, modifiers),
 // puts the PR the stage reason names first, drops duplicates and marks each
-// such PR as nested under the lowest-numbered issue that lists it. The PR
+// such PR as nested under the lowest-numbered issue it closes, or, when it
+// closes none that is listed, the lowest-numbered one that lists it. An issue
+// it only mentions has work of its own and may speak for another PR, so the
+// PR's decision was drawn on no row (hivecommons/hive#27631). The PR
 // side is read too: a PR whose closing references name an open issue in
 // the response is nested under that issue even when the issue's own claim
 // evidence has not caught up with it, so the pair draws as one row.
@@ -314,6 +317,8 @@ func stageTrackerResolveLinkedPRs(items []StageTrackerItem, open func(repo strin
 			}
 		}
 	}
+	// closed: the PRs whose NestedUnder is an issue they close.
+	closed := map[*StageTrackerItem]bool{}
 	for i := range items {
 		it := &items[i]
 		if it.Kind != "issue" {
@@ -377,8 +382,12 @@ func stageTrackerResolveLinkedPRs(items []StageTrackerItem, open func(repo strin
 				if lp.URL == "" {
 					lp.URL = pr.URL
 				}
-				if pr.NestedUnder == 0 || it.Number < pr.NestedUnder {
-					pr.NestedUnder = it.Number
+				// Read before the slot below adds an issue the PR never named.
+				closes := slices.ContainsFunc(pr.LinkedIssues, func(li StageTrackerLinkedIssue) bool {
+					return li.Number == it.Number && !stageTrackerLinkSoft(li)
+				})
+				if pr.NestedUnder == 0 || (closes && !closed[pr]) || (closes == closed[pr] && it.Number < pr.NestedUnder) {
+					pr.NestedUnder, closed[pr] = it.Number, closes
 				}
 				// The PR's issue slot names the issue that nests it.
 				if k := slices.IndexFunc(pr.LinkedIssues, func(li StageTrackerLinkedIssue) bool { return li.Number == it.Number }); k >= 0 {

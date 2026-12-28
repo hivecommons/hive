@@ -170,6 +170,8 @@
       // confident actor (tracker-row-producer.js).
       unknown: '<circle cx="8" cy="8" r="6"/><path d="M6.1 6.2a2 2 0 1 1 2.7 1.9c-.5.2-.8.6-.8 1.2v.4"/><circle cx="8" cy="11.6" r="0.7"/>',
       pr: '<circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="13" r="1.5"/><path d="M4 4.5v7M12 11.5V7a2 2 0 0 0-2-2H8"/>',
+      // A security sign-off is owed: the shield of the stage icons.
+      security: '<path d="M8 1.5 13.5 3.5v4c0 3.5-2.5 5.9-5.5 7-3-1.1-5.5-3.5-5.5-7v-4z"/><path d="M5.5 8l1.8 1.8L10.8 6"/>',
       // Merge-gate cues (#15073): sweep = two arrows chasing (spins while
       // hive's sweep is on the PR); wait = a clock (waiting for the next pass).
       sweep: '<path d="M13.5 8a5.5 5.5 0 0 1-9.6 3.7M2.5 8a5.5 5.5 0 0 1 9.6-3.7"/><path d="M12.5 1.5v3h-3M3.5 14.5v-3h3"/>',

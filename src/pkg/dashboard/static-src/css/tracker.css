@@ -1828,6 +1828,7 @@
     .ham-simple > .ham-strip-row > .ham-strip { grid-template-columns: repeat(var(--ham-visible-columns), minmax(min-content, 1fr)) 4em; }
     .ham-simple .ham-seg.active > .ham-chevron-copy { display: block; flex: 0 0 auto; max-height: none; overflow: visible; white-space: nowrap; overflow-wrap: normal; }
     .ham-simple .ham-seg.active > .ham-chevron-copy > .ham-seg-t { white-space: nowrap; overflow-wrap: normal; }
+    .ham-simple-security { margin-left: var(--sp-1); vertical-align: -2px; }
     /* Is somebody on it? (tracker-work-mark.js) A filled dot or two pause
        bars on the lit PR in progress or Review chevron, on their own plate. The
        shapes are CSS (no hand-written chart markup; svg_ratchet_test.go):

@@ -844,19 +844,20 @@ func (c *Engine) mergeTrainLoggedOnce(key, sig string) bool {
 	return prev == sig
 }
 
-// nudgeParkedIssueReason reports an open linked issue's hold or park so the
-// contributor does not get a fix task while the issue is off limits.
+// nudgeParkedIssueReason reports an open linked issue's park, or the hold of
+// one the PR closes, so the contributor does not get a fix task while the
+// issue is off limits.
 func (c *Engine) nudgeParkedIssueReason(ctx context.Context, obs stageObservation) (string, error) {
 	if obs.Owner == "" || obs.Repo == "" || strings.TrimSpace(obs.Body) == "" {
 		return "", nil
 	}
 	fullRepo := obs.Owner + "/" + obs.Repo
-	issues := contributorLaneLinkedIssues(obs.Body, fullRepo)
-	issues = append(issues, referencedOnlyIssues(obs.Body, fullRepo, issues)...)
+	closing := contributorLaneLinkedIssues(obs.Body, fullRepo)
+	issues := slices.Concat(closing, referencedOnlyIssues(obs.Body, fullRepo, closing))
 	if len(issues) == 0 {
 		return "", nil
 	}
-	return c.referencedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, issues, sync.OnceValues(func() (string, bool) {
+	return c.referencedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, issues, closing, sync.OnceValues(func() (string, bool) {
 		return c.humanDecisionForHead(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
 	}))
 }

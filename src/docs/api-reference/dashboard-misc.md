@@ -43,11 +43,11 @@ refreshing on the new base*, a waiting pull request as *merge train · k of n* �
 never as a second queue with its own name.
 
 Every row carries `simple`: `{stage, needs_decision, fact?, marker?, blocked?, why?,
-approve?, send_back?, waits_for?, answer?, actions?, pr?, own?}`, its signals settled into one column name and one yes/no
+approve?, security_sign_off?, waits_for?, answer?, actions?, pr?, own?}`, its signals settled into one column name and one yes/no
 decision (the Simple view draws only this). `own` is true on an issue riding `pr` when the
 decision or the marker is the issue's own: its hold, or, when `pr` covers two or
-more issues, its question or its blocker. `send_back` says the decision can be sent back with a note
-(`decide:direction`). `waits_for` is the login of the one person the review's question names, for
+more issues, its question or its blocker. `security_sign_off` says the review found nothing to change
+and the decision owed is the security sign-off (`fact` is then `passed`). `waits_for` is the login of the one person the review's question names, for
 three days after it was asked; the page asks that person and shows everybody else a grey
 *Waiting for …*. It is absent on a row that carries an `answer`. `waiting_on_you` equals
 `needs_decision`, except that an issue riding its pull request leaves the wait

@@ -817,7 +817,9 @@ func TestLinkedIssueGateReleasedByDecisionOnClosingPR(t *testing.T) {
 
 // A registry-trusted author's PR that refers to a parked issue without
 // closing it ("Implements #605") is not merged by the contributor lane
-// (hivecommons/hive#23793): the park on the issue it works on applies.
+// (hivecommons/hive#23793): the park on the issue it works on applies. A hold
+// or a block there does not: it stops only a PR that closes the issue
+// (hivecommons/hive#27631).
 func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -829,9 +831,10 @@ func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 	}{
 		{name: "implements parked issue", body: "Implements #605\n\nSome change.", labels: []string{"stage/045-needs-decision"}, wantReason: "linked-issue:needs-decision:#605:stage/045-needs-decision"},
 		{name: "refers to needs-human issue", body: "Implements the client side of #605. Refs #606", labels: []string{"needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
-		{name: "referenced hold", body: "Implements #605", labels: []string{"hold"}, wantReason: "linked-issue:hold:#605:hold"},
-		{name: "referenced blocked", body: "Refs #605", labels: []string{"Blocked"}, wantReason: "linked-issue:hold:#605:Blocked"},
-		{name: "approved park does not skip later blocked issue", body: "Refs #605\nRefs #606", labels: []string{"needs-human"}, second: []string{"blocked"}, approved: true, wantReason: "linked-issue:hold:#606:blocked"},
+		{name: "referenced hold", body: "Implements #605", labels: []string{"hold"}},
+		{name: "referenced blocked", body: "Refs #605", labels: []string{"Blocked"}},
+		{name: "a park beside the referenced block still counts", body: "Refs #605", labels: []string{"blocked", "needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
+		{name: "referenced hold does not hide a later park", body: "Refs #605\nRefs #606", labels: []string{"hold"}, second: []string{"needs-human"}, wantReason: "linked-issue:needs-decision:#606:needs-human"},
 		{name: "approved park still releases", body: "Refs #605", labels: []string{"needs-human"}, approved: true},
 		{name: "unlabelled referenced issue merges", body: "Implements #605", labels: []string{"bug"}},
 	} {
@@ -893,10 +896,10 @@ func TestParkedIssueNudgeCommentNamesTheIssue(t *testing.T) {
 	}
 }
 
-// An issue the blocked sweep marked as waiting only on this PR must not hold
-// it: the PR would wait for the issue and the issue for the PR. A wait on
-// another PR, a missing hive/waiting-on-pr label and any other hold still do.
-func TestLinkedIssueWaitingOnThisPRDoesNotBlockMerge(t *testing.T) {
+// An issue the blocked sweep marked as waiting only on a pull request, this
+// one or another, does not hold the PR: that block lifts by itself. A missing
+// hive/waiting-on-pr label and any other hold still do.
+func TestLinkedIssueWaitingOnAPRDoesNotBlockMerge(t *testing.T) {
 	const issueNumber = 4242
 	waiting := []string{"blocked", hgithub.WaitingOnPRLabel}
 	for _, tc := range []struct {
@@ -908,7 +911,7 @@ func TestLinkedIssueWaitingOnThisPRDoesNotBlockMerge(t *testing.T) {
 	}{
 		{name: "closes the issue that waits on it", body: "Fixes #4242", labels: waiting, blockerPR: 7},
 		{name: "refers to the issue that waits on it", body: "Refs #4242", labels: waiting, blockerPR: 7},
-		{name: "issue waits on another PR", body: "Fixes #4242", labels: waiting, blockerPR: 8, wantReason: "linked-issue:hold:#4242:blocked"},
+		{name: "issue waits on another PR", body: "Fixes #4242", labels: waiting, blockerPR: 8},
 		{name: "no waiting-on-pr label", body: "Fixes #4242", labels: []string{"blocked"}, blockerPR: 7, wantReason: "linked-issue:hold:#4242:blocked"},
 		{name: "another hold stays", body: "Fixes #4242", labels: []string{"hold", hgithub.WaitingOnPRLabel, "blocked"}, blockerPR: 7, wantReason: "linked-issue:hold:#4242:hold"},
 	} {
@@ -933,5 +936,22 @@ func TestLinkedIssueWaitingOnThisPRDoesNotBlockMerge(t *testing.T) {
 				t.Fatalf("reason = %q, err = %v, merges = %d; want reason %q and %d merges", reason, err, merges, tc.wantReason, wantMerges)
 			}
 		})
+	}
+}
+
+// The contributor nudge reads the same rule: the hold of an issue the PR
+// closes withholds the fix task, the hold of one it only mentions does not.
+func TestNudgeParkedIssueReasonHoldsOnlyForClosedIssues(t *testing.T) {
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{})
+	defer api.Close()
+	front := &linkedIssueFront{issues: map[string]linkedIssue{"acme/widget#605": {state: "open", labels: []string{"hold"}}}}
+	srv := newLinkedIssueFront(t, api.URL, front)
+	defer srv.Close()
+	c := newAutoMergeSweepClient(srv.URL)
+	for body, want := range map[string]string{"Fixes #605": "linked-issue:hold:#605:hold", "Refs #605": ""} {
+		got, err := c.nudgeParkedIssueReason(context.Background(), stageObservation{Owner: "acme", Repo: "widget", Number: 7, HeadSHA: "sha7", Body: body})
+		if err != nil || got != want {
+			t.Errorf("%s: reason = %q, err = %v, want %q", body, got, err, want)
+		}
 	}
 }

@@ -77,17 +77,27 @@ test('a row that needs nothing has no pill, no button and one lit chevron', () =
 
 test('a pill that asks comes with something to press, or not at all', () => {
   const app = load();
-  const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'gate:confirm-sentinel', why: '@owner should confirm the choice' });
+  const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve', why: '@owner should confirm the choice' });
   assert.equal(pills(html).length, 1);
   assert.match(html, /title="should confirm the choice">You: decide</);
   assert.match(html, /<p class="ham-simple-why" title="@owner should confirm the choice">Why you: should confirm the choice<\/p>/);
-  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['gate:confirm-sentinel', 'Approve'], ['decide:delegate', 'Let hive decide']]);
+  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['decide:approve', 'Approve and merge'], ['decide:delegate', 'Let hive decide']]);
   assert.deepEqual(lit(html), ['Review · passed']);
   for (const [marker, word] of [['hold', 'On hold'], ['blocked', 'Blocked']]) {
     const held = row(app, { stage: 'Review', needs_decision: false, marker });
     assert.equal(pills(held).length, 1);
     assert.ok(held.includes('>' + word + '<') && !held.includes('ham-lead-act'), marker);
   }
+});
+
+test('a review that passed wears the security icon only while a security sign-off is owed', () => {
+  const app = load();
+  const ask = { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve', why: 'Sentinel flagged go.mod' };
+  const owed = row(app, Object.assign({ security_sign_off: true }, ask));
+  assert.deepEqual(lit(owed), ['Review · passed'], 'the icon adds no word');
+  assert.match(owed, /Review · passed<\/span><svg data-icon="security">/);
+  assert.ok(owed.includes('Waits for a security sign-off.'), 'the hover says what the icon means');
+  assert.ok(!row(app, ask).includes('data-icon="security"'));
 });
 
 test('a PR parked on its own filed-for-help issue names the park on the chevron', () => {

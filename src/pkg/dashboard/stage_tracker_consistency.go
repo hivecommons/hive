@@ -48,7 +48,8 @@ const (
 	simpleFactDraft     = "draft"
 	simpleFactPassed    = "passed"
 	// simpleFactAsksPerson is a finished review whose verdict asks a person;
-	// "passed" is one that approved.
+	// "passed" is one that approved, or found nothing to change and owes only
+	// the security sign-off (StageTrackerSimple.SecuritySignOff).
 	simpleFactAsksPerson = "asks a person"
 	// simpleFactRerunning is CI while the hive's own re-run of a check is in
 	// flight.
@@ -89,6 +90,10 @@ const (
 	// on its head is red. The row reads PR in progress, red
 	// (stage_tracker_ci_truth.go); the count names the producers to fix.
 	conflictRuleRedPastPR = "ci-red-but-shown-past-pr"
+	// A pull request needs a decision and no row of the Simple view asks for
+	// it: the issue it is drawn under speaks for another pull request, and no
+	// other issue speaks for this one (stageTrackerDrawPRAsks).
+	conflictRuleAskNotDrawn = "needs-decision-but-not-drawn"
 )
 
 // reviewSourceAdoptedDecision marks a review activity whose requires_human
@@ -152,9 +157,10 @@ type StageTrackerSimple struct {
 	// Approve is the row action behind "Approve" when NeedsDecision is true;
 	// empty when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
-	// SendBack is true when the row also offers "Send back": the decision has
-	// an enabled `decide:direction`, and the ask is not an early-stage one.
-	SendBack bool `json:"send_back,omitempty"`
+	// SecuritySignOff is true when the review found nothing to change and the
+	// decision owed is the security sign-off: a flag of the security check, or
+	// the security review handing the head to a person. Fact is then "passed".
+	SecuritySignOff bool `json:"security_sign_off,omitempty"`
 	// WaitsFor is the login of the one person the review's question asks,
 	// while that person still has time to answer. The page draws the ask for
 	// them and "Waiting for <login>" for everybody else.
@@ -221,7 +227,6 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			}
 		}
 		if simple.NeedsDecision {
-			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
 			// A row with an answer asks its own question (a superseded PR's
 			// close), not the review's, so it waits for nobody in particular.
 			if simple.Answer == "" {
@@ -269,6 +274,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			own[i] = *it.Simple
 			stageTrackerRidePR(it, func(number int) *StageTrackerItem { return prs[key(it.Repo, number)] })
 		}
+	}
+	for _, i := range stageTrackerDrawPRAsks(resp.Items) {
+		conflicts[i] = append(conflicts[i], conflictRuleAskNotDrawn)
 	}
 	stageTrackerKeepOwnAsks(resp.Items, own)
 	stageTrackerPointAtAskingBlocker(resp.Items)
@@ -346,11 +354,56 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	}
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
 		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact, lead.Own = false, simpleMarkerHold, own.Why, simpleFactHold, true
+		lead.SecuritySignOff = false
 	}
 	it.Simple = lead
 	if leadWork != nil {
 		it.Work = leadWork
 	}
+}
+
+// stageTrackerDrawPRAsks makes sure that each pull request that needs a
+// decision is asked about on a row. A pull request with a row of its own, or
+// with the heading of a group, asks there. Any other asks on the issue it is
+// drawn under; when that issue speaks for a different pull request, the issue
+// that does speak for this one asks instead (hivecommons/hive#27631). It
+// returns the indexes of the pull requests no row asks about. A hold on the
+// issue is a person's choice, not a missing ask.
+func stageTrackerDrawPRAsks(items []StageTrackerItem) []int {
+	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
+	issues, riders := map[string]*StageTrackerSimple{}, map[string][]*StageTrackerSimple{}
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "issue" || it.Simple == nil || stageTrackerWaitStandingMeta(*it) {
+			continue
+		}
+		issues[key(it.Repo, it.Number)] = it.Simple
+		if it.Simple.PR != 0 {
+			k := key(it.Repo, it.Simple.PR)
+			riders[k] = append(riders[k], it.Simple)
+		}
+	}
+	var undrawn []int
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "pr" || it.Simple == nil || !it.Simple.NeedsDecision || it.NestedUnder == 0 {
+			continue
+		}
+		parent := issues[key(it.Repo, it.NestedUnder)]
+		if parent == nil {
+			continue
+		}
+		switch on := riders[key(it.Repo, it.Number)]; {
+		case len(on) >= stageTrackerPRGroupMin:
+		case len(on) == 1:
+			if on[0].Marker != simpleMarkerHold {
+				on[0].NeedsDecision = true
+			}
+		case parent.Marker != simpleMarkerHold:
+			undrawn = append(undrawn, i)
+		}
+	}
+	return undrawn
 }
 
 // stageTrackerKeepOwnAsks gives an issue back what it asks for itself. The
@@ -381,7 +434,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 		}
 		kept := *s
 		kept.NeedsDecision, kept.Marker, kept.Why, kept.Approve = mine.NeedsDecision, mine.Marker, mine.Why, mine.Approve
-		kept.SendBack, kept.WaitsFor = mine.SendBack, mine.WaitsFor
+		kept.SecuritySignOff, kept.WaitsFor = mine.SecuritySignOff, mine.WaitsFor
 		kept.Blocked = mine.Blocked
 		if mine.Blocked {
 			kept.Fact = mine.Fact
@@ -646,6 +699,15 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// Last, so nothing above can undo it: a head with a red check is in the
 	// PR-work stage whatever the review said (stage_tracker_ci_truth.go).
 	redRewritten := stageTrackerKeepRedInPR(&out, ci, pr, red, conflict, terminal)
+	// Nor does a review read "passed" while a reviewer's change request stands.
+	if out.Fact == simpleFactPassed && len(it.ChangesRequestedBy) > 0 && !terminal {
+		out.Fact = ""
+		if out.NeedsDecision {
+			out.Fact = simpleFactAsksPerson
+		}
+	}
+	out.SecuritySignOff = pr && !terminal && out.NeedsDecision && out.Stage == simpleStageReview && out.Fact == simpleFactPassed &&
+		it.workerFinding == "" && out.Answer == "" && (review.securitySignOff && question != "" || stageTrackerSentinelHeld(it))
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -672,8 +734,12 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 }
 
 // simpleReviewFact is what a finished review said: "passed" once it approved,
-// or once a person answered what it asked; "asks a person" until then.
+// once a person answered what it asked, or when all it asks for is the security
+// sign-off; "asks a person" until then.
 func simpleReviewFact(it StageTrackerItem, review StageTrackerActivity, question string) string {
+	if question != "" && review.securitySignOff {
+		return simpleFactPassed
+	}
 	by, via := stageTrackerHumanGateAnswerer(it)
 	if question != "" || review.State == reviewStateHumanDecision && !it.reviewAnswered && by == "" && via == "" {
 		return simpleFactAsksPerson
@@ -889,13 +955,16 @@ func stageTrackerRowWhy(it StageTrackerItem, question string) string {
 	return "The hive asks for your decision"
 }
 
-// simpleApproveAction is the existing row action "Approve" runs for the ask.
+// simpleApproveAction is the existing row action "Approve" runs for the ask. On
+// a pull request the security check flagged it is the approval, not "Confirm
+// safe": the approval clears the flag as well (handlePullRequestDecision), and
+// a merge verb would be refused while the flag is on (sentinelMergeRefusal).
 func simpleApproveAction(it StageTrackerItem, reasons []string) string {
 	switch {
 	case it.Kind == "issue" && stageTrackerWaitsOnTriage(&it):
 		return decisionActionAcceptTriage
 	case it.Kind == "pr" && slices.Contains(reasons, gateReasonSentinel):
-		return gateActionConfirmSentinel
+		return decisionActionApprove
 	case it.Kind == "pr" && slices.Contains(reasons, gateReasonMerge):
 		return stageTrackerHumanGateMergeVerb(it)
 	}
@@ -907,14 +976,6 @@ func simpleApproveAction(it StageTrackerItem, reasons []string) string {
 func stageTrackerOffersDecision(d *StageTrackerDecision) bool {
 	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
 		return o.Enabled && (strings.HasPrefix(o.Action, "decide:") || o.Action == decisionActionAcceptTriage)
-	})
-}
-
-// stageTrackerOffersDirection reports a decision a person can send back with a
-// note now.
-func stageTrackerOffersDirection(d *StageTrackerDecision) bool {
-	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
-		return o.Enabled && o.Action == decisionActionDirection
 	})
 }
 

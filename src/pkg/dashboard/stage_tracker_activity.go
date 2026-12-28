@@ -35,6 +35,8 @@ type StageTrackerActivity struct {
 	// askedQuestion is reviewDeciderQuestion of the head's verdict: the only
 	// text that may name who is asked. Blocker can be a reviewer's summary.
 	askedQuestion string
+	// securitySignOff is trackerAggregateSecuritySignOff of the head's verdict.
+	securitySignOff bool
 	// Check counts on the current head for the CI track (hivecommons/hive#16484):
 	// over the required checks when branch protection is known, otherwise
 	// over every check run observed on the head. ChecksTotal == 0 means no
@@ -973,6 +975,7 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 	case review.VerdictRequiresHuman:
 		out.State, out.Caption = "human_decision", "Review findings · carried from "+from+" · needs owner sign-off"
 		out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(&agg)
+		out.securitySignOff = trackerAggregateSecuritySignOff(agg)
 		if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(agg) {
 			out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
 		}
@@ -1186,6 +1189,7 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 					out.Caption = "Waiting on a human approver · reviewer verified, needs sign-off"
 				}
 				out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(agg)
+				out.securitySignOff = trackerAggregateSecuritySignOff(*agg)
 				if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(*agg) {
 					out.Blocker = stageTrackerFixerExhaustedSummary(agg)
 				}
@@ -1414,6 +1418,22 @@ func trackerAggregateSignOffOnly(agg review.Aggregate) bool {
 	}
 	for _, v := range agg.Perspectives {
 		if v == review.VerdictChangesRequested || v == review.VerdictReject {
+			return false
+		}
+	}
+	return true
+}
+
+// trackerAggregateSecuritySignOff reports a requires_human verdict that owes
+// nothing but the security review's sign-off: security itself routed the head
+// to a person, every other perspective approved, and nobody reported a finding
+// or asked another question.
+func trackerAggregateSecuritySignOff(agg review.Aggregate) bool {
+	if !agg.SecurityRequiresPerson() || agg.DecisionRequested || len(agg.Findings) > 0 || review.FixCycleCapReached(agg) {
+		return false
+	}
+	for p, v := range agg.Perspectives {
+		if v != review.VerdictApprove && (p != review.PerspectiveSecurity || v != review.VerdictRequiresHuman) {
 			return false
 		}
 	}

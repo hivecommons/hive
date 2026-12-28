@@ -933,7 +933,7 @@
     }
     // Pure: the number of the other listed issue whose row draws the
     // covering PR, or 0. The server nests a PR that closes several issues
-    // under the lowest one (stage_tracker_links.go NestedUnder → each
+    // under the lowest one it closes (stage_tracker_links.go NestedUnder → each
     // issue's linked_prs[].drawn_under); the PR is then never a row of its
     // own and the secondary issue draws no sub-row either (hivecommons/hive
     // #15503 under #15502), so the decision button belongs to the row that
