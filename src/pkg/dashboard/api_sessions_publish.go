@@ -140,8 +140,10 @@ type sessionPublishClient interface {
 // its workspace clone to repo with a short-lived hive token that never
 // reaches the session, and returns the commit pushed. The SessionRuntime
 // implements it when the hive can push (crux/agent.UserSessionRuntime).
+// Both call sites pass nil for workflows and confirmed, so a push never gets
+// the token that may change .github/workflows/; the tier returned is unused.
 type sessionBranchPusher interface {
-	PushSessionBranch(ctx context.Context, id, repo string) (string, error)
+	PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (commit, tier string, err error)
 }
 
 // sessionPushedBranch is the branch a publish pushed.
@@ -369,7 +371,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	if body.Push {
 		branch := sessionBranch(rec.ID)
 		var commit string
-		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo); err == nil {
+		if commit, _, err = pusher.PushSessionBranch(ctx, rec.ID, repo, nil, nil); err == nil {
 			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)

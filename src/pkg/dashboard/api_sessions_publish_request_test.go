@@ -50,14 +50,14 @@ func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, erro
 	return names, nil
 }
 
-func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string) (string, error) {
+func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, _ func() bool, _ *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pushes = append(p.pushes, [2]string{id, repo})
 	if p.pushErr != nil {
-		return "", p.pushErr
+		return "", "", p.pushErr
 	}
-	return publishTestCommit, nil
+	return publishTestCommit, "", nil
 }
 
 func (p *publishRequestRuntime) pushCount() int {
