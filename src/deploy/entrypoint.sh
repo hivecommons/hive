@@ -660,7 +660,8 @@ hive_meetings_enabled() {
   for _cfg in "$HIVE_CONFIG" "$HIVE_CONFIG_RUNTIME" "$HIVE_CONFIG_RUNTIME_LEGACY" /data/hive.yaml.dashboard; do
     [ -n "$_cfg" ] && [ -f "$_cfg" ] || continue
     if HIVE_CFG="$_cfg" python3 -c "
-import os, sys, yaml
+import os, sys
+import yaml
 with open(os.environ['HIVE_CFG']) as f:
     cfg = yaml.safe_load(f) or {}
 sys.exit(0 if str(((cfg.get('meetings') or {}).get('enabled')) or '').strip().lower() == 'true' else 1)
