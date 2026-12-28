@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1065,11 +1063,7 @@ func (s *Server) saveConfigWith(save func() error) error {
 	if s.deps.SkipReloadFunc != nil {
 		s.deps.SkipReloadFunc()
 	}
-	err := save()
-	// The settings write guard answers the request in flight as "not saved"
-	// when this failed, whatever the handler does with the error (#27678).
-	s.noteSettingsSave(err)
-	if err != nil {
+	if err := s.noteSettingsSave(save()); err != nil { // settings_write_guard.go (#27678)
 		return err
 	}
 	if s.deps.Governor != nil {
@@ -1099,22 +1093,7 @@ const maxDecodeBodyBytes = 1 << 20
 func decodeBody(r *http.Request, v interface{}) error {
 	defer closeHTTPBody(r.Body)
 	r.Body = http.MaxBytesReader(nil, r.Body, maxDecodeBodyBytes)
-	st := settingsWriteStateFrom(r.Context())
-	if st == nil {
-		return json.NewDecoder(r.Body).Decode(v)
-	}
-	// A settings write: the fields v's type does not know are decoded away
-	// silently, so note them for the write guard to report (#27678). The
-	// decode itself is unchanged.
-	data, err := io.ReadAll(r.Body)
-	if err != nil {
-		return err
-	}
-	if err := json.NewDecoder(bytes.NewReader(data)).Decode(v); err != nil {
-		return err
-	}
-	st.noteUnknown(unknownJSONFields(data, reflect.TypeOf(v)))
-	return nil
+	return decodeSettingsBody(r, v, json.NewDecoder(r.Body)) // notes unknown fields of a settings write (#27678)
 }
 
 // htmlTagPattern matches HTML/XML tags for sanitization.

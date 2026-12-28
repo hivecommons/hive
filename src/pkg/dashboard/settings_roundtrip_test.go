@@ -37,6 +37,10 @@ type settingsSwitch struct {
 	file    string // source module it is rendered by
 	section string // data-section: the dirty section the footer Save sends
 	key     string // data-key: the field inside that section
+	// absentOn is how the page draws the switch when its read does not carry
+	// the key: on for a control written "x !== false", off for "x ? 'on'".
+	// A boolean left out of the read (omitempty) is drawn by this rule.
+	absentOn bool
 }
 
 func (sw settingsSwitch) String() string { return sw.section + "." + sw.key }
@@ -62,8 +66,14 @@ func settingsSwitchesFromSource(t *testing.T) []settingsSwitch {
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
 		}
-		for _, m := range settingsSwitchPattern.FindAllStringSubmatch(string(data), -1) {
-			sw := settingsSwitch{file: filepath.Base(f), section: m[1], key: m[2]}
+		text := string(data)
+		for _, loc := range settingsSwitchPattern.FindAllStringSubmatchIndex(text, -1) {
+			m := []string{"", text[loc[2]:loc[3]], text[loc[4]:loc[5]]}
+			// The element's opening tag up to the match holds the expression
+			// that decides its "on" class.
+			tag := text[strings.LastIndex(text[:loc[0]], "<")+1 : loc[0]]
+			sw := settingsSwitch{file: filepath.Base(f), section: m[1], key: m[2],
+				absentOn: strings.Contains(tag, "!== false") || strings.Contains(tag, "=== false ? ''")}
 			id := fmt.Sprintf("%v/%s", settingsAgentModules[sw.file], sw)
 			if seen[id] {
 				continue
@@ -147,18 +157,46 @@ func settingsServer(t *testing.T) *Server {
 	t.Helper()
 	s := newFullServer(t)
 	s.deps.Ctx = context.Background()
+	// A config that went through Load always has a hub URL (the default is
+	// filled in). The test config is a literal, and an empty hub.url in the
+	// saved file would make the next load take the "no hub configured"
+	// branch, which also resets hub.is_public.
+	s.deps.Config.Hub.URL = "https://hub.example.test"
 	return s
 }
 
+// settingsBootReader is a server used only to read a config loaded from
+// disk. Its background loops are stopped first, so replacing its config
+// between reads races with nothing.
+func settingsBootReader(t *testing.T) *Server {
+	t.Helper()
+	s := settingsServer(t)
+	s.CloseContributeHub()
+	return s
+}
+
+// settingsShown is what the page would draw for the switch: its value in
+// the page's read, or the control's own rule when the read leaves the key
+// out. ok is false when the read itself failed or holds something that is
+// not a boolean under that key.
+func settingsShown(s *Server, route settingsRoute, sw settingsSwitch) (val, ok bool) {
+	val, present, ok := settingsReadBool(s, route, sw.key)
+	if ok && !present {
+		return sw.absentOn, true
+	}
+	return val, ok
+}
+
 // settingsReadBool reads the switch's value from what the page reads.
-func settingsReadBool(s *Server, route settingsRoute, key string) (val, ok bool) {
+// present is false when the holder exists and does not carry the key.
+func settingsReadBool(s *Server, route settingsRoute, key string) (val, present, ok bool) {
 	rec := settingsGuarded(s, http.MethodGet, route.readPath, nil)
 	if rec.Code != http.StatusOK {
-		return false, false
+		return false, false, false
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
-		return false, false
+		return false, false, false
 	}
 	holder := doc
 	for _, step := range append([]string{route.holder}, strings.Split(route.wrap, ".")...) {
@@ -167,12 +205,16 @@ func settingsReadBool(s *Server, route settingsRoute, key string) (val, ok bool)
 		}
 		next, isObj := holder[step].(map[string]any)
 		if !isObj {
-			return false, false
+			return false, false, false
 		}
 		holder = next
 	}
-	val, ok = holder[key].(bool)
-	return val, ok
+	raw, present := holder[key]
+	if !present || raw == nil {
+		return false, false, true
+	}
+	val, ok = raw.(bool)
+	return val, ok, ok
 }
 
 func settingsBody(route settingsRoute, key string, val bool) map[string]any {
@@ -218,7 +260,12 @@ const (
 // that stops round-tripping, or a new one that never did, fails
 // TestSettingsSwitchesRoundTrip until it is fixed or listed here; an entry
 // that no longer applies fails it too, so the list cannot go stale.
-var settingsSwitchesNotRoundTripped = map[string]string{}
+var settingsSwitchesNotRoundTripped = map[string]string{
+	"agent:general.sandboxEnabled": "refused with a reason until a sandbox image is configured; the page shows the refusal",
+	"dashboard.github_sign_in":     "refused with a reason while the hive has no hub sign-in link: turning it off would lock everyone out",
+	"features.rossoctlEnabled":     "refused with a reason until rossoctl.control_url is set in the same save",
+	"native-queue.enabled":         "refused with a reason until repositories and base pairs are sent in the same save",
+}
 
 // roundTripSettingsSwitch flips one switch through the page's save path and
 // checks it at every step. A returned problem is a broken promise: the save
@@ -226,9 +273,9 @@ var settingsSwitchesNotRoundTripped = map[string]string{}
 func roundTripSettingsSwitch(t *testing.T, s, boot *Server, sw settingsSwitch) (outcome settingsSwitchOutcome, detail string, problems []string) {
 	t.Helper()
 	route := settingsRouteFor(sw)
-	start, ok := settingsReadBool(s, route, sw.key)
+	start, ok := settingsShown(s, route, sw)
 	if !ok {
-		return settingsSwitchUnreadable, "GET " + route.readPath + " has no boolean " + sw.key + " in " + route.holder, nil
+		return settingsSwitchUnreadable, "GET " + route.readPath + " has no " + route.holder + " object, or " + sw.key + " in it is not a boolean", nil
 	}
 	// Away from the starting value, then back to it. The second leg is the
 	// one a key dropped by omitempty fails: true to false, or a value back
@@ -246,15 +293,15 @@ func roundTripSettingsSwitch(t *testing.T, s, boot *Server, sw settingsSwitch) (
 		if unapplied := rec.Header().Get(settingsUnappliedHeader); unapplied != "" {
 			problems = append(problems, fmt.Sprintf("%s (%s): the handler does not know the field the page sends (unapplied: %s)", sw, leg, unapplied))
 		}
-		if got, ok := settingsReadBool(s, route, sw.key); !ok || got != want {
-			problems = append(problems, fmt.Sprintf("%s (%s): saved %v with a %d answer, the next read shows %v", sw, leg, want, rec.Code, got))
+		if got, ok := settingsShown(s, route, sw); !ok || got != want {
+			problems = append(problems, fmt.Sprintf("%s (%s): saved %v with a %d answer, the page would show %v", sw, leg, want, rec.Code, got))
 			continue
 		}
 		if err := settingsBootServer(t, boot, s); err != nil {
 			problems = append(problems, fmt.Sprintf("%s (%s): the saved config does not load: %v", sw, leg, err))
 			continue
 		}
-		if got, ok := settingsReadBool(boot, route, sw.key); !ok || got != want {
+		if got, ok := settingsShown(boot, route, sw); !ok || got != want {
 			problems = append(problems, fmt.Sprintf("%s (%s): saved %v and read back %v, but a hive booted from the saved file shows %v", sw, leg, want, want, got))
 		}
 	}
@@ -268,7 +315,7 @@ func TestSettingsSwitchesRoundTrip(t *testing.T) {
 		t.Fatalf("found %d switches in static-src/js, expected at least %d: the pattern no longer matches the page", len(switches), minSwitches)
 	}
 	s := settingsServer(t)
-	boot := settingsServer(t)
+	boot := settingsBootReader(t)
 
 	notRoundTripped := map[string]string{}
 	var problems []string
@@ -305,7 +352,7 @@ func TestSettingsSwitchesRoundTrip(t *testing.T) {
 // file. Turning it off again must stick too.
 func TestSettingsDependencyBotAdoptSurvivesRestart(t *testing.T) {
 	s := settingsServer(t)
-	boot := settingsServer(t)
+	boot := settingsBootReader(t)
 	sw := settingsSwitch{file: "config-features.js", section: "auto-merge", key: "dependency_bot_adopt_enabled"}
 	outcome, detail, problems := roundTripSettingsSwitch(t, s, boot, sw)
 	if outcome != settingsSwitchRoundTrips {
@@ -336,14 +383,14 @@ func TestSettingsDependencyBotAdoptSurvivesRestart(t *testing.T) {
 // and in a hive booted from the file.
 func TestSettingsSaveInOneSectionKeepsAnother(t *testing.T) {
 	s := settingsServer(t)
-	boot := settingsServer(t)
+	boot := settingsBootReader(t)
 	first := settingsSwitch{file: "config-features.js", section: "auto-merge", key: "dependency_bot_adopt_enabled"}
 	second := settingsSwitch{file: "config-features.js", section: "review", key: "shadow"}
 	third := settingsSwitch{file: "config-features.js", section: "features", key: "planMatchEnabled"}
 	want := map[string]bool{}
 	for _, sw := range []settingsSwitch{first, second, third} {
 		route := settingsRouteFor(sw)
-		start, ok := settingsReadBool(s, route, sw.key)
+		start, ok := settingsShown(s, route, sw)
 		if !ok {
 			t.Fatalf("%s is not readable from %s", sw, route.readPath)
 		}
@@ -358,7 +405,7 @@ func TestSettingsSaveInOneSectionKeepsAnother(t *testing.T) {
 	for _, sw := range []settingsSwitch{first, second, third} {
 		route := settingsRouteFor(sw)
 		for name, srv := range map[string]*Server{"the running hive": s, "a hive booted from the saved file": boot} {
-			if got, ok := settingsReadBool(srv, route, sw.key); !ok || got != want[sw.String()] {
+			if got, ok := settingsShown(srv, route, sw); !ok || got != want[sw.String()] {
 				t.Errorf("%s: %s shows %v after saves in other sections, want %v", sw, name, got, want[sw.String()])
 			}
 		}
@@ -375,7 +422,9 @@ const settingsUnknownField = "zz_not_a_setting"
 // write routes that answer 2xx to a body holding only an unknown field
 // without reporting it, each with the reason. Like the switch list above it
 // is checked both ways.
-var settingsRoutesUnknownFieldNotReported = map[string]string{}
+var settingsRoutesUnknownFieldNotReported = map[string]string{
+	"PUT /api/config/sidebar": "the body is the sidebar layout, a free-form document stored as it is sent: it has no fields to be unknown",
+}
 
 // TestSettingsWritesReportUnknownFields sends every settings write route a
 // body whose only field no handler knows. The answer must be an error, or
@@ -450,8 +499,8 @@ func TestUnknownJSONFields(t *testing.T) {
 	}{
 		{"all known", `{"name":"a","nested":{"enabled":true},"shared":"s","NoTag":1}`, nil},
 		{"case-insensitive like encoding/json", `{"NAME":"a","notag":2}`, nil},
-		{"unknown at the top", `{"name":"a","nmae":"b"}`, []string{"nmae"}},
-		{"unknown in a nested object", `{"nested":{"enabled":true,"enabeld":true}}`, []string{"nested.enabeld"}},
+		{"unknown at the top", `{"name":"a","zz_other":"b"}`, []string{"zz_other"}},
+		{"unknown in a nested object", `{"nested":{"enabled":true,"zz_on":true}}`, []string{"nested.zz_on"}},
 		{"unknown in a list element", `{"list":[{"enabled":true},{"on":true}]}`, []string{"list.on"}},
 		{"unknown in a map value", `{"by_repo":{"o/r":{"on":true}}}`, []string{"by_repo.o/r.on"}},
 		{"free-form values accept anything", `{"free":{"x":{"y":1}},"raw":{"z":1}}`, nil},

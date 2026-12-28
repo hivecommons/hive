@@ -102,7 +102,7 @@
     }
 
     function settingsStopStatusPoll() {
-      if (_settingsSave.pollTimer) { clearInterval(_settingsSave.pollTimer); _settingsSave.pollTimer = 0; }
+      if (_settingsSave.pollTimer) { clearTimeout(_settingsSave.pollTimer); _settingsSave.pollTimer = 0; }
     }
 
     // While saves are blocked the settings are read again every few seconds.
@@ -110,25 +110,38 @@
     // shows, so no edit is ever made on top of values from before a restart.
     function settingsStartStatusPoll() {
       if (_settingsSave.pollTimer) return;
-      _settingsSave.pollTimer = setInterval(function() {
-        if (!_configModalOpen || _configState.type !== 'governor') { settingsStopStatusPoll(); return; }
-        fetch('/api/config/governor').then(function(res) {
-          if (!res.ok) return null;
-          return res.json();
-        }).then(function(data) {
-          if (!data || !_configModalOpen || _configState.type !== 'governor') return;
-          var st = data.settings_write;
-          if (st && st.writable === false) { settingsApplyWriteStatus(st); settingsSyncSaveGuard(); return; }
-          var hadEdits = Object.keys(_configState.dirty || {}).length > 0;
-          _configState.data = data;
-          _configState.dirty = {};
-          settingsNoteLoaded('governor', data);
-          if (_configState.tab) renderConfigTab(_configState.tab);
-          showToast(hadEdits
-            ? 'The hive can save again. The settings were read again; changes that were not saved have to be made again.'
-            : 'The hive can save again. The settings were read again.', hadEdits ? 'warning' : 'info');
-        }).catch(function() { /* still restarting: the next tick asks again */ });
-      }, SETTINGS_STATUS_POLL_MS);
+      _settingsSave.pollTimer = setTimeout(settingsStatusPollTick, SETTINGS_STATUS_POLL_MS);
+    }
+
+    // One read per tick, and the next tick is set only while saves are still
+    // blocked, so the poll ends by itself.
+    function settingsStatusPollTick() {
+      _settingsSave.pollTimer = 0;
+      if (!_configModalOpen || _configState.type !== 'governor') return;
+      fetch('/api/config/governor').then(function(res) {
+        if (!res.ok) return null;
+        return res.json();
+      }).then(function(data) {
+        if (!_configModalOpen || _configState.type !== 'governor') return;
+        var st = data && data.settings_write;
+        if (!data || (st && st.writable === false)) {
+          if (st) settingsApplyWriteStatus(st);
+          else settingsStartStatusPoll();
+          settingsSyncSaveGuard();
+          return;
+        }
+        var hadEdits = Object.keys(_configState.dirty || {}).length > 0;
+        _configState.data = data;
+        _configState.dirty = {};
+        settingsNoteLoaded('governor', data);
+        if (_configState.tab) renderConfigTab(_configState.tab);
+        showToast(hadEdits
+          ? 'The hive can save again. The settings were read again; changes that were not saved have to be made again.'
+          : 'The hive can save again. The settings were read again.', hadEdits ? 'warning' : 'info');
+      }).catch(function() {
+        // Still restarting: ask again on the next tick.
+        settingsStartStatusPoll();
+      });
     }
 
     function settingsSyncSaveGuard() {

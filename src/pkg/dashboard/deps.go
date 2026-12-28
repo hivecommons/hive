@@ -287,13 +287,8 @@ type Dependencies struct {
 	RefreshFunc           func()
 	PersistFunc           func()
 	SkipReloadFunc        func()
-	// ReloadConfigFromDiskFunc replaces the in-memory config with what is on
-	// disk. The settings write guard calls it after a save that did not
-	// land, so the next read shows the stored value rather than the one that
-	// was asked for (#27678). Nil means nothing is reloaded.
-	ReloadConfigFromDiskFunc func() error
-	ReInitFunc               func()
-	EnumerateFunc            func()
+	ReInitFunc            func()
+	EnumerateFunc         func()
 	// OnACMMLevelChanged is called after an in-process runtime level change
 	// has been persisted/applied. Nil means no live component needs to react.
 	OnACMMLevelChanged func(prev, next int)
@@ -586,6 +581,15 @@ type Dependencies struct {
 	// These deliveries are organization-scoped and carry no repository. Nil
 	// leaves the project list to its reconcile cadence.
 	ProjectsV2ItemEvent func(payload []byte) WebhookPatchOutcome
+	// ReloadConfigFromDiskFunc replaces the in-memory config with what is on
+	// disk. The settings write guard calls it after a save that did not
+	// land, so the next read shows the stored value rather than the one that
+	// was asked for (#27678). Nil means nothing is reloaded.
+	ReloadConfigFromDiskFunc func() error
+	// settingsWrite is the settings write guard's record of the guarded
+	// requests in flight (settings_write_guard.go), made on first use. A
+	// pointer, so a copied Dependencies shares it and copies no lock.
+	settingsWrite *settingsWriteRuntime
 }
 
 // WebhookPatchOutcome is what a targeted webhook patch did, for the

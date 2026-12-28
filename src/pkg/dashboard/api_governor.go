@@ -1890,7 +1890,7 @@ func (s *Server) handleGovernorLogging(w http.ResponseWriter, r *http.Request) {
 		s.deps.Config.Governor.Logging.MaxBackups = body.MaxBackups
 	}
 	if body.Compress != nil {
-		s.deps.Config.Governor.Logging.Compress = *body.Compress
+		s.deps.Config.Governor.Logging.SetCompress(*body.Compress)
 	}
 	if body.Level != "" {
 		switch body.Level {

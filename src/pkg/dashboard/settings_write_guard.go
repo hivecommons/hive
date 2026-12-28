@@ -137,12 +137,69 @@ func (rt *settingsWriteRuntime) inFlight() []*settingsWriteState {
 	return out
 }
 
+// settingsWriteRuntimeInit guards the first-use allocation below.
+var settingsWriteRuntimeInit sync.Mutex
+
+// settingsWriteRuntime returns the guard's state, which lives with the
+// dependencies and is made on first use; nil before RegisterAPI.
+func (s *Server) settingsWriteRuntime() *settingsWriteRuntime {
+	if s == nil || s.deps == nil {
+		return nil
+	}
+	settingsWriteRuntimeInit.Lock()
+	defer settingsWriteRuntimeInit.Unlock()
+	if s.deps.settingsWrite == nil {
+		s.deps.settingsWrite = &settingsWriteRuntime{}
+	}
+	return s.deps.settingsWrite
+}
+
 // noteSettingsSave records the outcome of a config save for the guarded
-// requests in flight, if any. Called by saveConfigWith for every save a
-// handler makes.
-func (s *Server) noteSettingsSave(err error) {
-	for _, st := range s.settingsWrite.inFlight() {
-		st.noteSave(err)
+// requests in flight, if any, and returns err unchanged. saveConfigWith
+// passes every save a handler makes through it.
+func (s *Server) noteSettingsSave(err error) error {
+	if rt := s.settingsWriteRuntime(); rt != nil {
+		for _, st := range rt.inFlight() {
+			st.noteSave(err)
+		}
+	}
+	return err
+}
+
+// decodeSettingsBody is decodeBody's decode step. For a settings write it
+// also notes the fields v's type does not know, which encoding/json decodes
+// away silently, for the guard to report. What is decoded, and the error for
+// a body that does not decode, are the same either way.
+func decodeSettingsBody(r *http.Request, v interface{}, dec *json.Decoder) error {
+	st := settingsWriteStateFrom(r.Context())
+	if st == nil {
+		return dec.Decode(v)
+	}
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return err
+	}
+	st.noteUnknown(unknownJSONFields(raw, reflect.TypeOf(v)))
+	return nil
+}
+
+// noteUnknownSettingsFields is for a handler that keeps the raw body and
+// decodes it itself: it notes, for the guard to report, the fields of raw
+// that v's type does not know. A no-op outside a settings write.
+func noteUnknownSettingsFields(r *http.Request, raw []byte, v interface{}) {
+	if st := settingsWriteStateFrom(r.Context()); st != nil {
+		st.noteUnknown(unknownJSONFields(raw, reflect.TypeOf(v)))
+	}
+}
+
+// SetReloadConfigFromDiskFunc sets the callback the guard uses to replace the
+// in-memory config with what is on disk after a save that did not land.
+func (s *Server) SetReloadConfigFromDiskFunc(fn func() error) {
+	if s.deps != nil {
+		s.deps.ReloadConfigFromDiskFunc = fn
 	}
 }
 
@@ -267,9 +324,14 @@ func (s *Server) guardSettingsWrites(next http.Handler) http.Handler {
 
 		st := &settingsWriteState{}
 		rec := newSettingsResponseBuffer()
-		s.settingsWrite.begin(st)
+		rt := s.settingsWriteRuntime()
+		if rt == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rt.begin(st)
 		func() {
-			defer s.settingsWrite.end(st)
+			defer rt.end(st)
 			next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), settingsWriteStateKey{}, st)))
 		}()
 
