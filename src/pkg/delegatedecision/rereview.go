@@ -38,7 +38,7 @@ func decideReReview(in Input, ref string) (Decision, bool) {
 	if h := shortSHA(in.HeadSHA); h != "" {
 		head = "head `" + h + "`"
 	}
-	who := "@" + strings.Join(in.ReReviewFrom, ", @")
+	who := strings.Join(in.ReReviewFrom, ", ")
 	return recommendOnly(RuleReReviewPending,
 		"nothing is left to fix on "+ref+": the change request from "+who+" waits for a re-review, and GitHub blocks the merge until then",
 		"get a re-review of "+ref+" at "+head+" from "+who+", or have a maintainer dismiss the old change request"), true

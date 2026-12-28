@@ -509,7 +509,7 @@ const (
 // the current head. "" when nothing asks for changes.
 func (in Input) ChangeRequest() string {
 	if len(in.ChangesRequestedBy) > 0 {
-		return "the changes @" + strings.Join(in.ChangesRequestedBy, ", @") + " requested on GitHub"
+		return "the changes " + strings.Join(in.ChangesRequestedBy, ", ") + " requested on GitHub"
 	}
 	if strings.EqualFold(strings.TrimSpace(in.HeadReviewVerdict), headVerdictChangesRequested) {
 		return "the changes the hive's review requested on this head"
@@ -1485,7 +1485,7 @@ func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
 	}
 	who := "the author"
 	if a := strings.TrimSpace(in.Author); a != "" {
-		who = "@" + strings.TrimPrefix(a, "@")
+		who = strings.TrimPrefix(a, "@")
 	}
 	var parts []string
 	if len(fix) > 0 {

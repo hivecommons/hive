@@ -30,7 +30,7 @@ func TestDecideIssueLikeTheOwner(t *testing.T) {
 		{
 			name: "missing Dependabot alerts permission is operator action",
 			in: Input{Title: "[selfreport] github_app_alerts_permission_missing: scoped token mint",
-				Body: "<!-- hive:selfreport fp=x hive=spoke -->\nclass `github_app_alerts_permission_missing`\n| owner(s) | clubanderson |\n| spoke | spoke |"},
+				Body: "<!-- hive:selfreport fp=x hive=spoke -->\nclass `github_app_alerts_permission_missing`\n| owner(s) | @clubanderson |\n| spoke | spoke |"},
 			rule: "selfreport-operator-action", verdict: VerdictOperatorAction,
 			text:    []string{"clubanderson", "Dependabot alerts read-only", "re-accept", "spoke"},
 			actions: []ActionKind{ActionLabelsAdd, ActionRecommendOnly},
@@ -38,7 +38,7 @@ func TestDecideIssueLikeTheOwner(t *testing.T) {
 		{
 			name: "token-restart give-up selfreport is operator action, not a code defect (#22693)",
 			in: Input{Title: "[selfreport] agent_login_restart_gave_up: giving up on token-triggered restart: the agent is still at a login prompt",
-				Body: "<!-- hive:selfreport fp=x hive=spoke -->\nclass `agent_login_restart_gave_up`\n| owner(s) | clubanderson |\n| spoke | spoke |"},
+				Body: "<!-- hive:selfreport fp=x hive=spoke -->\nclass `agent_login_restart_gave_up`\n| owner(s) | @clubanderson |\n| spoke | spoke |"},
 			rule: "selfreport-operator-action", verdict: VerdictOperatorAction,
 			text:    []string{"clubanderson", "sign in to the backend named in the report's diagnosis", "spoke"},
 			actions: []ActionKind{ActionLabelsAdd, ActionRecommendOnly},

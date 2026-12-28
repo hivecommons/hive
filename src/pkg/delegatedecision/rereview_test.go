@@ -19,7 +19,7 @@ func TestDecideReReview(t *testing.T) {
 	if d.Rule != RuleReReviewPending || d.Verdict != VerdictRecommendOnly || !d.KeepsPark {
 		t.Fatalf("decision = %+v, want a parked re-review recommendation", d)
 	}
-	for _, want := range []string{"#7", "@alice, @bob", "`" + shortSHA(base.HeadSHA) + "`"} {
+	for _, want := range []string{"#7", "alice, bob", "`" + shortSHA(base.HeadSHA) + "`"} {
 		if !strings.Contains(d.Text, want) {
 			t.Errorf("text %q lacks %q", d.Text, want)
 		}
@@ -54,14 +54,14 @@ func TestDecideReReview(t *testing.T) {
 // blocks approval.
 func TestChangeRequestOwed(t *testing.T) {
 	in := Input{ChangesRequestedBy: []string{"alice"}}
-	if got := in.changeRequestOwed(); !strings.Contains(got, "@alice") {
+	if got := in.changeRequestOwed(); !strings.Contains(got, "alice") || strings.Contains(got, "@") {
 		t.Errorf("owed with no re-review pending = %q, want it to name alice", got)
 	}
 	in.ReReviewFrom = []string{"alice"}
 	if got := in.changeRequestOwed(); got != "" {
 		t.Errorf("owed with re-review pending = %q, want none", got)
 	}
-	if got := in.ChangeRequest(); !strings.Contains(got, "@alice") {
+	if got := in.ChangeRequest(); !strings.Contains(got, "alice") || strings.Contains(got, "@") {
 		t.Errorf("ChangeRequest = %q, want it to keep naming alice", got)
 	}
 }
