@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.451.1)
+
+### Fixed
+
+- The stall fallback no longer parks a pull request for a person while a named required check still runs or waits for a runner. A check that has not moved for 2 hours still reaches a person ([#27601](https://github.com/hivecommons/hive/issues/27601)).
+
 ## 2026-12-28 (v6.451.0)
 
 ### Added
