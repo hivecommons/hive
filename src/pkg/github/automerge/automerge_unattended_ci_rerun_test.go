@@ -528,22 +528,22 @@ func (f *ciRerunFixture) cutOffJob(annotation string) {
 // the author to fix. Nobody asked, and the hive re-runs it: the row reads CI
 // pending and no person is asked.
 func TestCutOffHeadIsRerunWithNobodyAsking(t *testing.T) {
-	timedOut := newCIRerunFixture(t, 9130, "timed_out", 1)
-	timedOut.ciRerunBeforeAsking(9130, true)
+	timedOut := newCIRerunFixture(t, 9730, "timed_out", 1)
+	timedOut.ciRerunBeforeAsking(9730, true)
 	if rec := timedOut.pass(t, "check-failure", nil); rec.Reason != prstage.StageReasonCIRerunRunning || timedOut.reruns != 1 {
 		t.Fatalf("timed out: %v %q, %d re-runs, want one re-run and %s", rec.Stage, rec.Reason, timedOut.reruns, prstage.StageReasonCIRerunRunning)
 	}
 
-	cut := newCIRerunFixture(t, 9131, "cancelled", 1)
-	cut.ciRerunBeforeAsking(9131, true)
+	cut := newCIRerunFixture(t, 9731, "cancelled", 1)
+	cut.ciRerunBeforeAsking(9731, true)
 	cut.cutOffJob("The operation was canceled.")
 	if rec := cut.pass(t, "check-failure", nil); rec.Reason != prstage.StageReasonCIRerunRunning || cut.reruns != 1 {
 		t.Fatalf("cancelled when the runner went away: %v %q, %d re-runs, want one re-run", rec.Stage, rec.Reason, cut.reruns)
 	}
 
 	// An optional run that timed out is the same case, told by its own reason.
-	optional := newCIRerunFixture(t, 9132, "timed_out", 1)
-	optional.ciRerunBeforeAsking(9132, false)
+	optional := newCIRerunFixture(t, 9732, "timed_out", 1)
+	optional.ciRerunBeforeAsking(9732, false)
 	if rec := optional.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || optional.reruns != 1 {
 		t.Fatalf("optional run: %v %q, %d re-runs, want one re-run", rec.Stage, rec.Reason, optional.reruns)
 	}
@@ -562,12 +562,12 @@ func TestCutOffRerunLeavesTheRestAsItWas(t *testing.T) {
 		annotation string
 		held       bool
 	}{
-		{"a person cancelled the run", 9133, "cancelled", 1, true, "The run was canceled by @octocat.", false},
-		{"a concurrency group replaced the run", 9134, "cancelled", 1, true, "Canceling since a higher priority waiting request for CI-9134 exists", false},
-		{"a run really failed", 9135, "failure", 1, true, "", false},
-		{"the listing shows a failing check", 9136, "timed_out", 1, false, "", false},
-		{"the re-runs are spent", 9137, "timed_out", 3, true, "", false},
-		{"a person holds the pull request", 9138, "timed_out", 1, true, "", true},
+		{"a person cancelled the run", 9733, "cancelled", 1, true, "The run was canceled by @octocat.", false},
+		{"a concurrency group replaced the run", 9734, "cancelled", 1, true, "Canceling since a higher priority waiting request for CI-9734 exists", false},
+		{"a run really failed", 9735, "failure", 1, true, "", false},
+		{"the listing shows a failing check", 9736, "timed_out", 1, false, "", false},
+		{"the re-runs are spent", 9737, "timed_out", 3, true, "", false},
+		{"a person holds the pull request", 9738, "timed_out", 1, true, "", true},
 	} {
 		f := newCIRerunFixture(t, tc.number, tc.conclusion, tc.attempt)
 		f.ciRerunBeforeAsking(tc.number, tc.listed)
@@ -586,15 +586,15 @@ func TestCutOffRerunLeavesTheRestAsItWas(t *testing.T) {
 
 	// A spent optional run is not parked by the re-run nobody asked for:
 	// parking it with the run named is what auto_merge.ci_rerun.enabled does.
-	spent := newCIRerunFixture(t, 9139, "timed_out", 3)
-	spent.ciRerunBeforeAsking(9139, false)
+	spent := newCIRerunFixture(t, 9739, "timed_out", 3)
+	spent.ciRerunBeforeAsking(9739, false)
 	if rec := spent.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); spent.reruns != 0 || rec.Reason != "ci-failed-run:Link check=timed_out" {
 		t.Fatalf("spent optional run: %v %q, %d re-runs, want it left alone", rec.Stage, rec.Reason, spent.reruns)
 	}
 
 	// With the setting off nothing nobody asked for is re-run.
-	off := newCIRerunFixture(t, 9140, "timed_out", 1)
-	off.ciRerunWorkerOnly(9140)
+	off := newCIRerunFixture(t, 9740, "timed_out", 1)
+	off.ciRerunWorkerOnly(9740)
 	if rec := off.pass(t, reason, nil); off.reruns != 0 || rec.Reason == prstage.StageReasonCIRerunRunning {
 		t.Fatalf("setting off: %v %q, %d re-runs, want none", rec.Stage, rec.Reason, off.reruns)
 	}
