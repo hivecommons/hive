@@ -138,8 +138,19 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // ended, a contributor who went offline) is moved to the stuck state, so a
 // chevron that says work is in progress, waiting or running never carries a
 // pill. stuckOn keeps what the row would have read, for its reason.
+//
+// A head that is mid-flight asks nothing at all. it.MidFlight is the predicate
+// the decision endpoints and the page's buttons already refuse on ("the
+// decision opens when CI and review finish on the current head"): CI is
+// running, the review is unfinished, or a push or a re-run restarted them. The
+// row reads the same predicate, so it never offers a button the endpoint would
+// answer "not yet" to: it is in CI or Review, counting, with no pill.
 func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimple) {
 	if it.Kind != "pr" || !out.NeedsDecision || out.Marker != "" || out.Answer != "" {
+		return
+	}
+	if mf := it.MidFlight; mf != nil {
+		*out = stageTrackerMidFlightRow(it, mf)
 		return
 	}
 	if out.Stage == simpleStageReview && out.Fact == simpleFactFiledForHelp {
@@ -154,4 +165,23 @@ func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimpl
 		return
 	}
 	out.stuckOn, out.Stage, out.Fact = out.Fact, simpleStagePR, simpleFactStuck
+}
+
+// stageTrackerMidFlightRow is the row of a head whose decision is not open
+// yet: the CI column while checks run or the tracks restarted, the Review
+// column while the review is unfinished, each with its count, and no ask.
+func stageTrackerMidFlightRow(it StageTrackerItem, mf *StageTrackerMidFlight) StageTrackerSimple {
+	out := StageTrackerSimple{Stage: simpleStageCI, Why: "Waiting on " + strings.TrimSpace(mf.Text)}
+	track := it.CIActivity
+	if mf.Kind == midFlightKindReview {
+		out.Stage, track = simpleStageReview, it.ReviewActivity
+	}
+	if stageTrackerHumanGateOnHead(track, it.Head) {
+		if mf.Kind == midFlightKindReview {
+			out.Fact = simpleCount(track.PerspectivesDone, track.PerspectivesTotal)
+		} else {
+			out.Fact = simpleCount(track.ChecksPassed, track.ChecksTotal)
+		}
+	}
+	return out
 }

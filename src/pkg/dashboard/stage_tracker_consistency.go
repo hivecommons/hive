@@ -114,6 +114,9 @@ const (
 	conflictRuleAskOutsideStage = "ask-outside-allowed-stage"
 	// The lead button is offered on a head that cannot merge.
 	conflictRuleApproveUnmergeable = "approve-offered-not-mergeable"
+	// The row offers an action the decision endpoint would answer "not yet"
+	// to: its head is mid-flight (it.MidFlight).
+	conflictRuleEndpointRefuses = "offered-action-endpoint-would-refuse"
 	// A chevron word outside the fixed vocabulary.
 	conflictRuleChevronVocabulary = "chevron-text-not-in-vocabulary"
 	// A pull request the hive has no move left on asks at "PR in progress ·

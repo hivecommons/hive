@@ -277,7 +277,7 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 }
 
 // simpleGrammarFaults are the rules that must stay at zero.
-var simpleGrammarFaults = []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable, conflictRuleChevronVocabulary, conflictRuleAskOffGrammar}
+var simpleGrammarFaults = []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable, conflictRuleEndpointRefuses, conflictRuleChevronVocabulary, conflictRuleAskOffGrammar}
 
 // The rules name what a row says outside the grammar. A pull request asks at
 // "Review · passed", "Review · fix pushed" and "PR in progress · stuck: needs
@@ -354,9 +354,14 @@ func TestStageTrackerNoPullRequestAsksOutsideTheAllowedStates(t *testing.T) {
 					case 5:
 						it.WaitingOnYou, it.WaitKind, it.DecisionNeeded = true, waitKindReturnedOffline, &StageTrackerDecision{Question: "Adopt it?"}
 					}
+					// The predicate the decision endpoints refuse on.
+					it.MidFlight = stageTrackerMidFlightFor(it)
 					resp := consistencyApply(it)
 					s := resp.Items[0].Simple
 					rows++
+					if it.MidFlight != nil && s.NeedsDecision && s.Marker == "" && s.Answer == "" {
+						t.Errorf("stage %d, review %q, CI %s, variant %d: asks while the endpoint would answer not yet (%s): %+v", stage, review, ci, variant, it.MidFlight.Text, *s)
+					}
 					for _, rule := range simpleGrammarFaults {
 						if n := resp.Consistency.ByRule[rule]; n != 0 {
 							t.Errorf("stage %d, review %q, CI %s, variant %d: %s (%+v)", stage, review, ci, variant, rule, *s)
@@ -487,5 +492,45 @@ func TestStageTrackerPullRequestNestsUnderAnIssueItCloses(t *testing.T) {
 		if got := items[3].NestedUnder; got != tc.want {
 			t.Errorf("%s: nested under #%d, want #%d", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The owner pressed "Let hive decide" on a row that read "Review · passed" and
+// was told "not yet": a check on the head had been re-run and CI was running.
+// The row now reads the predicate the endpoint refuses on, so it is in CI,
+// counting, with nothing to press, even though a review verdict stands.
+func TestStageTrackerMidFlightHeadAsksNothing(t *testing.T) {
+	parked := func() StageTrackerItem {
+		it := consistencyPR(trackerNumberNeedsDecision, "passing", reviewStateApproved)
+		it.NeedsHuman, it.workerFinding = true, "A worker found nothing it could change."
+		it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
+		return it
+	}
+	settled := parked()
+	settled.MidFlight = stageTrackerMidFlightFor(settled)
+	if s := consistencyApply(settled).Items[0].Simple; settled.MidFlight != nil || !s.NeedsDecision {
+		t.Fatalf("a settled head = %+v (mid-flight %+v), want it to ask", *s, settled.MidFlight)
+	}
+	rerun := parked()
+	rerun.CIActivity.State, rerun.CIActivity.ChecksPassed, rerun.CIActivity.ChecksTotal = "running", 94, 96
+	rerun.MidFlight = stageTrackerMidFlightFor(rerun)
+	resp := consistencyApply(rerun)
+	if s := resp.Items[0].Simple; rerun.MidFlight == nil || s.NeedsDecision || s.Approve != "" || s.Stage != simpleStageCI || s.Fact != "94/96" {
+		t.Fatalf("a head whose check is re-running = %+v, want CI · 94/96 and no ask", *s)
+	}
+	reviewing := parked()
+	reviewing.ReviewActivity.State, reviewing.ReviewActivity.PerspectivesDone, reviewing.ReviewActivity.PerspectivesTotal = "reviewing", 2, 5
+	reviewing.MidFlight = stageTrackerMidFlightFor(reviewing)
+	if s := consistencyApply(reviewing).Items[0].Simple; reviewing.MidFlight == nil || s.NeedsDecision || s.Stage != simpleStageReview || s.Fact != "2/5" {
+		t.Fatalf("a head under review = %+v, want Review · 2/5 and no ask", *s)
+	}
+	if n := resp.Consistency.ByRule[conflictRuleEndpointRefuses]; n != 0 {
+		t.Fatalf("%s = %d, want 0", conflictRuleEndpointRefuses, n)
+	}
+	// The rule names a row that still offers what the endpoint refuses.
+	off := rerun
+	off.Simple = &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyDefault, Approve: decisionActionApprove}
+	if got := stageTrackerAskOffGrammar(off); !slices.Contains(got, conflictRuleEndpointRefuses) {
+		t.Fatalf("rules = %v, want %s", got, conflictRuleEndpointRefuses)
 	}
 }

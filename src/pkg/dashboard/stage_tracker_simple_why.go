@@ -258,6 +258,9 @@ func stageTrackerAskOffGrammar(it StageTrackerItem) []string {
 	if !simpleAsksInGrammar(*s) {
 		return rules
 	}
+	if it.Kind == "pr" && it.MidFlight != nil {
+		rules = append(rules, conflictRuleEndpointRefuses)
+	}
 	if pr {
 		passed := s.Stage == simpleStageReview && (s.Fact == simpleFactPassed || s.Fact == simpleFactFixPushed || s.Fact == simpleFactFiledForHelp)
 		stuck := s.Stage == simpleStagePR && s.Fact == simpleFactStuck
