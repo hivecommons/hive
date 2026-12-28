@@ -365,3 +365,102 @@ test('an agent dialog read leaves a restart block up; the governor read lifts it
   page.settingsNoteLoaded('governor', { settings_write: { writable: true, read_only: [] } });
   assert.strictEqual(page.settingsWriteBlockedMessage(), '');
 });
+
+// ── hivecommons/hive#27780: messages, stale problem toasts, a dialog that did not load ──
+
+const SEARCH_HITS = [
+  { tab: 'Thresholds', section: 'Thresholds', label: 'Delivery SLA targets', key: 'sla.targets', text: 'delivery sla targets sla.targets.start_to_pr_h sla.targets.pr_to_merge_h sla.targets.open_to_merge_h hours' },
+  { tab: 'General', section: 'Governor', label: 'Eval loop pacing', key: 'governor.eval_interval_max_s', text: 'eval interval governor.eval_interval_s governor.webhook_wake_debounce_s' },
+  { tab: 'Labels', section: 'Labels', label: 'Auto-merge queue label', key: 'governor.labels.automerge', text: 'auto merge queue label governor.labels.automerge' },
+];
+
+// toastPage is a page with a toast container: each entry is a toast on
+// screen, and dismissing one takes it off.
+const toastPage = (shown, opts = {}) => {
+  const made = makePage(opts);
+  const onScreen = shown.map(([text, type]) => ({ textContent: text, type }));
+  made.page.document = {
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: sel => (sel.indexOf('#toast-container') === 0 ? onScreen.filter(t => t.type === 'error' || t.type === 'warning') : []),
+  };
+  made.page.dismissToast = (el, msg, type, force) => { if (force) onScreen.splice(onScreen.indexOf(el), 1); };
+  made.left = () => onScreen.map(t => t.textContent);
+  return made;
+};
+
+test('a write from a dialog whose settings did not load never leaves the page', async () => {
+  const state = { held: { enabled: false }, writes: [] };
+  const { page, toasts } = makePage({ fetch: ownSaveServer(state) });
+  page._configState.loadError = 'error';
+  const res = await page.fetch('/api/config/governor/attribution', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual((await res.json()).code, 'settings_not_loaded');
+  assert.deepStrictEqual(state.writes, [], 'nothing was sent to the hive');
+  assert.strictEqual(toasts.length, 1);
+  assert.match(toasts[0].msg, /^Not saved: The settings did not load/);
+
+  // Once a read works the same write goes through.
+  page._configState.loadError = null;
+  const again = await page.fetch('/api/config/governor/attribution', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  assert.strictEqual(again.ok, true);
+  assert.strictEqual(state.writes.length, 1);
+});
+
+test('a refusal names the setting by its label, not by its config key', async () => {
+  const refusal = { ok: false, error: 'sla.targets.open_to_merge_h must be between 1 and 8760' };
+  const { page } = makePage({ fetch: ownSaveServer({ held: {}, writes: [] }, { refuse: { status: 400, body: refusal } }) });
+  page.SETTINGS_SEARCH_STATIC_HITS = SEARCH_HITS;
+  const res = await page.fetch('/api/config/governor/sla', { method: 'PUT', body: JSON.stringify({ targets: { open_to_merge_h: 0 } }) });
+  assert.strictEqual(res.status, 400);
+  assert.strictEqual((await res.json()).error, 'Delivery SLA targets (open to merge h) must be between 1 and 8760');
+
+  assert.strictEqual(page.settingsPlainMessage('eval_interval_s must be between 5 and 3600'), 'Eval loop pacing (eval interval s) must be between 5 and 3600');
+  assert.strictEqual(page.settingsPlainMessage('governor.labels.automerge is not a label'), 'Auto-merge queue label is not a label');
+  assert.strictEqual(page.settingsPlainMessage('The hive is restarting, e.g. after an upgrade. some_other_key stays.'), 'The hive is restarting, e.g. after an upgrade. some_other_key stays.');
+});
+
+test('the success message names what was saved', () => {
+  const { page, toasts } = makePage();
+  page.SETTINGS_SEARCH_STATIC_HITS = SEARCH_HITS;
+  page.settingsAnnounceSaved({ sla: { targets: { open_to_merge_h: 48 } } });
+  assert.deepStrictEqual(toasts, [{ msg: 'Configuration saved: Delivery SLA targets.', type: 'success' }]);
+  assert.strictEqual(page.settingsSavedMessage({ general: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 } }),
+    'Configuration saved: general: a, general: b, general: c, general: d and 2 more.');
+  assert.strictEqual(page.settingsSavedMessage({ template: 'text' }), 'Configuration saved');
+});
+
+test('a settings read that works takes down the failed-to-load messages and leaves a not-saved one', () => {
+  const { page, left } = toastPage([
+    ['Failed to load config: HTTP 500', 'error'],
+    ['Not saved: Webhook wake debounce. The save failed.', 'error'],
+    ['Agent restarted', 'success'],
+    ['Session expired', 'error'],
+  ]);
+  page.settingsNoteLoaded('governor', { settings_write: { writable: true, read_only: [] } });
+  assert.deepStrictEqual(left(), ['Not saved: Webhook wake debounce. The save failed.', 'Agent restarted', 'Session expired']);
+});
+
+test('a save that was stored takes down the earlier load and not-saved messages', async () => {
+  const shown = [
+    ['Failed to load config: HTTP 500', 'error'],
+    ['Not saved: Webhook wake debounce. The save failed.', 'error'],
+    ['Not changed: Sort order, the hive still holds 10.', 'warning'],
+    ['Session expired', 'error'],
+  ];
+  const footer = toastPage(shown);
+  footer.page.settingsAnnounceSaved({ general: { sortOrder: 11 } });
+  assert.deepStrictEqual(footer.left(), ['Session expired']);
+
+  // The same for a section with its own Save.
+  const state = { held: { enabled: false }, writes: [] };
+  const own = toastPage(shown, { fetch: ownSaveServer(state) });
+  const res = await own.page.fetch('/api/config/governor/attribution', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  assert.strictEqual(res.ok, true);
+  assert.deepStrictEqual(own.left(), ['Session expired']);
+
+  // A save that did not take leaves them up.
+  const stuck = toastPage(shown, { fetch: ownSaveServer({ held: { enabled: false }, writes: [] }, { ignore: true }) });
+  await stuck.page.fetch('/api/config/governor/attribution', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  assert.strictEqual(stuck.left().length, shown.length);
+});
