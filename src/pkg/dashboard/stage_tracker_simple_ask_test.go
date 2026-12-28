@@ -170,6 +170,7 @@ assert.strictEqual(why(ask({ why: 'The issue it closes is on hold: #5.' })), 'Wh
 const tips = html => [...html.matchAll(/<button type="button"[^>]*data-ham-act="([^"]+)"[^>]*title="([^"]*)"/g)].map(m => m[1] + '=' + m[2]);
 assert.deepStrictEqual(tips(stageTrackerSimpleMarkerHtml(pr, ask())), ['decide:approve=Records your approval. The hive merges the pull request once its checks pass.', 'decide:delegate=The hive shows what it would do and why, and does it only when you confirm.']);
 assert.deepStrictEqual(tips(stageTrackerSimpleMarkerHtml(issue, ask({ approve: '' }))), ['decide:delegate=The hive shows what it would do and why, and does it only when you confirm.']);
-for (const quiet of [{ needs_decision: false }, { marker: 'hold', needs_decision: false }, { blocked: true }, { answer: 'x' }, { why: '' }]) assert.strictEqual(why(ask(quiet)), '', JSON.stringify(quiet));
+assert.strictEqual(why(ask({ blocked: true, why: 'Waiting for you: create the certificate.' }), issue), 'Why you: Waiting for you: create the certificate.', 'a blocked row that asks says what it waits for on the same line');
+for (const quiet of [{ needs_decision: false }, { marker: 'hold', needs_decision: false }, { answer: 'x' }, { why: '' }]) assert.strictEqual(why(ask(quiet)), '', JSON.stringify(quiet));
 `)
 }

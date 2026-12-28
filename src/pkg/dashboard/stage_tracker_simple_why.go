@@ -179,9 +179,13 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		return simpleWhyIssueParked
 	case s.nextStep != nil:
 		// The early-stage rule's own sentence (stage_tracker_next_step.go) is
-		// a template already; one too long for the line gives way.
+		// a template already; one too long for the line gives way. It may open
+		// with a login, so its case is kept, and a question keeps its mark.
 		if own := strings.TrimSuffix(strings.TrimSpace(s.Why), "."); own != "" && utf8.RuneCountInString(own) < simpleWhyMax {
-			return strings.ToUpper(own[:1]) + own[1:] + "."
+			if strings.HasSuffix(own, "?") {
+				return own
+			}
+			return own + "."
 		}
 	}
 	return simpleWhyDefault

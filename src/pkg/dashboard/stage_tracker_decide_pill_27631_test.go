@@ -357,7 +357,7 @@ func TestStageTrackerIssueAsksOfferOnlyWhatMoves(t *testing.T) {
 	if s := items[0].Simple; s.Why != "Waiting for you: create the self-signed certificate." || s.WhyFull != "" {
 		t.Errorf("a blocked ask = %+v, want its own sentence", *s)
 	}
-	if s := items[1].Simple; s.Why != simpleWhyWorker || s.WhyFull != stuck.workerFinding {
+	if s := items[1].Simple; s.Why != simpleWhyWorker || s.WhyFull != strings.TrimSpace(stuck.workerFinding) {
 		t.Errorf("a worker's report = %+v, want the template and the report kept whole", *s)
 	}
 	for i := range items {

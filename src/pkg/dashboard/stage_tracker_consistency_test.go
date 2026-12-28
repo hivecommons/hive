@@ -45,7 +45,10 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	if s.Marker == simpleMarkerBlocked && s.Stage == simpleStageMerge {
 		t.Fatalf("%s: blocked and in the merge queue at once: %+v", name, *s)
 	}
-	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "" && s.nextStep == nil) {
+	// A head that cannot merge offers no approval; its other options stay
+	// (hivecommons/hive#27631).
+	unmergeable := it.Kind == "pr" && slices.Contains([]string{simpleFactRed, simpleFactConflicts, simpleFactChangesRequested}, s.Fact)
+	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "" && s.nextStep == nil && !unmergeable) {
 		t.Fatalf("%s: a decision with no way to give it: %+v, decision %+v", name, *s, it.DecisionNeeded)
 	}
 	if s.PR == 0 && it.WaitingOnYou != s.NeedsDecision {
@@ -149,7 +152,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it := consistencyPR(72, "passing", "changes_requested")
 				it.WaitingOnYou, it.WaitKind, it.DecisionNeeded = true, waitKindReturnedOffline, &StageTrackerDecision{Question: "Adopt it?"}
 				return it
-			}(), stage: simpleStageReview, decision: true},
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactChangesRequested},
 		{name: "offline contributor, but the wait is settled another way",
 			item: func() StageTrackerItem {
 				it := consistencyPR(72, "passing", "changes_requested")
@@ -222,7 +225,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it := consistencyPR(85, "unknown", reviewStateNotStarted)
 				it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
 				return it
-			}(), stage: simpleStageReview, decision: true},
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactNotStarted},
 		{name: "a PR parked on its own filed-for-help issue names the park on the chevron (hivecommons/hive#26992)",
 			item: func() StageTrackerItem {
 				it := consistencyPR(85, "passing", reviewStateNotStarted)
