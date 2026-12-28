@@ -248,7 +248,8 @@ func (f trackerFreshness) staleFact(it StageTrackerItem) (string, time.Time) {
 		if !reliedOnFacts(it)[kind] {
 			continue
 		}
-		if limit := f.limitOfKind(kind); limit <= 0 {
+		limit := f.limitOfKind(kind)
+		if limit <= 0 {
 			continue
 		}
 		at := f.observedAtOfKind(it, kind)
@@ -266,7 +267,7 @@ func (f trackerFreshness) checkingKind(it StageTrackerItem) (string, time.Time) 
 	if kind, at := f.staleFact(it); kind != "" {
 		return kind, at
 	}
-	if !f.restoredAt.IsZero() && !f.verifiedAfter(*it, f.restoredAt) {
+	if !f.restoredAt.IsZero() && !f.verifiedAfter(it, f.restoredAt) {
 		// The post-restart window: the snapshot is a previous process's
 		// read, served until the first enumeration replaces it.
 		return freshnessKindOpen, f.observedAt(it.Repo, it.Number, it.Kind == "pr")
