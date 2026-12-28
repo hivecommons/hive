@@ -14,6 +14,28 @@ import (
 // this claim kind needs are here: the self-assignment the claim was read from
 // comes off, and the person is told once, in plain words.
 
+// BlockerIssue is an issue a blocked-on marker names.
+type BlockerIssue struct {
+	// Repo is "owner/name".
+	Repo   string
+	Number int
+}
+
+// BlockerIssuesIn returns the issues the issue-form blocked-on markers in text
+// name (`<!-- hive:blocked-on issue=owner/repo#N -->`), in order and once
+// each. The no-evidence rule reads them off a claimed issue's comments: a
+// claimant whose open pull request is for the issue this one waits on is
+// working, although nothing of it shows on the claimed issue.
+func BlockerIssuesIn(text string) []BlockerIssue {
+	var out []BlockerIssue
+	for _, ref := range parseBlockedOnRefs(text) {
+		if ref.issue {
+			out = append(out, BlockerIssue{Repo: ref.repo, Number: ref.number})
+		}
+	}
+	return out
+}
+
 // personClaimReleasedMarker marks the hive's release notice, so a reader can
 // tell it from the person's own words when the hive posts under that person's
 // login (a hive with no App identity).
@@ -24,9 +46,10 @@ const personClaimReleasedTimeLayout = "2006-01-02 15:04 UTC"
 
 // PersonClaimReleasedComment is the one comment a released person's claim
 // gets. The login is written bare: a mention would notify, and the release is
-// not a request.
+// not a request. It says "no recent activity" and not "none since the claim":
+// a claimant who commented and then went quiet is released too.
 func PersonClaimReleasedComment(login string, claimedAt time.Time) string {
-	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: no activity from %s since the claim at %s. Comment /claim to take it again.",
+	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: the claim %s made at %s showed no recent activity. Comment /claim to take it again.",
 		strings.TrimPrefix(strings.TrimSpace(login), "@"), claimedAt.UTC().Format(personClaimReleasedTimeLayout))
 }
 

@@ -179,7 +179,7 @@ func TestReleasedPersonClaim_NewClaimCommentAfterAnOldOne(t *testing.T) {
 // the release is not answered again.
 func TestWithdrawPersonClaim(t *testing.T) {
 	claimed := time.Date(2026, 12, 28, 14, 5, 0, 0, time.UTC)
-	const notice = "Released: no activity from andy since the claim at 2026-12-28 14:05 UTC. Comment /claim to take it again."
+	const notice = "Released: the claim andy made at 2026-12-28 14:05 UTC showed no recent activity. Comment /claim to take it again."
 	selfAssigned := func() *releasedClaimForge {
 		return &releasedClaimForge{assignees: []string{"andy"}, timeline: []releasedClaimEvent{{[3]string{"assigned", "andy", "andy"}, claimed}}}
 	}
@@ -235,4 +235,18 @@ func TestWithdrawPersonClaim(t *testing.T) {
 			t.Fatalf("after the release the cached claim still answers: %+v, %v", hc, err)
 		}
 	})
+}
+
+// The issues a claimed issue says it waits on are read off its blocked-on
+// markers: the issue form only, once each.
+func TestBlockerIssuesIn(t *testing.T) {
+	text := "<!-- hive:blocked-on issue=acme/app#23 -->\nwaits for the desktop test\n" +
+		BlockedOnMarker("acme/app", 40) + "\n<!-- hive:blocked-on issue=acme/other#7 --> <!-- hive:blocked-on issue=acme/app#23 -->"
+	got := BlockerIssuesIn(text)
+	if len(got) != 2 || got[0] != (BlockerIssue{Repo: "acme/app", Number: 23}) || got[1] != (BlockerIssue{Repo: "acme/other", Number: 7}) {
+		t.Fatalf("blockers = %+v, want acme/app#23 and acme/other#7", got)
+	}
+	if got := BlockerIssuesIn("no marker here, only #23"); len(got) != 0 {
+		t.Fatalf("blockers of plain text = %+v", got)
+	}
 }

@@ -1816,8 +1816,12 @@ type ContributeWSHub struct {
 	// for the tracker row (stage_tracker_claim_progress.go): never the retry
 	// timestamp workSigns may hold. workLooked is when the hive last read
 	// the issue for one. Both guarded by workSignsMu.
-	workSeen     map[string]claimWorkSeen
-	workLooked   map[string]time.Time
+	workSeen   map[string]claimWorkSeen
+	workLooked map[string]time.Time
+	// workPRBehind is until when a person's claim is kept for the claimant's
+	// open pull request that no ledger records as covering the issue
+	// (personOpenPullRequest). Guarded by workSignsMu.
+	workPRBehind map[string]time.Time
 	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
 	// personClaimWithdraw overrides the forge half of a person's released
 	// claim (github.Client.WithdrawPersonClaim) in tests.

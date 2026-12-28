@@ -232,8 +232,16 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 // person's claim without a forge call.
 func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimProgressFacts {
 	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: h.claimNoEvidenceWindow(), hasPR: h.claimWorkEvidence(c), person: c.Kind == claims.KindHuman}
-	if f.person && !h.personClaimRuleApplies(c) {
-		f.window = 0 // the rule leaves this claim alone, so no release time is promised
+	if f.person {
+		if !h.personClaimRuleApplies(c) {
+			f.window = 0 // the rule leaves this claim alone, so no release time is promised
+		}
+		// The window counts from when the rule first applied, where the claim
+		// is older, and an open pull request of the claimant's keeps the claim.
+		if since := h.claimsLedger().PersonRuleStarted(); !since.IsZero() {
+			f.claimedAt = personClaimClock(c, since)
+		}
+		f.hasPR = f.hasPR || h.personPRBehind(c, now)
 	}
 	h.workSignsMu.Lock()
 	seen := h.workSeen[workSignKey(c)]

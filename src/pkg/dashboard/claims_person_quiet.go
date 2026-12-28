@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,8 +47,19 @@ import (
 //   - the release is written to the item's audit history and fires the
 //     issue-released hook.
 //
+// Not retroactive: a claim the hive already held when the rule first applied
+// to people's claims (an upgrade, or the setting switched on) counts its window
+// from then, so the first pass releases nothing and posts nothing
+// (personClaimClock).
+//
+// A `/claim` posted while a release is under way is a new claim: the release
+// withdraws only signals older than its last read of the issue
+// (personClaimReleaseSkew).
+//
 // Left alone: a claim with a pull request behind it (the same evidence that
-// keeps a session's claim), a claim on a Forgejo repository (the forge signals
+// keeps a session's claim, and also the claimant's open pull request that only
+// refers to the issue or that links an issue this one is blocked on:
+// personOpenPullRequest), a claim on a Forgejo repository (the forge signals
 // and the release's side effects are read and written through GitHub only),
 // and every claim on a hub that cannot read the issue at all, because "no
 // answer" is not "no activity".
@@ -86,26 +98,152 @@ func (h *ContributeWSHub) personClaimRuleApplies(c claims.Claim) bool {
 
 // personWorkSign reports a timeline event that is the claimant's own activity
 // on the issue: a comment in their own words, a commit of theirs that names
-// the issue, or a pull request of theirs that links it.
+// the issue, a pull request of theirs that links it, or another issue of
+// theirs that names it (a claimant who splits the work into sub-issues before
+// any pull request exists is working).
 func personWorkSign(c claims.Claim, e ghpkg.IssueEvent) bool {
 	if e.Event == "commented" && strings.Contains(e.Body, hiveCommentMarkerPrefix) {
 		return false
 	}
+	if e.Event == "cross-referenced" && e.SourceIssue > 0 && strings.EqualFold(e.Actor, c.Holder) {
+		return true
+	}
 	return isWorkSign(e, c.Holder)
 }
 
+// personClaimReleaseSkew is how far before the rule's last read of the issue
+// a released claim's signals are withdrawn. The hive's clock and the forge's
+// differ by seconds, and a `/claim` posted just before the read may not be in
+// it yet: a signal that young is a new claim, never one the release swallows.
+// A claim the rule may release is at least a whole window older than this.
+const personClaimReleaseSkew = time.Minute
+
+// personClaimBlockersRead bounds how many blockers of one claimed issue are
+// read for the claimant's open pull request.
+const personClaimBlockersRead = 3
+
+// personClaimRecordGuard is how long after a release a refused contributor's
+// verdict is not recorded as that person's claim again
+// (recordRefusedHumanClaim): the verdict may have been read before the
+// release, and the forge client reuses one for a minute.
+const personClaimRecordGuard = personClaimReleaseSkew + 2*time.Minute
+
+// personClaimClock is when the no-evidence window of a person's claim starts
+// counting: when the claim was taken, or when this hive first applied the rule
+// to a person's claim where that is later (claims.Ledger.PersonRuleStart). A
+// claim that was already quiet when the rule arrived, by an upgrade or by the
+// setting being switched on, gets one whole window from then.
+func personClaimClock(c claims.Claim, ruleSince time.Time) time.Time {
+	if ruleSince.After(c.ClaimedAt) {
+		return ruleSince
+	}
+	return c.ClaimedAt
+}
+
+// personOpenPullRequest reports whether the claimant has an open pull request
+// behind the claim that the ledgers do not record as covering the issue: one
+// of theirs that only refers to the issue ("Refs #5"), or one of theirs that
+// links an issue this one says it is blocked on. Either is the work, whatever
+// the claimed issue itself shows. It reads the whole timeline of the issue and
+// of at most personClaimBlockersRead blockers, so it is asked only when the
+// claim would otherwise be released. A failed read is an error: no answer is
+// not "no pull request".
+func (h *ContributeWSHub) personOpenPullRequest(ctx context.Context, c claims.Claim) (bool, error) {
+	read := h.itemActivity
+	if read == nil {
+		if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+			return false, nil
+		}
+		read = h.server.deps.GHClient.IssueTimelineSince
+	}
+	openPR := func(events []ghpkg.IssueEvent) bool {
+		for _, e := range events {
+			if e.Event == "cross-referenced" && e.SourcePR > 0 && e.SourceOpen &&
+				(strings.EqualFold(e.SourceAuthor, c.Holder) || (e.SourceAuthor == "" && strings.EqualFold(e.Actor, c.Holder))) {
+				return true
+			}
+		}
+		return false
+	}
+	events, err := read(ctx, c.Repo, c.Issue, time.Time{})
+	if err != nil {
+		return false, err
+	}
+	if openPR(events) {
+		return true, nil
+	}
+	var blockers []ghpkg.BlockerIssue
+	for _, e := range events {
+		if e.Event != "commented" {
+			continue
+		}
+		for _, b := range ghpkg.BlockerIssuesIn(e.Body) {
+			if !slices.Contains(blockers, b) && !(sameRepoSpelling(b.Repo, c.Repo) && b.Number == c.Issue) {
+				blockers = append(blockers, b)
+			}
+		}
+	}
+	if len(blockers) > personClaimBlockersRead {
+		blockers = blockers[:personClaimBlockersRead]
+	}
+	for _, b := range blockers {
+		events, err := read(ctx, b.Repo, b.Number, time.Time{})
+		if err != nil {
+			return false, err
+		}
+		if openPR(events) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// personPRBehind reports a claim personOpenPullRequest kept, for the row.
+func (h *ContributeWSHub) personPRBehind(c claims.Claim, now time.Time) bool {
+	h.workSignsMu.Lock()
+	defer h.workSignsMu.Unlock()
+	return now.Before(h.workPRBehind[workSignKey(c)])
+}
+
 // releaseQuietPersonClaim ends a person's claim once the window has passed
-// since it was taken with no activity by the claimant on the issue, and
-// reports whether it did. The clock runs from ClaimedAt, which for a claim
-// read from the forge is when the person made the signal; each comment, commit
-// or pull request of theirs starts the window again.
+// with no activity by the claimant on the issue, and reports whether it did.
+// The clock runs from personClaimClock; each comment, commit or pull request
+// of theirs starts the window again, and an open pull request of theirs keeps
+// the claim (claimWorkEvidence, personOpenPullRequest).
 func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claims.Claim, window time.Duration, now time.Time) bool {
 	if !h.personClaimRuleApplies(c) {
 		return false
 	}
 	// For the row only: it releases nothing (stage_tracker_claim_progress.go).
 	h.lookForWorkSign(c, now)
-	if now.Sub(c.ClaimedAt) < window || h.claimWorkEvidence(c) || h.recentWorkSign(c, now, window) {
+	if now.Sub(personClaimClock(c, ledger.PersonRuleStart(now))) < window || h.claimWorkEvidence(c) {
+		return false
+	}
+	// Signals made from here on are not this release's to withdraw: the reads
+	// below cannot have seen them.
+	decided := time.Now().Add(-personClaimReleaseSkew)
+	if h.recentWorkSign(c, now, window) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), claimEvidenceReadTimeout)
+	behind, err := h.personOpenPullRequest(ctx, c)
+	cancel()
+	if err != nil || behind {
+		// Kept: for a whole window with a pull request behind it, and until
+		// the next try when the read failed. Unknown is not a verdict.
+		key, until := workSignKey(c), now.Add(claimEvidenceRetry)
+		if err != nil {
+			h.logger.Warn("[claims] could not read the issue for the claimant's open pull request, keeping the claim", "issue", c.Key(), "holder", c.Holder, "error", err)
+		} else {
+			until = now.Add(window)
+			h.workSignsMu.Lock()
+			if h.workPRBehind == nil {
+				h.workPRBehind = map[string]time.Time{}
+			}
+			h.workPRBehind[key] = until
+			h.workSignsMu.Unlock()
+		}
+		h.rememberWorkSign(key, until.Add(-window))
 		return false
 	}
 	// A claim the ledger remembers releasing after this claim's own start was
@@ -115,7 +253,7 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 	if !ledger.ForceReleaseClaim(c, "", claimReleaseReasonPersonQuiet) {
 		return false
 	}
-	ledger.NoteHandedBack(c)
+	ledger.NoteHandedBackAt(c, decided)
 	h.logger.Info("[claims] person's claim released: no activity from the claimant on the issue",
 		"issue", c.Key(), "holder", c.Holder, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", window.String(), "announced_before", announced)
 	if s := h.server; s != nil {

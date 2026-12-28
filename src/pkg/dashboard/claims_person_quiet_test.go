@@ -28,6 +28,10 @@ func personClaimHub(t *testing.T, events ...ghpkg.IssueEvent) (*ContributeWSHub,
 	t.Helper()
 	hub, s, l := claimsHub(t)
 	stubItemActivity(hub, events...)
+	// A hive that has applied the rule to people's claims for a day: a claim
+	// older than the window is not new to it (TestPersonClaimsHeldBeforeTheRule
+	// has the hive that just got the rule).
+	l.PersonRuleStart(time.Now().Add(-24 * time.Hour))
 	var calls []personClaimWithdrawal
 	hub.personClaimWithdraw = func(_ context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error {
 		calls = append(calls, personClaimWithdrawal{repo, number, login, claimedAt, comment})
@@ -114,6 +118,8 @@ func TestPersonClaimIsKeptByTheClaimantsOwnActivity(t *testing.T) {
 		"claimant comment":       {ghpkg.IssueEvent{Actor: "alice", Event: "commented", Body: "still on it", At: recent}, true},
 		"claimant commit":        {ghpkg.IssueEvent{Actor: "Alice", Event: "referenced", CommitID: "abc", At: recent}, true},
 		"claimant pull request":  {ghpkg.IssueEvent{Actor: "alice", Event: "cross-referenced", SourcePR: 9, At: recent}, true},
+		"claimant sub-issue":     {ghpkg.IssueEvent{Actor: "alice", Event: "cross-referenced", SourceIssue: 11, At: recent}, true},
+		"somebody's sub-issue":   {ghpkg.IssueEvent{Actor: "bob", Event: "cross-referenced", SourceIssue: 11, At: recent}, false},
 		"somebody else":          {ghpkg.IssueEvent{Actor: "bob", Event: "commented", Body: "any news?", At: recent}, false},
 		"hive bookkeeping":       {ghpkg.IssueEvent{Actor: "alice", Event: "commented", Body: "<!-- hive:claims-ledger -->\nclaimed", At: recent}, false},
 		"claimant, long ago":     {ghpkg.IssueEvent{Actor: "alice", Event: "commented", Body: "starting", At: time.Now().Add(-personClaimPastWindow - time.Hour)}, false},
@@ -205,6 +211,14 @@ func TestReleasedPersonClaimSticksAndIsAnnouncedOnce(t *testing.T) {
 		t.Fatal("a stale ledger verdict claimed the issue back for the person who just lost it")
 	}
 
+	// Nor may a refusal read from the issue a moment before the release: it
+	// would date the old `/claim` as a claim taken now, to be released and
+	// announced a second time.
+	hub.recordRefusedHumanClaim("myorg/repo1", 5, claims.HumanClaimReason("/claim comment", "alice"))
+	if _, held := l.Lookup("myorg/repo1", 5); held {
+		t.Fatal("a verdict read before the release claimed the issue back, dated now")
+	}
+
 	// The same old signal, recorded again by a path that missed the ledger's
 	// memory: released again, silently.
 	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 5, Holder: "alice", Kind: claims.KindHuman, ClaimedAt: first.ClaimedAt}); err != nil {
@@ -286,4 +300,144 @@ func TestPersonClaimRowSaysWhatTheClaimantHasShown(t *testing.T) {
 			t.Fatalf("work.claim = %+v", p)
 		}
 	})
+}
+
+// The upgrade is gentle. A hive that gets the rule (an upgrade, or the setting
+// switched on) holds people's claims that are already older than the window.
+// Their window starts when the rule arrives, not when they were taken: nothing
+// is released and nothing is posted on the first pass, a claim whose holder
+// then shows activity is kept without a word, and a claim still quiet one
+// whole window later is released with its one comment.
+func TestPersonClaimsHeldBeforeTheRuleGetAWholeWindow(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	stubItemActivity(hub)
+	var calls []personClaimWithdrawal
+	hub.personClaimWithdraw = func(_ context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error {
+		calls = append(calls, personClaimWithdrawal{repo, number, login, claimedAt, comment})
+		return nil
+	}
+	quiet := personClaim(t, l, 5, 9*time.Hour)
+	personClaim(t, l, 6, 9*time.Hour)
+	arrived := time.Now()
+	if n := hub.releaseEvidencelessClaims(arrived); n != 0 || len(calls) != 0 {
+		t.Fatalf("first pass with the rule: released %d claims, forge calls %+v, want none", n, calls)
+	}
+	if got := l.PersonRuleStarted(); !got.Equal(arrived) {
+		t.Fatalf("rule start = %v, want the first pass %v", got, arrived)
+	}
+	// The row promises the release a window after the rule arrived.
+	if f := hub.claimProgressFor(quiet, arrived); !f.claimedAt.Equal(arrived) {
+		t.Fatalf("row clock starts at %v, want the rule's arrival %v", f.claimedAt, arrived)
+	}
+	if n := hub.releaseEvidencelessClaims(arrived.Add(config.DefaultClaimNoEvidenceRelease - time.Minute)); n != 0 || len(calls) != 0 {
+		t.Fatalf("inside the first window: released %d claims, forge calls %+v, want none", n, calls)
+	}
+	// #6's holder comments inside the window; #5's stays quiet.
+	commented := arrived.Add(config.DefaultClaimNoEvidenceRelease - time.Minute)
+	hub.itemActivity = func(_ context.Context, _ string, number int, _ time.Time) ([]ghpkg.IssueEvent, error) {
+		if number == 6 {
+			return []ghpkg.IssueEvent{{Actor: "alice", Event: "commented", Body: "still on it", At: commented}}, nil
+		}
+		return nil, nil
+	}
+	if n := hub.releaseEvidencelessClaims(arrived.Add(personClaimPastWindow)); n != 1 {
+		t.Fatalf("a window after the rule arrived: released %d claims, want the quiet one", n)
+	}
+	if _, held := l.Lookup("myorg/repo1", 6); !held {
+		t.Fatal("the claim whose holder commented was released")
+	}
+	if len(calls) != 1 || calls[0].number != 5 || !calls[0].comment || !calls[0].claimedAt.Equal(quiet.ClaimedAt) {
+		t.Fatalf("forge calls = %+v, want one comment, on the quiet claim only", calls)
+	}
+}
+
+// With the rule switched off its start is forgotten, so switching it on again
+// later gives the claims held then a whole window too.
+func TestPersonRuleStartIsForgottenWhileTheRuleIsOff(t *testing.T) {
+	hub, s, l, calls := personClaimHub(t)
+	if s.deps.Config == nil {
+		s.deps.Config = &config.Config{}
+	}
+	personClaim(t, l, 5, 9*time.Hour)
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseS = -1
+	hub.releaseEvidencelessClaims(time.Now())
+	if !l.PersonRuleStarted().IsZero() {
+		t.Fatal("the rule's start is remembered while the rule is off")
+	}
+	s.deps.Config.Governor.Claims.NoEvidenceReleaseS = 0
+	on := time.Now()
+	if n := hub.releaseEvidencelessClaims(on); n != 0 || len(*calls) != 0 {
+		t.Fatalf("switched on again: released %d claims on the first pass", n)
+	}
+	if n := hub.releaseEvidencelessClaims(on.Add(personClaimPastWindow)); n != 1 {
+		t.Fatalf("a window after it was switched on: released %d claims, want 1", n)
+	}
+}
+
+// personClaimForge answers issue reads per issue number.
+func personClaimForge(hub *ContributeWSHub, byIssue map[int][]ghpkg.IssueEvent, failing ...int) {
+	hub.itemActivity = func(_ context.Context, _ string, number int, since time.Time) ([]ghpkg.IssueEvent, error) {
+		for _, n := range failing {
+			if n == number {
+				return nil, errors.New("boom")
+			}
+		}
+		var out []ghpkg.IssueEvent
+		for _, e := range byIssue[number] {
+			if e.At.After(since) {
+				out = append(out, e)
+			}
+		}
+		return out, nil
+	}
+}
+
+// A claimant's open pull request keeps the claim although nothing recent
+// shows on the claimed issue: one that only refers to the issue ("Refs #5"),
+// and one that is for the issue this one is blocked on. A closed one,
+// somebody else's, and a blocker nobody of them works on do not.
+func TestPersonClaimIsKeptByTheClaimantsOpenPullRequest(t *testing.T) {
+	long := time.Now().Add(-2 * time.Hour)
+	blockedOn := ghpkg.IssueEvent{Actor: "hive-test[bot]", Event: "commented", At: long,
+		Body: "<!-- hive:blocked-on issue=myorg/repo1#23 -->\nwaits for the desktop test"}
+	pr := func(author string, open bool) ghpkg.IssueEvent {
+		return ghpkg.IssueEvent{Actor: author, Event: "cross-referenced", SourcePR: 9, SourceOpen: open, SourceAuthor: author, At: long}
+	}
+	for name, tc := range map[string]struct {
+		forge   map[int][]ghpkg.IssueEvent
+		failing []int
+		kept    bool
+	}{
+		"open pull request that refers to the issue": {forge: map[int][]ghpkg.IssueEvent{5: {pr("alice", true)}}, kept: true},
+		"the pull request is closed":                 {forge: map[int][]ghpkg.IssueEvent{5: {pr("alice", false)}}},
+		"somebody else's open pull request":          {forge: map[int][]ghpkg.IssueEvent{5: {pr("bob", true)}}},
+		"open pull request on the blocking issue":    {forge: map[int][]ghpkg.IssueEvent{5: {blockedOn}, 23: {pr("alice", true)}}, kept: true},
+		"somebody else works on the blocking issue":  {forge: map[int][]ghpkg.IssueEvent{5: {blockedOn}, 23: {pr("bob", true)}}},
+		"nobody works on the blocking issue":         {forge: map[int][]ghpkg.IssueEvent{5: {blockedOn}}},
+		"the blocking issue cannot be read":          {forge: map[int][]ghpkg.IssueEvent{5: {blockedOn}}, failing: []int{23}, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, _, l, calls := personClaimHub(t)
+			personClaimForge(hub, tc.forge, tc.failing...)
+			c := personClaim(t, l, 5, 90*time.Minute)
+			now := time.Now()
+			hub.releaseEvidencelessClaims(now)
+			if _, held := l.Lookup("myorg/repo1", 5); held != tc.kept {
+				t.Fatalf("held = %v, want %v (forge calls %+v)", held, tc.kept, *calls)
+			}
+			if tc.kept && len(*calls) != 0 {
+				t.Fatalf("a kept claim got forge calls %+v", *calls)
+			}
+			if wantRow := tc.kept && len(tc.failing) == 0; hub.claimProgressFor(c, now).hasPR != wantRow {
+				t.Fatalf("row says a pull request is under way = %v, want %v", !wantRow, wantRow)
+			}
+			if tc.kept && len(tc.failing) == 0 {
+				// Asked again a window later, not every tick, and kept while
+				// the pull request stays open.
+				if n := hub.releaseEvidencelessClaims(now.Add(personClaimPastWindow)); n != 0 {
+					t.Fatalf("released %d claims a window later with the pull request still open", n)
+				}
+			}
+		})
+	}
 }

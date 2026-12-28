@@ -196,6 +196,12 @@ func (h *ContributeWSHub) recordRefusedHumanClaim(repoFull string, number int, r
 	if _, held := l.Lookup(repoFull, number); held {
 		return
 	}
+	// A claim of this person's on this issue was ended moments ago: the
+	// verdict may have been read before that, and recording it would date the
+	// old signal as a claim taken now, to be released and announced again.
+	if l.HandedBackSince(repoFull, number, login, time.Now().Add(-personClaimRecordGuard)) {
+		return
+	}
 	if _, err := l.Claim(claims.Request{Repo: repoFull, Issue: number, Holder: login, Kind: claims.KindHuman}); err != nil {
 		h.logger.Warn("[claims] human claim not recorded after refusing a contributor",
 			"repo", repoFull, "number", number, "by", login, "error", err)

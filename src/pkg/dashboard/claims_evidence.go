@@ -207,6 +207,11 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 			delete(h.workLooked, key)
 		}
 	}
+	for key := range h.workPRBehind {
+		if !keep[key] {
+			delete(h.workPRBehind, key)
+		}
+	}
 }
 
 // claimWorkEvidence reports whether the claim carries a sign of work on its
@@ -284,10 +289,13 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		return 0
 	}
 	window := h.claimNoEvidenceWindow()
+	ledger := h.claimsLedger()
 	if window <= 0 {
+		// Off: switching the rule on again later is a new start for the
+		// person's claims held then (claims.Ledger.PersonRuleStart).
+		ledger.ClearPersonRuleStart()
 		return 0
 	}
-	ledger := h.claimsLedger()
 	if ledger == nil {
 		return 0
 	}
