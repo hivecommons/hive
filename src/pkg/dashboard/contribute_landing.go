@@ -6671,8 +6671,9 @@ function ccPaneSelectionActive(el){
 }
 // A menu (Tier, Acting as, + grant) on a contributor card closes when the fleet
 // poll redraws the card. The browser does not say when such a menu is open, so
-// the cards wait from the last click or key on it until a choice is made, or for
-// 30 seconds when it is closed without one.
+// the cards wait from the last click or key on it until a choice is made or the
+// menu loses focus, or for 30 seconds when it is closed but keeps focus. Leaving
+// the menu ends the wait so the fleet filters, search and sort draw at once.
 var ccMenuTouchedAt=0;
 function ccMenuTouch(e){if(e.target&&e.target.tagName==='SELECT')ccMenuTouchedAt=Date.now();}
 function ccMenuDone(){ccMenuTouchedAt=0;}
@@ -6680,6 +6681,7 @@ function ccMenuActive(){return ccMenuTouchedAt>0&&Date.now()-ccMenuTouchedAt<300
 onEl('clanker-list','pointerdown',ccMenuTouch);
 onEl('clanker-list','keydown',ccMenuTouch);
 onEl('clanker-list','change',ccMenuDone);
+onEl('clanker-list','focusout',function(e){if(e.target&&e.target.tagName==='SELECT')ccMenuDone();});
 // The scroll offset of each open pane's <pre>, read just before the re-render
 // and put back after it, so a reader scrolled inside the tail stays put.
 function ccPaneScrollsRead(el){
