@@ -966,6 +966,7 @@ func TestLinkedIssueGateReadsIssuesOnlyACommitCloses(t *testing.T) {
 		{name: "unreadable issue fails closed", issue: linkedIssue{status: http.StatusInternalServerError}, wantReason: linkedIssueReasonCheck, wantErr: true},
 		{name: "body says it stays open", body: "Part of #4242\n\n#4242 stays open after this PR merges.", issue: linkedIssue{state: "open", labels: []string{"hold"}}, wantReason: "closing-contradiction-commit:#4242"},
 		{name: "no hold", issue: linkedIssue{state: "open", labels: []string{"bug"}}},
+		{name: "no hold, body closes it too", body: "Fixes #4242", issue: linkedIssue{state: "open", labels: []string{"bug"}}},
 		{name: "closed issue", issue: linkedIssue{state: "closed", labels: []string{"hold"}}},
 		{name: "commit only refers to it", commit: "fix: a thing\n\nRefs #4242\n\nSigned-off-by: Dev <dev@users.noreply.github.com>\n", issue: linkedIssue{state: "open", labels: []string{"hold"}}},
 		{name: "base is not the default branch", base: "v6", issue: linkedIssue{state: "open", labels: []string{"hold"}}},
@@ -1001,6 +1002,9 @@ func TestLinkedIssueGateReadsIssuesOnlyACommitCloses(t *testing.T) {
 			}
 			if (err != nil) != tc.wantErr || reason != tc.wantReason || merges != wantMerges {
 				t.Fatalf("reason = %q, err = %v, merges = %d; want reason %q, error %v and %d merges", reason, err, merges, tc.wantReason, tc.wantErr, wantMerges)
+			}
+			if got := front.readsOf("acme/widget#4242"); err == nil && got > 1 {
+				t.Fatalf("issue reads = %d, want at most 1 per sweep", got)
 			}
 		})
 	}

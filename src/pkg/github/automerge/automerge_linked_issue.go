@@ -456,7 +456,8 @@ func linkedIssueParkLabel(labels []string) string {
 // block on an issue the PR only refers to is not the PR's
 // (hivecommons/hive#27631). An approval can release a park, but the remaining
 // issues are still checked. Missing issues do not block; other read errors do.
-// Each number read is recorded in readThisTick (number → open pull request).
+// Each number read is recorded in readThisTick (number → open pull request),
+// which must be non-nil; a caller with no use for it passes an empty map.
 func (c *Engine) referencedIssueReason(ctx context.Context, owner, repo string, number int, issues, closing []int, readThisTick map[int]bool, decision func() (string, bool)) (string, error) {
 	fullRepo := owner + "/" + repo
 	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue")
