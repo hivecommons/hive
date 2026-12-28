@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.451.1)
+
+### Fixed
+
+- The stall fallback no longer parks a pull request for a person while a named required check still runs or waits for a runner. A check that has not moved for 2 hours still reaches a person ([#27601](https://github.com/hivecommons/hive/issues/27601)).
+
+## 2026-12-28 (v6.451.0)
+
+### Added
+
+- Enrolled external agents can now list, claim, heartbeat, submit and release Hive tasks through `POST /api/contribute/mcp/tools` when `contribute.external_agent_join` is on, in the hive's public repositories only and with the trust policy checked before every GitHub write. The queue and the trust policy now apply the same tier, claim-cap and security-label rules, `needs-human` issues are refused for every tier, and nothing an agent writes (notes, summaries or the PR URL) can @mention anyone from the claim-ledger comment the hive's App posts ([#27370](https://github.com/hivecommons/hive/issues/27370)).
+
+### Changed
+
+- docs: fix the surgery watchdog runbook for a hive at 0 replicas (#27604)
+
+### Fixed
+
+- The contributor hub now starts its background loops only after the dashboard server holds it, closing a data race in which an early cleanup tick could read the hub while it was still being assigned ([#27598](https://github.com/hivecommons/hive/issues/27598)).
+
 ## 2026-12-28 (v6.450.2)
 
 ### Fixed
