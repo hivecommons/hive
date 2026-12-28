@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.449.1)
+
+### Fixed
+
+- When Quorum stops or is replaced, meetings calls and event streams still open to it now fail at once instead of waiting on an address that may no longer be Quorum's, and hive sends nothing more there until the replacement starts ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
 ## 2026-12-28 (v6.449.0)
 
 ### Added
