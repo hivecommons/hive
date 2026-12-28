@@ -223,15 +223,15 @@ function refreshTrain(owner, waiting, stages) {
 test('train places are 1..N over the members it has now, and the front is the 1st', () => {
   const t = n => ({ number: n }), gone = n => ({ number: n, state: 'inactive' });
   const before = refreshTrain(t(14), [t(13), t(99), t(23)]);
-  assert.deepEqual(before.head, ['Merge train · 4 PRs · front #14']);
+  assert.deepEqual(before.head, ['Merge train · one at a time · 4 PRs · front #14']);
   assert.deepEqual(before.rows, [[14, 'Merge queue · 1st'], [13, 'Merge queue · 2nd'], [99, 'Merge queue · 3rd'], [23, 'Merge queue · 4th']]);
   // The front merges, and tickets of merged pull requests are still in the
   // line: everyone moves up. This is the live report: "3 PRs · front #26214"
   // over rows marked CI, 3rd and 4th.
   const after = refreshTrain(gone(14), [gone(1), t(13), gone(2), t(99), t(23), gone(3)], { 13: { stage: 'CI', fact: '85/86' } });
-  assert.deepEqual(after.head, ['Merge train · 3 PRs · front #13']);
+  assert.deepEqual(after.head, ['Merge train · one at a time · 3 PRs · front #13']);
   assert.deepEqual(after.rows, [[13, 'CI · 85/86'], [99, 'Merge queue · 2nd'], [23, 'Merge queue · 3rd']]);
-  assert.equal(after.detailed, 'Merge train · 3 PRs · front: #13');
+  assert.equal(after.detailed, 'Merge train · one at a time · 3 PRs · front: #13');
   // A new member joins at the back; no recorded front at all reads the same.
   assert.deepEqual(refreshTrain(null, [t(99), t(23), t(40)]).rows.map(r => r[1]), ['Merge queue · 1st', 'Merge queue · 2nd', 'Merge queue · 3rd']);
   // One member left is no train: no header and, off the queue, no place.

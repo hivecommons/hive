@@ -1922,3 +1922,25 @@
     .ham-pr-group-issue > .ham-notes { order: 2; flex: 1 1 100%; }
     .ham-pr-group-marks { flex: 0 0 auto; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
     .ham-star.ham-star-sign { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--amber); cursor: default; }
+    /* The merge train header's length sparkline (hivecommons/hive#27656). Both
+       boxes have a fixed size and are drawn before any data exists, so the
+       header keeps its width and height when the chart appears or updates. */
+    .ham-train-spark { display: inline-block; flex: none; width: 72px; height: 14px; margin-left: var(--sp-2); vertical-align: middle; overflow: hidden; }
+    .ham-train-spark svg { display: block; width: 72px; height: 14px; }
+    .ham-train-trend { display: inline-block; flex: none; width: 9ch; margin-left: var(--sp-1); white-space: nowrap; overflow: hidden; vertical-align: middle; color: var(--muted); }
+    /* The pill is a button that owns a popover (hivecommons/hive#27656): the
+       button keeps the pill's look, and the popover is fixed to the viewport,
+       so it changes neither the header's size nor the page's scroll. Its file
+       list scrolls inside it. */
+    button.ham-train-chip { font-family: inherit; background: none; margin: 0; cursor: pointer; }
+    button.ham-train-chip:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: var(--sp-1); }
+    .ham-train-spark svg { pointer-events: none; }
+    .ham-train-pop { position: fixed; z-index: 9000; box-sizing: border-box; width: max-content; max-width: min(56em, calc(100vw - 2 * var(--sp-3))); max-height: min(28em, calc(100vh - 2 * var(--sp-4))); overflow-y: auto; padding: var(--sp-2) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
+    .ham-train-pop:focus { outline: none; }
+    .ham-train-pop-length { color: var(--muted); margin-bottom: var(--sp-2); }
+    .ham-train-pop-head { font-weight: 600; margin-bottom: var(--sp-1); }
+    .ham-train-pop-files { list-style: none; margin: 0; padding: 0; }
+    .ham-train-pop-files li { display: flex; gap: var(--sp-3); justify-content: space-between; align-items: baseline; white-space: nowrap; }
+    .ham-train-pop-path { font-family: var(--font-mono, monospace); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
+    .ham-train-pop-prs { flex: none; color: var(--muted); font-size: var(--fs-xs); }
+    .ham-train-pop-more, .ham-train-pop-none { color: var(--muted); margin-top: var(--sp-1); }

@@ -866,6 +866,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		return ""
 	})
+	resp.MergeTrainModes = s.stageTrackerMergeTrainModes(resp.Items)
+	stageTrackerAttachTrainHistory(resp.MergeTrainModes, resp.BasePreparation, resp.Merged24h, now)
+	stageTrackerAttachTrainOverlap(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
 	unclaimedPRs := s.stageTrackerLinkUnclaimedPRs(resp.Items, qualifyRepo)
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
