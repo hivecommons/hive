@@ -29,10 +29,13 @@ func TestSectionResizeStaticWiring(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		"[data-dashboard-section][data-section-resizable] > .section-body,",
-		"[data-dashboard-section][data-section-resizable].governor {",
+		"[data-dashboard-section][data-section-resizable] > .dash-card > .dash-card-body {",
 		"height: var(--section-h, 420px);",
 		"overflow-y: auto;",
-		"[data-dashboard-section][data-section-resizable][data-section-loading] { height: var(--section-h, 420px); }",
+		"[data-dashboard-section][data-section-resizable][data-section-loading] {",
+		// Without the id the phone layout's overflow: clip wins and every
+		// monitor row past the fixed height is unreachable.
+		"body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }",
 		"[data-dashboard-section][data-section-loading]::after",
 		"[data-dashboard-section].collapsed > .section-resize { display: none; }",
 		"const SECTION_HEIGHT_LS_KEY = 'hive.dashboard.section-heights';",
@@ -45,6 +48,11 @@ func TestSectionResizeStaticWiring(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("static/index.html is missing section resize wiring %q", want)
 		}
+	}
+	// The governor's card body already has the height; giving it to the section
+	// too nests two scroll boxes and scrolls the drag bar out of view.
+	if strings.Contains(html, "[data-section-resizable].governor {") {
+		t.Error("the governor section must not get the fixed height on top of its card body")
 	}
 	if n := strings.Count(html, "initSectionResize();"); n < 2 {
 		t.Errorf("initSectionResize() must be called from both the DOMContentLoaded init and the status render, found %d calls", n)

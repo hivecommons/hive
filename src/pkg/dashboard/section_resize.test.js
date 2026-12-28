@@ -196,6 +196,26 @@ test('a self-rendering section shows a same-size placeholder until its content a
   assert.ok(bar(governor), 'the drag bar is restored after a re-render');
 });
 
+test('a re-render in the middle of a drag keeps the bar and the drag', () => {
+  const governor = makeSection('governor', { classes: 'governor', children: [makeEl('gov-grid')] });
+  const p = page({ sections: [governor] });
+  const dragged = bar(governor);
+  const captured = [];
+  dragged.setPointerCapture = (id) => captured.push(id);
+  dragged.focus = () => {};
+  fire(dragged, 'pointerdown', { clientY: 500, pointerId: 7 });
+  governor.children = [makeEl('gov-grid')];
+  FakeMutationObserver.all.forEach((o) => o.callback());
+  assert.equal(bar(governor), dragged, 'the same bar goes back, with its listeners');
+  assert.deepEqual(captured, [7, 7], 'the drag takes its pointer again');
+  fire(dragged, 'pointermove', { clientY: 560, pointerId: 7 });
+  fire(dragged, 'pointerup', { clientY: 560, pointerId: 7 });
+  assert.equal(JSON.parse(p.store['hive.dashboard.section-heights']).governor, 500);
+  governor.children = [makeEl('gov-grid')];
+  FakeMutationObserver.all.forEach((o) => o.callback());
+  assert.deepEqual(captured, [7, 7], 'a finished drag takes no pointer');
+});
+
 test('a section with a static body is never marked loading and gets no observer', () => {
   const p = page();
   assert.equal(p.section.getAttribute('data-section-loading'), null);

@@ -6901,13 +6901,19 @@
        self-rendering section is still empty the section itself holds the same
        height behind a placeholder. */
     [data-dashboard-section][data-section-resizable] > .section-body,
-    [data-dashboard-section][data-section-resizable] > .dash-card > .dash-card-body,
-    [data-dashboard-section][data-section-resizable].governor {
+    [data-dashboard-section][data-section-resizable] > .dash-card > .dash-card-body {
       height: var(--section-h, 420px);
       overflow-y: auto;
-      overscroll-behavior: contain;
     }
-    [data-dashboard-section][data-section-resizable][data-section-loading] { height: var(--section-h, 420px); }
+    /* The monitor body is its own scroll box here, so its sticky bars stick to
+       the box, not below the navbar; the id outranks the phone layout's
+       overflow: clip, which would cut off every row past the fixed height. */
+    body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
+    /* Body height plus the card around it: padding, borders, header and bar. */
+    [data-dashboard-section][data-section-resizable][data-section-loading] {
+      height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
+    }
+    [data-dashboard-section][data-section-loading] > .section-resize { display: none; }
     [data-dashboard-section][data-section-loading]::after {
       content: 'Loading…';
       display: flex; align-items: center; justify-content: center;
@@ -6917,7 +6923,7 @@
     }
     [data-dashboard-section].collapsed > .section-body,
     [data-dashboard-section].collapsed > .dash-card > .dash-card-body,
-    [data-dashboard-section].collapsed.governor { height: auto; }
+    [data-dashboard-section].collapsed[data-section-loading] { height: auto; }
     body.kiosk-mode #activity-monitor-section > .section-body,
     body.kiosk-mode #activity-monitor-section > .dash-card > .dash-card-body,
     body.ham-chromeless #activity-monitor-section > .section-body,
@@ -6940,6 +6946,7 @@
     .section-resize:hover::after, .section-resize:focus-visible::after { background: var(--accent); }
     .section-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     [data-dashboard-section].collapsed > .section-resize { display: none; }
+    body.kiosk-mode .section-resize, body.ham-chromeless .section-resize { display: none; }
     [data-dashboard-section].section-resizing { user-select: none; }
     #hive-dashboard-root > [data-dashboard-section] { margin-top: var(--sp-6) !important; margin-bottom: var(--sp-6) !important; }
     #hive-dashboard-root { --dash-card-padding: var(--sp-6); --dash-card-inner-padding: var(--sp-6); --dash-card-header-gap: var(--sp-4); --dash-section-header-gap: var(--sp-3); --dash-tile-gap: var(--sp-3); }
@@ -16624,14 +16631,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return null;
     }
-    /** Find the section's drag bar, creating it on first use. */
+    /** Find the section's drag bar, creating it on first use. A renderer that
+     *  re-writes the section detaches the bar, so the same bar is put back and a
+     *  drag in progress takes its pointer again. */
     function sectionResizeBar(section) {
       if (!section) return null;
       for (const child of Array.from(section.children || [])) {
         if (child.classList && child.classList.contains('section-resize')) return child;
       }
+      const detached = section._sectionResizeBar;
+      if (detached) {
+        section.appendChild(detached);
+        if (detached._dragPointerId !== undefined) {
+          try {
+            detached.setPointerCapture(detached._dragPointerId);
+            detached.focus({ preventScroll: true });
+          } catch (e) { /* the pointer is already gone */ }
+        }
+        return detached;
+      }
       if (!document.createElement) return null;
       const bar = document.createElement('div');
+      section._sectionResizeBar = bar;
       bar.className = 'section-resize';
       bar.setAttribute('role', 'separator');
       bar.setAttribute('aria-orientation', 'horizontal');
@@ -16701,6 +16722,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!drag) return;
         const d = drag;
         drag = null;
+        bar._dragPointerId = undefined;
         section.classList.remove('section-resizing');
         if (save && d.height !== null) sectionHeightSave(sectionId, d.height);
         else sectionHeightApply(section);
@@ -16713,6 +16735,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const rect = body.getBoundingClientRect ? body.getBoundingClientRect() : null;
         drag = { y: ev.clientY, start: rect && rect.height >= SECTION_HEIGHT_MIN ? rect.height : sectionHeightFor(sectionId), height: null };
         section.classList.add('section-resizing');
+        bar._dragPointerId = ev.pointerId;
         try { bar.setPointerCapture(ev.pointerId); } catch (e) { /* pointer capture unsupported */ }
       });
       bar.addEventListener('pointermove', (ev) => {
