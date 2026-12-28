@@ -288,6 +288,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 	released := 0
 	held := ledger.List()
 	h.pruneWorkSigns(append(slices.Clone(held), h.laneIssueClaims()...))
+	h.pruneWorkQuestions(held, now)
 	for _, c := range held {
 		if c.Kind == claims.KindAgent && h.releaseQuietAgentClaim(ledger, c, window, now) {
 			released++
@@ -309,6 +310,11 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 			continue
 		}
 		if h.claimWorkEvidence(c) || h.recentWorkSign(c, now, window) {
+			h.forgetWorkQuestion(c)
+			continue
+		}
+		// Ask the worker before taking its task away (work_question.go).
+		if h.keepForWorkAnswer(c, targets, window, now) {
 			continue
 		}
 		// Re-check the exact revision immediately before releasing: a renewal
@@ -329,6 +335,7 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		if h.releaseClaimForLeaseRevision(c.HolderID, key, claimReleaseReasonNoEvidence, &c) == 0 {
 			continue
 		}
+		h.keepWorkNote(c, now)
 		// "Let go, not failed": the short release cooldown closes the
 		// double-assign window without advancing the issue's failure count,
 		// and the reclaim cooldown keeps this holder off the item while every

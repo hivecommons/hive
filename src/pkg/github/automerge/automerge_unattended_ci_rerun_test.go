@@ -396,15 +396,17 @@ func TestBotRerunNeedsABotLogin(t *testing.T) {
 	}
 }
 
-// A held or parked bot pull request is a person's, a closed write-back gate
-// leaves the row red, and a refused re-run names the missing permission.
+// A held or parked bot pull request is a person's — the hold family and
+// needs-human alike, whoever applied the label (hivecommons/hive#27407) — a
+// closed write-back gate leaves the row red, and a refused re-run names the
+// missing permission.
 func TestBotRerunHoldsGateAndRefusal(t *testing.T) {
 	bot := func(number int, labels ...string) *ciRerunFixture {
 		f := newCIRerunFixture(t, number, "failure", 1)
 		f.author, f.labels = "dependabot[bot]", append([]string{"role/trusted"}, labels...)
 		return f
 	}
-	for name, f := range map[string]*ciRerunFixture{"held": bot(9170, "hold"), "needs-human": bot(9171, "needs-human")} {
+	for name, f := range map[string]*ciRerunFixture{"held": bot(9170, "hold"), "needs-human": bot(9171, "needs-human"), "do-not-merge/hold": bot(9174, "do-not-merge/hold")} {
 		if f.pass(t, "check-failure", nil); f.reruns != 0 {
 			t.Fatalf("%s: %d re-runs, want none", name, f.reruns)
 		}
