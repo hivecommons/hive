@@ -611,20 +611,18 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after auto-merge update", "error", err)
-		// A pin-only exception lets PRs past a human-merge path, so one that
-		// cannot be saved is not left running until the next restart drops it.
-		// A per-repository fence scope can let workflow edits past the fence,
-		// so it is rolled back the same way, and so is a promotion rule, which
-		// lets the promotion lane merge pull requests with no person.
-		if len(ciRerunKeys) > 0 || body.NativeMergeQueue != nil || body.TrainPullRequest != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
-			cfg.AutoMerge = previousAutoMerge
-			if len(fenceScopeChanges) > 0 {
-				cfg.Project.RepoPolicies = previousRepoPolicies
-			}
-			syncAutoMergePolicyToGitHubClient(cfg, s.deps.GHClient)
-			jsonError(w, "failed to persist auto-merge settings", http.StatusInternalServerError)
-			return
+		// Nothing in this section is left running from memory when it could
+		// not be saved: the next restart would drop it, and until then the
+		// page would show a value that is not stored (hivecommons/hive#27678).
+		// That holds for every field, not only the ones that can let a pull
+		// request past a gate.
+		cfg.AutoMerge = previousAutoMerge
+		if len(fenceScopeChanges) > 0 {
+			cfg.Project.RepoPolicies = previousRepoPolicies
 		}
+		syncAutoMergePolicyToGitHubClient(cfg, s.deps.GHClient)
+		jsonError(w, "failed to persist auto-merge settings", http.StatusInternalServerError)
+		return
 	}
 
 	auditKV := []string{"section", "auto_merge"}

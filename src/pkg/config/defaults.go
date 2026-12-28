@@ -510,7 +510,7 @@ func (c *Config) applyDefaults() {
 	if c.Governor.Logging.MaxBackups == 0 {
 		c.Governor.Logging.MaxBackups = defaultLogMaxBackups
 	}
-	if !c.Governor.Logging.Compress {
+	if !c.Governor.Logging.Compress && !c.Governor.Logging.compressSet {
 		c.Governor.Logging.Compress = true
 	}
 	if c.Governor.Logging.Level == "" {
