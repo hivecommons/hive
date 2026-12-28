@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/crux"
-	"github.com/hivecommons/crux/agent"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 )
 
 // The publish action's "push" flag (#21732): the hive pushes the session's
@@ -19,7 +19,7 @@ const publishTestCommit = "0123456789abcdef0123456789abcdef01234567"
 
 // The dashboard finds the pusher by type assertion, so a changed crux signature
 // would otherwise only show up as a 503 at run time.
-var _ sessionBranchPusher = (*agent.UserSessionRuntime)(nil)
+var _ sessionBranchPusher = (*cruxruntime.UserSessions)(nil)
 
 // fakePushRuntime is the fake session runtime with the hive-side branch push.
 type fakePushRuntime struct {
