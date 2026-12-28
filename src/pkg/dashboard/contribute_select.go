@@ -2456,6 +2456,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 					reason = string(result.Outcome)
 				}
 				pass.refusedAtCommit[chosen.ref.Key()] = reason
+				h.rotationRelayUngrant(c)
 				pass.retry = true
 				return nil
 			}
