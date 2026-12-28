@@ -28,7 +28,7 @@ func updateCIRerunSettings(current config.CIRerunConfig, enabled *bool, maxPerHe
 // differs between two blocks.
 func changedCIRerunKeys(prev, next config.CIRerunConfig) []string {
 	var keys []string
-	if prev.IsEnabled() != next.IsEnabled() {
+	if prev.IsEnabled() != next.IsEnabled() || prev.AnswersWorkerReport() != next.AnswersWorkerReport() {
 		keys = append(keys, "enabled")
 	}
 	if prev.EffectiveMaxPerHead() != next.EffectiveMaxPerHead() {

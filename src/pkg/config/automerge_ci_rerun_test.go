@@ -5,6 +5,22 @@ import (
 	"time"
 )
 
+// Unset answers a worker's report and re-runs nothing else; false stops both and
+// true allows both (hivecommons/hive#27632).
+func TestCIRerunAnswersWorkerReportUnlessTurnedOff(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		name            string
+		enabled         *bool
+		answers, unasks bool
+	}{{"unset", nil, true, false}, {"true", &on, true, true}, {"false", &off, false, false}} {
+		c := CIRerunConfig{Enabled: tc.enabled}
+		if c.AnswersWorkerReport() != tc.answers || c.IsEnabled() != tc.unasks {
+			t.Errorf("%s: answers a worker %v, re-runs unasked %v, want %v and %v", tc.name, c.AnswersWorkerReport(), c.IsEnabled(), tc.answers, tc.unasks)
+		}
+	}
+}
+
 func TestCIRerunConfigDefaultsAndValidation(t *testing.T) {
 	var c CIRerunConfig
 	if c.IsEnabled() || c.EffectiveMaxPerHead() != DefaultCIRerunMaxPerHead || c.EffectiveRequiredCheckReportGrace() != DefaultRequiredCheckReportGrace {

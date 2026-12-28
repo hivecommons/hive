@@ -1,0 +1,1 @@
+- A pull request that reads *PR waiting* now says on the row who or what it waits for and until when, a bot's pull request that is on offer to workers says so everywhere, and when a worker reports that a red pull request needs only a CI re-run the hive re-runs it itself, unless `auto_merge.ci_rerun.enabled` is `false` ([#27632](https://github.com/hivecommons/hive/issues/27632)).

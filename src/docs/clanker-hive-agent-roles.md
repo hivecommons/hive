@@ -787,8 +787,8 @@ On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is. In the
 [simple workflow](simple-workflow.md) any of these reports also asks the owner,
 and no clock puts the item back on offer. A pull request report asks at once,
-unless `auto_merge.ci_rerun` is on: a `no_work_needed` report on a red head then
-waits up to an hour for the hive's own re-run
+except a `no_work_needed` report on a red head: it waits for the hive's own
+re-runs, unless `auto_merge.ci_rerun.enabled` is `false`
 ([simple-workflow.md](simple-workflow.md)). An
 issue report asks after the 90-second settle window, so the hive can verify and
 close a `no_work_needed` issue itself first. A `blocked` report that starts with
@@ -813,9 +813,9 @@ is not new. CI that finishes red after a record written while it still ran lifts
 it too. While the pull request still conflicts, is red or has changes requested,
 the record ends after `governor.labels.stage.contributor_grace_online` (default
 2h) in any case; each further report on the same head doubles that, up to 24
-hours. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
-on re-runs the red runs itself, except cancelled ones (see
-[hive-merge](hive-merge.md)); otherwise a person does. The
+hours. While it stands and CI is red, the hive re-runs the red runs itself,
+except cancelled ones (see [hive-merge](hive-merge.md)), unless
+`auto_merge.ci_rerun.enabled` is `false`; then a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
 `withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
 `resolution` (`closed`, `parked`, `already-parked`, `suppressed`, `kept`,

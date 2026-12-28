@@ -420,6 +420,13 @@ func unknownAutoMergeField(key string) error {
 	return fmt.Errorf("unsupported merge setting %q", key)
 }
 
+// turnsOffUnsetCIRerun reports ci_rerun_enabled: false on a hive where the
+// setting is unset. It reads false there already, but unset still allows the
+// re-run a worker asked for, and only an explicit false stops it.
+func turnsOffUnsetCIRerun(key string, after any, current map[string]any) bool {
+	return key == "ci_rerun_enabled" && after == false && current["ci_rerun_answers_worker_report"] == true
+}
+
 func planAutoMergeUpdate(ctx context.Context, args map[string]any, provider Provider) (amPlan, error) {
 	parsed, err := parseAutoMergeArgs(args)
 	if err != nil {
@@ -448,7 +455,7 @@ func planAutoMergeUpdate(ctx context.Context, args map[string]any, provider Prov
 		if err != nil {
 			return amPlan{}, err
 		}
-		if compactJSON(before) == compactJSON(after) {
+		if compactJSON(before) == compactJSON(after) && !turnsOffUnsetCIRerun(f.key, after, current) {
 			plan.unchanged = append(plan.unchanged, f.key)
 			continue
 		}

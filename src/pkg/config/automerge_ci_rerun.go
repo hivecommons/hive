@@ -10,9 +10,11 @@ import (
 // CI needs a person to press a button (hivecommons/hive#26368,
 // hivecommons/hive#26370, hivecommons/hive#26444).
 //
-// The re-runs are an opt-in. On, the hive re-runs, through the Actions API and
-// a bounded number of times per head, the red runs on a head a worker reported
-// as needing no change, the runs of an optional check that timed out (and
+// One re-run is on unless `enabled: false`: the one a worker asked for when it
+// reported that a red head needs no change (AnswersWorkerReport,
+// hivecommons/hive#27632). The re-runs nobody asked for are an opt-in. With
+// `enabled: true` the hive also re-runs, through the Actions API and
+// a bounded number of times per head, the runs of an optional check that timed out (and
 // any stale run beside it), and the failed jobs of an optional run that ended
 // `failure` only because GitHub never gave its jobs a runner (and any timed-out
 // or stale run beside it), and the red runs of another bot's pull request
@@ -26,7 +28,8 @@ import (
 // Separately, and with the re-runs off too, it names a
 // required check that no run on the head produces.
 type CIRerunConfig struct {
-	// Enabled turns the re-runs on when explicitly true. nil means off: a
+	// Enabled turns every re-run on when explicitly true and every re-run off
+	// when explicitly false. nil answers a worker's report and nothing else: a
 	// write to GitHub Actions nobody asked for is the operator's to allow.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxPerHead bounds the re-runs of one workflow run, counted by GitHub's
@@ -50,8 +53,12 @@ const (
 	DefaultRequiredCheckReportGrace = time.Hour
 )
 
-// IsEnabled reports whether the re-runs are on; unset is off.
+// IsEnabled reports whether the re-runs nobody asked for are on; unset is off.
 func (c CIRerunConfig) IsEnabled() bool { return c.Enabled != nil && *c.Enabled }
+
+// AnswersWorkerReport reports whether the hive re-runs the red runs of a head a
+// worker reported as needing no change; unset is on.
+func (c CIRerunConfig) AnswersWorkerReport() bool { return c.Enabled == nil || *c.Enabled }
 
 // EffectiveMaxPerHead applies the default re-run bound.
 func (c CIRerunConfig) EffectiveMaxPerHead() int {

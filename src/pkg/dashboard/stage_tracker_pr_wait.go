@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,11 @@ import (
 // StageTrackerConsistency.ByRule.
 const conflictRulePRWaitUnowned = "pr-waiting-without-owner-or-deadline"
 
+// conflictRulePRWaitWordless counts the rows, an issue drawn with its pull
+// request's state included, that read "PR waiting" and do not say on the row
+// what they wait for. It must be zero (hivecommons/hive#27632).
+const conflictRulePRWaitWordless = "pr-waiting-without-words"
+
 // The states of StageTrackerPRWait.State.
 const (
 	prWaitOffered            = "offered"
@@ -59,6 +65,54 @@ const (
 	prWaitOwnerHive   = "the hive"
 )
 
+// The chevron's words where they are not a login.
+const (
+	prWaitShortWorker = "a worker"
+	prWaitShortCI     = "CI"
+	prWaitShortReview = "its review"
+	prWaitShortRebase = "a rebase"
+	prWaitShortRerun  = "a CI re-run"
+	prWaitShortClose  = "the hive to close it"
+	prWaitShortRest   = "its idle limit"
+)
+
+// prWaitForWorker is what a row on offer waits for.
+const prWaitForWorker = "a worker to take it; it is on offer now"
+
+// prWaitStep words a machine step that has the row (prWaitFacts.inFlight, the
+// lane's own sentence) to follow "Waiting for", and for the chevron.
+func prWaitStep(detail string) (forText, short string) {
+	switch {
+	case detail == stageTrackerAdoptHeldCI:
+		return "CI on its head to finish", prWaitShortCI
+	case detail == simpleHeldReview:
+		return "the review of its head", prWaitShortReview
+	case detail == hiveReworkHeldRebaseLoop:
+		return "the hive's fixer to rebase it", prWaitShortRebase
+	case detail == hiveReworkHeldRebaseMerge:
+		return "a maintainer's rebase-then-merge to finish", prWaitShortRebase
+	case strings.HasPrefix(detail, hiveReworkHeldResidentFixer):
+		return "the hive's fixer, which is working on this head", prWaitOwnerHive
+	case strings.HasPrefix(detail, stageTrackerAdoptHeldLane):
+		return "the worker that holds it to push", prWaitShortWorker
+	}
+	return "the hive to finish a step on it (" + detail + ")", prWaitOwnerHive
+}
+
+// prWaitNoChange words the wait of a head a worker reported as needing no
+// change, "" where it waits for something else.
+func prWaitNoChange(wait string) (owner, forText, short string) {
+	switch wait {
+	case noChangeWaitRunning:
+		return prWaitOwnerHive, "CI, which is running again", prWaitShortCI
+	case noChangeWaitRerun:
+		return prWaitOwnerHive, "the hive to re-run its CI", prWaitShortRerun
+	case noChangeWaitPerson:
+		return prWaitOwnerPerson, "a person to re-run or look at its CI", prWaitOwnerPerson
+	}
+	return "", "", ""
+}
+
 // StageTrackerPRWait is the `pr_wait` field of a pull request in progress
 // that nobody works on.
 type StageTrackerPRWait struct {
@@ -69,6 +123,10 @@ type StageTrackerPRWait struct {
 	Owner string `json:"owner,omitempty"`
 	// For is what the row waits for, to follow "Waiting for".
 	For string `json:"for,omitempty"`
+	// Short is the same in the two or three words the Simple chevron has room
+	// for, to follow "PR waiting · ": "a worker", "dependabot", "CI". A
+	// waiting row without it is counted (conflictRulePRWaitWordless).
+	Short string `json:"short,omitempty"`
 	// Deadline is when the wait ends on its own. Absent on a hold.
 	Deadline *time.Time `json:"deadline,omitempty"`
 	// Then is what the hive does at the deadline.
@@ -130,18 +188,22 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
 	draft := slices.Contains(it.Modifiers, modDraft)
 	out := &StageTrackerPRWait{}
+	noChangeOwner, noChangeFor, noChangeShort := prWaitNoChange(it.noChangeWait)
 	switch {
 	case simple.Marker == simpleMarkerHold || stageTrackerOnHold(it) || it.OnHold:
 		out.State, out.Owner, out.For = prWaitHold, prWaitOwnerPerson, "the hold to come off"
+		out.Short = prWaitOwnerPerson
 		return out
 	case stageTrackerSupersededGracePending(it):
 		// A merged pull request replaced it and the hive closes it when the
 		// grace window ends (stage_tracker_waiting_for.go).
 		ends := it.Superseded.GraceEndsAt
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, "the grace window before the hive closes it as replaced by a merged pull request"
+		out.Short = prWaitShortClose
 		out.Deadline, out.Then = &ends, "the hive closes it, unless someone replied on it"
 	case f.offered:
-		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "a worker to take it; it is on offer now"
+		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, prWaitForWorker
+		out.Short = prWaitShortWorker
 		out.Deadline, out.Then = until(f.offerLimit), "it is counted as work no worker took"
 		if f.ownDraft && f.ownDraftAt.After(quiet) {
 			// It went on offer when its idle limit ran out, not when it
@@ -151,17 +213,22 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 		}
 	case f.ownDraft:
 		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "this draft to rest for its idle limit"
+		out.Short = prWaitShortRest
 		at := f.ownDraftAt
 		out.Deadline, out.Then = &at, "it is offered to a worker to finish or close"
+	case noChangeFor != "":
+		// Before the bot's own case: a worker looked at the head and asked for
+		// the re-run, whoever opened the pull request.
+		out.State, out.Owner, out.For, out.Short = prWaitOutside, noChangeOwner, noChangeFor, noChangeShort
+		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
 	case it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind):
 		out.State, out.Owner = prWaitOutside, nonEmpty(author, "the bot that opened it")
-		out.For = strings.TrimSuffix(out.Owner, botLoginSuffix) + "'s next run"
+		out.Short = strings.TrimSuffix(out.Owner, botLoginSuffix)
+		out.For = out.Short + "'s next run"
 		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
 	case f.inFlight != "":
-		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, f.inFlight
-		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
-	case it.noChangeWait == noChangeWaitRunning || it.noChangeWait == noChangeWaitRerun:
-		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, it.noChangeWait
+		out.State, out.Owner = prWaitOutside, prWaitOwnerHive
+		out.For, out.Short = prWaitStep(f.inFlight)
 		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
 	case author != "" && it.AuthorKind != authorKindHive:
 		stageTrackerPRWaitContributor(it, author, draft, quiet, f, out)
@@ -183,7 +250,7 @@ func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft boo
 	p := it.Presence
 	online := p != nil && p.Kind == presenceKindClanker && p.State == presenceStateOnline
 	registered := p != nil && p.Kind == presenceKindClanker && p.State != presenceStateUnknown
-	out.Owner = author
+	out.Owner, out.Short = author, author
 	out.State, out.For = prWaitContributorOffline, author+" to push"
 	if online {
 		out.State, out.For = prWaitContributorOnline, author+"'s relay, which is online, to push"
@@ -272,4 +339,35 @@ func (s *Server) stageTrackerSetPRWait(it *StageTrackerItem, simple StageTracker
 	}
 	it.PRWait = stageTrackerPRWaitOf(*it, simple, s.stageTrackerPRWaitFacts(*it, now))
 	return it.PRWait.unowned()
+}
+
+// stageTrackerRidePRWait gives an issue the `pr_wait` of the pull request whose
+// state it was given, so its row names the same wait. An issue whose row waits
+// while its pull request asks a person, on that pull request's own row, waits
+// for that decision.
+func stageTrackerRidePRWait(it, pr *StageTrackerItem) {
+	it.PRWait = nil
+	if pr == nil || !stageTrackerReadsPRWaiting(*it) {
+		return
+	}
+	if pr.PRWait != nil {
+		wait := *pr.PRWait
+		it.PRWait = &wait
+		return
+	}
+	if pr.Simple != nil && pr.Simple.NeedsDecision {
+		on := "a decision on #" + strconv.Itoa(pr.Number)
+		it.PRWait = &StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerPerson, For: on, Short: on, Then: "nothing: the question is on that pull request's row"}
+	}
+}
+
+// stageTrackerReadsPRWaiting reports a resolved row whose Simple chevron reads
+// "PR waiting" (stageTrackerSimpleLabel in tracker-row-simple.js).
+func stageTrackerReadsPRWaiting(it StageTrackerItem) bool {
+	return it.Simple != nil && it.Simple.Stage == simpleStagePR && !it.Simple.NeedsDecision && !it.Simple.parked() && it.Work != nil && !it.Work.Active
+}
+
+// stageTrackerPRWaitWordless reports a row conflictRulePRWaitWordless counts.
+func stageTrackerPRWaitWordless(it StageTrackerItem) bool {
+	return stageTrackerReadsPRWaiting(it) && (it.PRWait == nil || it.PRWait.Short == "" || it.PRWait.For == "")
 }

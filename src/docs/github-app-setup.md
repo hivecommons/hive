@@ -220,7 +220,7 @@ files the fleet report above.
 
 ### Optional shared-CI recovery
 
-The bounded re-run of `auto_merge.ci_rerun` (off by default; optional runs that
+The bounded re-run of `auto_merge.ci_rerun` (on by default only for a head a worker reported as needing no change; optional runs that
 timed out, red runs on a head a worker found nothing to change on, red runs on
 another bot's pull request, an optional
 run that ended `failure` only because GitHub never gave its jobs a runner, and

@@ -59,3 +59,19 @@ func TestAutoMergeUpdateCIRerun(t *testing.T) {
 		t.Fatalf("preview on an older hive: err = %v, want it to say the setting is not reported", err)
 	}
 }
+
+// Unset reads as false but still allows the re-run a worker asked for, so an
+// explicit false is a change there and is sent; once saved it is not.
+func TestAutoMergeUpdateTurnsOffAnUnsetCIRerun(t *testing.T) {
+	settings := autoMergeFixture()
+	settings["ci_rerun_enabled"], settings["ci_rerun_answers_worker_report"] = false, true
+	h := autoMergeHandler(&autoMergeProvider{settings: settings})
+	preview, _ := autoMergePreview(t, h, map[string]any{"ci_rerun_enabled": false})
+	if got := compactJSON(preview.Request.Body); got != `{"ci_rerun_enabled":false}` {
+		t.Fatalf("body = %s, want the explicit false", got)
+	}
+	settings["ci_rerun_answers_worker_report"] = false
+	if _, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpAutoMergeUpdate, "args": map[string]any{"ci_rerun_enabled": false}}); err == nil || !strings.Contains(err.Error(), "nothing would change") {
+		t.Fatalf("already off: err = %v, want nothing to change", err)
+	}
+}

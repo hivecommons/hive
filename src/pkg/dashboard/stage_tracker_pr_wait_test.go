@@ -115,6 +115,11 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 		{name: "a step in flight (CI on a pushed head) is an outside wait with a re-check time",
 			item: row(10*time.Minute, nil), simple: waiting, facts: facts(func(f *prWaitFacts) { f.inFlight = stageTrackerAdoptHeldCI }),
 			state: prWaitOutside, owner: prWaitOwnerHive, deadline: now.Add(50 * time.Minute)},
+		{name: "a worker asked for a re-run on a bot's pull request (#27632): the hive has it, not the bot",
+			item: row(10*time.Minute, func(it *StageTrackerItem) {
+				it.Author, it.AuthorKind, it.noChangeWait = "dependabot[bot]", "", noChangeWaitRerun
+			}), simple: waiting, facts: facts(nil),
+			state: prWaitOutside, owner: prWaitOwnerHive, deadline: now.Add(50 * time.Minute)},
 		{name: "a pull request on offer that no worker took within the limit is counted",
 			item: row(2*time.Hour, nil), simple: waiting, facts: facts(func(f *prWaitFacts) { f.offered = true }),
 			state: prWaitOffered, owner: prWaitOwnerWorker, deadline: now.Add(-90 * time.Minute), unowned: true},
@@ -156,6 +161,10 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 				t.Fatalf("deadline = %s, want none", got.Deadline)
 			case !tc.deadline.IsZero() && (got.Deadline == nil || !got.Deadline.Equal(tc.deadline)):
 				t.Fatalf("deadline = %v, want %s", got.Deadline, tc.deadline)
+			}
+			// The chevron says who or what a row in any state waits for.
+			if (got.Short == "" || got.For == "") != (got.State == "") {
+				t.Fatalf("short %q, for %q in state %q: every state has words", got.Short, got.For, got.State)
 			}
 			if got.unowned() != tc.unowned {
 				t.Fatalf("counted = %v, want %v (%+v)", got.unowned(), tc.unowned, *got)
@@ -238,5 +247,92 @@ func TestNothingToChangeAndGreenGoesToReview(t *testing.T) {
 	red.noChangeWait = noChangeWaitPerson
 	if got, _ := stageTrackerResolveRow(red); got.Stage != simpleStagePR {
 		t.Fatalf("red head: %+v, want PR in progress", got)
+	}
+}
+
+// Every step the lane may name reads as a sentence after "Waiting for" and in
+// the few words a chevron holds (hivecommons/hive#27632).
+func TestPRWaitWordsFitTheRow(t *testing.T) {
+	const most = 20
+	check := func(name, forText, short string) {
+		t.Helper()
+		if forText == "" || short == "" || len(short) > most || strings.HasPrefix(forText, "waiting") {
+			t.Errorf("%s: for %q, short %q", name, forText, short)
+		}
+	}
+	for _, detail := range []string{stageTrackerAdoptHeldCI, simpleHeldReview, stageTrackerAdoptHeldLane + " · held by @bob",
+		hiveReworkHeldRebaseLoop, hiveReworkHeldRebaseMerge, hiveReworkHeldResidentFixer + " scanner", "a step nobody has worded yet"} {
+		forText, short := prWaitStep(detail)
+		check(detail, forText, short)
+	}
+	for _, wait := range []string{noChangeWaitRunning, noChangeWaitRerun, noChangeWaitPerson} {
+		_, forText, short := prWaitNoChange(wait)
+		check(wait, forText, short)
+	}
+}
+
+// A bot's red pull request the simple workflow offers says so in every text of
+// its row; none of them still says the hive does not fix it.
+func TestOfferedBotPullRequestSaysSoEverywhere(t *testing.T) {
+	s, _ := hiveReworkTestServer(t, nil)
+	simpleMode(s, true)
+	now := time.Now()
+	moved := now.Add(-5 * time.Minute)
+	const bot = "dependabot[bot]"
+	it := simplePR(func(it *StageTrackerItem) {
+		it.Author, it.AuthorKind, it.Stage = bot, "", stagelabels.Fixing.Number()
+		it.UpdatedAt = &moved
+		it.Work = &StageTrackerWork{Idle: workIdleNobody, LastProgressAt: &moved}
+	})
+	it.Caption, it.Actor = stageTrackerBotFixingCaption(it), StageActorBot
+	it.Finisher, it.FinisherReason = finisherElsewhere, "Bot-authored PR (@"+bot+"): "+stageTrackerBotWaitWords
+	it.StageActor = &StageTrackerActor{Kind: StageActorBot, Login: bot, Why: stageTrackerBotWhy(bot)}
+	resp := &StageTrackerResponse{GeneratedAt: now, Items: []StageTrackerItem{it}}
+	s.stageTrackerApplyWorkerFindings(resp.Items, now)
+	s.stageTrackerApplyConsistency(resp)
+	got := resp.Items[0]
+	if got.PRWait == nil || got.PRWait.State != prWaitOffered || got.PRWait.Short != prWaitShortWorker {
+		t.Fatalf("pr_wait = %+v, want on offer to a worker", got.PRWait)
+	}
+	if got.StageActor == nil || got.StageActor.Kind != StageActorHive || got.Finisher != finisherHive || got.Actor == StageActorBot {
+		t.Fatalf("actor %q, stage_actor %+v, finisher %q still name the bot", got.Actor, got.StageActor, got.Finisher)
+	}
+	for name, text := range map[string]string{"caption": got.Caption, "finisher_reason": got.FinisherReason, "stage_actor.why": got.StageActor.Why, "work.waiting_for": got.Work.WaitingFor} {
+		if !strings.Contains(text, "on offer") || strings.Contains(text, "does not") {
+			t.Errorf("%s = %q, want it to say the pull request is on offer", name, text)
+		}
+	}
+}
+
+// A row that reads "PR waiting" without saying what it waits for is counted; an
+// issue drawn with its pull request's state carries the same words.
+func TestPRWaitWordlessRuleIsCounted(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	moved := now.Add(-5 * time.Minute)
+	row := func(author, kind string) *StageTrackerResponse {
+		pr := StageTrackerItem{Kind: "pr", Repo: "acme/api", Number: 7, Head: consistencyHead, Stage: trackerNumberFixing, Author: author, AuthorKind: kind,
+			Work: &StageTrackerWork{Idle: workIdleNobody, LastProgressAt: &moved}}
+		resp := &StageTrackerResponse{Items: []StageTrackerItem{pr}, GeneratedAt: now}
+		(&Server{}).stageTrackerApplyConsistency(resp)
+		return resp
+	}
+	if n := row("hive-bot[bot]", authorKindHive).Consistency.ByRule[conflictRulePRWaitWordless]; n != 1 {
+		t.Fatalf("a row nothing holds: by_rule[%s] = %d, want 1", conflictRulePRWaitWordless, n)
+	}
+	named := row("sam", authorKindClanker)
+	if n := named.Consistency.ByRule[conflictRulePRWaitWordless]; n != 0 {
+		t.Fatalf("a row that names its wait: by_rule[%s] = %d, want 0 (%+v)", conflictRulePRWaitWordless, n, named.Items[0].PRWait)
+	}
+
+	pr := named.Items[0]
+	issue := StageTrackerItem{Kind: "issue", Repo: pr.Repo, Number: 6, Simple: &StageTrackerSimple{Stage: simpleStagePR, PR: pr.Number}, Work: pr.Work}
+	stageTrackerRidePRWait(&issue, &pr)
+	if stageTrackerPRWaitWordless(issue) || issue.PRWait.Short != pr.PRWait.Short || issue.PRWait == pr.PRWait {
+		t.Fatalf("the issue's pr_wait = %+v, want its own copy of %+v", issue.PRWait, pr.PRWait)
+	}
+	asks := pr
+	asks.PRWait, asks.Simple = nil, &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true}
+	if stageTrackerRidePRWait(&issue, &asks); stageTrackerPRWaitWordless(issue) || issue.PRWait.Short != "a decision on #7" {
+		t.Fatalf("the issue's pr_wait = %+v, want the decision on its pull request", issue.PRWait)
 	}
 }

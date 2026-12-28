@@ -206,7 +206,7 @@ func TestWaitingPRNamesWhatItWaitsFor27304(t *testing.T) {
 		15: "",
 		17: "dependabot's next run: the hive does not push to a bot's pull request",
 		18: "a hive worker to finish this draft and mark it ready for review",
-		16: "",
+		16: "sam to push",
 	}
 	for _, it := range resp.Items {
 		w, ok := want[it.Number]

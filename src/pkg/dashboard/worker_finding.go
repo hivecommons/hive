@@ -444,6 +444,9 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if it.LiveHolder != nil {
 			continue
 		}
+		if it.Kind == "pr" && v.admitted && stageTrackerBotAuthor(it.Author, it.AuthorKind) {
+			stageTrackerBotOnOffer(it)
+		}
 		if it.Kind == "pr" && v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
 			// Red only because its base is: the row says what it waits for. A
 			// pull request parked on a person keeps its own question, and one

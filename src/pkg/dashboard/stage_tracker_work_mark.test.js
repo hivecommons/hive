@@ -200,6 +200,32 @@ test('Simple: a row waiting for its merge train slot reads "Merge queue · 2nd" 
     assert.equal(textOf(lit(views.Simple(at('CI', 80, { fact: '13/30' })))), 'CI · 13/30', 'another stage keeps one qualifier: the seat is its hover');
   } finally { ctx.stageTrackerRowTrain = () => null; }
 });
+test('Simple: a waiting pull request says who it waits for and until when', () => {
+  const inMs = ms => new Date(NOW + ms).toISOString();
+  const wait = (short, ms, extra) => Object.assign({ state: 'offered', short, deadline: ms === null ? undefined : inMs(ms) }, extra);
+  const min = 60e3, hour = 60 * min;
+  for (const [pr_wait, words, line] of [
+    [wait('a worker', 25 * min, { then: 'it is counted as work no worker took' }), 'PR waiting · a worker, 25m left', 'The wait ends in 25m; then it is counted as work no worker took.'],
+    [wait('dependabot', -2 * hour, { then: 'the hive looks at it again', overdue: true }), 'PR waiting · dependabot, 2h overdue', 'The wait should have ended 2h ago; then the hive looks at it again.'],
+    [wait('CI', 20e3), 'PR waiting · CI, due now', 'The wait ends now.'],
+    [wait('sam', null, { then: 'nothing: adoption is off' }), 'PR waiting · sam', undefined],
+    [wait('a-login-of-more-than-twenty', null), 'PR waiting · a-login-of-more-tha…', undefined],
+    [{ state: '' }, 'PR waiting', undefined],
+  ]) {
+    const item = at('PR in progress', 30, {}, { work: idle, pr_wait });
+    const chevron = lit(views.Simple(item));
+    assert.equal(textOf(chevron), words);
+    assert.equal(hoverOf(chevron)[2], line, words);
+    // An issue drawn with its pull request's state says it too.
+    const issue = Object.assign({}, item, { kind: 'issue', number: 6, simple: { stage: 'PR in progress', pr: 7 } });
+    delete issue.pr_wait;
+    assert.equal(textOf(lit(ctx.stageTrackerSimpleRowHtml(issue, [], { nowMs: NOW, items: [item] }))), words, 'the issue row');
+  }
+  const worked = at('PR in progress', 30, {}, { work: busy, pr_wait: wait('a worker', hour) });
+  assert.equal(simpleWords(worked), 'PR in progress', 'somebody is on it: no wait');
+  assert.equal(simpleWords(at('PR in progress', 30, { marker: 'hold', fact: 'hold' }, { work: idle, pr_wait: wait('a person', null) })), 'PR · hold');
+  assert.equal(ctx.stageTrackerChevronShort('PR waiting · a worker, 25m left'), 'A worker');
+});
 test('Simple: PR in progress has exactly three texts, whatever the fact', () => {
   const seen = new Set();
   for (const fact of ['', 'draft', 'red', 'conflicts', 'fix owed', 'fixing', 'red, decision deferred', 'hive is deciding']) {

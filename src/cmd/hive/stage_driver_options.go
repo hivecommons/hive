@@ -289,6 +289,7 @@ func ciRerunPolicyFunc(cfg *config.Config) func() automerge.CIRerunPolicy {
 		c := cfg.AutoMerge.CIRerun
 		return automerge.CIRerunPolicy{
 			Enabled:                  c.IsEnabled(),
+			AnswerWorkerReport:       c.AnswersWorkerReport(),
 			MaxPerHead:               c.EffectiveMaxPerHead(),
 			RequiredCheckReportGrace: c.EffectiveRequiredCheckReportGrace(),
 			NoChangeReported:         github.NoChangeReportedAt,

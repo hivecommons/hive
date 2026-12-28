@@ -168,9 +168,7 @@ func stageTrackerOperatorWaitUncontrolled(it StageTrackerItem, simple StageTrack
 func stageTrackerSetWaitingFor(items []StageTrackerItem, now time.Time) {
 	// How many waiting pull requests each relay owes a push on.
 	owed := map[string]int{}
-	waits := func(it StageTrackerItem) bool {
-		return it.Kind == "pr" && it.Simple != nil && it.Simple.Stage == simpleStagePR && !it.Simple.NeedsDecision && !it.Simple.parked() && it.Work != nil && !it.Work.Active
-	}
+	waits := func(it StageTrackerItem) bool { return it.Kind == "pr" && stageTrackerReadsPRWaiting(it) }
 	relay := func(it StageTrackerItem) string {
 		if p := it.Presence; p != nil && p.Kind == presenceKindClanker && strings.TrimSpace(p.Login) != "" {
 			return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Login), "@"))
@@ -199,11 +197,17 @@ func stageTrackerSetWaitingFor(items []StageTrackerItem, now time.Time) {
 // stageTrackerWaitingFor is what a pull request with nobody on it waits for,
 // to follow "Waiting for": "the author (sam) to mark this draft ready for
 // review". others is how many other waiting pull requests the same relay
-// owes a push on. "" when nothing recorded names it, and the row then keeps
-// the general sentence.
+// owes a push on. Who has the row is `pr_wait`'s answer, set before this: a
+// row on offer or in the hive's hands never names somebody else here
+// (hivecommons/hive#27632). "" when nothing recorded names it, and the row then
+// keeps the general sentence.
 func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) string {
 	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
 	draft := slices.Contains(it.Modifiers, modDraft)
+	has := StageTrackerPRWait{}
+	if it.PRWait != nil {
+		has = *it.PRWait
+	}
 	switch {
 	case stageTrackerSupersededGracePending(it):
 		ends := it.Superseded.GraceEndsAt
@@ -212,6 +216,8 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 			when = "in " + stageTrackerShortDuration(ends.Sub(now))
 		}
 		return "the hive to close it " + when + ", unless someone replies on it: #" + strconv.Itoa(it.Superseded.CloserPR) + " merged and closed its issue"
+	case has.State == prWaitOffered, has.State == prWaitOutside && (has.Owner == prWaitOwnerHive || has.Owner == prWaitOwnerPerson):
+		return has.For
 	case it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind):
 		who := "the bot that opened it"
 		if author != "" {
@@ -227,7 +233,7 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 	case draft:
 		return "its author to mark this draft ready for review"
 	}
-	return ""
+	return has.For
 }
 
 // stageTrackerWaitingForRelay names a contributor's relay, whether it is

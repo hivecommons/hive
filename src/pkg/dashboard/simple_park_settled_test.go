@@ -187,7 +187,8 @@ func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
 		{"re-runs on, just reported", true, false, time.Minute, false},
 		{"re-runs on, the re-run is going", true, true, 30 * time.Minute, false},
 		{"re-runs on, an hour later", true, false, 61 * time.Minute, true},
-		{"re-runs on, still going an hour later", true, true, 61 * time.Minute, true},
+		{"re-runs on, still going an hour later", true, true, 61 * time.Minute, false},
+		{"re-runs on, still going when every re-run had its hour", true, true, 181 * time.Minute, true},
 		{"re-runs off", false, false, time.Minute, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,6 +231,31 @@ func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A person is asked at once where no re-run is coming: the budget is spent, only
+// cancelled runs are left, or GitHub refused the hive (hivecommons/hive#27632).
+// With the setting unset the hive re-runs, so nobody is asked.
+func TestSimpleParkAsksOnceNoRerunIsComing(t *testing.T) {
+	for reason, awaits := range map[string]bool{
+		"check-failing:unit":                                                    true,
+		prstage.StageReasonCIRerunExhaustedPrefix + "CI":                        false,
+		prstage.StageReasonCIRerunCancelledPrefix + "CI":                        false,
+		prstage.StageReasonUnauthorizedPrefix + prstage.UnauthorizedStepRerunCI: false,
+	} {
+		s := stallFallbackServer(t, &stallFallbackGH{})
+		simpleMode(s, true)
+		pr := ghpkg.PullRequest{Repo: "myorg/repo1", Number: 7, HeadSHA: parkedHead, CIStatus: "failure", FailingChecks: []string{"unit"}}
+		setListedPR(s, pr)
+		seen := clankerLaneHeadSignalsOf(pr)
+		if !s.clankerLaneClaims().recordNoWork(pr.Repo, pr.Number, clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Seen: &seen}) {
+			t.Fatal("setup: record refused")
+		}
+		it := StageTrackerItem{Kind: "pr", Repo: pr.Repo, Number: pr.Number, Head: parkedHead, Stage: stagelabels.ReturnedToContributor.Number(), Reason: reason}
+		if got := s.simpleAwaitsCIRerun(it, time.Now().Add(time.Minute)); got != awaits {
+			t.Errorf("%s: waits for a re-run = %v, want %v", reason, got, awaits)
+		}
 	}
 }
 

@@ -276,6 +276,12 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
 		}
+		if it := &resp.Items[i]; it.Kind == "issue" && !stageTrackerReadsPRWaiting(*it) {
+			it.PRWait = nil // it asks for itself after all (stageTrackerKeepOwnAsks)
+		}
+		if stageTrackerPRWaitWordless(resp.Items[i]) {
+			rules = append(rules, conflictRulePRWaitWordless)
+		}
 		if len(rules) == 0 || held[i] {
 			continue
 		}
@@ -297,7 +303,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 // the row, a PR drawn under another issue is decided on that issue's row, and
 // a PR the issue is only blocked on is not its work: the issue stays blocked.
 // It also copies each listed PR's `work` to its nested mirror, and the lead
-// PR's to the issue.
+// PR's `work` and `pr_wait` to the issue.
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple
@@ -351,6 +357,7 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	if leadWork != nil {
 		it.Work = leadWork
 	}
+	stageTrackerRidePRWait(it, listed(lead.PR))
 }
 
 // stageTrackerKeepOwnAsks gives an issue back what it asks for itself. The

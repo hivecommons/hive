@@ -36,6 +36,10 @@ func TestCIRerunSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("defaults: got %v, want %v", got, defaults)
 	}
 
+	if !deps.Config.AutoMerge.CIRerun.AnswersWorkerReport() {
+		t.Fatal("with the setting unset the re-run a worker asked for must be on")
+	}
+
 	on := true
 	saved := config.CIRerunConfig{Enabled: &on, MaxPerHead: 4, RequiredCheckReportGrace: "90m"}
 	if rec := doPut(s, "/api/config/auto-merge", map[string]any{
@@ -91,6 +95,15 @@ func TestCIRerunSettingsRoundTrip(t *testing.T) {
 	}
 	if got := ciRerunSettings(t, s); !reflect.DeepEqual(got, defaults) {
 		t.Fatalf("after the reset: got %v, want %v", got, defaults)
+	}
+	// Saved off is not the same as never set: it stops the worker's re-run too.
+	if deps.Config.AutoMerge.CIRerun.AnswersWorkerReport() {
+		t.Fatal("ci_rerun_enabled: false must turn the re-run a worker asked for off")
+	}
+	var unset config.CIRerunConfig
+	off := false
+	if got := changedCIRerunKeys(unset, config.CIRerunConfig{Enabled: &off}); !reflect.DeepEqual(got, []string{"enabled"}) {
+		t.Fatalf("unset to false changes %v, want the audit to name enabled", got)
 	}
 }
 

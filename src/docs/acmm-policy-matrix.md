@@ -292,6 +292,13 @@ a Renovate, Dependabot or Mergeraptor login, an `auto_merge.trusted_bot_authors`
 login, a login `review.bot_authors` names exactly, or a `[bot]` login on a
 `renovate/` branch; other `[bot]` logins and people are left out. When the gate
 refuses one of those, the PR stays red and waits for the bot's next run.
+
+A re-run that answers a worker's report ("nothing to change, it needs a re-run")
+needs no opt-in label and is not held by the backfill guard, on anybody's PR: the
+hive sent that worker (reason `worker-asked-rerun`,
+[#27632](https://github.com/hivecommons/hive/issues/27632)). The level, a pause,
+the repository mode and `own_only` still apply to it. Below L6 the row asks a
+person instead of waiting.
 `bot_rebase_request` only ticks
 Renovate's rebase/retry box, for a stranded bot PR or for a red bot PR the
 stale-red base refresh would otherwise have updated; a stranded Dependabot PR

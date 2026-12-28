@@ -16,7 +16,8 @@ import (
 // Two kinds of red head have no one to fix them. A worker reported that the
 // pull request needs no change and the red run is noise, and an optional
 // check timed out. Both used to wait for a person to press
-// "Re-run jobs". Where auto_merge.ci_rerun is on, the stage pass asks for the
+// "Re-run jobs". Where auto_merge.ci_rerun allows it (the first unless it is
+// turned off, the second when it is turned on), the stage pass asks for the
 // re-run here, behind the same write-back gate, stack-carry, in-flight and
 // runner-queue checks as the other re-runs (rerunRedCIHead).
 //
@@ -65,7 +66,7 @@ const (
 )
 
 var (
-	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true}
+	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true, workerAsked: true}
 	ciRerunCauseUnfinishedOptional = ciHeadRerunCause{label: "unfinished optional check", caller: "hive:unfinished_check_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true}
 )
 
@@ -89,7 +90,8 @@ var (
 
 // RerunNoChangeHead re-runs the red workflow runs on a head a worker reported
 // as needing no change, at most maxPerHead times each. A cancelled run is left
-// as it is. It never pushes.
+// as it is, and so is a run that waits for a maintainer's approval: it has not
+// run, so there is nothing to re-run. It never pushes.
 func (c *Client) RerunNoChangeHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseNoChange)
 }

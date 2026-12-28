@@ -434,3 +434,47 @@ func TestBotRerunHoldsGateAndRefusal(t *testing.T) {
 		t.Fatalf("refused: GitHub asked %d times, want once", refused.reruns)
 	}
 }
+
+// With auto_merge.ci_rerun.enabled unset the hive re-runs what a worker asked
+// for and nothing else, and asks a person only once those re-runs are spent
+// (hivecommons/hive#27632).
+func TestWorkerReportIsAnsweredWithTheSettingUnset(t *testing.T) {
+	unset := func(f *ciRerunFixture) *ciRerunFixture {
+		all := f.engine.ciRerunPolicy
+		f.engine.ciRerunPolicy = func() CIRerunPolicy {
+			p := all()
+			p.Enabled, p.AnswerWorkerReport = false, true
+			return p
+		}
+		return f
+	}
+	asked := unset(newCIRerunFixture(t, 9141, "failure", 1))
+	asked.noChange = true
+	if rec := asked.pass(t, "check-failure", nil); rec.Reason != prstage.StageReasonCIRerunRunning || asked.reruns != 1 {
+		t.Fatalf("a worker asked: %v %q, %d re-runs, want one running", rec.Stage, rec.Reason, asked.reruns)
+	}
+	for _, label := range asked.labels {
+		if label == "needs-human" {
+			t.Fatal("needs-human was added while the hive re-runs")
+		}
+	}
+
+	optional := unset(newCIRerunFixture(t, 9142, "timed_out", 1))
+	optional.noChange = true
+	if optional.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); optional.reruns != 1 {
+		t.Fatalf("a worker asked about an optional run: %d re-runs, want 1", optional.reruns)
+	}
+
+	spent := unset(newCIRerunFixture(t, 9143, "failure", 3))
+	spent.noChange = true
+	if rec := spent.pass(t, "check-failure", nil); rec.Stage != stagelabels.NeedsDecision || rec.Reason != prstage.StageReasonCIRerunExhaustedPrefix+"Link check" || spent.reruns != 0 {
+		t.Fatalf("re-runs spent: %v %q, %d re-runs, want 085 naming the run", rec.Stage, rec.Reason, spent.reruns)
+	}
+
+	for number, reason := range map[int]string{9144: "check-failure", 9145: "ci-failed-run:Link check=timed_out"} {
+		f := unset(newCIRerunFixture(t, number, "timed_out", 1))
+		if f.pass(t, reason, &ciRerunApproved); f.reruns != 0 {
+			t.Fatalf("nobody asked (%s): %d re-runs, want none", reason, f.reruns)
+		}
+	}
+}

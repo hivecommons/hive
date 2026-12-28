@@ -131,3 +131,51 @@ func TestNoChangeReportedAt(t *testing.T) {
 		t.Fatal("another head or pull request reads as reported")
 	}
 }
+
+// The gate lets a worker's re-run through on a person's unlabelled pull request
+// and still refuses the ones nobody asked for (hivecommons/hive#27632).
+func TestOnlyTheWorkerAskedRerunNeedsNoOptIn(t *testing.T) {
+	gate := func() *writeback.Gate {
+		return writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return 6 }}, "")
+	}
+	c, fake := boundedRerunFixture(t, failedRun(21, 1))
+	c.SetWritebackGate(gate())
+	if !c.WorkerRerunAllowed("org/repo", 1, "contributor") {
+		t.Fatal("WorkerRerunAllowed = false, want what the re-run itself is told")
+	}
+	if got, err := c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2); err != nil || !got.Rerun {
+		t.Fatalf("worker asked: %+v, %v, want a re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 1 {
+		t.Fatalf("re-run calls = %v, want one", reruns)
+	}
+	c, fake = boundedRerunFixture(t, failedRun(21, 1))
+	c.SetWritebackGate(gate())
+	if got, err := c.RerunBotPRHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2); err != nil || got.Skipped != writeback.ReasonNeedsLabel {
+		t.Fatalf("nobody asked: %+v, %v, want refused for the label", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 0 {
+		t.Fatalf("re-run calls = %v, want none", reruns)
+	}
+}
+
+// A run that waits for a maintainer's approval never ran: it is neither re-run
+// nor approved, alone or beside a failed run.
+func TestWorkerRerunNeverStartsARunHeldForApproval(t *testing.T) {
+	held := sharedCIRerunRun{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "action_required"}
+	c, fake := boundedRerunFixture(t, held)
+	got, err := c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+	if err != nil || got.Rerun || got.Skipped != "no-failed-runs" {
+		t.Fatalf("held run alone: %+v, %v, want nothing re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 0 {
+		t.Fatalf("re-run calls = %v, want none", reruns)
+	}
+	c, fake = boundedRerunFixture(t, held, failedRun(22, 2))
+	if got, err := c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2); err != nil || !got.Rerun {
+		t.Fatalf("held run beside a failed one: %+v, %v, want the failed one re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 1 || reruns[0] != 22 {
+		t.Fatalf("re-run calls = %v, want 22 alone", reruns)
+	}
+}

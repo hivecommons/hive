@@ -47,6 +47,16 @@ func (c *Client) WritebackItemForIssue(is Issue) writeback.Item {
 	return it
 }
 
+// WorkerRerunAllowed reports whether the write-back gate lets the hive re-run
+// the red CI of repo's pull request number for a worker that asked for it
+// (RerunNoChangeHead). It asks the gate what that re-run asks and records no
+// refusal, so a row can say whether the hive or a person has the re-run.
+func (c *Client) WorkerRerunAllowed(repo string, number int, author string) bool {
+	item := writeback.Item{Number: number, IsPR: true, Author: author,
+		HiveAuthored: c != nil && author != "" && c.IsHiveAuthorLogin(author), WorkerAskedRerun: true}
+	return c.WritebackGate().Decide(repo, item, writeback.KindCIRerun).Allowed
+}
+
 // WritebackAllowed is the one call every unsolicited write in this package
 // makes before touching GitHub. It returns the decision so the caller can
 // record a suppressed finding for the dashboard instead of writing.

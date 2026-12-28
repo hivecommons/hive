@@ -133,6 +133,32 @@ func stageTrackerBotWhy(author string) string {
 // (stageTrackerSetFinisher) so the two cannot drift.
 const stageTrackerBotWaitWords = "the hive does not fix bot PRs; it waits for the bot's next run to replace it"
 
+// stageTrackerBotOfferWords stands in their place on a bot's PR the simple
+// workflow offers to workers.
+const stageTrackerBotOfferWords = "on offer to a hive worker now; the bot's next run may still replace it"
+
+// stageTrackerBotOnOffer makes the row of a bot's PR that is on offer say so in
+// its caption, its finisher and its next mover, which were written before the
+// lane was asked (hivecommons/hive#27632). `pr_wait` and `work.waiting_for` ask
+// the lane themselves.
+func stageTrackerBotOnOffer(it *StageTrackerItem) {
+	say := func(text string) string {
+		return strings.ReplaceAll(text, stageTrackerBotWaitWords, stageTrackerBotOfferWords)
+	}
+	it.Caption = say(it.Caption)
+	if reason := say(it.FinisherReason); reason != it.FinisherReason {
+		it.Finisher, it.FinisherReason = finisherHive, reason
+	}
+	if a := it.StageActor; a != nil && a.Kind == StageActorBot {
+		it.StageActor = &StageTrackerActor{Kind: StageActorHive, Since: a.Since, Why: say(a.Why)}
+	}
+	if it.Actor == StageActorBot && it.Superseded == nil {
+		// A replaced one keeps the bot: a person is not asked to close it
+		// (stageTrackerSupersededAsks).
+		it.Actor = prWaitOwnerHive
+	}
+}
+
 // stageTrackerStageActor derives the row's actor from its finished fields.
 // Issues at 030/040 and mirrored issues inherit their covering PR's actor
 // in stageTrackerResolveActors once the PR rows are known; here they get

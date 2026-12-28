@@ -146,7 +146,10 @@
     //     "<Stage> · hold", "<Stage> · blocked"
     //   Claimed · 7m          the claim's age
     //   PR in progress        somebody is working, or the server does not say
-    //   PR waiting            nobody is
+    //   PR waiting · a worker, 25m left   nobody is: who or what it waits for
+    //                         and when that ends (stageTrackerPRWaitWords)
+    //   PR waiting · dependabot, 2h overdue   the time has passed
+    //   PR waiting            an older server names no wait
     //   PR · hold, PR · blocked
     //   CI · 13/30
     //   CI · re-running a check  the hive re-runs a check that failed
@@ -157,7 +160,8 @@
     //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
-    // work ('working' / 'waiting' / ''), finished (the review is). parked is
+    // work ('working' / 'waiting' / ''), wait (stageTrackerPRWaitWords),
+    // finished (the review is). parked is
     // the word the chevron ends with, '' on a row that is not parked. reasons
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
@@ -178,7 +182,9 @@
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
-      else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
+      else if (stage === STAGE_TRACKER_SIMPLE_PR) {
+        if (waiting) { name = STAGE_TRACKER_SIMPLE_WAITING[stage]; said = opts.wait || ''; }
+      }
       else if ((STAGE_TRACKER_SIMPLE_SAID[stage] || []).indexOf(fact) >= 0) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
@@ -320,14 +326,16 @@
       const answer = worked ? stageTrackerWorkAnswer(item, review) : null;
       const label = stageTrackerSimpleLabel(state, subject, seated ? train.place : 0, {
         age: claim ? claim.age : '', parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
-        work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
+        work: answer ? stageTrackerWorkState(item, review) : '', wait: answer && !review ? stageTrackerPRWaitWords(item.pr_wait || subject.pr_wait, nowMs) : '',
+        finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
       const on = worked && !label.parked;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
+      const waitLine = on && !review && stageTrackerWorkState(item) === 'waiting' ? stageTrackerPRWaitLine(item.pr_wait || subject.pr_wait, nowMs) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
       const words = label.words;
-      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons), parked: label.parked,
+      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine, waitLine].concat(reasons), parked: label.parked,
         face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         state: on && !claimed ? stageTrackerWorkState(item, review) : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;

@@ -72,11 +72,12 @@ func TestRowsNameTheRealBlocker(t *testing.T) {
 		if !s.clankerLaneClaims().recordNoWork("hivecommons/hive", 25724, clankerLaneNoWork{HeadSHA: "aaa", Outcome: clankerLaneOutcomeNoWorkNeeded, Reason: "flaky test in a package this PR does not touch"}) {
 			t.Fatal("record refused")
 		}
+		off := false
+		s.deps.Config.AutoMerge.CIRerun.Enabled = &off
 		if it := realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, "check-failure"); !strings.Contains(it.Caption, noChangeWaitPerson) || it.Actor != "maintainer" {
-			t.Fatalf("with re-runs off, the default: %q, actor %q", it.Caption, it.Actor)
+			t.Fatalf("with re-runs off: %q, actor %q", it.Caption, it.Actor)
 		}
-		on := true
-		s.deps.Config.AutoMerge.CIRerun.Enabled = &on
+		s.deps.Config.AutoMerge.CIRerun.Enabled = nil // the default answers the worker
 		it := realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, "check-failure")
 		if !strings.HasPrefix(it.Caption, "Nothing to change at this head") || !strings.Contains(it.Caption, noChangeWaitRerun) || !strings.Contains(it.Caption, "flaky test") {
 			t.Fatalf("caption = %q", it.Caption)

@@ -95,7 +95,7 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 		switch {
 		case it.Reason == stageengineprstage.StageReasonCIRerunRunning || it.ciUnsettled:
 			wait = noChangeWaitRunning
-		case it.ciRed && s.ciRerunEnabled():
+		case it.ciRed && s.answersWorkerRerun(*it):
 			wait = noChangeWaitRerun
 		case it.ciGreen:
 			// Green and nothing to change is a finished head, not a wait
@@ -122,8 +122,13 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 	}
 }
 
-func (s *Server) ciRerunEnabled() bool {
-	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.AutoMerge.CIRerun.IsEnabled()
+// answersWorkerRerun reports whether the hive itself re-runs the red CI of a
+// head a worker reported as needing no change: auto_merge.ci_rerun does not turn
+// it off and the write-back gate lets it. Where it is false a person is asked at
+// once instead of after a wait for a re-run that never comes.
+func (s *Server) answersWorkerRerun(it StageTrackerItem) bool {
+	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.AutoMerge.CIRerun.AnswersWorkerReport() &&
+		s.deps.GHClient.WorkerRerunAllowed(s.canonicalLaneRepo(it.Repo), it.Number, it.Author)
 }
 
 func stageTrackerConflictMover(it *StageTrackerItem) string {

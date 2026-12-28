@@ -836,6 +836,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 
 		// auto_merge.ci_rerun, with the defaults resolved.
 		"ci_rerun_enabled":                     am.CIRerun.IsEnabled(),
+		"ci_rerun_answers_worker_report":       am.CIRerun.AnswersWorkerReport(),
 		"ci_rerun_max_per_head":                am.CIRerun.EffectiveMaxPerHead(),
 		"ci_rerun_required_check_report_grace": am.CIRerun.EffectiveRequiredCheckReportGrace().String(),
 		"merge_train": map[string]interface{}{

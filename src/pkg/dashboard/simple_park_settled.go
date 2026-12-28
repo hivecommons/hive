@@ -23,23 +23,51 @@ import (
 // adjudicator to clear the head; this needs only that nothing is left to ask.
 
 // simpleCIRerunWait is how long a "nothing to change" report on a red head
-// waits for the bounded CI re-run (auto_merge.ci_rerun) before the owner is
-// asked. needs-human stops that re-run, so asking first would cancel it.
+// waits for the bounded CI re-run (auto_merge.ci_rerun) to start before the
+// owner is asked. needs-human stops that re-run, so asking first would cancel
+// it. Once CI ran again after the report, every re-run the head may still have
+// gets as long.
 const simpleCIRerunWait = time.Hour
+
+// simpleRerunOver reports a stage reason that says no re-run is coming: the
+// budget is spent, only cancelled runs are left, or GitHub refused the hive.
+func simpleRerunOver(reason string) bool {
+	return strings.HasPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix) || strings.HasPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix) ||
+		reason == prstage.StageReasonUnauthorizedPrefix+prstage.UnauthorizedStepRerunCI
+}
+
+// ciRanSince reports that CI runs on pr's listed head now, or that a check on it
+// started or ended after at.
+func ciRanSince(pr ghpkg.PullRequest, at time.Time) bool {
+	if pr.CIChecksRunning {
+		return true
+	}
+	a := pr.CIActivity
+	return a != nil && strings.EqualFold(a.Head, pr.HeadSHA) && slices.ContainsFunc(a.Checks, func(c ghpkg.PRActivityCheck) bool {
+		return c.Since != nil && c.Since.After(at)
+	})
+}
 
 // simpleAwaitsCIRerun reports a head whose worker found nothing to change, whose
 // CI is red, and whose red runs the stage pass may still re-run by itself or is
 // re-running now.
 func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
-	if it.Kind != "pr" || !s.ciRerunEnabled() || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
+	if it.Kind != "pr" || !s.answersWorkerRerun(it) || simpleRerunOver(it.Reason) || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
 		return false
 	}
 	rec, ok := s.standingNoWork(s.clankerLaneClaims(), it.Repo, it.Number, it.Head)
-	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded || now.Sub(rec.At) >= simpleCIRerunWait {
+	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
 		return false
 	}
 	pr, listed := s.listedPR(s.canonicalLaneRepo(it.Repo), it.Number)
 	if !listed || !strings.EqualFold(pr.HeadSHA, it.Head) {
+		return false
+	}
+	wait := simpleCIRerunWait
+	if it.Reason == prstage.StageReasonCIRerunRunning || ciRanSince(pr, rec.At) {
+		wait *= time.Duration(1 + s.deps.Config.AutoMerge.CIRerun.EffectiveMaxPerHead())
+	}
+	if now.Sub(rec.At) >= wait {
 		return false
 	}
 	sig := clankerLaneHeadSignalsOf(pr)

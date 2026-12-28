@@ -60,7 +60,7 @@
     // Pure: what a narrow chevron shows instead of `words`; '' when they have no
     // shorter form. parked: the row's hold or blocked, which outranks the rest.
     // live: the qualifier is a countdown that ticks in place, so the words before
-    // it stand in.
+    // it stand in. A waiting pull request says who it waits for, without the time.
     function stageTrackerChevronShort(words, parked, live) {
       const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
       if (parked) return cap(parked);
@@ -68,6 +68,7 @@
       const count = /^(?:CI|Review) (\d+\/\d+)/.exec(text);
       if (count) return count[1];
       const parts = text.split(' · ');
+      if (parts[0] === 'PR waiting' && parts[1]) return cap(parts[1].split(', ')[0]);
       const staged = parts.length > 1 && !live && STAGE_TRACKER_CHEVRON_STAGES.indexOf(parts[0]) >= 0;
       const said = staged ? parts[1] : parts[0];
       if (said.indexOf('decided, still held') === 0) return 'Held';
@@ -115,6 +116,32 @@
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
       return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
+    }
+    // ---- what a waiting pull request waits for (the server's pr_wait) ----
+    // Pure: the chevron's words after "PR waiting · ": who or what has the row
+    // and the time left, or how long ago that time passed: "a worker, 25m left",
+    // "dependabot, 2h overdue", "sam" with no time on record. '' without words.
+    // A long login is cut: the lit chevron is as wide as its words, and the
+    // hover has the whole name.
+    const STAGE_TRACKER_PR_WAIT_WHO_MAX = 20;
+    function stageTrackerPRWaitWords(wait, nowMs) {
+      const name = String((wait && wait.short) || '').trim();
+      if (!name) return '';
+      const who = name.length > STAGE_TRACKER_PR_WAIT_WHO_MAX ? name.slice(0, STAGE_TRACKER_PR_WAIT_WHO_MAX - 1) + '…' : name;
+      const left = Date.parse(wait.deadline || '') - (Number(nowMs) || Date.now());
+      if (!Number.isFinite(left)) return who;
+      const span = stageTrackerShortAgo(Math.abs(left));
+      return who + ', ' + (span === 'now' ? 'due now' : span + (left > 0 ? ' left' : ' overdue'));
+    }
+    // Pure: the hover's line about that time: "In 25m it is offered to a worker
+    // again." or "That time passed 2h ago; then: ...". '' without a deadline.
+    function stageTrackerPRWaitLine(wait, nowMs) {
+      const left = Date.parse((wait && wait.deadline) || '') - (Number(nowMs) || Date.now());
+      if (!Number.isFinite(left)) return '';
+      const span = stageTrackerShortAgo(Math.abs(left));
+      const then = String(wait.then || '').trim().replace(/\.$/, '');
+      const when = span === 'now' ? 'The wait ends now' : left > 0 ? 'The wait ends in ' + span : 'The wait should have ended ' + span + ' ago';
+      return when + (then ? '; then ' + then : '') + '.';
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.

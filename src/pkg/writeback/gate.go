@@ -63,6 +63,11 @@ type Item struct {
 	// the opt-in label, the level and every other check still apply. No
 	// other kind reads it.
 	HiveAppliedStage bool
+	// WorkerAskedRerun is true when a worker the hive sent to this pull
+	// request reported that its current head needs no change, only its red CI
+	// run again. With KindCIRerun it lifts the backfill guard and the opt-in
+	// label requirement (ReasonWorkerAskedRerun). No other kind reads it.
+	WorkerAskedRerun bool
 	// Labels is the item's current label set.
 	Labels []string
 	// CreatedAt is the item's creation time; the backfill guard compares it
@@ -137,6 +142,14 @@ const (
 	// the kind's minimum level still do: the write is allowed exactly when
 	// it would be on an item the guard does not cover.
 	ReasonHiveAppliedStage = "hive-applied-stage"
+	// ReasonWorkerAskedRerun allows a CI re-run (KindCIRerun with
+	// Item.WorkerAskedRerun) that answers a worker the hive itself sent to the
+	// pull request. The hive already works on that pull request, and the
+	// re-run restarts jobs that ran before without touching the branch, so the
+	// backfill guard and the opt-in label do not apply
+	// (hivecommons/hive#27632). A pause, the repo mode, project membership,
+	// own_only and the kind's minimum level still do.
+	ReasonWorkerAskedRerun = "worker-asked-rerun"
 )
 
 // RepoPauseInfo is the provenance of an operator pause, as config records
@@ -553,6 +566,8 @@ func (g *Gate) decideLocked(repo string, item Item, kind Kind) Decision {
 	// The park re-check's note on a park the hive applied is the same case:
 	// the hive's label is already on the item.
 	hivePark := kind == KindNeedsDecisionComment && item.HiveAppliedPark
+	// A re-run a worker asked for is the answer to the hive's own dispatch.
+	workerRerun := kind == KindCIRerun && item.WorkerAskedRerun
 	// A stage label the hive applied is the hive's state, not a first
 	// write: the backfill guard is the one check the fact lifts. The item
 	// is decided as one the guard does not cover (CreatedAt cleared), so
@@ -575,7 +590,7 @@ func (g *Gate) decideLocked(repo string, item Item, kind Kind) Decision {
 			return d
 		}
 	}
-	if !optedIn && !hiveBlock && !hivePark {
+	if !optedIn && !hiveBlock && !hivePark && !workerRerun {
 		if backfilled, cut := g.backfillBlockedLocked(repo, item); backfilled {
 			return Decision{Reason: ReasonBackfill, Detail: fmt.Sprintf("#%d was created %s, before hive could write to %s (%s); writeback.unsolicited.backfill is off", item.Number, item.CreatedAt.UTC().Format(time.RFC3339), repo, cut.Format(time.RFC3339))}
 		}
@@ -631,6 +646,12 @@ func (g *Gate) decideLocked(repo string, item Item, kind Kind) Decision {
 	if hivePark {
 		if level >= p.MinLevel {
 			return Decision{Allowed: true, Reason: ReasonHiveAppliedPark, Detail: fmt.Sprintf("the hive applied the decision park on #%d itself and L%d ≥ L%d", item.Number, level, p.MinLevel)}
+		}
+		return Decision{Reason: ReasonBelowLevel, Detail: fmt.Sprintf("%s needs L%d; %s is at L%d", kind, p.MinLevel, repo, level)}
+	}
+	if workerRerun {
+		if level >= p.MinLevel {
+			return Decision{Allowed: true, Reason: ReasonWorkerAskedRerun, Detail: fmt.Sprintf("a worker asked for the re-run on #%d and L%d ≥ L%d", item.Number, level, p.MinLevel)}
 		}
 		return Decision{Reason: ReasonBelowLevel, Detail: fmt.Sprintf("%s needs L%d; %s is at L%d", kind, p.MinLevel, repo, level)}
 	}
