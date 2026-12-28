@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 // What a row reads once the one rule has the last word
@@ -273,5 +274,45 @@ func TestOwnerQuestionIsReadFromItsMarkersOnly(t *testing.T) {
 		if got := stageTrackerOwnerQuestion(in); got != want {
 			t.Errorf("stageTrackerOwnerQuestion(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestSharedCIWaitNamesTheTracker: the wait a shared-CI failure puts a row
+// on names the [shared-ci] tracker the head is deferred to, and the fix
+// pull request when the tracker's own row carries an open one; a row no
+// tracker defers keeps the plain wait (hivecommons/hive#27772).
+func TestSharedCIWaitNamesTheTracker(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+	redOnSharedCheck := func(number int, reason string) StageTrackerItem {
+		it := consistencyPR(trackerNumberReviewPending, "failing", reviewStateApproved)
+		it.Number, it.Reason = number, reason
+		it.CIActivity.ChecksFailing = []string{"build"}
+		it.Simple = &StageTrackerSimple{Stage: simpleStageCI}
+		return it
+	}
+	tracker := StageTrackerItem{Kind: "issue", Repo: "acme/api", Number: 12,
+		LinkedPRs: []StageTrackerLinkedPR{{Number: 15}},
+		Simple:    &StageTrackerSimple{Stage: simpleStageOpen}}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{
+		tracker,
+		redOnSharedCheck(7, stageengineprstage.StageReasonSharedCIIncident+"12"),
+		redOnSharedCheck(8, stageengineprstage.StageReasonSharedCIIncident+"12"),
+		redOnSharedCheck(9, ""),
+	}}
+	s.stageTrackerApplyAskPolicy(resp)
+	deferred := resp.Items[1].Simple.Outcome
+	if deferred == nil || deferred.State != string(askpolicy.StateOutsideWait) {
+		t.Fatalf("a pull request deferred to the tracker = %+v, want an outside wait", deferred)
+	}
+	if line := deferred.Line; !strings.Contains(line, "build") || !strings.Contains(line, "#12, fix in #15") {
+		t.Fatalf("the wait must name the check, the tracker and the fix pull request: %q", line)
+	}
+	plain := resp.Items[3].Simple.Outcome
+	if plain == nil || plain.State != string(askpolicy.StateOutsideWait) {
+		t.Fatalf("a pull request no tracker defers = %+v, want an outside wait", plain)
+	}
+	if line := plain.Line; !strings.Contains(line, "build") || strings.Contains(line, "#12") {
+		t.Fatalf("the wait without a tracker names no number: %q", line)
 	}
 }

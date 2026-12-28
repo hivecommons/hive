@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -449,6 +450,7 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 	writes := 0
 	for _, cl := range clusters {
 		if ctx.Err() != nil {
+			c.rememberSharedCITrackers(openByRepo)
 			return res, ctx.Err()
 		}
 		repoKey := strings.ToLower(cl.Repo)
@@ -537,12 +539,93 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 			opts.Audit(ev)
 		}
 	}
+	c.rememberSharedCITrackers(openByRepo)
 	return res, nil
 }
 
 // sharedCIIssuePRListPrefix starts the body line RenderSharedCIIssueBody
 // writes for the affected pull requests.
 const sharedCIIssuePRListPrefix = "- Open pull requests failing it ("
+
+// sharedCIOwnedTracker is one open [shared-ci] tracking issue this sweep
+// owns, as the last SweepSharedCIIssues pass read it: the repo (lower-cased
+// "owner/repo") and check (lower-cased) it tracks, its issue number and the
+// pull requests its body lists. The red-PR enrichment holds a listed pull
+// request on it without a deferral marker (sharedCIOwnedTrackerForPR).
+type sharedCIOwnedTracker struct {
+	repo  string
+	check string
+	issue int
+	prs   map[int]bool
+}
+
+// sharedCIIssueListedPRs reads the pull-request numbers a tracker body's
+// affected-PR line names (RenderSharedCIIssueBody). The "and N more" tail of
+// a list capped at sharedCIIssueMaxListedPRs names no numbers, so those pull
+// requests are simply not returned: the hold fails open, towards the repair
+// lists, like every other unread answer.
+func sharedCIIssueListedPRs(body string) map[int]bool {
+	out := map[int]bool{}
+	for _, line := range strings.Split(body, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), sharedCIIssuePRListPrefix)
+		if !ok {
+			continue
+		}
+		_, list, ok := strings.Cut(rest, "): ")
+		if !ok {
+			continue
+		}
+		for _, ref := range strings.Split(list, ", ") {
+			n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(ref), "#"))
+			if err == nil && n > 0 {
+				out[n] = true
+			}
+		}
+	}
+	return out
+}
+
+// rememberSharedCITrackers rebuilds the client's memory of the open
+// [shared-ci] trackers this sweep owns from the issue listings this pass
+// read (openByRepo, lower-cased repo key to lower-cased check to issue).
+// Only a tracker this sweep filed counts (sharedCIIssueOwned): anyone can
+// open an issue with that title, so an agent-filed or person-filed incident
+// keeps holding pull requests through the deferral marker an agent stamped
+// only. The memory is replaced, not merged: a tracker a failed or skipped
+// listing did not read is forgotten until a later pass reads it again, which
+// releases its pull requests to the repair lists for one cycle rather than
+// holding them on an incident nobody has seen this pass.
+func (c *Client) rememberSharedCITrackers(openByRepo map[string]map[string]*gh.Issue) {
+	remembered := make([]sharedCIOwnedTracker, 0, len(openByRepo))
+	for repoKey, open := range openByRepo {
+		if len(open) == 0 {
+			continue
+		}
+		for check, issue := range open {
+			if issue == nil || !c.sharedCIIssueOwned(issue) {
+				continue
+			}
+			remembered = append(remembered, sharedCIOwnedTracker{
+				repo:  repoKey,
+				check: check,
+				issue: issue.GetNumber(),
+				prs:   sharedCIIssueListedPRs(issue.GetBody()),
+			})
+		}
+	}
+	sort.Slice(remembered, func(i, j int) bool {
+		if remembered[i].repo != remembered[j].repo {
+			return remembered[i].repo < remembered[j].repo
+		}
+		if remembered[i].issue != remembered[j].issue {
+			return remembered[i].issue < remembered[j].issue
+		}
+		return remembered[i].check < remembered[j].check
+	})
+	c.sharedCITrackersMu.Lock()
+	c.sharedCITrackers = remembered
+	c.sharedCITrackersMu.Unlock()
+}
 
 // sharedCIOverlappingIncident returns the lowest-numbered open tracking
 // issue of this sweep (it carries SharedCIIssueMarker) for another check

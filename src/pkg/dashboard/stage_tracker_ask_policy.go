@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -118,6 +119,9 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		facts := stageTrackerAskFacts(*it)
 		if it.Kind == "pr" && facts.CI == askpolicy.CIRed {
 			facts.SharedCIFailure = askpolicy.OnlySharedCIFailures(stageTrackerFailingChecks(*it), shared)
+			if facts.SharedCIFailure != "" {
+				facts.SharedCIFixRef = stageTrackerSharedCIFixRef(*it, resp.Items)
+			}
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
 		outcomes[i] = &o
@@ -439,6 +443,58 @@ func stageTrackerSharedCIFailures(items []StageTrackerItem, min int) map[string]
 		}
 	}
 	return shared
+}
+
+// stageTrackerSharedCIIncident is the open [shared-ci] incident the row's
+// head is deferred to, as the stage engine recorded it in the lane reason
+// (prstage.StageReasonSharedCIIncident); 0 on any other row.
+func stageTrackerSharedCIIncident(it StageTrackerItem) int {
+	if it.Kind != "pr" {
+		return 0
+	}
+	reason, _ := stagelabels.HumanApprovedReason(it.Reason)
+	rest, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonSharedCIIncident)
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(rest))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// stageTrackerSharedCIFixRef names what tracks the fix of the shared-CI
+// failure a row waits on (hivecommons/hive#27772): the [shared-ci] tracker
+// the head is deferred to, and, when the tracker's own row carries an open
+// pull request covering it, that fix pull request too — "#12, fix in #15".
+// "" when the row is not deferred to a tracker; a tracker with no row here,
+// or no open pull request, is named by its number alone.
+func stageTrackerSharedCIFixRef(it StageTrackerItem, items []StageTrackerItem) string {
+	incident := stageTrackerSharedCIIncident(it)
+	if incident <= 0 {
+		return ""
+	}
+	for i := range items {
+		tracker := &items[i]
+		if tracker.Kind != "issue" || tracker.Number != incident || !strings.EqualFold(strings.TrimSpace(tracker.Repo), strings.TrimSpace(it.Repo)) {
+			continue
+		}
+		fix := tracker.LinkedPR
+		if fix == 0 {
+			for _, lp := range tracker.LinkedPRs {
+				if lp.Number > 0 {
+					fix = lp.Number
+					break
+				}
+			}
+		}
+		if fix > 0 {
+			return "#" + strconv.Itoa(incident) + ", fix in #" + strconv.Itoa(fix)
+		}
+		break
+	}
+	return "#" + strconv.Itoa(incident)
 }
 
 // stageTrackerNewestLivePR is the pull request an issue's row is judged on:

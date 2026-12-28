@@ -65,6 +65,16 @@ type Client struct {
 	blockedScans blockedScanMemory
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
+	// sharedCITrackers remembers the open [shared-ci] tracking issues the
+	// shared-CI issue sweep owns, as that sweep's last pass read them
+	// (rememberSharedCITrackers): each tracker's repo, check, issue number
+	// and the pull requests its body lists. The red-PR enrichment reads it
+	// so a pull request listed on an owned tracker is held on it without a
+	// deferral marker (hivecommons/hive#27772). Not persisted: the sweep
+	// rebuilds it every ~15 minutes, and a restart leaves it empty until
+	// then. Zero value is ready to use.
+	sharedCITrackersMu sync.RWMutex
+	sharedCITrackers   []sharedCIOwnedTracker
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
 	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
 	// stacked is the stacked-PR classification (stacked_prs.go,
@@ -1726,11 +1736,13 @@ type PullRequest struct {
 	HeadTree string `json:"head_tree,omitempty"`
 	// SharedCIIncident is the open [shared-ci] incident issue (same repo)
 	// that the newest `<!-- hive-shared-ci-<n> -->` marker on this red PR
-	// defers it to; 0 when the PR carries no marker, the incident is closed
-	// (and the PR's failed jobs were re-run, or the close is older than the
-	// re-run grace), or the lookup failed. Kick builders keep such a PR out
-	// of their repair lists until the incident closes and its checks are
-	// re-run (hivecommons/hive#10528).
+	// defers it to, or — with no marker — the open tracker the shared-CI
+	// issue sweep owns and lists the PR on (hivecommons/hive#27772); 0 when
+	// the PR carries no marker and no owned tracker lists it, the incident
+	// is closed (and the PR's failed jobs were re-run, or the close is older
+	// than the re-run grace), or the lookup failed. Kick builders keep such
+	// a PR out of their repair lists until the incident closes and its
+	// checks are re-run (hivecommons/hive#10528).
 	SharedCIIncident int `json:"shared_ci_incident,omitempty"`
 	// ExternalCIDeferred reports that every failing check run on this red
 	// PR's current head carries a
@@ -3771,7 +3783,9 @@ func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta Invocati
 // ExternalCIDeferred (hivecommons/hive#11609) and TransientCITriaged
 // (hivecommons/hive#12977): one comment listing per red PR serves all
 // three, plus one issue GET per distinct incident number named by a
-// `<!-- hive-shared-ci-<n> -->` marker in this pass — and BaseRedChecks
+// `<!-- hive-shared-ci-<n> -->` marker in this pass, or, for a PR with no
+// marker, by the open shared-CI tracker the issue sweep owns and lists it
+// on (hivecommons/hive#27772) — and BaseRedChecks
 // (base_branch_red.go): one check-run listing per distinct base branch,
 // plus one file listing per red PR whose failures overlap it.
 func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {

@@ -234,3 +234,141 @@ func TestEnrichCIStatus_SharedCIRerunMarkerLiftsOpenIncident(t *testing.T) {
 		t.Fatalf("SharedCIIncident = %d, %d; want 0 (re-run after recovery) and 1336 (still deferred)", prs[0].SharedCIIncident, prs[1].SharedCIIncident)
 	}
 }
+
+// sharedCITrackerServer serves each head's failing checks from checks (head
+// SHA to check names, all failing), each PR's comments from comments and the
+// tracker issues from issues, counting issue GETs per number.
+func sharedCITrackerServer(t *testing.T, checks map[string][]string, comments map[int][]string, issues map[int]map[string]any) (*httptest.Server, map[int]int, *sync.Mutex) {
+	t.Helper()
+	commentsRE := regexp.MustCompile(`^/repos/org/repo/issues/(\d+)/comments$`)
+	issueRE := regexp.MustCompile(`^/repos/org/repo/issues/(\d+)$`)
+	checksRE := regexp.MustCompile(`^/repos/org/repo/commits/([^/]+)/check-runs$`)
+	var mu sync.Mutex
+	issueGets := map[int]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m := checksRE.FindStringSubmatch(r.URL.Path); m != nil {
+			runs := []map[string]any{}
+			for i, name := range checks[m[1]] {
+				runs = append(runs, map[string]any{"id": 100 + i, "name": name, "status": "completed", "conclusion": "failure"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+			return
+		}
+		if m := commentsRE.FindStringSubmatch(r.URL.Path); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			out := []map[string]any{}
+			for _, body := range comments[n] {
+				out = append(out, map[string]any{"body": body})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
+		if m := issueRE.FindStringSubmatch(r.URL.Path); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			fields, ok := issues[n]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			mu.Lock()
+			issueGets[n]++
+			mu.Unlock()
+			out := map[string]any{"number": n}
+			for k, v := range fields {
+				out[k] = v
+			}
+			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, issueGets, &mu
+}
+
+// A red PR with no marker is held on the open [shared-ci] tracker the issue
+// sweep owns and lists it on, when every check failing on its head is that
+// tracker's check (hivecommons/hive#27772): the tracker is the one fix task,
+// so its PRs stay out of the repair lists without an agent having stamped a
+// marker. A PR with a red check of its own, one the tracker does not list,
+// one that closes the tracker (the fix itself), one whose failed jobs were
+// already re-run and one whose tracker closed is listed as before.
+func TestEnrichCIStatus_SharedCITrackerHoldsListedPRWithoutMarker(t *testing.T) {
+	recent := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	srv, issueGets, mu := sharedCITrackerServer(t,
+		map[string][]string{
+			"a1": {"build"},
+			"a2": {"build", "lint"},
+			"a3": {"build"},
+			"a4": {"build"},
+			"a5": {"build"},
+			"a6": {"lint"},
+		},
+		map[int][]string{5: {"Re-ran the failed jobs.\n<!-- hive-shared-ci-rerun-800 -->"}},
+		map[int]map[string]any{
+			800: {"state": "open"},
+			801: {"state": "closed", "state_reason": "completed", "closed_at": recent},
+		})
+	c := newTestClient(t, srv, "org", []string{"repo"})
+	c.sharedCITrackersMu.Lock()
+	c.sharedCITrackers = []sharedCIOwnedTracker{
+		{repo: "org/repo", check: "build", issue: 800, prs: map[int]bool{1: true, 2: true, 4: true, 5: true}},
+		{repo: "org/repo", check: "lint", issue: 801, prs: map[int]bool{6: true}},
+	}
+	c.sharedCITrackersMu.Unlock()
+	prs := []PullRequest{
+		{Repo: "org/repo", Number: 1, HeadSHA: "a1"},
+		{Repo: "org/repo", Number: 2, HeadSHA: "a2"},
+		{Repo: "org/repo", Number: 3, HeadSHA: "a3"},
+		{Repo: "org/repo", Number: 4, HeadSHA: "a4", ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo", Via: PRLinkViaFixes}}},
+		{Repo: "org/repo", Number: 5, HeadSHA: "a5"},
+		{Repo: "org/repo", Number: 6, HeadSHA: "a6"},
+	}
+	c.EnrichCIStatus(context.Background(), prs)
+	want := map[int]int{1: 800, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
+	for _, pr := range prs {
+		if pr.CIStatus != "failure" {
+			t.Fatalf("PR %d CIStatus = %q, want failure (fixture serves red checks)", pr.Number, pr.CIStatus)
+		}
+		if pr.SharedCIIncident != want[pr.Number] {
+			t.Errorf("PR %d SharedCIIncident = %d, want %d", pr.Number, pr.SharedCIIncident, want[pr.Number])
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if issueGets[800] != 1 || issueGets[801] != 1 {
+		t.Errorf("tracker state must be fetched once per tracker per pass, got %v", issueGets)
+	}
+}
+
+// A PR that only mentions the tracker (Refs #N) does not close it, so the
+// hold stands; a closing keyword (GitHub's closing reference or the body's
+// own) releases the fix PR to the repair lists.
+func TestSharedCIOwnedTrackerForPRReleaseOnClosingReferenceOnly(t *testing.T) {
+	c := &Client{}
+	c.sharedCITrackersMu.Lock()
+	c.sharedCITrackers = []sharedCIOwnedTracker{{repo: "org/repo", check: "build", issue: 800, prs: map[int]bool{7: true}}}
+	c.sharedCITrackersMu.Unlock()
+	cases := []struct {
+		name string
+		pr   PullRequest
+		want int
+	}{
+		{"no references", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"}}, 800},
+		{"a soft reference does not close the tracker", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
+			ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo", Via: PRLinkViaRefs}}}, 800},
+		{"a closing keyword in the body releases the fix", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
+			ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo", Via: PRLinkViaFixes}}}, 0},
+		{"GitHub's closing reference releases the fix", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
+			LinkedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo"}}}, 0},
+		{"a closing reference in another repository does not", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
+			LinkedIssues: []PRLinkedIssue{{Number: 800, Repo: "other/repo"}}}, 800},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := c.sharedCIOwnedTrackerForPR(&tc.pr); got != tc.want {
+				t.Fatalf("sharedCIOwnedTrackerForPR = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
