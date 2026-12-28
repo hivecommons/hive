@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/issueclaim"
 )
 
@@ -90,15 +91,17 @@ var markerDelimiters = strings.NewReplacer("<!--", "&lt;!--", "-->", "--&gt;")
 // neutralise escapes HTML comment delimiters in caller-supplied text so a
 // note, summary or reason spliced into a ledger comment cannot forge a
 // `<!-- hive:claim -->` or contributor-claim marker that holder would then
-// believe. The text still reads the same once GitHub renders it.
+// believe. It also defuses @mentions: the hive's App posts the comment, so an
+// agent's text must not notify a person or team under the App's name.
 func neutralise(text string) string {
-	return markerDelimiters.Replace(text)
+	return advisory.NeutralizeMentions(markerDelimiters.Replace(text))
 }
 
 // ledgerBody renders the ledger comment: the contributor-claim marker,
 // the canonical `<!-- hive:claim kind=contributor -->` record the hive's
 // own claim readers understand, then one line a person can read, then the
-// agent's own words (note), when any, with comment delimiters neutralised.
+// agent's own words (note), when any, with comment delimiters and @mentions
+// neutralised.
 //
 // The hive:claim record is what makes the claim visible to the rest of the
 // hive: the issue stage reconciler (pkg/github issue_claims.go) builds its

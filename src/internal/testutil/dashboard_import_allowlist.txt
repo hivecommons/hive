@@ -98,6 +98,15 @@ github.com/hivecommons/hive/pkg/compliance
 github.com/hivecommons/hive/pkg/config
 # consolediag: GET /api/logs/read?source=contributor-console serves the dashboard view, the dashboard download and the admin MCP log_read from the one bounded contributor console diagnostics store, so the three cannot drift (hivecommons/hive#22612).
 github.com/hivecommons/hive/pkg/consolediag
+# contributorqueue, contributortrust, contributorusage: POST /api/contribute/mcp/tools
+# is the one endpoint that joins the contributor MCP layers: the trust policy
+# authorizes each call, the claim queue performs it and the usage states validate
+# report_usage. The dashboard owns the enrollment the call is authenticated
+# with, so no existing seam reaches them (hivecommons/hive#27370); same
+# justification as the count ratchet bump.
+github.com/hivecommons/hive/pkg/contributorqueue
+github.com/hivecommons/hive/pkg/contributortrust
+github.com/hivecommons/hive/pkg/contributorusage
 github.com/hivecommons/hive/pkg/convergence
 github.com/hivecommons/hive/pkg/dashboard
 github.com/hivecommons/hive/pkg/decisionpolicy
