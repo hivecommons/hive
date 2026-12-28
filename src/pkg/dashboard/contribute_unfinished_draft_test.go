@@ -86,6 +86,7 @@ func TestUnfinishedDraft_QuietTaskDraftIsHandedOutAsFinishThisPR(t *testing.T) {
 		"branch 'fix-101-test-first' of myorg/repo1",
 		"gh pr checkout 202 --repo myorg/repo1",
 		"gh pr ready 202 --repo myorg/repo1",
+		"HIVE_VERDICT: blocked — a person has to mark myorg/repo1#202 ready",
 	} {
 		if !strings.Contains(msg.Prompt, want) {
 			t.Fatalf("issue 101 is covered only by an unfinished task draft (PR #202), but the assignment prompt does not tell the worker to finish it: prompt lacks %q", want)

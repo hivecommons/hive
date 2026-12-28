@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeDiffSource struct {
@@ -210,10 +211,12 @@ func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
 	c := NewCollector(t.TempDir(), nil)
 	c.SetClaudeSessionsDir(shared)
 	if err := c.SetSourceDiff(SourceDiffSettings{
-		Mode:         "hybrid",
-		Path:         "/usr/local/bin/ccusage",
-		Version:      "20.0.20",
-		ParallelDiff: []string{"claude"},
+		Mode:           "hybrid",
+		Path:           "/usr/local/bin/ccusage",
+		Version:        "20.0.20",
+		ParallelDiff:   []string{"claude"},
+		Timeout:        4 * time.Minute,
+		MaxOutputBytes: 32 << 20,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +231,9 @@ func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
 		}
 		gotEnv = append([]string(nil), env...)
 		return nil, errors.New("stop after capturing env")
+	}
+	if src.timeout != 4*time.Minute || src.limit != 32<<20 {
+		t.Fatalf("configured limits not applied: %s / %d", src.timeout, src.limit)
 	}
 
 	late := filepath.Join(home, "agents", "late", ".claude", "projects")
@@ -245,6 +251,18 @@ func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("env at run = %v, want entry %q", gotEnv, want)
+	}
+	// The run also gets the interpreter search path (#26111): without it the
+	// bundled launcher cannot start and every backend reports a source failure.
+	wantPath := "PATH=/usr/local/bin:" + ccusageSystemPath
+	foundPath := false
+	for _, e := range gotEnv {
+		if e == wantPath {
+			foundPath = true
+		}
+	}
+	if !foundPath {
+		t.Fatalf("env at run = %v, want entry %q", gotEnv, wantPath)
 	}
 	if rep := c.SourceDiff(); rep == nil || c.diff.running {
 		t.Fatalf("run must store a report and clear running, got %+v running=%v", rep, c.diff.running)
