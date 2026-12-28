@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -410,18 +411,38 @@ func stageTrackerCountBeyondDecisions(resp *StageTrackerResponse) {
 	}
 }
 
-// stageTrackerFailingChecks is the checks red on the row's current head.
-func stageTrackerFailingChecks(it StageTrackerItem) []string {
-	if it.Kind != "pr" || !stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
+// stageTrackerFailingSignatures is the error signature of each check the
+// listing saw red on the pull request's head: askpolicy.FailureSignature
+// over the failure annotations read for it, "" per check that carried none.
+func stageTrackerFailingSignatures(pr github.PullRequest) map[string]string {
+	if len(pr.FailingChecks) == 0 || strings.TrimSpace(pr.CIFailureAnnotations) == "" {
 		return nil
 	}
-	return it.CIActivity.ChecksFailing
+	out := make(map[string]string, len(pr.FailingChecks))
+	for _, name := range pr.FailingChecks {
+		out[name] = askpolicy.FailureSignature(name, pr.CIFailureAnnotations)
+	}
+	return out
+}
+
+// stageTrackerFailingChecks is the checks red on the row's current head,
+// each with the signature of the error it printed.
+func stageTrackerFailingChecks(it StageTrackerItem) []askpolicy.SharedCIFailureCheck {
+	if it.Kind != "pr" || it.CIActivity == nil || !stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
+		return nil
+	}
+	checks := make([]askpolicy.SharedCIFailureCheck, 0, len(it.CIActivity.ChecksFailing))
+	for _, name := range it.CIActivity.ChecksFailing {
+		checks = append(checks, askpolicy.SharedCIFailureCheck{Check: name, Signature: it.CIFailingSignatures[name]})
+	}
+	return checks
 }
 
 // stageTrackerSharedCIFailures is the checks red on at least min open pull
-// requests of one repository in this build.
+// requests of one repository in this build, keyed by check plus error
+// signature (askpolicy.SharedCIFailures).
 func stageTrackerSharedCIFailures(items []StageTrackerItem, min int) map[string]int {
-	byRepo := map[string][][]string{}
+	byRepo := map[string][][]askpolicy.SharedCIFailureCheck{}
 	for _, it := range items {
 		if it.Kind != "pr" || it.Stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged") {
 			continue
@@ -432,9 +453,9 @@ func stageTrackerSharedCIFailures(items []StageTrackerItem, min int) map[string]
 	}
 	shared := map[string]int{}
 	for _, failing := range byRepo {
-		for check, n := range askpolicy.SharedCIFailures(failing, min) {
-			if n > shared[check] {
-				shared[check] = n
+		for key, n := range askpolicy.SharedCIFailures(failing, min) {
+			if n > shared[key] {
+				shared[key] = n
 			}
 		}
 	}

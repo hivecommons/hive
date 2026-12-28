@@ -577,6 +577,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
 		it.ciGreen = it.Head != "" && !it.ciRed && !pr.CIChecksRunning && strings.EqualFold(pr.CIStatus, "success")
+		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)
 		it.ConflictsWithBase = it.baseConflict
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))

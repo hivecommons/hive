@@ -199,9 +199,12 @@ type Facts struct {
 	BaseRed bool
 	// SharedCIFailure names a check that fails the same way on several open
 	// pull requests at once (SharedCIFailures), when every red check on this
-	// head is such a check. That is one problem, not one per pull request:
-	// the head waits for the fix and is never stuck and never an ask for it.
-	// SharedCIFixRef is the issue or pull request that tracks the fix.
+	// head is such a check. "The same way" is the error the annotations
+	// print (FailureSignature), not just the check's name: two different
+	// errors in one check are two problems. That is one problem, not one per
+	// pull request: the head waits for the fix and is never stuck and never
+	// an ask for it. SharedCIFixRef is the issue or pull request that tracks
+	// the fix.
 	SharedCIFailure string
 	SharedCIFixRef  string
 	SignOffMissing  bool

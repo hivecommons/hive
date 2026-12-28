@@ -125,7 +125,11 @@ a check waits: "waiting for the CI fix", naming the check. It is not sent to a
 fix lane, it never counts as stuck and it never asks. A pull request that also
 has a red check of its own is still its own to fix. The window is the open
 pull requests as they stand: a head that goes green or is pushed leaves the
-count at once. The signature of a failure is the check's name.
+count at once. The signature of a failure is the error its annotations
+print — the check's first failure message, lower-cased and with runs of
+digits collapsed — not just the check's name: two different errors in one
+check are two groups, each of which must reach the count on its own, and a
+head whose error nobody read counts with the check's largest group.
 
 Opening exactly one fix task for the shared failure, and re-running the check
 on every waiting pull request when the fix merges, is tracked in

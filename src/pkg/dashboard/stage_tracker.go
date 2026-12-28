@@ -775,6 +775,14 @@ type StageTrackerItem struct {
 	// runs, none failed and the status is success. Unexported: the "nothing
 	// to change" wording reads it (hivecommons/hive#27329).
 	ciGreen bool
+	// CIFailingSignatures maps each check the listing saw red on the current
+	// head to the signature of the error it printed
+	// (askpolicy.FailureSignature over the failure annotations read for the
+	// head), "" per check that carried none. The shared-CI count keys on it,
+	// so two heads red on one check with two different errors are two
+	// problems, not one shared failure (hivecommons/hive#27771). Unexported:
+	// only the ask policy reads it.
+	CIFailingSignatures map[string]string `json:"-"`
 	// baseConflict is GitHub's conflict with the base (or the needs-rebase
 	// label); noChangeWait is what a row withheld as "nothing to change" waits
 	// for (stage_tracker_real_blocker.go).
