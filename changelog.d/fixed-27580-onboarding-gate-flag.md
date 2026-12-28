@@ -1,1 +1,0 @@
-- The dashboard's getting-started gate no longer fails with a script error on a repeated or returning unfinished-setup status, so a hive that loaded open and later needs setup shows the gate again ([#27580](https://github.com/hivecommons/hive/issues/27580)).
