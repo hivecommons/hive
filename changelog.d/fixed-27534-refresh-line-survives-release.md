@@ -1,0 +1,1 @@
+- Pull requests waiting for the base-refresh slot keep their place in line while a release is being cut or GitHub is still working out mergeability, so the slot goes to the one that waited longest instead of the next one read ([#27534](https://github.com/hivecommons/hive/issues/27534)).
