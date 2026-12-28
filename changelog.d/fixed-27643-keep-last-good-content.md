@@ -1,1 +1,0 @@
-- The dashboard keeps each section's last good content while the hive restarts or warms up, instead of collapsing every section the moment a status frame arrives with empty lists and throwing the reader from deep in the page back to the top; a genuinely empty list from a ready hive still renders as empty ([#27643](https://github.com/hivecommons/hive/issues/27643)).
