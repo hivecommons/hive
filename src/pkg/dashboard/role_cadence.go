@@ -38,7 +38,9 @@ import (
 // Everything is keyed by ROLE and nothing is specific to producers. Which
 // classes the cadence is enforced on is governor.clanker_cadence_classes
 // (produces by default): a role of any other class is resolved, recorded and
-// shown, and never refused.
+// shown, and never refused. The one exception is a role whose work lane is the
+// cadence lane (dedupe): that lane holds it to its own cadence whatever its
+// class (cadenceLaneRoleCadence), and the status payload says so.
 const (
 	// refusalGovernorCadence is the producer-allowed refusal and the
 	// task_unavailable reason for a role whose cadence has not elapsed since
@@ -654,7 +656,7 @@ func (s *Server) stampClankerRoleCadence(rows []FrontendClankerAgent, now time.T
 		}
 		info, ok := byRole[role]
 		if !ok {
-			info = s.roleCadenceFor(role, now)
+			info = s.statusRoleCadence(role, now)
 			byRole[role] = info
 		}
 		rows[i].CadenceMode = info.Mode
@@ -698,7 +700,7 @@ func (s *Server) clankerRoleCadences(rows []FrontendClankerAgent, now time.Time)
 	sort.Strings(names)
 	out := make([]roleCadenceInfo, 0, len(names))
 	for _, role := range names {
-		out = append(out, s.roleCadenceFor(role, now))
+		out = append(out, s.statusRoleCadence(role, now))
 	}
 	return out
 }

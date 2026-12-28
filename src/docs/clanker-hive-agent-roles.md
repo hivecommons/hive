@@ -3012,7 +3012,9 @@ to its own governor cadence (`24h` in the packs) even when `resolves` is not in
 cadence set it gets the one-hour minimum. A paused cadence or a paused `dedupe`
 agent pauses the lane, and Drain mode does not. The scheduled entry point is
 unchanged: `producer-allowed` holds a `dedupe` job to the cadence only when
-`resolves` is listed, so either run one of the two forms or list the class.
+`resolves` is listed, so either run one of the two forms or list the class. The
+dashboard shows the lane's decision for `dedupe`: waiting or paused while the
+lane holds it, even though a scheduled job would still be allowed.
 
 ### Relays
 
@@ -3053,7 +3055,8 @@ the start of every turn of a worker that asks.
 
 The gate is written by role, not for producers. Every role's cadence is
 resolved, its turns are recorded and its row shows them; only the classes in
-`governor.clanker_cadence_classes` are refused. To hold drainers
+`governor.clanker_cadence_classes` are refused, except that the cadence lane
+always holds `dedupe` to its own cadence. To hold drainers
 (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`) to their cadence, add
 `resolves` to that list. Know what that does before enabling it:
 

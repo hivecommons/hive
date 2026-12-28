@@ -144,6 +144,18 @@ func (s *Server) cadenceLaneRoleCadence(role string, now time.Time) roleCadenceI
 	return roleCadenceDecisionEnforced(cfg, role, s.roleCadenceMode(), last, now, true)
 }
 
+// statusRoleCadence is the decision the status payload shows for role: the one
+// its cadence lane follows when it has that lane, the shared one otherwise. A
+// dedupe row therefore reads as waiting or paused while the lane holds it,
+// instead of "not enforced". The row describes the lane worker: a scheduled
+// dedupe job (producer-allowed) is still held only when its class is listed.
+func (s *Server) statusRoleCadence(role string, now time.Time) roleCadenceInfo {
+	if resolveClankerLane(s.laneConfig(), role).Kind == clankerLaneCadence {
+		return s.cadenceLaneRoleCadence(role, now)
+	}
+	return s.roleCadenceFor(role, now)
+}
+
 // cadenceLaneDecision is the governor's decision for role with the lane's
 // own minimum spacing applied: due exactly when a turn may start through the
 // lane, with the decision returned as the listing should carry it — the

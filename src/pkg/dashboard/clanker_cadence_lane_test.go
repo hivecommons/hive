@@ -124,6 +124,26 @@ func TestCadenceLaneHoldsDedupeToItsOwnCadence(t *testing.T) {
 	if got := producerAllowed(t, s, "role=dedupe&peek=true", "alice"); !got.Allowed {
 		t.Fatalf("scheduled dedupe turn = %+v, want still allowed", got)
 	}
+	// The status payload shows the lane's hold, and a paused agent as paused.
+	assertStatus := func(wait string) {
+		t.Helper()
+		now := time.Now().UTC()
+		rows := []FrontendClankerAgent{{Login: "alice", Role: "dedupe", Transport: "external"}}
+		s.stampClankerRoleCadence(rows, now)
+		if r := rows[0]; !r.CadenceEnforced || r.CadenceWait != wait {
+			t.Fatalf("dedupe row = %+v, want enforced and waiting on %s", r, wait)
+		}
+		if l := s.clankerRoleCadences(rows, now); len(l) != 1 || !l[0].Enforced || l[0].Refusal != wait {
+			t.Fatalf("dedupe status cadence = %+v, want enforced and refused with %s", l, wait)
+		}
+	}
+	assertStatus(refusalGovernorCadence)
+	agent := cfg.Agents["dedupe"]
+	agent.Paused = true
+	cfg.Agents["dedupe"] = agent
+	assertStatus(refusalGovernorPaused)
+	agent.Paused = false
+	cfg.Agents["dedupe"] = agent
 
 	// A day later the claim is the turn.
 	s.roleTurns().start("dedupe", roleTurnTransportOneShot, "alice", time.Now().UTC().Add(-25*time.Hour))
