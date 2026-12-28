@@ -376,4 +376,23 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 			t.Errorf("request from %s denied; the policy must apply only to hive's service account", user)
 		}
 	}
+
+	// A Jobs namespace of its own (#27248): the annotation names hive's
+	// namespace, so hive's requests from there are checked (the probe is
+	// denied, a foreign Job is refused) and a same-named service account in
+	// the Jobs namespace is not hive's.
+	jobsNS := with(map[string]string{p + "hive-namespace": "hive"})
+	hiveElsewhere := "system:serviceaccount:hive:" + celTestSA
+	if !admittedIn(t, progs, jobsNS, hiveElsewhere, "CREATE", "jobs", claimJob, nil) {
+		t.Error("a Job from hive's annotated namespace: denied, want admitted")
+	}
+	if admittedIn(t, progs, jobsNS, hiveElsewhere, "CREATE", "jobs", foreign, nil) {
+		t.Error("a foreign Job from hive's annotated namespace: admitted, want denied")
+	}
+	if admittedIn(t, progs, jobsNS, hiveElsewhere, "CREATE", "jobs", probe, nil) {
+		t.Error("the admission probe from hive's annotated namespace was admitted")
+	}
+	if !admittedIn(t, progs, jobsNS, hive, "CREATE", "jobs", foreign, nil) {
+		t.Error("a request from the Jobs namespace's same-named service account must not be checked")
+	}
 }

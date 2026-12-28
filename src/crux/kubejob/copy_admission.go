@@ -47,7 +47,7 @@ const (
 var copyAdmissionVerified sync.Map
 
 // VerifyCopyAdmission probes that the copy transport's admission policy is
-// enforced in hive's namespace and logs an ERROR when it is not. Hive calls it
+// enforced in the namespace the Jobs run in and logs an ERROR when it is not. Hive calls it
 // at boot when an agent uses workspace_transport: copy; every copy kick runs
 // the same check before it creates anything.
 func (l *Launcher) VerifyCopyAdmission(ctx context.Context) error {

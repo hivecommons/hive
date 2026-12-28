@@ -121,7 +121,9 @@ and the liveness probe uses `/api/livez`. Resource defaults: 500m CPU / 512Mi me
 
 For a hive that runs sandboxed kicks as Kubernetes Jobs, a cluster administrator should also apply
 `src/deploy/k8s/sandbox-job-admission.yaml` after annotating and labelling the namespace as its
-header describes; hive warns without it, and refuses Job kicks with `job.admission_policy: require`. See
+header describes; hive warns without it, and refuses Job kicks with `job.admission_policy: require`. Kick Jobs can
+also run in a namespace of their own (`agent_sandbox.job.namespace`), which needs the same Role, label and
+annotations there. See
 [Running sandboxed kicks as Kubernetes Jobs](sandbox-isolation.md#running-sandboxed-kicks-as-kubernetes-jobs).
 
 For a hive that runs sandboxed kicks as Kubernetes Jobs, pin the hive image by digest

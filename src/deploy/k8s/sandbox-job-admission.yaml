@@ -35,6 +35,12 @@
 #       every Job in the namespace: hive itself writes the Job's agent label,
 #       so the policy cannot trust it to tell agents apart. A device requested
 #       through resource limits needs no opt-in.
+#   hivecommons.dev/sandbox-job-hive-namespace
+#       The namespace hive's own pod (and service account) runs in, when
+#       agent_sandbox.job.namespace points the Jobs at a namespace of their
+#       own (#27248). hive's requests then come from
+#       system:serviceaccount:<that namespace>:<the labelled service account>.
+#       Absent means hive runs in this namespace, as before.
 #
 # Set them BEFORE you apply this policy to a labelled namespace; with no images
 # annotation every kick Job is denied:
@@ -85,7 +91,7 @@ spec:
         resources: ["jobs"]
   variables:
     - name: hiveUser
-      expression: "'system:serviceaccount:' + namespaceObject.metadata.name + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
+      expression: "'system:serviceaccount:' + (has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : namespaceObject.metadata.name) + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
     - name: fromHive
       expression: "request.userInfo.username == variables.hiveUser"
     - name: notCreate

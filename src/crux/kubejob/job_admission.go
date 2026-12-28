@@ -31,7 +31,7 @@ const (
 var jobAdmissionVerified sync.Map
 
 // VerifyJobAdmission probes that the Job admission policy is enforced in
-// hive's namespace. Hive calls it at boot when an agent uses the Job runtime;
+// the namespace the Jobs run in. Hive calls it at boot when an agent uses the Job runtime;
 // every kick runs the same check before it creates anything.
 func (l *Launcher) VerifyJobAdmission(ctx context.Context) error {
 	ns, err := l.namespace()
