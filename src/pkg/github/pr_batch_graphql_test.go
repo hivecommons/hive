@@ -211,11 +211,13 @@ func TestGraphQLPRBatchReviewSignalsParity(t *testing.T) {
 			changes := []string{"alice"}
 			approvedAt := "2026-10-01T10:00:00Z"
 			latestState, latestBy, latestAt := ReviewDecisionChangesRequested, "alice", "2026-10-02T10:00:00Z"
+			latestCommit := "sha-review"
 			if tt.decision == "REVIEW_REQUIRED" {
 				botReview = `,{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-05T10:00:00Z","authorAssociation":"MEMBER","author":{"__typename":"Bot","login":"robot[bot]"}}`
 				changes = append(changes, "robot[bot]")
 				approvedAt = "2026-10-04T10:00:00Z"
 				latestState, latestBy, latestAt = ReviewDecisionApproved, "bob", approvedAt
+				latestCommit = ""
 			}
 			node := fmt.Sprintf(`{"number":42,"reviewDecision":%q,
 				"latestOpinionatedReviews":{"nodes":[
