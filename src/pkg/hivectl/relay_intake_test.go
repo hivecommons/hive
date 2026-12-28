@@ -199,3 +199,41 @@ func TestInstanceRelayStatusHidesAnEmptyIntakeStop(t *testing.T) {
 		t.Fatalf("status intake = %+v, want none while nothing is stopped", got.Intake)
 	}
 }
+
+// pendingIntake leaves a request the live relay has not applied: its status
+// still answers an earlier one.
+func pendingIntake(t *testing.T, allAndHives string) (string, *ProfileStore) {
+	t.Helper()
+	withRelayControlClock(t)
+	shortenRelayIntakeWait(t)
+	dir, instance := liveRelayDir(t,
+		`{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"hive":"https://a.example"},{"hive":"https://b.example"}],`+
+			`"intake":{"id":"earlier","all":false,"hives":[]}}`)
+	writeInstanceFile(t, dir, relayIntakeFileName,
+		`{"schema":"`+RelayIntakeSchemaV1+`","id":"pending","pid":4242,"started_at":"2026-12-16T10:00:00Z",`+
+			`"requested_at":"pending","all":`+allAndHives+`}`)
+	return dir, instance
+}
+
+func TestIntakeRelayInstanceResumeWithdrawsAStopTheRelayHasNotApplied(t *testing.T) {
+	dir, instance := pendingIntake(t, `true,"hives":[]`)
+
+	changed, err := IntakeRelayInstance(context.Background(), instance, false, nil)
+	if !changed {
+		t.Fatalf("resume = %t, %v; want a request that withdraws the pending stop", changed, err)
+	}
+	if got := intakeFile(t, dir); got.All || len(got.Hives) != 0 || got.ID == "pending" {
+		t.Fatalf("intake file = %+v, want the relay taking work", got)
+	}
+}
+
+func TestIntakeRelayInstanceAddsToAStopTheRelayHasNotApplied(t *testing.T) {
+	dir, instance := pendingIntake(t, `false,"hives":["https://a.example"]`)
+
+	if changed, err := IntakeRelayInstance(context.Background(), instance, true, []string{"b.example"}); !changed {
+		t.Fatalf("stop = %t, %v; want a new request", changed, err)
+	}
+	if got := intakeFile(t, dir); !reflect.DeepEqual(got.Hives, []string{"https://a.example", "https://b.example"}) {
+		t.Fatalf("stopped hives = %v, want both", got.Hives)
+	}
+}

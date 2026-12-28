@@ -12,7 +12,13 @@
 #   kubectl label namespace <ns> hivecommons.dev/service-account=<sa>
 # (for example hive on the kustomize install, default or hive-sa on a
 # hub-provisioned spoke). Requests from any other user or service account,
-# Argo CD and the hub included, are not checked.
+# Argo CD and the hub included, are not checked. When
+# agent_sandbox.job.namespace points the Jobs at a namespace of their own
+# (#27248), annotate that namespace with
+# hivecommons.dev/sandbox-job-hive-namespace=<hive's namespace> too: hive's
+# requests then come from system:serviceaccount:<that namespace>:<sa>, and
+# the bridge rule below may name that namespace. An empty or blank value is
+# treated as absent, exactly as no annotation at all.
 #
 # What it enforces on requests from that service account in that namespace:
 #  - Secrets: only CREATE of an Opaque Secret named hive-kick-* or
@@ -25,8 +31,11 @@
 #    hive-quorum-* with that label, and a created one must select only the
 #    Job's own pods (the hive.kubestellar.io/job label equal to its name),
 #    include Ingress in policyTypes, carry no egress rule, and admit ingress
-#    only from labelled pods (no podSelector: {}, namespaceSelector or
-#    ipBlock) on TCP 8477 with no endPort. UPDATE is denied.
+#    only from labelled pods (no podSelector: {}, no ipBlock) on TCP 8477 with
+#    no endPort. A from-entry may also carry a namespaceSelector, but only
+#    kubernetes.io/metadata.name equal to the namespace hive runs in — the
+#    annotation above, else this namespace — and nothing else: no
+#    matchExpressions may ride along. UPDATE is denied.
 #  - Jobs: an UPDATE (the resume patch) only of a suspended Job named
 #    hive-kick-* or hive-quorum-* with that label, that sets suspend to false
 #    and leaves the pod template unchanged.
@@ -77,8 +86,12 @@ spec:
         operations: ["UPDATE"]
         resources: ["jobs"]
   variables:
+    - name: annotatedHiveNamespace
+      expression: "has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : ''"
+    - name: hiveNamespace
+      expression: "variables.annotatedHiveNamespace != '' ? variables.annotatedHiveNamespace : namespaceObject.metadata.name"
     - name: hiveUser
-      expression: "'system:serviceaccount:' + namespaceObject.metadata.name + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
+      expression: "'system:serviceaccount:' + variables.hiveNamespace + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
     - name: fromHive
       expression: "request.userInfo.username == variables.hiveUser"
     - name: target
@@ -106,9 +119,14 @@ spec:
          (!has(object.spec.egress) || size(object.spec.egress) == 0) &&
          (!has(object.spec.ingress) || object.spec.ingress.all(r,
            has(r.from) && size(r.from) > 0 &&
-           r.from.all(f, has(f.podSelector) && has(f.podSelector.matchLabels) && size(f.podSelector.matchLabels) > 0 && !has(f.namespaceSelector) && !has(f.ipBlock)) &&
+           r.from.all(f, has(f.podSelector) && has(f.podSelector.matchLabels) && size(f.podSelector.matchLabels) > 0 && !has(f.ipBlock) &&
+             (!has(f.namespaceSelector) ||
+              (has(f.namespaceSelector.matchLabels) && size(f.namespaceSelector.matchLabels) == 1 &&
+               'kubernetes.io/metadata.name' in f.namespaceSelector.matchLabels &&
+               f.namespaceSelector.matchLabels['kubernetes.io/metadata.name'] == variables.hiveNamespace &&
+               !has(f.namespaceSelector.matchExpressions)))) &&
            has(r.ports) && size(r.ports) > 0 && r.ports.all(p, has(p.port) && p.port == 8477 && !has(p.endPort) && (!has(p.protocol) || p.protocol == 'TCP')))))
-      message: "a NetworkPolicy from hive's service account must deny ingress except from labelled pods on TCP 8477 and carry no egress rule"
+      message: "a NetworkPolicy from hive's service account must deny ingress except from labelled pods, in the namespace hive runs in when one is annotated, on TCP 8477, and carry no egress rule"
     - expression: >-
         !variables.fromHive || request.resource.resource != 'jobs' ||
         (has(oldObject.spec.suspend) && oldObject.spec.suspend == true &&

@@ -47,7 +47,7 @@ func TestApproveWithoutRecommendationKeepsThePark(t *testing.T) {
 			reply = body
 		}
 	}
-	for _, want := range []string{"names none", "stays parked", "`/hive decision <your instructions>`"} {
+	for _, want := range []string{"names none", "stays parked", "`/hive note <your instructions>`"} {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("reply missing %q: %v", want, rec.posted[9])
 		}

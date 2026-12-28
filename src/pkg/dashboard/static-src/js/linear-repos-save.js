@@ -1086,6 +1086,17 @@
             });
             if (!ioRes.ok) throw new Error(await saveErrorMessage(ioRes));
             _configState.data.integration_orchestration = await ioRes.json();
+          } else if (_configState.type === 'governor' && section === 'tokens-source') {
+            // tokens.source is a TOP-LEVEL config block; it saves through its
+            // own owner-only /api/config/tokens/source endpoint, which applies
+            // the change to the running token collector without a restart.
+            const tsRes = await fetch('/api/config/tokens/source', {
+              method: 'PUT',
+              headers: _inceptionAuthHeaders(),
+              body: JSON.stringify(tokensSourceSaveBody(values))
+            });
+            if (!tsRes.ok) throw new Error(await saveErrorMessage(tsRes));
+            _configState.data.tokens_source = await tsRes.json().catch(() => _configState.data.tokens_source);
           } else if (_configState.type === 'governor' && section === 'decisions-delegate') {
             // decisions.delegate is a TOP-LEVEL config block; it saves through
             // its own owner-only /api/config/decisions/delegate endpoint.

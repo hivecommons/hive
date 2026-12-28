@@ -22,6 +22,22 @@ const (
 	TokenSourceModeHybrid = "hybrid"
 )
 
+// The ccusage binary the Hive image bundles (src/Dockerfile, CCUSAGE_VERSION).
+// The settings API fills tokens.source.ccusage.path and version with these
+// when the block has none, so an owner switching the mode never names a
+// binary to execute; a hive on a custom image sets its own in hive.yaml.
+const (
+	// BundledCCUsagePath is where the image installs the ccusage binary.
+	BundledCCUsagePath = "/usr/local/bin/ccusage"
+	// PinnedCCUsageVersion is the ccusage release the image bundles. Keep it
+	// in step with CCUSAGE_VERSION in src/Dockerfile
+	// (TestPinnedCCUsageVersionMatchesDockerfile).
+	PinnedCCUsageVersion = "20.0.20"
+)
+
+// TokenSourceModes lists every tokens.source.mode value, default first.
+var TokenSourceModes = []string{TokenSourceModeCurrent, TokenSourceModeCCUsage, TokenSourceModeHybrid}
+
 // CCUsageBackends are the Hive backends the pinned ccusage release can read
 // with a focused `ccusage <backend> session` report. Bob, Aider and Muse
 // have no ccusage adapter, so they are not here and keep Hive's scanners.
@@ -158,6 +174,14 @@ func (c TokensConfig) ValidateSource() error {
 	if len(cc.Backends) == 0 {
 		return fmt.Errorf("tokens.source.ccusage.backends: mode %s needs at least one backend", mode)
 	}
+	return cc.ValidateSelection()
+}
+
+// ValidateSelection checks the parts of tokens.source.ccusage that must hold
+// in every mode, so a block saved while the mode is current is already valid
+// when the mode changes: every backend has a ccusage adapter, parallel_diff
+// is a subset of backends, and the scan bounds are in range.
+func (cc CCUsageSourceConfig) ValidateSelection() error {
 	listed := make(map[string]bool, len(cc.Backends))
 	for _, b := range cc.Backends {
 		if !CCUsageBackends[b] {

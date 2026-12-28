@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -129,5 +132,46 @@ tokens:
 	}
 	if err := cfg.Tokens.ValidateSource(); err != nil {
 		t.Fatalf("the documented maxima must validate: %v", err)
+	}
+}
+
+// TestPinnedCCUsageVersionMatchesDockerfile keeps the version the settings
+// API writes into tokens.source.ccusage.version equal to the ccusage release
+// the image bundles: a mismatch would make every parallel run fail its
+// version check.
+func TestPinnedCCUsageVersionMatchesDockerfile(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile"))
+	if err != nil {
+		t.Fatalf("read src/Dockerfile: %v", err)
+	}
+	m := regexp.MustCompile(`(?m)^ARG CCUSAGE_VERSION=(\S+)$`).FindSubmatch(data)
+	if m == nil {
+		t.Fatal("src/Dockerfile has no ARG CCUSAGE_VERSION line")
+	}
+	if got := string(m[1]); got != PinnedCCUsageVersion {
+		t.Fatalf("src/Dockerfile bundles ccusage %s, config.PinnedCCUsageVersion is %s", got, PinnedCCUsageVersion)
+	}
+	if !filepath.IsAbs(BundledCCUsagePath) {
+		t.Fatalf("BundledCCUsagePath %q is not absolute", BundledCCUsagePath)
+	}
+}
+
+// TestCCUsageValidateSelectionInEveryMode: the lists and bounds are checked
+// even while the mode is current, so a saved block is valid when it is
+// switched on.
+func TestCCUsageValidateSelectionInEveryMode(t *testing.T) {
+	ok := CCUsageSourceConfig{Backends: []string{"claude", "copilot"}, ParallelDiff: []string{"claude"}}
+	if err := ok.ValidateSelection(); err != nil {
+		t.Fatal(err)
+	}
+	for name, cc := range map[string]CCUsageSourceConfig{
+		"bob":             {Backends: []string{"bob"}},
+		"diff not listed": {Backends: []string{"claude"}, ParallelDiff: []string{"copilot"}},
+		"timeout":         {TimeoutSeconds: MaxCCUsageTimeoutSeconds + 1},
+		"output":          {MaxOutputMiB: -1},
+	} {
+		if err := cc.ValidateSelection(); err == nil {
+			t.Errorf("%s: accepted %+v", name, cc)
+		}
 	}
 }

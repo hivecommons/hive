@@ -25,15 +25,16 @@ import (
 // decodes raw bytes strictly (unknown fields refused), as the real reader does.
 type publishRequestRuntime struct {
 	*fakeSessionRuntime
-	mu        sync.Mutex
-	files     map[string][]byte
-	err       error
-	listErr   error
-	pushErr   error
-	reads     int
-	lists     int
-	pushes    [][2]string
-	workflows []bool
+	mu            sync.Mutex
+	files         map[string][]byte
+	err           error
+	listErr       error
+	pushErr       error
+	reads         int
+	lists         int
+	pushes        [][2]string
+	workflows     []bool
+	workflowFiles []string
 }
 
 func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, error) {
@@ -51,11 +52,17 @@ func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, erro
 	return names, nil
 }
 
-func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows func() bool) (string, string, error) {
+func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.pushes = append(p.pushes, [2]string{id, repo})
 	used := workflows()
+	if used {
+		changes := &crux.UserSessionWorkflowConfirmation{Commit: publishTestCommit, Files: p.workflowFiles}
+		if err := changes.RequireConfirmation(confirmed); err != nil {
+			return "", "", err
+		}
+	}
+	p.pushes = append(p.pushes, [2]string{id, repo})
 	p.workflows = append(p.workflows, used)
 	if p.pushErr != nil {
 		return "", "", p.pushErr
