@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.459.0)
+
+### Added
+
+- A worker's report that "this needs doing and I may not do it" is now a step the hive takes at once instead of a block waiting on a person ([#27719](https://github.com/hivecommons/hive/issues/27719)). An owner-action block whose reason names one of the hive's own automatic steps — re-running a failed, cancelled or timed-out CI job, updating the head from its base, opening the pull request for a branch a worker pushed, re-offering the issue to a worker that has the permission — is lifted by the blocked sweep performing the step itself on the issue's covering pull request, bounded (GitHub's own run_attempt caps re-runs, update-branch refuses an up-to-date branch, and a run awaiting a maintainer's approval is never approved, so an untrusted author's held first run stays a person's), with one note on the issue recording what was done. Workers can name the step directly with a `<!-- hive:request step=rerun-ci|rebase|open-pr-from-branch|redispatch branch=<branch> -->` marker on the first line of their blocked comment (read only when it belongs to the current block and comes from the hive's own accounts, a trusted author or a known contributor), and the assignment prompt tells them to; the contributor relay keeps such a verdict on the `blocked` path instead of `needs-human`, so the sweep — not a person — answers it. The step must be all the report asks for; the covering pull request must close the issue and come from a trusted author or known contributor; and a pull request is opened only from an unprotected branch that names the issue and that the asking account itself pushed within the last day. Only what a person must physically do or decide — a secret, a certificate, a real call, a submission to an outside service — keeps the owner-action block.
+
+### Changed
+
+- The hive can now ask a person for a decision in five cases only (a security flag on a ready pull request, an outside contributor's ready pull request, issue triage, a choice the hive proposed, a pull request of a kind it may not merge) and handles everything else itself or reports it as stuck; the activity monitor shows a one-line health summary and each row offers two buttons and a three-entry menu. One rule (`pkg/askpolicy`, settings under `decisions.one_rule`) decides. It ships reporting only (`mode: report`, sweep `dry-run`): set `decisions.one_rule.mode: enforce` to turn it on, after which a one-time sweep can lift the hive's own `needs-human` where the rule does not ask. See `src/docs/one-decision-rule.md` ([#27691](https://github.com/hivecommons/hive/issues/27691)).
+
+### Fixed
+
+- In the simple workflow, an issue kept back because its worker turns are spent now says so, instead of showing a failure cooldown with an end time that passes while the issue is still offered to nobody ([#27715](https://github.com/hivecommons/hive/issues/27715)).
+- The hub settings block is no longer read by the contributor hub's background loops while a handler or a heartbeat callback writes it: writers change it in one step under a lock, two writers cannot lose each other's change, and readers take a whole copy (hivecommons/hive#27732).
+
 ## 2026-12-28 (v6.458.0)
 
 ### Added
