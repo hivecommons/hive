@@ -1,1 +1,0 @@
-- A contributor relay on the `litellm` backend (LiteLLM, OpenRouter, vLLM, llm-d) now reports the tokens its tasks used, so they show a cost in `hivectl hives audit` and count towards a monthly spending cap (hivecommons/hive#27183).

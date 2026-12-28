@@ -1,1 +1,0 @@
-- Golden-test the skin marketplace API shapes so the docs storefront can vendor them (#27003)

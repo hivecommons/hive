@@ -1,1 +1,0 @@
-- Owners can now say which model a router alias serves (Settings > Dashboard, `dashboard.effective_models.router_aliases`), so runs and pull requests already recorded under that alias are ranked under the real model ([#27170](https://github.com/hivecommons/hive/issues/27170)).

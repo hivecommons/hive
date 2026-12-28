@@ -1,1 +1,0 @@
-- `hivectl relay status` now says why it has no quota percentage: `quota.state` and `quota.cause` tell a signed-out AI tool from a first reading that is on its way, a reading that cannot be read and a model no quota window applies to; advertised as the `relay.status_quota_cause` capability ([#27207](https://github.com/hivecommons/hive/issues/27207)).

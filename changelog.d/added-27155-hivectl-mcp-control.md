@@ -1,1 +1,0 @@
-- `hivectl mcp` can now create, edit and delete saved relays and hives, and start, scale, drain and stop relays, so an AI client can manage your relays for you. Anything that ends work, can cost money, registers or deletes first shows what it would do and needs a second call (#27155).
