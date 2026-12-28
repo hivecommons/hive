@@ -24,7 +24,7 @@ which of those rules a component of the hive enforces, and which are advice.
 | Do not run `gh issue list` / `gh pr list` | `gh` wrapper, for that command (exempt: contributor agents, any agent listing its own items with `--author`, `gh pr list --state merged` without `--search`, and the exact open-PR lookup `hive-baseline-check.sh` makes) | see the next row; for `gh pr list`, also `read_surface.block_pr_listing` (proxy) |
 | Do not list open issues any other way (`gh api`, `curl`) | no, advice | `read_surface.block_issue_listing` (proxy) |
 | Do not list open pull requests with `gh api` or `curl` | no, advice | `read_surface.block_pr_listing` (proxy), exempting the exact `hive-baseline-check.sh` lookup |
-| Do not use `gh search` to find work | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items; `read_surface.block_pr_listing` refuses one confined to pull requests |
+| Do not use `gh search` to find work (a keyword lookup for a duplicate before filing is allowed unless the lane's policy forbids it) | no, advice | `read_surface.block_issue_listing` refuses an issue search without search terms, unless it is confined to pull requests or closed items; `read_surface.block_pr_listing` refuses one confined to pull requests |
 | Read only `project.repos` and `project.reference_repos` | no, advice | [`read_surface.block_unlisted_repos`](#blocking-reads-of-unlisted-repositories-for-a-lane) (proxy) |
 | Do not write above your ACMM mode | proxy and wrapper | |
 | Write only through the hive's relays | no, advice | [`write_surface.enforce`](github-write-surface.md#enforcing-the-write-surface) (proxy and wrapper) |
