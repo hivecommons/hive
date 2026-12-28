@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -1060,6 +1061,20 @@ func IsGitHubUpstreamUnavailable(s string) bool {
 		}
 	}
 	return false
+}
+
+// forgeUpstreamUnavailableRE matches the pkg/forge adapters' error text for a
+// Gitea, Forgejo or GitLab gateway-class answer: "<label> API <endpoint>
+// returned status 503: <body>". 500 is deliberately absent, as it is for
+// GitHub.
+var forgeUpstreamUnavailableRE = regexp.MustCompile(`\bAPI /\S* returned status 50[234]:`)
+
+// IsForgeUpstreamUnavailable reports whether s (an error string) is a
+// 502/503/504 answer from a non-GitHub forge: the counterpart of
+// IsGitHubUpstreamUnavailable for the pkg/forge adapters
+// (hivecommons/hive#27657).
+func IsForgeUpstreamUnavailable(s string) bool {
+	return forgeUpstreamUnavailableRE.MatchString(s)
 }
 
 // IsBenignMessage reports whether a raw log message is noise the generic
