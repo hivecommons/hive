@@ -187,22 +187,27 @@ func TestRow27285ReadsPRInProgressRedNotReviewPassed(t *testing.T) {
 	resp := consistencyApply(ciTruthRow27285())
 	it := resp.Items[0]
 	s := it.Simple
-	if s.Stage != simpleStagePR || s.Fact != simpleFactRed {
-		t.Fatalf("row = %+v, want %q with the fact %q, never Review · passed on a red head", *s, simpleStagePR, simpleFactRed)
+	// Its turns are spent, so it asks, in the one state that may: stuck.
+	if s.Stage != simpleStagePR || s.Fact != simpleFactStuck || s.stuckOn != simpleFactRed {
+		t.Fatalf("row = %+v, want %q with the fact %q on a red head, never Review · passed", *s, simpleStagePR, simpleFactStuck)
 	}
 	if it.CIActivity.State != "failing" || it.HumanGate.CI != gateCIRed {
 		t.Fatalf("ci = %q gate = %q, want failing / red", it.CIActivity.State, it.HumanGate.CI)
 	}
 	// The five turns are spent, so the row asks; the question says CI is red
 	// and names the failing tests, not that the review passed.
-	if !s.NeedsDecision || !strings.HasPrefix(s.Why, simpleRedLead+" (runtime-tests, test (dashboard 5/7), build-and-test and 2 more). ") {
-		t.Fatalf("why = %q (asks %v), want it to open with the red checks", s.Why, s.NeedsDecision)
+	if want := simpleWhyRedChecks + "runtime-tests and 4 more."; s.Why != want {
+		t.Fatalf("why = %q, want %q", s.Why, want)
 	}
-	if !strings.Contains(s.Why, fmt.Sprintf("%d worker turns ended here without a new commit", config.SimpleWorkflowMaxUnmovedTurns)) {
-		t.Fatalf("why = %q, want the spent turns kept", s.Why)
+	why := s.wholeWhy()
+	if !s.NeedsDecision || !strings.HasPrefix(why, simpleRedLead+" (runtime-tests, test (dashboard 5/7), build-and-test and 2 more). ") {
+		t.Fatalf("why = %q (asks %v), want it to open with the red checks", why, s.NeedsDecision)
 	}
-	if strings.Contains(s.Why, ghpkg.NativeQueuePolicyCheck) || strings.Contains(strings.ToLower(s.Why), "passed") {
-		t.Fatalf("why = %q: a policy verdict is not a failing check, and nothing passed", s.Why)
+	if !strings.Contains(why, fmt.Sprintf("%d worker turns ended here without a new commit", config.SimpleWorkflowMaxUnmovedTurns)) {
+		t.Fatalf("why = %q, want the spent turns kept", why)
+	}
+	if strings.Contains(why, ghpkg.NativeQueuePolicyCheck) || strings.Contains(strings.ToLower(why), "passed") {
+		t.Fatalf("why = %q: a policy verdict is not a failing check, and nothing passed", why)
 	}
 	if q := it.DecisionNeeded.Question; !strings.HasPrefix(q, simpleRedLead) {
 		t.Fatalf("decision question = %q, want the red checks first", q)
@@ -313,11 +318,11 @@ func TestNoRowReadsReviewOrMergeQueueWhileCIIsRed(t *testing.T) {
 					if s.Fact == simpleFactPassed || s.Fact == simpleFactTrainSlot || simpleReviewCountRE.MatchString(s.Fact) {
 						t.Errorf("%s: the fact is %q on a red head", name, s.Fact)
 					}
-					if s.Marker == "" && !s.Blocked && !strings.HasPrefix(s.Fact, simpleFactRed) && s.Fact != simpleFactConflicts && s.Fact != simpleFactFixOwed {
+					if s.Marker == "" && !s.Blocked && !strings.HasPrefix(s.Fact, simpleFactRed) && s.Fact != simpleFactConflicts && s.Fact != simpleFactFixOwed && s.Fact != simpleFactStuck {
 						t.Errorf("%s: fact %q, want %q", name, s.Fact, simpleFactRed)
 					}
-					if s.NeedsDecision && !strings.HasPrefix(s.Why, simpleRedLead) {
-						t.Errorf("%s: asks %q, want the question to say CI is red first", name, s.Why)
+					if s.NeedsDecision && !strings.HasPrefix(s.wholeWhy(), simpleRedLead) {
+						t.Errorf("%s: asks %q, want the question to say CI is red first", name, s.wholeWhy())
 					}
 				}
 			}
@@ -337,8 +342,8 @@ func TestGreenRowsKeepTheirReviewAnswer(t *testing.T) {
 	asks := consistencyPR(trackerNumberNeedsDecision, "passing", reviewStateHumanDecision)
 	asks.NeedsHuman, asks.WaitingOnYou, asks.WaitKind = true, true, waitKindOther
 	asks.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
-	if s := consistencyApply(asks).Items[0].Simple; s.Stage != simpleStageReview || s.Fact != simpleFactAsksPerson || !s.NeedsDecision || strings.HasPrefix(s.Why, simpleRedLead) {
-		t.Fatalf("sign-off on a green head = %+v, want Review · asks a person, with no word about red CI", *s)
+	if s := consistencyApply(asks).Items[0].Simple; s.Stage != simpleStageReview || s.Fact != simpleFactPassed || !s.NeedsDecision || strings.HasPrefix(s.Why, simpleRedLead) {
+		t.Fatalf("sign-off on a green head = %+v, want Review · passed and an ask, with no word about red CI", *s)
 	}
 }
 
@@ -374,8 +379,9 @@ func TestSpentRedHeadAsksWithTheFailingChecksNamed(t *testing.T) {
 	items := []StageTrackerItem{it}
 	s.stageTrackerApplyWorkerFindings(items, time.Now())
 	row, _ := stageTrackerResolveRow(items[0])
-	if row.Stage != simpleStagePR || row.Fact != simpleFactRed || !row.NeedsDecision || row.Why != want {
-		t.Fatalf("row = %+v, want %q · %q asking %q", row, simpleStagePR, simpleFactRed, want)
+	// A spent red head asks in the one state that may: stuck, on its red checks.
+	if row.Stage != simpleStagePR || row.Fact != simpleFactStuck || row.stuckOn != simpleFactRed || !row.NeedsDecision || row.Why != want {
+		t.Fatalf("row = %+v, want %q · %q on a red head asking %q", row, simpleStagePR, simpleFactStuck, want)
 	}
 }
 
