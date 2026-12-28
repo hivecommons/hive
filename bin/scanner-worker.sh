@@ -30,14 +30,19 @@
 # posture `just contribute-hive claude local` gives the relay, granted on the
 # workspace, this worker's agent cwd, the build cache and this worker's state
 # directory. Inside the contributor container and in broker mode the
-# deployment is the boundary and the flags stay off. So for ROLE=scanner this
-# poll defaults to every source wherever the turn is confined (sandbox,
-# container, broker) and to the lane-only sources below where it is not (a
-# custom HIVE_SCANNER_AGENT_CMD, another binary, a host the sandbox cannot
-# run on, the operator's opt-out), leaving issue_lane to a relay pool there.
-# HIVE_SCANNER_REST_SOURCES widens or narrows it by hand either way. Every
-# other role's lane is served by this poll alone, so those roles default to
-# `*`.
+# deployment is the boundary and the flags stay off. So this poll defaults to
+# every source wherever the turn is confined (sandbox, container, broker) and
+# leaves issue_lane to a relay pool where it is not (a custom
+# HIVE_SCANNER_AGENT_CMD, another binary, a host the sandbox cannot run on,
+# the operator's opt-out). ROLE=scanner narrows to the lane-only sources
+# below; any other role that may sit on an issue lane (quality, guide, ...)
+# narrows to every source EXCEPT issue_lane — the same fail-closed rule held
+# by the row's source rather than the role's name, because the launcher's
+# `serves-issues` preflight (bin/clanker-run.sh) answered for its own
+# environment and this resolution can disagree (a tmux start inherits the
+# tmux server's environment; a probe that passed at the preflight can fail
+# on a later restart). HIVE_SCANNER_REST_SOURCES widens or narrows it by
+# hand either way.
 #
 # Priority is the hive's. The lane arrives already ranked, and this worker
 # keeps the hive's priority tiers (end_user, priority_tier) in ARRAY ORDER. It
@@ -70,6 +75,9 @@
 #   scanner-worker.sh status
 #   scanner-worker.sh gate
 #   scanner-worker.sh lane           print the lane the hive currently offers
+#   scanner-worker.sh serves-issues  exit 0 when this worker, as configured,
+#                                    takes issue_lane rows with a confined
+#                                    turn (bin/clanker-run.sh asks), else 1
 #
 # Configuration (sourced in order, later wins):
 #   $HIVE_SCANNER_CONFIG (default ~/.config/hive/scanner-worker.env)
@@ -109,8 +117,14 @@
 #                                turn is then confined the way the relay's
 #                                local mode confines it and the two channels
 #                                collapse into this one. Every role other
-#                                than scanner defaults to `*` (no websocket
-#                                shares its lane).
+#                                than scanner defaults to `*` where its turn
+#                                is confined and to every source EXCEPT
+#                                `issue_lane` where it is not (the scanner's
+#                                rule verbatim: no issue row without a
+#                                boundary), so a role on an issue lane
+#                                (quality, guide, ...) fails closed there
+#                                instead of running public issue text
+#                                unconfined.
 #   HIVE_SCANNER_AGENT_SANDBOX   `1` (default) launches the default agent
 #                                turn (no HIVE_SCANNER_AGENT_CMD, claude
 #                                binary, a host — not the contributor
@@ -491,20 +505,33 @@ resolve_agent_sandbox
 # way (sandbox on) or already behind a deployment boundary (container,
 # broker), every source is the default and the two channels collapse into
 # this one. With no boundary — a custom launch command, another binary, a
-# host the sandbox cannot run on, the operator's opt-out — the scanner's
-# default stays the lane-only list, leaving public issue text to a relay
-# pool: the hub's one-issue and one-fixer rules, not a client-side allowlist,
-# keep a relay and this worker off the same item either way.
+# host the sandbox cannot run on, the operator's opt-out — the default drops
+# issue_lane, leaving public issue text to a relay pool: the hub's one-issue
+# and one-fixer rules, not a client-side allowlist, keep a relay and this
+# worker off the same item either way. The scanner narrows to the lane-only
+# list; every other role gets one fixed list of every source except
+# issue_lane, so a role on an issue lane (quality, guide, ...) fails
+# closed on issue rows the same way — the narrowing is held by the row's
+# source, not the role's name, because the launcher's `serves-issues`
+# preflight (bin/clanker-run.sh) answered for its own environment and this
+# resolution can disagree: a tmux start inherits the tmux server's
+# environment, and a probe that passed at the preflight can fail on a later
+# restart.
 REST_SOURCES_DEFAULT="*"
-if [[ "$ROLE" == "scanner" && "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
-  REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim"
+if [[ "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
+  if [[ "$ROLE" == "scanner" ]]; then
+    REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim"
+  else
+    REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim,review_queue,adjudication_queue,ci_queue,cadence"
+  fi
 fi
 REST_SOURCES="${HIVE_SCANNER_REST_SOURCES:-$REST_SOURCES_DEFAULT}"
 # An operator who widens to every source by hand while no boundary surrounds
 # the turn gets one warning, not a refusal: the pin is deliberate and may sit
 # in front of a boundary this worker cannot see (a custom launch command, a
-# disposable host).
-if [[ "$ROLE" == "scanner" && "$REST_SOURCES" == "*" ]] \
+# disposable host). Every role's unconfined default is narrowed above, so a
+# `*` seen here is always that pin.
+if [[ "$REST_SOURCES" == "*" ]] \
   && [[ "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
   log "HIVE_SCANNER_REST_SOURCES='*' with no boundary around this worker's agent turn: issue turns run unconfined on public issue text (a custom HIVE_SCANNER_AGENT_CMD may confine its own turns — this worker cannot see it)"
 fi
@@ -1105,9 +1132,9 @@ build_prompt() {
     return
   fi
   cat <<PROMPT
-You are the hive scanner agent running as a local Clanker worker.
+You are the hive ${ROLE} agent running as a local Clanker worker.
 
-Read the scanner policy at ${POLICY} and follow it, with these substitutions:
+Read the ${ROLE} policy at ${POLICY} and follow it, with these substitutions:
 the hive already selected and claimed this item, so you work exactly one item
 and take no other work; and the claim is held by this worker, which releases it
 when your turn ends.
@@ -1221,8 +1248,12 @@ PROMPT
 
 run_agent() {
   local prompt="$1" rc=0
-  # The token is for the worker's own gate, lane and claim calls. Never hand it
-  # to the agent.
+  # The tokens are for the worker's own gate, lane and claim calls. Never hand
+  # them to the agent: this worker's (HIVE_SCANNER_TOKEN*) and the reviewer
+  # one a machine running the farm or bin/clanker-run.sh beside it can export
+  # (HIVE_REVIEWER_TOKEN*) are both stripped — an issue turn reads public
+  # text, and the farm strips the same names for the lane agent it hands a
+  # turn to.
   #
   # The agent runs as a background job that the worker waits on, not in the
   # foreground: bash defers a trapped signal until a foreground command ends,
@@ -1236,7 +1267,9 @@ run_agent() {
   # the sandbox's roots and build-cache redirects (resolve_agent_sandbox),
   # present only when the default launch runs confined.
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+      -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
+      ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
       "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
     agent_attribution_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
@@ -1266,11 +1299,13 @@ run_agent() {
     # $! the launched process itself, not a wrapper subshell.
     if [[ "$AGENT_SANDBOX" == "1" && -n "${HIVE_AGENT_CWD:-}" ]]; then
       ( cd "$HIVE_AGENT_CWD" && exec env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+        -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
         ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
         "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
         ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" ) &
     else
       env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+        -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
         ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
         "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
         ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" &
@@ -2010,7 +2045,16 @@ lane_print() {
 }
 
 usage() {
-  sed -n '2,80p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,88p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# serves_issues: would this worker, as configured, claim issue_lane rows (public
+# issue text) AND run that turn behind a boundary? The launcher moves an issue
+# role off the sandboxed relay only on a yes. Reads no token and no hive.
+serves_issues() {
+  local allow=",${REST_SOURCES//[[:space:]]/},"
+  [[ "$allow" == *",*,"* || "$allow" == *",${LANE_SOURCE_ISSUE},"* ]] || return 1
+  [[ "$AGENT_SANDBOX" == "1" ]] || agent_turn_confined
 }
 
 main() {
@@ -2029,6 +2073,7 @@ main() {
     stop) stop_worker ;;
     status) status_worker ;;
     lane) lane_print ;;
+    serves-issues) serves_issues ;;
     gate)
       load_token || exit 1
       if gate_check; then

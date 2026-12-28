@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.445.1)
+
+### Changed
+
+- An Activity Monitor row says what it wants from you: *You: approve or send back* with **Approve and merge**, **Send back** and **Let hive decide**, one *Why you: …* line under its title, or a grey *Waiting for sam* with nothing to press when the review's question names somebody else ([#27276](https://github.com/hivecommons/hive/issues/27276)).
+
 ## 2026-12-27 (v6.445.0)
 
 ### Added
