@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.450.2)
+
+### Fixed
+
+- A person's pull request on a `renovate/` branch is no longer re-run as a bot's, and `governor.labels.stage.adoption.ask_wait` gives the `maintainer_policy: ask` question its own deadline (`"0"` waits for an answer). Bot re-runs still need `auto_merge.ci_rerun.enabled` (off by default) and the `ci_rerun` write-back label rule ([#27407](https://github.com/hivecommons/hive/issues/27407)).
+
 ## 2026-12-28 (v6.450.1)
 
 ### Fixed
