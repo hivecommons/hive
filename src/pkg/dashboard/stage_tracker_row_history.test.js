@@ -25,7 +25,7 @@ const ctx = vm.createContext({
   stageTrackerMotion: () => '',
   STAGE_TRACKER_MOTION_STATIC: '', STAGE_TRACKER_MOTION_ACTIVE: 'active',
   stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number, stageTrackerRefOf: it => '#' + it.number,
-  stageTrackerSoakLeft: () => '', stageTrackerIcon: () => '<svg class="stub-icon"></svg>', stageTrackerRowTrain: () => null, stageTrackerPreparationRowInfo: () => null,
+  stageTrackerSoakLeft: () => '', stageTrackerIcon: (key, cls) => '<svg class="' + cls + '" data-icon="' + key + '"></svg>', stageTrackerRowTrain: () => null, stageTrackerPreparationRowInfo: () => null,
   stageTrackerPRIssueSlot: () => ({ number: 0, text: '' }), stageTrackerPRRef: () => '', stageTrackerTitleHtml: () => '', stageTrackerBasePillHtml: () => '', stageTrackerIssueLeadIcon: () => '',
   stageTrackerHeadColsHtml: () => '', stageTrackerNotesButtonHtml: () => '', stageTrackerNotesPanelHtml: () => '', hamNotesCtx: () => null, stageTrackerRowPRKeys: () => '', stageTrackerRowToolsHtml: () => '',
   agentNowClockTime: ms => 'CLOCK ' + new Date(ms).toISOString().slice(11, 16),
@@ -111,7 +111,7 @@ test('typed text is cut to the cap and escaped', () => {
 test('the details control no longer wears the history mark', () => {
   const html = simple(row({ action_history: HISTORY }));
   const more = /<button type="button" class="ham-simple-more"[^>]*>([^]*?)<\/button>/.exec(html)[1];
-  assert.match(more, /ham-details-ico/);
+  assert.match(more, /ham-details-caret/);
   assert.doesNotMatch(more, /ham-history-ico/);
   assert.equal((html.match(/ham-history-ico/g) || []).length, 1, 'the clock-and-arrow appears once, beside the age');
 });

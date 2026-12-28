@@ -1731,6 +1731,7 @@
     .ham-row-history:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
     .ham-row-history .ham-history-ico { width: 11px; height: 11px; }
     .config-tooltip-portal.ham-row-history-tip { width: min(26rem, calc(100vw - 16px)); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
+    .ham-details-caret { font-size: var(--fs-xs); line-height: 1; }
     .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier { display: block; }
     .ham-row-history-head, .ham-row-history-by { font-weight: 600; }
     .ham-row-history-head { margin-bottom: var(--sp-1); }
@@ -30629,15 +30630,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_ROW_HISTORY_HOURS_PER_DAY = 24;
     // Hours shown as hours before the line switches to days.
     const STAGE_TRACKER_ROW_HISTORY_HOURS_MAX = 48;
-    const STAGE_TRACKER_ROW_HISTORY_ICON_PATH = '<path d="M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.83L2 5.33"/><path d="M2 2v3.33h3.33"/><path d="M8 4.67V8l2.67 1.33"/>';
-    // The Simple row's "show details" control wears a plain chevron, so the
-    // clock-and-arrow means history in one place only.
-    const STAGE_TRACKER_ROW_DETAILS_ICON_PATHS = { closed: '<path d="M4 6l4 4 4-4"/>', open: '<path d="M4 10l4-4 4 4"/>' };
-    function stageTrackerRowHistorySvg(cls, body) {
-      return `<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-    }
+    // The Simple row's "show details" control wears a plain caret, as the
+    // tracker's other folds do, so the clock-and-arrow means history in one
+    // place only.
+    const STAGE_TRACKER_ROW_DETAILS_CARETS = { closed: '▾', open: '▴' };
     function stageTrackerRowDetailsIconHtml(open) {
-      return stageTrackerRowHistorySvg('ham-ico ham-details-ico', open ? STAGE_TRACKER_ROW_DETAILS_ICON_PATHS.open : STAGE_TRACKER_ROW_DETAILS_ICON_PATHS.closed);
+      return `<span class="ham-details-caret" aria-hidden="true">${open ? STAGE_TRACKER_ROW_DETAILS_CARETS.open : STAGE_TRACKER_ROW_DETAILS_CARETS.closed}</span>`;
     }
     // Pure: the row's history. entries are the lines to draw, oldest first;
     // earlier counts older ones not drawn; total is both.
@@ -30665,7 +30663,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The time in the viewer's own zone, with the date when it is not today.
     function stageTrackerRowHistoryClock(ms, nowMs) {
       if (typeof agentNowClockTime === 'function') return agentNowClockTime(ms, nowMs);
-      return new Date(ms).toLocaleString();
+      return typeof formatDashboardDateTime === 'function' ? formatDashboardDateTime(ms) : new Date(ms).toISOString();
     }
     function stageTrackerRowHistoryClip(text) {
       const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim());
@@ -30690,7 +30688,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const earlier = h.earlier ? `<span class="ham-row-history-earlier" role="listitem">${h.earlier} earlier action${h.earlier === 1 ? '' : 's'} not listed</span>` : '';
       const lines = h.entries.map(e => stageTrackerRowHistoryLineHtml(e, nowMs)).join('');
       // title="" keeps the age cell's own hover text from showing under the list.
-      return `<button type="button" class="ham-row-history config-tip-host" data-ux-tier="beginner" title="" data-action="hamRowHistoryToggle" data-arg-types="t" data-stop="1" data-ham-row-history="${h.total}" aria-label="${esc(stageTrackerRowHistoryLabel(h.total))}">${stageTrackerRowHistorySvg('ham-ico ham-history-ico', STAGE_TRACKER_ROW_HISTORY_ICON_PATH)}<span class="config-tooltip ham-row-history-tip" role="tooltip"><span class="ham-row-history-head">${esc(stageTrackerRowHistoryLabel(h.total))}</span><span class="ham-row-history-list" role="list">${earlier}${lines}</span></span></button>`;
+      return `<button type="button" class="ham-row-history config-tip-host" data-ux-tier="beginner" title="" data-action="hamRowHistoryToggle" data-arg-types="t" data-stop="1" data-ham-row-history="${h.total}" aria-label="${esc(stageTrackerRowHistoryLabel(h.total))}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}<span class="config-tooltip ham-row-history-tip" role="tooltip"><span class="ham-row-history-head">${esc(stageTrackerRowHistoryLabel(h.total))}</span><span class="ham-row-history-list" role="list">${earlier}${lines}</span></span></button>`;
     }
     // A tap or click: open the list, or close it when this icon has it open.
     // Hover and keyboard focus are the shared portal's own.
