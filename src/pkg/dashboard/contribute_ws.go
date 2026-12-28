@@ -1810,8 +1810,14 @@ type ContributeWSHub struct {
 	// function's synthetic retry timestamp instead, which is not a sign and
 	// can lie in the future); itemActivity overrides the forge read in
 	// tests, nil means deps.GHClient.
-	workSignsMu  sync.Mutex
-	workSigns    map[string]time.Time
+	workSignsMu sync.Mutex
+	workSigns   map[string]time.Time
+	// workSeen is the newest sign of work the forge really showed per claim,
+	// for the tracker row (stage_tracker_claim_progress.go): never the retry
+	// timestamp workSigns may hold. workLooked is when the hive last read
+	// the issue for one. Both guarded by workSignsMu.
+	workSeen     map[string]claimWorkSeen
+	workLooked   map[string]time.Time
 	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
 	// workQuestions is what the hive asked quiet workers (work_question.go).
 	workQuestions workQuestionState

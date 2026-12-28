@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.4)
+
+### Changed
+
+- The hive image bundles Quorum v0.8.0 (was v0.7.5), so `meetings.transcribe_model` and `meetings.tts_model` now reach a bundle that reads them: an operator whose transcription or TTS URL is an OpenAI-compatible gateway in front of a local model can name that model. The release also brings Quorum's join notice (hive keeps it off and posts its own consent notice), `GET /readyz`, the schedule tools and the Discord audio-path rewrite, checked end to end with the betty-sim realistic batteries before the release. Six new non-secret Quorum settings now pass from hive's environment to the Quorum pod: `QUORUM_DISCORD_COMMAND_NAME`, `QUORUM_DISCORD_GATEWAY_GRACE_S`, `QUORUM_MAX_MEETINGS`, `QUORUM_METRICS_WATCH_S`, `QUORUM_SCHEDULE_MAX_PENDING` and `QUORUM_VEXA_RESYNC_RETRY_MS`. A hive that set `meetings.quorum.binary` to run a newer bundle by hand should remove that override once it runs this image, because the override keeps winning over the image ([#27113](https://github.com/hivecommons/hive/issues/27113)).
+
+## 2026-12-28 (v6.453.3)
+
+### Fixed
+
+- A hive owner can now publish an Inception (spek) session whose branch changes a file under `.github/workflows/`, as long as the session was never shared and never used by anyone but a hive owner, the hive has only ever had hive owners' sessions, and the branch was moved only from the session's own clean worktree. Any other publish, including from a hive that still lists a session from before this release or from a clone made before it, still uses the contributor tier, and GitHub's refusal of a workflow file now says what to do next. The publish audit and the push log now name the token tier each push used, so a workflow push can be found afterwards ([#26981](https://github.com/hivecommons/hive/issues/26981)).
+- A worker now finishes a complete draft pull request that the hive or its own login opened by adding its results and marking it ready, even when it may not push to the branch; the `gh` wrapper refuses `gh pr ready` on another author's draft and on a held, draft-first or fact-checked one. An issue with a hive task's open draft is no longer parked as left without a pull request ([#27621](https://github.com/hivecommons/hive/issues/27621)).
+- The dashboard keeps each section's last good content while the hive restarts or warms up, instead of collapsing every section the moment a status frame arrives with empty lists and throwing the reader from deep in the page back to the top; a genuinely empty list from a ready hive still renders as empty ([#27643](https://github.com/hivecommons/hive/issues/27643)).
+
 ## 2026-12-28 (v6.453.2)
 
 ### Fixed

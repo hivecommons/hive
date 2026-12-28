@@ -7,7 +7,8 @@ import (
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
-// "passed" means the review approved. A verdict that asks a person says so,
+// "passed" means the review approved or left the decision to a person: the
+// pill says who is asked, the chevron what the review did (hivecommons/hive#27631),
 // and a check the hive is re-running is CI, not a fix somebody owes.
 func TestStageTrackerChevronSaysWhoIsNext(t *testing.T) {
 	const question = "@owner should confirm that the site declines analytics?"
@@ -36,8 +37,8 @@ func TestStageTrackerChevronSaysWhoIsNext(t *testing.T) {
 		stage, fact string
 		asks        bool
 	}{
-		{"the verdict asks a person", ask(85, "passing", reviewStateHumanDecision, question), simpleStageReview, simpleFactAsksPerson, true},
-		{"the verdict asks and recorded no question", ask(85, "passing", reviewStateHumanDecision, ""), simpleStageReview, simpleFactAsksPerson, true},
+		{"the verdict asks a person", ask(85, "passing", reviewStateHumanDecision, question), simpleStageReview, simpleFactPassed, true},
+		{"the verdict asks and recorded no question", ask(85, "passing", reviewStateHumanDecision, ""), simpleStageReview, simpleFactPassed, true},
 		{"a person answered that verdict", answered, simpleStageReview, simpleFactPassed, false},
 		{"approved, and a person is needed for something else", approved, simpleStageReview, simpleFactPassed, true},
 		{"the hive re-runs a check that still reads red", rerun("failing", reviewStateApproved), simpleStageCI, simpleFactRerunning, false},
@@ -64,8 +65,13 @@ func TestStageTrackerChevronDrawsWhoIsNext(t *testing.T) {
 const assert = require('assert');
 const say = (stage, fact, opts) => stageTrackerSimpleLabel({ stage, fact }, {}, 0, opts).words;
 assert.deepStrictEqual([
-  say('Review', 'asks a person'), say('Review', 'asks a person', { work: 'waiting' }), say('Review', 'passed'), say('Review', 'filed for help'), say('Review', '2/5'),
-  say('CI', 're-running a check'), say('CI', '13/30'), say('CI', ''), say('CI', 'asks a person'),
-], ['Review · asks a person', 'Review · asks a person', 'Review · passed', 'Review · filed for help', 'Review · 2/5', 'CI · re-running a check', 'CI · 13/30', 'CI', 'CI']);
+  say('Review', 'changes requested'), say('Review', 'fix pushed', { work: 'waiting' }), say('Review', 'passed'), say('Review', 'filed for help'), say('Review', '2/5'),
+  say('Review', '', { work: 'waiting' }), say('Review', '2/5', { work: 'waiting' }), say('Review', 'asks a person'),
+  say('PR in progress', 'changes requested'), say('PR in progress', 'stuck: needs you', { work: 'waiting' }), say('PR in progress', 'fix owed', { work: 'waiting' }),
+  say('CI', 're-running a check'), say('CI', '13/30'), say('CI', ''), say('CI', 'passed'),
+], ['Review · changes requested', 'Review · fix pushed', 'Review · passed', 'Review · filed for help', 'Review · 2/5',
+  'Review', 'Review · 2/5', 'Review',
+  'PR in progress · changes requested', 'PR in progress · stuck: needs you', 'PR waiting',
+  'CI · re-running a check', 'CI · 13/30', 'CI', 'CI']);
 `)
 }

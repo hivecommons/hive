@@ -28,7 +28,9 @@ func updateCIRerunSettings(current config.CIRerunConfig, enabled *bool, maxPerHe
 // differs between two blocks.
 func changedCIRerunKeys(prev, next config.CIRerunConfig) []string {
 	var keys []string
-	if prev.IsEnabled() != next.IsEnabled() {
+	// Unset to false reads "off" both times, and still stops the re-run a
+	// worker asked for: that is a change (hivecommons/hive#27632).
+	if prev.IsEnabled() != next.IsEnabled() || prev.NoChangeIsEnabled() != next.NoChangeIsEnabled() {
 		keys = append(keys, "enabled")
 	}
 	if prev.EffectiveMaxPerHead() != next.EffectiveMaxPerHead() {
