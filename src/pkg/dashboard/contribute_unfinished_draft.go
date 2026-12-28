@@ -60,6 +60,9 @@ type unfinishedDraft struct {
 	Branch string
 	// HeldBy is who is fixing the draft now (unfinishedDraftHeld).
 	HeldBy string
+	// QuietAt is when a draft that is too fresh goes on offer
+	// (unfinishedDraftFresh); zero when its last update is not known.
+	QuietAt time.Time
 }
 
 // unfinishedDraftVerdict is what the hand-out does with an issue.
@@ -208,6 +211,9 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 		return nil, unfinishedDraftNone, nil
 	}
 	if facts.UpdatedAt.IsZero() || now.Sub(facts.UpdatedAt) < unfinishedDraftQuietFor {
+		if !facts.UpdatedAt.IsZero() {
+			draft.QuietAt = facts.UpdatedAt.Add(unfinishedDraftQuietFor)
+		}
 		return draft, unfinishedDraftFresh, nil
 	}
 	if !h.contributorCanPush(repoFull, username) {

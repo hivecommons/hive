@@ -206,8 +206,9 @@ func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item, prio *g
 // rotationReworkAcrossRoles adds to a pull request's rework the other roles
 // with a more preferred model than rank, and which of their idle relays could
 // push the fix. A lane whose items are issues lists every returned pull
-// request; a relay with no role is served from the fix queue only, so it
-// counts when the item is queued. It may read GitHub (takeableFixes): call it
+// request; a relay with no role is served from the fix queue, or handed a
+// stale draft as its issue, so it counts when queued says one of the two
+// holds. It may read GitHub (takeableFixes): call it
 // outside the turn-keeper's lock. ctx bounds every read the probe makes, so
 // one deadline covers a whole pass of them; a relay not read in time counts
 // as unable to push, exactly as a PR not read in time counts as untakeable.
@@ -770,7 +771,13 @@ func (s *Server) laneRotationItem(ctx context.Context, role, model, repo string,
 		it := fixqueue.Item{Repo: repo, Number: number, Author: author, HeadSHA: s.lanePRHead(ctx, repo, number)}
 		probeCtx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
 		defer cancel()
-		hub.rotationReworkAcrossRoles(probeCtx, &item, role, s.modelPreferenceRank(model), it, hub.fixQueueHolds(it.Key()))
+		queued := hub.fixQueueHolds(it.Key())
+		if !queued && hub.draftOfferedAsIssue(repo, number) {
+			// A relay with no role can take the draft as its issue. A lent key
+			// does not count: it cannot finish a draft (takeableFixes).
+			queued, it.Cause.Signature = true, finishDraftReason
+		}
+		hub.rotationReworkAcrossRoles(probeCtx, &item, role, s.modelPreferenceRank(model), it, queued)
 	}
 	return item
 }
