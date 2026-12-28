@@ -690,6 +690,9 @@
         const data = await res.json();
         if (seq !== _configLoadSeq) return false;
         _configState.data = data;
+        // What the server holds, kept to compare a save against, and whether
+        // the hive can store a change right now (hivecommons/hive#27678).
+        if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, data);
         _settingsSearch.index = null;
       } catch (err) {
         if (seq !== _configLoadSeq) return false;

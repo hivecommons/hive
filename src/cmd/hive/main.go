@@ -4874,6 +4874,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		b.syncConfigContradictionAlerts()
 	})
 	b.dashSrv.SetSkipReloadFunc(b.configWatcher.SkipNext)
+	// A settings save that did not reach the boot source is answered as not
+	// saved; the config is then re-read from disk so the dashboard shows the
+	// stored values, not the ones that were asked for (hivecommons/hive#27678).
+	b.dashSrv.SetReloadConfigFromDiskFunc(func() error {
+		newCfg, err := b.loadConfigFromDisk()
+		if err != nil {
+			return err
+		}
+		b.submitConfigReload(newCfg)
+		return nil
+	})
 	// A save that refuses to overwrite a file edited on disk asks for a
 	// reload, so the edit reaches memory even if no watch event arrived
 	// (hivecommons/hive#19561).
