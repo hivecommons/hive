@@ -14,6 +14,13 @@ const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
 
+// The dashboard's preference helper as shipped (js/dashboard-prefs.js), over
+// the given storage: the agent tree keeps its folds through it.
+const PREFS_SRC = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'dashboard-prefs.js'), 'utf8');
+function prefsOn(storage) {
+  return new Function('window', PREFS_SRC + '\nreturn hivePrefs;')({ localStorage: storage, sessionStorage: storage });
+}
+
 function extractFunction(text, name) {
   let start = text.indexOf('async function ' + name + '(');
   if (start === -1) start = text.indexOf('function ' + name + '(');
@@ -35,6 +42,14 @@ function extractConst(text, name) {
   return m[0];
 }
 
+// The "All agents" tree helpers (#27652) the shipped ocUpdateSidebarAgents
+// builds its sections with: one marked block of constants and functions.
+function agentTreeHelpers(text) {
+  const m = text.match(/\/\/ agent tree helpers begin\n([\s\S]*?)\/\/ agent tree helpers end/);
+  assert.ok(m, 'agent tree helpers not found');
+  return m[1];
+}
+
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -51,6 +66,7 @@ const FUNCS = [
   'clankerRosterClock', 'clankerRosterAge', 'clankerRosterFreshness', 'ocPollClankerRoster',
   'ocTickClankerRosterFreshness', 'ocStartClankerRosterPoll', '_clankerItemMetaHTML', '_clankerInstanceMetaHTML',
   '_clankerGroupKey', '_clankerSinceMs', '_clankerRowGroups', '_clankerItemsText', '_sidebarClankerAgents',
+  'clankerRosterTaskAgents', '_sidebarClankerTaskAgents',
   '_sidebarUnregisteredClankerRoles', '_clankerPersistKey', '_clankerDomKey', '_clankerSafeURL',
   '_clankerActiveItemURL', '_clankerActiveItemHTML', '_clankerInstanceHTML', '_sidebarDoctors',
   // The shipped ocUpdateSidebarAgents also renders the governor's cadence
@@ -88,9 +104,11 @@ function page(options) {
       addEventListener(name, fn) { listeners[name] = fn; },
     },
     localStorage: { getItem() { return null; }, setItem() {} },
+    hivePrefs: prefsOn({ getItem() { return null; }, setItem() {} }),
     esc,
     escapeHtml: esc,
     safeJsonParse: () => collapsed,
+    allOpen: collapsed,
     // The drain and cadence markers format their deadline through the
     // dashboard's own formatter; a fixed stand-in keeps the test independent
     // of the runner's time zone (same stand-in as sidebar_clanker_group.test.js).
@@ -121,6 +139,10 @@ function page(options) {
   vm.runInNewContext(['let _drainRowsDrained = false;'].concat(
     CONSTS.map(n => extractConst(html, n)),
     FUNCS.map(n => extractFunction(html, n)),
+    agentTreeHelpers(html),
+    // Every heading of the tree open, whatever its default: the later
+    // declaration replaces the shipped reader for this page only.
+    'function agentTreeFoldsRead() { return allOpen; }',
     'const OC_NAV_AVATAR_PX = 18;',
     'this.api = { state: _clankerRoster, poll: ocPollClankerRoster, tick: ocTickClankerRosterFreshness, start: ocStartClankerRosterPoll,' +
     ' freshness: clankerRosterFreshness, clockOf: clankerRosterClock, age: clankerRosterAge, nowMs: clankerRosterNowMs,' +

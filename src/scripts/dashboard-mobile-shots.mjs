@@ -47,6 +47,8 @@ const CHROME_CANDIDATES = [
   'chromium',
 ].filter(Boolean);
 const DEBUG_PORT = 9235;
+// Where the dashboard keeps "the place a reload returns to", per tab.
+const RELOAD_PLACE_KEYS = ['hive.tracker.place', 'hive.dashboard.place'];
 const STARTUP_RETRIES = 80;
 const STARTUP_DELAY_MS = 250;
 const PAGE_SETTLE_MS = 1500;
@@ -452,9 +454,12 @@ async function main() {
     await send('Runtime.enable');
     // Every load here is a first visit. The tab is reused, so without this the
     // tracker would go back to the row of the previous load (#27352) and hold
-    // it there against the probes, which scroll without any reader input.
+    // it there against the probes, which scroll without any reader input. The
+    // page of fixed-size sections keeps its place under a key of its own
+    // (js/page-place.js, #27640): left in, a load at one viewport started
+    // scrolled to where the previous viewport's probes had ended.
     await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: "try { sessionStorage.removeItem('hive.tracker.place'); } catch (_) {}",
+      source: `try { for (const key of ${JSON.stringify(RELOAD_PLACE_KEYS)}) sessionStorage.removeItem(key); } catch (_) {}`,
     });
     // Headless input must own focus for native focusin and keyboard delivery.
     await send('Page.bringToFront');

@@ -36,6 +36,7 @@ func (s *Server) handleBackendsPolicyPut(w http.ResponseWriter, r *http.Request)
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
 	}
+	noteUnknownSettingsFields(r, raw, &body)
 	cfg := s.deps.Config
 	if cfg == nil {
 		jsonError(w, "config unavailable", http.StatusInternalServerError)

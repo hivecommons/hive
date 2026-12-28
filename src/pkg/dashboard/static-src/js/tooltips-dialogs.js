@@ -175,7 +175,12 @@
     document.addEventListener('focusin', (e) => configTooltipFocusIn(e.target));
     document.addEventListener('focusout', (e) => configTooltipFocusOut(e.target, e.relatedTarget));
     document.addEventListener('click', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target)) hideConfigTooltip(); });
-    window.addEventListener('scroll', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target)) hideConfigTooltip(); }, true);
+    // The Activity Monitor's view pin scrolls its box to keep the rows where
+    // they are when the list changes (tracker-view-pin.js): the row, and a
+    // tooltip or history list open on it, did not move, so that scroll is
+    // not a reason to close.
+    const configTooltipPinScroll = () => typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling();
+    window.addEventListener('scroll', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target) && !configTooltipPinScroll()) hideConfigTooltip(); }, true);
     window.addEventListener('resize', () => { if (configTooltipIsOpen()) hideConfigTooltip(); });
 
     // ── Event delegation for actions with user-controlled data ──
@@ -263,6 +268,7 @@
         case 'ocRemoveSidebarGroup': ocRemoveSidebarGroup(el.dataset.group); break;
         case 'ocToggleSidebarGroup': ocToggleSidebarGroup(el); break;
         case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;
+        case 'ocToggleAgentTreeNode': ocToggleAgentTreeNode(el); break;
         case 'ocClankerAuthorize': ocClankerAuthorize(el); break;
         case 'ocClankerBlock': ocClankerBlock(el); break;
         case 'switchConfigTab': switchConfigTab(el.dataset.tab || el.dataset.arg0); break;

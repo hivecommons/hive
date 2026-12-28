@@ -495,6 +495,8 @@ Presence is **display only** — with one exception. A presence record is never 
 
 The **All agents** rows are read from `GET /api/clankers/roster`, which the dashboard polls every 5 seconds on its own, apart from the status payload. The answer is built at request time from three live records: the websocket hub's connections and the tasks dispatched to each (relay rows), the presence table (external rows), and the lane claim ledger. It reads no status snapshot and calls no forge, so it stays fast while `/api/status` is slow. An instance leaves the roster when it signs off, when its heartbeat lifetime lapses, or as soon as its socket closes, and a group's `xN` is the number of rows under it.
 
+A relay that connects without a role is task-driven: it takes whatever task the hive offers. Such a session holds no lane claim, so the hub's own dispatch record says what it holds. The same answer lists these sessions apart from the role rows, as `task_agents` with `task_count`, and the left menu draws them under **ClankeRs with tasks**, one heading per person. A session is listed while it is signed in and its heartbeat is current, the same rule as a role row.
+
 Each instance row shows a state (`working`, `remediating`, `reviewing`, `delivering`, `claiming`, `idle`, `connecting`), the item with its head when the worker reported one, how long the instance has had the item, when the instance was last heard from, and the claim behind the item with the time it has left.
 
 For an external worker the claim ledger decides what the row holds, not the worker's last heartbeat:
