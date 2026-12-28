@@ -1,0 +1,1 @@
+- Discord issue intake now reconnects after a bot token rotation, and after a fatal gateway close it reports off with the reason until the token or a setting changes, instead of claiming to be on while messages go unfiled ([#27617](https://github.com/hivecommons/hive/issues/27617)).
