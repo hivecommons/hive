@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.455.0)
+
+### Added
+
+- Kick Jobs can run in a namespace of their own with the new `agent_sandbox.job.namespace` (hive-wide; a per-agent `job` block cannot set it), so the spoke namespace holds only hive's pod and the `pods`, `pods/log` and `events` reads cover only kick pods, which also lets the Jobs namespace enforce a stricter Pod Security level; the Job and copy admission policies gain a `hivecommons.dev/sandbox-job-hive-namespace` namespace annotation so they keep identifying hive when its Jobs run elsewhere, and the copy transport's bridge rule then names hive's namespace in its NetworkPolicy ([#27248](https://github.com/hivecommons/hive/issues/27248)).
+- Dashboard sections now keep a stable height and scroll inside it, so data arriving, growing, shrinking or failing no longer moves the page underneath what the reader is reading — Safari has no scroll anchoring, and a section that resized itself moved everything below it ([#27644](https://github.com/hivecommons/hive/issues/27644)). While a self-rendering section (Governor, Tokens, Cost) is still loading, a placeholder of the same size holds its place. A drag bar on each section's bottom edge resizes it with mouse, touch or the ↑ / ↓ keys (double-click resets), and the chosen height is remembered per section across reloads, restarts and upgrades. The Audit log keeps its own resizable table instead.
+- Added the `/hive note <text>`, `/hive close [note]` and `/hive hold [note]` comment commands so the comment surface matches the dashboard's five row actions (approve, let the hive decide, send back with a note, close, hold): `/hive note` records a direction like `/hive decision`, `/hive close` closes a parked issue or a decision-parked pull request, and `/hive hold` applies Hive's hold label on any issue — the command Hive already advertised as the owner's override. The older spellings (`/fixed`, `/hive done`, `/hive wait-for-run`, free-text `/hive decision`) still work and are now listed as deprecated in the help notices and the docs (#27697).
+
+### Fixed
+
+- **Image builds no longer fail when a package pi depends on is in the middle of being published.** pi ships no lockfile, so every build of the hive and contributor images resolved its dependency tree again from the npm registry; on 2026-12-28 the AWS SDK published a package a few minutes before the version of another package it requires, and `docker (contributor)` failed with `ETARGET` on every pull request that built in between (the hive image would have been built without pi and said nothing). Both images now install pi with `npm ci` from a committed lockfile in `src/deploy/pi`, the way cline is installed, and `cli-pin-bump.sh` moves the lockfile with the pin ([#27712](https://github.com/hivecommons/hive/issues/27712)).
+
 ## 2026-12-28 (v6.454.0)
 
 ### Added
