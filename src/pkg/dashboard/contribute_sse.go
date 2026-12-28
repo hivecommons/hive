@@ -142,7 +142,7 @@ type ReadyQueueItem struct {
 	// exclude an item. omitempty so the anonymous payload is byte-for-byte unchanged.
 	MatchesInterest bool `json:"matches_interest,omitempty"`
 	// Held is set true when the operator has manually parked this issue via the
-	// queue HOLD control (Config.Hub.ContributeQueueHold). A held item is NEVER
+	// queue HOLD control (Config.HubView().ContributeQueueHold). A held item is NEVER
 	// offered — selectTask excludes it outright and ReadyQueue never sorts it into
 	// the offer-eligible set — but it is still SURFACED here (appended after the
 	// offerable items) so the Operations tab can render it greyed with an "on hold"
@@ -151,7 +151,7 @@ type ReadyQueueItem struct {
 	// snapshot with no holds is byte-for-byte unchanged.
 	Held bool `json:"held,omitempty"`
 	// HeldReason is the OPTIONAL short operator note attached when the issue was
-	// parked (Config.Hub.ContributeQueueHoldReasons). Only ever set on a Held item;
+	// parked (Config.HubView().ContributeQueueHoldReasons). Only ever set on a Held item;
 	// the Operations tab shows it in the on-hold badge tooltip ("On hold — <reason>").
 	// Empty when the operator held with no note, so the badge falls back to its
 	// generic text. omitempty so a hold without a reason is byte-for-byte unchanged.
@@ -470,7 +470,7 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 	// in-flight exclusions above, so a pinned issue that is no longer actionable was
 	// never collected and is simply absent (stale keys are skipped, not resurrected).
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		applyQueueOrder(out, h.server.deps.Config.Hub.ContributeQueueOrder)
+		applyQueueOrder(out, h.server.deps.Config.HubView().ContributeQueueOrder)
 	}
 
 	// Cap AFTER ordering so the operator's pinned items are guaranteed to survive the
@@ -518,7 +518,7 @@ func queueOrderIndex(order []string) map[string]int {
 }
 
 // queueHoldSet builds a "owner/repo#number" -> struct{} membership set from the
-// operator's HOLD list (Config.Hub.ContributeQueueHold). A key present here means
+// operator's HOLD list (Config.HubView().ContributeQueueHold). A key present here means
 // the issue is manually parked and must never be OFFERED. The keys use the SAME
 // canonical "%s#%d" (repo.Full # number) form every other admission check builds
 // (cooldown / active / failure), so the exclusion cannot silently miss on a

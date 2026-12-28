@@ -165,7 +165,7 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 	}
 	grants := make(map[string][]string, len(profiles))
 	limits := map[string]map[string]int{}
-	for _, grant := range cfg.Hub.ClankerAgentGrants {
+	for _, grant := range cfg.HubView().ClankerAgentGrants {
 		login := strings.ToLower(strings.TrimSpace(grant.Login))
 		role := strings.ToLower(strings.TrimSpace(grant.Role))
 		if login == "" || role == "" {
@@ -182,7 +182,7 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 	for login := range grants {
 		sort.Strings(grants[login])
 	}
-	permitted := normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles)
+	permitted := normalizeClankerAgentRoles(cfg.HubView().ClankerAgentRoles)
 	floors := make(map[string]string, len(permitted))
 	for _, role := range permitted {
 		floors[role] = config.ClankerAgentRoleFloor(role)
@@ -496,7 +496,7 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 				jsonError(w, "no hive config loaded; ClankeR roles cannot be assigned", http.StatusBadRequest)
 				return
 			}
-			if ok, reason := allowCfg.Hub.ClankerAgentAllowed(p.GitHubUsername, role); !ok {
+			if ok, reason := allowCfg.HubView().ClankerAgentAllowed(p.GitHubUsername, role); !ok {
 				jsonError(w, reason, http.StatusBadRequest)
 				return
 			}

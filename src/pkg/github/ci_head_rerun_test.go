@@ -68,9 +68,10 @@ func TestRerunUnfinishedOptionalHead(t *testing.T) {
 	}
 }
 
-// Nothing in the Actions API tells a person's cancel from any other, so no
-// bounded re-run touches a cancelled run, whichever way it was asked for. A
-// failed run beside it is still re-run, on its own.
+// A cancelled run whose jobs do not show that it was cut off is touched by no
+// bounded re-run, whichever way it was asked for (ci_cut_off_cancel_test.go
+// has the run that was cut off). A failed run beside it is still re-run, on
+// its own.
 func TestBoundedRerunNeverTouchesACancelledRun(t *testing.T) {
 	cancelled := sharedCIRerunRun{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "cancelled"}
 	for name, rerun := range map[string]func(*Client) (CIShutdownRerunOutcome, error){

@@ -71,7 +71,7 @@ func (s *Server) ownPriorityClassifier() *ghpkg.PriorityItemClassifier {
 	if cfg == nil {
 		return nil
 	}
-	hub := cfg.Hub
+	hub := cfg.HubView()
 	policy := ghpkg.PriorityItemPolicy{
 		Enabled:       hub.PriorityItemsEnabled(),
 		Stars:         hub.PriorityItemsStars(),

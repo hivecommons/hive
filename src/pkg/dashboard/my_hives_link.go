@@ -20,10 +20,10 @@ const hubMyHivesPath = "/dashboard"
 // hiveIDLockedByHub uses). Anything other than an absolute http(s) URL is
 // refused so the menu never renders a javascript: or relative href.
 func myHivesURL(cfg *config.Config) string {
-	if cfg == nil || !cfg.Hub.Enabled {
+	if cfg == nil || !cfg.HubView().Enabled {
 		return ""
 	}
-	base := strings.TrimRight(strings.TrimSpace(cfg.Hub.URL), "/")
+	base := strings.TrimRight(strings.TrimSpace(cfg.HubView().URL), "/")
 	if base == "" {
 		return ""
 	}

@@ -201,11 +201,15 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// auto_merge.dependency_bot_red_issue.enabled; flat for the same
 		// reason.
 		DependencyBotRedIssueEnabled *bool `json:"dependency_bot_red_issue_enabled"`
-		// The three keys of the auto_merge.ci_rerun block; flat for the same
+		// The keys of the auto_merge.ci_rerun block; flat for the same
 		// reason. An empty grace string goes back to the default.
 		CIRerunEnabled                  *bool   `json:"ci_rerun_enabled"`
 		CIRerunMaxPerHead               *int    `json:"ci_rerun_max_per_head"`
 		CIRerunRequiredCheckReportGrace *string `json:"ci_rerun_required_check_report_grace"`
+		// CIRerunBeforeAsking is the block's before_asking key: the hive
+		// takes a step it may take without a person instead of asking the
+		// owner for it (simple_auto_action.go).
+		CIRerunBeforeAsking *bool `json:"ci_rerun_before_asking"`
 		// RequireCurrentBaseDefault is auto_merge.require_current_base_default,
 		// the Features toggle "Merge only on current base" (#15335). Per-repo
 		// overrides travel on PUT /api/config/governor/repos.
@@ -277,7 +281,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace)
+	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace, body.CIRerunBeforeAsking)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -840,6 +844,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 		"ci_rerun_worker_request_enabled":      am.CIRerun.NoChangeIsEnabled(),
 		"ci_rerun_max_per_head":                am.CIRerun.EffectiveMaxPerHead(),
 		"ci_rerun_required_check_report_grace": am.CIRerun.EffectiveRequiredCheckReportGrace().String(),
+		"ci_rerun_before_asking":               am.CIRerun.ActsBeforeAsking(),
 		"merge_train": map[string]interface{}{
 			"enabled":             am.MergeTrain.IsEnabled(),
 			"max_rebase_attempts": am.MergeTrain.EffectiveMaxRebaseAttempts(),

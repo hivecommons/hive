@@ -797,3 +797,8 @@ func mergedPRClaimDetail(claim ghpkg.IssueClaim, now time.Time) string {
 func rejectingContributorFilter(hub config.HubConfig, repo, title, author string, labels []string, authorTrusted bool) config.ContributeFilterDecision {
 	return hub.EvaluateContributeFiltersFor(repo, title, author, labels, authorTrusted)
 }
+
+// simpleTurnsSpentDetail is what a withheld row says in the simple workflow in
+// place of a failure cooldown: that workflow counts turns and has no cooldown,
+// so there is no time to name (src/docs/simple-workflow.md).
+const simpleTurnsSpentDetail = "Worker turns are spent: no worker is offered this until something changes or a person decides"

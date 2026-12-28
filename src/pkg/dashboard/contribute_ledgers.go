@@ -306,7 +306,7 @@ func (r noWorkVerdictRecord) suppressWindow() time.Duration {
 func (h *ContributeWSHub) configuredAlreadyDoneUnverifiedHold() time.Duration {
 	days := 30
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		days = h.server.deps.Config.Hub.ContributeAlreadyDoneHoldDaysOrDefault()
+		days = h.server.deps.Config.HubView().ContributeAlreadyDoneHoldDaysOrDefault()
 	}
 	return time.Duration(days) * 24 * time.Hour
 }
@@ -995,7 +995,7 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 	if key == "" {
 		return
 	}
-	// The WITH-PR period is operator-tunable (Config.Hub.ContributeCooldownHours,
+	// The WITH-PR period is operator-tunable (Config.HubView().ContributeCooldownHours,
 	// default completedTaskCooldownHours). We still RECORD this even when cooldown
 	// is disabled — isTaskInCooldown short-circuits the gating, so the history is
 	// kept for stats/audit but never excludes the issue. It also caps the no-PR

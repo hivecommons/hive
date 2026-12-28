@@ -46,7 +46,7 @@ var simpleReworkStages = []int{
 
 // simpleWorkflow reports whether this hive follows the simple workflow.
 func (s *Server) simpleWorkflow() bool {
-	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.SimpleWorkflow()
+	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().SimpleWorkflow()
 }
 
 func (h *ContributeWSHub) simpleWorkflow() bool {
@@ -367,6 +367,12 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		if labelled || !rec.ParkedAt.IsZero() {
 			store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 			return false
+		}
+		// The hive does not ask for a step it may take itself: where "Let
+		// hive decide" would only send the pull request back to be rebased
+		// or to get CI green, it does that now (simple_auto_action.go).
+		if s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
+			return true
 		}
 		if !s.parkUnmoved(ctx, it, v.detail) {
 			return false
