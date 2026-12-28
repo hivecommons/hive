@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.448.1)
+
+### Fixed
+
+- Starting a relay from an AI client with `hivectl mcp` no longer depends on the folder the client is open in. It uses hivectl's built-in launcher, so an old hive checkout in that folder cannot make the start fail; set `HIVE_JUSTFILE` for the server to use a checkout's launcher (#27565).
+
+## 2026-12-28 (v6.448.0)
+
+### Added
+
+- The time a worker may hold an issue with no pull request, commit or comment on it (`governor.claims.no_evidence_release_s`, 30 minutes by default) can now be set from Governor Config → Features → Issue claims and with the admin MCP `governor.feature_settings`; before, it needed an edit of the config file ([#27555](https://github.com/hivecommons/hive/issues/27555))
+
+## 2026-12-28 (v6.447.1)
+
+### Changed
+
+- `dedupe` now has a work lane, so `bin/clanker-run.sh --role dedupe` starts the lane worker like every other runnable role instead of a relay that was refused work: its cadence lane offers one consolidation turn when the role's own governor cadence (`24h` in the packs) is due, with the same claim, presence and scaling signal as the other roles. Scheduled `dedupe` jobs keep working unchanged ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+
 ## 2026-12-28 (v6.447.0)
 
 ### Added

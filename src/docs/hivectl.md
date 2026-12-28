@@ -2426,6 +2426,8 @@ A tool that ends work, can cost money, registers or deletes needs two calls. The
 
 The server has the environment your AI client gave it, which can lack variables that only your shell sets. For one start, give `relay_start` the `quota_guard` and `memory` inputs instead of setting `HIVE_CONTRIBUTOR_QUOTA_GUARD` and `HIVE_CONTAINER_MEMORY`.
 
+`relay_start` uses hivectl's built-in launcher, whatever folder your AI client is open in. To use a checkout's launcher (krun and native relays need one), set `HIVE_JUSTFILE` for the server: `claude mcp add hive-relays -e HIVE_JUSTFILE=/path/to/hive/Justfile -- hivectl mcp`.
+
 Commands that handle a registration token (`hives export`, `import` and `reissue`) and logs are not offered, and no tool returns a registration token. The server does not start inside a hive agent or a contributor relay's container. To run a hive from an AI client, use the [admin MCP](admin-mcp.md) instead.
 
 When you add a command to one of these groups, give it a line in `mcpClasses` in `src/pkg/hivectl/commands/mcp.go`, and a warning in `mcpWarnings` if it is `mcpConfirm`; a test fails without them.

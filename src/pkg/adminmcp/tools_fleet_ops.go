@@ -181,6 +181,8 @@ func (featureSettingsOp) InputSchema() map[string]any {
 	// Ask Hive (Settings → Features → Ask Hive, #25134).
 	props["askEnabled"] = map[string]any{"type": "boolean", "description": "ask.enabled: show the Ask Hive panel. Off by default on a self-hosted hive, on by default in hub mode on a hosted hive. false saves ask.enabled: false, which stays off. On a self-hosted hive with hub.tunnel on, Ask on (hub or direct mode) lets the hub ask as the owner's hub login over the tunnel."}
 	props["askMode"] = map[string]any{"type": "string", "enum": []string{"off", "hub", "direct"}, "description": "ask.mode: off, hub (through the hub relay; no key on this hive) or direct (this hive's own Kapa.ai key, set in hive.yaml)."}
+	// Issue claims (Settings → Features → Work intake & issue lifecycle).
+	props["claimsNoEvidenceRelease"] = map[string]any{"type": "string", "description": "governor.claims.no_evidence_release_s as a duration such as 45m, from 5m to 24h: how long a relay contributor or a hive agent may hold an issue with no pull request, commit or comment on it before the claim is released. Blank restores the default (30m), \"off\" turns the rule off. Applies at once, also to claims already held."}
 	props["otelHeaders"] = map[string]any{"type": "object", "additionalProperties": stringSchema()}
 	props["rotationProviders"] = map[string]any{"type": "object"}
 	props["rotationAgents"] = map[string]any{"type": "object", "additionalProperties": stringSchema()}
