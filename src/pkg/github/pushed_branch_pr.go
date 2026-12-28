@@ -198,7 +198,7 @@ func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number 
 		title = "Work from branch " + push.Branch + " for #" + strconv.Itoa(number)
 	}
 	create, body := c.draftFirstCreate(repo, "Closes #"+strconv.Itoa(number)+"\n\n"+
-		"Opened by the hive from branch `"+push.Branch+"`: `"+login+"` pushed this branch for the issue and no pull request was opened for it (hivecommons/hive#27695).")
+		"Opened by the hive from branch `"+strings.ReplaceAll(push.Branch, "`", "")+"`: `"+login+"` pushed this branch for the issue and no pull request was opened for it (hivecommons/hive#27695).")
 	res, err := create(ctx, repo, push.Branch, baseBranch, title, body)
 	if err == nil && !res.AlreadyExisted && !res.IsDuplicate() && holdByLevel {
 		if herr := c.holdPushedBranchPR(ctx, repo, res.Number); herr != nil {

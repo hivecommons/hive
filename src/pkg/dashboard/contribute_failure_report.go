@@ -25,7 +25,7 @@ import (
 // hive claim", "git push"): an issue may itself be about claims or pushes, and
 // "by design: an expired claim is released" is a finding.
 var workerFailureReportPattern = regexp.MustCompile(`(?i)(?:` +
-	`\b(?:hive|my)\s+claim\b.{0,60}\b(?:not live|no longer live|lapsed|expired|revoked)\b|` +
+	`\b(?:hive(?:['’]s)?|my)\s+claim\b.{0,60}\b(?:not live|no longer live|lapsed|expired|revoked)\b|` +
 	`\bno live (?:hive )?claim\b|` +
 	`\bholds? no (?:live )?task\b|` +
 	`\b(?:could not|couldn't|cannot|can't|unable to|failed to|not allowed to)\s+(?:open|create)\b.{0,40}\b(?:PR|pull request)\b|` +
@@ -89,6 +89,8 @@ func (h *ContributeWSHub) openPushedBranchPR(repo string, number int, login stri
 	switch {
 	case errors.Is(err, ghpkg.ErrPushedBranchNotOpened):
 		h.logger.Info("[contribute-ws] pushed branch left without a pull request", "repo", repo, "number", number, "username", login, "branch", branch, "reason", err)
+	case err != nil && res.Number > 0:
+		h.logger.Warn("[contribute-ws] opened the pull request for a pushed branch without its level hold; add the hold by hand", "repo", repo, "number", number, "username", login, "branch", branch, "pr", res.URL, "error", err)
 	case err != nil:
 		h.logger.Warn("[contribute-ws] could not open the pull request for a pushed branch", "repo", repo, "number", number, "username", login, "branch", branch, "error", err)
 	case branch != "":

@@ -366,7 +366,7 @@ func releaseWithdrawsClaim(reason string) bool {
 		claimReleaseReasonHolderGone, claimReleaseReasonHolderIdle, claimReleaseReasonNoEvidence:
 		return false
 	}
-	return !strings.HasPrefix(reason, "task completed")
+	return !strings.HasPrefix(reason, completionReleaseReasonPrefix)
 }
 
 func releasedClaimKey(holderID, key string) string { return holderID + "\x00" + key }

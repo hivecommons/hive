@@ -1015,6 +1015,10 @@ const leaseRevokedReason = "lease revoked"
 // on purpose: an operator requeue, a preemption or a revoked contributor.
 const leaseWithdrawnReason = "task withdrawn from the worker"
 
+// completionReleaseReasonPrefix starts every completionReleaseReason;
+// releaseWithdrawsClaim recognises a finished task by it.
+const completionReleaseReasonPrefix = "task completed"
+
 // completionReleaseReason is the release reason for a lease that ended because
 // the relay reported task_complete without a PR that kept the claim
 // (hivecommons/hive#22741). verdict is the normalized completion verdict; a bare
@@ -1022,9 +1026,9 @@ const leaseWithdrawnReason = "task withdrawn from the worker"
 func completionReleaseReason(verdict string) string {
 	verdict = strings.TrimSpace(verdict)
 	if verdict == "" || verdict == completionVerdictIdle {
-		return "task completed without a PR"
+		return completionReleaseReasonPrefix + " without a PR"
 	}
-	return "task completed: " + verdict
+	return completionReleaseReasonPrefix + ": " + verdict
 }
 
 // completionKeepsClaim reports whether a completion reason must leave the claim

@@ -21,6 +21,7 @@ const refusedOpenReport = "the hive claim is not live for myorg/repo#601"
 func TestIsWorkerFailureReport(t *testing.T) {
 	for reason, want := range map[string]bool{
 		refusedOpenReport: true,
+		"the hive's claim is not live for this issue":                                               true,
 		"no live hive claim on myorg/repo#601: the claim has lapsed":                                true,
 		"this worker holds no task for the issue: the claim has lapsed or was revoked":              true,
 		"the fix is on branch fix/601-x but I could not open the pull request":                      true,
