@@ -295,8 +295,9 @@ func ownerAnswered(asked bool, parkedAt time.Time, labelled bool, now time.Time)
 
 // recordLaneIssueOutcome books a lane worker's "nothing left" or "blocked" on
 // an ISSUE exactly as a relay's completion verdict is booked, so both reach the
-// same ledger, the same already-done check and the same close. nil when the
-// release is not one of the two or the item is no actionable issue.
+// same ledger, the same already-done check and the same close. A "nothing left"
+// that reports the worker's own failure is booked as an idle turn instead. nil
+// when the release is not one of the two or the item is no actionable issue.
 func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	if (outcome != completionVerdictNoWorkNeeded && outcome != completionVerdictBlocked) || s.contributeHub == nil || !s.laneItemIsActionableIssue(repo, req.Number) {
