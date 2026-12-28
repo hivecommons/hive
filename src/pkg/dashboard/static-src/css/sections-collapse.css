@@ -66,7 +66,13 @@
        the box, not below the navbar; the id outranks the phone layout's
        overflow: clip, which would cut off every row past the fixed height. */
     body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
-    /* Body height plus the card around it: padding, borders, header and bar. */
+    /* With that offset gone, scrolling the bar into view would put it under the
+       page's fixed navbar; the section still has the real navbar height. */
+    #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
+    #activity-monitor-section[data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
+    /* Body height plus the card around it: padding, borders, header and bar.
+       Keep 32px in step with .dash-card-header's min-height and 12px with
+       .section-resize's height. */
     [data-dashboard-section][data-section-resizable][data-section-loading] {
       height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
     }
@@ -86,6 +92,7 @@
     body.ham-chromeless #activity-monitor-section > .section-body,
     body.ham-chromeless #activity-monitor-section > .dash-card > .dash-card-body { height: auto; }
     .section-resize {
+      position: relative;
       height: 12px;
       margin-top: var(--sp-1);
       cursor: ns-resize;
@@ -99,6 +106,10 @@
       margin: 2px auto 0;
       border-radius: var(--r-pill);
       background: color-mix(in srgb, var(--muted) 40%, transparent);
+    }
+    /* A finger needs 44px: 12px bar plus 16px on each side. */
+    @media (pointer: coarse) {
+      .section-resize::before { content: ''; position: absolute; inset: -16px 0; }
     }
     .section-resize:hover::after, .section-resize:focus-visible::after { background: var(--accent); }
     .section-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

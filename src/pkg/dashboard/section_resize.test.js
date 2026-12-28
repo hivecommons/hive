@@ -117,6 +117,19 @@ test('a saved height is applied on load and survives a reload', () => {
   assert.equal(height(p2.section), '440px');
 });
 
+test('a saved height above the maximum is capped', () => {
+  const p = page({ store: { 'hive.dashboard.section-heights': JSON.stringify({ 'runs-section': 9000 }) } });
+  assert.equal(height(p.section), '2400px');
+});
+
+test('the audit log keeps its own resizable table and gets no second height', () => {
+  const p = page({ sections: [makeSection('audit-section'), makeSection('runs-section')] });
+  assert.equal(p.section.getAttribute('data-section-resizable'), null);
+  assert.equal(height(p.section), undefined);
+  assert.equal(bar(p.section), undefined);
+  assert.ok(bar(p.sections[1]), 'the other sections still get a bar');
+});
+
 test('a broken or too small saved height is ignored', () => {
   const broken = page({ store: { 'hive.dashboard.section-heights': JSON.stringify({ 'runs-section': 'abc' }) } });
   assert.equal(height(broken.section), '380px');

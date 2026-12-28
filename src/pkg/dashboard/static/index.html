@@ -6900,6 +6900,8 @@
       overflow-y: auto;
     }
     body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
+    #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
+    #activity-monitor-section[data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
     [data-dashboard-section][data-section-resizable][data-section-loading] {
       height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
     }
@@ -6919,6 +6921,7 @@
     body.ham-chromeless #activity-monitor-section > .section-body,
     body.ham-chromeless #activity-monitor-section > .dash-card > .dash-card-body { height: auto; }
     .section-resize {
+      position: relative;
       height: 12px;
       margin-top: var(--sp-1);
       cursor: ns-resize;
@@ -6932,6 +6935,9 @@
       margin: 2px auto 0;
       border-radius: var(--r-pill);
       background: color-mix(in srgb, var(--muted) 40%, transparent);
+    }
+    @media (pointer: coarse) {
+      .section-resize::before { content: ''; position: absolute; inset: -16px 0; }
     }
     .section-resize:hover::after, .section-resize:focus-visible::after { background: var(--accent); }
     .section-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -16563,10 +16569,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'token-panel': 440,
       'cost-panel': 440,
       'agents-section': 520,
-      'audit-section': 420,
       'agent-activity-section': 480,
       'logs-section': 520,
     };
+    // The audit log's table is already a fixed-height, resizable scroll box with
+    // its own saved height (hive.audit.panel.height). A second box around it
+    // would nest two scroll areas and two saved heights.
+    const SECTION_HEIGHT_OWN = new Set(['audit-section']);
     /** Saved section heights: { sectionId: px }, or {} when none are saved. */
     function sectionHeightsRead() {
       try {
@@ -16583,7 +16592,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     /** The operator's saved height for a section, or null when absent or invalid. */
     function sectionHeightSaved(sectionId) {
       const h = Number(sectionHeightsRead()[sectionId]);
-      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? h : null;
+      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? sectionHeightClamp(h) : null;
     }
     /** Recommended default height for a section. */
     function sectionHeightRecommended(sectionId) {
@@ -16760,11 +16769,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (typeof dashboardLayoutAnnounce === 'function') dashboardLayoutAnnounce(sectionId + ' section height ' + next + ' pixels.');
       });
     }
-    /** Make every dashboard section fixed-height and resizable (#27644). */
+    /** Make every dashboard section fixed-height and resizable (#27644), except
+     *  the ones that manage their own height. */
     function initSectionResize() {
       const sections = document.querySelectorAll('[data-dashboard-section]');
       Array.prototype.forEach.call(sections, function (section) {
-        if (!section.getAttribute) return;
+        if (!section.getAttribute || SECTION_HEIGHT_OWN.has(section.getAttribute('data-dashboard-section'))) return;
         if (section.getAttribute('data-section-resizable') !== '1') {
           section.setAttribute('data-section-resizable', '1');
           sectionHeightApply(section);
@@ -47160,13 +47170,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       morphDomAttributes(from, to);
-      const fromKids = Array.from(from.childNodes);
+      // A section's resize bar is not part of the rendered markup: patching by
+      // position would turn it into the card, or remove it on the next render.
+      const isResizeBar = (k) => k.nodeType === 1 && k.getAttribute('class') === 'section-resize';
+      const bar = Array.from(from.childNodes).find(isResizeBar);
+      const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);
       const n = Math.max(fromKids.length, toKids.length);
       for (let i = 0; i < n; i++) {
         const f = fromKids[i], t = toKids[i];
         if (!t) { f.remove(); continue; }
-        if (!f) { from.appendChild(t); continue; }
+        if (!f) { if (bar) from.insertBefore(t, bar); else from.appendChild(t); continue; }
         morphDomNode(f, t);
       }
     }

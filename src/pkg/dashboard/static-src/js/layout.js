@@ -227,10 +227,13 @@
       'token-panel': 440,
       'cost-panel': 440,
       'agents-section': 520,
-      'audit-section': 420,
       'agent-activity-section': 480,
       'logs-section': 520,
     };
+    // The audit log's table is already a fixed-height, resizable scroll box with
+    // its own saved height (hive.audit.panel.height). A second box around it
+    // would nest two scroll areas and two saved heights.
+    const SECTION_HEIGHT_OWN = new Set(['audit-section']);
     /** Saved section heights: { sectionId: px }, or {} when none are saved. */
     function sectionHeightsRead() {
       try {
@@ -247,7 +250,7 @@
     /** The operator's saved height for a section, or null when absent or invalid. */
     function sectionHeightSaved(sectionId) {
       const h = Number(sectionHeightsRead()[sectionId]);
-      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? h : null;
+      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? sectionHeightClamp(h) : null;
     }
     /** Recommended default height for a section. */
     function sectionHeightRecommended(sectionId) {
@@ -424,11 +427,12 @@
         if (typeof dashboardLayoutAnnounce === 'function') dashboardLayoutAnnounce(sectionId + ' section height ' + next + ' pixels.');
       });
     }
-    /** Make every dashboard section fixed-height and resizable (#27644). */
+    /** Make every dashboard section fixed-height and resizable (#27644), except
+     *  the ones that manage their own height. */
     function initSectionResize() {
       const sections = document.querySelectorAll('[data-dashboard-section]');
       Array.prototype.forEach.call(sections, function (section) {
-        if (!section.getAttribute) return;
+        if (!section.getAttribute || SECTION_HEIGHT_OWN.has(section.getAttribute('data-dashboard-section'))) return;
         if (section.getAttribute('data-section-resizable') !== '1') {
           section.setAttribute('data-section-resizable', '1');
           sectionHeightApply(section);
