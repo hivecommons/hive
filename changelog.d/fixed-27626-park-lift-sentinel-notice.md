@@ -1,1 +1,0 @@
-- The hive now takes its own `needs-human` off a green, approved pull request that has only an informational sentinel notice, such as a Dependabot Go module bump; before, the notice was read as a blocking alert and the pull request waited for a person ([#27626](https://github.com/hivecommons/hive/issues/27626))

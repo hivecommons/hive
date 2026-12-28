@@ -116,7 +116,7 @@ func TestQuorumPodImageMustBeByDigest(t *testing.T) {
 	}
 
 	api.selfPod = self(testHiveDigest)
-	plan, err := l.resolveQuorumPod(context.Background(), "hive", quorumPodOptions())
+	plan, err := l.resolveQuorumPod(context.Background(), quorumPodOptions())
 	if err != nil {
 		t.Fatalf("digest in the spec: %v", err)
 	}

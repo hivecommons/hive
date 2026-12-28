@@ -70,10 +70,21 @@ func researchBase(cfg *config.Config) config.AgentConfig {
 // wireMeetingsResearch builds the research agent pool when meetings are on
 // and registers research-1..N with the runtime (not hive.yaml). A runtime
 // without queued kicks (CRUX_MODE=sidecar) leaves research off: research
-// intents then fail visibly in the meeting panel. It returns nil in that
-// case, never a typed nil.
+// intents then fail visibly in the meeting panel. So does the Quorum pod mode
+// (#27251): research agents are model CLIs in the hive pod, where every
+// process can read the token that creates the Quorum Job, and the config gate
+// cannot see them because they are not in cfg.Agents. They cannot run as
+// sandbox Jobs instead, because the pool needs a running agent and reads its
+// findings from the agent's pane. It returns nil in those cases, never a
+// typed nil.
 func wireMeetingsResearch(cfg *config.Config, rt any, logger *slog.Logger) live.ResearchDispatcher {
 	if cfg == nil || !cfg.Meetings.IsEnabled() || rt == nil {
+		return nil
+	}
+	if cfg.Meetings.QuorumPodMode() {
+		if logger != nil {
+			logger.Warn("[meetings] meeting research is off: meetings.quorum.mode is pod, and research agents would run model CLIs in the hive pod")
+		}
 		return nil
 	}
 	pool, err := research.NewPool(rt, cfg.Meetings.ResearchPoolSizeOrDefault())

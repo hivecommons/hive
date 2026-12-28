@@ -832,6 +832,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// the gap by posting one comment per perspective. Registered last so the
 	// api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/contribute/review-verdict", s.handleContributeReviewVerdictCapabilities)
+	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
+	s.registerTokensSourceRoutes()
 }
 
 var (
@@ -1063,7 +1065,7 @@ func (s *Server) saveConfigWith(save func() error) error {
 	if s.deps.SkipReloadFunc != nil {
 		s.deps.SkipReloadFunc()
 	}
-	if err := save(); err != nil {
+	if err := s.noteSettingsSave(save()); err != nil { // settings_write_guard.go (#27678)
 		return err
 	}
 	if s.deps.Governor != nil {
@@ -1093,7 +1095,7 @@ const maxDecodeBodyBytes = 1 << 20
 func decodeBody(r *http.Request, v interface{}) error {
 	defer closeHTTPBody(r.Body)
 	r.Body = http.MaxBytesReader(nil, r.Body, maxDecodeBodyBytes)
-	return json.NewDecoder(r.Body).Decode(v)
+	return decodeSettingsBody(r, v, json.NewDecoder(r.Body)) // notes unknown fields of a settings write (#27678)
 }
 
 // htmlTagPattern matches HTML/XML tags for sanitization.

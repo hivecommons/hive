@@ -104,17 +104,30 @@ type sourceDiffState struct {
 	running  bool
 	lastRun  time.Time
 	report   *SourceDiffReport
+	// generation counts SetSourceDiff calls. A run stores its report only if
+	// the settings it started under are still the ones in force.
+	generation uint64
 }
 
-// SetSourceDiff enables the report-only parallel run. A mode of current, or an
-// empty parallel_diff list, leaves it off. Unknown backends, a bad binary path
-// or a backend whose session trees ccusage cannot be pointed at are an error,
-// and the run stays off.
+// SetSourceDiff applies tokens.source to the report-only parallel run. A mode
+// of current, or an empty parallel_diff list, turns it off. Unknown backends,
+// a bad binary path or a backend whose session trees ccusage cannot be pointed
+// at are an error, and the run is left exactly as it was.
+//
+// It is safe to call while the collector runs, so the settings can change
+// without a restart: the next scan after a change starts a parallel run at
+// once instead of waiting out the interval, the previous report is dropped
+// (it describes settings that no longer apply), and a run still in flight
+// under the old settings does not store its report.
 func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
 	// "current" mirrors config.TokenSourceModeCurrent (pkg/config).
 	if s.Mode == "" || s.Mode == "current" || len(s.ParallelDiff) == 0 {
 		c.diff.mu.Lock()
+		c.diff.settings = SourceDiffSettings{}
 		c.diff.sources = nil
+		c.diff.report = nil
+		c.diff.lastRun = time.Time{}
+		c.diff.generation++
 		c.diff.mu.Unlock()
 		return nil
 	}
@@ -136,8 +149,18 @@ func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
 	c.diff.mu.Lock()
 	c.diff.settings = s
 	c.diff.sources = sources
+	c.diff.report = nil
+	c.diff.lastRun = time.Time{}
+	c.diff.generation++
 	c.diff.mu.Unlock()
 	return nil
+}
+
+// SourceDiffEnabled reports whether the parallel run is configured to run.
+func (c *Collector) SourceDiffEnabled() bool {
+	c.diff.mu.Lock()
+	defer c.diff.mu.Unlock()
+	return len(c.diff.sources) > 0
 }
 
 // sourceDiffEnv builds the environment the ccusage binary runs with for
@@ -277,6 +300,7 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	c.diff.mu.Lock()
 	settings := c.diff.settings
 	sources := c.diff.sources
+	generation := c.diff.generation
 	c.diff.mu.Unlock()
 
 	rep := &SourceDiffReport{
@@ -314,8 +338,13 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	rep.GeneratedAtMs = time.Now().UnixMilli()
 
 	c.diff.mu.Lock()
-	c.diff.report = rep
-	c.diff.lastRun = time.Now()
+	// Settings changed while this run was in flight: its report describes
+	// settings that no longer apply (or a run that was switched off), so it
+	// is dropped and the next scan starts a fresh one.
+	if c.diff.generation == generation {
+		c.diff.report = rep
+		c.diff.lastRun = time.Now()
+	}
 	c.diff.running = false
 	c.diff.mu.Unlock()
 }

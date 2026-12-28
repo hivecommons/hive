@@ -1095,24 +1095,29 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 		jsonError(w, "a Clanker grant needs a login and a configured agent role", http.StatusBadRequest)
 		return
 	}
-	prevRoles := cfg.HubView().ClankerAgentRoles
-	prevGrants := cfg.HubView().ClankerAgentGrants
+	// One held update of the hub block: the grant list is read, checked and
+	// replaced with no other writer able to publish in between
+	// (config/hub_lock.go).
+	hubUpdate := cfg.BeginHubUpdate()
+	defer hubUpdate.Abort()
+	prevRoles := hubUpdate.Hub.ClankerAgentRoles
+	prevGrants := hubUpdate.Hub.ClankerAgentGrants
 	switch action {
 	case "authorize":
 		roles := append([]string(nil), prevRoles...)
-		if !cfg.HubView().ClankerAgentRoleSet()[role] {
+		if !hubUpdate.Hub.ClankerAgentRoleSet()[role] {
 			roles = append(roles, role)
 		}
 		grants := append([]config.ClankerAgentGrant(nil), prevGrants...)
-		if !cfg.HubView().HasClankerAgentGrant(login, role) {
+		if !hubUpdate.Hub.HasClankerAgentGrant(login, role) {
 			grants = append(grants, config.ClankerAgentGrant{Login: login, Role: role})
 		}
 		if err := cfg.ValidateClankerAgentSettings(roles, grants); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentRoles = normalizeClankerAgentRoles(roles) })
-		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentGrants = normalizeClankerAgentGrants(grants) })
+		hubUpdate.Hub.ClankerAgentRoles = normalizeClankerAgentRoles(roles)
+		hubUpdate.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
 	case "block":
 		grants := make([]config.ClankerAgentGrant, 0, len(prevGrants))
 		for _, grant := range prevGrants {
@@ -1125,14 +1130,14 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentGrants = normalizeClankerAgentGrants(grants) })
+		hubUpdate.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
 	}
 	// Persist synchronously and roll back on refusal, like the governor hub
 	// save: the caller must never be told "updated" while the config still
 	// holds the old grant.
+	hubUpdate.Commit()
 	if err := s.saveConfig(); err != nil {
-		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentRoles = prevRoles })
-		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentGrants = prevGrants })
+		hubUpdate.Rollback()
 		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

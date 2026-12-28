@@ -31,7 +31,7 @@ type quorumPodPlan struct {
 // resolveQuorumPod builds the plan: the Job name from the hive id, hive's
 // own image by digest, hive's own pod labels for the ingress policy, this
 // process's manager identity and a fresh bearer token.
-func (l *Launcher) resolveQuorumPod(ctx context.Context, ns string, opts QuorumPodOptions) (*quorumPodPlan, error) {
+func (l *Launcher) resolveQuorumPod(ctx context.Context, opts QuorumPodOptions) (*quorumPodPlan, error) {
 	id := sanitizeLabel(strings.TrimSpace(opts.ID))
 	if id == "" {
 		return nil, errors.New("kubejob: quorum pod needs an id (the hive id) to name its Job")
@@ -46,14 +46,14 @@ func (l *Launcher) resolveQuorumPod(ctx context.Context, ns string, opts QuorumP
 	if custom := strings.TrimSpace(l.Options.RelayImage); custom != "" && custom != RelayImageHive && custom != RelayImageNone {
 		return nil, fmt.Errorf("kubejob: quorum pod runs Quorum from the hive image, so relay_image cannot be the custom image %q; leave relay_image unset or set it to %q", custom, RelayImageHive)
 	}
-	image, err := l.resolveHiveImagePlan(ctx, ns)
+	image, err := l.resolveHiveImagePlan(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if image == nil {
 		return nil, fmt.Errorf("kubejob: quorum pod runs Quorum from the hive image, so relay_image cannot be %q", RelayImageNone)
 	}
-	pod, err := l.selfPod(ctx, ns)
+	pod, err := l.selfPod(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("kubejob: quorum pod reads hive's own pod for its image, labels and identity: %w", err)
 	}

@@ -1,1 +1,0 @@
-- A hive no longer files an `unclassified_error_repeated` self-report when it recovers several GitHub writes left unresolved by one outage ([#27674](https://github.com/hivecommons/hive/issues/27674)). The `external mutation unresolved past TTL; expired to not-applied` warning records a completed recovery and stays in the hive's own log; an expiry that fails is still reported.

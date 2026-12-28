@@ -53,18 +53,3 @@ func TestHubSettingsSaveDoesNotRaceWithHubReaders(t *testing.T) {
 	close(done)
 	<-stopped
 }
-
-// TestHubSaveFailureRestoresThePreviousBlock: a hub save that cannot be
-// written leaves nothing in memory that is not in the file.
-func TestHubSaveFailureRestoresThePreviousBlock(t *testing.T) {
-	s := newFullServer(t)
-	before := s.deps.Config.HubView().IsContributeCooldownEnabled()
-	s.deps.Config.SourcePath = t.TempDir() // a directory: every write fails
-	rec := doPut(s, "/api/config/governor/hub", map[string]any{"contribute_cooldown_enabled": !before})
-	if rec.Code < http.StatusBadRequest {
-		t.Fatalf("a hub save that cannot be written answered %d %s", rec.Code, rec.Body.String())
-	}
-	if got := s.deps.Config.HubView().IsContributeCooldownEnabled(); got != before {
-		t.Errorf("the unsaved value %v was left in memory", got)
-	}
-}

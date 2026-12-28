@@ -122,6 +122,7 @@ func JobOptionsFromConfig(job config.SandboxJobConfig) kubejob.Options {
 		WorkspaceClaimMount: job.WorkspaceClaimMount,
 		WorkspaceTransport:  job.WorkspaceTransport,
 		WorkspaceSizeLimit:  job.WorkspaceSizeLimit,
+		Namespace:           job.Namespace,
 		NodeSelector:        job.NodeSelector,
 		Affinity:            job.Affinity,
 		ServiceAccount:      job.ServiceAccount,

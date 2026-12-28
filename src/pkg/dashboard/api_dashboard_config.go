@@ -338,6 +338,14 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// The Quorum pod mode's gate (#27251): the save would refuse sessions, but
+	// only after they were on in the live config.
+	gated := *cfg
+	gated.Dashboard = next
+	if err := gated.ValidateQuorumPodGate(); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	publishBefore := cfg.Dashboard.Sessions.PublishOrDefault()
 	config.MarkDashboardSave()
 	cfg.Dashboard = next

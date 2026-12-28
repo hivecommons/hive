@@ -73,3 +73,49 @@ func TestHubUpdateAbortPublishesNothing(t *testing.T) {
 		t.Errorf("a committed update did not publish: %q", got)
 	}
 }
+
+// TestRevertHubChangeKeepsAnotherWritersChange: a writer's save failed and
+// its change is put back, while a change another writer published during
+// that save stays.
+func TestRevertHubChangeKeepsAnotherWritersChange(t *testing.T) {
+	c := &Config{}
+	c.UpdateHub(func(h *HubConfig) { h.URL = "https://before.example.test"; h.ClusterID = "c0" })
+
+	u := c.BeginHubUpdate()
+	u.Hub.URL = "https://mine.example.test"
+	u.Hub.DashboardURL = "https://dash.example.test"
+	u.Commit()
+	// While the first writer's save is running, a second writer publishes a
+	// change to another field, and overwrites one the first writer set.
+	c.UpdateHub(func(h *HubConfig) { h.ClusterID = "c1"; h.DashboardURL = "https://theirs.example.test" })
+	// The first writer's save fails.
+	u.Rollback()
+
+	got := c.HubView()
+	if got.URL != "https://before.example.test" {
+		t.Errorf("url = %q: the failed writer's own change was not put back", got.URL)
+	}
+	if got.ClusterID != "c1" {
+		t.Errorf("cluster_id = %q: another writer's change was dropped", got.ClusterID)
+	}
+	if got.DashboardURL != "https://theirs.example.test" {
+		t.Errorf("dashboard_url = %q: a field another writer changed since was reverted", got.DashboardURL)
+	}
+}
+
+// TestRestoreKeepingHubLeavesTheHubBlock: a handler that restores the whole
+// config after a failed save does not undo a hub write made meanwhile.
+func TestRestoreKeepingHubLeavesTheHubBlock(t *testing.T) {
+	c := &Config{HiveID: "before"}
+	c.UpdateHub(func(h *HubConfig) { h.URL = "https://before.example.test" })
+	snapshot := c.CopyForRollback()
+	c.HiveID = "changed by the handler"
+	c.UpdateHub(func(h *HubConfig) { h.URL = "https://written-meanwhile.example.test" })
+	c.RestoreKeepingHub(snapshot)
+	if c.HiveID != "before" {
+		t.Errorf("hive id = %q: the handler's change was not restored", c.HiveID)
+	}
+	if got := c.HubView().URL; got != "https://written-meanwhile.example.test" {
+		t.Errorf("hub url = %q: the restore undid a hub write", got)
+	}
+}

@@ -256,6 +256,22 @@ shortcuts keep working with a hardware keyboard.
 
 The main dashboard layout is browser-local and display-only. Use the `⠿` grip in each top-level section header to drag a section, or focus the grip and press Space, Up/Down, then Space/Enter to drop; Escape cancels the keyboard move. The working order is auto-saved in `localStorage` as `hive.dashboard.layout`; ACMM-hidden sections keep their slots, feature-disabled sections are excluded, and the sidebar follows the saved order. Section collapse state, hidden sections, and repository card display tweaks are captured with saved layout presets; sidebar jumps temporarily peek collapsed sections open and restore them on the next different jump unless the operator manually keeps the section open. Open the GitHub avatar menu's **Layout** section to save the current working layout as a named preset (default **My layout**), apply/rename/delete up to five saved layouts, export/import a JSON layout, or **Reset layout to default**. Reset asks for confirmation, clears the working layout on this device, and offers a short undo toast. The avatar shows a small dot whenever the working layout differs from the last applied preset or default.
 
+## Resize sections
+
+Each dashboard section is a box of a fixed height, and what is inside it scrolls inside the box. Data that arrives, grows, shrinks or fails therefore does not change the height of the page or move the sections below. Every section starts at a recommended height; the Hive activity monitor takes the window height less a strip for the navbar and its neighbours. Until the page has its data, the boxes of the last visit are shown as quiet placeholders of their final size. A collapsed section keeps its header-only height. Kiosk, pop-out, display and reader views show one section full screen and are not sized.
+
+To change a section's height, use the bar on its bottom edge:
+
+- **Mouse or touch:** drag the bar and release it.
+- **Keyboard:** Tab to the bar, then press Up or Down to resize it by 24px (Shift for 120px). Home sets the minimum.
+- **Reset:** double-click the bar, or press Enter on it, to go back to the recommended height.
+
+Heights stay between 160px and 6000px. They are browser-local, stored per section in `localStorage` as `hive.dashboard.sectionSizes`, are applied before the first paint, and survive reloads, restarts and upgrades. **Reset layout to default** clears them. A height saved by an earlier build under `hive.dashboard.section-heights` is carried over once, the first time the page loads; that key is no longer written.
+
+There is one box and one bar per section. The section itself is the scroll box (`#<section id>`, for example `#activity-monitor-section`), so a menu or popover that must not be clipped by it is attached to the page body and positioned from the viewport.
+
+**Audit log** also keeps its own resizable table inside its section, with its own saved height, see [Audit Log](#audit-log).
+
 ## Arrange sidebar groups
 
 Each viewer can put the left sidebar's top-level groups (Dashboard, Collaborate, Agents, Resources, Intelligence, Pull requests, Usage, Troubleshooting, Help, Community and Filters) in any order and fold away the ones they rarely open. A group always moves whole: its heading and every link in it move together, no link ever changes group, and the main dashboard sections and agent rows keep their own order.
@@ -623,7 +639,7 @@ Project Inception is branded as powered by Spektacular with a linked header pill
 
 ## Audit Log
 
-The Audit Log viewport defaults to a taller resizable panel. Browser-local height changes are persisted in `localStorage` under `hive.audit.panel.height`; the entry cap/search controls remain in the card header area above the scrollable table. The collapsed **sensitive** badge is actionable: it opens the card, applies the visible **Sensitive only** filter for the same 24-hour window as the badge count, and jumps to the first sensitive row.
+The Audit Log viewport defaults to a taller resizable panel. Browser-local height changes are persisted in `localStorage` under `hive.audit.panel.height`, separately from the [section heights](#resize-sections), which size the section around it; the entry cap/search controls remain in the card header area above the scrollable table. The collapsed **sensitive** badge is actionable: it opens the card, applies the visible **Sensitive only** filter for the same 24-hour window as the badge count, and jumps to the first sensitive row.
 
 ## Hive Chat
 

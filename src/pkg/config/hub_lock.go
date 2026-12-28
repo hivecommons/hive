@@ -1,6 +1,9 @@
 package config
 
-import "sync"
+import (
+	"reflect"
+	"sync"
+)
 
 // The hub block (Config.Hub) is written by request handlers, by the
 // heartbeat callbacks in the main process and by a config reload, and read
@@ -91,4 +94,58 @@ func (u *HubUpdate) Abort() {
 	}
 	u.done = true
 	hubWriteMu.Unlock()
+}
+
+// Rollback undoes a committed update after its save failed: the fields this
+// update changed go back to what they were. See RevertHubChange.
+func (u *HubUpdate) Rollback() {
+	u.cfg.RevertHubChange(u.Previous, u.Hub)
+}
+
+// RevertHubChange puts back what one writer changed, field by field, after
+// that writer's save failed. previous is the block before the writer's
+// change and published is the block the writer published. A field goes back
+// to its previous value only if the writer changed it and it still holds
+// what the writer published; a field another writer has changed since is
+// left alone, so a failed save never drops someone else's change.
+func (c *Config) RevertHubChange(previous, published HubConfig) {
+	c.UpdateHub(func(h *HubConfig) {
+		live := reflect.ValueOf(h).Elem()
+		was := reflect.ValueOf(previous)
+		put := reflect.ValueOf(published)
+		for i := 0; i < live.NumField(); i++ {
+			field := live.Field(i)
+			if !field.CanSet() {
+				continue
+			}
+			if reflect.DeepEqual(was.Field(i).Interface(), put.Field(i).Interface()) {
+				continue // this writer did not change it
+			}
+			if !reflect.DeepEqual(field.Interface(), put.Field(i).Interface()) {
+				continue // another writer changed it since
+			}
+			field.Set(was.Field(i))
+		}
+	})
+}
+
+// CopyForRollback returns a copy of the whole config, taken under the hub
+// read lock, for a handler that restores the config if its save fails.
+func (c *Config) CopyForRollback() Config {
+	hubMu.RLock()
+	defer hubMu.RUnlock()
+	return *c
+}
+
+// RestoreKeepingHub puts a CopyForRollback copy back, except the hub block:
+// the handler that took the copy did not change the hub block, and a hub
+// write published while that handler ran must not be undone by its rollback.
+func (c *Config) RestoreKeepingHub(before Config) {
+	hubWriteMu.Lock()
+	defer hubWriteMu.Unlock()
+	hubMu.Lock()
+	defer hubMu.Unlock()
+	live := c.Hub
+	*c = before
+	c.Hub = live
 }

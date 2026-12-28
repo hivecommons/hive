@@ -3198,8 +3198,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// Reap sandbox Jobs the previous process lost track of, now that the
 	// audit log can record each one (hivecommons/hive#18525).
 	startSandboxJobBootSweep(b.ctx, b.cfg, b.agentMgr, b.dashSrv.AuditLog, b.logger)
-	// That sweep skips Quorum Jobs (#27251).
-	startLeftoverQuorumJobRemoval(b.ctx, b.dashSrv.AuditLog, b.logger)
+	// That sweep skips Quorum Jobs (#27251); with the Quorum pod mode on the
+	// pod start's takeover owns them instead.
+	startLeftoverQuorumJobRemoval(b.ctx, b.cfg, b.dashSrv.AuditLog, b.logger)
 	// Say at boot, in the log and on the dashboard, when nothing limits the
 	// Jobs hive's service account may create (hivecommons/hive#27248).
 	startSandboxJobAdmissionCheck(b.ctx, b.cfg, b.dashSrv, b.logger)
@@ -3434,19 +3435,11 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
 	}
 	// #26111 stage 3: report-only ccusage parallel run. Mode current (the
-	// default) leaves it off; totals and budget input never change.
-	if src := b.cfg.Tokens.Source; src != nil && b.cfg.Tokens.SourceMode() != config.TokenSourceModeCurrent {
-		if err := b.tokenCollector.SetSourceDiff(tokens.SourceDiffSettings{
-			Mode:           b.cfg.Tokens.SourceMode(),
-			Path:           src.CCUsage.Path,
-			Version:        src.CCUsage.Version,
-			Backends:       src.CCUsage.Backends,
-			ParallelDiff:   src.CCUsage.ParallelDiff,
-			Timeout:        src.CCUsage.ScanTimeout(),
-			MaxOutputBytes: src.CCUsage.ScanMaxOutputBytes(),
-		}); err != nil {
-			b.logger.Warn("ccusage parallel run disabled", "error", err)
-		}
+	// default) leaves it off; totals and budget input never change. The
+	// settings endpoint (PUT /api/config/tokens/source) applies a later
+	// change through the same call, without a restart.
+	if err := b.tokenCollector.SetSourceDiff(dashboard.TokenSourceDiffSettings(b.cfg.Tokens)); err != nil {
+		b.logger.Warn("ccusage parallel run disabled", "error", err)
 	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
@@ -4881,6 +4874,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		b.syncConfigContradictionAlerts()
 	})
 	b.dashSrv.SetSkipReloadFunc(b.configWatcher.SkipNext)
+	// A settings save that did not reach the boot source is answered as not
+	// saved; the config is then re-read from disk so the dashboard shows the
+	// stored values, not the ones that were asked for (hivecommons/hive#27678).
+	b.dashSrv.SetReloadConfigFromDiskFunc(func() error {
+		newCfg, err := b.loadConfigFromDisk()
+		if err != nil {
+			return err
+		}
+		b.submitConfigReload(newCfg)
+		return nil
+	})
 	// A save that refuses to overwrite a file edited on disk asks for a
 	// reload, so the edit reaches memory even if no watch event arrived
 	// (hivecommons/hive#19561).

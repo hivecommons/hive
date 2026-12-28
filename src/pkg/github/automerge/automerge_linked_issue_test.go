@@ -944,3 +944,68 @@ func TestLinkedIssueWaitingOnThisPRDoesNotBlockMerge(t *testing.T) {
 		})
 	}
 }
+
+// An issue only a commit message on the head closes is closed by the merge
+// too, so its hold, block or park stops the merge whether the body refers to
+// it or never names it (hivecommons/hive#27685).
+func TestLinkedIssueGateReadsIssuesOnlyACommitCloses(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		body       string
+		commit     string
+		issue      linkedIssue
+		base       string
+		scanOff    bool
+		wantReason string
+		wantErr    bool
+	}{
+		{name: "held, not named in the body", issue: linkedIssue{state: "open", labels: []string{"hold"}}, wantReason: "linked-issue:hold:#4242:hold"},
+		{name: "blocked, not named in the body", issue: linkedIssue{state: "open", labels: []string{"blocked"}}, wantReason: "linked-issue:hold:#4242:blocked"},
+		{name: "parked, not named in the body", issue: linkedIssue{state: "open", labels: []string{"needs-human"}}, wantReason: "linked-issue:needs-decision:#4242:needs-human"},
+		{name: "held, body only refers to it", body: "Refs #4242", issue: linkedIssue{state: "open", labels: []string{"hold"}}, wantReason: "linked-issue:hold:#4242:hold"},
+		{name: "unreadable issue fails closed", issue: linkedIssue{status: http.StatusInternalServerError}, wantReason: linkedIssueReasonCheck, wantErr: true},
+		{name: "body says it stays open", body: "Part of #4242\n\n#4242 stays open after this PR merges.", issue: linkedIssue{state: "open", labels: []string{"hold"}}, wantReason: "closing-contradiction-commit:#4242"},
+		{name: "no hold", issue: linkedIssue{state: "open", labels: []string{"bug"}}},
+		{name: "no hold, body closes it too", body: "Fixes #4242", issue: linkedIssue{state: "open", labels: []string{"bug"}}},
+		{name: "closed issue", issue: linkedIssue{state: "closed", labels: []string{"hold"}}},
+		{name: "commit only refers to it", commit: "fix: a thing\n\nRefs #4242\n\nSigned-off-by: Dev <dev@users.noreply.github.com>\n", issue: linkedIssue{state: "open", labels: []string{"hold"}}},
+		{name: "base is not the default branch", base: "v6", issue: linkedIssue{state: "open", labels: []string{"hold"}}},
+		{name: "commit scan off", scanOff: true, issue: linkedIssue{state: "open", labels: []string{"hold"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merges := 0
+			api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+			defer api.Close()
+			front := &linkedIssueFront{
+				body: "Closes #42\n" + tc.body,
+				issues: map[string]linkedIssue{
+					"acme/widget#42":   {state: "open"},
+					"acme/widget#4242": tc.issue,
+				},
+				commits: []string{"fix: a thing\n\nFixes #4242\n\nSigned-off-by: Dev <dev@users.noreply.github.com>\n"},
+			}
+			if tc.commit != "" {
+				front.commits = []string{tc.commit}
+			}
+			if tc.base != "" {
+				front.baseRef, front.defaultBranch = tc.base, "main"
+			}
+			srv := newLinkedIssueFront(t, api.URL, front)
+			defer srv.Close()
+
+			c := newAutoMergeSweepClient(srv.URL)
+			c.scanCommitClosingKeywords = !tc.scanOff
+			_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if (err != nil) != tc.wantErr || reason != tc.wantReason || merges != wantMerges {
+				t.Fatalf("reason = %q, err = %v, merges = %d; want reason %q, error %v and %d merges", reason, err, merges, tc.wantReason, tc.wantErr, wantMerges)
+			}
+			if got := front.readsOf("acme/widget#4242"); err == nil && got > 1 {
+				t.Fatalf("issue reads = %d, want at most 1 per sweep", got)
+			}
+		})
+	}
+}

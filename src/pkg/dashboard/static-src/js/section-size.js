@@ -1,0 +1,510 @@
+    // ── Fixed-size dashboard sections ───────────────────────────────────
+    // The sizes themselves are set before the first paint (js/section-boot.js).
+    // This part gives each section its drag bar, keeps the reader's place
+    // inside a section while its content changes, and remembers the boxes
+    // for the next load (hivecommons/hive#27640).
+    const SECTION_RESIZE_CLASS = 'sec-resize';
+    // The measured width of a section box's scrollbar, for the style sheet.
+    const SECTION_GUTTER_VAR = '--sec-gutter-w';
+    const SECTION_GUTTER_PROBE_CLASS = 'sec-gutter-probe';
+    const SECTION_GUTTER_MAX_PX = 24;
+    const SECTION_RESIZE_KEY_STEP_PX = 24;
+    const SECTION_RESIZE_KEY_BIG_STEP_PX = 120;
+    const SECTION_BOX_SAVE_DELAY_MS = 400;
+    const SECTION_POPULATED_CHECK_MS = 250;
+    // The page counts as populated once nothing has been waiting to load or
+    // draw for this long.
+    const SECTION_POPULATED_QUIET_MS = 1500;
+    const SECTION_ANCHOR_MIN_DELTA_PX = 1;
+    // How long after a wheel turn or a key press a section's scrolling is
+    // still the reader's (smooth scrolling runs on after the input), and how
+    // long after a touch (momentum runs on after the finger lifts).
+    const SECTION_INPUT_SCROLL_MS = 1500;
+    const SECTION_TOUCH_MOMENTUM_MS = 4000;
+    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
+    let _sectionInput = { at: -Infinity, touch: false, down: false };
+    let _sectionSizes = {};
+    let _sectionBoxes = {};
+    let _sectionBoxReleased = {};
+    let _sectionBoxNotices = 0;
+    const _sectionBoxSeenCollapsed = {};
+    let _sectionBoxSaveTimer = 0;
+    let _sectionPopulated = false;
+    let _sectionPopulatedQuietSince = 0;
+    let _sectionResizeDrag = null;
+    let _sectionGutterPx = -1;
+    const _sectionAnchors = new Map();
+    const _sectionPopulatedWaiters = [];
+
+    // False too when the boot part has not run (the main script evaluated by
+    // itself): everything here then stands down.
+    function sectionSizeOn() {
+      return typeof document !== 'undefined' && typeof SECTION_SIZED_CLASS !== 'undefined' && document.documentElement.classList.contains(SECTION_SIZED_CLASS);
+    }
+    function sectionSizeIds() { return Object.keys(SECTION_SIZE_DEFAULT_PX); }
+    // The fixed-size section an element scrolls in, or null when it scrolls
+    // with the page (sizing is off, the section is collapsed, or the element
+    // is outside every section).
+    function sectionScrollerOf(el) {
+      if (!sectionSizeOn() || !el || !el.closest) return null;
+      const sec = el.closest('[data-dashboard-section]');
+      if (!sec || !sec.parentElement || sec.parentElement.id !== 'hive-dashboard-root') return null;
+      if (sec.classList.contains('collapsed') || !sec.getClientRects().length) return null;
+      return sec;
+    }
+    // Scroll whatever holds `el` by delta pixels: its section when the section
+    // is a fixed-size box, the window otherwise. Returns the pixels moved.
+    function sectionScrollBy(el, delta) {
+      const sec = sectionScrollerOf(el);
+      if (sec) {
+        const before = sec.scrollTop;
+        sec.scrollTop = before + delta;
+        return sec.scrollTop - before;
+      }
+      const y = window.scrollY;
+      window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      return window.scrollY - y;
+    }
+
+    // ---- the box's own scrollbar ---------------------------------------
+    // Pure: the width a section box gives back to its content, from the
+    // measured width of its scrollbar. 0 for overlay scrollbars (a phone, a
+    // Mac trackpad), for a measurement that is not a number, and never more
+    // than SECTION_GUTTER_MAX_PX (a scrollbar is not wider than that; a
+    // larger figure is a broken measurement).
+    function sectionGutterWidth(offsetWidth, clientWidth) {
+      const w = Math.round(Number(offsetWidth) - Number(clientWidth));
+      if (!isFinite(w) || w <= 0) return 0;
+      return Math.min(w, SECTION_GUTTER_MAX_PX);
+    }
+    // Measure the scrollbar a section box draws and publish it for
+    // css/section-size.css, which moves the box's right edge out by that
+    // much so the rows inside are as wide as the page column. Returns the
+    // pixels published.
+    function sectionGutterApply() {
+      if (!sectionSizeOn() || !document.body) return 0;
+      const probe = document.createElement('div');
+      probe.className = SECTION_GUTTER_PROBE_CLASS;
+      document.body.appendChild(probe);
+      const w = sectionGutterWidth(probe.offsetWidth, probe.clientWidth);
+      document.body.removeChild(probe);
+      if (w !== _sectionGutterPx) {
+        _sectionGutterPx = w;
+        document.documentElement.style.setProperty(SECTION_GUTTER_VAR, w + 'px');
+      }
+      return w;
+    }
+
+    // ---- sizes --------------------------------------------------------
+    function sectionSizeSave() {
+      hivePrefs.set(SECTION_SIZE_KEY, Object.keys(_sectionSizes).length ? { v: SECTION_SIZE_VERSION, sizes: _sectionSizes } : null);
+    }
+    function sectionSizeRepaint() {
+      sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(_sectionSizes);
+      sectionSizeIds().forEach(sectionResizeDescribe);
+    }
+    // px sets the reader's own height for a section; 0 returns it to the
+    // recommended one.
+    function sectionSizeSet(id, px) {
+      const own = sectionSizeClamp(px);
+      if (own) _sectionSizes[id] = own; else delete _sectionSizes[id];
+      sectionSizeSave();
+      sectionSizeRepaint();
+      sectionBoxQueueSave();
+    }
+    function sectionSizeResetAll() {
+      _sectionSizes = {};
+      sectionSizeSave();
+      sectionSizeRepaint();
+    }
+    function sectionSizeNow(sec) { return Math.round(sec.getBoundingClientRect().height); }
+
+    // ---- the drag bar ---------------------------------------------------
+    function sectionResizeName(sec) {
+      return typeof dashboardLayoutCardName === 'function' ? dashboardLayoutCardName(sec) : sec.id;
+    }
+    function sectionResizeDescribe(id) {
+      const sec = document.getElementById(id);
+      const bar = sec && sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
+      if (!bar) return;
+      const name = sectionResizeName(sec);
+      bar.setAttribute('aria-label', 'Resize the ' + name + ' section');
+      bar.setAttribute('aria-valuemin', String(SECTION_SIZE_MIN_PX));
+      bar.setAttribute('aria-valuemax', String(SECTION_SIZE_MAX_PX));
+      if (sec.getClientRects().length) bar.setAttribute('aria-valuenow', String(sectionSizeNow(sec)));
+      bar.title = 'Drag to resize this section. Arrow keys resize it too; double-click or Enter returns it to the recommended height.';
+    }
+    // The bar is the section's last child. A section that redraws itself
+    // whole (innerHTML) drops it, so it is put back on every child change.
+    function sectionResizeEnsure(sec) {
+      if (!sec) return;
+      let bar = sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
+      if (bar && sec.lastElementChild === bar) return;
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = SECTION_RESIZE_CLASS;
+        bar.setAttribute('role', 'separator');
+        bar.setAttribute('aria-orientation', 'horizontal');
+        bar.setAttribute('tabindex', '0');
+        bar.setAttribute('data-sec-resize', sec.id);
+        bar.setAttribute('data-stop', '1');
+      }
+      sec.appendChild(bar);
+      sectionResizeDescribe(sec.id);
+    }
+    function sectionResizeBar(target) {
+      return target && target.closest ? target.closest('.' + SECTION_RESIZE_CLASS) : null;
+    }
+    function sectionResizeStart(ev, bar) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const sec = bar.parentElement;
+      if (!sec) return;
+      ev.preventDefault();
+      _sectionResizeDrag = { sec, bar, startY: ev.clientY, startH: sectionSizeNow(sec), h: 0 };
+      try { bar.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic event */ }
+      bar.classList.add('dragging');
+      document.body.classList.add('sec-resizing');
+    }
+    function sectionResizeMove(ev) {
+      const d = _sectionResizeDrag;
+      if (!d) return;
+      ev.preventDefault();
+      d.h = sectionSizeClamp(d.startH + (ev.clientY - d.startY));
+      d.sec.style.setProperty('--sec-h', d.h + 'px');
+      d.bar.setAttribute('aria-valuenow', String(d.h));
+    }
+    function sectionResizeEnd(save) {
+      const d = _sectionResizeDrag;
+      if (!d) return;
+      _sectionResizeDrag = null;
+      d.bar.classList.remove('dragging');
+      document.body.classList.remove('sec-resizing');
+      d.sec.style.removeProperty('--sec-h');
+      if (save && d.h) sectionSizeSet(d.sec.id, d.h);
+      else sectionResizeDescribe(d.sec.id);
+    }
+    function sectionResizeKey(ev, bar) {
+      const sec = bar.parentElement;
+      if (!sec) return;
+      const step = ev.shiftKey ? SECTION_RESIZE_KEY_BIG_STEP_PX : SECTION_RESIZE_KEY_STEP_PX;
+      let px = 0;
+      if (ev.key === 'ArrowDown') px = sectionSizeNow(sec) + step;
+      else if (ev.key === 'ArrowUp') px = sectionSizeNow(sec) - step;
+      else if (ev.key === 'PageDown') px = sectionSizeNow(sec) + SECTION_RESIZE_KEY_BIG_STEP_PX;
+      else if (ev.key === 'PageUp') px = sectionSizeNow(sec) - SECTION_RESIZE_KEY_BIG_STEP_PX;
+      else if (ev.key === 'Home') px = SECTION_SIZE_MIN_PX;
+      else if (ev.key === 'Enter') { ev.preventDefault(); sectionSizeSet(sec.id, 0); return; }
+      else return;
+      ev.preventDefault();
+      sectionSizeSet(sec.id, Math.max(SECTION_SIZE_MIN_PX, px));
+    }
+
+    // ---- the reader's place inside a section -----------------------------
+    // A section's content is redrawn as its data changes. Two things are
+    // remembered for a section the reader has scrolled into:
+    //   - the block at the top of what they see (the same fingerprint the
+    //     page anchor uses, refresh.js), put back when content above it
+    //     changed size;
+    //   - where they scrolled to. A redraw that empties the section for a
+    //     moment (innerHTML), or data that is short for one poll, makes the
+    //     browser pull the scroll position back to the end of the shorter
+    //     content, and a section that is hidden and shown again comes back
+    //     at its top. That is not the reader scrolling: the position is
+    //     kept and returned to as soon as the content is long enough again.
+    // Pure: true when a scroll event on a section is the reader's own. Only
+    // input scrolls for a reader: a wheel or key just now, a finger or the
+    // pointer still down, or the momentum that follows a touch. Everything
+    // else moved the section without them: the browser pulling the position
+    // back to the end of content that got shorter, or resetting it to the
+    // top when a hidden section is shown again.
+    function sectionScrollIsReaders(input, nowMs) {
+      if (!input) return false;
+      if (input.down) return true;
+      const since = nowMs - input.at;
+      return since >= 0 && since <= (input.touch ? SECTION_TOUCH_MOMENTUM_MS : SECTION_INPUT_SCROLL_MS);
+    }
+    function sectionInputNote(ev) {
+      const t = ev.type;
+      const touch = t.indexOf('touch') === 0;
+      let down = _sectionInput.down;
+      if (t === 'pointerdown' || t === 'touchstart') down = true;
+      else if (t === 'pointerup' || t === 'pointercancel' || t === 'touchend' || t === 'touchcancel') down = false;
+      _sectionInput = { at: performance.now(), touch: touch || (down && _sectionInput.touch), down };
+    }
+    function sectionAnchorCapture(sec) {
+      if (!sec || !sec.isConnected) return;
+      const top = sec.scrollTop;
+      if (top <= 0) { _sectionAnchors.delete(sec.id); return; }
+      const sr = sec.getBoundingClientRect();
+      const block = typeof dashboardBlockAnchor === 'function' ? dashboardBlockAnchor(sec, Math.max(0, sr.top)) : null;
+      _sectionAnchors.set(sec.id, { top, block, off: block ? block.top - sr.top : 0 });
+    }
+    // A scroll the page itself asks for on the reader's behalf (a deep link to
+    // a row, "show me this card") counts like their input for as long as a
+    // smooth scroll runs. Every scrollIntoView goes through here (see
+    // initSectionSize); code that sets scrollTop on a section itself calls
+    // this first.
+    function sectionScrollIntended() {
+      _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
+      // It is also where the reader is going: a reload place still being
+      // held (js/page-place.js) lets go, as it does for their own input.
+      if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
+    }
+    // True while a section's scrolling is the reader's own (see above).
+    function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
+    // A section scrolled: follow the reader, undo anything else.
+    function sectionScrolled(sec) {
+      if (sectionReaderScrolling()) sectionAnchorCapture(sec);
+      else sectionAnchorApply(sec);
+    }
+    // The place a section is held at, for the reload place (js/page-place.js)
+    // to store: { top, block, off }, or null when it is at its top.
+    function sectionAnchorOf(sec) {
+      const a = sec && _sectionAnchors.get(sec.id);
+      return a ? { top: Math.round(a.top), block: a.block ? { sel: a.block.sel, idx: a.block.idx, print: a.block.print } : null, off: Math.round(a.off * 10) / 10 } : null;
+    }
+    // Set by the reload place: the section is where the reader left it,
+    // whatever its content is for now. Returns true when it is in place: on
+    // the stored block when that is drawn, else at the stored position.
+    function sectionAnchorRestore(sec, stored) {
+      if (!sec || !stored || !(stored.top > 0)) return true;
+      const a = { top: stored.top, block: stored.block || null, off: Number(stored.off) || 0 };
+      _sectionAnchors.set(sec.id, a);
+      const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
+      const before = sec.scrollTop;
+      const want = el ? before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off) : a.top;
+      if (Math.abs(want - before) >= SECTION_ANCHOR_MIN_DELTA_PX) sec.scrollTop = want;
+      return Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX;
+    }
+    function sectionAnchorApply(sec) {
+      const a = sec && _sectionAnchors.get(sec.id);
+      if (!a || !sec.isConnected || !sec.getClientRects().length) return 0;
+      // A tracker row on screen: the view pin holds the monitor.
+      if (sec.id === 'activity-monitor-section' && typeof hamViewPinActive === 'function' && hamViewPinActive()) return 0;
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return 0;
+      const before = sec.scrollTop;
+      const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
+      let want = a.top;
+      if (el) want = before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off);
+      if (Math.abs(want - before) < SECTION_ANCHOR_MIN_DELTA_PX) return 0;
+      sec.scrollTop = want;
+      // Where the block is now is where the reader is.
+      if (el && Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX) a.top = sec.scrollTop;
+      return sec.scrollTop - before;
+    }
+
+    // ---- the boxes, remembered for the next load -------------------------
+    function sectionBoxMeasure() {
+      const boxes = {};
+      sectionSizeIds().forEach(function(id) {
+        const sec = document.getElementById(id);
+        if (!sec) return;
+        const shown = sec.getClientRects().length > 0;
+        boxes[id] = { shown, collapsed: shown && sec.classList.contains('collapsed'), h: shown ? sectionSizeNow(sec) : 0 };
+      });
+      return boxes;
+    }
+    function sectionBoxSave() {
+      _sectionBoxSaveTimer = 0;
+      // Before the page has its data the boxes are still the remembered ones.
+      if (!_sectionPopulated || !sectionSizeOn()) return;
+      // A hive that is restarting hides sections it will show again: not a
+      // layout to come back to.
+      if (typeof hiveWarmingUp === 'function' && hiveWarmingUp()) return;
+      _sectionBoxes = sectionBoxMeasure();
+      const order = typeof dashboardLayoutCurrent === 'function' ? dashboardLayoutCurrent().main : [];
+      const notices = document.getElementById(SECTION_BOX_NOTICES_ID);
+      const noticesH = notices && notices.getClientRects().length ? Math.round(notices.getBoundingClientRect().height) : 0;
+      hivePrefs.set(SECTION_BOX_KEY, { v: SECTION_SIZE_VERSION, boxes: _sectionBoxes, notices: noticesH, order: order });
+    }
+    function sectionBoxQueueSave() {
+      if (!_sectionBoxSaveTimer) _sectionBoxSaveTimer = setTimeout(sectionBoxSave, SECTION_BOX_SAVE_DELAY_MS);
+    }
+    // True when the section shows without the remembered box holding it open.
+    function sectionBoxNatural(sec) {
+      if (!sec || sec.hidden) return false;
+      const inline = sec.style && sec.style.display === 'none';
+      return !inline && !sec.classList.contains('dashboard-section-hidden') && !sec.classList.contains('hive-skin-hidden') && !sec.classList.contains('xp-section-hidden');
+    }
+    // Let go of the remembered box of every section that now stands on its
+    // own; `all` lets go of the rest too (the page has its data).
+    function sectionBoxRelease(all) {
+      let changed = false;
+      const drawn = !!window._lastStatus && !(typeof hiveWarmingUp === 'function' && hiveWarmingUp());
+      Object.keys(_sectionBoxes).forEach(function(id) {
+        if (_sectionBoxReleased[id]) return;
+        const b = _sectionBoxes[id];
+        const sec = document.getElementById(id);
+        // A shown box is held until the section shows by itself; a collapsed
+        // one until the section has been drawn collapsed.
+        // A section the reader, the skin or the experience level hides is
+        // hidden for good once the first status frame has been drawn; only one
+        // waiting for its own data (hidden attribute, inline display) is not.
+        const hiddenByChoice = !!sec && (sec.classList.contains('dashboard-section-hidden') || sec.classList.contains('hive-skin-hidden') || sec.classList.contains('xp-section-hidden'));
+        // The reader (or the page, from their stored choice) collapsed a
+        // section remembered open, or expanded one remembered collapsed: the
+        // remembered box must not hold it at the other size.
+        const isCollapsed = !!sec && sec.classList.contains('collapsed');
+        if (isCollapsed) _sectionBoxSeenCollapsed[id] = true;
+        const toggled = !!sec && b.shown && (b.collapsed ? (!isCollapsed && _sectionBoxSeenCollapsed[id] === true) : isCollapsed);
+        if (toggled) { _sectionBoxReleased[id] = true; changed = true; return; }
+        const ready = all || !sec || (drawn && (hiddenByChoice || (b.shown && sectionBoxNatural(sec) && b.collapsed === sec.classList.contains('collapsed'))));
+        if (!ready) return;
+        _sectionBoxReleased[id] = true;
+        changed = true;
+      });
+      if (all && !_sectionBoxReleased[SECTION_BOX_NOTICES_ID]) { _sectionBoxReleased[SECTION_BOX_NOTICES_ID] = true; changed = true; }
+      if (changed) sectionSizeStyleEl(SECTION_BOX_STYLE_ID).textContent = sectionBoxCSS(_sectionBoxes, _sectionBoxReleased, _sectionBoxNotices);
+    }
+
+    // ---- "the page has its data" ----------------------------------------
+    // Pure: everything has been loaded and drawn once: the first status
+    // frame, the deferred loaders, the tracker (when it is shown), and every
+    // loader and draw that was waiting (loading counts those still on their
+    // first round).
+    function dashboardDrawnNow(st) {
+      return !!st && !!st.status && !!st.deferredDone && !st.loading && !st.drawing && (!!st.tracker || !st.trackerShown);
+    }
+    // Pure: drawn, from a hive that is not restarting or still starting.
+    function dashboardPopulatedNow(st) {
+      return dashboardDrawnNow(st) && !st.warming;
+    }
+    let _sectionDeferredDone = false;
+    let _sectionDrawn = false;
+    // The loaders and draws seen waiting since the page started, and whether
+    // each has finished once. The page polls for ever, so "nothing is
+    // waiting" may never hold for long; "everything that was waiting has
+    // been done once" does.
+    const _sectionFirstRound = new Map();
+    // Pure: note the keys waiting now in `seen` (key -> finished once) and
+    // return how many of the keys seen so far have not finished once.
+    function sectionFirstRoundPending(seen, waiting) {
+      const now = new Set(waiting || []);
+      now.forEach(function(k) { if (!seen.has(k)) seen.set(k, false); });
+      let pending = 0;
+      seen.forEach(function(done, k) {
+        if (!done && !now.has(k)) { seen.set(k, true); return; }
+        if (!done) pending++;
+      });
+      return pending;
+    }
+    function sectionPopulatedState() {
+      const monitor = document.getElementById('activity-monitor-section');
+      const loading = typeof _dashboardBackgroundJobs !== 'undefined' ? Array.from(_dashboardBackgroundJobs.keys()).map(function(k) { return 'load:' + k; }) : [];
+      const drawing = typeof _dashboardRenderJobs !== 'undefined' ? Array.from(_dashboardRenderJobs.keys()).map(function(k) { return 'draw:' + k; }) : [];
+      const pending = sectionFirstRoundPending(_sectionFirstRound, loading.concat(drawing));
+      return {
+        status: !!window._lastStatus,
+        deferredDone: _sectionDeferredDone,
+        loading: pending,
+        drawing: 0,
+        tracker: typeof _stageTrackerSig !== 'undefined' && !!_stageTrackerSig && typeof _stageTracker !== 'undefined' && !!_stageTracker && Array.isArray(_stageTracker.items),
+        trackerShown: !!monitor && monitor.getClientRects().length > 0 && !monitor.classList.contains('collapsed'),
+        warming: typeof hiveWarmingUp === 'function' && hiveWarmingUp(),
+      };
+    }
+    function dashboardPopulated() { return _sectionPopulated; }
+    // Runs fn once the page has its data (at once when it already has).
+    function dashboardWhenPopulated(fn) {
+      if (_sectionPopulated) fn(); else _sectionPopulatedWaiters.push(fn);
+    }
+    function sectionPopulatedTick() {
+      if (_sectionPopulated) return;
+      sectionBoxRelease(false);
+      if (!_sectionDeferredDone && typeof _deferredLoadPromise !== 'undefined' && _deferredLoadPromise && !_deferredLoadPromise._secWatched) {
+        _deferredLoadPromise._secWatched = true;
+        const done = function() { _sectionDeferredDone = true; };
+        _deferredLoadPromise.then(done, done);
+      }
+      const now = performance.now();
+      const st = sectionPopulatedState();
+      // Drawn: the placeholders have their content, whatever state the hive is in.
+      if (!_sectionDrawn && dashboardDrawnNow(st)) { _sectionDrawn = true; document.documentElement.classList.remove(SECTION_BOOTING_CLASS); }
+      if (!dashboardPopulatedNow(st)) { _sectionPopulatedQuietSince = 0; return; }
+      if (!_sectionPopulatedQuietSince) { _sectionPopulatedQuietSince = now; return; }
+      if (now - _sectionPopulatedQuietSince < SECTION_POPULATED_QUIET_MS) return;
+      _sectionPopulated = true;
+      dashboardClearInterval('section-populated');
+      document.documentElement.classList.remove(SECTION_BOOTING_CLASS);
+      sectionBoxRelease(true);
+      sectionBoxQueueSave();
+      _sectionPopulatedWaiters.splice(0).forEach(function(fn) { try { fn(); } catch (e) { console.error(e); } });
+    }
+
+    function initSectionSize() {
+      if (!sectionSizeOn()) return;
+      _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
+      _sectionBoxes = sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
+      _sectionBoxNotices = sectionBoxNoticesParse(sectionSizeStored(SECTION_BOX_KEY));
+      const root = document.getElementById('hive-dashboard-root');
+      if (!root) return;
+      // The order the sections stood in when the page was last seen. A skin
+      // sets its order only once the hive has answered; until then the page
+      // would stand in the default order and re-arrange under the reader.
+      // Applied, never saved: the viewer's own layout is not touched.
+      const stored = hivePrefs.get(SECTION_BOX_KEY, null);
+      const order = stored && Array.isArray(stored.order) ? stored.order.filter(function(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(SECTION_SIZE_DEFAULT_PX, id); }) : [];
+      if (order.length && typeof dashboardApplyLayout === 'function' && typeof dashboardLayoutNormalize === 'function' && !(typeof dashboardLayoutRead === 'function' && dashboardLayoutRead())) dashboardApplyLayout(dashboardLayoutNormalize({ main: order }));
+      // Before the sections are first drawn; again on a resize, which is
+      // also what a browser zoom or a change of scrollbar style arrives as.
+      sectionGutterApply();
+      window.addEventListener('resize', sectionGutterApply, { passive: true });
+      const sections = sectionSizeIds().map(function(id) { return document.getElementById(id); }).filter(Boolean);
+      sections.forEach(sectionResizeEnsure);
+      if (typeof MutationObserver !== 'undefined') {
+        const kids = new MutationObserver(function(records) {
+          const seen = new Set();
+          records.forEach(function(r) { if (r.target && r.target.nodeType === 1) seen.add(r.target); });
+          seen.forEach(sectionResizeEnsure);
+        });
+        sections.forEach(function(sec) { kids.observe(sec, { childList: true }); });
+        // Shown, hidden or collapsed: remember the boxes.
+        const attrs = new MutationObserver(function(records) { sectionBoxQueueSave(); if (!_sectionPopulated) sectionBoxRelease(false); records.forEach(function(r) { sectionAnchorApply(r.target); }); });
+        sections.forEach(function(sec) { attrs.observe(sec, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); });
+      }
+      // Content that changes size inside a section: put the reader's block
+      // back before the frame is painted.
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(function(entries) {
+          const seen = new Set();
+          entries.forEach(function(e) { const sec = e.target.parentElement; if (sec) seen.add(sec); });
+          seen.forEach(sectionAnchorApply);
+        });
+        const watch = function(sec) { Array.prototype.forEach.call(sec.children, function(c) { if (!c.classList.contains(SECTION_RESIZE_CLASS)) ro.observe(c); }); };
+        sections.forEach(watch);
+        if (typeof MutationObserver !== 'undefined') {
+          const added = new MutationObserver(function(records) { records.forEach(function(r) { if (r.target && r.target.nodeType === 1) { watch(r.target); sectionAnchorApply(r.target); } }); });
+          sections.forEach(function(sec) { added.observe(sec, { childList: true }); });
+        }
+      }
+      // The reader's own scrolling inside a section moves its anchor. Scroll
+      // events do not bubble, so they are caught on the way down.
+      document.addEventListener('scroll', function(ev) {
+        const t = ev.target;
+        if (t && t.nodeType === 1 && t.parentElement === root && t.hasAttribute('data-dashboard-section')) sectionScrolled(t);
+      }, { capture: true, passive: true });
+      SECTION_INPUT_EVENTS.forEach(function(type) { window.addEventListener(type, sectionInputNote, { capture: true, passive: true }); });
+      // scrollIntoView scrolls every box between the element and the window,
+      // which is how a row inside a fixed-size section is brought into view.
+      if (typeof Element !== 'undefined' && Element.prototype.scrollIntoView && !Element.prototype.scrollIntoView._hiveSection) {
+        const nativeScrollIntoView = Element.prototype.scrollIntoView;
+        const wrapped = function() { sectionScrollIntended(); return nativeScrollIntoView.apply(this, arguments); };
+        wrapped._hiveSection = true;
+        Element.prototype.scrollIntoView = wrapped;
+      }
+      root.addEventListener('pointerdown', function(ev) { const bar = sectionResizeBar(ev.target); if (bar) sectionResizeStart(ev, bar); });
+      root.addEventListener('pointermove', sectionResizeMove);
+      root.addEventListener('pointerup', function() { sectionResizeEnd(true); });
+      root.addEventListener('pointercancel', function() { sectionResizeEnd(false); });
+      root.addEventListener('dblclick', function(ev) { const bar = sectionResizeBar(ev.target); if (bar && bar.parentElement) sectionSizeSet(bar.parentElement.id, 0); });
+      root.addEventListener('keydown', function(ev) { const bar = sectionResizeBar(ev.target); if (bar && ev.target === bar) sectionResizeKey(ev, bar); });
+      dashboardSetInterval('section-populated', sectionPopulatedTick, SECTION_POPULATED_CHECK_MS);
+      // The reload place (js/page-place.js) starts after this, in the same
+      // turn; the sections are shown once it has put the scroll back.
+      queueMicrotask(function() { document.documentElement.classList.add(SECTION_READY_CLASS); });
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initSectionSize);
+      else queueMicrotask(initSectionSize);
+    }
