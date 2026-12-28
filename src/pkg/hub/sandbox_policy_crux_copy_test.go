@@ -2,12 +2,17 @@ package hub
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// jobAdmissionPath is the Job policy's manifest, relative to this package
+// (copyAdmissionPath names the copy policy's).
+const jobAdmissionPath = "../../deploy/k8s/sandbox-job-admission.yaml"
 
 // TestSandboxAdmissionPoliciesMatchCruxTestdata (#27734): the Jobs these
 // policies admit are built by crux's kubejob package, and only that module's
@@ -17,14 +22,19 @@ import (
 func TestSandboxAdmissionPoliciesMatchCruxTestdata(t *testing.T) {
 	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux").Output()
 	if err != nil {
-		t.Fatalf("locate the crux module: %v", err)
+		var stderr []byte
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+			stderr = exit.Stderr
+		}
+		t.Fatalf("locate the crux module: %v\n%s", err, stderr)
 	}
 	dir := strings.TrimSpace(string(out))
 	if dir == "" {
 		t.Fatal("go list reports no directory for the crux module; run go mod download in src/")
 	}
-	for _, name := range []string{"sandbox-job-admission.yaml", "sandbox-job-copy-admission.yaml"} {
-		shipped, err := os.ReadFile(filepath.Join("../../deploy/k8s", name))
+	for _, path := range []string{jobAdmissionPath, copyAdmissionPath} {
+		name := filepath.Base(path)
+		shipped, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}

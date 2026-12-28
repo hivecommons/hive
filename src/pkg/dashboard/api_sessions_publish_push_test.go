@@ -7,12 +7,19 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agent"
 )
 
 // The publish action's "push" flag (#21732): the hive pushes the session's
 // own hive-session/<id> branch, behind the same checks as filing issues.
 
 const publishTestCommit = "0123456789abcdef0123456789abcdef01234567"
+
+// The dashboard finds the pusher by type assertion, so a changed crux signature
+// would otherwise only show up as a 503 at run time.
+var _ sessionBranchPusher = (*agent.UserSessionRuntime)(nil)
 
 // fakePushRuntime is the fake session runtime with the hive-side branch push.
 type fakePushRuntime struct {
@@ -24,17 +31,17 @@ type fakePushRuntime struct {
 	commit string
 }
 
-func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string) (string, error) {
+func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string, _ func() bool, _ *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, [2]string{id, repo})
 	if f.err != nil {
-		return "", f.err
+		return "", "", f.err
 	}
 	if f.commit != "" {
-		return f.commit, nil
+		return f.commit, "", nil
 	}
-	return publishTestCommit, nil
+	return publishTestCommit, "", nil
 }
 
 func (f *fakePushRuntime) pushCount() int {

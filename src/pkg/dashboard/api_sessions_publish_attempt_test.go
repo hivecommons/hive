@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/crux"
 )
 
 // Publish attempt receipts (hivecommons/hive#23691): a dashboard whose
@@ -25,10 +27,10 @@ type gatedPushRuntime struct {
 	release chan struct{}
 }
 
-func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string) (string, error) {
+func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	close(g.started)
 	<-g.release
-	return g.publishRequestRuntime.PushSessionBranch(ctx, id, repo)
+	return g.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows, confirmed)
 }
 
 func (e *sessionTestEnv) publishAttemptReq(t *testing.T, c sessionCaller, id, attempt string) *httptest.ResponseRecorder {
