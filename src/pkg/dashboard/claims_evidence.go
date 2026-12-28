@@ -130,7 +130,7 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		if !h.workSignBy(c, e) {
 			continue
 		}
-		h.rememberWorkSeen(key, e.At)
+		h.rememberWorkSeen(key, e.At, claimSignKindOf(e.Event))
 		if e.At.After(last) {
 			last = e.At
 		}
@@ -145,7 +145,7 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		if pushed.After(now) {
 			pushed = now // a worker's clock may run ahead
 		}
-		h.rememberWorkSeen(key, pushed)
+		h.rememberWorkSeen(key, pushed, claimSignPush)
 		if pushed.After(last) {
 			last = pushed
 		}

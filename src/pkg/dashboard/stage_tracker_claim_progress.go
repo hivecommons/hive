@@ -39,10 +39,40 @@ const (
 	claimProgressQuiet = "quiet"
 )
 
+// What the holder's newest sign of work was (StageTrackerClaimProgress.LastSign).
+const (
+	claimSignComment     = "comment"
+	claimSignCommit      = "commit"
+	claimSignPullRequest = "pull_request"
+	claimSignPush        = "push"
+)
+
+// claimSignKindOf names a timeline event that counted as a sign of work.
+func claimSignKindOf(event string) string {
+	switch event {
+	case "commented":
+		return claimSignComment
+	case "cross-referenced":
+		return claimSignPullRequest
+	}
+	return claimSignCommit
+}
+
+// claimWorkSeen is one remembered sign of work.
+type claimWorkSeen struct {
+	at   time.Time
+	kind string
+}
+
 // StageTrackerClaimProgress is `work.claim` on a claimed issue.
 type StageTrackerClaimProgress struct {
 	// State is starting, working or quiet.
 	State string `json:"state"`
+	// Started is true once the holder has shown any work on the item: a
+	// comment, a commit, a push or a pull request.
+	Started bool `json:"started"`
+	// LastSign is what LastSignAt was: comment, commit, pull_request or push.
+	LastSign string `json:"last_sign,omitempty"`
 	// LastSignAt is the holder's newest comment, commit or pull request the
 	// hive has seen. The hive reads the issue for one when the window runs
 	// out, so a sign newer than that read is not here yet.
@@ -61,6 +91,8 @@ type StageTrackerClaimProgress struct {
 // claimProgressFacts is what the hub knows about one contributor claim.
 type claimProgressFacts struct {
 	claimedAt, sign, report time.Time
+	// signKind is what sign was (claimSignComment and the like).
+	signKind string
 	// hasPR: a branch or pull request is recorded for the claim.
 	hasPR bool
 	// window is the no-evidence window, zero when the rule is off.
@@ -70,6 +102,10 @@ type claimProgressFacts struct {
 // claimProgressOf words the facts. Pure.
 func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProgress {
 	out := &StageTrackerClaimProgress{LastSignAt: claimProgressTime(f.sign, now), LastReportAt: claimProgressTime(f.report, now)}
+	if out.LastSignAt != nil {
+		out.LastSign = f.signKind
+	}
+	out.Started = f.hasPR || out.LastSignAt != nil
 	ago := func(t time.Time) string { return stageTrackerShortDuration(now.Sub(t)) }
 	reported := ""
 	if out.LastReportAt != nil {
@@ -114,17 +150,17 @@ func claimProgressTime(t, now time.Time) *time.Time {
 }
 
 // rememberWorkSeen keeps the newest sign of work the forge showed for a claim.
-func (h *ContributeWSHub) rememberWorkSeen(key string, at time.Time) {
+func (h *ContributeWSHub) rememberWorkSeen(key string, at time.Time, kind string) {
 	if at.IsZero() {
 		return
 	}
 	h.workSignsMu.Lock()
 	defer h.workSignsMu.Unlock()
 	if h.workSeen == nil {
-		h.workSeen = map[string]time.Time{}
+		h.workSeen = map[string]claimWorkSeen{}
 	}
-	if at.After(h.workSeen[key]) {
-		h.workSeen[key] = at
+	if at.After(h.workSeen[key].at) {
+		h.workSeen[key] = claimWorkSeen{at: at, kind: kind}
 	}
 }
 
@@ -153,7 +189,7 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 		return
 	}
 	since := c.ClaimedAt
-	if seen := h.workSeen[key]; seen.After(since) {
+	if seen := h.workSeen[key].at; seen.After(since) {
 		since = seen
 	}
 	h.workSignsMu.Unlock()
@@ -175,7 +211,7 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 	}
 	for _, e := range events {
 		if h.workSignBy(c, e) {
-			h.rememberWorkSeen(key, e.At)
+			h.rememberWorkSeen(key, e.At, claimSignKindOf(e.Event))
 		}
 	}
 }
@@ -185,7 +221,8 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimProgressFacts {
 	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: h.claimNoEvidenceWindow(), hasPR: h.claimWorkEvidence(c)}
 	h.workSignsMu.Lock()
-	f.sign = h.workSeen[workSignKey(c)]
+	seen := h.workSeen[workSignKey(c)]
+	f.sign, f.signKind = seen.at, seen.kind
 	h.workSignsMu.Unlock()
 	targets, _ := h.connectionsWorkingClaimItem(c, now)
 	for _, tgt := range targets {

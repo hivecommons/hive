@@ -1816,7 +1816,7 @@ type ContributeWSHub struct {
 	// for the tracker row (stage_tracker_claim_progress.go): never the retry
 	// timestamp workSigns may hold. workLooked is when the hive last read
 	// the issue for one. Both guarded by workSignsMu.
-	workSeen     map[string]time.Time
+	workSeen     map[string]claimWorkSeen
 	workLooked   map[string]time.Time
 	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
 	// workQuestions is what the hive asked quiet workers (work_question.go).

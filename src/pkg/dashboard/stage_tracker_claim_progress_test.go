@@ -112,7 +112,7 @@ func TestClaimProgressSeesAHoldersComment(t *testing.T) {
 		return it
 	}
 
-	if it := row(now); it.Work.Claim == nil || it.Work.Claim.State != claimProgressStarting || it.Work.Claim.LastSignAt != nil {
+	if it := row(now); it.Work.Claim == nil || it.Work.Claim.State != claimProgressStarting || it.Work.Claim.Started || it.Work.Claim.LastSignAt != nil {
 		t.Fatalf("before the hive looked: work.claim = %+v", it.Work.Claim)
 	}
 	if n := hub.releaseEvidencelessClaims(now); n != 0 {
@@ -124,7 +124,7 @@ func TestClaimProgressSeesAHoldersComment(t *testing.T) {
 	}
 	it := row(now)
 	c := it.Work.Claim
-	if c == nil || c.State != claimProgressWorking || c.LastSignAt == nil || !c.LastSignAt.Equal(now.Add(-4*time.Minute)) {
+	if c == nil || c.State != claimProgressWorking || !c.Started || c.LastSign != claimSignComment || c.LastSignAt == nil || !c.LastSignAt.Equal(now.Add(-4*time.Minute)) {
 		t.Fatalf("after the hive looked: work.claim = %+v", c)
 	}
 	if c.LastReportAt == nil || !c.LastReportAt.Equal(now.Add(-time.Minute)) {
