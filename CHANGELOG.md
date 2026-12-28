@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.447.1)
+
+### Changed
+
+- `dedupe` now has a work lane, so `bin/clanker-run.sh --role dedupe` starts the lane worker like every other runnable role instead of a relay that was refused work: its cadence lane offers one consolidation turn when the role's own governor cadence (`24h` in the packs) is due, with the same claim, presence and scaling signal as the other roles. Scheduled `dedupe` jobs keep working unchanged ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+
 ## 2026-12-28 (v6.447.0)
 
 ### Added
