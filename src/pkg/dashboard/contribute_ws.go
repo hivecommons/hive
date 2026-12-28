@@ -1890,6 +1890,12 @@ type ContributeWSHub struct {
 	// fixSendMu, then the scheduler; nothing else is taken under it.
 	fixSendMu  sync.Mutex
 	fixSending map[string]bool
+	// fixRecords holds the IDs of the fix tasks this hub booked and wrote to
+	// disk (contribute_fix_restart.go). One that is here and not in flight
+	// ended here, and is never restored. fixRecordsMu guards it; nothing
+	// else is taken under it.
+	fixRecordsMu sync.Mutex
+	fixRecords   map[string]bool
 	// fixDispatchMu serializes a whole fix dispatch pass — reading the target
 	// connection's held count, previewing, booking and sending — because that
 	// count is derived, not authoritative: a dispatch occupies its
