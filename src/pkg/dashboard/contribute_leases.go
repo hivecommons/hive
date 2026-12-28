@@ -1008,9 +1008,12 @@ func (h *ContributeWSHub) revokeLease(identity, taskID string) {
 }
 
 // leaseRevokedReason is the release reason for a lease the hub withdrew: the
-// TTL backstop, a refused resume, a failure, a disconnect or an operator
-// requeue.
+// TTL backstop, a refused resume, a failure or a disconnect.
 const leaseRevokedReason = "lease revoked"
+
+// leaseWithdrawnReason is the release reason for a lease taken from its worker
+// on purpose: an operator requeue, a preemption or a revoked contributor.
+const leaseWithdrawnReason = "task withdrawn from the worker"
 
 // completionReleaseReason is the release reason for a lease that ended because
 // the relay reported task_complete without a PR that kept the claim

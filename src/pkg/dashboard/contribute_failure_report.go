@@ -21,16 +21,18 @@ import (
 // pull request from it (ghpkg.OpenPRForPushedBranch).
 
 // workerFailureReportPattern matches a worker saying that its claim, its push
-// or its pull request failed.
+// or its pull request failed. A claim or a push must be the worker's own ("the
+// hive claim", "git push"): an issue may itself be about claims or pushes, and
+// "by design: an expired claim is released" is a finding.
 var workerFailureReportPattern = regexp.MustCompile(`(?i)(?:` +
-	`\bclaim\b.{0,60}\b(?:not live|no longer live|lapsed|expired|revoked)\b|` +
+	`\b(?:hive|my)\s+claim\b.{0,60}\b(?:not live|no longer live|lapsed|expired|revoked)\b|` +
 	`\bno live (?:hive )?claim\b|` +
 	`\bholds? no (?:live )?task\b|` +
 	`\b(?:could not|couldn't|cannot|can't|unable to|failed to|not allowed to)\s+(?:open|create)\b.{0,40}\b(?:PR|pull request)\b|` +
 	`\b(?:PR|pull request)\b.{0,40}\b(?:could not|couldn't|cannot|can't) be (?:opened|created)\b|` +
 	`\brefused\b.{0,40}\b(?:open|create)\b.{0,20}\b(?:PR|pull request)\b|` +
 	`\b(?:could not|couldn't|cannot|can't|unable to|failed to)\s+push\b|` +
-	`\bpush\b.{0,60}\b(?:was |were |is |got )?(?:rejected|denied|refused|failed)\b` +
+	`(?:^\W*|\b(?:git|my)\s+)push\b.{0,60}\b(?:was |were |is |got )?(?:rejected|denied|refused|failed)\b` +
 	`)`)
 
 // settledReportPattern matches a report that says what settled the issue. Such
@@ -142,18 +144,23 @@ func (h *ContributeWSHub) issueTaskStart(c *ContributorConnection, repo string, 
 
 // openPushedBranchPRAfterRefusal is openPushedBranchPR for a worker without a
 // task that was refused a pull request. The issue is the one the worker named,
-// so what counts is what the hub gave it, not what it says.
+// so what counts is what the hub gave it, not what it says. A claim taken from
+// the worker on purpose gets no pull request.
 func (h *ContributeWSHub) openPushedBranchPRAfterRefusal(c *ContributorConnection, repo string, number int) {
+	if h.contributorClaimWithdrawn(c, repo, number) {
+		return
+	}
 	h.openPushedBranchPR(repo, number, contributorUsername(c), h.issueTaskStart(c, repo, number, time.Time{}))
 }
 
 // openPushedBranchPRForTask is openPushedBranchPR for a finished relay task,
-// when that task was one GitHub issue.
-func (h *ContributeWSHub) openPushedBranchPRForTask(task *WSTaskAssign, login string, since time.Time) {
-	if task == nil || task.Kind != "issue" || task.ExternalID != "" || task.FinishPR != 0 {
+// when that task was one GitHub issue and its claim was not taken from the
+// worker on purpose.
+func (h *ContributeWSHub) openPushedBranchPRForTask(c *ContributorConnection, task *WSTaskAssign, since time.Time) {
+	if task == nil || task.Kind != "issue" || task.ExternalID != "" || task.FinishPR != 0 || h.contributorClaimWithdrawn(c, task.Repo, task.Number) {
 		return
 	}
-	h.openPushedBranchPR(task.Repo, task.Number, login, since)
+	h.openPushedBranchPR(task.Repo, task.Number, contributorUsername(c), since)
 }
 
 // regrantLapsedClaim records the issue's claim again for a worker that still

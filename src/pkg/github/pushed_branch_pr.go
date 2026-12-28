@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 )
 
 // A pushed branch with no pull request is finished work
@@ -22,6 +23,23 @@ import (
 
 // pushedBranchRESTCaller tags the pushed-branch reads.
 const pushedBranchRESTCaller = "hive:pushed_branch"
+
+// pushedBranchAgent names contributor work to the gates that ask which agent
+// opens a pull request, and pushedBranchVia names this path to the open_prs
+// gate.
+const (
+	pushedBranchAgent = "contributor"
+	pushedBranchVia   = "pushed-branch"
+)
+
+// The level hold is retried here because no queued request brings it back.
+const (
+	pushedBranchHoldAttempts = 3
+	pushedBranchHoldTimeout  = 30 * time.Second
+)
+
+// pushedBranchHoldRetryWait is a variable so tests can shrink the wait.
+var pushedBranchHoldRetryWait = 2 * time.Second
 
 // IssueBranchPush is the newest push to a branch whose name carries an issue's
 // number. The zero value is "none".
@@ -95,7 +113,9 @@ var ErrPushedBranchNotOpened = errors.New("the pushed branch gets no pull reques
 // no error means there is nothing to open: no such branch, or an open pull
 // request already covers the issue. login must be a known contributor, and the
 // branch must pass the rule for every branch the hive opens for a worker
-// (blockedOwnerBranchRefusal).
+// (blockedOwnerBranchRefusal). A paused repository and one whose open_prs mode
+// refuses it get none, and at a hold-gated ACMM level the pull request carries
+// the ready-for-review label, as on the relay path (processPRRequestFile).
 //
 // ownTask says that since is when the hive gave login this issue and that no
 // other worker got it later. Every relay pushes under the hive App's one login,
@@ -149,6 +169,12 @@ func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number 
 	if refusal := c.blockedOwnerBranchRefusal(ctx, target, push.Branch, ask); refusal != "" {
 		return declined(refusal)
 	}
+	if c.RepoIsPaused(repo) {
+		return declined(RepoPausedReason(repo))
+	}
+	if reason, refused := c.refuseOpenPRs(pushedBranchAgent, repo, []int{number}, pushedBranchVia); refused {
+		return declined(reason)
+	}
 	labels := make([]string, 0, len(issue.Labels))
 	for _, l := range issue.Labels {
 		labels = append(labels, l.GetName())
@@ -164,5 +190,44 @@ func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number 
 	create, body := c.draftFirstCreate(repo, "Closes #"+strconv.Itoa(number)+"\n\n"+
 		"Opened by the hive from branch `"+push.Branch+"`: `"+login+"` pushed this branch for the issue and no pull request was opened for it (hivecommons/hive#27695).")
 	res, err := create(ctx, repo, push.Branch, baseBranch, title, body)
+	if err == nil && !res.AlreadyExisted && !res.IsDuplicate() && c.prHoldLabel != nil && c.prHoldLabel(pushedBranchAgent, repo) {
+		if herr := c.holdPushedBranchPR(ctx, repo, res.Number); herr != nil {
+			err = fmt.Errorf("pull request #%d was opened but its level hold could not be applied: %w", res.Number, herr)
+		}
+	}
 	return res, push.Branch, err
+}
+
+// holdPushedBranchPR puts the ACMM level hold on a pull request this path just
+// opened: the ready-for-review label, its recorded source and the notice that
+// explains it, as the pull request relay does.
+func (c *Client) holdPushedBranchPR(ctx context.Context, repo string, number int) error {
+	// The pull request exists, so the hold gets its own time.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushedBranchHoldTimeout)
+	defer cancel()
+	ctx = WithParkIntent(ctx, ParkIntent{
+		Producer: "pr-open-hold",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustHive},
+	})
+	var err error
+	for attempt := 1; attempt <= pushedBranchHoldAttempts; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(pushedBranchHoldRetryWait):
+			}
+		}
+		if err = c.AddLabels(ctx, repo, number, []string{ReadyForReviewLabelName()}); err != nil {
+			continue
+		}
+		owner, name := c.splitRepo(repo)
+		if serr := RecordHoldSource(HoldKindPR, owner+"/"+name, number, HoldSourceLevelGate); serr != nil {
+			c.logger.Debug("pushed branch: level-gate hold source not recorded", "repo", repo, "number", number, "error", serr)
+		}
+		if err = c.ensureLevelHoldNotice(ctx, repo, number, pushedBranchAgent); err == nil {
+			return nil
+		}
+	}
+	return err
 }

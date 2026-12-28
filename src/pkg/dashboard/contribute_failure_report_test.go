@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/claims"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -31,6 +32,9 @@ func TestIsWorkerFailureReport(t *testing.T) {
 		"the push notification code path no longer exists":                                          false,
 		"the issue asks to claim the domain, which is done outside this repository":                 false,
 		"could not reproduce on v6; the crash report is from a build that is no longer distributed": false,
+		"by design: an expired claim is released, and the claim is dropped once it has expired":     false,
+		"works as designed: a non-fast-forward push is rejected by the remote":                      false,
+		"the code already handles this: a push that failed is retried":                              false,
 		"": false,
 	} {
 		if got := isWorkerFailureReport(reason); got != want {
@@ -133,6 +137,66 @@ func TestRefusedWorkerGetsNoPullRequestForAnotherWorkersBranch(t *testing.T) {
 			}
 			if issueRead.Load() != tc.takenUp {
 				t.Fatalf("branch taken up = %v, want %v", issueRead.Load(), tc.takenUp)
+			}
+		})
+	}
+}
+
+// A claim someone took from the worker gets no pull request for its branch; one
+// the hub itself cleared up is what the pushed branch is rescued for.
+func TestWithdrawnClaimGetsNoPullRequest(t *testing.T) {
+	const repo, number = "myorg/repo1", 7
+	for _, tc := range []struct {
+		name    string
+		release func(t *testing.T, hub *ContributeWSHub, l *claims.Ledger, c *ContributorConnection)
+		opens   bool
+	}{
+		{name: "a person released it", release: func(t *testing.T, _ *ContributeWSHub, l *claims.Ledger, c *ContributorConnection) {
+			l.ReleaseByHolderID(identityOf(c), "stop, this is the wrong fix")
+		}},
+		{name: "an operator requeued the task", release: func(t *testing.T, hub *ContributeWSHub, _ *claims.Ledger, c *ContributorConnection) {
+			hub.bookAndRevokeReleased([]releaseTarget{{conn: c, task: *c.currentTask}}, "wrong fix", "yanked by operator")
+		}},
+		{name: "the lease ran out", opens: true, release: func(t *testing.T, _ *ContributeWSHub, l *claims.Ledger, c *ContributorConnection) {
+			l.ReleaseByHolderID(identityOf(c), claims.ReasonLeaseExpired)
+		}},
+		{name: "the hub revoked the lease", opens: true, release: func(t *testing.T, hub *ContributeWSHub, _ *claims.Ledger, c *ContributorConnection) {
+			hub.revokeLease(identityOf(c), c.currentTask.TaskID)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, s, l := claimsHub(t)
+			var pushRead atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/activity") {
+					pushRead.Store(true)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `[]`)
+			}))
+			t.Cleanup(srv.Close)
+			gh := ghpkg.NewClientForTest(srv.URL, "myorg", []string{"repo1"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			gh.SetParkTextContributor(func(string) bool { return true })
+			s.deps.GHClient = gh
+			c := prAskWorker("w1", "s1", "ct-1", repo, number)
+			if err := hub.recordLease(identityOf(c), "ct-1", repo, number, "contributor", 3, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.Claim(claims.Request{Repo: repo, Issue: number, Holder: "w1", HolderID: identityOf(c), Kind: claims.KindContributor, Session: "s1"}); err != nil {
+				t.Fatal(err)
+			}
+			tc.release(t, hub, l, c)
+			if _, held := l.Lookup(repo, number); held {
+				t.Fatal("the claim was not released")
+			}
+
+			hub.openPushedBranchPRAfterRefusal(c, repo, number)
+			if got := pushRead.Swap(false); got != tc.opens {
+				t.Fatalf("after a refusal: pushed branch looked for = %v, want %v", got, tc.opens)
+			}
+			hub.openPushedBranchPRForTask(c, c.currentTask, time.Now().Add(-time.Hour))
+			if got := pushRead.Load(); got != tc.opens {
+				t.Fatalf("after an idle task: pushed branch looked for = %v, want %v", got, tc.opens)
 			}
 		})
 	}

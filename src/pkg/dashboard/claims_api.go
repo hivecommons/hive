@@ -81,7 +81,7 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 	}
 	base.OnReleased = func(c claims.Claim, reason string) {
 		if reason != claims.ReasonExpired {
-			s.contributeHub.noteContributorClaimReleased(c)
+			s.contributeHub.noteContributorClaimReleased(c, reason)
 		}
 		s.integrationRelease(c.Key(), c.Holder, uint64(c.ClaimedAt.UnixNano()), reason)
 		if prevReleased != nil {
@@ -96,7 +96,7 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		s.auditOwnerUnclaim(c, actor, reason)
 	}
 	base.OnTakenOver = func(now, previous claims.Claim) {
-		s.contributeHub.noteContributorClaimReleased(previous)
+		s.contributeHub.noteContributorClaimReleased(previous, "claim takeover")
 		s.integrationRelease(previous.Key(), previous.Holder, uint64(previous.ClaimedAt.UnixNano()), "claim takeover")
 		s.integrationClaimObserved(now)
 		if prevTaken != nil {
@@ -349,11 +349,32 @@ func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number in
 // release is remembered; far longer than any lease outlives its claim.
 const releasedClaimRetention = 24 * time.Hour
 
+// releasedClaim is one entry of ContributeWSHub.releasedClaims. Withdrawn means
+// someone took the claim away, rather than the hub clearing up after a lease,
+// a connection or a task that ended.
+type releasedClaim struct {
+	At        time.Time
+	Withdrawn bool
+}
+
+// releaseWithdrawsClaim reports whether a release reason is a decision to take
+// the claim from its worker. A reason not known to be the hub's own clearing up
+// counts as one.
+func releaseWithdrawsClaim(reason string) bool {
+	switch reason = strings.TrimSpace(reason); reason {
+	case claims.ReasonExpired, claims.ReasonLeaseExpired, leaseRevokedReason, claimReleaseReasonDisconnect,
+		claimReleaseReasonHolderGone, claimReleaseReasonHolderIdle, claimReleaseReasonNoEvidence:
+		return false
+	}
+	return !strings.HasPrefix(reason, "task completed")
+}
+
 func releasedClaimKey(holderID, key string) string { return holderID + "\x00" + key }
 
 // noteContributorClaimReleased records that a contributor claim ended other
-// than by lapsing, so rerecordClaimForLease leaves it released.
-func (h *ContributeWSHub) noteContributorClaimReleased(c claims.Claim) {
+// than by lapsing, so rerecordClaimForLease leaves it released, and whether it
+// was withdrawn (releaseWithdrawsClaim).
+func (h *ContributeWSHub) noteContributorClaimReleased(c claims.Claim, reason string) {
 	if h == nil || c.Kind != claims.KindContributor || c.HolderID == "" {
 		return
 	}
@@ -361,14 +382,16 @@ func (h *ContributeWSHub) noteContributorClaimReleased(c claims.Claim) {
 	h.releasedClaimsMu.Lock()
 	defer h.releasedClaimsMu.Unlock()
 	if h.releasedClaims == nil {
-		h.releasedClaims = map[string]time.Time{}
+		h.releasedClaims = map[string]releasedClaim{}
 	}
-	for k, at := range h.releasedClaims {
-		if now.Sub(at) > releasedClaimRetention {
+	for k, r := range h.releasedClaims {
+		if now.Sub(r.At) > releasedClaimRetention {
 			delete(h.releasedClaims, k)
 		}
 	}
-	h.releasedClaims[releasedClaimKey(c.HolderID, c.Key())] = now
+	key := releasedClaimKey(c.HolderID, c.Key())
+	// The hub may clear up after a withdrawal; that does not undo it.
+	h.releasedClaims[key] = releasedClaim{At: now, Withdrawn: h.releasedClaims[key].Withdrawn || releaseWithdrawsClaim(reason)}
 }
 
 // forgetContributorClaimRelease clears the mark once the holder is granted
@@ -390,8 +413,21 @@ func (h *ContributeWSHub) contributorClaimReleased(holderID, key string) bool {
 	}
 	h.releasedClaimsMu.Lock()
 	defer h.releasedClaimsMu.Unlock()
-	at, ok := h.releasedClaims[releasedClaimKey(holderID, key)]
-	return ok && time.Since(at) <= releasedClaimRetention
+	r, ok := h.releasedClaims[releasedClaimKey(holderID, key)]
+	return ok && time.Since(r.At) <= releasedClaimRetention
+}
+
+// contributorClaimWithdrawn reports whether c's claim on the issue was taken
+// from it on purpose within releasedClaimRetention, so the hive opens no pull
+// request for its work. It is narrower than contributorClaimReleased: a claim
+// the hub itself cleared up is the case the pushed branch is rescued for
+// (hivecommons/hive#27695).
+func (h *ContributeWSHub) contributorClaimWithdrawn(c *ContributorConnection, repo string, number int) bool {
+	key := releasedClaimKey(identityOf(c), claims.Key(h.canonicalRepoKey(repo), number))
+	h.releasedClaimsMu.Lock()
+	defer h.releasedClaimsMu.Unlock()
+	r, ok := h.releasedClaims[key]
+	return ok && r.Withdrawn && time.Since(r.At) <= releasedClaimRetention
 }
 
 // liveConnectionForTask returns the registered relay connection with the

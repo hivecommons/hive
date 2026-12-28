@@ -1841,7 +1841,7 @@ type ContributeWSHub struct {
 	// by releasedClaimKey, so a progress renewal does not re-record a claim
 	// someone dropped as if it had only lapsed (hivecommons/hive#22701).
 	releasedClaimsMu sync.Mutex
-	releasedClaims   map[string]time.Time
+	releasedClaims   map[string]releasedClaim
 	// consoleTasks remembers which tasks were assigned to which contributor
 	// identity, so console diagnostics keep only a task association the
 	// connection owns (hivecommons/hive#22607). consoleStoreHook replaces
@@ -3309,7 +3309,7 @@ func (h *ContributeWSHub) bookAndRevokeReleased(targets []releaseTarget, reason,
 	for _, tgt := range targets {
 		// C4: an operator requeue releases the task — revoke its server-issued lease
 		// so the released worker cannot re-adopt it via a later task_progress.
-		h.revokeLease(identityOf(tgt.conn), tgt.task.TaskID)
+		h.revokeLeaseWithReason(identityOf(tgt.conn), tgt.task.TaskID, leaseWithdrawnReason)
 		// Book the SAME short cooldown the disconnect/ready-abandon paths book, so
 		// the released issue is not instantly re-offered. Only real issue tasks are
 		// booked; synthetic pr-review tasks (Number == 0) must not poison an issue key.
@@ -3374,7 +3374,7 @@ func (h *ContributeWSHub) DisconnectContributor(contributorID, reason string) in
 		c.mu.Unlock()
 		if match {
 			// Revoke any server-issued lease so a reconnect cannot re-adopt the task.
-			h.revokeLease(identityOf(c), taskID)
+			h.revokeLeaseWithReason(identityOf(c), taskID, leaseWithdrawnReason)
 			c.setAuditCloseReason("revoked")
 			closing = append(closing, c)
 		}
@@ -7044,7 +7044,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// is finished work: the hive opens the pull request.
 				if verdict == completionVerdictIdle && verifiedPR == "" && strings.TrimSpace(msg.PRURL) == "" {
 					taskCopy := *completedTask
-					go h.openPushedBranchPRForTask(&taskCopy, s.contributor.profile.GitHubUsername,
+					go h.openPushedBranchPRForTask(s.contributor, &taskCopy,
 						h.issueTaskStart(s.contributor, taskCopy.Repo, taskCopy.Number, taskIssuedAt))
 				}
 				// A verified pull request proves this contributor can push

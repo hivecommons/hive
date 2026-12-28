@@ -27,9 +27,13 @@ import (
 // covering pull request is #9 at head aaaaaaaaaa. Only the endpoints a step
 // needs are served; the calls slice records what was asked.
 type ownerStepServer struct {
-	mu    sync.Mutex
-	calls []string
-	notes []string
+	// failHoldLabels refuses that many label writes on the new PR #12;
+	// holdLabels are the ones it took.
+	failHoldLabels int
+	holdLabels     []string
+	mu             sync.Mutex
+	calls          []string
+	notes          []string
 	// runs is the workflow-run listing for the covering PR's head.
 	runs string
 	// updateBranchStatus is the status PUT update-branch answers.
@@ -126,6 +130,34 @@ func (s *ownerStepServer) start(t *testing.T) *httptest.Server {
 			_, _ = io.WriteString(w, `{"default_branch":"main"}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/pulls":
 			_, _ = io.WriteString(w, `{"number":12,"html_url":"https://github.com/org/repo/pull/12","state":"open"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/issues/12/labels":
+			var labels []string
+			_ = json.NewDecoder(r.Body).Decode(&labels)
+			s.mu.Lock()
+			refuse := s.failHoldLabels > 0
+			if refuse {
+				s.failHoldLabels--
+			} else {
+				s.holdLabels = append(s.holdLabels, labels...)
+			}
+			s.mu.Unlock()
+			if refuse {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, `{"message":"Validation Failed"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/issues/12/comments":
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/issues/12/comments":
+			var body struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			s.mu.Lock()
+			s.notes = append(s.notes, body.Body)
+			s.mu.Unlock()
+			_, _ = io.WriteString(w, `{"id":10}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"message":"Not Found","path":`+jsonString(r.URL.Path)+`}`)
@@ -623,6 +655,55 @@ func TestOpenPRForPushedBranch(t *testing.T) {
 			}
 			if tc.opens && (err != nil || res.Number != 12 || branch != "fix/5-thing") {
 				t.Fatalf("res = %+v branch = %q err = %v", res, branch, err)
+			}
+		})
+	}
+}
+
+// hivecommons/hive#27695: the pull request the hive opens for a pushed branch
+// passes the gates of the pull request relay.
+func TestOpenPRForPushedBranchAppliesTheRelayGates(t *testing.T) {
+	oldWait, oldSources := pushedBranchHoldRetryWait, HoldSourcesPath
+	pushedBranchHoldRetryWait = time.Millisecond
+	HoldSourcesPath = filepath.Join(t.TempDir(), HoldSourcesFile)
+	t.Cleanup(func() { pushedBranchHoldRetryWait, HoldSourcesPath = oldWait, oldSources })
+	for _, tc := range []struct {
+		name           string
+		gate           func(c *Client)
+		failHoldLabels int
+		opens, held    bool
+		wantErr        string
+	}{
+		{name: "no gate applies", gate: func(*Client) {}, opens: true},
+		{name: "a paused repository", wantErr: "paused",
+			gate: func(c *Client) { c.SetRepoPausedFunc(func(string) bool { return true }) }},
+		{name: "open_prs refuses it", wantErr: "pull requests are off here", gate: func(c *Client) {
+			c.SetPROpenModeGate(func(string, string, []int, string) (string, string) { return "off", "pull requests are off here" })
+		}},
+		{name: "a hold-gated level", opens: true, held: true,
+			gate: func(c *Client) { c.prHoldLabel = func(string, string) bool { return true } }},
+		{name: "a hold label that fails once", failHoldLabels: 1, opens: true, held: true,
+			gate: func(c *Client) { c.prHoldLabel = func(string, string) bool { return true } }},
+		{name: "a hold label that never lands", failHoldLabels: pushedBranchHoldAttempts, opens: true, wantErr: "level hold could not be applied",
+			gate: func(c *Client) { c.prHoldLabel = func(string, string) bool { return true } }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &ownerStepServer{timeline: `[]`, issue: `{"number":5,"title":"Fix the thing","state":"open"}`, failHoldLabels: tc.failHoldLabels,
+				pushes: `[{"ref":"refs/heads/fix/5-thing","activity_type":"push","timestamp":"` + time.Now().Add(-time.Minute).UTC().Format(time.RFC3339) + `","actor":{"login":"contributor"}}]`}
+			c := newOwnerStepClient(t, s.start(t))
+			tc.gate(c)
+			_, _, err := c.OpenPRForPushedBranch(context.Background(), "org/repo", 5, "contributor", time.Now().Add(-time.Hour), true, nil)
+			if (tc.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
+			}
+			if opened := strings.Contains(s.joined(), "POST /repos/org/repo/pulls"); opened != tc.opens {
+				t.Fatalf("opened = %v, want %v:\n%s", opened, tc.opens, s.joined())
+			}
+			if got := strings.Join(s.holdLabels, ","); (got == ReadyForReviewLabelName()) != tc.held {
+				t.Fatalf("hold labels = %q, want held = %v", got, tc.held)
+			}
+			if noticed := len(s.notes) == 1 && IsLevelHoldNotice(s.notes[0]); noticed != tc.held {
+				t.Fatalf("notes = %q, want a level-hold notice: %v", s.notes, tc.held)
 			}
 		})
 	}
