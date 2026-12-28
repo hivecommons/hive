@@ -1345,13 +1345,12 @@ function maybeAnnounceAllEmpty() {
 // instead of baking provider-specific quota facts into the relay admission path.
 const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').trim().toLowerCase();
 // What the guard does when there is no usable route to a quota reading
-// (`unprovisioned`): hold by default (hivecommons/hive#24538). `admit` is the
-// contributor's explicit opt-out and runs work without quota protection.
-const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
+// (`unprovisioned`): `admit` takes work without quota protection, `hold` does
+// not. Unset, QUOTA_UNPROVISIONED_ADMIT below decides by backend.
+const QUOTA_UNPROVISIONED_SETTING = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase();
 const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
 const RELAY_BUDGET = relayBudget.parseBudget(process.env);
 const LOCAL_MODEL_ENDPOINT = (process.env.HIVE_LOCAL_MODEL_ENDPOINT || '').trim();
-const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
 const QUOTA_GUARD_WEEKLY_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT');
@@ -1460,6 +1459,11 @@ function quotaPoolActive() { return quotaPool !== null; }
 // HOLD on, not the permanent `unprovisioned` admit an unsupported backend gets.
 // `gemini` fronts google and `copilot` fronts github in the default rotation set.
 const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro', 'copilot']);
+// With no reading and no explicit setting, a backend hive has a quota reader for
+// holds (hivecommons/hive#24538): its reading should be there. One hive has no
+// reader for, such as pi, takes work with a warning, or it would never start.
+const QUOTA_UNPROVISIONED_ADMIT = QUOTA_UNPROVISIONED_SETTING === 'admit'
+  || (QUOTA_UNPROVISIONED_SETTING !== 'hold' && !QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND));
 // The standalone publisher only writes Copilot readings with a positive
 // monthly allowance. Otherwise retain the unprovisioned budget/admit path.
 const copilotAllowance = (process.env.HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE || '').trim();
@@ -1483,8 +1487,8 @@ function quotaPublishedReadingFile() {
 // for the pool key. Both honour XDG_CONFIG_HOME first (Go's os.UserConfigDir
 // ignores it on darwin), then the platform user config dir, matching the
 // hivectl session-cache precedent in src/pkg/hivectl/session.go. An
-// unresolvable base returns '' so the relay stays on its unprovisioned/admit
-// default rather than holding with no route.
+// unresolvable base returns '' so the relay reports `unprovisioned` (no route)
+// rather than `unknown`.
 function defaultContributorPoolDir() {
   let base = (process.env.XDG_CONFIG_HOME || '').trim();
   if (!base) {
@@ -1524,7 +1528,7 @@ function quotaDefaultPublishedReadingFile() {
 // distinguisher the flip was gated on: with it, "reading missing but publisher
 // expected" can HOLD while "nothing will ever write here" (relay-only host,
 // dead publisher, uninstalled CLI — the publisher removes the marker on
-// not_installed) keeps the non-stranding unprovisioned admit. Matches
+// not_installed) stays `unprovisioned`. Matches
 // rotation.ContributorPublisherMarkerPath in Go.
 function quotaDefaultPublisherMarkerFile() {
   return QUOTA_DEFAULT_POOL_DIR
@@ -1534,8 +1538,8 @@ function quotaDefaultPublisherMarkerFile() {
 
 // Freshness is judged on the marker file's MTIME, never its contents: the
 // publisher rewrites it atomically each publish cycle, and an unparsable or
-// torn marker therefore cannot strand a host — a file nothing refreshes simply
-// goes stale and the guard falls back to the unprovisioned admit. Reuses the
+// torn marker therefore cannot pin a host on `unknown` — a file nothing refreshes
+// simply goes stale and the guard falls back to `unprovisioned`. Reuses the
 // reading TTL: both are "how long without a publisher write before we stop
 // believing one is alive".
 function quotaPublisherMarkerFresh(markerFile, nowMs = Date.now()) {
@@ -1834,14 +1838,14 @@ function readContributorQuotaReading({ quiet = false } = {}) {
   // presence marker (condition (b), kubestellar/hive#6987). A missing reading
   // with NO fresh marker means "no reading route on this host" — a relay-only
   // host, a dead publisher, or an uninstalled CLI — and must fall through to
-  // the `unprovisioned` admit, NOT a hold. This is exactly the fleet-wide stop
-  // #6951's ruling guards against: a default install with no route must never
-  // hold forever. A default file that DOES exist is read like any other: a torn
-  // or state:"unknown" reading still HOLDS (fail-closed), so the publisher
-  // writing a failed-probe `unknown` still guards, and only a genuinely absent
-  // route admits. The one exception is a `stale` default reading with no fresh
-  // marker: no live publisher will ever refresh it, so it is an absent route
-  // too (hivecommons/hive#22729).
+  // `unprovisioned`, NOT `unknown`: QUOTA_UNPROVISIONED_ADMIT then decides, and
+  // a backend with a quota reader holds unless its owner chose `admit`
+  // (hivecommons/hive#24538). A default file that DOES exist is read like any
+  // other: a torn or state:"unknown" reading still HOLDS (fail-closed), so the
+  // publisher writing a failed-probe `unknown` still guards, and only a
+  // genuinely absent route is `unprovisioned`. The one exception is a `stale`
+  // default reading with no fresh marker: no live publisher will ever refresh
+  // it, so it is an absent route too (hivecommons/hive#22729).
   if (QUOTA_POOL_DIR) {
     const publishedFile = quotaPublishedReadingFile();
     if (publishedFile && quotaBackendSupported) {
@@ -1854,8 +1858,8 @@ function readContributorQuotaReading({ quiet = false } = {}) {
       // A reading that aged past the TTL with no fresh marker beside it is a
       // dead publisher's leftover (hivecommons/hive#22729): an earlier
       // container run, say, whose publisher is gone. Nothing on this host will
-      // ever refresh it, so holding on `stale` here would strand the relay
-      // forever, the #6951 fleet-stop again. Treat it as no reading route. A
+      // ever refresh it, so a `stale` hold could never lift, even for an owner
+      // who set `admit`. Treat it as no reading route. A
       // stale reading with a fresh marker still holds (#7002: the publisher is
       // alive but not landing readings), and the explicit dir is unchanged.
       if (reading.state === 'stale' && !quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
@@ -1870,7 +1874,7 @@ function readContributorQuotaReading({ quiet = false } = {}) {
     // transient to HOLD on, exactly like the explicit-dir case above. Without
     // a fresh marker (relay-only host, dead publisher, CLI not installed —
     // the publisher removes the marker on not_installed) nothing will ever
-    // write here, and the non-stranding `unprovisioned` admit below stands.
+    // write here, and the `unprovisioned` state below stands.
     if (defaultFile && quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
       warnQuotaGuardAwaitingPublisherOnce();
       return { state: 'unknown', cause: 'awaiting_first_reading', limits: [] };
@@ -1880,8 +1884,8 @@ function readContributorQuotaReading({ quiet = false } = {}) {
   // cannot read", and #6951 turns on the difference. A configured-but-broken
   // source is `unknown` and holds. An unconfigured one means the guard was
   // never provisioned on this host: nothing populates a reading here (no pool
-  // directory, or a backend with no adapter), so holding would stop the relay
-  // from ever asking for work again. It stays inert and says so, once.
+  // directory, or a backend with no adapter). evaluateContributorQuota admits or
+  // holds by QUOTA_UNPROVISIONED_ADMIT, and says which, once.
   return { state: 'unprovisioned', limits: [] };
 }
 
@@ -1892,9 +1896,10 @@ function warnQuotaGuardUnprovisionedOnce() {
   warnedQuotaGuardUnprovisioned = true;
   if (BACKEND === 'pi') {
     console.warn(`Contributor quota guard: Pi provider ${PI_SELECTION.valid ? PI_SELECTION.provider : '(unselected)'} ` +
-      'has no Pi-compatible quota reader. Quota protection is unavailable; no unrelated Claude/Codex reading will be used. ' +
-      'Set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON to supply provider readings; ' +
-      'see src/docs/contributor-relay.md. Work may consume paid credits.');
+      'has no Pi-compatible quota reader; no unrelated Claude/Codex reading will be used. ' + (QUOTA_UNPROVISIONED_ADMIT
+      ? 'Tasks are not held back: they run without quota protection and may consume paid credits. Set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold to stop that. '
+      : 'Work is held (quota_unmeasurable) because HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold is set; unset it to take work. ') +
+      'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).');
     return;
   }
   if (BACKEND === 'copilot') {
@@ -1911,7 +1916,7 @@ function warnQuotaGuardUnprovisionedOnce() {
     return;
   }
   console.warn(QUOTA_UNPROVISIONED_ADMIT
-    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit). ' +
+    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked, and tasks are not held back and may consume paid credits. HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold holds them instead. ' +
       'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).'
     : 'Contributor quota guard: no usage reading source is set, so quota cannot be measured and work is held (quota_unmeasurable). ' +
       'Set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON to supply a reading, or set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit ' +
