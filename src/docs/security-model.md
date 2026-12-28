@@ -1088,7 +1088,9 @@ importance:
     created and deleted under a release without the ledger is in neither the
     ledger nor the sessions store. After such a downgrade, delete
     `session-clones.json` before upgrading again; every existing clone then
-    stays off this tier;
+    stays off this tier. This also erases the record of other people's deleted
+    sessions, and if the sessions store still lists any session, the whole hive
+    stays off the tier;
   - the session's branch was moved only from the session's own worktree. Other
     sessions can write the branch ref, so the hive compares it with the
     worktree's own `HEAD` reflog, which no other session can write. The reflog
