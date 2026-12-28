@@ -424,7 +424,10 @@ func (c *Engine) duplicateFixSettlement(ctx context.Context, owner, repo, displa
 // saw only its own (hivecommons/hive#15810). The other PR's open state is
 // confirmed with a fresh single-PR read before the hold, so a claimants
 // list that lags a close does not park the candidate past its cause
-// (hivecommons/hive#26261). A pair the duplicate-fix sweep already settled
+// (hivecommons/hive#26261). The same read says whether the other PR is a
+// draft; a draft cannot merge and the duplicate-fix sweep never settles a
+// pair with one, so it is not counted until it is marked ready
+// (hivecommons/hive#27607). A pair the duplicate-fix sweep already settled
 // is not parked for a person to decide again (hivecommons/hive#26367): a
 // candidate whose rival carries the sweep's superseded notice is the
 // settled keeper and is admitted — the survivor used to sit behind its own
