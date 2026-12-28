@@ -127,7 +127,8 @@ test('a field the server reports as unapplied is named as not saved', async () =
   assert.strictEqual(res.ok, true, 'the response is handed back untouched');
   const ok = await page.settingsVerifySaved({ 'auto-merge': { dependency_bot_adopt: true } });
   assert.strictEqual(ok, false);
-  assert.match(toasts[0].msg, /^Not saved: auto-merge: dependency_bot_adopt\./);
+  assert.match(toasts[0].msg, /^Not a setting the hive knows: auto-merge: dependency_bot_adopt\./);
+  assert.strictEqual(toasts[0].type, 'error');
 });
 
 test('a refusal because the hive is restarting turns Save off with the reason', async () => {
@@ -208,27 +209,58 @@ test('a section with its own Save: a stored value comes back as the hive answere
   assert.strictEqual(state.writes.length, 1);
 });
 
-test('a section with its own Save: a 2xx whose value did not move is handed back as not saved', async () => {
+test('a write in which nothing took is handed back as not changed, so no success message can run', async () => {
   const state = { held: { enabled: false, window: '3m0s' }, writes: [] };
   const { page, toasts } = makePage({ fetch: ownSaveServer(state, { ignore: true }) });
-  const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ enabled: true, window: '3m' }) });
-  assert.strictEqual(res.ok, false, 'the caller sees a failed response, so its success message cannot run');
+  const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  assert.strictEqual(res.ok, false);
   assert.strictEqual(res.status, 409);
   const body = await res.json();
-  assert.strictEqual(body.code, 'settings_not_stored');
-  assert.deepStrictEqual(body.not_saved, ['enabled'], 'the duration written another way is not reported');
-  assert.match(body.error, /^Not saved: enabled\. The hive still holds the previous value\.$/);
+  assert.strictEqual(body.code, 'settings_not_changed');
+  assert.deepStrictEqual(body.not_saved, ['enabled']);
+  assert.strictEqual(body.error, 'Not saved: enabled.');
   assert.strictEqual(toasts.length, 1);
   assert.strictEqual(toasts[0].type, 'error');
 });
 
-test('a section with its own Save: a field the hive does not know is handed back as not saved', async () => {
+test('a number the hive silently drops is named as not changed, with the value it still holds', async () => {
+  // The continuous-cooldown bug: the handler answers 200 and ignores the field.
+  const state = { held: { continuousCooldown: 60 }, writes: [] };
+  const { page, toasts } = makePage({ fetch: ownSaveServer(state, { ignore: true }) });
+  const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ continuousCooldown: '61' }) });
+  assert.strictEqual(res.status, 409);
+  assert.strictEqual((await res.json()).error, 'Not changed: continuousCooldown, the hive still holds 60.');
+  assert.strictEqual(toasts.length, 1);
+});
+
+test('a write that was partly stored keeps the hive\'s answer: no failure is invented, and one message says what was saved and what was not', async () => {
+  // The hive stores "enabled" and drops "limit" (clamped back) and does not know "enabeld".
+  const state = { held: { enabled: false, limit: 100 }, writes: [] };
+  const { page, toasts } = makePage({
+    fetch: async (url, init) => {
+      if (!init || !init.method || init.method === 'GET') return jsonRes(JSON.parse(JSON.stringify(state.held)));
+      state.held.enabled = JSON.parse(init.body).enabled;
+      return jsonRes({ status: 'updated' }, 200, { [SECTION_HEADERS]: 'enabeld' });
+    },
+  });
+  const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ enabled: true, limit: 500, enabeld: true }) });
+  assert.strictEqual(res.ok, true, 'the save was stored: the caller gets the hive\'s own answer');
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual(await res.json(), { status: 'updated' });
+  assert.strictEqual(toasts.length, 1);
+  assert.strictEqual(toasts[0].type, 'warning');
+  assert.strictEqual(toasts[0].msg, 'Saved: enabled. Not changed: limit, the hive still holds 100. Not a setting the hive knows: enabeld.');
+});
+
+test('a write whose only field the hive does not know is handed back as not changed', async () => {
   const state = { held: { enabled: false }, writes: [] };
   const { page, toasts } = makePage({ fetch: ownSaveServer(state, { headers: { [SECTION_HEADERS]: 'enabeld' } }) });
   const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ enabeld: true }) });
-  assert.strictEqual(res.status, 422);
-  assert.strictEqual((await res.json()).code, 'settings_unknown_field');
-  assert.match(toasts[0].msg, /^Not saved: enabeld\./);
+  assert.strictEqual(res.status, 409);
+  const body = await res.json();
+  assert.strictEqual(body.code, 'settings_not_changed');
+  assert.strictEqual(body.error, 'Not a setting the hive knows: enabeld.');
+  assert.strictEqual(toasts.length, 1);
 });
 
 test('an agent section is read back from the agent read', async () => {
@@ -300,41 +332,29 @@ test('routes that run something are not settings writes', () => {
   assert.ok(t('/api/task-workflows/nightly', 'PUT'));
 });
 
-test('a value the hive took and normalised back to what it held is reported as saved as, not as lost', async () => {
-  // The hive strips the trailing slash: the stored value does not move.
-  const held = { url: 'https://example.test', limit: 100 };
-  const { page, toasts } = makePage({
-    fetch: async (url, init) => {
-      if (!init || !init.method || init.method === 'GET') return jsonRes(JSON.parse(JSON.stringify(held)));
-      return jsonRes({ url: 'https://example.test', limit: 100 }); // the hive's answer carries what it stored
-    },
-  });
-  const res = await page.fetch('/api/config/governor/hub', { method: 'PUT', body: JSON.stringify({ url: 'https://example.test/', limit: 500 }) });
-  assert.strictEqual(res.ok, true, 'the save is not turned into a failure');
+test('the footer Save: text or a number that did not move is not called saved', async () => {
+  // The hive drops the field (or brings it back to what it held): either
+  // way the setting did not change, and "Configuration saved" would lie.
+  const fresh = { hub: { enabled: true, url: 'https://example.test', limit: 100 }, settings_write: { writable: true, read_only: [] } };
+  const { page, toasts, rendered } = makePage({ fetch: async () => jsonRes(fresh) });
+  page.settingsNoteLoaded('governor', { hub: { enabled: false, url: 'https://example.test', limit: 100 } });
+  page._configState.dirty = { hub: { enabled: true, limit: 500 } };
+  page.settingsSaveBegin();
+  assert.strictEqual(await page.settingsVerifySaved(page._configState.dirty), false, 'the success message must not run');
   assert.strictEqual(toasts.length, 1);
   assert.strictEqual(toasts[0].type, 'warning');
-  assert.match(toasts[0].msg, /url saved as https:\/\/example\.test; limit saved as 100\./);
+  assert.strictEqual(toasts[0].msg, 'Not changed: hub: limit, the hive still holds 100. Everything else was saved. The form now shows what the hive holds.');
+  assert.deepStrictEqual(rendered, ['Features'], 'the form is drawn again from what the hive holds');
 });
 
-test('text that did not move, with no answer from the hive carrying it, is still not saved', async () => {
-  const state = { held: { topic: 'alpha' }, writes: [] };
-  const { page } = makePage({ fetch: ownSaveServer(state, { ignore: true }) });
-  const res = await page.fetch('/api/config/governor/notifications', { method: 'PUT', body: JSON.stringify({ topic: 'beta' }) });
-  assert.strictEqual(res.status, 409);
-  assert.deepStrictEqual((await res.json()).not_saved, ['topic']);
-});
-
-test('the footer Save: a switch that stayed is not saved; text the hive holds in its own form is reported, not failed', async () => {
-  const fresh = { hub: { enabled: false, url: 'https://example.test' }, settings_write: { writable: true, read_only: [] } };
+test('the footer Save: a switch that stayed and a number that stayed are both named', async () => {
+  const fresh = { hub: { enabled: false, limit: 100 }, settings_write: { writable: true, read_only: [] } };
   const { page, toasts } = makePage({ fetch: async () => jsonRes(fresh) });
-  page.settingsNoteLoaded('governor', { hub: { enabled: false, url: 'https://example.test' } });
+  page.settingsNoteLoaded('governor', { hub: { enabled: false, limit: 100 } });
   page.settingsSaveBegin();
-  assert.strictEqual(await page.settingsVerifySaved({ hub: { url: 'https://example.test/x/' } }), true);
-  assert.strictEqual(toasts.length, 1);
-  assert.strictEqual(toasts[0].type, 'warning');
-  assert.match(toasts[0].msg, /^The hive holds its own value for: hub: url \(https:\/\/example\.test\)/);
-  page.settingsSaveBegin();
-  assert.strictEqual(await page.settingsVerifySaved({ hub: { enabled: true } }), false);
+  assert.strictEqual(await page.settingsVerifySaved({ hub: { enabled: true, limit: 500 } }), false);
+  assert.strictEqual(toasts[0].type, 'error');
+  assert.strictEqual(toasts[0].msg, 'Not saved: hub: enabled. Not changed: hub: limit, the hive still holds 100. The form now shows what the hive holds.');
 });
 
 test('an agent dialog read leaves a restart block up; the governor read lifts it', () => {

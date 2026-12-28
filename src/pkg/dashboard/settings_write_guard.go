@@ -166,6 +166,9 @@ type settingsWriteRuntime struct {
 	// upgradeSeenAt is when this process first saw the upgrade that is
 	// blocking saves; zero while none is.
 	upgradeSeenAt time.Time
+	// upgradeSeenKey names that upgrade (target and start), so the bound
+	// starts again when another one begins.
+	upgradeSeenKey string
 }
 
 func (rt *settingsWriteRuntime) begin(st *settingsWriteState) {
@@ -391,7 +394,8 @@ func upgradeBlocksSettings(p *spoke.UpgradeProgress, now time.Time) bool {
 // has seen that upgrade in progress. An upgrade that carries no start time
 // would otherwise block for as long as it is shown.
 func (s *Server) upgradeBlocksSettingsNow(now time.Time) bool {
-	blocks := upgradeBlocksSettings(s.upgradeProgress(nil, now), now)
+	p := s.upgradeProgress(nil, now)
+	blocks := upgradeBlocksSettings(p, now)
 	rt := s.settingsWriteRuntime()
 	if rt == nil {
 		return blocks
@@ -399,11 +403,14 @@ func (s *Server) upgradeBlocksSettingsNow(now time.Time) bool {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if !blocks {
-		rt.upgradeSeenAt = time.Time{}
+		rt.upgradeSeenAt, rt.upgradeSeenKey = time.Time{}, ""
 		return false
 	}
-	if rt.upgradeSeenAt.IsZero() {
-		rt.upgradeSeenAt = now
+	// The bound runs per upgrade: another upgrade (another target, or
+	// another start) gets its own, however long ago the last one was seen.
+	key := p.Target + "@" + p.StartedAt
+	if rt.upgradeSeenAt.IsZero() || rt.upgradeSeenKey != key {
+		rt.upgradeSeenAt, rt.upgradeSeenKey = now, key
 	}
 	return now.Sub(rt.upgradeSeenAt) <= settingsUpgradeBlockMax
 }
@@ -448,6 +455,14 @@ func (s *Server) reloadConfigFromDisk(why string) {
 
 // guardSettingsWrites wraps next with the settings write guard. Requests
 // that are not settings writes pass straight through.
+//
+// The handler must run on the guard's goroutine, which is how net/http and
+// the mux call it. A config save is tied to its request by goroutine
+// (noteSettingsSave): a handler that saved from a goroutine it started would
+// not have that save checked, and its answer would be marked "unverified"
+// rather than "durable". No handler does that today; the test
+// TestSettingsSaveFromASpawnedGoroutineIsUnverified pins what happens if
+// one ever does.
 func (s *Server) guardSettingsWrites(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isSettingsWrite(r) {

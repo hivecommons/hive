@@ -1044,4 +1044,68 @@ func TestHubSaveFailureRestoresTheBlock(t *testing.T) {
 	if got := s.deps.Config.Hub.IsContributeCooldownEnabled(); got != before {
 		t.Errorf("the unsaved value %v was left in memory", got)
 	}
+	beforeFixes := s.deps.Config.Contribute.MaxParallelFixes
+	rec = settingsGuarded(s, http.MethodPut, "/api/config/governor/hub", map[string]any{"contribute_max_parallel_fixes": beforeFixes + 1})
+	if rec.Code < http.StatusBadRequest {
+		t.Fatalf("a hub save that cannot be written answered %d %s", rec.Code, rec.Body.String())
+	}
+	if got := s.deps.Config.Contribute.MaxParallelFixes; got != beforeFixes {
+		t.Errorf("contribute.max_parallel_fixes was left at the unsaved value %d", got)
+	}
+}
+
+// TestSettingsSaveFromASpawnedGoroutineIsUnverified: a save is tied to its
+// request by goroutine. A handler that saves from a goroutine it started is
+// outside that, so the guard does not claim the save was read back.
+func TestSettingsSaveFromASpawnedGoroutineIsUnverified(t *testing.T) {
+	s := settingsServer(t)
+	run := func(spawn bool) string {
+		h := s.guardSettingsWrites(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if spawn {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = s.saveConfig()
+				}()
+				<-done
+			} else {
+				_ = s.saveConfig()
+			}
+			jsonResponse(w, map[string]any{"ok": true})
+		}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/config/test-only", strings.NewReader("{}")))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("spawn=%v: %d %s", spawn, rec.Code, rec.Body.String())
+		}
+		return rec.Header().Get(settingsSavedHeader)
+	}
+	if got := run(false); got != settingsSavedDurable {
+		t.Errorf("a save on the handler's goroutine: %s = %q, want %q", settingsSavedHeader, got, settingsSavedDurable)
+	}
+	if got := run(true); got != settingsSavedUnverified {
+		t.Errorf("a save on a spawned goroutine: %s = %q, want %q", settingsSavedHeader, got, settingsSavedUnverified)
+	}
+}
+
+// TestUpgradeRefusalBoundStartsAgainForANewUpgrade: the bound belongs to one
+// upgrade. A second upgrade, long after the first was first seen, blocks.
+func TestUpgradeRefusalBoundStartsAgainForANewUpgrade(t *testing.T) {
+	s := settingsServer(t)
+	now := time.Now()
+	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "aaa1111", Source: spoke.UpgradeSourceHub}, now)
+	if !s.upgradeBlocksSettingsNow(now) {
+		t.Fatal("the first upgrade does not block settings")
+	}
+	rt := s.settingsWriteRuntime()
+	rt.mu.Lock()
+	rt.upgradeSeenAt = now.Add(-settingsUpgradeBlockMax - time.Minute)
+	rt.mu.Unlock()
+	if s.upgradeBlocksSettingsNow(now) {
+		t.Fatal("the first upgrade still blocks past its bound")
+	}
+	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "bbb2222", Source: spoke.UpgradeSourceHub}, now)
+	if !s.upgradeBlocksSettingsNow(now) {
+		t.Error("a second upgrade does not block: the bound of the first was carried over")
+	}
 }

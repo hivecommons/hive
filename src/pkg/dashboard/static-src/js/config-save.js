@@ -342,6 +342,25 @@
       return String(v);
     }
 
+    // settingsOutcomeMessage is the one wording for a save in which
+    // something did not take, used by the footer Save and by every other
+    // settings write:
+    //   notSaved    switches the hive still holds at their old position
+    //   notChanged  [label, held value] for text, numbers and lists the hive
+    //               still holds at their old value
+    //   unknown     fields the hive does not know
+    //   saved       labels of what was stored (may be empty)
+    function settingsOutcomeMessage(o) {
+      var parts = [];
+      if (o.saved && o.saved.length) parts.push('Saved: ' + o.saved.join(', '));
+      if (o.notSaved && o.notSaved.length) parts.push('Not saved: ' + o.notSaved.join(', '));
+      (o.notChanged || []).forEach(function(nc) {
+        parts.push('Not changed: ' + nc[0] + ', the hive still holds ' + settingsShown(nc[1]));
+      });
+      if (o.unknown && o.unknown.length) parts.push('Not a setting the hive knows: ' + o.unknown.join(', '));
+      return parts.join('. ') + '.';
+    }
+
     var SETTINGS_TOAST_DEDUPE_MS = 500;
 
     // settingsToastOnce shows a message unless the caller of the write has
@@ -399,39 +418,52 @@
       var before = _settingsSave.loaded;
       var fresh = await settingsReadBack();
       var labels = [];
-      var kept = [];
+      var notChanged = [];
+      var unknown = [];
+      var sent = 0;
       var seen = {};
       function flag(section, key, why) {
         var id = settingsControlId(section, key);
-        if (seen[id]) return;
+        if (seen[id]) return false;
         seen[id] = true;
-        labels.push(settingsLabel(section, key));
         settingsMarkNotSaved(section, key, why);
+        return true;
       }
       Object.keys(dirty || {}).forEach(function(section) {
         var values = dirty[section];
         if (!settingsIsObject(values)) return;
         var unapplied = report.unapplied[section] || [];
         Object.keys(values).forEach(function(key) {
+          sent++;
           var dropped = unapplied.some(function(f) { return f === key || f.indexOf(key + '.') === 0; });
-          if (dropped) { flag(section, key, 'Not saved: this hive does not know this setting.'); return; }
+          if (dropped) {
+            if (flag(section, key, 'Not saved: this hive does not know this setting.')) unknown.push(settingsLabel(section, key));
+            return;
+          }
           if (!fresh || !before) return;
           var was = settingsStoredValue(before, section, key);
           var now = settingsStoredValue(fresh, section, key);
           var kind = settingsUnmovedKind(values[key], was, now);
-          if (kind === SETTINGS_UNMOVED_HARD) flag(section, key, 'Not saved: the hive still holds the previous value.');
-          else if (kind === SETTINGS_UNMOVED_SOFT) kept.push(settingsLabel(section, key) + ' (' + settingsShown(now) + ')');
+          if (kind === SETTINGS_UNMOVED_HARD) {
+            if (flag(section, key, 'Not saved: the hive still holds the previous value.')) labels.push(settingsLabel(section, key));
+          } else if (kind === SETTINGS_UNMOVED_SOFT) {
+            // Text, a number or a list the hive still holds at its old
+            // value. Whether the hive dropped it or brought it back to what
+            // it held, the setting did not change, and "Configuration
+            // saved" would say it had.
+            if (flag(section, key, 'Not changed: the hive still holds ' + settingsShown(now) + '.')) notChanged.push([settingsLabel(section, key), now]);
+          }
         });
       });
-      if (labels.length) {
-        showToast('Not saved: ' + labels.join(', ') + '. The form now shows what the hive holds.', 'error', true);
+      var failed = labels.length + notChanged.length + unknown.length;
+      if (failed) {
+        var msg = '';
+        if (labels.length) msg = 'Not saved: ' + labels.join(', ') + '. ';
+        msg += settingsOutcomeMessage({ notChanged: notChanged, unknown: unknown }).replace(/^\.$/, '');
+        if (sent > failed) msg += ' Everything else was saved.';
+        showToast(msg.trim() + ' The form now shows what the hive holds.', labels.length || unknown.length ? 'error' : 'warning', true);
         if (fresh) settingsShowStored(fresh);
         return false;
-      }
-      if (kept.length) {
-        // Not a failure: the hive answered the save and holds its own form
-        // of the value. Say what it holds instead of a bare "saved".
-        showToast('The hive holds its own value for: ' + kept.join(', ') + '. It may have adjusted what you entered.', 'warning', true);
       }
       if (!fresh) {
         showToast('The settings could not be read back to confirm the save. Open Settings again to check the values before relying on them.', 'warning', true);
@@ -573,10 +605,8 @@
       /^\/api\/task-workflows\/[^/]+\/runs(\/.*)?$/,
     ];
     var SETTINGS_ACTION_SUFFIXES = ['/test', '/validate', '/discover', '/check-access', '/reset'];
-    var SETTINGS_CODE_NOT_STORED = 'settings_not_stored';
-    var SETTINGS_CODE_UNKNOWN_FIELD = 'settings_unknown_field';
+    var SETTINGS_CODE_NOT_CHANGED = 'settings_not_changed';
     var SETTINGS_SERVER_CODES = ['hive_restarting', 'settings_not_saved', 'settings_changed_on_disk'];
-    var SETTINGS_HTTP_UNPROCESSABLE = 422;
     var SETTINGS_AGENT_SECTION_RE = /^\/api\/config\/agent\/([^/]+)\/([^/]+)$/;
     var SETTINGS_GOVERNOR_SECTION_RE = /^\/api\/config\/governor\/([^/]+)$/;
 
@@ -707,41 +737,38 @@
         return res;
       }
       if (footerSection) return res;
-      if (unappliedList.length) {
-        var unknownMsg = 'Not saved: ' + settingsKeyLabels(unappliedList) + '. This hive does not know ' + (unappliedList.length === 1 ? 'this setting' : 'these settings') + '.';
-        settingsToastOnce(unknownMsg, 'error');
-        settingsShowStoredAfterWrite(unappliedList, 'Not saved: this hive does not know this setting.');
-        return settingsFailedResponse(SETTINGS_HTTP_UNPROCESSABLE, SETTINGS_CODE_UNKNOWN_FIELD, unknownMsg, unappliedList);
-      }
-      if (!reader) return res;
-      var after = await reader.read();
-      if (!after) return res;
-      var hard = [], soft = [];
-      Object.keys(body).forEach(function(k) {
-        if (SETTINGS_SECRET_KEY_RE.test(k)) return;
-        var kind = settingsUnmovedKind(body[k], reader.before[k], after[k]);
-        if (kind === SETTINGS_UNMOVED_HARD) hard.push(k);
-        else if (kind === SETTINGS_UNMOVED_SOFT) soft.push(k);
+      // The hive answered 2xx. What follows never invents a failure for a
+      // save that was stored: when at least one sent field took, the caller
+      // gets the hive's own answer and one message says what was saved and
+      // names what was not. Only when nothing that was sent took is the
+      // caller handed a "not changed" answer, so its success message cannot
+      // run for a write that changed nothing.
+      var after = reader ? await reader.read() : null;
+      var keys = settingsIsObject(body) ? Object.keys(body) : [];
+      var outcome = { saved: [], notSaved: [], notChanged: [], unknown: [] };
+      var failedKeys = [];
+      keys.forEach(function(k) {
+        var isUnknown = unappliedList.some(function(f) { return f === k || f.indexOf(k + '.') === 0; });
+        if (isUnknown) { outcome.unknown.push(settingsLabel(SETTINGS_ANY_SECTION, k)); failedKeys.push(k); return; }
+        var kind = (after && !SETTINGS_SECRET_KEY_RE.test(k)) ? settingsUnmovedKind(body[k], reader.before[k], after[k]) : '';
+        if (kind === SETTINGS_UNMOVED_HARD) { outcome.notSaved.push(settingsLabel(SETTINGS_ANY_SECTION, k)); failedKeys.push(k); }
+        else if (kind === SETTINGS_UNMOVED_SOFT) { outcome.notChanged.push([settingsLabel(SETTINGS_ANY_SECTION, k), after[k]]); failedKeys.push(k); }
+        else outcome.saved.push(settingsLabel(SETTINGS_ANY_SECTION, k));
       });
-      if (soft.length) {
-        // The hive's own answer decides a value it may have normalised: when
-        // the answer carries the setting and it is what the hive now holds,
-        // the save was taken and brought to that form.
-        var echo = null;
-        try { echo = await res.clone().json(); } catch (e) { echo = null; }
-        var echoed = soft.filter(function(k) {
-          return settingsIsObject(echo) && echo[k] !== undefined && settingsNorm(echo[k]) !== undefined && settingsNorm(echo[k]) === settingsNorm(after[k]);
-        });
-        if (echoed.length) {
-          showToast(echoed.map(function(k) { return settingsLabel(SETTINGS_ANY_SECTION, k) + ' saved as ' + settingsShown(after[k]); }).join('; ') + '.', 'warning', true);
-        }
-        soft.forEach(function(k) { if (echoed.indexOf(k) === -1) hard.push(k); });
+      // A field the hive reports as unknown that is nested, or sent in a
+      // body that is not an object, is still named.
+      unappliedList.forEach(function(f) {
+        if (!keys.some(function(k) { return f === k || f.indexOf(k + '.') === 0; })) { outcome.unknown.push(f); failedKeys.push(f); }
+      });
+      if (!failedKeys.length) return res;
+      var outcomeMsg = settingsOutcomeMessage(outcome);
+      settingsShowStoredAfterWrite(failedKeys, 'Not changed: the hive still holds the previous value.');
+      if (outcome.saved.length) {
+        showToast(outcomeMsg, 'warning', true);
+        return res;
       }
-      if (!hard.length) return res;
-      var stuckMsg = 'Not saved: ' + settingsKeyLabels(hard) + '. The hive still holds the previous value.';
-      settingsToastOnce(stuckMsg, 'error');
-      settingsShowStoredAfterWrite(hard, 'Not saved: the hive still holds the previous value.');
-      return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_STORED, stuckMsg, hard);
+      settingsToastOnce(outcomeMsg, 'error');
+      return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_CHANGED, outcomeMsg, failedKeys);
     }
 
     // settingsFetch is installed over fetch. Requests that are not settings

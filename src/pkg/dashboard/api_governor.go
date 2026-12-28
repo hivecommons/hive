@@ -2161,6 +2161,10 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	// The block as it was, to put back whole if the save fails: nothing is
 	// left in memory that is not in the file (hivecommons/hive#27678).
 	prevHub := cfg.Hub
+	// The handler also writes these outside the hub block; they are put
+	// back with it.
+	prevSnapshotFrameAncestors := cfg.Dashboard.SnapshotFrameAncestors
+	prevContribute := cfg.Contribute
 	// The scalar hub keys are validated before any field is applied.
 	applyHubSettings, err := body.hubSettingsBody.prepare(body.ContributeAnnouncement)
 	if err != nil {
@@ -2440,6 +2444,8 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	// in-memory-only behaviour its tests rely on.
 	if err := s.saveConfig(); err != nil {
 		cfg.Hub = prevHub
+		cfg.Dashboard.SnapshotFrameAncestors = prevSnapshotFrameAncestors
+		cfg.Contribute = prevContribute
 		if clankerTouched {
 			cfg.Hub.ClankerAgentRoles = prevClankerRoles
 			cfg.Hub.ClankerAgentGrants = prevClankerGrants
