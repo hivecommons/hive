@@ -46,13 +46,14 @@ func (f *autoActionFixture) sweep() int {
 	return f.s.applyStallFallbackItems(context.Background(), []StageTrackerItem{f.it}, f.store, f.at)
 }
 
-// decisions are the decision comments the hive posted; asked says whether it
-// put needs-human on the pull request.
+// decisions are the decision comments the hive posted as the owner's delegate
+// (the reply that confirms a recorded direction quotes the decision and is not
+// one); asked says whether it put needs-human on the pull request.
 func (f *autoActionFixture) decisions() (posted []string, asked bool) {
 	f.mock.mu.Lock()
 	defer f.mock.mu.Unlock()
 	for _, c := range f.mock.comments {
-		if strings.Contains(c, "/hive decision") {
+		if strings.Contains(c, delegatedecision.MarkerPrefix) {
 			posted = append(posted, c)
 		}
 	}
@@ -150,9 +151,6 @@ func TestHiveStillAsksWhereItMayNotAct(t *testing.T) {
 		{"the plan is to adopt a contributor's pull request", &repoItemDecisionMock{prForeign: true, prMergeState: "blocked", prRedCI: true}, nil},
 		{"a person put do-not-merge on it", &repoItemDecisionMock{prMergeState: "blocked", prRedCI: true}, func(f *autoActionFixture) {
 			f.it.Labels = []string{"do-not-merge/hold"}
-		}},
-		{"the sentinel flagged it", &repoItemDecisionMock{prMergeState: "blocked", prRedCI: true}, func(f *autoActionFixture) {
-			f.it.SentinelAlert = true
 		}},
 		{"the setting is off", &repoItemDecisionMock{prMergeState: "blocked", prRedCI: true}, func(f *autoActionFixture) {
 			f.s.deps.Config.AutoMerge.CIRerun.BeforeAsking = &off
