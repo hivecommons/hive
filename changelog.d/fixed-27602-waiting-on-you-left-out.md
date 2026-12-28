@@ -1,0 +1,1 @@
+- "Waiting on you" now lists an issue parked with a question while its only pull request is a draft, and a pull request the adjudicator handed to a person that later got a red optional check. Both rows used to say a worker had the next step ([#27602](https://github.com/hivecommons/hive/issues/27602)).
