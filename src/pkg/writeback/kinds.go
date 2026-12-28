@@ -143,7 +143,12 @@ const (
 	KindBlockedRepair Kind = "blocked_repair"
 	// KindSelfSatisfyApproval applies Prow's `lgtm` + `approved` to a green,
 	// clean PR the hive authored or a trusted author owns, so Tide merges it
-	// without an operator tab (automerge_self_satisfy.go). The Forgejo queue
+	// without an operator tab (automerge_self_satisfy.go). The `lgtm`
+	// restore pass writes the same label, alone, on any green PR whose
+	// `approved` survives while a bot consumed its `lgtm` on the current
+	// head — the person's own labels are the authority there, so the author
+	// gate does not apply (automerge_lgtm_restore.go,
+	// hivecommons/hive#27770). The Forgejo queue
 	// pass and the queue-admission pass use the same kind to apply the `dco`
 	// and automerge labels to a change request whose recorded review verdict
 	// approves its head (pkg/forgesweep's QueueApproved and AdmitApproved,

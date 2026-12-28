@@ -3036,6 +3036,56 @@ restart — no yaml edit and spoke restart needed.
 The audit record carries the PR's stage (`stage=...`), so a write the
 `stage_050` opt-in made is distinguishable from an 080/095/100 one.
 
+### `lgtm` restore (Prow label consumption)
+
+Tide's pool machinery can consume a PR's `lgtm` label without completing
+the merge batch: on 2026-12-28 three fully-labelled green PRs
+([#27706](https://github.com/hivecommons/hive/pull/27706),
+[#27707](https://github.com/hivecommons/hive/pull/27707),
+[#27653](https://github.com/hivecommons/hive/pull/27653)) had `lgtm`
+removed by `kubestellar-prow[bot]` minutes after a person applied
+`lgtm` + `approved`, with no push and no human interaction in between
+([#27770](https://github.com/hivecommons/hive/issues/27770)).
+`approved` survived while `lgtm` alone vanished, Tide reported "Not
+mergeable. Needs lgtm label", and each PR stalled silently until a person
+relabelled it by hand.
+
+The self-satisfaction pass cannot take these: its labels stand for the
+hive's own approval, so it only writes on `author/hive`/`role/trusted`
+PRs below size/XL. The `lgtm` restore pass
+(`src/pkg/github/automerge/automerge_lgtm_restore.go`, run right after it)
+restores what machinery consumed instead of manufacturing an approval —
+the authority is the person's own labels, read from the PR's label
+events. It re-applies `lgtm` — nothing else — when all of these hold:
+
+- the PR is open, not draft, on the default branch, conflict-free, and
+  every required check on the current head is green;
+- it still carries `approved` and no longer carries `lgtm`;
+- on the current head, `lgtm` was applied (by anyone) and then removed by
+  a bot account other than the App — a person's take-back is final for
+  the head, and a label applied before a push never applied to the head
+  that followed it;
+- the bot's removal is older than the self-satisfaction soak, so the pass
+  does not race an in-flight pool reset;
+- a bot has consumed `lgtm` at most twice on this head: a third
+  consumption reports the head as exhausted (`restore-exhausted`, one
+  INFO line) instead of feeding the loop — a pool that keeps eating the
+  label is an incident a person must look at;
+- it wears no hold/do-not-merge/needs-human/WIP label and no stage that
+  records a non-review refusal (060, 070–074, 085, 090);
+- no writer has an open change request (the same review gate every
+  approving path runs), no train pull request is open on the base, and
+  Tide reports a `tide` status on the head.
+
+Unlike the self-satisfaction pass there is **no author gate and no
+oversize rule**: a person already put `lgtm` on the PR (whatever its
+size, whoever authored it) and machinery consumed it — restoring returns
+the PR to the person's decided state. The write is recorded under the
+same `self_satisfy_approval` write-back kind with `evidence=restore`, and
+the pass rides the same `governor.merge_gate_self_satisfy_*` policy, so
+that pass's kill switch, soak and per-pass cap govern this one too. It
+never merges: Tide still does.
+
 ### Contributor-lane auto-merge
 
 `auto_merge.contributor_lane` is a fourth sweep tier, **default on**, for PRs

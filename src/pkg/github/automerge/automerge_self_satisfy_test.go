@@ -177,6 +177,9 @@ type selfSatisfyPRSpec struct {
 	NoTide bool
 	// Events are the PR's issue events (label history).
 	Events []map[string]any
+	// Reviews are the PR's reviews (pull request review listing), served
+	// for the change-request gate the lgtm-restore pass runs.
+	Reviews []map[string]any
 }
 
 func (s selfSatisfyPRSpec) head() string {
@@ -267,6 +270,15 @@ func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
 				_ = json.NewEncoder(w).Encode(files)
 				return
 			}
+			if strings.HasSuffix(rest, "/reviews") {
+				number, _ := strconv.Atoi(strings.TrimSuffix(rest, "/reviews"))
+				reviews := a.specs[number].Reviews
+				if reviews == nil {
+					reviews = []map[string]any{}
+				}
+				_ = json.NewEncoder(w).Encode(reviews)
+				return
+			}
 			number, err := strconv.Atoi(rest)
 			if err != nil {
 				w.WriteHeader(http.StatusNotFound)
@@ -282,6 +294,11 @@ func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
 			return
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/rules/branches/"):
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
+			return
+		case r.Method == http.MethodGet && strings.Contains(path, "/collaborators/") && strings.HasSuffix(path, "/permission"):
+			// The change-request gate's writer lookup: every reviewer the
+			// spec lists as requesting changes counts as a writer.
+			_ = json.NewEncoder(w).Encode(map[string]any{"permission": "write"})
 			return
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/branches/"):
 			_ = json.NewEncoder(w).Encode(map[string]any{

@@ -974,6 +974,14 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 		if _, selfErr := c.SweepSelfSatisfyMergeGate(ctx, AutoMergeSweepOptions{Targets: targets}); selfErr != nil {
 			c.warn("self-satisfy merge gate failed", "error", selfErr, "cause", cause)
 		}
+		// `lgtm` restore (hivecommons/hive#27770): the sibling pass that
+		// re-applies `lgtm` a bot consumed on a green PR whose `approved`
+		// survives — the self-satisfaction pass cannot take those (a
+		// person's PR is untrusted-author there by design). Same policy,
+		// same L6 authority, never merges.
+		if _, restoreErr := c.SweepLGTMRestore(ctx, AutoMergeSweepOptions{Targets: targets}); restoreErr != nil {
+			c.warn("lgtm restore failed", "error", restoreErr, "cause", cause)
+		}
 	}
 	if forkResult, forkErr := c.SweepForkPRAutomation(ctx, targets); forkErr != nil {
 		c.warn("fork-pr automation sweep failed", "error", forkErr, "cause", cause)
