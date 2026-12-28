@@ -14,7 +14,8 @@ import (
 // /api/sessions/{id}/publish-request files the RFC and child issues a
 // session handed over as <cwd>/.hive/outbound/publish-NAME.json
 // (agent.UserSessionRuntime.ReadPublishRequest). It is a trigger, not a poll:
-// the person clicking it in the dashboard is the confirmation.
+// the person clicks Publish in the dashboard and separately confirms any
+// Workflows-tier changes (#27675).
 //
 // It enforces the same boundary as handleSessionPublish, in the same order,
 // and files through the same publishSessionIssues path: the feature gate,
@@ -48,9 +49,11 @@ type sessionPublishRequestLister interface {
 }
 
 // sessionPublishRequestBody is the body of POST
-// /api/sessions/{id}/publish-request: only the NAME of the handed-over file.
+// /api/sessions/{id}/publish-request. Only the HTTP caller can confirm
+// workflow changes, never the handed-over file.
 type sessionPublishRequestBody struct {
-	Name string `json:"name"`
+	Name             string                                `json:"name"`
+	ConfirmWorkflows *crux.UserSessionWorkflowConfirmation `json:"confirm_workflows,omitempty"`
 	// Kind (optional) overrides the kind in the handed-over file, so the
 	// person can change a session's output in the Publish spec… dialog
 	// (hivecommons/hive#23580). Empty keeps the file's kind.
@@ -305,7 +308,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 	defer cancel()
 	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
 	branch := sessionBranch(rec.ID)
-	commit, tier, err := pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) })
+	commit, tier, err := pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) }, body.ConfirmWorkflows)
 	if err != nil {
 		err = fmt.Errorf("pushing %s: %w", branch, err)
 	} else {
