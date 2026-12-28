@@ -111,6 +111,11 @@ type adoptAPI struct {
 	mergeStatus int
 	merges      []string
 	deletedRefs []string
+	// labelEvents are the timeline events GET issues/n/timeline serves (who
+	// applied a park label, hivecommons/hive#27407): an issue not listed has
+	// no labeled event. failTimeline makes the read answer 500.
+	labelEvents  map[int][]map[string]any
+	failTimeline bool
 	// failComments makes POST issues/n/comments answer 500.
 	failComments bool
 }
@@ -257,6 +262,20 @@ func (a *adoptAPI) handle(w http.ResponseWriter, r *http.Request) bool {
 			out = []map[string]any{}
 		}
 		_ = json.NewEncoder(w).Encode(out)
+		return true
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/issues/") && strings.HasSuffix(path, "/timeline"):
+		if a.failTimeline {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "scripted failure"})
+			return true
+		}
+		var n int
+		_, _ = sscanInt(strings.TrimPrefix(path, "/repos/acme/widget/issues/"), &n)
+		events := a.labelEvents[n]
+		if events == nil {
+			events = []map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(events)
 		return true
 	case r.Method == http.MethodPost && path == "/repos/acme/widget/pulls":
 		var body map[string]any

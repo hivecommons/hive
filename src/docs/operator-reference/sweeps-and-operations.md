@@ -168,7 +168,11 @@ on) — judged against live hub presence each sweep: relay offline for
 heartbeat, no contributor profile here for `adoption.after_unregistered`
 (default 2h) since the first nudge, or online but silent for
 `contributor_grace_online` (default 2h; `contributor_grace_offline`, 15m, when
-the hub reports no presence). `hold`/`do-not-merge` blocks adoption. The
+the hub reports no presence). `hold`/`do-not-merge` blocks adoption, and so
+does a park label a person applied — `needs-human` or any `do-not-merge/*`
+other than prow's `do-not-merge/work-in-progress` draft mirror
+(hivecommons/hive#27407: the hive applies `needs-human` itself, so only a
+person's park blocks, never its own). The
 author's repository role does not: clanker PRs are adoptable on disconnect
 regardless of the owner's repo role
 (`governor.labels.stage.adoption.maintainer_policy`, default `adopt`; owner

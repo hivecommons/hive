@@ -335,6 +335,56 @@ func adoptionBlocked(labels []string) string {
 	return ""
 }
 
+// adoptionWIPMirrorLabel is prow's draft mirror (github.wipMirrorLabel): it
+// says "this PR is a draft", not "a person parked it", so it never blocks an
+// adoption by itself.
+const adoptionWIPMirrorLabel = "do-not-merge/work-in-progress"
+
+// adoptionPersonParkLabels filters labels down to the park labels a person
+// can put on a PR: `needs-human` and the `do-not-merge` family other than
+// prow's draft mirror. `hold`, `do-not-merge` and `do-not-merge/hold` are not
+// listed: adoptionBlocked already blocks them whoever applied them
+// (hivecommons/hive#27407 — the hive applies `needs-human` itself when it
+// parks an item, so only the applier tells a person's park from its own).
+func adoptionPersonParkLabels(labels []string) []string {
+	var out []string
+	for _, l := range labels {
+		key := strings.ToLower(strings.TrimSpace(l))
+		if key != "needs-human" && key != "do-not-merge" && !strings.HasPrefix(key, "do-not-merge/") {
+			continue
+		}
+		if key == adoptionWIPMirrorLabel {
+			continue
+		}
+		out = append(out, strings.TrimSpace(l))
+	}
+	return out
+}
+
+// personParkTransport is the optional transport hook that reads who applied
+// a label (hgithub.Client.PersonAppliedLabel).
+type personParkTransport interface {
+	PersonAppliedLabel(ctx context.Context, repo string, number int, labels []string) (string, error)
+}
+
+// adoptionPersonPark reports a park label on obs that a person applied — a
+// `needs-human` or `do-not-merge/*` other than the draft mirror, whose
+// newest labeled event was not made by one of the hive's own accounts. It is
+// "" when obs carries no park label, or none a person applied. A timeline
+// that cannot be read returns the error so the caller defers: a takeover
+// cannot be undone, and a label the hive cannot attribute may be a person's.
+func (c *Engine) adoptionPersonPark(ctx context.Context, obs stageObservation) (string, error) {
+	park := adoptionPersonParkLabels(obs.Labels)
+	if c == nil || c.transport == nil || len(park) == 0 {
+		return "", nil
+	}
+	hook, ok := c.transport.(personParkTransport)
+	if !ok {
+		return "", nil
+	}
+	return hook.PersonAppliedLabel(ctx, obs.Owner+"/"+obs.Repo, obs.Number, park)
+}
+
 // adoptionDiffRefusal reads the contributor lane's diff fences (CI
 // workflow/action definitions, test deletion) for the head about to be
 // adopted. It returns the contributor-lane reason, or "" when the diff reads
@@ -1305,6 +1355,16 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 	}
 	if l := adoptionBlocked(obs.Labels); l != "" {
 		c.info("stage labels: adoption due but blocked by label", "repo", obs.Display, "pr", obs.Number, "label", l)
+		return 0, nil
+	}
+	if l, err := c.adoptionPersonPark(ctx, obs); err != nil {
+		// Who applied the park labels could not be read. Adoption cannot be
+		// undone, so it waits for the next sweep's read instead of guessing
+		// (the same deferral an unreadable permission takes).
+		c.warn("stage labels: adoption due but who applied the park labels could not be read", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "error", err)
+		return 0, nil
+	} else if l != "" {
+		c.info("stage labels: adoption due but blocked by a person's park label", "repo", obs.Display, "pr", obs.Number, "label", l)
 		return 0, nil
 	}
 	person := personAuthored(obs, policy)

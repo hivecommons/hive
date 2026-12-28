@@ -1326,7 +1326,13 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    Releasing it to the fix queue or rerouting it answers the question for
    that head. A `hold` label stops the adoption only while it is on: it does
    not answer the question or stop the clock, so if the hold comes off after
-   the takeover time, the next sweep adopts the PR without asking again;
+   the takeover time, the next sweep adopts the PR without asking again. A
+   park label a person applied — `needs-human` or any `do-not-merge/*` other
+   than prow's `do-not-merge/work-in-progress` draft mirror — stops it the
+   same way, for as long as it is on (hivecommons/hive#27407): the hive
+   applies `needs-human` itself when it parks an item, so the takeover reads
+   who applied the label from the timeline and honours only a person's, never
+   its own;
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.
    Under every setting a human-authored PR (no `author/clanker`) is never

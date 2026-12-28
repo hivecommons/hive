@@ -404,3 +404,63 @@ func TestAdoptionAskWaitSetting(t *testing.T) {
 		}
 	}
 }
+
+// labeledBy is one timeline event: login applied label.
+func labeledBy(login, label string) map[string]any {
+	return map[string]any{"event": "labeled", "label": map[string]string{"name": label},
+		"actor": map[string]string{"login": login}, "created_at": "2026-10-16T11:00:00Z"}
+}
+
+// hivecommons/hive#27407: a park label a person applied — `needs-human` or a
+// `do-not-merge/*` other than prow's draft mirror — stops the takeover the
+// way `hold` does, before and after the deadline, for as long as it is on.
+func TestMaintainerPolicyAskPersonParkLabelBlocksTheDeadline(t *testing.T) {
+	for _, label := range []string{"needs-human", "do-not-merge/review"} {
+		h, pass := askHarness(t, maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk), nil)
+		h.adopt.labelEvents = map[int][]map[string]any{7: {labeledBy("mallory", label)}}
+		for _, after := range []time.Duration{time.Minute, 3 * time.Hour} {
+			if rec := pass(after, label); rec.AdoptedHead != "" {
+				t.Fatalf("%s: adopted over a person's park label after %s: %+v", label, after, rec)
+			}
+		}
+		if rec := pass(time.Minute); rec.AdoptedHead != "aaa" {
+			t.Fatalf("%s: not adopted once the label came off past the deadline: %+v", label, rec)
+		}
+	}
+}
+
+// The hive's own park label does not block: the hive applies `needs-human`
+// itself when it parks an item, so only the applier tells a person's park
+// from its own (hivecommons/hive#27407).
+func TestMaintainerPolicyAskHiveParkLabelDoesNotBlock(t *testing.T) {
+	h, pass := askHarness(t, maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk), nil)
+	h.adopt.labelEvents = map[int][]map[string]any{7: {labeledBy(testHiveAppBotLogin, "needs-human")}}
+	if rec := pass(3*time.Hour, "needs-human"); rec.AdoptedHead != "aaa" {
+		t.Fatalf("not adopted over the hive's own park label: %+v", rec)
+	}
+}
+
+// prow's `do-not-merge/work-in-progress` mirror of the draft bit never
+// blocks an adoption, whoever applied it (hivecommons/hive#27407).
+func TestMaintainerPolicyAskWIPMirrorDoesNotBlock(t *testing.T) {
+	h, pass := askHarness(t, maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk), nil)
+	h.adopt.labelEvents = map[int][]map[string]any{7: {labeledBy("mallory", "do-not-merge/work-in-progress")}}
+	if rec := pass(3*time.Hour, "do-not-merge/work-in-progress"); rec.AdoptedHead != "aaa" {
+		t.Fatalf("not adopted over the draft mirror: %+v", rec)
+	}
+}
+
+// Past the deadline, a park label whose applier cannot be read defers the
+// adoption instead of guessing (hivecommons/hive#27407).
+func TestMaintainerPolicyAskDefersOnUnreadableParkLabelTimeline(t *testing.T) {
+	h, pass := askHarness(t, maintainerPolicyWith(config.AdoptionMaintainerPolicyAsk), nil)
+	h.adopt.failTimeline = true
+	if rec := pass(3*time.Hour, "needs-human"); rec.AdoptedHead != "" {
+		t.Fatalf("adopted without reading who applied the park label: %+v", rec)
+	}
+	h.adopt.failTimeline = false
+	h.adopt.labelEvents = map[int][]map[string]any{7: {labeledBy(testHiveAppBotLogin, "needs-human")}}
+	if rec := pass(time.Minute, "needs-human"); rec.AdoptedHead != "aaa" {
+		t.Fatalf("not adopted after the timeline read recovered: %+v", rec)
+	}
+}
