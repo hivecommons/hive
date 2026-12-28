@@ -15,7 +15,11 @@
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
       display: flex; flex-direction: column; box-sizing: border-box;
       height: var(--sec-h); overflow-x: auto; overflow-y: auto;
-      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      /* No overscroll-behavior: when the box is at its top or its end, the
+         wheel, a touchpad or a finger carries on into the page (the browser's
+         own scroll chaining). With "contain" a pointer resting over a box
+         could not scroll the page at all (hivecommons/hive#27779). */
+      scrollbar-gutter: stable; scrollbar-width: thin;
       /* The section's own anchors hold the reader's place (js/section-size.js). */
       overflow-anchor: none;
     }
@@ -37,11 +41,6 @@
     /* Measures the width of the scrollbar a section box draws (same
        scrollbar-width as the box); never seen. */
     .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
-    /* A touch scroll that reaches the end of a section carries on into the
-       page, so a phone reader is never held inside one. */
-    @media (pointer: coarse) {
-      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
-    }
     /* The monitor's bars stick to the top of its own box, not under the navbar. */
     html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
 
