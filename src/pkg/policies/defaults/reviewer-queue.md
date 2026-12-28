@@ -300,15 +300,16 @@ The hive serves one pull request's review inputs at
 `GET /api/contribute/pr-read?repo=<owner/repo>&number=<N>[&head=<sha>]`, behind
 the same Clanker reviewer gate and repository grant as the review queue. It
 returns the repo, number, current head SHA, title, author and base, every
-changed file with its patch hunks, and the head's check summary.
-`hive-pr-read.sh --repo <owner/repo> --number <N>` calls it with the reviewer
-credential an out-of-hive reviewer worker is set up with.
+changed file with its patch hunks, and the head's check summary. A helper script,
+hive-pr-read.sh, calls it with the reviewer credential an out-of-hive reviewer
+worker is set up with.
 
 **Check once whether you have the helper.** You have it when your kick gives a
-path to `hive-pr-read.sh`, or when `command -v hive-pr-read.sh` prints one. Only
-reviewer workers outside the hive have it. A reviewer agent running inside the
-hive does not, and that is expected, not a fault: the endpoint accepts only a
-GitHub login with a Clanker reviewer grant, which an in-hive agent does not hold.
+path to it, or when `command -v hive-pr-read.sh` prints one. Run it by that path:
+`<helper-path> --repo <owner/repo> --number <N>`. Only reviewer workers outside
+the hive have it. A reviewer agent running inside the hive does not, and that is
+expected, not a fault: the endpoint accepts only a GitHub login with a Clanker
+reviewer grant, which an in-hive agent does not hold.
 
 **Without the helper, read the PR with `hive-gh` and carry on:**
 
