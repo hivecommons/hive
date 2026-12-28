@@ -24,7 +24,8 @@ import (
 // effective models) and through MCP pr_models_read with view=summary, so the
 // three surfaces always show the same verdicts, reasons and numbers.
 //
-// The summary depends on the window only: it ignores every ranking knob of
+// The summary depends on the window and on whose work is counted (?filter=
+// and ?agent=, model_stats_source.go) only: it ignores every ranking knob of
 // the detailed view (sort, failures, rank_by, half_life, min_sample, ...)
 // and uses the hive's saved minimum sample and model-attributable failures.
 //
@@ -103,6 +104,7 @@ const prModelVerdictRule = "Each model (every harness, effort and setup that ran
 type governorPRModelsSummary struct {
 	Window string `json:"window"`
 	View   string `json:"view"`
+	modelStatsSource
 	// Rule is the verdict rule in plain words.
 	Rule string `json:"rule"`
 	// Baseline is the hive's pooled effectiveness; BaselineFirstPass is its
@@ -728,13 +730,29 @@ func prModelSummaryDuration(minutes int) string {
 	}
 }
 
-// prModelsVerdictSummary builds the verdict summary for window, independent of
-// any other request knob, so every surface that serves it agrees.
-func (s *Server) prModelsVerdictSummary(window string) governorPRModelsSummary {
-	window = normalizeGovernorPRModelsWindow(window)
-	resp, prs, runs := s.buildGovernorPRModels(url.Values{"window": {window}})
+// prModelsVerdictSummary builds the verdict summary for q's window, filter and
+// agent, independent of any other request knob, so every surface that serves
+// it agrees.
+func (s *Server) prModelsVerdictSummary(q url.Values) governorPRModelsSummary {
+	window := normalizeGovernorPRModelsWindow(q.Get("window"))
+	resp, prs, runs := s.buildGovernorPRModels(url.Values{"window": {window}, "filter": {q.Get("filter")}, "agent": {q.Get("agent")}})
 	facts := collectPRModelSummaryFacts(prs, runs, window, time.Now())
-	return buildGovernorPRModelsSummaryFacts(resp, facts, s.effectiveModelsSample())
+	sample := s.effectiveModelsSample()
+	hive := resp.Filter == effectiveModelsFilterHive
+	if hive {
+		// The hive's agents share one account and have no contributor runs.
+		facts.byContributor = nil
+		for _, row := range facts.rows {
+			row.contributors = nil
+		}
+		sample.MinRuns = 0
+	}
+	out := buildGovernorPRModelsSummaryFacts(resp, facts, sample)
+	out.modelStatsSource = resp.modelStatsSource
+	if hive {
+		out.Rule += modelStatsHiveRule
+	}
+	return out
 }
 
 // prModelsSummaryRequested reports whether the request asks for the summary

@@ -499,20 +499,17 @@ capped at 256 KiB.
    Arguments:
    - `window` is `7d` (default), `30d` or `all`.
    - `days` is 0-365 (default 7), and 0 reads every recorded run.
-   - `filter` (`effective_models_read` only) is `all` (default), `hive` or
+   - `filter` (`pr_models_read`, both views, and `effective_models_read`) is `all` (default), `hive` or
      `contributor`, the panel's All work / Hive agents / Contributor relays
      chips:
      - `hive` keeps the PRs the hive's own agents opened, which have no
-       contributor runs;
+       contributor runs; `agent` keeps one of those agents;
      - `contributor` keeps only the PRs a verified contributor run produced.
-
-     `pr_models_read` always reads `all`, which joins contributor run stats to
-     every PR of a model.
    - `view` (`pr_models_read` only) is `detailed` (default, the full card
      payload) or `summary`: the verdict summary the Governor card shows by
      default, one row per model and setup with a Good / Mixed / Poor / Not
      enough data verdict, a one-line reason and at most five numbers. It
-     depends on the window only and is the same answer as the dashboard card
+     depends on `window`, `filter` and `agent` only and is the same answer as the dashboard card
      and Operations > Most effective models (`docs/model-rankings.md`,
      "Verdicts"). `limit` and `offset` then page `rows`.
 
