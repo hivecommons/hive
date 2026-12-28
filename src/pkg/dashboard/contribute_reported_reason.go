@@ -21,7 +21,7 @@ import (
 // version removed backticks after it, so "<!`--" survived the strip and became
 // "<!--" once the backtick went. Whitespace flattening always leaves one space
 // where a run was, and NeutralizeMentions never drops a character without
-// putting a backtick in its place ("@name" -> "`name`"), so neither can splice
+// putting a backtick or "%40" in its place ("@name" -> "`name`"), so neither can splice
 // "<!" and "--" back together.
 func sanitizeReportedReason(reason string) string {
 	reason = truncateReasonBytes(strings.TrimSpace(reason))
