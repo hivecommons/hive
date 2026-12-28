@@ -63,7 +63,7 @@ func TestWrongBaseVerdict_ParkCommentIsOneLineAndNamesBranch(t *testing.T) {
 	if strings.Contains(comment, "\n") {
 		t.Fatalf("park comment must be one line: %q", comment)
 	}
-	for _, want := range []string{wrongBaseParkMarker("ct-1"), "@alice", "`v6`", "`stage/045-needs-decision`", "The agent gave no reason.", "/hive decision"} {
+	for _, want := range []string{wrongBaseParkMarker("ct-1"), "@alice", "`v6`", "`stage/045-needs-decision`", "The agent gave no reason.", "/hive note"} {
 		if !strings.Contains(comment, want) {
 			t.Errorf("park comment missing %q: %q", want, comment)
 		}

@@ -142,6 +142,26 @@ const (
 	// out of band ("needs admin action outside the repo"), and the issue
 	// closes as completed (hivecommons/dibs#459).
 	unparkCommandFixed unparkCommandKind = "fixed"
+
+	// unparkCommandNote is `/hive note <text>`: send the item back with a
+	// note, the row action of that name (hivecommons/hive#27697). It is
+	// parsed as `/hive decision <text>` (parseUnparkCommand), the way
+	// `/hive wait-for-run` is, so it keeps the full decision behaviour on
+	// issues and pull requests; the kind exists to name the verb.
+	unparkCommandNote unparkCommandKind = "note"
+
+	// unparkCommandClose is `/hive close [note]`: close the item, the row
+	// action Close (hivecommons/hive#27697). On an issue it closes it as
+	// completed exactly as `/fixed` does, clearing Hive's park labels; on a
+	// pull request it closes the pull request.
+	unparkCommandClose unparkCommandKind = "close"
+
+	// unparkCommandHold is `/hive hold [note]`: put the item on hold, the
+	// row action Hold (hivecommons/hive#27697) — Hive's own hold label goes
+	// on and agents stay off the item until a person removes it. Nothing
+	// else changes; the command the hive advertises as the owner's override
+	// (issue_request_watcher.go) has this parser behind it.
+	unparkCommandHold unparkCommandKind = "hold"
 )
 
 // fixedCommandTokens are the first-line spellings of unparkCommandFixed,
@@ -397,6 +417,16 @@ func (r *IssueUnparkSweepResult) actions() int {
 //
 //   - `/hive approve` — go with the issue's own recommendation;
 //   - `/hive decision <text>` — go ahead, following <text>;
+//   - `/hive note <text>` — send the issue back with a note: parsed as
+//     `/hive decision <text>`, the row action "send back with a note"
+//     (hivecommons/hive#27697);
+//   - `/hive close [note]` — close the issue as completed and clear the
+//     hive's park labels, as `/fixed` does (hivecommons/hive#27697);
+//   - `/hive hold [note]` — put the issue on hold: the hive's own hold
+//     label goes on and agents stay off it until a person removes that
+//     label; parking labels are left exactly as they were
+//     (hivecommons/hive#27697). On an issue that is not parked it is the
+//     override the hive names when it takes an engineering decision itself;
 //   - `/hive done` — the owner did a step only they could do; the issue
 //     goes back to the queue to be verified and closed;
 //   - `/hive wait-for-run [why]` — on a self-closing workflow issue, parked
@@ -913,7 +943,22 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	}
 
 	if command.Kind == unparkCommandFixed {
-		return c.closeParkedIssueAsFixed(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
+		return c.closeParkedIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
+	}
+
+	// `/hive close` is the row action Close (hivecommons/hive#27697): on an
+	// issue it is the `/fixed` close with its own wording, so it is handled
+	// here, before the label-driven branch — closing is not a triage-label
+	// action.
+	if command.Kind == unparkCommandClose {
+		return c.closeParkedIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
+	}
+
+	// `/hive hold` is the row action Hold (hivecommons/hive#27697): the
+	// hive's own hold label goes on, everything else stays. It is handled
+	// before the label-driven branch for the same reason as the close.
+	if command.Kind == unparkCommandHold {
+		return c.holdIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result)
 	}
 
 	// `/hive approve` records what the menu says it accepts; when the park
@@ -1817,7 +1862,7 @@ func isUnparkWatermarkCommandFor(body string, verbs []string) bool {
 		return false
 	}
 	switch cmd.Kind {
-	case unparkCommandApprove, unparkCommandDecision, unparkCommandFixed, unparkCommandModelReply:
+	case unparkCommandApprove, unparkCommandDecision, unparkCommandFixed, unparkCommandClose, unparkCommandHold, unparkCommandModelReply:
 		return true
 	}
 	return false
@@ -1863,6 +1908,25 @@ func parseUnparkCommand(body string) (unparkCommand, bool) {
 		// (unparkCommand.WaitsForRun, hivecommons/hive#22381).
 		decision := strings.TrimSpace(strings.Join(fields[1:], " "))
 		return unparkCommand{Kind: unparkCommandDecision, Decision: decision, Text: decisionText(body, decision)}, true
+	case string(unparkCommandNote):
+		// `/hive note <text>` is `/hive decision <text>`: the row action
+		// "send back with a note" (hivecommons/hive#27697). Parsed as a
+		// decision, the way `/hive wait-for-run` is, so it keeps the full
+		// decision behaviour on issues and pull requests.
+		decision := strings.TrimSpace(strings.Join(fields[2:], " "))
+		if decision == "" {
+			return unparkCommand{}, false
+		}
+		return unparkCommand{Kind: unparkCommandDecision, Decision: decision, Text: decisionText(body, decision)}, true
+	case string(unparkCommandClose):
+		// `/hive close [note]` closes the item (hivecommons/hive#27697);
+		// the note, when present, is carried to the close reply.
+		return unparkCommand{Kind: unparkCommandClose, Decision: strings.TrimSpace(strings.Join(fields[2:], " "))}, true
+	case string(unparkCommandHold):
+		// `/hive hold [note]` puts the item on hold
+		// (hivecommons/hive#27697); the note, when present, is carried to
+		// the hold reply.
+		return unparkCommand{Kind: unparkCommandHold, Decision: strings.TrimSpace(strings.Join(fields[2:], " "))}, true
 	}
 	return unparkCommand{}, false
 }
@@ -1974,18 +2038,19 @@ func isUnparkProseDecisionHint(body string) bool {
 // `/hive decision <text>` (hivecommons/hive#19155).
 var unparkProseDecisionHint = regexp.MustCompile(`^(?i:decision\b|decide\b|options?\s+[a-z0-9]\b)|^[A-Z][.!]?$`)
 
-const unparkProseHintReply = "To start work, reply `/hive approve` (or `/hive decision A`, or `/hive decision <your instructions>` to record a decision). A plain reply acknowledges the issue but leaves it parked."
+const unparkProseHintReply = "To start work, reply `/hive approve` (or `/hive decision A`, or `/hive note <your instructions>` to send it back with a note). A plain reply acknowledges the issue but leaves it parked."
 
-// renderUnparkLabelDrivenReply answers `/hive approve`, `/hive decision`,
-// `/hive done` and `/hive help` on a repo with
+// renderUnparkLabelDrivenReply answers `/hive approve`, `/hive note`,
+// `/hive decision`, `/hive done` and `/hive help` on a repo with
 // project.repo_policies[].label_driven set. It names the parking labels the
 // issue carries, built-in or renamed, so the operator reads the labels their
-// own repository uses.
+// own repository uses. `/hive close` and `/hive hold` are answered before
+// this reply: they are Hive's own actions, not triage labels.
 func renderUnparkLabelDrivenReply(parking []string) string {
 	if len(parking) == 0 {
 		parking = []string{issueNeedsHumanLabel, NeedsDecisionStageLabel}
 	}
-	return fmt.Sprintf("This repository is label-driven: Hive leaves %s to maintainers, so accept or un-park this issue with the repository's triage labels instead of `/hive approve` / `/hive decision` / `/hive done`. No labels were changed.", quoteLabelsProse(parking))
+	return fmt.Sprintf("This repository is label-driven: Hive leaves %s to maintainers, so accept or un-park this issue with the repository's triage labels instead of `/hive approve` / `/hive note` / `/hive decision` / `/hive done`. `/hive close` and `/hive hold` still work. No labels were changed.", quoteLabelsProse(parking))
 }
 
 // quoteLabelsProse renders labels as "`a`, `b` and `c`" so the reply reads as
@@ -2105,14 +2170,14 @@ func renderUnparkNotice(menu unparkMenu) string {
 
 func renderUnparkNoticeForPolicy(menu unparkMenu, releaseOnApprove bool) string {
 	return unparkNoticeMarker + "\n" + menu.unparkReplyBox("**What to reply**", releaseOnApprove) +
-		"\nIf what this issue waited on has been done (a merged fix, or an action taken outside this repository), a maintainer can reply `/fixed` to close it as completed; Hive clears its park labels.\n\n" +
+		"\nOlder commands still work and are deprecated: `/fixed` (alias `/close`) closes like `/hive close`, `/hive done` reports an owner-only step done, and `/hive wait-for-run` leaves a self-closing workflow issue to its workflow. `/hive decision <text>` still records a note.\n\n" +
 		fmt.Sprintf("_Only a maintainer with write access can un-park; everything else is ignored. Full command reference: %s._", maintainerCommandsDocURL)
 }
 
 func maintainerCommandReference() string {
 	return strings.Join([]string{
 		"Other commands:",
-		"- `/fixed`: close an open issue after the reporter or a maintainer confirms the fix; on a parked issue a maintainer's `/fixed` also clears Hive's park labels.",
+		"- `/fixed` (deprecated: use `/hive close`): close an open issue after the reporter or a maintainer confirms the fix; on a parked issue a maintainer's `/fixed` also clears Hive's park labels.",
 		"- `/reopen`: reopen a closed issue; limited to the reporter or write/maintain/admin.",
 		"- `/help-wanted`: add the `help wanted` label.",
 		"- `/good-first-issue`: add the `good first issue` label.",
@@ -2367,16 +2432,18 @@ func (c *Client) postIssueDecisionReply(ctx context.Context, owner, repo string,
 	return nil
 }
 
-// closeParkedIssueAsFixed answers `/fixed` (alias `/close`) from a
-// maintainer with write access on a parked issue (hivecommons/dibs#459):
-// the hive's own non-stage park labels come off (`needs-human` and the
-// retired decision spellings; on a label-driven repo only the stage label,
-// which is the hive's whichever way the repo triages), the issue closes as
-// completed, the Closed fact has the stage engine take every stage/* label
-// off, and one marked reply says what happened. `hold` is never touched.
-// The reporter-confirmation gate is overridden explicitly: a maintainer
-// confirming the fix is the confirmation it asks for.
-func (c *Client) closeParkedIssueAsFixed(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, labelDriven bool, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+// closeParkedIssueByCommand answers `/fixed` (alias `/close`) and
+// `/hive close [note]` from a maintainer with write access on a parked
+// issue (hivecommons/dibs#459, hivecommons/hive#27697): the hive's own
+// non-stage park labels come off (`needs-human` and the retired decision
+// spellings; on a label-driven repo only the stage label, which is the
+// hive's whichever way the repo triages), the issue closes as completed,
+// the Closed fact has the stage engine take every stage/* label off, and
+// one marked reply says what happened. `hold` is never touched. The
+// reporter-confirmation gate is overridden explicitly: a maintainer
+// confirming the fix (or closing with `/hive close`) is the confirmation it
+// asks for.
+func (c *Client) closeParkedIssueByCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, labelDriven bool, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
 	number := issue.GetNumber()
 	actor := safeGetLogin(candidate.GetUser())
 	labels := issueLabelNames(issue.Labels)
@@ -2404,16 +2471,20 @@ func (c *Client) closeParkedIssueAsFixed(ctx context.Context, displayRepo, owner
 		}
 	}
 	note := strings.TrimSpace(command.Decision)
+	viaHiveClose := command.Kind == unparkCommandClose
 	override := fmt.Sprintf("maintainer @%s confirmed the fix with /fixed", actor)
+	if viaHiveClose {
+		override = fmt.Sprintf("maintainer @%s closed it with /hive close", actor)
+	}
 	if err := c.CloseIssue(ctx, owner+"/"+repo, number, IssueCloseOptions{OverrideReason: override, SuppressOverrideComment: true, StateReason: IssueStateReasonCompleted}); err != nil {
 		return false, err
 	}
 	if err := c.StageFacts().Closed(ctx, c.IssueStageRef(owner+"/"+repo, number)); err != nil {
 		if c.logger != nil {
-			c.logger.Warn("unpark: stage labels not cleared after /fixed close", "repo", displayRepo, "issue", number, "error", err)
+			c.logger.Warn("unpark: stage labels not cleared after close command", "repo", displayRepo, "issue", number, "error", err)
 		}
 	}
-	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkFixedReply(actor, note, removed)); err != nil {
+	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkFixedReply(actor, note, removed, viaHiveClose)); err != nil {
 		return false, err
 	}
 	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: note, CommentURL: candidate.GetHTMLURL()}
@@ -2422,14 +2493,21 @@ func (c *Client) closeParkedIssueAsFixed(ctx context.Context, displayRepo, owner
 		audit(event)
 	}
 	if c.logger != nil {
-		c.logger.Info("parked issue closed by maintainer /fixed", "repo", displayRepo, "issue", number, "actor", actor, "note", note)
+		c.logger.Info("parked issue closed by maintainer command", "repo", displayRepo, "issue", number, "actor", actor, "command", command.Kind, "note", note)
 	}
 	return true, nil
 }
 
-func renderUnparkFixedReply(actor, note string, removed []string) string {
+// renderUnparkFixedReply records a close by command. viaHiveClose says the
+// command was `/hive close` rather than `/fixed`; both close the issue as
+// completed and clear Hive's park labels, so only the wording differs.
+func renderUnparkFixedReply(actor, note string, removed []string, viaHiveClose bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Closed as completed: @%s confirmed with `/fixed`", actor)
+	if viaHiveClose {
+		fmt.Fprintf(&b, "Closed as completed: @%s closed it with `/hive close`", actor)
+	} else {
+		fmt.Fprintf(&b, "Closed as completed: @%s confirmed with `/fixed`", actor)
+	}
 	if note != "" {
 		fmt.Fprintf(&b, " — %s", note)
 	}

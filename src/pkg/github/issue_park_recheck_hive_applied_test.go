@@ -767,7 +767,7 @@ func TestParkRecheckFactOnlyNoteClaimsNoLandingOutsideTheProject(t *testing.T) {
 		note, out := post(t, parkOptedIn(outsideIssue()))
 		wantNote(t, note,
 			parkOutsideNamed+", changing the lines this issue asks to change in `.github/workflows/build.yml` (the park reason names it).",
-			"**"+parkLandedClaim+" in upstream/lib#12.**", "`/fixed`")
+			"**"+parkLandedClaim+" in upstream/lib#12.**", "`/hive close`")
 		if got := parkRecheckLandedBy(note); got != "upstream/lib#12" {
 			t.Fatalf("landed marker = %q, want upstream/lib#12:\n%s", got, note)
 		}
