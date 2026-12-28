@@ -361,6 +361,26 @@ rewrite_patch() {
   rm -f -- "$1.bak"
 }
 
+# undoes_after_later REPO WANT: a later commit can rewrite an earlier one's
+# lines, so with both on the port branch the earlier one does not
+# reverse-apply on its own. Undo the window newest first on a scratch index
+# of the branch and succeed if WANT comes off. Only meaningful for a commit
+# that does not apply: undoing a deletion also "succeeds" on a tree that
+# never had the file.
+undoes_after_later() {
+  local repo="$1" want="$2" c index="${WORK}/present.index"
+  GIT_INDEX_FILE="${index}" git -C "${repo}" read-tree HEAD \
+    || apply_fail port "cannot read the ${CRUX_REPO} port branch into a scratch index"
+  while IFS= read -r c; do
+    if GIT_INDEX_FILE="${index}" git -C "${repo}" apply --cached --reverse "${WORK}/${c}.patch" 2>/dev/null; then
+      [ "${c}" != "${want}" ] || return 0
+    else
+      [ "${c}" != "${want}" ] || return 1
+    fi
+  done < <(git rev-list --no-merges "${base}..${v6_ref}" -- "${RETIRED_DIR}")
+  return 1
+}
+
 # Per-commit outcome of --apply, read by write_report and the summary.
 port_ported=()
 port_present=()
@@ -391,8 +411,9 @@ apply_cycle() {
   #              earlier port, or a hand port that may be squashed or
   #              reshaped, adds the same trailer), so it is not retried;
   #   present  - its changes are already there (ported by hand without the
-  #              trailer, #25247): its rewritten patch reverse-applies, or
-  #              --3way leaves nothing to commit;
+  #              trailer, #25247): its rewritten patch reverse-applies,
+  #              --3way leaves nothing to commit, or it does not apply and
+  #              comes off once the later commits are undone;
   #   ported   - it applies, and is committed with its v6 subject and the
   #              trailer, so the next run sees it as recorded;
   #   failed   - none of those; named, and left to a person.
@@ -401,24 +422,13 @@ apply_cycle() {
     | sed -nE 's/^Hive-Commit:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' \
     | sort -u > "${recorded}"
 
-  # A later commit can rewrite an earlier one's lines, so with both on main
-  # the earlier one no longer reverse-applies on its own. Undo the window
-  # newest first on a scratch index; every patch that comes off is present.
+  # Every patch is written up front: undoes_after_later reads the later ones.
   local c patch subj
-  local present="${WORK}/present.txt" index="${WORK}/present.index"
-  : > "${present}"
-  GIT_INDEX_FILE="${index}" git -C "${crux}" read-tree HEAD \
-    || apply_fail port "cannot read ${CRUX_REPO} main into a scratch index"
   while IFS= read -r c; do
     patch="${WORK}/${c}.patch"
     git show --format= --no-renames --binary "${c}" -- "${RETIRED_DIR}" > "${patch}" \
       || apply_fail port "cannot compute the src/crux patch of v6 ${c:0:12}"
-    if [ -s "${patch}" ]; then
-      rewrite_patch "${patch}"
-      GIT_INDEX_FILE="${index}" git -C "${crux}" apply --cached --reverse "${patch}" 2>/dev/null \
-        || continue
-    fi
-    echo "${c}" >> "${present}"
+    [ ! -s "${patch}" ] || rewrite_patch "${patch}"
   done < <(git rev-list --no-merges "${base}..${v6_ref}" -- "${RETIRED_DIR}")
 
   while IFS= read -r c; do
@@ -429,7 +439,7 @@ apply_cycle() {
       continue
     fi
     patch="${WORK}/${c}.patch"
-    if grep -qxF "${c}" "${present}" \
+    if [ ! -s "${patch}" ] \
        || git -C "${crux}" apply --check --reverse "${patch}" 2>/dev/null; then
       port_present+=("${c}")
       continue
@@ -455,7 +465,11 @@ apply_cycle() {
       # commit is tried against the clean port branch.
       git -C "${crux}" reset -q --hard HEAD
       git -C "${crux}" clean -q -fd
-      port_failed+=("${c}")
+      if undoes_after_later "${crux}" "${c}"; then
+        port_present+=("${c}")
+      else
+        port_failed+=("${c}")
+      fi
     fi
   done < <(git rev-list --reverse --no-merges "${base}..${v6_ref}" -- "${RETIRED_DIR}")
 

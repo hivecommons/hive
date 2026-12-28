@@ -942,6 +942,32 @@ case_stale_pin_empty_three_way() {
   run_already_on_main empty-3way "$d"
 }
 
+# A file added and later deleted in the window, neither on crux main: undoing
+# the deletion on main "succeeds" there too, which must not count as present.
+add_then_delete_window() {
+  mkdir -p src/crux/agent
+  printf 'package agent\n\nfunc Old() string { return "old" }\n' > src/crux/agent/old.go
+  printf 'package agent\n\nfunc Name() string { return "renamed" }\n' > src/crux/agent/m.go
+  git add -A && git commit -qm "v6 adds Old and renames the agent"
+  git rm -q src/crux/agent/old.go && git commit -qm "v6 deletes Old"
+}
+
+case_stale_pin_later_deletion_ported() {
+  local d="$WORK/deletion" rc=0 branch
+  stale_pin_fixture "$d" add_then_delete_window || return 1
+  cd "$d"
+  branch="v6-port-$(git rev-parse --short=12 v6)"
+  CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" \
+    GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+    bash "$DIAG" "$d-build.log" --apply \
+    > "$WORK/deletion-report.md" 2> "$WORK/deletion.err" || rc=$?
+  [ "$rc" -eq 3 ] || { echo "want rc 3 (applied), got $rc"; cat "$WORK/deletion.err"; return 1; }
+  git --git-dir="$d.crux" show "refs/heads/${branch}:agent/m.go" | grep -q '"renamed"' \
+    || { echo "the commit that adds the file was not ported"; return 1; }
+  ! git --git-dir="$d.crux" cat-file -e "refs/heads/${branch}:agent/old.go" 2>/dev/null \
+    || { echo "the port branch keeps a file v6 deleted"; return 1; }
+}
+
 # The module proxy caches what `crux@main` resolves to, so right after a port
 # merges the branch name still means the commit before it (#27380). The pin
 # must name the remote's tip commit, a remote without main must fail instead
@@ -996,6 +1022,7 @@ expect stale-pin-partly-ported ok case_stale_pin_partly_ported
 expect stale-pin-names-failed-commits ok case_stale_pin_names_failed_commits
 expect stale-pin-dependent-commits-present ok case_stale_pin_dependent_commits_present
 expect stale-pin-empty-three-way ok case_stale_pin_empty_three_way
+expect stale-pin-later-deletion-ported ok case_stale_pin_later_deletion_ported
 expect pin-crux-by-commit ok case_pin_crux_by_commit
 
 [ "$fail" -eq 0 ] || exit 1
