@@ -881,6 +881,8 @@ type WSMessage struct {
 	// request for the issue it asked about. Additive; absent (an older hub)
 	// reads as false and the relay falls back to its own unreachable rule.
 	Allowed bool `json:"allowed,omitempty"`
+	// WorkAnswer is a relay's work_answer body (work_question.go).
+	WorkAnswer *workAnswer `json:"work_answer,omitempty"`
 	// TaskGen is the assignment GENERATION / lease token for this task (kubestellar/
 	// hive#2568, the Gate). The hub stamps it on task_assign; the relay echoes it back
 	// on task_progress / task_complete / task_failed. The hub rejects any completion or
@@ -1811,6 +1813,8 @@ type ContributeWSHub struct {
 	workSignsMu  sync.Mutex
 	workSigns    map[string]time.Time
 	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
+	// workQuestions is what the hive asked quiet workers (work_question.go).
+	workQuestions workQuestionState
 
 	// verdictDisproofs memoizes recordedVerdictDisproved's forge read, and
 	// verdictDisproofRead replaces that read in tests (nil in production).
@@ -4103,6 +4107,8 @@ func (s *wsSession) dispatch(msg WSMessage) (stop bool) {
 		// hivecommons/hive#26375: a relay worker's ask for permission to
 		// open its pull request, answered from the hive claim.
 		s.handlePROpenAsk(msg)
+	case "work_answer":
+		s.handleWorkAnswer(msg)
 	case "pong":
 		if s.contributor != nil {
 			s.contributor.mu.Lock()
