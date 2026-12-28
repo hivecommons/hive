@@ -3236,6 +3236,32 @@ The hub now reads the reason of every `task_failed` (`contribute_quota_hold.go`,
 
 Holds are kept in `contributor-quota-holds.json` beside the push holds, so a hub restart keeps them. There is no setting. Fix-pr tasks settle on the fix queue's own path (`contribute_fixqueue.go`): a fix-pr `task_failed` whose reason is one of these refusals books the same hold, and the PRs return to the queue without counting a relay-delivery attempt, so one exhausted plan cannot burn a PR's three attempts in seconds.
 
+### The hive asks a quiet worker before it takes the task away (`work_question_v1`)
+
+When `governor.claims.no_evidence_release_s` runs out with no sign of work on an
+issue, the hive first asks the relay that holds it, if the relay declares
+`work_question_v1`:
+
+```jsonc
+{ "type": "work_question", "seq": 90, "task_id": "t-1", "task_gen": 7, "repo": "owner/repo", "number": 12 }
+{ "type": "work_answer", "seq": 90, "task_id": "t-1", "task_gen": 7,
+  "work_answer": { "idle_s": 40, "commit": "<40 hex digits>", "run_url": "https://github.com/owner/repo/actions/runs/1", "note": "tests run, then the results" } }
+```
+
+The relay answers at once and does not interrupt the agent. `note` is the line
+the agent wrote to its work note file. The hive checks the answer:
+
+| Answer | Result |
+|---|---|
+| A test run of this worker that GitHub shows as still going, or a new commit by the worker on GitHub | 30 more minutes, then it asks again |
+| The agent's screen changed in the last 10 minutes | 15 more minutes, once per claim |
+| Nothing new, or no answer in 5 minutes | the claim is released, as without the question |
+
+After 3 hours without a public sign of work the claim is released whatever the
+relay answers. A comment, commit or pull request on the issue ends the questions.
+The last note is given to the next worker on the issue for 24 hours, quoted as
+information. A relay that does not declare the capability is never asked.
+
 ### A relay busy on another hive tells the hub (`busy_elsewhere_v1`)
 
 A relay subscribed to several hives works one task at a time. While that task

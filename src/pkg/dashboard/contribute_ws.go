@@ -4107,6 +4107,8 @@ func (s *wsSession) dispatch(msg WSMessage) (stop bool) {
 		// hivecommons/hive#26375: a relay worker's ask for permission to
 		// open its pull request, answered from the hive claim.
 		s.handlePROpenAsk(msg)
+	case "work_answer":
+		s.handleWorkAnswer(msg)
 	case "pong":
 		if s.contributor != nil {
 			s.contributor.mu.Lock()
