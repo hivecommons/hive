@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/discord"
 	"github.com/hivecommons/hive/pkg/github"
@@ -294,13 +295,11 @@ func TestRunnerStaysOffAfterFatalGatewayClose(t *testing.T) {
 			h.mu.Unlock()
 			r.Reconcile(context.Background())
 			<-h.connected
-			deadline := time.Now().Add(2 * time.Second)
-			for !strings.HasPrefix(r.State(), "off: ") {
-				if time.Now().After(deadline) {
-					t.Fatalf("state = %q, want off after a fatal close", r.State())
-				}
-				time.Sleep(time.Millisecond)
-			}
+			testutil.EventuallyEveryFunc(t, 2*time.Second, 10*time.Millisecond, func() bool {
+				return strings.HasPrefix(r.State(), "off: ")
+			}, func() string {
+				return "state = " + r.State() + ", want off after a fatal close"
+			})
 			r.Reconcile(context.Background())
 			if c, _ := h.counts(); c != 1 {
 				t.Fatalf("connects = %d, want no retry of a refused bot", c)
