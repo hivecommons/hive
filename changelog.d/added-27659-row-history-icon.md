@@ -1,0 +1,1 @@
+- The Activity Monitor shows a history icon beside a row's age once somebody has acted on the item from the dashboard: hover, focus or tap it for what people did, oldest first, with when and who. A row nobody acted on has no icon, and a released claim is now recorded with the other actions. ([#27659](https://github.com/hivecommons/hive/issues/27659))
