@@ -1725,6 +1725,17 @@
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since, .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
+    .ham-row-history { appearance: none; -webkit-appearance: none; position: relative; display: inline-flex; align-items: center; vertical-align: middle; padding: 0; margin: 0 var(--sp-1) 0 0; border: 0; background: none; color: inherit; cursor: pointer; }
+    .ham-row-history::after { content: ""; position: absolute; inset: calc(-1 * var(--sp-3)); }
+    .ham-row-history:hover, .ham-row-history:focus-visible { color: var(--text); }
+    .ham-row-history:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
+    .ham-row-history .ham-history-ico { width: 11px; height: 11px; }
+    .ham-simple-detail .ham-since .ham-row-history { display: none; }
+    .config-tooltip-portal.ham-row-history-tip { width: min(26rem, calc(100vw - 16px)); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
+    .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier { display: block; }
+    .ham-row-history-head, .ham-row-history-by { font-weight: 600; }
+    .ham-row-history-head { margin-bottom: var(--sp-1); }
+    .ham-row-history-ago, .ham-row-history-earlier { color: var(--text-faint); }
     .ham-simple-more { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; padding: 0 var(--sp-2); border: 0; background: none; color: inherit; cursor: pointer; }
     .ham-kind-ico { flex: 0 0 auto; width: 12px; height: 12px; color: var(--text-faint); }
     .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
@@ -30600,6 +30611,108 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return true;
     }
+    /* ---- Row history ------------------------------------------------------
+       The history icon beside a row's age: what people did to the item from
+       the dashboard, oldest first, each with when and who. The server settles
+       the list (item.action_history, stage_tracker_action_history.go: an
+       issue row's list already holds its pull requests' actions); this file
+       draws it and derives nothing. A row nobody acted on gets no icon. The
+       list opens in the shared tooltip portal (tooltips-dialogs.js): on hover,
+       on keyboard focus and on a tap, over the page and never in the row, and
+       it closes on Escape, on scroll and on a click elsewhere. */
+    // Lines drawn at most; the server sends no more than its own cap, so this
+    // only guards against a longer list from another build.
+    const STAGE_TRACKER_ROW_HISTORY_MAX = 10;
+    // Characters of typed text (a direction, a reason) on one line.
+    const STAGE_TRACKER_ROW_HISTORY_NOTE_MAX = 80;
+    const STAGE_TRACKER_ROW_HISTORY_MS_PER_MINUTE = 60 * 1000;
+    const STAGE_TRACKER_ROW_HISTORY_MINUTES_PER_HOUR = 60;
+    const STAGE_TRACKER_ROW_HISTORY_HOURS_PER_DAY = 24;
+    // Hours shown as hours before the line switches to days.
+    const STAGE_TRACKER_ROW_HISTORY_HOURS_MAX = 48;
+    const STAGE_TRACKER_ROW_HISTORY_ICON_PATH = '<path d="M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.83L2 5.33"/><path d="M2 2v3.33h3.33"/><path d="M8 4.67V8l2.67 1.33"/>';
+    // The Simple row's "show details" control wears a plain chevron, so the
+    // clock-and-arrow means history in one place only.
+    const STAGE_TRACKER_ROW_DETAILS_ICON_PATHS = { closed: '<path d="M4 6l4 4 4-4"/>', open: '<path d="M4 10l4-4 4 4"/>' };
+    function stageTrackerRowHistorySvg(cls, body) {
+      return `<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+    }
+    function stageTrackerRowDetailsIconHtml(open) {
+      return stageTrackerRowHistorySvg('ham-ico ham-details-ico', open ? STAGE_TRACKER_ROW_DETAILS_ICON_PATHS.open : STAGE_TRACKER_ROW_DETAILS_ICON_PATHS.closed);
+    }
+    // Pure: the row's history. entries are the lines to draw, oldest first;
+    // earlier counts older ones not drawn; total is both.
+    function stageTrackerRowHistory(item) {
+      const list = (item && Array.isArray(item.action_history) ? item.action_history : [])
+        .map((e, i) => ({ e, i, ms: Date.parse((e && e.at) || '') }))
+        .filter(x => x.e && x.e.action && Number.isFinite(x.ms));
+      // The server sends them in order; sorting here keeps the promise if it
+      // ever does not. Equal times keep the order they arrived in.
+      list.sort((a, b) => (a.ms - b.ms) || (a.i - b.i));
+      const cut = Math.max(0, list.length - STAGE_TRACKER_ROW_HISTORY_MAX);
+      const earlier = Math.max(0, Number(item && item.action_history_earlier) || 0) + cut;
+      const entries = list.slice(cut).map(x => x.e);
+      return { entries, earlier, total: entries.length + earlier };
+    }
+    // Pure: "just now", "12 min ago", "3 h ago", "4 d ago".
+    function stageTrackerRowHistoryAgo(ms) {
+      const min = Math.max(0, Math.floor((Number(ms) || 0) / STAGE_TRACKER_ROW_HISTORY_MS_PER_MINUTE));
+      if (min < 1) return 'just now';
+      const hours = Math.floor(min / STAGE_TRACKER_ROW_HISTORY_MINUTES_PER_HOUR);
+      if (hours < 1) return min + ' min ago';
+      if (hours < STAGE_TRACKER_ROW_HISTORY_HOURS_MAX) return hours + ' h ago';
+      return Math.floor(hours / STAGE_TRACKER_ROW_HISTORY_HOURS_PER_DAY) + ' d ago';
+    }
+    // The time in the viewer's own zone, with the date when it is not today.
+    function stageTrackerRowHistoryClock(ms, nowMs) {
+      if (typeof agentNowClockTime === 'function') return agentNowClockTime(ms, nowMs);
+      return new Date(ms).toLocaleString();
+    }
+    function stageTrackerRowHistoryClip(text) {
+      const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim());
+      return chars.length <= STAGE_TRACKER_ROW_HISTORY_NOTE_MAX ? chars.join('') : chars.slice(0, STAGE_TRACKER_ROW_HISTORY_NOTE_MAX - 1).join('').trimEnd() + '…';
+    }
+    // Pure: one line: when, who, what. A login is plain text, never a mention.
+    function stageTrackerRowHistoryLineHtml(entry, nowMs) {
+      const ms = Date.parse(entry.at);
+      const who = String(entry.by || '').replace(/^@+/, '');
+      const note = stageTrackerRowHistoryClip(entry.note);
+      const what = String(entry.action) + (Number(entry.on) > 0 ? ' on #' + Number(entry.on) : '') + (note ? ': ' + note : '');
+      return `<span class="ham-row-history-line" role="listitem"><time class="ham-row-history-at" datetime="${esc(new Date(ms).toISOString())}">${esc(stageTrackerRowHistoryClock(ms, nowMs))}</time> <span class="ham-row-history-ago">(${esc(stageTrackerRowHistoryAgo(nowMs - ms))})</span> <span class="ham-row-history-by">${esc(who || 'someone')}</span> <span class="ham-row-history-what">${esc(what)}</span></span>`;
+    }
+    function stageTrackerRowHistoryLabel(total) {
+      return 'History: ' + total + ' action' + (total === 1 ? '' : 's');
+    }
+    // Pure: the icon and its list; '' when nobody acted on the row.
+    function stageTrackerRowHistoryHtml(item, nowMs) {
+      const h = stageTrackerRowHistory(item);
+      if (!h.entries.length) return '';
+      nowMs = Number(nowMs) || Date.now();
+      const earlier = h.earlier ? `<span class="ham-row-history-earlier" role="listitem">${h.earlier} earlier action${h.earlier === 1 ? '' : 's'} not listed</span>` : '';
+      const lines = h.entries.map(e => stageTrackerRowHistoryLineHtml(e, nowMs)).join('');
+      // title="" keeps the age cell's own hover text from showing under the list.
+      return `<button type="button" class="ham-row-history config-tip-host" title="" data-action="hamRowHistoryToggle" data-arg-types="t" data-stop="1" data-ham-row-history="${h.total}" aria-label="${esc(stageTrackerRowHistoryLabel(h.total))}">${stageTrackerRowHistorySvg('ham-ico ham-history-ico', STAGE_TRACKER_ROW_HISTORY_ICON_PATH)}<span class="config-tooltip ham-row-history-tip" role="tooltip"><span class="ham-row-history-head">${esc(stageTrackerRowHistoryLabel(h.total))}</span><span class="ham-row-history-list" role="list">${earlier}${lines}</span></span></button>`;
+    }
+    // The Detailed row's since cell: the elapsed time with the history icon
+    // before it. stageTrackerSinceHtml (tracker-row-layout.js) stays the bare
+    // time, because other callers read the text out of it.
+    function stageTrackerSinceCellHtml(item, nowMs) {
+      const since = stageTrackerSinceHtml(item, nowMs);
+      const history = stageTrackerRowHistoryHtml(item, nowMs);
+      return history ? since.replace(/^(<span class="ham-since[^"]*">)/, '$1' + history.replace(/\$/g, '$$$$')) : since;
+    }
+    // A tap or click: open the list, or close it when this icon has it open.
+    // Hover and keyboard focus are the shared portal's own.
+    function hamRowHistoryToggle(el) {
+      if (!el || typeof positionConfigTooltip !== 'function') return;
+      if (typeof configTooltipIsOpen === 'function' && configTooltipIsOpen() && typeof configTooltipOwns === 'function' && configTooltipOwns(el) && el.getAttribute('data-ham-row-history-open') === '1') {
+        el.removeAttribute('data-ham-row-history-open');
+        hideConfigTooltip();
+        return;
+      }
+      el.setAttribute('data-ham-row-history-open', '1');
+      positionConfigTooltip(el);
+    }
     // Who produced this activity item - a person acting in the dashboard, or a
     // relay session (the clanker) running under the same contributor id. The
     // server records which one (actor_kind / actor_session, actor_kind.go);
@@ -31182,7 +31295,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
             <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(pr), ctx)}>${stageTrackerStripItems(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx)}</ol>
-            ${stageTrackerSinceHtml(pr, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx) : ''}
+            ${typeof stageTrackerSinceCellHtml === 'function' ? stageTrackerSinceCellHtml(pr, nowMs) : stageTrackerSinceHtml(pr, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx) : ''}
           </div>
           ${humanNote}${stageTrackerCurrentStageHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN })}${typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(pr, noteCtx, subKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(subKey, noteCtx) : ''}${typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(pr) : ''}${typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(pr, hamNotesCtx(pr)) : ''}
         </div>`;
@@ -31701,7 +31814,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
           <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(item), ctx)}>${rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages) : stageTrackerStripItems(shown, stages, range, nowMs, sharedUnder ? Object.assign({}, ctx, { gateElsewhere: true }) : ctx)}</ol>
           ${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}
-          ${stageTrackerSinceHtml(shown, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, range, nowMs, ctx) : ''}
+          ${typeof stageTrackerSinceCellHtml === 'function' ? stageTrackerSinceCellHtml(shown, nowMs) : stageTrackerSinceHtml(shown, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, range, nowMs, ctx) : ''}
         </div>${rowTail}
       </div>`;
     }
@@ -32298,7 +32411,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
-      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
+      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
     }
     // Pure: links, by number, to an issue's other open pull requests.
     function stageTrackerSimpleOtherPRs(item, subject) {
@@ -32346,7 +32459,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons), parked: label.parked,
         face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         state: on && !claimed ? stageTrackerWorkState(item, review) : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
-      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
+      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
       ctx = ctx || {};

@@ -1159,6 +1159,12 @@ type StageTrackerItem struct {
 	// and the decision that led to the adoption.
 	AdoptedFrom         *StageTrackerAdoptedFrom `json:"adopted_from,omitempty"`
 	OperatorActionCount int                      `json:"operator_action_count,omitempty"`
+	// ActionHistory lists what people did to the item from the dashboard,
+	// oldest first, cut to the newest stageTrackerActionHistoryMax;
+	// ActionHistoryEarlier counts the older ones left out. The history icon
+	// in the row's time column reads both (stage_tracker_action_history.go).
+	ActionHistory        []StageTrackerActionHistoryEntry `json:"action_history,omitempty"`
+	ActionHistoryEarlier int                              `json:"action_history_earlier,omitempty"`
 	// New is set on a 000-new item — open, unplaced, nothing holding it —
 	// with who moves it next and the gates ahead; the Open column renders
 	// it as "New · waiting for …" (hivecommons/hive#15094).
