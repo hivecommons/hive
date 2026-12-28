@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.448.3)
+
+### Changed
+
+- An agent's pull request that says which issue it is for is no longer refused because it changes a file mentioned by another issue that was left for outside help and is held by someone else; a pull request that names no issue is still refused, so a contributor's work stays protected (#27472).
+
+### Fixed
+
+- The merge relay (`hive-merge`) now follows `auto_merge.require_current_base` for pull requests by the hive, a trusted bot or a trusted author, as the auto-merge sweep already did: a head that does not contain the current base is refused as `behind` and left to the sweep, which refreshes and merges it, so two changes that are only green apart no longer break the base branch. Where no lane would refresh the head (the repository's auto-merge switched off, or no lane running), the relay does not hold it ([#27298](https://github.com/hivecommons/hive/issues/27298)).
+- The Activity Monitor no longer offers **Send back** on a parked pull request the hive cannot carry a direction for. The button is greyed out and says to leave a changes-requested review instead. ([#27395](https://github.com/hivecommons/hive/issues/27395))
+- A contributor relay on Pi, or on any other tool the hive has no quota reader for, takes work again by default and warns that it runs without quota protection; since v6.270.0 it was held as `quota_unmeasurable`. Set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold` to keep the hold. ([#27409](https://github.com/hivecommons/hive/issues/27409))
+- On the contributor cards of the `/contribute` page, pills that wrap to a second line, such as "eligible for trusted", no longer touch the pills above them and line up with the name ([#27424](https://github.com/hivecommons/hive/issues/27424)).
+- A Claude contributor container no longer loses its running task when the host refreshes its Claude login. The refresh revokes the token the task was using, and the relay failed the task although the launcher had already staged a valid one; it now asks Claude to continue the task on the new login ([#27429](https://github.com/hivecommons/hive/issues/27429)).
+- A worker that finishes a draft pull request the hive told it to finish is now credited with that pull request even when another contributor opened it, instead of being recorded as "ended with no PR" ([#27436](https://github.com/hivecommons/hive/issues/27436)).
+- A contributor relay that works on a task no longer starts a repair (`fix-pr`) beside it while it is at its quota reserve, out of provider quota or logged out: it declines the repair, and the hive keeps the pull request in the fix queue without counting an attempt ([#27495](https://github.com/hivecommons/hive/issues/27495)).
+- A partly finished issue is no longer marked `blocked` on an issue that is itself blocked on it, so the two no longer wait for each other forever and a question a worker asked on it stays visible ([#27503](https://github.com/hivecommons/hive/issues/27503)).
+- The stall fallback no longer labels a pull request `needs-human` while it only waits out its pre-merge soak or its turn in the merge train; an approved, green pull request was parked for a person although the hive would have merged it by itself ([#27527](https://github.com/hivecommons/hive/issues/27527)).
+- When GitHub does not allow the hive to re-run a job that failed for an outside reason, the hive now asks a person to re-run it at once; before, it sent the agent that opened the pull request back to fix it up to six times, although there was nothing to fix ([#27529](https://github.com/hivecommons/hive/issues/27529)).
+- Pull requests waiting for the base-refresh slot keep their place in line while a release is being cut or GitHub is still working out mergeability, so the slot goes to the one that waited longest instead of the next one read ([#27534](https://github.com/hivecommons/hive/issues/27534)).
+- An issue a worker reported as waiting on an outside event no longer asks the owner what to do next, and once its recheck date passes it goes back to workers instead of being parked with the old report. The blocked sweep now reads an outside-event marker in a comment only from the hive, a trusted author or a known contributor, so a passer-by's date cannot lift a block ([#27548](https://github.com/hivecommons/hive/issues/27548)).
+
 ## 2026-12-28 (v6.448.2)
 
 ### Fixed
