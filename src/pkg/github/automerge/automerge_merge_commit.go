@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -175,15 +176,31 @@ func (c *Engine) mergerApprovalForHead(ctx context.Context, obs stageObservation
 // squash-unsafe commits on the head: the contributor's own commits sit next
 // to the App-signed ones (mixed authorship), or the hive recorded pushing
 // this head or adopted the PR in place. Such a head is a maintainer's to
-// land (merge commit) and never goes back to the contributor.
+// land (merge commit) and never goes back to the contributor. A mixed head
+// the author built on top of the hive's commits is theirs
+// (signoffAuthorCarried).
 func signoffHiveCaused(stats dcoStats, rec stagelabels.Record, hadPrev bool, head string) bool {
 	if stats.squashUnsafeHive <= 0 {
 		return false
 	}
 	if stats.total > stats.squashUnsafeHive {
-		return true
+		return !signoffAuthorCarried(stats, rec, hadPrev, head)
 	}
 	return hadPrev && (rec.HivePushedHead(head) || rec.AdoptedInPlace())
+}
+
+// signoffAuthorCarried reports whether the PR author brought the App-signed
+// commits along: every one of them sits below the first commit of anybody
+// else, and the hive recorded neither pushing one of them (or the head) nor
+// adopting the PR in place. That is a relay that started its branch from a
+// hive candidate commit (hivecommons/hive#27633); a fix the hive pushed onto
+// a contributor's branch comes after the contributor's own commits
+// (projectbluefin/testsuite#991).
+func signoffAuthorCarried(stats dcoStats, rec stagelabels.Record, hadPrev bool, head string) bool {
+	if !stats.hiveCommitsFirst || len(stats.hiveCommits) == 0 {
+		return false
+	}
+	return !hadPrev || !(rec.AdoptedInPlace() || rec.HivePushedHead(head) || slices.ContainsFunc(stats.hiveCommits, rec.HivePushedHead))
 }
 
 // MergeCommitComment is the one note left when the lane elects a merge
@@ -235,12 +252,10 @@ func (c *Engine) noteMergeCommit(ctx context.Context, store *stagelabels.Store, 
 	return 1, nil
 }
 
-// squashSignoffCheck is the check-run name of
-// .github/workflows/dco-squash-attribution.yml.
-const squashSignoffCheck = "Sign-off survives the squash"
+const squashSignoffCheck = hgithub.SquashSignoffCheck
 
 func isSquashSignoffCheck(name string) bool {
-	return strings.EqualFold(strings.TrimSpace(name), squashSignoffCheck)
+	return hgithub.IsSquashSignoffCheck(name)
 }
 
 // squashSignoffGateNote is the sign-off attribution notes' mention of that
@@ -274,6 +289,9 @@ func SignoffAttributionDecisionComment(obs stageObservation) string {
 	fmt.Fprintf(&b, "%s head=%s -->\n", SignoffAttributionDecisionMarkerPrefix, obs.HeadSHA)
 	fmt.Fprintf(&b, "Held at `%s` for a maintainer. %d of %d commits on `%s` are the hive's own, signed off as the hive App, so a squash merge would land them as @%s with the App's sign-off, and the hive will not squash-merge this head%s. ",
 		stagelabels.NeedsDecision.Label(), n, total, shortSHA(obs.HeadSHA), author, squashSignoffGateNote(obs))
+	if commits := hiveCommitList(obs.Detail.DCOHiveCommits); commits != "" {
+		fmt.Fprintf(&b, "The hive's commits: %s. ", commits)
+	}
 	fmt.Fprintf(&b, "@%s did not make those commits and has nothing to fix here.\n\n", author)
 	b.WriteString(mergeCommitRefusalText(obs))
 	return b.String()
