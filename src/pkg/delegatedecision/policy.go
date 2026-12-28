@@ -443,16 +443,22 @@ type Input struct {
 	SecurityRequiresPerson bool
 	// SecuritySoleHoldout: the security perspective is the only one that
 	// withheld approval (every other perspective approved) and the review
-	// recorded no in-scope finding against the head — condition 1 of the
-	// read-only workflow permission release (hivecommons/hive#27328). Set
-	// by the caller from the head's own aggregate; never guessed here.
+	// left no in-scope finding, open question or provenance / licence call
+	// on the head — condition 1 of the read-only workflow permission
+	// release (hivecommons/hive#27328). Set by the caller from the head's
+	// own aggregate; never guessed here.
 	SecuritySoleHoldout bool
+	// SecurityHoldSoaked: that verdict has stood for the sensitive-path soak
+	// (decisions.delegate.requires_human_default_approve.sensitive_soak).
+	// Set by the caller, so a decision an operator starts waits for the
+	// soak like the sweep's own.
+	SecurityHoldSoaked bool
 	// SecurityReadOnlyScopes lists the exact workflow permission lines
 	// (e.g. "actions: read") the diff adds at read level, proved by
 	// review.WorkflowPermissionsReadOnlyAdditions. The caller sets it only
 	// when the operator opted in
 	// (decisions.delegate.requires_human_default_approve.read_only_scopes)
-	// and the whole diff proved to be workflow `permissions:` lines;
+	// and the whole change proved to be read-level workflow permissions;
 	// RuleSecurityReadOnlyScopes releases the head on it.
 	SecurityReadOnlyScopes []string
 	// Irreversible: the ask cannot be undone (a delete, a force-push, a
@@ -480,7 +486,8 @@ const (
 // `permissions:` lines with read-level additions (never `write`, never
 // `id-token`, no triggers, no new actions), the security perspective was
 // the sole holdout, and the head passes the standing gates (trusted
-// author, green checks, DCO, no sentinel alert). Opt-in behind
+// author who is not the owner, green checks, DCO, no sentinel alert, the
+// sensitive soak). Opt-in behind
 // decisions.delegate.requires_human_default_approve.read_only_scopes,
 // which the caller checked before setting SecurityReadOnlyScopes
 // (hivecommons/hive#27328).
@@ -836,14 +843,16 @@ func humanOnlyDecision(ref, why string) Decision {
 // workflow permission scopes (Input.SecurityReadOnlyScopes, set only under
 // the read_only_scopes opt-in) and that the security perspective was the
 // sole holdout (Input.SecuritySoleHoldout). It re-checks what the input
-// carries — a trusted (or hive) author, green checks, DCO, no sentinel
-// alert — and keeps the head a person's whenever anything is missing: this
-// function only ever removes a human hold, so it fails closed.
+// carries — the soak, a trusted (or hive) author who is not the owner, green
+// checks, DCO, no sentinel alert — and keeps the head a person's whenever
+// anything is missing: this function only ever removes a human hold, so it
+// fails closed. Every path to a delegated decision comes through here, so
+// one an operator starts meets the same gates as the sweep's.
 func readOnlyScopesRelease(in Input, ref string) (Decision, bool) {
 	if !in.SecurityRequiresPerson || !in.SecuritySoleHoldout || len(in.SecurityReadOnlyScopes) == 0 {
 		return Decision{}, false
 	}
-	if in.SentinelAlert || !in.CIGreen || in.DCOMissing || !in.TrustedAuthor {
+	if in.SentinelAlert || !in.CIGreen || in.DCOMissing || !in.TrustedAuthor || in.OwnerAuthor || !in.SecurityHoldSoaked {
 		return Decision{}, false
 	}
 	scopes := strings.Join(in.SecurityReadOnlyScopes, ", ")

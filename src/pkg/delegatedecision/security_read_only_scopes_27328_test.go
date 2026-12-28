@@ -13,7 +13,7 @@ import (
 func TestSecurityReadOnlyScopesRelease(t *testing.T) {
 	base := Input{Kind: KindPR, Number: 582, Title: "✨ ci: grant actions: read to the audit workflow",
 		CIGreen: true, HiveAuthored: true, TrustedAuthor: true,
-		ReviewerRequiresHuman: true, SecurityRequiresPerson: true, SecuritySoleHoldout: true,
+		ReviewerRequiresHuman: true, SecurityRequiresPerson: true, SecuritySoleHoldout: true, SecurityHoldSoaked: true,
 		SecurityReadOnlyScopes: []string{"actions: read"}}
 	d := Run(base)
 	if d.Rule != RuleSecurityReadOnlyScopes || d.Verdict != VerdictApprove || d.KeepsPark {
@@ -53,6 +53,8 @@ func TestSecurityReadOnlyScopesReleaseRefusedShapes(t *testing.T) {
 		}},
 		{name: "checks not green", tweak: func(in *Input) { in.CIGreen = false }},
 		{name: "DCO missing", tweak: func(in *Input) { in.DCOMissing = true }},
+		{name: "the owner's own pull request", tweak: func(in *Input) { in.OwnerAuthor = true }},
+		{name: "inside the sensitive soak", tweak: func(in *Input) { in.SecurityHoldSoaked = false }},
 		{name: "sentinel alert", tweak: func(in *Input) { in.SentinelAlert = true }},
 		{name: "untrusted author", tweak: func(in *Input) { in.TrustedAuthor = false; in.HiveAuthored = false }},
 	}
@@ -60,7 +62,7 @@ func TestSecurityReadOnlyScopesReleaseRefusedShapes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in := Input{Kind: KindPR, Number: 582, Title: "✨ ci: grant actions: read to the audit workflow",
 				CIGreen: true, HiveAuthored: true, TrustedAuthor: true,
-				ReviewerRequiresHuman: true, SecurityRequiresPerson: true, SecuritySoleHoldout: true,
+				ReviewerRequiresHuman: true, SecurityRequiresPerson: true, SecuritySoleHoldout: true, SecurityHoldSoaked: true,
 				SecurityReadOnlyScopes: []string{"actions: read"}}
 			tc.tweak(&in)
 			d := Run(in)
@@ -94,7 +96,7 @@ func TestSecurityReadOnlyScopesReleaseRefusedShapes(t *testing.T) {
 func TestSecurityReadOnlyScopesRequiresProof(t *testing.T) {
 	in := Input{Kind: KindPR, Number: 381, Title: "🐛 buzzsaw: critical alert on the deploy manifest",
 		CIGreen: true, HiveAuthored: true, TrustedAuthor: true,
-		ReviewerRequiresHuman: true, SecurityRequiresPerson: true, SecuritySoleHoldout: true}
+		ReviewerRequiresHuman: true, SecurityRequiresPerson: true, SecuritySoleHoldout: true, SecurityHoldSoaked: true}
 	d := Run(in)
 	if d.Rule != RuleHumanOnly || !d.KeepsPark {
 		t.Fatalf("an unproved security hand-off stays a person's: %+v", d)

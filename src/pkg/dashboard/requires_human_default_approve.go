@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,9 +122,9 @@ type requiresHumanEligibility struct {
 	// ReadOnlyScopesCandidate: the operator opted into the read-only
 	// workflow permission release
 	// (decisions.delegate.requires_human_default_approve.read_only_scopes)
-	// and the aggregate says the security perspective is the sole holdout
-	// with every other perspective approving. Set before the files pass;
-	// that pass then proves the diff into ReadOnlyScopes.
+	// and the security hold is all the review left on the head
+	// (securityHoldIsBare). Set before the files pass; that pass then
+	// proves the change into ReadOnlyScopes.
 	ReadOnlyScopesCandidate bool
 	// ReadOnlyScopes are the exact read-level permission lines proved on
 	// the head's diff; ReadOnlyScopesKnown says the files pass ran. An
@@ -153,19 +154,13 @@ func requiresHumanDefaultApproveEligible(e requiresHumanEligibility) (bool, stri
 		return false, "the verdict on the head is not requires_human"
 	case e.SentinelAlert:
 		return false, "the head has a sentinel alert"
-	case agg.SecurityRequiresPerson():
-		switch {
-		case e.ReadOnlyScopesKnown:
-			// The files pass ran: without the proved additions the head
-			// stays a person's, exactly as before the opt-in.
-			if len(e.ReadOnlyScopes) == 0 {
-				return false, "the security review routed the head to a person and the diff is not a proved read-only workflow permission addition"
-			}
-		case e.ReadOnlyScopesCandidate:
-			// The files pass below proves or refuses the release.
-		default:
-			return false, "the security review routed the head to a person"
-		}
+	// A security-routed head leaves the switch here unless it is a candidate
+	// for the read-only release. A candidate matches neither case, so every
+	// gate below applies to it too.
+	case agg.SecurityRequiresPerson() && !e.ReadOnlyScopesCandidate:
+		return false, "the security review routed the head to a person"
+	case agg.SecurityRequiresPerson() && e.ReadOnlyScopesKnown && len(e.ReadOnlyScopes) == 0:
+		return false, "the security review routed the head to a person and the diff is not a proved read-only workflow permission addition"
 	case reviewQuestionUnresolvedFindings(agg):
 		return false, "the review has findings on the head"
 	case requiresHumanOpenQuestion(agg) && !e.Answered:
@@ -286,11 +281,79 @@ func delegatedChangedFiles(files []*gh.CommitFile) []review.ChangedFile {
 	return out
 }
 
-// readOnlyScopeAdditions proves, from the PR's own changed-file listing,
-// the read-level workflow permission lines the diff adds
+// securityHoldIsBare reports that the security hand-off is all the review
+// left on the head (hivecommons/hive#27328): the sole holdout, with no
+// finding, no open question and no provenance or licence call. The sweep and
+// the delegate's own gather both read it, so they never disagree on a head.
+func securityHoldIsBare(agg review.Aggregate) bool {
+	return agg.SecuritySoleHoldout() && !reviewQuestionUnresolvedFindings(agg) &&
+		!requiresHumanOpenQuestion(agg) && !requiresHumanProvenanceCall(agg)
+}
+
+// securityHoldSoaked reports that the verdict has stood for the
+// sensitive-path soak. The release only takes workflow files, and those are
+// always a sensitive path.
+func (s *Server) securityHoldSoaked(agg review.Aggregate, now time.Time) bool {
+	if !s.requiresHumanReadOnlyScopesEnabled() || agg.RecordedAt.IsZero() {
+		return false
+	}
+	_, soak := s.deps.Config.Decisions.Delegate.RequiresHumanDefaultApproveSoaks()
+	return now.Sub(agg.RecordedAt) >= soak
+}
+
+// provedReadOnlyScopes proves the read-level workflow permission scopes the
+// PR grants (hivecommons/hive#27328): the changed lines first, then each
+// workflow file as a whole, before (at the merge base the diff is taken
+// from) and after. nil when any of it cannot be read or proved.
+func provedReadOnlyScopes(ctx context.Context, client *gh.Client, owner, name string, pr *gh.PullRequest, files []*gh.CommitFile) []string {
+	if len(readOnlyScopeAdditions(pr, files)) == 0 {
+		return nil
+	}
+	base, head := pr.GetBase().GetSHA(), pr.GetHead().GetSHA()
+	if base == "" || head == "" {
+		return nil
+	}
+	cmp, _, err := client.Repositories.CompareCommits(ctx, owner, name, base, head, &gh.ListOptions{PerPage: 1})
+	if err != nil {
+		return nil
+	}
+	mergeBase := cmp.GetMergeBaseCommit().GetSHA()
+	if mergeBase == "" {
+		return nil
+	}
+	read := func(path, ref string) (string, bool) {
+		file, _, _, err := client.Repositories.GetContents(ctx, owner, name, path, &gh.RepositoryContentGetOptions{Ref: ref})
+		if err != nil || file == nil {
+			return "", false
+		}
+		text, err := file.GetContent()
+		return text, err == nil
+	}
+	var scopes []string
+	for _, f := range files {
+		before, ok := read(f.GetFilename(), mergeBase)
+		if !ok {
+			return nil
+		}
+		after, ok := read(f.GetFilename(), head)
+		if !ok {
+			return nil
+		}
+		added, ok := review.WorkflowPermissionsReadOnlyPostState(before, after)
+		if !ok {
+			return nil
+		}
+		scopes = append(scopes, added...)
+	}
+	slices.Sort(scopes)
+	return slices.Compact(scopes)
+}
+
+// readOnlyScopeAdditions reads, from the PR's own changed-file listing, the
+// read-level workflow permission lines the diff adds
 // (hivecommons/hive#27328). nil when the listing is truncated or the diff
-// is anything but workflow `permissions:` lines with read-level additions:
-// the release fails closed.
+// is anything but workflow `permissions:` lines with read-level additions.
+// It is provedReadOnlyScopes' first half, never a proof on its own.
 func readOnlyScopeAdditions(pr *gh.PullRequest, files []*gh.CommitFile) []string {
 	if pr == nil || pr.GetChangedFiles() > len(files) {
 		return nil
@@ -329,7 +392,7 @@ func (s *Server) securityReadOnlyScopeAdditions(ctx context.Context, repoFull st
 	if err != nil {
 		return nil
 	}
-	return readOnlyScopeAdditions(pr, files)
+	return provedReadOnlyScopes(ctx, client, owner, name, pr, files)
 }
 
 // requiresHumanSensitivePaths are the sentinel's and the security review's
@@ -383,7 +446,9 @@ func (s *Server) autoApproveRequiresHuman(ctx context.Context, cands []requiresH
 			// The read-only workflow permission release
 			// (hivecommons/hive#27328) is the one security-routed head this
 			// rule may take; the files pass below proves the diff.
-			e.ReadOnlyScopesCandidate = s.requiresHumanReadOnlyScopesEnabled() && e.Verdict.SecuritySoleHoldout()
+			// The delegate needs the verdict's own time for the soak, so a
+			// verdict without one is not a candidate.
+			e.ReadOnlyScopesCandidate = s.requiresHumanReadOnlyScopesEnabled() && securityHoldIsBare(e.Verdict) && !e.Verdict.RecordedAt.IsZero()
 		}
 		// Everything but the sensitive-path soak first, so a head still
 		// inside the normal soak costs no GitHub read.
@@ -429,7 +494,7 @@ func (s *Server) autoApproveRequiresHuman(ctx context.Context, cands []requiresH
 			verdict, rule = string(done.Decision.Verdict), done.Decision.Rule
 		}
 		s.reviewQuestionLogger().Info("requires_human default-approved by delegate",
-			"repo", c.Repo, "pr", c.Number, "head", c.Head, "class", requiresHumanDefaultApproveClass, "reason", why,
+			"repo", c.Repo, "pr", c.Number, "head", c.Head, "class", class, "reason", why,
 			"sensitive", e.Sensitive, "verdict", verdict, "rule", rule, "status", done.Status, "error", done.Error)
 	}
 	return started

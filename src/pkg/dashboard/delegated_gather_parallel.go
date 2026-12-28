@@ -361,10 +361,12 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 	// The read-only workflow permission release (hivecommons/hive#27328):
 	// the proof runs only on a security-routed head whose sole holdout the
 	// security perspective is, and only when the operator opted in. A
-	// failed or bounded files read leaves it unset, which fails closed in
-	// the policy (the head stays a person's).
+	// failed or bounded read leaves it unset, which fails closed in the
+	// policy (the head stays a person's).
 	if in.SecurityRequiresPerson && in.SecuritySoleHoldout && s.requiresHumanReadOnlyScopesEnabled() && filesErr == nil {
-		in.SecurityReadOnlyScopes = readOnlyScopeAdditions(pr, files)
+		proofCtx, cancel := opts.bound(ctx, opts.readTimeout)
+		in.SecurityReadOnlyScopes = provedReadOnlyScopes(proofCtx, api, owner, repoName, pr, files)
+		cancel()
 	}
 	if askPermission {
 		switch permission {

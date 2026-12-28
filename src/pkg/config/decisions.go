@@ -201,11 +201,12 @@ type RequiresHumanDefaultApproveConfig struct {
 	// extends the rule to the one head it always refused: one the security
 	// review routed to a person. The release fires only when the entire
 	// diff is workflow `permissions:` lines whose additions are at level
-	// read — proved mechanically from the diff, never `write`, never
-	// `id-token`, no triggers, no new actions — the security perspective
-	// is the only holdout, every other perspective approved, and the head
-	// passes the rule's own gates (trusted author, green checks, DCO, no
-	// sentinel alert, the soak). Each release is recorded in the audit log
+	// read — proved mechanically from the diff and from each workflow
+	// before and after, never `write`, never `id-token`, no triggers, no
+	// new actions — the security perspective is the only holdout, every
+	// other perspective approved, and the head passes the rule's own gates
+	// (trusted author who is not the owner, green checks, DCO, no sentinel
+	// alert, the soak). Each release is recorded in the audit log
 	// with the exact permission lines (hivecommons/hive#27328). Requires
 	// Enabled. nil = false.
 	ReadOnlyScopes *bool `yaml:"read_only_scopes,omitempty" json:"read_only_scopes,omitempty"`

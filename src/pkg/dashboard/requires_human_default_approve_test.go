@@ -3,7 +3,11 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +17,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
@@ -346,5 +351,143 @@ func TestReadOnlyScopeAdditionsTruncatedListing(t *testing.T) {
 	want := []string{"actions: read"}
 	if got := readOnlyScopeAdditions(&gh.PullRequest{ChangedFiles: gh.Int(1)}, files); !slices.Equal(got, want) {
 		t.Fatalf("additions = %v, want %v", got, want)
+	}
+}
+
+// The read-only release lifts the security hand-off and nothing else: a head
+// any other gate refuses stays a person's, before the files pass and after it
+// proved the change.
+func TestRequiresHumanReadOnlyScopesKeepsEveryOtherGate(t *testing.T) {
+	cases := []struct {
+		name, want string
+		tweak      func(e *requiresHumanEligibility)
+	}{
+		{"owner authored", "owner's own pull request", func(e *requiresHumanEligibility) { e.OwnerAuthored = true }},
+		{"red checks", "checks are not green", func(e *requiresHumanEligibility) { e.CIGreen = false }},
+		{"no DCO", "DCO does not pass", func(e *requiresHumanEligibility) { e.Labels = []string{"role/trusted"} }},
+		{"untrusted author", "not role/trusted", func(e *requiresHumanEligibility) { e.Labels = []string{"dco"} }},
+		{"finding", "findings on the head", func(e *requiresHumanEligibility) {
+			e.Verdict.Findings = []review.PerspectiveFinding{{Finding: outputschema.Finding{Title: "unbounded retry", ReviewScope: "in-scope"}}}
+		}},
+		{"open question", "open question", func(e *requiresHumanEligibility) {
+			e.Verdict.HumanSummaries = []string{"should this workflow read other runs?"}
+		}},
+		{"provenance call", "provenance", func(e *requiresHumanEligibility) {
+			e.Verdict.HumanSummaries = []string{"the artifact provenance needs a person"}
+		}},
+		{"inside the soak", "soak", func(e *requiresHumanEligibility) { e.Verdict.RecordedAt = rhNow.Add(-2 * time.Hour) }},
+	}
+	for _, tc := range cases {
+		for _, proved := range []bool{false, true} {
+			e := rhSecurityRouted()
+			e.ReadOnlyScopesCandidate = true
+			if proved {
+				e.ReadOnlyScopesKnown, e.ReadOnlyScopes = true, []string{"actions: read"}
+			}
+			tc.tweak(&e)
+			if ok, why := requiresHumanDefaultApproveEligible(e); ok || !strings.Contains(why, tc.want) {
+				t.Errorf("%s (proved=%v): got ok=%v %q, want a refusal naming %q", tc.name, proved, ok, why, tc.want)
+			}
+		}
+	}
+}
+
+// The delegate's own gather applies the review's gates and the soak, so a
+// decision an operator starts cannot skip what the sweep waits for.
+func TestGatherRecordedParkSecurityHoldGates(t *testing.T) {
+	on := true
+	for _, tc := range []struct {
+		name         string
+		summary      string
+		age          time.Duration
+		bare, soaked bool
+	}{
+		{name: "bare hold past the soak", summary: "adds a workflow scope", age: 5 * time.Hour, bare: true, soaked: true},
+		{name: "inside the soak", summary: "adds a workflow scope", age: 2 * time.Hour, bare: true},
+		{name: "open question", summary: "is this scope wanted?", age: 5 * time.Hour, soaked: true},
+		{name: "provenance call", summary: "the artifact provenance needs a person", age: 5 * time.Hour, soaked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reviewEvidenceTestEnv(t)
+			if err := review.WriteArtifact("", review.Artifact{Items: []review.Aggregate{{
+				Repo: "org/repo", Number: 8, HeadSHA: "abc123", Verdict: review.VerdictRequiresHuman, RequiresHuman: true,
+				HiveAuthoredKnown: true, SecurityRoutedToPerson: true, HumanSummaries: []string{tc.summary},
+				Owed: []review.Perspective{review.PerspectiveCorrectness, review.PerspectiveSecurity},
+				Perspectives: map[review.Perspective]review.Verdict{
+					review.PerspectiveCorrectness: review.VerdictApprove,
+					review.PerspectiveSecurity:    review.VerdictRequiresHuman,
+				},
+				RecordedAt: time.Now().Add(-tc.age),
+			}}}); err != nil {
+				t.Fatal(err)
+			}
+			s := newFullServer(t)
+			s.deps.Config.Decisions.Delegate.RequiresHumanDefaultApprove = &config.RequiresHumanDefaultApproveConfig{Enabled: &on, ReadOnlyScopes: &on}
+			var in delegatedecision.Input
+			s.gatherDelegatedRecordedPark("org/repo", 8, "abc123", &in)
+			if !in.SecurityRequiresPerson {
+				t.Fatalf("control: the head must be security-routed: %+v", in)
+			}
+			if in.SecuritySoleHoldout != tc.bare || in.SecurityHoldSoaked != tc.soaked {
+				t.Fatalf("sole holdout = %v, soaked = %v, want %v, %v", in.SecuritySoleHoldout, in.SecurityHoldSoaked, tc.bare, tc.soaked)
+			}
+		})
+	}
+}
+
+// The changed lines alone do not prove a release: the proof reads each
+// workflow at the merge base and at the head, and any failed read refuses.
+func TestProvedReadOnlyScopesReadsWholeWorkflow(t *testing.T) {
+	const (
+		before = "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n      contents: write\n"
+		scoped = "on: push\npermissions:\n  contents: read\n  actions: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n      contents: write\n"
+		moved  = "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n    permissions:\n      actions: read\n      contents: write\n"
+	)
+	for _, tc := range []struct {
+		name, patch, after, failRef string
+		want                        []string
+	}{
+		{name: "read scope added", patch: "@@ -2,2 +2,3 @@\n permissions:\n   contents: read\n+  actions: read", after: scoped, want: []string{"actions: read"}},
+		{name: "header moves env entries into permissions", patch: "@@ -7,2 +7,4 @@\n     env:\n+    permissions:\n+      actions: read\n       contents: write", after: moved},
+		{name: "merge base unreadable", patch: "@@ -2,2 +2,3 @@\n permissions:\n   contents: read\n+  actions: read", after: scoped, failRef: "mergebase"},
+		{name: "head unreadable", patch: "@@ -2,2 +2,3 @@\n permissions:\n   contents: read\n+  actions: read", after: scoped, failRef: "headsha"},
+		{name: "compare unreadable", patch: "@@ -2,2 +2,3 @@\n permissions:\n   contents: read\n+  actions: read", after: scoped, failRef: "compare"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bodies := map[string]string{"mergebase": before, "headsha": tc.after}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				ref := r.URL.Query().Get("ref")
+				if strings.Contains(r.URL.Path, "/compare/") {
+					ref = "compare"
+				}
+				body, known := bodies[ref]
+				switch {
+				case ref == tc.failRef:
+					http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+				case ref == "compare":
+					_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"mergebase"}}`))
+				case known:
+					_ = json.NewEncoder(w).Encode(map[string]string{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(body))})
+				default:
+					t.Errorf("unexpected read %s", r.URL)
+					http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			client := github.NewClient("token", "org", nil, slog.Default(), server.URL).GoGitHub()
+			pr := &gh.PullRequest{
+				ChangedFiles: gh.Int(1),
+				Base:         &gh.PullRequestBranch{SHA: gh.String("basesha")},
+				Head:         &gh.PullRequestBranch{SHA: gh.String("headsha")},
+			}
+			files := []*gh.CommitFile{{Filename: gh.String(".github/workflows/ci.yml"), Status: gh.String("modified"), Patch: gh.String(tc.patch)}}
+			if lines := readOnlyScopeAdditions(pr, files); !slices.Equal(lines, []string{"actions: read"}) {
+				t.Fatalf("control: the changed lines alone must look read-only, got %v", lines)
+			}
+			if got := provedReadOnlyScopes(context.Background(), client, "org", "repo", pr, files); !slices.Equal(got, tc.want) {
+				t.Fatalf("proved scopes = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

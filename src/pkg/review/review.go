@@ -1618,9 +1618,12 @@ func (a Aggregate) SecurityRequiresPerson() bool {
 
 // SecuritySoleHoldout reports whether the security perspective is the only
 // one that withheld approval on this aggregate: its own report returned
-// requires_human with no decision question, and every other recorded
-// perspective approved (a not-applicable report counts as approving). This
-// is the shape the read-only workflow permission release may act on
+// requires_human with no decision question, and every other perspective the
+// head was owed (Aggregate.Owed) reported and approved (a not-applicable
+// report counts as approving). A perspective or review head that never
+// answered approved nothing, so an incomplete review is not a sole holdout,
+// and neither is one with no approving sibling or no recorded Owed. This is
+// the shape the read-only workflow permission release may act on
 // (hivecommons/hive#27328): the security hand-off is the only hold the
 // review left on the head.
 func (a Aggregate) SecuritySoleHoldout() bool {
@@ -1630,12 +1633,20 @@ func (a Aggregate) SecuritySoleHoldout() bool {
 	if a.Perspectives[PerspectiveSecurity] != VerdictRequiresHuman {
 		return false
 	}
+	if len(a.Owed) == 0 || len(a.MissingHeads) > 0 || a.AwaitingDecision {
+		return false
+	}
+	for _, p := range a.Owed {
+		if _, reported := a.Perspectives[p]; !reported {
+			return false
+		}
+	}
 	for p, v := range a.Perspectives {
 		if p != PerspectiveSecurity && v != VerdictApprove {
 			return false
 		}
 	}
-	return true
+	return len(a.Perspectives) > 1
 }
 
 // SecurityRequiresHumanSummary reports whether text carries the security

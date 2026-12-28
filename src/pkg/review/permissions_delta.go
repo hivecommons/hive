@@ -307,6 +307,10 @@ func permissionReplacementNarrows(from, to int) bool {
 // Anything the parser cannot prove is reported as not proved: the release
 // only ever removes a human hold, so it fails closed to today's behaviour.
 //
+// This is necessary, not sufficient: it sees changed lines only, and an
+// added header can turn unchanged lines beneath it into grants. A release
+// also needs WorkflowPermissionsReadOnlyPostState on each file.
+//
 // The returned lines are the exact permission lines the diff adds at read
 // level ("<scope>: read"), sorted and deduplicated, for the audit record.
 // A diff that only narrows permissions is ok with no additions; the

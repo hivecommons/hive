@@ -1296,8 +1296,9 @@ func (s *Server) gatherDelegatedRecordedPark(repoFull string, number int, head s
 	// Condition 1 of the read-only workflow permission release
 	// (hivecommons/hive#27328): the security perspective is the sole
 	// holdout and the review recorded nothing against the head. The proof
-	// from the diff lands on SecurityReadOnlyScopes in the PR gather.
-	in.SecuritySoleHoldout = agg.SecuritySoleHoldout() && !reviewQuestionUnresolvedFindings(agg)
+	// from the change lands on SecurityReadOnlyScopes in the PR gather.
+	in.SecuritySoleHoldout = securityHoldIsBare(agg)
+	in.SecurityHoldSoaked = s.securityHoldSoaked(agg, time.Now())
 }
 
 // delegatedSecurityFinding: the reviewer's finding is the security

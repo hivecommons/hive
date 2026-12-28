@@ -13,3 +13,9 @@ Pieces:
 - Docs row in src/docs/operator-reference/sweeps-and-operations.md; changelog.d/added-27328-read-only-scope-release.md.
 
 Decisions taken by hive: A1 (strict) over A2 — the owner accepted "the narrow form proposed" and A1 is the narrower option; the PR that edits the allowlist in the same diff (rationguard#582) still waits for a person. The allowlist-test precondition from the proposal's condition 4 is subsumed: the whole diff must be workflow permission lines (so no test edit) and all checks must be green. Go tests were not run locally (AGENTS.md: CI is the verdict); gofmt clean.
+
+Review follow-up (#27639):
+- The line proof alone was unsound: an added bare `permissions:` header re-parents unchanged lines beneath it (`env:` entries become grants). `review.WorkflowPermissionsReadOnlyPostState` (pkg/review/permissions_post_state.go) now also parses each workflow at the merge base and the head: everything outside `permissions:` must be the same tree, grants are compared per block, and only ordinary triggers qualify. `provedReadOnlyScopes` runs both for the sweep and the gather; a failed read refuses.
+- A candidate no longer skips the sweep's remaining gates (findings, question, owner, provenance, role, CI, DCO).
+- `securityHoldIsBare` is the one review-side condition for sweep and gather. The policy also refuses the owner's own PR and a verdict inside the sensitive soak (`SecurityHoldSoaked`), so an operator-started decision meets the same gates.
+- `SecuritySoleHoldout` requires every owed perspective to have reported; a verdict with no recorded `Owed` fails closed.
