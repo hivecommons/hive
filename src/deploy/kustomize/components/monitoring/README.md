@@ -189,13 +189,33 @@ archive when run by hand.
 
 A `hive-surgery-watchdog` Job (break-glass config-surgery watchdog,
 `src/deploy/k8s/surgery-watchdog-cronjob.yaml`, every 5 minutes in `hive`)
-exited non-zero within the last hour. By design that means a Deployment sits at
-0 replicas with no recorded surgery target — a hive serving 503, as in the
-2026-12-02/03 incident — or the watchdog itself is broken. Either way nothing
-is left to restore the replica count automatically: scale the Deployment back
-by hand (`kubectl -n hive scale deployment/hive --replicas=<n>`) and check the
-Job's pod logs. If the 0 replicas were a deliberate pause, record or resume a
-surgery window (`hive config-surgery begin`) so the watchdog has a target.
+exited non-zero within the last hour. Read the Job's pod logs first
+(`kubectl -n hive logs job/<job_name>`, with the alert's `job_name` label).
+
+A line starting `ALERT:` means the `hive` Deployment is at 0 replicas with no
+recorded surgery target, so it is serving 503 (as in the 2026-12-02/03
+incident) and nothing will restore it automatically. Scale it back by hand to
+the replica count your overlay sets (the shipped manifest uses 1):
+
+```bash
+kubectl -n hive scale deployment/hive --replicas=1
+```
+
+If the 0 replicas are a deliberate pause, `hive config-surgery begin` cannot
+record a target for it: `begin` refuses a Deployment that is already at 0.
+Suspend the watchdog for the length of the pause instead, and silence
+`HiveSurgeryWatchdogStale` and `HiveMetricsDown`, which fire while it lasts:
+
+```bash
+kubectl -n hive patch cronjob hive-surgery-watchdog -p '{"spec":{"suspend":true}}'
+```
+
+After scaling the Deployment back up, run the same command with
+`"suspend":false`.
+
+Without an `ALERT:` line the watchdog itself is broken (for example its image,
+RBAC or API access). Fix that before the next config surgery, because nothing
+will restore a drained hive until a pass succeeds.
 
 ### HiveSurgeryWatchdogStale
 
