@@ -34,7 +34,10 @@
 # `Hive-Commit: <full v6 sha>` trailer, or whose changes are already there,
 # is skipped; one that applies is committed with that trailer; only the ones
 # that do neither are named for a person, and the ones that did apply are
-# still pushed as a (partial) port PR. Port commits that follow a failed one
+# still pushed as a (partial) port PR. Partial ports share one branch
+# (`v6-port-partial`), so later runs update its open PR instead of opening
+# another, and a port branch holding commits the sync did not write is never
+# overwritten. Port commits that follow a failed one
 # get a subject suffix, so merging a partial port cannot move the pin-to-delta
 # mapping past the failed commit. Hand ports add the same trailer, so a
 # squashed or reshaped port is not retried. Exit 3
@@ -67,8 +70,10 @@ EXIT_NOT_STALE=1
 EXIT_APPLIED=3
 EXIT_APPLY_FAILED=4
 # Port branch name; the v6 commit is appended so a re-run of the same sync
-# targets the same branch.
+# targets the same branch. A partial port recurs on every sync run until a
+# person ports the rest, so it uses one fixed branch, and so one PR (#27573).
 PORT_BRANCH_PREFIX='v6-port-'
+PARTIAL_PORT_BRANCH="${PORT_BRANCH_PREFIX}partial"
 BUILD_LOG="${1:?usage: v7-sync-stale-pin.sh <go-build-output> [--apply]}"
 APPLY=0
 for arg in "$@"; do
@@ -360,8 +365,14 @@ write_port_outcome() {
     for c in "${port_failed[@]}"; do
       echo "- \`${c}\` $(git log -1 --format=%s "${c}")"
     done
-    # pr_url is apply_cycle's local, set only once the partial port PR is open.
-    if [ -n "${pr_url:-}" ]; then
+    # pr_url and branch_kept are apply_cycle's locals; pr_url is set only once
+    # the partial port PR is open.
+    if [ -n "${branch_kept:-}" ]; then
+      echo ''
+      echo "\`${PARTIAL_PORT_BRANCH}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is and pushed nothing. Merge its PR, or delete the branch if it is a leftover, and the next run can update it.${pr_url:+ Open PR: ${pr_url}}"
+      echo ''
+      echo "${PARTIAL_MERGE_WARNING}"
+    elif [ -n "${pr_url:-}" ]; then
       echo ''
       echo "Partial port PR with the commits that did apply: ${pr_url}"
       echo ''
@@ -418,6 +429,24 @@ undoes_after_later() {
   return 1
 }
 
+# has_foreign_commits REPO BRANCH: the branch on the remote holds a commit,
+# not on main, that the sync did not both author and commit.
+has_foreign_commits() {
+  local repo="$1" remote_ref="refs/remotes/origin/$2" emails
+  git -C "${repo}" rev-parse --verify -q "${remote_ref}" >/dev/null || return 1
+  emails="$(git -C "${repo}" log --format='%ae%n%ce' "refs/remotes/origin/main..${remote_ref}")" \
+    || apply_fail port "cannot read the commits on ${2} in ${CRUX_REPO}"
+  [ -n "${emails}" ] && grep -qvxF "${PORT_BOT_EMAIL}" <<< "${emails}"
+}
+
+# open_port_pr BRANCH: the URL of the open port PR for BRANCH, or nothing.
+# --head also matches a fork's branch of the same name, which is not ours.
+open_port_pr() {
+  GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr list --repo "${CRUX_REPO}" \
+    --head "$1" --base main --state open --json url,isCrossRepository \
+    --jq '[.[] | select(.isCrossRepository | not)][0].url // empty'
+}
+
 # Per-commit outcome of --apply, read by write_report and the summary.
 port_ported=()
 port_present=()
@@ -431,7 +460,7 @@ apply_cycle() {
   local crux="${WORK}/crux"
   local branch="${PORT_BRANCH_PREFIX}${v6_ref:0:12}"
   local err="${WORK}/apply.err"
-  local ported_sha pr_url='' already_ported=0
+  local ported_sha pr_url='' branch_kept='' already_ported=0
   : > "${err}"
 
   git clone --quiet --no-tags "${CRUX_REMOTE}" "${crux}" 2>"${err}" \
@@ -460,7 +489,7 @@ apply_cycle() {
     | sort -u > "${recorded}"
 
   # Every patch is written up front: undoes_after_later reads the later ones.
-  local c patch subj
+  local c patch subj when
   while IFS= read -r c; do
     patch="${WORK}/${c}.patch"
     git show --format= --no-renames --binary "${c}" -- "${RETIRED_DIR}" > "${patch}" \
@@ -490,7 +519,11 @@ apply_cycle() {
       # The pin maps to a v6 commit by subject, and everything before it
       # counts as ported. A commit ported past a failed one must not map,
       # or merging the partial port would drop the failed one for good.
-      git -C "${crux}" -c user.name="${PORT_BOT_NAME}" -c user.email="${PORT_BOT_EMAIL}" \
+      # The v6 commit's date makes an unchanged port the same commit on every
+      # run, so repeating it does not rewrite the branch under its PR.
+      when="$(git log -1 --format=%cI "${c}")"
+      GIT_AUTHOR_DATE="${when}" GIT_COMMITTER_DATE="${when}" \
+        git -C "${crux}" -c user.name="${PORT_BOT_NAME}" -c user.email="${PORT_BOT_EMAIL}" \
         commit -q --signoff \
         -m "${subj}${port_failed[0]:+ [after unported commits]}" \
         -m "Mechanical port of hivecommons/hive@${c:0:12} (v6 src/crux; path + module-path rewrite). Refs hivecommons/hive#24038." \
@@ -520,13 +553,27 @@ apply_cycle() {
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
   elif [ "${#port_ported[@]}" -gt 0 ]; then
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
+    if [ "${#port_failed[@]}" -gt 0 ]; then
+      branch="${PARTIAL_PORT_BRANCH}"
+    fi
+    if has_foreign_commits "${crux}" "${branch}"; then
+      [ "${#port_failed[@]}" -gt 0 ] \
+        || apply_fail port "${branch} on ${CRUX_REPO} has commits the sync did not write, so it was not overwritten; merge its PR, or delete the branch if it is a leftover"
+      branch_kept=1
+      pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
+    fi
+  fi
 
+  if [ "${#port_ported[@]}" -gt 0 ] && [ -z "${branch_kept}" ]; then
     # Push the branch the PR is opened from. A credential that can write
     # hivecommons/crux is required; there is deliberately no tokenless fallback
     # except when the caller supplied a remote that already accepts the push
     # (the test harness's local bare repository). The branch is rebuilt from
-    # crux main on every run of the same sync, so a re-run force-updates it.
-    local push_opts=()
+    # crux main on every run, so a re-run force-updates it, but only from the
+    # tip checked above (or from no branch at all): a commit pushed to it since
+    # the clone fails the push instead of being overwritten.
+    local push_opts=() remote_tip
+    remote_tip="$(git -C "${crux}" rev-parse --verify -q "refs/remotes/origin/${branch}" || true)"
     if [ -n "${CRUX_TOKEN:-}" ]; then
       # GitHub's git smart-HTTP endpoint takes Basic auth, not Bearer: a
       # Bearer extraheader is answered with 401 and git, with no terminal to
@@ -538,8 +585,10 @@ apply_cycle() {
       crux_auth="$(printf 'x-access-token:%s' "${CRUX_TOKEN}" | base64 | tr -d '\n')"
       push_opts=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${crux_auth}")
     fi
-    "${GIT_BIN}" -C "${crux}" "${push_opts[@]}" push -q --force origin "HEAD:refs/heads/${branch}" 2>>"${err}" \
-      || apply_fail port "cannot push ${branch} to ${CRUX_REMOTE} (set CRUX_TOKEN to a credential that can write ${CRUX_REPO}): $(head -n 2 "${err}" | tr '\n' ' ')"
+    "${GIT_BIN}" -C "${crux}" "${push_opts[@]}" push -q \
+        --force-with-lease="refs/heads/${branch}:${remote_tip}" \
+        origin "HEAD:refs/heads/${branch}" 2>"${err}" \
+      || apply_fail port "cannot push ${branch} to ${CRUX_REMOTE} (set CRUX_TOKEN to a credential that can write ${CRUX_REPO}; a stale lease means the branch moved during this run): $(head -n 2 "${err}" | tr '\n' ' ')"
 
     local title="🌱 port: v6 src/crux ${base:0:7}..${v6_ref:0:7}"
     local body="Mechanical port of ${#port_ported[@]} v6 \`src/crux\` commit(s), one crux commit each with a \`Hive-Commit:\` trailer: path rewrite \`src/crux/<path> -> <path>\` and module-path rewrite \`${CRUX_OLD_MODULE} -> ${CRUX_MODULE}\`. Opened by the v7 sync at ${v6_ref} (hivecommons/hive#24038, #27573)."
@@ -553,12 +602,18 @@ apply_cycle() {
     else
       body="${body} Merge this first; v7's pin already points at ${ported_sha:0:12}."
     fi
-    pr_url="$(GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr create \
-        --repo "${CRUX_REPO}" --base main --head "${branch}" \
-        --title "${title}" --body "${body}" 2>>"${err}")" \
-      || pr_url="$(GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr view "${branch}" \
-        --repo "${CRUX_REPO}" --json url --jq .url 2>>"${err}")" \
-      || apply_fail port-pr "cannot open the ${CRUX_REPO} PR for ${branch}: $(head -n 2 "${err}" | tr '\n' ' ')"
+    pr_url="$(open_port_pr "${branch}" 2>"${err}")" \
+      || apply_fail port-pr "cannot look up the ${CRUX_REPO} PR for ${branch}: $(head -n 2 "${err}" | tr '\n' ' ')"
+    if [ -n "${pr_url}" ]; then
+      GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr edit "${pr_url}" \
+          --title "${title}" --body "${body}" >/dev/null 2>"${err}" \
+        || echo "v7-sync-stale-pin: warning: cannot update the description of ${pr_url}: $(head -n 2 "${err}" | tr '\n' ' ')" >&2
+    else
+      pr_url="$(GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr create \
+          --repo "${CRUX_REPO}" --base main --head "${branch}" \
+          --title "${title}" --body "${body}" 2>"${err}")" \
+        || apply_fail port-pr "cannot open the ${CRUX_REPO} PR for ${branch}: $(head -n 2 "${err}" | tr '\n' ' ')"
+    fi
   fi
 
   if [ "${#port_failed[@]}" -gt 0 ]; then
@@ -566,7 +621,11 @@ apply_cycle() {
     for c in "${port_failed[@]}"; do
       names="${names}${names:+, }${c:0:12}"
     done
-    [ -n "${pr_url}" ] && pushed="; the ${#port_ported[@]} that apply are on ${branch} (${pr_url})"
+    if [ -n "${branch_kept}" ]; then
+      pushed="; ${branch} has commits the sync did not write, so it was not overwritten${pr_url:+ (${pr_url})}"
+    elif [ -n "${pr_url}" ]; then
+      pushed="; the ${#port_ported[@]} that apply are on ${branch} (${pr_url})"
+    fi
     apply_fail port "${#port_failed[@]} v6 src/crux commit(s) do not apply on ${CRUX_REPO} main: ${names}${pushed}"
   fi
 

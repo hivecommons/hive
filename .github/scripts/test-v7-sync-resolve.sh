@@ -12,6 +12,8 @@
 # Stale-pin coverage: a delta already landed on crux main by hand is
 # detected by shape and not re-ported, and a partly ported window is ported
 # commit by commit, naming only the commits that do not apply (#27573).
+# Repeated partial ports update one branch and one PR, and a port branch
+# with someone else's commits is never overwritten.
 # Pin coverage (#27380): the build pins crux main's tip by commit, never by
 # branch name.
 set -euo pipefail
@@ -579,7 +581,27 @@ EOF
 set -euo pipefail
 [ "${STUB_GH_FAIL:-}" = 1 ] && { echo "stub: gh failed" >&2; exit 1; }
 [ -z "${STUB_GH_LOG:-}" ] || printf '%s\n' "$@" >> "$STUB_GH_LOG"
-echo "https://github.com/hivecommons/crux/pull/1"
+# Open PRs are remembered as "<head branch> <url>" lines, and like the real
+# gh a second `pr create` for the same branch fails.
+state="$(dirname "$0")/open-prs"
+touch "$state"
+head=''
+prev=''
+for a in "$@"; do
+  [ "$prev" = --head ] && head="$a"
+  prev="$a"
+done
+url="$(awk -v b="$head" '$1 == b { print $2 }' "$state")"
+case "$1 $2" in
+  'pr list') [ -z "$url" ] || echo "$url" ;;
+  'pr edit') echo "$3" ;;
+  'pr create')
+    [ -z "$url" ] || { echo "stub: a pull request for $head already exists" >&2; exit 1; }
+    url="https://github.com/hivecommons/crux/pull/$(( $(wc -l < "$state") + 1 ))"
+    echo "$head $url" >> "$state"
+    echo "$url" ;;
+  *) echo "stub: unexpected gh $*" >&2; exit 1 ;;
+esac
 EOF
   chmod +x "$bin/go" "$bin/gh"
 }
@@ -848,7 +870,7 @@ case_stale_pin_names_failed_commits() {
   first="$(git rev-parse 'v6~2')"
   second="$(git rev-parse 'v6^')"
   third="$(git rev-parse v6)"
-  branch="v6-port-${third:0:12}"
+  branch=v6-port-partial
   hand_port_on_main "$d" ''
   CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" STUB_GH_LOG="$WORK/named-gh.log" \
     GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
@@ -924,6 +946,112 @@ case_stale_pin_names_failed_commits() {
   [ "$rc" -eq 4 ] || { echo "rerun: want rc 4, got $rc"; cat "$WORK/named-again.err"; return 1; }
   grep -qF "\`${second}\` v6 adds Second" "$WORK/named-again-report.md" \
     || { echo "the merged partial port hid the commit that does not apply"; cat "$WORK/named-again.err"; return 1; }
+}
+
+# push_by_hand DIR BRANCH: a person adds a commit to BRANCH on crux (created
+# from main when it does not exist yet).
+push_by_hand() {
+  local d="$1" branch="$2"
+  git clone -q "$d.crux" "$d.by-hand"
+  git -C "$d.by-hand" checkout -q "$branch" 2>/dev/null \
+    || git -C "$d.by-hand" checkout -q -b "$branch"
+  printf 'package agent\n\nfunc ByHand() {}\n' > "$d.by-hand/agent/by_hand.go"
+  git -C "$d.by-hand" add -A
+  git -C "$d.by-hand" -c user.name=person -c user.email=person@example.com \
+    commit -qm "hand port on the bot branch"
+  git -C "$d.by-hand" push -q origin "HEAD:refs/heads/$branch"
+}
+
+# While one commit keeps failing, every sync run is partial again, usually at
+# a newer v6 tip. All of them must update one branch and one PR, and a run
+# must not overwrite a hand port someone pushed to that branch.
+case_stale_pin_partial_rerun() {
+  local d="$WORK/rerun"
+  stale_pin_fixture "$d" add_v6_window || return 1
+  cd "$d"
+  local second tip next url=https://github.com/hivecommons/crux/pull/1
+  second="$(git rev-parse 'v6^')"
+  hand_port_on_main "$d" ''
+  partial_run() {
+    local rc=0
+    : > "$WORK/rerun-gh.log"
+    CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" STUB_GH_LOG="$WORK/rerun-gh.log" \
+      GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+      bash "$DIAG" "$d-build.log" --apply \
+      > "$WORK/rerun-report.md" 2> "$WORK/rerun.err" || rc=$?
+    [ "$rc" -eq 4 ] || { echo "$1: want rc 4, got $rc"; cat "$WORK/rerun.err"; return 1; }
+    grep -qF "do not apply on hivecommons/crux main: ${second:0:12};" "$WORK/rerun.err" \
+      || { echo "$1: the failing commit is not named"; cat "$WORK/rerun.err"; return 1; }
+    grep -qF "$url" "$WORK/rerun-report.md" \
+      || { echo "$1: the report does not link the open partial PR"; return 1; }
+    [ "$(git --git-dir="$d.crux" for-each-ref --format='%(refname:short)' 'refs/heads/v6-port-*')" = v6-port-partial ] \
+      || { echo "$1: want v6-port-partial as the only port branch"; return 1; }
+    [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] \
+      || { echo "$1: want exactly one partial port PR"; return 1; }
+  }
+
+  partial_run first || return 1
+  tip="$(git --git-dir="$d.crux" rev-parse v6-port-partial)"
+
+  # A second later at the same v6 commit: the same port is the same commit.
+  sleep 1
+  partial_run same-tip || return 1
+  [ "$(git --git-dir="$d.crux" rev-parse v6-port-partial)" = "$tip" ] \
+    || { echo "an unchanged partial port rewrote the branch"; return 1; }
+
+  # v6 moves on: the open PR gets the new commit and a new description.
+  git worktree add -q "$d.v6-next" v6
+  printf 'package agent\n\nfunc Fourth() {}\n' > "$d.v6-next/src/crux/agent/fourth.go"
+  git -C "$d.v6-next" add -A
+  git -C "$d.v6-next" commit -qm "v6 adds Fourth"
+  next="$(git rev-parse v6)"
+  echo "$next" > .git/MERGE_HEAD
+  partial_run new-tip || return 1
+  git --git-dir="$d.crux" cat-file -e v6-port-partial:agent/fourth.go \
+    || { echo "the open partial port was not updated"; return 1; }
+  grep -qx edit "$WORK/rerun-gh.log" && grep -qF "$next" "$WORK/rerun-gh.log" \
+    || { echo "the open partial PR's description was not updated"; return 1; }
+
+  push_by_hand "$d" v6-port-partial
+  tip="$(git --git-dir="$d.crux" rev-parse v6-port-partial)"
+  partial_run hand-port || return 1
+  [ "$(git --git-dir="$d.crux" rev-parse v6-port-partial)" = "$tip" ] \
+    || { echo "the run overwrote a hand port on the partial branch"; return 1; }
+  grep -qF 'commits the sync did not write' "$WORK/rerun.err" \
+    && grep -qF 'commits the sync did not write' "$WORK/rerun-report.md" \
+    || { echo "the run does not say why it left the branch alone"; return 1; }
+}
+
+# The same protection for a complete port, both for commits already on the
+# branch and for one pushed between the clone and the push.
+case_stale_pin_port_branch_not_overwritten() {
+  local d branch tip rc when
+  for when in before during; do
+    d="$WORK/foreign-$when"
+    stale_pin_fixture "$d" || return 1
+    cd "$d"
+    branch="v6-port-$(git rev-parse --short=12 v6)"
+    if [ "$when" = before ]; then
+      push_by_hand "$d" "$branch"
+      ln -s "$(command -v git)" "$d.tools/bin/git-push"
+    else
+      export -f push_by_hand
+      printf '#!/usr/bin/env bash\npush_by_hand "%s" "%s"\nexec git "$@"\n' "$d" "$branch" \
+        > "$d.tools/bin/git-push"
+      chmod +x "$d.tools/bin/git-push"
+    fi
+    rc=0
+    CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" GIT_BIN="$d.tools/bin/git-push" \
+      GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+      bash "$DIAG" "$d-build.log" --apply \
+      > "$WORK/foreign-report.md" 2> "$WORK/foreign.err" || rc=$?
+    [ "$rc" -eq 4 ] || { echo "$when: want rc 4, got $rc"; cat "$WORK/foreign.err"; return 1; }
+    grep -qF 'apply failed at port:' "$WORK/foreign.err" \
+      || { echo "$when: the port step is not named"; cat "$WORK/foreign.err"; return 1; }
+    tip="$(git -C "$d.by-hand" rev-parse HEAD)"
+    [ "$(git --git-dir="$d.crux" rev-parse "$branch")" = "$tip" ] \
+      || { echo "$when: the run overwrote someone else's commit"; return 1; }
+  done
 }
 
 # run_already_on_main NAME DIR: --apply must find the whole window on crux
@@ -1065,6 +1193,8 @@ expect stale-pin-apply-failure ok case_stale_pin_apply_failure
 expect stale-pin-already-ported ok case_stale_pin_already_ported
 expect stale-pin-partly-ported ok case_stale_pin_partly_ported
 expect stale-pin-names-failed-commits ok case_stale_pin_names_failed_commits
+expect stale-pin-partial-rerun ok case_stale_pin_partial_rerun
+expect stale-pin-port-branch-not-overwritten ok case_stale_pin_port_branch_not_overwritten
 expect stale-pin-dependent-commits-present ok case_stale_pin_dependent_commits_present
 expect stale-pin-empty-three-way ok case_stale_pin_empty_three_way
 expect stale-pin-later-deletion-ported ok case_stale_pin_later_deletion_ported
