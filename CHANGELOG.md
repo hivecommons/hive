@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.447.0)
+
+### Added
+
+- Governor > PRs by model now has the same **All work / Hive agents / Contributor relays** choice as Operations > Most effective models, plus a list to pick one hive agent, and on both pages the Good / Mixed / Poor ratings follow it. **Hive agents** now counts only pull requests the hive's own agents opened, not every one without a contributor run, so you can compare models for your own agents (#27553).
+
 ## 2026-12-28 (v6.446.0)
 
 ### Added

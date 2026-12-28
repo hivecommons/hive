@@ -161,7 +161,7 @@ measurable demand and sits at its floor. The hive's role-work endpoint
 answers **HTTP 409 Conflict** for a role it has no lane for (unconfigured,
 disabled, or a role whose lane is `none`, such as `brainstorm` or
 `supervisor`), and 400, 403 or 404 for the other refusals, so all four are
-"no demand". A producer role with no item lane (`strategist`, `redteam`) is
+"no demand". A role whose work is a turn (`strategist`, `redteam`, `dedupe`) is
 no longer among them: its lane is the cadence lane, which answers 200 with
 `offerable_total` 0 or 1 — one while the governor's cadence for the role (or,
 for a role the governor paces with nothing, the lane's own one-hour minimum)
