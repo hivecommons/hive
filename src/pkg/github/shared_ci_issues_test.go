@@ -343,6 +343,7 @@ func TestSweepSharedCIIssuesRemembersOwnedTrackers(t *testing.T) {
 		return append([]sharedCIOwnedTracker(nil), c.sharedCITrackers...)
 	}
 
+	pass(t0)
 	pass(t0.Add(sharedCIIssueSettle + time.Minute))
 	if mem := remembered(); len(mem) != 0 {
 		t.Fatalf("a tracker this pass created is remembered only once a listing reads its author: %+v", mem)
