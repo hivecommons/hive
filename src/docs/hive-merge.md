@@ -3698,10 +3698,16 @@ the hive that re-run (the App has no Actions write), nothing is sent back: the
 owner is asked, because only a person can re-run it. Each step is in the audit log as
 `hive_auto_action`, a send-back is also in the pull request's operator action
 history as the hive's own *Let hive decide*, and the row carries the newest one
-as `auto_action`. `auto_merge.ci_rerun.before_asking: false` switches all four
-off (`ci_rerun_before_asking` in `PUT /api/config/auto-merge` and in the admin
-MCP's `auto_merge.update`); `auto_merge.ci_rerun.enabled: false` also stops
-step 1.
+as `auto_action`. `auto_merge.ci_rerun.before_asking: false` switches steps 2
+to 4 off, and step 1 where `auto_merge.ci_rerun.enabled` is not `true`
+(`ci_rerun_before_asking` in `PUT /api/config/auto-merge` and in the admin
+MCP's `auto_merge.update`). With `enabled: true` one part of step 1 stays on
+whatever `before_asking` says: the re-run of an optional run that timed out,
+with any `stale` run beside it, which `enabled: true` turns on by itself and
+which parks the pull request with the run named once its re-runs are spent. To
+have no re-run that nobody asked for, set `enabled` to `false` or leave it
+unset with `before_asking: false`. `auto_merge.ci_rerun.enabled: false` stops
+every part of step 1.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
 that timed out or never got a runner (not on the `no_work_needed` path or a head
