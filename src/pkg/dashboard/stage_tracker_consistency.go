@@ -250,6 +250,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if stageTrackerInProgressUnworked(*it, simple) {
 			rules = append(rules, conflictRuleUnworked)
 		}
+		if stageTrackerApprovedStillParked(*it, now) {
+			rules = append(rules, conflictRuleApprovedStillParked)
+		}
 		if s.stageTrackerSetPRWait(it, simple, now) {
 			rules = append(rules, conflictRulePRWaitUnowned)
 		}

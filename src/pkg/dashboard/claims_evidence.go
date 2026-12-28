@@ -127,7 +127,11 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		return true
 	}
 	for _, e := range events {
-		if h.workSignBy(c, e) && e.At.After(last) {
+		if !h.workSignBy(c, e) {
+			continue
+		}
+		h.rememberWorkSeen(key, e.At, claimSignKindOf(e.Event))
+		if e.At.After(last) {
 			last = e.At
 		}
 	}
@@ -141,6 +145,7 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		if pushed.After(now) {
 			pushed = now // a worker's clock may run ahead
 		}
+		h.rememberWorkSeen(key, pushed, claimSignPush)
 		if pushed.After(last) {
 			last = pushed
 		}
@@ -190,6 +195,16 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 	for key := range h.workSigns {
 		if !keep[key] {
 			delete(h.workSigns, key)
+		}
+	}
+	for key := range h.workSeen {
+		if !keep[key] {
+			delete(h.workSeen, key)
+		}
+	}
+	for key := range h.workLooked {
+		if !keep[key] {
+			delete(h.workLooked, key)
 		}
 	}
 }
@@ -297,6 +312,8 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != 0 {
 			continue
 		}
+		// For the row only: it releases nothing (stage_tracker_claim_progress.go).
+		h.lookForWorkSign(c, now)
 		// The clock runs from ClaimedAt, which a renewal does not move, so a
 		// claim kept alive by pings cannot reset it. A claim younger than the
 		// window is a working holder's ordinary quiet stretch.
