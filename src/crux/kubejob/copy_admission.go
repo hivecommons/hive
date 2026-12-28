@@ -31,17 +31,18 @@ const (
 	// carries neither hive's label nor an owner, so the policy's first rule
 	// denies it.
 	copyAdmissionProbeName = "hive-copy-admission-probe"
-	// copyAdmissionRecheckInterval bounds how long a pass is trusted. A copy
+	// admissionRecheckInterval bounds how long a pass of either admission
+	// check (copy_admission.go, job_admission.go) is trusted. A copy
 	// kick after it probes again, so a policy, binding or namespace label
 	// removed while hive runs refuses copy mode within this window instead of
 	// at the next restart.
-	copyAdmissionRecheckInterval = 5 * time.Minute
+	admissionRecheckInterval = 5 * time.Minute
 )
 
 // copyAdmissionVerified maps "<api server>|<namespace>" keys whose probe the
 // policy denied to the time of that pass. Only a pass is remembered, so a
 // spoke whose operator installs the policy later needs no restart, and a pass
-// older than copyAdmissionRecheckInterval is probed again, so one whose
+// older than admissionRecheckInterval is probed again, so one whose
 // operator removes it is caught within that window.
 var copyAdmissionVerified sync.Map
 
@@ -60,15 +61,12 @@ func (l *Launcher) VerifyCopyAdmission(ctx context.Context) error {
 }
 
 // verifyCopyAdmission is VerifyCopyAdmission for a known namespace, with a
-// pass cached per API server and namespace for copyAdmissionRecheckInterval.
+// pass cached per API server and namespace for admissionRecheckInterval.
 func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 	key := l.APIServer + "|" + ns
 	now := l.now()
-	if v, ok := copyAdmissionVerified.Load(key); ok {
-		if passed, ok := v.(time.Time); ok && now.Sub(passed) < copyAdmissionRecheckInterval && !now.Before(passed) {
-			return nil
-		}
-		copyAdmissionVerified.Delete(key)
+	if admissionPassFresh(&copyAdmissionVerified, key, now) {
+		return nil
 	}
 	if err := l.probeCopyAdmission(ctx, ns); err != nil {
 		slog.Error("kubejob: refusing the copy workspace transport: its admission policy is not enforced", "namespace", ns, "policy", CopyAdmissionPolicyName, "err", err)
@@ -76,6 +74,21 @@ func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 	}
 	copyAdmissionVerified.Store(key, now)
 	return nil
+}
+
+// admissionPassFresh reports whether cache holds a pass for key younger than
+// admissionRecheckInterval, dropping one that expired or lies in the
+// future.
+func admissionPassFresh(cache *sync.Map, key string, now time.Time) bool {
+	v, ok := cache.Load(key)
+	if !ok {
+		return false
+	}
+	if passed, ok := v.(time.Time); ok && now.Sub(passed) < admissionRecheckInterval && !now.Before(passed) {
+		return true
+	}
+	cache.Delete(key)
+	return false
 }
 
 // probeCopyAdmission sends the dry-run create and reads the answer: nil only
@@ -103,8 +116,14 @@ func (l *Launcher) probeCopyAdmission(ctx context.Context, ns string) error {
 }
 
 // deniedByCopyAdmission reports whether an API error is the copy admission
-// policy's denial, which the API server words as
-// "ValidatingAdmissionPolicy '<policy>' with binding '<binding>' denied request: ...".
+// policy's denial.
 func deniedByCopyAdmission(msg string) bool {
-	return strings.Contains(msg, "ValidatingAdmissionPolicy '"+CopyAdmissionPolicyName+"'") && strings.Contains(msg, "denied request")
+	return deniedByPolicy(msg, CopyAdmissionPolicyName)
+}
+
+// deniedByPolicy reports whether an API error is the named admission policy's
+// denial, which the API server words as
+// "ValidatingAdmissionPolicy '<policy>' with binding '<binding>' denied request: ...".
+func deniedByPolicy(msg, policy string) bool {
+	return strings.Contains(msg, "ValidatingAdmissionPolicy '"+policy+"'") && strings.Contains(msg, "denied request")
 }

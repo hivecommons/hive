@@ -93,6 +93,30 @@ type SandboxJobConfig struct {
 	// The copy transport refuses to run when hive's own pod has a runtime
 	// class and this is empty, so agent code never leaves the VM silently.
 	RuntimeClassName string `yaml:"runtime_class_name,omitempty" json:"runtime_class_name,omitempty"`
+	// AdmissionPolicy is what a kick does when the ValidatingAdmissionPolicy
+	// that limits the Jobs hive may create (sandbox-job-admission.yaml) is not
+	// enforced in hive's namespace (#27248): empty or "warn" logs a WARN and
+	// runs it, "require" refuses it. The default is "warn" because nothing
+	// installs the cluster-scoped policy for the operator, so requiring it
+	// would refuse every Job kick of an existing hive after an upgrade.
+	AdmissionPolicy string `yaml:"admission_policy,omitempty" json:"admission_policy,omitempty"`
+}
+
+// Values of SandboxJobConfig.AdmissionPolicy.
+const (
+	SandboxJobAdmissionRequire = "require"
+	SandboxJobAdmissionWarn    = "warn"
+)
+
+// RequiresAdmissionPolicy reports whether a kick is refused when the Job
+// admission policy is not enforced: not when admission_policy is empty or
+// "warn". A value validation would reject counts as "require".
+func (j SandboxJobConfig) RequiresAdmissionPolicy() bool {
+	switch strings.TrimSpace(j.AdmissionPolicy) {
+	case "", SandboxJobAdmissionWarn:
+		return false
+	}
+	return true
 }
 
 // SandboxJobRuntimeClassEnv, when set to a non-empty value, overrides
@@ -161,7 +185,8 @@ var sizeQuantity = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|
 // ValidateSandboxJobTransport rejects a workspace_transport other than
 // "claim" or "copy" (a typo such as "Copy" would otherwise read as the claim
 // transport and fail only when a kick runs), a workspace_size_limit that is
-// not a quantity and a runtime_class_name that is not an object name.
+// not a quantity, an admission_policy other than "require" or "warn" and a
+// runtime_class_name that is not an object name.
 func ValidateSandboxJobTransport(job *SandboxJobConfig) error {
 	if job == nil {
 		return nil
@@ -173,6 +198,11 @@ func ValidateSandboxJobTransport(job *SandboxJobConfig) error {
 	}
 	if l := strings.TrimSpace(job.WorkspaceSizeLimit); l != "" && !sizeQuantity.MatchString(l) {
 		return fmt.Errorf("job.workspace_size_limit must be a quantity such as 20Gi, got %q", job.WorkspaceSizeLimit)
+	}
+	switch strings.TrimSpace(job.AdmissionPolicy) {
+	case "", SandboxJobAdmissionRequire, SandboxJobAdmissionWarn:
+	default:
+		return fmt.Errorf("job.admission_policy must be %q or %q, got %q", SandboxJobAdmissionRequire, SandboxJobAdmissionWarn, job.AdmissionPolicy)
 	}
 	return ValidateRuntimeClassName(job.RuntimeClassName)
 }
@@ -232,6 +262,9 @@ func (a *AgentConfig) SandboxJob(global AgentSandboxConfig) SandboxJobConfig {
 	// a per-agent block that leaves it empty must not drop it.
 	if strings.TrimSpace(out.RuntimeClassName) == "" {
 		out.RuntimeClassName = g.RuntimeClassName
+	}
+	if strings.TrimSpace(out.AdmissionPolicy) == "" {
+		out.AdmissionPolicy = g.AdmissionPolicy
 	}
 	if out.TTLSeconds == 0 {
 		out.TTLSeconds = g.TTLSeconds

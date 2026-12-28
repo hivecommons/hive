@@ -11,6 +11,46 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.0)
+
+### Added
+
+- Before the hive takes a quiet task away, it now asks the worker's relay what it is doing. A running test run or a new commit gives the worker more time, up to 3 hours, and the worker's last note is passed on to the next one ([#27624](https://github.com/hivecommons/hive/issues/27624)).
+
+### Fixed
+
+- One worker at a time on a contributor's draft pull request and its issue, also when the draft is on a fork: while a relay finishes the draft its issue is not handed out, while a relay works the issue the draft is not handed out, and an issue whose fork draft the hive is about to take over is no longer given to a second worker as fresh work ([#27620](https://github.com/hivecommons/hive/issues/27620)).
+
+## 2026-12-28 (v6.452.4)
+
+### Security
+
+- Hives that run sandboxed kicks as Kubernetes Jobs get an admission policy, `src/deploy/k8s/sandbox-job-admission.yaml`, that limits the Jobs hive's service account may create to declared images, claims, Secrets, service account and pod labels, and denies host access and privileged pods unless opted in, because `jobs` create is otherwise root on the node where Pod Security is `privileged`; without it Job kicks still run, with a log warning and a dashboard alert. To have hive refuse Job kicks when the policy is missing, first have a cluster administrator annotate and label the namespace and apply the policy, then set the new `agent_sandbox.job.admission_policy: require` ([#27248](https://github.com/hivecommons/hive/issues/27248)).
+
+## 2026-12-28 (v6.452.3)
+
+### Changed
+
+- Refreshed the model list-price table from OpenRouter (2 rows moved; list prices as of 2026-12-28); the Cost panel estimate now uses the new rates.
+
+## 2026-12-28 (v6.452.2)
+
+### Fixed
+
+- A hive no longer files a fleet self-report when the Forgejo or GitLab close-on-merge sweep times out listing merged pull requests; the next sweep lists them again, while other list failures are still reported (#27609).
+
+## 2026-12-28 (v6.452.1)
+
+### Fixed
+
+- Discord issue intake now reconnects after a bot token rotation, and after a fatal gateway close it reports off with the reason until the token or a setting changes, instead of claiming to be on while messages go unfiled ([#27617](https://github.com/hivecommons/hive/issues/27617)).
+
+## 2026-12-28 (v6.452.0)
+
+### Added
+
+- The dashboard Meetings section now links to the Desktop companion token page for owner and read-write users while meetings are enabled, so Quorum Companion users can find where to create their pairing token ([#27612](https://github.com/hivecommons/hive/issues/27612)).
+
 ## 2026-12-28 (v6.451.1)
 
 ### Fixed
