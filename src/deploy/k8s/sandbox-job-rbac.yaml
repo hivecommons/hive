@@ -29,6 +29,14 @@
 # sandbox-job-claim-netnone-rbac.yaml, which kustomization.yaml applies and
 # binds with this one; it grants just those two verbs and no Secrets. Do not
 # bind the copy Role for claim mode.
+#
+# Jobs in a namespace of their own (#27248): set agent_sandbox.job.namespace
+# and apply this Role and RoleBinding (and the copy or claim-netnone one your
+# transport needs) in THAT namespace instead of hive's — the pods, pods/log
+# and events reads then cover only kick pods. Keep a `pods` get grant (this
+# Role has one) in hive's own namespace as well: hive reads its own pod there
+# for the relay image and the copy bridge labels, wherever its Jobs run. See
+# "Running kick Jobs in their own namespace" in docs/sandbox-isolation.md.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

@@ -832,6 +832,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// the gap by posting one comment per perspective. Registered last so the
 	// api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/contribute/review-verdict", s.handleContributeReviewVerdictCapabilities)
+	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
+	s.registerTokensSourceRoutes()
 }
 
 var (

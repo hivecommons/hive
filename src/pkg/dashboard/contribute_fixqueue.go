@@ -675,12 +675,18 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 	}
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
-			// The dispatch's head is the head the keep was granted for, and
-			// the PR's own head (ActivityHead, noted by the reporting pass
-			// before it reports) must still be it: a check running on a
-			// newer head is not the check the dispatch works on.
-			return strings.EqualFold(it.HeadSHA, hop.Head) &&
-				(rec.ActivityHead == "" || strings.EqualFold(it.HeadSHA, rec.ActivityHead))
+			// The dispatch must work on the PR's own head (ActivityHead,
+			// noted by the reporting pass before it reports): a check
+			// running on a newer head is not the check the dispatch works
+			// on. The hop's head can be older than both: a push at the same
+			// stage appends no hop, and a fix is also handed out while the
+			// PR already waits on a check. It stands in only when no
+			// activity was noted.
+			head := rec.ActivityHead
+			if head == "" {
+				head = hop.Head
+			}
+			return strings.EqualFold(it.HeadSHA, head)
 		}
 	}
 	return false

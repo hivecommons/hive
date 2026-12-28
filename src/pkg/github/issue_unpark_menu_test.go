@@ -106,7 +106,7 @@ func TestUnparkNoticeWithoutOptionsOrRecommendation(t *testing.T) {
 	if strings.Contains(notice, "go with the recommendation") || strings.Contains(notice, "/hive approve") {
 		t.Fatalf("no recommendation is stated, so approve must not be offered:\n%s", notice)
 	}
-	if !strings.Contains(notice, "/hive decision <your instructions>") {
+	if !strings.Contains(notice, "/hive note <your instructions>") {
 		t.Fatalf("the free-text form is still offered:\n%s", notice)
 	}
 	withRec := unparkNoticeBody("Recommendation: revert the change.")

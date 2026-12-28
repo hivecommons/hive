@@ -330,6 +330,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"project_observability":                s.projectObservabilityResponse(cfg),
 		"replan":                               replanSectionResponse(cfg),
 		"decisions_delegate":                   decisionsDelegateSectionResponse(cfg),
+		"tokens_source":                        s.tokensSourceSectionResponse(cfg),
 		"code_scanning":                        s.codeScanningSectionResponse(cfg),
 		"question_autoclose":                   questionAutocloseSectionResponse(cfg),
 		"fleet_report":                         s.fleetReportSectionResponse(cfg),
@@ -3434,6 +3435,11 @@ func (s *Server) handleGovernorAddAgent(w http.ResponseWriter, r *http.Request) 
 	}
 	if body.Model != "" {
 		agentCfg.ModelOwner = config.FieldOwnerOperator
+	}
+	// The Quorum pod mode's gate (#27251), before anything changes.
+	if err := s.deps.Config.ValidateQuorumPodAgent(body.Name, agentCfg); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	// An explicit re-add is the operator changing their mind, and it is the
 	// only signal that lifts a deletion tombstone. Without this the agent

@@ -116,6 +116,7 @@ var auditSensitiveActions = map[string]bool{
 	"config_compliance":                       true,
 	"config_convergence":                      true,
 	"config_decisions_delegate":               true,
+	"config_tokens_source":                    true,
 	"config_escalation":                       true,
 	"config_github":                           true,
 	"config_governor":                         true,

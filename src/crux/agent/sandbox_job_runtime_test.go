@@ -150,9 +150,13 @@ func TestJobOptionsFromConfig(t *testing.T) {
 		WorkspaceTransport:  config.SandboxJobWorkspaceCopy,
 		RuntimeClassName:    "kata",
 		AdmissionPolicy:     config.SandboxJobAdmissionWarn,
+		Namespace:           "hive-jobs",
 	})
 	if !got.AdmissionWarnOnly {
 		t.Error("admission_policy: warn not carried")
+	}
+	if got.Namespace != "hive-jobs" {
+		t.Errorf("job namespace not carried: %q", got.Namespace)
 	}
 	if !JobOptionsFromConfig(config.SandboxJobConfig{}).AdmissionWarnOnly {
 		t.Error("a missing Job admission policy must not refuse kicks by default")

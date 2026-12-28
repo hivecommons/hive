@@ -228,6 +228,12 @@ type Options struct {
 	// AdmissionWarnOnly runs the kick with a WARN instead of refusing it when
 	// the Job admission policy is not enforced (job_admission.go, #27248).
 	AdmissionWarnOnly bool
+	// Namespace is where the Jobs this launcher creates run (#27248): their
+	// pods, the copy transport's Secret and NetworkPolicy, the admission
+	// probes and the orphan sweep all land there. Empty runs them in hive's
+	// own namespace, as before. Hive's own pod is still read in hive's own
+	// namespace wherever the Jobs run.
+	Namespace string
 	// OnEvent, when set, is told about scheduling and preflight-retry events
 	// so the manager can surface them (see Event). It must not block.
 	OnEvent func(Event)
@@ -291,6 +297,8 @@ type Launcher struct {
 
 	// The fields below default to the in-cluster values and exist so tests
 	// can point the launcher at an httptest server with a fixed namespace.
+	// Namespace is hive's OWN namespace (where its pod runs), not the one
+	// Jobs run in: that is Options.Namespace.
 	APIServer     string
 	Namespace     string
 	TokenPath     string
@@ -327,6 +335,9 @@ func (o Options) Validate() error {
 	}
 	if o.TTLSeconds < 0 {
 		return errors.New("kubejob: ttl_seconds must not be negative")
+	}
+	if err := config.ValidateSandboxJobNamespace(o.Namespace); err != nil {
+		return fmt.Errorf("kubejob: %w", err)
 	}
 	if err := config.ValidateRuntimeClassName(o.RuntimeClassName); err != nil {
 		return fmt.Errorf("kubejob: %w", err)
@@ -414,7 +425,7 @@ func (l *Launcher) Run(ctx context.Context, spec sandbox.LaunchSpec) (sandbox.Re
 	// The relay spool needs a directory hive and the Job share while the
 	// kick runs, which the copy transport does not have.
 	if spec.Relays && !copyMode {
-		if relays, err = l.resolveRelays(ctx, ns); err != nil {
+		if relays, err = l.resolveRelays(ctx); err != nil {
 			return res, err
 		}
 	}
@@ -739,7 +750,20 @@ func (l *Launcher) now() time.Time {
 	return time.Now()
 }
 
+// namespace is where the Jobs this launcher creates run: the namespace the
+// operator pointed them at with agent_sandbox.job.namespace (#27248), else
+// hive's own.
 func (l *Launcher) namespace() (string, error) {
+	if ns := strings.TrimSpace(l.Options.Namespace); ns != "" {
+		return ns, nil
+	}
+	return l.hiveNamespace()
+}
+
+// hiveNamespace is the namespace hive's own pod runs in: the test field when
+// one is set, else the in-cluster namespace file. Hive reads its own pod
+// there (the relay image, the bridge labels) wherever its Jobs run.
+func (l *Launcher) hiveNamespace() (string, error) {
 	if l.Namespace != "" {
 		return l.Namespace, nil
 	}

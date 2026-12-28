@@ -115,6 +115,19 @@ and tracked stage by stage in
    backend whose row carries `error` instead of deltas has not been compared:
    the message says whether the run timed out, printed more than the output
    bound, or could not start.
+   **Changing it.** `tokens.source` is a setting: Settings, Budget, "Token
+   usage source" in the dashboard, or `GET`/`PUT /api/config/tokens/source`
+   (owner only). A change is validated, applied to the running token
+   collector and saved, so it needs no restart: the next scan after switching
+   the mode to `ccusage` or `hybrid` starts a parallel run, and switching back
+   to `current` stops it and drops its report. The endpoint takes `mode`,
+   `backends`, `parallel_diff`, `timeout_seconds` and `max_output_mib`, and
+   refuses any other field by name. It does not take the binary path or
+   version: switching the mode on fills in the binary the image bundles
+   (`/usr/local/bin/ccusage` at the pinned version) when the block names
+   none, so an API caller never names a program for the hive to run. A hive
+   on a custom image sets `tokens.source.ccusage.path` and `version` in
+   `hive.yaml`, and the endpoint keeps them.
 4. **Per-backend cutover.** Move one backend at a time to ccusage when the diff
    is understood; keep Bob on Hive's scanner until upstream coverage exists.
 

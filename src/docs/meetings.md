@@ -6,10 +6,10 @@ The feature is off until `meetings.enabled` is set.
 
 ## How it works
 
-- **Quorum** runs inside the hive container as a child process of hive, listening on loopback only (`127.0.0.1:8765` by default). Hive generates a bearer token for it on every boot. Hive is the MCP client: it calls Quorum's tools (`meeting.join`, `chat.post`, `say`, `meeting.leave`, `meeting.delete`) and follows the meeting's live events.
+- **Quorum** by default runs inside the hive container as a child process of hive, listening on loopback only (`127.0.0.1:8765` by default); on Kubernetes it can instead run [in its own pod](#quorum-in-its-own-pod). Hive generates a bearer token for it on every boot. Hive is the MCP client: it calls Quorum's tools (`meeting.join`, `chat.post`, `say`, `meeting.leave`, `meeting.delete`) and follows the meeting's live events. On a hive with per-agent UID isolation the Quorum child runs as its own `hive-hive-quorum` user (provisioned by the entrypoint like the reviewer CLI's user), with its credentials in files only that user's group can read; without isolation it runs as the hive uid like every other child.
 - **Spektacular live mode** (`spektacular meeting --from stdin --format jsonl`) runs as one child per live meeting. Hive feeds it final transcript segments and chat lines and reads its intents: chat posts, clarifying questions, notes, research requests and spoken replies.
 - **Hive is the policy point.** Every intent passes hive's checks before it reaches the meeting: a chat rate limit, the voice rules, the research cap and the LLM budget.
-- **Research** becomes a kick to the research agent pool (`research-1..N`, `meetings.research_pool_size`, at most 8). The agents are added to the runtime when meetings are on, not to `hive.yaml`, and reuse the scanner's backend and model (or the first configured agent's). Findings come back to Spek, and hive posts one summary per research item in the meeting chat and stores it as a knowledge fact. The Meetings panel shows each item's status from the live loop, whether or not the research agents are listed under Agents. The research agents are kept across config reloads, and a dispatch that finds none registers them again. Settings, **Meeting attendee**, **Research** lists the agents, how many can take a request now, and warns "No research agent available" when none can.
+- **Research** becomes a kick to the research agent pool (`research-1..N`, `meetings.research_pool_size`, at most 8). The agents are added to the runtime when meetings are on, not to `hive.yaml`, and reuse the scanner's backend and model (or the first configured agent's). Findings come back to Spek, and hive posts one summary per research item in the meeting chat and stores it as a knowledge fact. The Meetings panel shows each item's status from the live loop, whether or not the research agents are listed under Agents. The research agents are kept across config reloads, and a dispatch that finds none registers them again. Settings, **Meeting attendee**, **Research** lists the agents, how many can take a request now, and warns "No research agent available" when none can. Research is off when [Quorum runs in its own pod](#quorum-in-its-own-pod).
 - **Notes** are one knowledge fact per meeting in the `meetings` vault (channel), updated in place as the meeting goes on. Meeting facts are marked sensitive, so repository publishing never copies them out of the hive.
 - **After the meeting** the final transcript and notes appear in the [Inbox](inbox-voice-sources.md) as a `meeting` item, routable to a spek RFC or to dibs like any recording. Once it has been routed (or kept as knowledge only), hive asks Quorum to delete the transcript upstream.
 
@@ -556,6 +556,35 @@ The hive image carries the pinned Quorum bundle at `/usr/local/lib/quorum/quorum
 
 An image built without the Quorum bundle (the `QUORUM_VERSION` build argument empty) logs that the bundle is missing and leaves meetings unavailable; set `meetings.quorum.binary` to a bundle you installed yourself.
 
+### Quorum in its own pod
+
+By default Quorum runs as a child process in the hive container, so it shares the pod's network namespace and, without per-agent UID isolation, the hive uid and hive's files under `/data`. On a Kubernetes spoke whose agents all run as sandbox Jobs, `meetings.quorum.mode: pod` runs Quorum instead as its own long-lived Job (`hive-quorum-<hive id>`) from hive's own image, and hive talks to it at the pod IP over the same shape of transport as the sandbox copy bridge: a per-Job bearer token, a per-Job Secret holding Quorum's credentials, and an ingress-only NetworkPolicy that admits hive's pod on the Quorum port. Design and decisions: [#27251](https://github.com/hivecommons/hive/issues/27251) (design record in [docs/rfc-27251-quorum-pod.md](../../docs/rfc-27251-quorum-pod.md)).
+
+The mode is opt-in and gated, and applies at boot like the other Quorum settings: turn it on and restart the hive. Hive starts the Quorum pod with a service-account token that can create Jobs, and that token is readable by every process in the hive pod, so the mode is refused — at boot, on every config reload, and on every settings write, with the setting at fault named in the error — while anything that can run a model CLI still runs in the hive pod:
+
+- every enabled agent must resolve to `sandbox.runtime: job` (a paused agent counts, and an agent is checked again when it is enabled);
+- `dashboard.sessions.enabled` must be false (sessions are on by default);
+- `runs.spektacular.hub_executor.enabled` must be false.
+
+`meetings.quorum.listen` and a non-default `meetings.quorum.binary` are also refused in pod mode, at the same points (the pod's address and pinned command are hive's). Kubernetes itself is checked only at boot: elsewhere the setting still loads and saves, but meetings are unavailable and the log says why. **Meeting research is off in pod mode.** The research agents (`research-1..N`) are model CLIs hive starts in its own pod, and they cannot run as sandbox Jobs yet, so hive does not start them: it logs that at boot, research items show as failed in the Meetings panel, and Betty tells the meeting she couldn't look it up.
+
+The mode never falls back to the child process: if the gate, the admission check or the Job fails, meetings are unavailable and the log says why.
+
+Three things knowingly remain, each decided on [#27251](https://github.com/hivecommons/hive/issues/27251):
+
+- **Plain HTTP between hive and the Quorum pod.** The bearer token and meeting content cross the pod network unencrypted, protected by the ingress policy and the token, not by TLS. A NetworkPolicy does nothing on a network plugin that does not enforce it, and it does not encrypt; an operator who needs encryption can use a plugin that encrypts pod traffic. An operator who needs TLS must not turn the mode on.
+- **Quorum's four credentials in a per-Job Secret.** The Discord bot token, Vexa tenant key, transcription token and TTS token reach the pod through a Secret the Job owns, so anyone who can read Secrets in the namespace can read them while the Job exists — turn on encryption at rest. The Secret (and the Job and its policy) go when the Job goes: hive deletes it on shutdown, a restart of hive replaces it, and deleting hive's own pod takes it via the Job's owner reference.
+- **Tool-less CLI turns stay in the hive pod.** The reviewer, advisor, meetings-model and classifier CLIs run with no tools, so a bug in one of them is a remaining risk rather than a gate item.
+
+Before turning the mode on, the operator provides:
+
+1. both admission policies re-applied from `src/deploy/k8s/sandbox-job-admission.yaml` and `src/deploy/k8s/sandbox-job-copy-admission.yaml` — a copy from before the Quorum rules fails the mode's admission probe closed;
+2. the copy Role bound to hive's service account (it grants the `secrets` create verb the pod needs);
+3. the namespace label and annotations the Job admission policy requires;
+4. an egress rule from hive's pod to port 8477 where egress is denied by default, and the egress policy for Quorum itself, selecting the pod by the reserved label `hive.kubestellar.io/role: quorum` (hive never writes an egress rule; the operator owns Quorum's route, so Quorum can have one the hive pod does not).
+
+The gate protects the token only from the moment it holds: an agent that ran in the hive pod earlier could have copied the token, so restart the hive pod after moving the last agent to its Job, and use a short-lived projected token as `sandbox-job-rbac.yaml` describes. The gate checks the configured runtime, not that a backend works in a Job — a run on a real cluster is [#27251](https://github.com/hivecommons/hive/issues/27251)'s last open slice. Scheduling for the pod (`meetings.quorum.pod.resources`, `node_selector`, `tolerations`) is the operator's; the defaults are not measured.
+
 ### Discord
 
 Create a Discord application with a bot, invite it to your server with permission to connect and speak in voice channels, and paste the bot token in **Settings, Meetings** (or set `HIVE_MEETINGS_DISCORD_TOKEN`). Without a token Discord meetings are unavailable.
@@ -568,7 +597,7 @@ Discord audio is transcribed by the shared transcription service, which needs tw
 
 Without the URL and token Discord meetings join but nothing is transcribed. All three (bot token, transcribe URL, transcription token) apply after a restart.
 
-Before a Discord speaker's audio goes to the transcription service, the bundled Quorum (v0.7.3 and later) cleans it: RNNoise noise suppression, then an energy gate, so frames with no speech are replaced with silence and noise-only audio never reaches the service. Quorum's `QUORUM_NOISE_SUPPRESSION` picks the mode: `rnnoise` (the default; the gate alone if RNNoise cannot load), `gate` (the energy gate only, the cheaper mode) or `off`. Hive passes the `QUORUM_*` variables set in its own environment to Quorum, except the ones it sets itself (such as `QUORUM_JOIN_NOTICE`, always `off`), so set it on the hive and restart. The gate's tunables (`QUORUM_NOISE_THRESHOLD`, `QUORUM_NOISE_HANGOVER_MS` and others) are in [Quorum's configuration](https://github.com/hivecommons/quorum#configuration); why RNNoise is the default, with its measurements, is in [RFC #21408](../../docs/rfc-21408-betty-audio-and-turn-taking.md#discord-noise-suppression-in-quorum-shipped).
+Before a Discord speaker's audio goes to the transcription service, the bundled Quorum (v0.7.3 and later) cleans it: RNNoise noise suppression, then an energy gate, so frames with no speech are replaced with silence and noise-only audio never reaches the service. Quorum's `QUORUM_NOISE_SUPPRESSION` picks the mode: `rnnoise` (the default; the gate alone if RNNoise cannot load), `gate` (the energy gate only, the cheaper mode) or `off`. Hive passes the `QUORUM_*` variables set in its own environment to Quorum, except the ones it sets itself (such as `QUORUM_JOIN_NOTICE`, always `off`), so set it on the hive and restart. (In [pod mode](#quorum-in-its-own-pod) only a fixed list of Quorum's settings passes, `quorumPodEnvNames` in `src/crux/kubejob/quorumpod.go`; the noise settings here are on it.) The gate's tunables (`QUORUM_NOISE_THRESHOLD`, `QUORUM_NOISE_HANGOVER_MS` and others) are in [Quorum's configuration](https://github.com/hivecommons/quorum#configuration); why RNNoise is the default, with its measurements, is in [RFC #21408](../../docs/rfc-21408-betty-audio-and-turn-taking.md#discord-noise-suppression-in-quorum-shipped).
 
 Spoken replies on Discord (Quorum v0.2.0 and later) go through a text-to-speech service, Kokoro's `/v1/audio/speech`, which needs two settings of its own:
 
@@ -593,6 +622,10 @@ Every key has an environment override that wins over `hive.yaml`. The full list 
 | `meetings.enabled` | `false` | Turn meetings on. |
 | `meetings.quorum.binary` | `/usr/local/lib/quorum/quorum.mjs` | Quorum bundle (run through `node`) or executable. |
 | `meetings.quorum.listen` | `127.0.0.1:8765` | Loopback address for Quorum. |
+| `meetings.quorum.mode` | `child` | `child` runs Quorum in the hive container; `pod` runs it as its own Job on a Kubernetes spoke whose agents all run as sandbox Jobs (gated, see [Quorum in its own pod](#quorum-in-its-own-pod)). |
+| `meetings.quorum.pod.resources` | requests 500m CPU / 512Mi, limits 2 CPU / 1Gi | Quorum pod's resource requests and limits when the operator sets neither. Not measured. |
+| `meetings.quorum.pod.node_selector` | none | Node selector passed through to the Quorum pod. |
+| `meetings.quorum.pod.tolerations` | none | Tolerations passed through to the Quorum pod. |
 | `meetings.vexa.url` | none | Vexa gateway base URL. |
 | `meetings.vexa.api_key_file` | `/data/secrets/meetings_vexa_api_key` | Keystore-sealed tenant key file. |
 | `meetings.discord.token_file` | `/data/secrets/meetings_discord_token` | Keystore-sealed Discord bot token file. |
