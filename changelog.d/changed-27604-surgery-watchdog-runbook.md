@@ -1,0 +1,1 @@
+- docs: fix the surgery watchdog runbook for a hive at 0 replicas (#27604)
