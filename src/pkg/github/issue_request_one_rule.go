@@ -1,10 +1,13 @@
 package github
 
 import (
+	"context"
+	"fmt"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/decisionpolicy"
 )
 
 // oneRuleBareQuestionNote is what an agent's park request reads back when it
@@ -27,6 +30,33 @@ func (c *Client) oneRuleDecisionDowngrade(title, body string) issueDecisionDowng
 	}
 	question := decisionQuestionSummary(title, body)
 	return issueDecisionDowngrade{Active: true, Question: question, Note: oneRuleBareQuestionNote}
+}
+
+// ownOpenPRDecisionDowngrade keeps an agent's decision request on repo#number
+// from parking the issue when the hive's own open pull request already closes
+// it: the question belongs on that pull request (hivecommons/hive#27696). A
+// request on a risk only a person may take, or on a step only the owner can
+// do, still parks, and so does everything unless the one rule is enforced.
+func (c *Client) ownOpenPRDecisionDowngrade(ctx context.Context, repo string, number int, title, body string) issueDecisionDowngrade {
+	if c.OneRuleMode() != config.OneRuleModeEnforce ||
+		decisionpolicy.EffectivePolicy(c.getAgentIssueDecisionPolicy()) == decisionpolicy.PolicyEscalate {
+		return issueDecisionDowngrade{}
+	}
+	text := strings.TrimSpace(title + "\n" + body)
+	if decisionpolicy.Classify(text).Escalate || decisionpolicy.IsOwnerAction(text) {
+		return issueDecisionDowngrade{}
+	}
+	pr := c.ownOpenPRClosing(ctx, repo, number)
+	if pr == 0 {
+		return issueDecisionDowngrade{}
+	}
+	return issueDecisionDowngrade{
+		Active:   true,
+		Question: decisionQuestionSummary(title, body),
+		OwnPR:    pr,
+		Note: fmt.Sprintf("Hive did not park this: its own open pull request #%d already closes this issue. "+
+			"Continue on #%d, and put any question that is still open there.", pr, pr),
+	}
 }
 
 // decisionRequestFacts reads what a park request proposes: the options it
