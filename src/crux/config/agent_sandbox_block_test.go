@@ -108,6 +108,9 @@ func TestValidateSandboxJobTransport(t *testing.T) {
 		{"capitalised copy", &SandboxJobConfig{WorkspaceTransport: "Copy"}, "workspace_transport"},
 		{"unknown", &SandboxJobConfig{WorkspaceTransport: "rsync"}, "workspace_transport"},
 		{"bad limit", &SandboxJobConfig{WorkspaceTransport: "copy", WorkspaceSizeLimit: "lots"}, "workspace_size_limit"},
+		{"admission policy require", &SandboxJobConfig{AdmissionPolicy: "require"}, ""},
+		{"admission policy warn", &SandboxJobConfig{AdmissionPolicy: "warn"}, ""},
+		{"unknown admission policy", &SandboxJobConfig{AdmissionPolicy: "off"}, "admission_policy"},
 		{"runtime class", &SandboxJobConfig{RuntimeClassName: "kata-qemu"}, ""},
 		{"bad runtime class", &SandboxJobConfig{RuntimeClassName: "Kata VM"}, "runtime_class_name"},
 		{"overlong runtime class", &SandboxJobConfig{RuntimeClassName: strings.Repeat("a", maxRuntimeClassNameLen+1)}, "runtime_class_name"},
@@ -155,5 +158,26 @@ func TestSandboxJobRuntimeClassName(t *testing.T) {
 	own := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{RuntimeClassName: "gvisor"}}}
 	if got := own.SandboxJob(global).RuntimeClassName; got != "gvisor" {
 		t.Errorf("per-agent block runtime class = %q, want its own gvisor", got)
+	}
+}
+
+// TestSandboxJobAdmissionPolicy (#27248): the Job admission policy is required
+// only when admission_policy asks for it, so an upgrade keeps existing Job
+// kicks running, and a per-agent job block that leaves it empty inherits the
+// global value.
+func TestSandboxJobAdmissionPolicy(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "require": true, " require ": true, "warn": false, " warn ": false, "off": true} {
+		if got := (SandboxJobConfig{AdmissionPolicy: value}).RequiresAdmissionPolicy(); got != want {
+			t.Errorf("admission_policy %q: required = %v, want %v", value, got, want)
+		}
+	}
+	global := AgentSandboxConfig{Job: &SandboxJobConfig{AdmissionPolicy: "require"}}
+	inherits := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{}}}
+	if got := inherits.SandboxJob(global).AdmissionPolicy; got != "require" {
+		t.Errorf("inherited admission_policy = %q, want require", got)
+	}
+	overrides := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{AdmissionPolicy: "warn"}}}
+	if got := overrides.SandboxJob(global).AdmissionPolicy; got != "warn" {
+		t.Errorf("overriding admission_policy = %q, want warn", got)
 	}
 }

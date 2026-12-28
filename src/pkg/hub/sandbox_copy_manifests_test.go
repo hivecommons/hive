@@ -401,3 +401,31 @@ func assertClaimNetworkNoneRole(t *testing.T, what string, docs []k8sDoc) {
 		t.Errorf("%s: claim network-none Role grants %v on secrets; claim mode creates no Secret", what, got["secrets"])
 	}
 }
+
+// TestJobAdmissionPolicyIsEnforcing (#27248): the policy that limits the Jobs
+// hive may create denies, fails closed, binds by the service-account namespace
+// label like the copy policy, and checks only hive's service account.
+func TestJobAdmissionPolicyIsEnforcing(t *testing.T) {
+	docs := readDocs(t, "../../deploy/k8s/sandbox-job-admission.yaml")
+	policy := docOfKind(t, docs, "ValidatingAdmissionPolicy", "hive-sandbox-jobs")
+	binding := docOfKind(t, docs, "ValidatingAdmissionPolicyBinding", "")
+	if binding.Spec.PolicyName != policy.Metadata.Name || !slices.Equal(binding.Spec.ValidationActions, []string{"Deny"}) || policy.Spec.FailurePolicy != "Fail" {
+		t.Errorf("binding = %q %v, failurePolicy = %q; want %q [Deny] and Fail", binding.Spec.PolicyName, binding.Spec.ValidationActions, policy.Spec.FailurePolicy, policy.Metadata.Name)
+	}
+	sel := binding.Spec.MatchResources.NamespaceSelector.MatchExpressions
+	if len(sel) != 1 || sel[0].Key != hiveSALabel || sel[0].Operator != "Exists" {
+		t.Errorf("binding namespaceSelector = %+v, want %s Exists", sel, hiveSALabel)
+	}
+	rules := policy.Spec.MatchConstraints.ResourceRules
+	if len(rules) != 1 || !slices.Equal(rules[0].Resources, []string{"jobs"}) || !slices.Equal(rules[0].Operations, []string{"CREATE", "UPDATE", "DELETE"}) {
+		t.Errorf("resourceRules = %+v, want CREATE, UPDATE and DELETE of jobs", rules)
+	}
+	if len(policy.Spec.Validations) == 0 {
+		t.Fatal("policy has no validations")
+	}
+	for i, v := range policy.Spec.Validations {
+		if !strings.HasPrefix(strings.TrimSpace(v.Expression), "!variables.fromHive ||") {
+			t.Errorf("validation %d = %q, want it scoped to hive's service account", i, v.Expression)
+		}
+	}
+}

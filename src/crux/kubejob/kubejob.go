@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -224,6 +225,9 @@ type Options struct {
 	// sandbox or any container before the kick fails with job_never_started;
 	// zero uses DefaultStartGrace.
 	StartGrace time.Duration
+	// AdmissionWarnOnly runs the kick with a WARN instead of refusing it when
+	// the Job admission policy is not enforced (job_admission.go, #27248).
+	AdmissionWarnOnly bool
 	// OnEvent, when set, is told about scheduling and preflight-retry events
 	// so the manager can surface them (see Event). It must not block.
 	OnEvent func(Event)
@@ -389,6 +393,15 @@ func (l *Launcher) Run(ctx context.Context, spec sandbox.LaunchSpec) (sandbox.Re
 	ns, err := l.namespace()
 	if err != nil {
 		return res, err
+	}
+	// Checked before any object exists: with admission_policy: require, a kick
+	// fails closed when nothing limits the Jobs hive's service account may
+	// create (#27248).
+	if err := l.verifyJobAdmission(ctx, ns); err != nil {
+		if !l.Options.AdmissionWarnOnly {
+			return res, fmt.Errorf("kubejob: sandbox.runtime: job is refused (job.admission_policy: require): %w", err)
+		}
+		slog.Warn("kubejob: running the kick although the Job admission policy is not enforced (job.admission_policy: warn)", "namespace", ns, "policy", JobAdmissionPolicyName, "err", err)
 	}
 	if copyMode {
 		// Fail closed before any object exists when nothing constrains the
