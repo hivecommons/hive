@@ -685,7 +685,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*ContributeWSHub).releaseToolingBlockedLabel` | `status` |  |
 | `dashboard.(*Server).armRebaseThenMerge` | `status` |  |
 | `dashboard.(*Server).deliverAdjudicationVerdict` | `status` |  |
-| `dashboard.(*Server).executeDelegatedDecision` | `status` |  |
+| `dashboard.(*Server).executeDelegatedDecisionAs` | `status` |  |
 | `dashboard.(*Server).handlePullRequestMergeDecision` | `status` |  |
 | `dashboard.(*Server).handleRepoItemAdoptNow` | `status` |  |
 | `dashboard.(*Server).handleRepoItemBlockerClosePartial` | `status` |  |
