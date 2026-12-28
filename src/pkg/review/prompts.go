@@ -137,9 +137,9 @@ type PullRequest struct {
 	MergeReady bool
 	CIPending  bool
 	// CIFailing is true when a gating check on HeadSHA is definitely red
-	// (github.PullRequest.HasFailingGatingCheck): a required check, or —
+	// (github.PullRequest.ReviewBlockingChecks): a required check, or —
 	// when the required set is unknown — any completed failure the merge
-	// policy does not ignore by name. A non-required, continue-on-error or
+	// policy does not ignore by name, except the squash sign-off check. A non-required, continue-on-error or
 	// "(report only)" check never sets it, and neither does a head whose
 	// checks are merely still running (CIPending). Such a head belongs to
 	// the rework/fix lane, so the planner plans no perspective on it at

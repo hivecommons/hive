@@ -639,3 +639,188 @@ func TestSuperviseEndsLiveBeforeStop(t *testing.T) {
 		t.Fatal("a stopped instance must not be live")
 	}
 }
+
+// fakeSuExec puts a passthrough su-exec on PATH: it drops the user spec (its
+// first argument) and execs the command, so the child runs as the test's own
+// uid while every wrapper and delegated signal runs exactly as in production
+// (#27635).
+func fakeSuExec(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "su-exec"), []byte("#!/bin/sh\nshift\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// sharedRuntimeDir makes a runtime directory shaped like the one the
+// entrypoint provisions for the Quorum user's group: setgid, group rwx,
+// world-closed (#27635).
+func sharedRuntimeDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "quorum")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, os.ModeSetgid|0o770); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// execUserOpts returns fast options with the child running "as its own user"
+// through the fake su-exec, in a provisioned runtime directory.
+func execUserOpts(t *testing.T, mode string) (Options, *syncBuf) {
+	t.Helper()
+	fakeSuExec(t)
+	opts, logs := fastOpts(t, mode)
+	opts.ExecUser = "hive-hive-quorum:hive-hive-quorum"
+	opts.ExecHome = filepath.Join(t.TempDir(), "home")
+	opts.RuntimeDir = sharedRuntimeDir(t)
+	return opts, logs
+}
+
+func TestNewValidatesExecUserOptions(t *testing.T) {
+	base := Options{Listen: "127.0.0.1:1", Binary: "/q", RuntimeDir: t.TempDir(), ExecHome: "/home/q"}
+	if _, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", ExecHome: "/h"}); err == nil ||
+		!strings.Contains(err.Error(), "runtime dir is required") {
+		t.Fatalf("want a runtime dir error, got %v", err)
+	}
+	if _, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", RuntimeDir: base.RuntimeDir}); err == nil ||
+		!strings.Contains(err.Error(), "exec home is required") {
+		t.Fatalf("want an exec home error, got %v", err)
+	}
+	dir := sharedRuntimeDir(t)
+	s, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", ExecHome: "/h", RuntimeDir: dir, DiscordToken: "discord-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if s.dir != dir {
+		t.Fatalf("with an exec user the runtime dir is the provisioned dir %s, got %s", dir, s.dir)
+	}
+}
+
+// TestExecUserSecretsReadableByQuorumGroupOnly pins the file half of #27635:
+// with the child running as its own user, the token and secret files carry
+// that user's group and mode 0640 (the group the runtime directory's setgid
+// bit gives them), not the owner-only 0600 of the shared-uid mode.
+func TestExecUserSecretsReadableByQuorumGroupOnly(t *testing.T) {
+	dir := sharedRuntimeDir(t)
+	// A file left over from an earlier write keeps its mode through
+	// WriteFile's truncate; the rewrite must assert the shared mode on it.
+	if err := os.WriteFile(filepath.Join(dir, tokenFileName), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", ExecHome: "/h",
+		RuntimeDir: dir, DiscordToken: "discord-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	for _, name := range []string{tokenFileName, discordFileName} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != secretFileModeShared {
+			t.Fatalf("%s mode %v, want %o", name, fi.Mode().Perm(), secretFileModeShared)
+		}
+	}
+	// Without an exec user the secrets stay owner-only.
+	s2, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", RuntimeDir: t.TempDir(), DiscordToken: "discord-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Stop()
+	fi, err := os.Stat(s2.TokenFile())
+	if err != nil || fi.Mode().Perm() != secretFileMode {
+		t.Fatalf("shared-uid token file mode %v, err %v; want %o", fi.Mode().Perm(), err, secretFileMode)
+	}
+}
+
+// TestExecUserRejectsUnprovisionedRuntimeDir pins the fail-closed half of
+// #27635: a missing directory is not silently recreated (a directory hive
+// makes carries the shared group every agent uid holds), and a directory that
+// lost the setgid bit — the bit that puts hive-written files in the Quorum
+// user's group — is refused before any secret is written into it.
+func TestExecUserRejectsUnprovisionedRuntimeDir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", ExecHome: "/h", RuntimeDir: missing}); err == nil ||
+		!strings.Contains(err.Error(), "restart hive") {
+		t.Fatalf("want a missing-dir error naming a restart, got %v", err)
+	}
+	plain := filepath.Join(t.TempDir(), "plain")
+	if err := os.Mkdir(plain, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", ExecHome: "/h", RuntimeDir: plain}); err == nil ||
+		!strings.Contains(err.Error(), "setgid") {
+		t.Fatalf("want a setgid error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(plain, tokenFileName)); !os.IsNotExist(err) {
+		t.Fatal("no secret may be written into a directory that failed the check")
+	}
+	world := sharedRuntimeDir(t)
+	if err := os.Chmod(world, os.ModeSetgid|0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", ExecHome: "/h", RuntimeDir: world}); err == nil ||
+		!strings.Contains(err.Error(), "world-accessible") {
+		t.Fatalf("want a world-accessible error, got %v", err)
+	}
+}
+
+func TestQuorumRunAsWrapsWithSuExecHomeAndUmask(t *testing.T) {
+	got := quorumRunAs([]string{"node", "/quorum.mjs", "serve"}, "hive-hive-quorum:hive-hive-quorum", "/var/run/hive/quorum-home")
+	want := []string{"su-exec", "hive-hive-quorum:hive-hive-quorum", "env", "HOME=/var/run/hive/quorum-home",
+		"sh", "-c", `umask 077 && exec "$@"`, "sh", "node", "/quorum.mjs", "serve"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
+// TestSuperviseExecUserLifecycle runs the whole child path with an exec user
+// (#27635): the child starts through the su-exec wrapper with its own HOME,
+// answers health checks, and Stop's SIGTERM reaches it through the delegated
+// su-exec kill.
+func TestSuperviseExecUserLifecycle(t *testing.T) {
+	opts, logs := execUserOpts(t, "serve")
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.WaitHealthy(ctx); err != nil {
+		t.Fatalf("WaitHealthy: %v (logs: %s)", err, logs.String())
+	}
+	s.Stop()
+	if s.Healthy() {
+		t.Fatal("stopped supervisor must not report healthy")
+	}
+	if st := s.Status(); st.Restarts != 0 {
+		t.Fatalf("restarts = %d (the delegated TERM must stop the child cleanly): %s", st.Restarts, st.LastErr)
+	}
+}
+
+// TestSuperviseExecUserKillsAfterGrace drives the delegated-kill fallback: a
+// child that ignores SIGTERM must be killed through su-exec once the stop
+// grace expires, not left running because the hive uid cannot signal it.
+func TestSuperviseExecUserKillsAfterGrace(t *testing.T) {
+	opts, _ := execUserOpts(t, "ignore-term")
+	opts.StartupTimeout = 200 * time.Millisecond
+	opts.StopGrace = 100 * time.Millisecond
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "kill after grace", func() bool { return s.Status().Restarts >= 1 })
+	s.Stop()
+}

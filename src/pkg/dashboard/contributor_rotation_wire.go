@@ -417,6 +417,20 @@ func (h *ContributeWSHub) rotationRelayGrant(c *ContributorConnection, item rota
 	pass.granted = true
 }
 
+// rotationRelayUngrant takes back the hand-out booked on this `ready` after
+// its claim was refused at commit. The relay scans again, behind every relay
+// that waits for the selection lock: until then it is idle, and what was kept
+// for it stays kept. Call it with the selection lock held.
+func (h *ContributeWSHub) rotationRelayUngrant(c *ContributorConnection) {
+	rot, _ := h.rotationOn(c)
+	pass := c.rotationPassRef()
+	if rot == nil || pass == nil || !pass.granted {
+		return
+	}
+	rot.Undo(pass.grant)
+	pass.granted = false
+}
+
 // rotationUnkeep ends what is kept of an issue the live check refused.
 func (h *ContributeWSHub) rotationUnkeep(key string) {
 	if h == nil || h.server == nil {

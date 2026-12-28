@@ -30,7 +30,7 @@ func externalVerdictSelfReview(author, login string) bool {
 }
 
 // externalVerdictRedHead is the red_ci rule: at least one completed gating
-// check failed (PullRequest.FailingGatingChecks). Checks that are still
+// check failed (PullRequest.ReviewBlockingChecks). Checks that are still
 // running, and failures the merge policy ignores, name nothing and so refuse
 // nothing: a pending head is reviewable.
 func externalVerdictRedHead(failingGating []string) bool {
@@ -46,8 +46,8 @@ func externalVerdictRedHead(failingGating []string) bool {
 // give first. ok is false when none applies.
 //
 // The red read differs in freshness only: the queue entry carries the last
-// enumeration's FailingGatingChecks, the route reads the checks live. Both
-// apply externalVerdictRedHead to the same PullRequest.FailingGatingChecks
+// enumeration's ReviewBlockingChecks, the route reads the checks live. Both
+// apply externalVerdictRedHead to the same PullRequest.ReviewBlockingChecks
 // rule, so a head the lane withholds as red is one the route refuses until
 // its checks change, and the next enumeration lifts the withhold.
 func (c *Client) ExternalVerdictHeadRefusal(login string, e ReviewQueueEntry) (ExternalVerdictStatus, bool) {
@@ -91,15 +91,20 @@ func reviewQueueStageOutOfReview(s stagelabels.Stage) bool {
 // outside the review lane (reviewQueueStageOutOfReview), and names that stage
 // ("072-returned-to-contributor"). A PR the engine has not staged yet
 // (Stage nil: the engine is off, or has not seen the PR) is still reviewable,
-// as is one whose recorded stage is not in the current stage table.
+// as is one whose recorded stage is not in the current stage table. So is one
+// parked only because a hive bot signed off a commit
+// (LaneReasonHiveSignoffAttribution, alone or as the lane a stalled adoption
+// stopped on): that asks nothing about the change itself
+// (hivecommons/hive#27633).
 func (e ReviewQueueEntry) OutOfReviewStage() (string, bool) {
 	if e.Stage == nil {
 		return "", false
 	}
 	name := strings.TrimSpace(e.Stage.Stage)
+	signoffOnly := stagelabels.AbandonBlocker(e.Stage.Reason) == stagelabels.LaneReasonHiveSignoffAttribution
 	for _, d := range stagelabels.Table {
 		if d.Stage.String() == name {
-			return name, reviewQueueStageOutOfReview(d.Stage)
+			return name, reviewQueueStageOutOfReview(d.Stage) && !signoffOnly
 		}
 	}
 	return "", false
