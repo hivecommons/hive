@@ -287,8 +287,13 @@ type Dependencies struct {
 	RefreshFunc           func()
 	PersistFunc           func()
 	SkipReloadFunc        func()
-	ReInitFunc            func()
-	EnumerateFunc         func()
+	// ReloadConfigFromDiskFunc replaces the in-memory config with what is on
+	// disk. The settings write guard calls it after a save that did not
+	// land, so the next read shows the stored value rather than the one that
+	// was asked for (#27678). Nil means nothing is reloaded.
+	ReloadConfigFromDiskFunc func() error
+	ReInitFunc               func()
+	EnumerateFunc            func()
 	// OnACMMLevelChanged is called after an in-process runtime level change
 	// has been persisted/applied. Nil means no live component needs to react.
 	OnACMMLevelChanged func(prev, next int)

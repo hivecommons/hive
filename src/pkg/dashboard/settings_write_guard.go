@@ -1,0 +1,515 @@
+package dashboard
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// Settings write guard (hivecommons/hive#27678).
+//
+// The Settings page showed "Configuration saved" whenever every request
+// answered 2xx, and most settings handlers answered 2xx whether or not the
+// write reached the file the hive boots from: a failed save was logged and
+// the in-memory value was returned. A save refused because another instance
+// rewrote the config file during a rolling restart was therefore reported as
+// saved, and the reload that followed put the old value back.
+//
+// This guard sits in front of every settings write route and makes the answer
+// honest, without each of the ~100 handlers having to do it:
+//
+//   - before the handler runs, a write is refused when this instance is
+//     shutting down, when another hive instance is running against the same
+//     data directory, or when the config file was changed on disk by someone
+//     else. Nothing is changed in memory in those cases;
+//   - after the handler runs, a 2xx answer is replaced by an error when the
+//     save it made failed, or when the file the next boot reads does not hold
+//     what was just written. The config is then re-read from disk, so the
+//     next read shows what is stored, not what was asked for;
+//   - request fields the handler's body type does not know are reported in a
+//     response header, so the page can say which setting was not applied.
+const (
+	// settingsSavedHeader says what the write did to the persisted config:
+	// settingsSavedDurable when a save was made and read back from the boot
+	// source, settingsSavedUnverified when the handler made no save of the
+	// main config that the guard could check (nothing to save, or a write
+	// to another file).
+	settingsSavedHeader     = "X-Hive-Settings-Saved"
+	settingsSavedDurable    = "durable"
+	settingsSavedUnverified = "unverified"
+	// settingsUnappliedHeader lists, comma separated, the request fields the
+	// handler does not know and therefore did not apply.
+	settingsUnappliedHeader = "X-Hive-Settings-Unapplied"
+
+	settingsCodeRestarting    = "hive_restarting"
+	settingsCodeChangedOnDisk = "settings_changed_on_disk"
+	settingsCodeNotSaved      = "settings_not_saved"
+
+	settingsRestartingMessage = "The hive is restarting. Changes cannot be saved right now."
+
+	settingsWritePathPrefix = "/api/config/"
+	settingsHiveIDPath      = "/api/hive-id"
+)
+
+// settingsWriteState is what one guarded request learns while it is served.
+type settingsWriteState struct {
+	mu      sync.Mutex
+	saves   int
+	saveErr error
+	unknown []string
+}
+
+func (st *settingsWriteState) noteSave(err error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.saves++
+	if err != nil && st.saveErr == nil {
+		st.saveErr = err
+	}
+}
+
+func (st *settingsWriteState) noteUnknown(fields []string) {
+	if len(fields) == 0 {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.unknown = append(st.unknown, fields...)
+}
+
+func (st *settingsWriteState) snapshot() (saves int, saveErr error, unknown []string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.saves, st.saveErr, append([]string(nil), st.unknown...)
+}
+
+type settingsWriteStateKey struct{}
+
+func settingsWriteStateFrom(ctx context.Context) *settingsWriteState {
+	st, _ := ctx.Value(settingsWriteStateKey{}).(*settingsWriteState)
+	return st
+}
+
+// settingsWriteRuntime is the guard's per-server state: the guarded requests
+// being served right now. A config save made while one is in flight is
+// recorded against it. No lock is held across a handler, so a handler that
+// calls another settings route in-process cannot deadlock; with two guarded
+// requests in flight a failed save is recorded against both, which errs
+// towards "not saved".
+type settingsWriteRuntime struct {
+	mu     sync.Mutex
+	active map[*settingsWriteState]struct{}
+}
+
+func (rt *settingsWriteRuntime) begin(st *settingsWriteState) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.active == nil {
+		rt.active = map[*settingsWriteState]struct{}{}
+	}
+	rt.active[st] = struct{}{}
+}
+
+func (rt *settingsWriteRuntime) end(st *settingsWriteState) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	delete(rt.active, st)
+}
+
+func (rt *settingsWriteRuntime) inFlight() []*settingsWriteState {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	out := make([]*settingsWriteState, 0, len(rt.active))
+	for st := range rt.active {
+		out = append(out, st)
+	}
+	return out
+}
+
+// noteSettingsSave records the outcome of a config save for the guarded
+// requests in flight, if any. Called by saveConfigWith for every save a
+// handler makes.
+func (s *Server) noteSettingsSave(err error) {
+	for _, st := range s.settingsWrite.inFlight() {
+		st.noteSave(err)
+	}
+}
+
+// isSettingsWrite reports whether r changes a setting: any non-read method
+// under /api/config/, and the hive id.
+func isSettingsWrite(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodPut, http.MethodPatch, http.MethodPost, http.MethodDelete:
+	default:
+		return false
+	}
+	return strings.HasPrefix(r.URL.Path, settingsWritePathPrefix) || r.URL.Path == settingsHiveIDPath
+}
+
+// settingsWriteStatus is the "settings_write" block of GET
+// /api/config/governor: whether a settings save can be accepted right now,
+// and if not, why. The Settings page shows Message at its top and disables
+// Save while Writable is false.
+type settingsWriteStatus struct {
+	Writable bool   `json:"writable"`
+	Code     string `json:"code,omitempty"`
+	Message  string `json:"message,omitempty"`
+	// ReadOnly lists settings whose value is fixed outside the dashboard
+	// (an environment variable), with the reason, so the page can show the
+	// control as read-only instead of accepting an edit that the next load
+	// would undo.
+	ReadOnly []settingsReadOnly `json:"read_only"`
+}
+
+// settingsReadOnly names one control by the section and key the Settings
+// page saves it under.
+type settingsReadOnly struct {
+	Section string `json:"section"`
+	Key     string `json:"key"`
+	Reason  string `json:"reason"`
+}
+
+// settingsWriteBlock is why a settings write cannot be accepted.
+type settingsWriteBlock struct {
+	status  int
+	code    string
+	message string
+}
+
+// settingsWriteBlocked returns why this instance must not accept a settings
+// write, or nil when it may.
+func (s *Server) settingsWriteBlocked() *settingsWriteBlock {
+	s.servingMu.RLock()
+	shuttingDown := s.shuttingDown
+	s.servingMu.RUnlock()
+	if shuttingDown {
+		return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsRestartingMessage}
+	}
+	if s.audit != nil {
+		if peer, alive := s.audit.otherInstance(time.Now()); alive {
+			if s.logger != nil {
+				s.logger.Info("settings write not accepted: another hive instance is running against the same data directory", "instance", peer)
+			}
+			return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsRestartingMessage}
+		}
+	}
+	if s.deps != nil && s.deps.Config != nil {
+		if path, changed := s.deps.Config.ChangedOnDisk(); changed {
+			s.reloadConfigFromDisk("settings write refused: " + filepath.Base(path) + " changed on disk")
+			return &settingsWriteBlock{http.StatusConflict, settingsCodeChangedOnDisk,
+				"Not saved: the settings file was changed outside this hive instance since it was last read. The settings are being read again; reopen Settings and retry."}
+		}
+	}
+	return nil
+}
+
+// settingsWriteStatus builds the status block for the Settings page.
+func (s *Server) settingsWriteStatus() settingsWriteStatus {
+	out := settingsWriteStatus{Writable: true, ReadOnly: s.settingsReadOnlyControls()}
+	if block := s.settingsWriteBlocked(); block != nil {
+		out.Writable = false
+		out.Code = block.code
+		out.Message = block.message
+	}
+	return out
+}
+
+// settingsReadOnlyControls lists the Settings controls whose value an
+// environment variable re-applies on every config load, so a dashboard edit
+// would be undone by the next reload or restart.
+func (s *Server) settingsReadOnlyControls() []settingsReadOnly {
+	out := []settingsReadOnly{}
+	if v := strings.TrimSpace(os.Getenv(config.DiscordRFCChannelIDEnvVar)); v != "" {
+		out = append(out, settingsReadOnly{
+			Section: "notifications",
+			Key:     "discordRfcChannelId",
+			Reason:  "Set by the " + config.DiscordRFCChannelIDEnvVar + " environment variable, which is applied again on every config load. Change it in the deployment, not here.",
+		})
+	}
+	return out
+}
+
+// reloadConfigFromDisk asks the process to replace the in-memory config with
+// what is on disk. Used after a save that did not land, so reads show the
+// stored value.
+func (s *Server) reloadConfigFromDisk(why string) {
+	if s.deps == nil || s.deps.ReloadConfigFromDiskFunc == nil {
+		return
+	}
+	if err := s.deps.ReloadConfigFromDiskFunc(); err != nil && s.logger != nil {
+		s.logger.Warn("config could not be re-read from disk", "why", why, "error", err)
+	}
+}
+
+// guardSettingsWrites wraps next with the settings write guard. Requests
+// that are not settings writes pass straight through.
+func (s *Server) guardSettingsWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isSettingsWrite(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if block := s.settingsWriteBlocked(); block != nil {
+			writeSettingsError(w, block.status, block.code, block.message, nil)
+			return
+		}
+
+		st := &settingsWriteState{}
+		rec := newSettingsResponseBuffer()
+		s.settingsWrite.begin(st)
+		func() {
+			defer s.settingsWrite.end(st)
+			next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), settingsWriteStateKey{}, st)))
+		}()
+
+		saves, saveErr, unknown := st.snapshot()
+		sort.Strings(unknown)
+		if rec.succeeded() {
+			if saveErr == nil && saves > 0 && s.deps != nil && s.deps.Config != nil {
+				saveErr = s.deps.Config.VerifyPersisted()
+			}
+			if saveErr != nil {
+				if s.logger != nil {
+					s.logger.Error("settings write answered as not saved: the config did not reach the boot source",
+						"method", r.Method, "path", r.URL.Path, "error", saveErr)
+				}
+				s.reloadConfigFromDisk("settings save did not land")
+				status, code := http.StatusInternalServerError, settingsCodeNotSaved
+				msg := "Not saved: the change could not be written to the config file the hive starts from (" + saveErr.Error() + "). The stored settings are unchanged."
+				if errors.Is(saveErr, config.ErrConfigChangedOnDisk) {
+					status, code = http.StatusConflict, settingsCodeChangedOnDisk
+					msg = "Not saved: the settings file was changed outside this hive instance while the change was being saved. The settings are being read again; reopen Settings and retry."
+				}
+				writeSettingsError(w, status, code, msg, unknown)
+				return
+			}
+		}
+
+		header := w.Header()
+		for k, vals := range rec.header {
+			header[k] = vals
+		}
+		if rec.succeeded() {
+			if saves > 0 {
+				header.Set(settingsSavedHeader, settingsSavedDurable)
+			} else {
+				header.Set(settingsSavedHeader, settingsSavedUnverified)
+			}
+		}
+		if len(unknown) > 0 {
+			header.Set(settingsUnappliedHeader, strings.Join(unknown, ","))
+		}
+		w.WriteHeader(rec.statusCode())
+		_, _ = w.Write(rec.body.Bytes()) // the client going away is not an error to report
+	})
+}
+
+// writeSettingsError answers a refused or failed settings write. The body
+// keeps jsonError's shape (ok, error) and adds a machine-readable code.
+func writeSettingsError(w http.ResponseWriter, status int, code, msg string, unknown []string) {
+	w.Header().Set("Content-Type", "application/json")
+	if len(unknown) > 0 {
+		w.Header().Set(settingsUnappliedHeader, strings.Join(unknown, ","))
+	}
+	w.WriteHeader(status)
+	body := map[string]interface{}{"ok": false, "error": msg, "code": code}
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		logEncodeFailure("settings write error encode failed", err)
+	}
+}
+
+// settingsResponseBuffer holds a handler's answer until the guard has checked
+// that the save behind it landed.
+type settingsResponseBuffer struct {
+	header http.Header
+	body   bytes.Buffer
+	status int
+}
+
+func newSettingsResponseBuffer() *settingsResponseBuffer {
+	return &settingsResponseBuffer{header: http.Header{}}
+}
+
+func (b *settingsResponseBuffer) Header() http.Header { return b.header }
+
+func (b *settingsResponseBuffer) WriteHeader(status int) {
+	if b.status == 0 {
+		b.status = status
+	}
+}
+
+func (b *settingsResponseBuffer) Write(p []byte) (int, error) {
+	if b.status == 0 {
+		b.status = http.StatusOK
+	}
+	return b.body.Write(p)
+}
+
+func (b *settingsResponseBuffer) statusCode() int {
+	if b.status == 0 {
+		return http.StatusOK
+	}
+	return b.status
+}
+
+func (b *settingsResponseBuffer) succeeded() bool {
+	code := b.statusCode()
+	return code >= http.StatusOK && code < http.StatusMultipleChoices
+}
+
+// otherInstance reports whether another hive process is running against the
+// same data directory, from the audit writer lease (audit_writer_lease.go):
+// a fresh lease held by someone else, or a fresh spill file that is not this
+// process's own. Both are kept fresh by a live process every
+// auditLeaseRenewInterval and judged over auditLeaseTTL, which is sized for
+// the NFS attribute cache. A log with no path (no data directory) has no
+// peers.
+func (a *AuditLog) otherInstance(now time.Time) (id string, alive bool) {
+	if a == nil {
+		return "", false
+	}
+	a.mu.Lock()
+	logPath, me := a.logPath, a.writerID
+	a.mu.Unlock()
+	if logPath == "" {
+		return "", false
+	}
+	if cur, ok := readAuditLease(auditLeasePath(logPath)); ok && cur.Holder != me && now.Sub(cur.Renewed) < auditLeaseTTL {
+		return cur.Holder, true
+	}
+	matches, err := filepath.Glob(auditSpillGlob(logPath))
+	if err != nil {
+		return "", false
+	}
+	mine := auditSpillPath(logPath, me)
+	for _, m := range matches {
+		if m == mine {
+			continue
+		}
+		if fi, err := os.Stat(m); err == nil && now.Sub(fi.ModTime()) < auditLeaseTTL {
+			return filepath.Base(m), true
+		}
+	}
+	return "", false
+}
+
+var (
+	jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+	rawMessageType      = reflect.TypeOf(json.RawMessage(nil))
+)
+
+// unknownJSONFields returns the dotted paths of the object keys in data that
+// the Go type target would silently drop when decoded with encoding/json.
+// Types that decode themselves (json.Unmarshaler, json.RawMessage) and
+// interface values accept anything and are not descended into.
+func unknownJSONFields(data []byte, target reflect.Type) []string {
+	var doc interface{}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	var out []string
+	walkUnknownJSON(doc, target, "", &out)
+	return out
+}
+
+func walkUnknownJSON(doc interface{}, t reflect.Type, path string, out *[]string) {
+	if t == nil || doc == nil {
+		return
+	}
+	for t.Kind() == reflect.Pointer {
+		if t.Implements(jsonUnmarshalerType) {
+			return
+		}
+		t = t.Elem()
+	}
+	if t == rawMessageType || t.Implements(jsonUnmarshalerType) || reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+		return
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		obj, ok := doc.(map[string]interface{})
+		if !ok {
+			return
+		}
+		fields := jsonStructFields(t)
+		for key, val := range obj {
+			ft, known := fields[strings.ToLower(key)]
+			if !known {
+				*out = append(*out, joinJSONPath(path, key))
+				continue
+			}
+			walkUnknownJSON(val, ft, joinJSONPath(path, key), out)
+		}
+	case reflect.Map:
+		obj, ok := doc.(map[string]interface{})
+		if !ok {
+			return
+		}
+		for key, val := range obj {
+			walkUnknownJSON(val, t.Elem(), joinJSONPath(path, key), out)
+		}
+	case reflect.Slice, reflect.Array:
+		list, ok := doc.([]interface{})
+		if !ok {
+			return
+		}
+		for _, val := range list {
+			walkUnknownJSON(val, t.Elem(), path, out)
+		}
+	}
+}
+
+func joinJSONPath(path, key string) string {
+	if path == "" {
+		return key
+	}
+	return path + "." + key
+}
+
+// jsonStructFields maps the lower-cased JSON name of every field
+// encoding/json would fill in t to its type, including the fields of
+// embedded structs. Matching is case-insensitive, as encoding/json's is.
+func jsonStructFields(t reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		tag := f.Tag.Get("json")
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "-" && !strings.Contains(tag, ",") {
+			continue
+		}
+		if f.Anonymous && name == "" {
+			et := f.Type
+			for et.Kind() == reflect.Pointer {
+				et = et.Elem()
+			}
+			if et.Kind() == reflect.Struct {
+				for k, v := range jsonStructFields(et) {
+					if _, taken := out[k]; !taken {
+						out[k] = v
+					}
+				}
+				continue
+			}
+		}
+		if !f.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		out[strings.ToLower(name)] = f.Type
+	}
+	return out
+}

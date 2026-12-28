@@ -251,6 +251,7 @@ js/config-event-triggers.js
 js/config-sentinel.js
 js/compliance.js
 js/config-helpers.js
+js/config-save.js
 js/linear-repos-save.js
 js/chat.js
 js/gh-auth.js

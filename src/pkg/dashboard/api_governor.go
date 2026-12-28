@@ -343,6 +343,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			"attributionTrailer": cfg.Governor.AttributionTrailerEnabled(),
 		},
 		"general_advanced": s.generalAdvancedSectionResponse(cfg),
+		// Whether a settings save can be accepted right now, and the controls
+		// an environment variable makes read-only (#27678).
+		"settings_write": s.settingsWriteStatus(),
 		"hub": map[string]interface{}{
 			"enabled": cfg.Hub.Enabled,
 			// namespace is read-only, runtime-derived display info (never

@@ -147,9 +147,10 @@ type Server struct {
 	etagEvictions etagEvictionWindow
 
 	nativeQueueTracker  nativeQueueTrackerRuntime
-	ask                 askRuntime         // Ask AI help asker, built on first use (#19183)
-	buzzsaw             buzzsawRuntime     // Buzzsaw CI panel cache (#24523)
-	consoleDiag         consoleDiagRuntime // contributor console diagnostics store, opened on first use (#22612)
+	settingsWrite       settingsWriteRuntime // settings write guard (settings_write_guard.go, #27678)
+	ask                 askRuntime           // Ask AI help asker, built on first use (#19183)
+	buzzsaw             buzzsawRuntime       // Buzzsaw CI panel cache (#24523)
+	consoleDiag         consoleDiagRuntime   // contributor console diagnostics store, opened on first use (#22612)
 	integration         integrationRuntime
 	webhookSigWarnMu    sync.Mutex     // guards webhookSigWarnAt
 	webhookSigWarnAt    time.Time      // last WARN for a bad webhook signature (#22759)
@@ -2409,6 +2410,15 @@ func (s *Server) SetSkipReloadFunc(fn func()) {
 	}
 }
 
+// SetReloadConfigFromDiskFunc sets the callback the settings write guard uses
+// to replace the in-memory config with what is on disk after a save that did
+// not land (#27678).
+func (s *Server) SetReloadConfigFromDiskFunc(fn func() error) {
+	if s.deps != nil {
+		s.deps.ReloadConfigFromDiskFunc = fn
+	}
+}
+
 func (s *Server) registerCoreRoutes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/health/deep", s.handleHealthDeep)
@@ -2691,6 +2701,9 @@ func isSessionTerminalRequest(r *http.Request) bool {
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	// Every settings write passes the write guard: a save either reaches the
+	// file the hive boots from or is answered as an error (#27678).
+	guarded := s.guardSettingsWrites(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		frameAncestors := "'none'"
 		snapshotAllowlist := false
@@ -2796,7 +2809,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Content-Security-Policy",
 			"default-src 'self'; "+scriptDirectives+"; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' ws: wss:"+gaConnect+"; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors "+frameAncestors)
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		next.ServeHTTP(w, r)
+		guarded.ServeHTTP(w, r)
 	})
 }
 
