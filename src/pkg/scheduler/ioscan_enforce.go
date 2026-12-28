@@ -572,14 +572,28 @@ const classifierFixHintOpenError = "check the ioscan classifier endpoint and mod
 // saved there reaches the classifier on its next call (#21057).
 const classifierFixHintAuth = "the ioscan classifier endpoint rejected its API key: check the key of the endpoint it uses (governor.trajectory api_key_file/api_key_env, governor.litellm, or the gateway in Settings → Model Gateways)"
 
+// classifierFixHintTimeout is the hint when the model endpoint did not
+// answer within the request timeout (error_reason=timeout): the endpoint is
+// configured and was called, so telling the operator to check the model is
+// served misleads; the request timeout and the verdict length are what to
+// fix. ioscan.classifier.timeout_s bounds one endpoint request (default
+// 20s, at most 300s, #20784) and reasoning_effort: none shortens verdicts
+// (#23258). It names neither fail mode, so it fits both. The CLI backend
+// keeps its own fixed call timeout, hence "for a model endpoint"
+// (#27514).
+const classifierFixHintTimeout = "the ioscan classifier model did not answer within the request timeout: raise ioscan.classifier.timeout_s (default 20s, at most 300s) for a model endpoint, or set ioscan.classifier.reasoning_effort: none to shorten verdicts, or check the model's latency at the inference gateway (governor.trajectory/litellm, ioscan.classifier.model)"
+
 // classifierErrorFixHint is the fix hint for classifier error err: the key
-// hint for a refused credential, else fallback. It reads the underlying
-// reason, so a string skipped because a 401/403 stopped the pass
-// (pass_stopped) still points at the key.
+// hint for a refused credential, the timeout hint for a request that timed
+// out, else fallback. It reads the underlying reason, so a string skipped
+// because a 401/403 or a timeout stopped the pass (pass_stopped) still
+// points at the key or the timeout.
 func classifierErrorFixHint(err error, fallback string) string {
 	switch ioscan.ClassifierErrorReason(err) {
 	case "http_401", "http_403":
 		return classifierFixHintAuth
+	case "timeout":
+		return classifierFixHintTimeout
 	}
 	return fallback
 }

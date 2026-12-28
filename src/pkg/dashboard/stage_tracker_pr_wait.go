@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 )
 
 // A waiting pull request has an owner and a deadline (hivecommons/hive#27329).
@@ -99,6 +100,9 @@ type prWaitFacts struct {
 	offerLimit, recheck time.Duration
 	// clock is the adoption clock (governor.labels.stage).
 	clock stageTrackerAdoptionClock
+	// draftTakeoverOff: the hive takes no contributor's draft over
+	// (config.HubConfig.DraftTakeoverEnabled).
+	draftTakeoverOff bool
 }
 
 // stageTrackerPRWaits reports the rows the invariant is about: a pull request
@@ -173,8 +177,8 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 // stageTrackerPRWaitContributor fills the two contributor states: the row
 // waits for its author, and the adoption clock says until when. A pull
 // request the engine already runs a clock on (presence.adopt_at) keeps that
-// time. A draft, which the engine does not classify, is given the same clock
-// counted from when it last moved.
+// time. A draft is not nudged, so its clock counts from when it last moved: the
+// time the engine itself takes it over at (automerge.DraftAdoption).
 func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft bool, quiet time.Time, f prWaitFacts, out *StageTrackerPRWait) {
 	p := it.Presence
 	online := p != nil && p.Kind == presenceKindClanker && p.State == presenceStateOnline
@@ -200,6 +204,21 @@ func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft boo
 		out.Deadline = &at
 		return
 	}
+	if draft {
+		if f.draftTakeoverOff {
+			// As with adoption off: no takeover will come, so no deadline.
+			out.Then = "nothing: the hive takes a draft over in the simple workflow only (hub.workflow_mode), while hub.pr_wait_own_draft_idle is on"
+			return
+		}
+		presence := automerge.ContributorPresence{Registered: registered, Online: online}
+		if p != nil && p.LastSeen != nil {
+			presence.LastSeen = *p.LastSeen
+		}
+		if v := automerge.DraftAdoption(nonEmpty(it.Head, "draft"), quiet, f.clock.AdoptionClock, f.now, presence, true); v.Running {
+			out.Deadline = &v.At
+		}
+		return
+	}
 	wait := orDefault(f.clock.AdoptAfterUnregistered, config.DefaultAdoptAfterUnregistered)
 	switch {
 	case online:
@@ -222,6 +241,7 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	}
 	f.offerLimit, f.recheck = s.deps.Config.Hub.EffectivePRWaitOfferLimit(), s.deps.Config.Hub.EffectivePRWaitRecheck()
 	f.clock = s.stageTrackerAdoptionClock()
+	f.draftTakeoverOff = !s.deps.Config.Hub.DraftTakeoverEnabled()
 	if !s.simpleWorkflow() {
 		// The own-draft offer is the simple workflow's lane (detailed mode
 		// offers no draft), so pr_wait must not name an offer that does not

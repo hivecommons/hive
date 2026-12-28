@@ -281,7 +281,7 @@ func TestPRModelsSummaryParityAcrossSurfaces(t *testing.T) {
 	}
 	governor := read(s.handleGovernorPRModels, "/api/governor/pr-models?window=7d&view=summary")
 	knobs := read(s.handleGovernorPRModels, "/api/governor/pr-models?window=7d&view=summary&min_sample=100&sort=adjusted&failures=all")
-	operations := read(s.handleContributeEffectiveModels, "/api/contribute/effective-models?window=7d&view=summary&filter=hive")
+	operations := read(s.handleContributeEffectiveModels, "/api/contribute/effective-models?window=7d&view=summary")
 	var g, k, o governorPRModelsSummary
 	for _, pair := range []struct {
 		b []byte

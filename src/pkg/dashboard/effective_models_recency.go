@@ -99,8 +99,8 @@ func addEffectiveRecencyWeights(runStats map[string]*effectiveRunStats, runs []T
 		}
 		w := effectiveRecencyWeight(ts, now, halfLife)
 		// A rework record (#24302) weighs only the rework factor: the
-		// rework runs whose push GitHub confirmed (#25017), and those that
-		// pushed nothing.
+		// rework runs that pushed or missed a fix (reworkPushKnown), and
+		// those that missed one.
 		if isFixTaskRun(rec) {
 			if reworkPushKnown(rec) {
 				st.wReworkRuns += w

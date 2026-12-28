@@ -28,9 +28,9 @@ func (s *Server) prModelsAttributedPRs(actionable *ghpkg.ActionableResult) ([]gh
 	return mergeAttributedPRHistory(live, stored), cov
 }
 
-// mergeAttributedPRHistory appends stored-only PRs and fills difficulty inputs
-// missing on live merged PRs. Live records still own the current state and
-// any labels or diff size the listing supplied.
+// mergeAttributedPRHistory appends stored-only PRs and fills the issue grade
+// and difficulty inputs missing on live PRs. Live records still own the
+// current state and any grade, labels or diff size the listing supplied.
 func mergeAttributedPRHistory(live, stored []ghpkg.PullRequest) []ghpkg.PullRequest {
 	if len(stored) == 0 {
 		return live
@@ -45,6 +45,10 @@ func mergeAttributedPRHistory(live, stored []ghpkg.PullRequest) []ghpkg.PullRequ
 		key := effectivePRKey(effectivePRRepo(pr), pr.Number)
 		if i, ok := seen[key]; ok {
 			current := &out[i]
+			// The live scan grades a PR's issue only while both are open.
+			if current.IssueQuality == "" {
+				current.IssueQuality = pr.IssueQuality
+			}
 			if !current.MergedAt.IsZero() && !pr.MergedAt.IsZero() {
 				if current.Labels == nil {
 					current.Labels = pr.Labels

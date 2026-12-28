@@ -57,7 +57,7 @@ const src = [
   pick(/function governorPRModelPRListHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRListHtml'),
   'let govPRModelReworkSort = { key: "", dir: "desc" };',
   // These tests read the detailed table, behind Detailed analysis (#22628).
-  'let govPRModelsDetailed = true; const governorPRModelsSummaryCounts = () => ""; const governorPRModelsSummaryCurrent = () => null; const governorPRModelsSummaryHtml = () => "";',
+  'let govPRModelsDetailed = true; const governorPRModelsSummaryCounts = () => ""; const governorPRModelsSummaryCurrent = () => null; const governorPRModelsSummaryHtml = () => "", governorPRModelsSourceHtml = () => "", governorPRModelsSourceQuery = () => "";',
   pick(/const GOV_PR_REWORK_COLUMNS = \[[\s\S]*?(?=\n    function renderGovernorPRModelsTile\()/, 'rework table'),
   // Minimum sample and grouping (#22320).
   pick(/    \/\/ PRs by model: minimum sample and grouping \(#22320\)[\s\S]*?function governorPRModelsSampleNoteHtml\(data\) \{[\s\S]*?\n    \}\n/, 'minimum sample controls'),

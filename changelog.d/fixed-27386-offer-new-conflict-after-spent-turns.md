@@ -1,1 +1,0 @@
-- A pull request the hive parked after 5 worker turns is offered to workers again when it starts to conflict with its base afterwards, instead of waiting for a person to send it back. ([#27386](https://github.com/hivecommons/hive/issues/27386))
