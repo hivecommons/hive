@@ -64,6 +64,8 @@ func TestQuorumPodEnvPassesOnlyListedSettings(t *testing.T) {
 			"QUORUM_ZOOM_HOSTED_DOMAINS=",
 			"QUORUM_NOISE_SUPPRESSION=",
 			"QUORUM_SOMETHING_NEW=unreviewed",
+			"QUORUM_MAX_MEETINGS=3",
+			"QUORUM_EGRESS_PROXY=http://user:secret@proxy.example:3128",
 			"QUORUM_VEXA_API_KEY=literal-secret",
 			"QUORUM_TTS_TOKEN_FILE=/data/secret",
 			"HTTP_PROXY=http://127.0.0.1:3128",
@@ -73,6 +75,7 @@ func TestQuorumPodEnvPassesOnlyListedSettings(t *testing.T) {
 	want := `[{"name":"QUORUM_CHAT_MAX_CHARS","value":"1500"},` +
 		`{"name":"QUORUM_JOIN_NOTICE","value":"off"},` +
 		`{"name":"QUORUM_LISTEN","value":"0.0.0.0:8477"},` +
+		`{"name":"QUORUM_MAX_MEETINGS","value":"3"},` +
 		`{"name":"QUORUM_TOKEN_FILE","value":"/etc/quorum/token"},` +
 		`{"name":"QUORUM_ZOOM_HOSTED_DOMAINS","value":""}]`
 	if got != want {
