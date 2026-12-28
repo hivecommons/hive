@@ -90,7 +90,9 @@ Because in-pod agents cannot read it, run the step agent in the sandbox Job runt
 2. Materialize it as a Secret (by hand, or through an `ExternalSecret` as above), for example
    `jenkins-creds` with keys `JENKINS_USER` and `JENKINS_TOKEN`.
 3. Name the Secret on the agent: `sandbox.job.env_from_secrets: [bob-api, jenkins-creds]`.
-   **Verified in code**: names only, other forms are refused by the config API.
+   **Verified in code**: names only, other forms are refused by the config API. List the same
+   Secrets in the namespace annotation `hivecommons.dev/sandbox-job-secrets`, or the Job admission
+   policy refuses the kick (see [sandbox isolation](sandbox-isolation.md)).
 4. The step prompt refers to the environment variables by name and never contains the value.
    The credential belongs to that workload, and anything in the Job's environment is visible to
    the agent, so keep the token narrowly scoped.

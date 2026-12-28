@@ -92,7 +92,7 @@ func TestCopyAdmissionProbeIsADryRunThePolicyMustDeny(t *testing.T) {
 }
 
 // TestCopyAdmissionPassExpires: a cached pass is trusted only for
-// copyAdmissionRecheckInterval. After that the next check probes again, so a
+// admissionRecheckInterval. After that the next check probes again, so a
 // policy removed while hive runs refuses copy mode without a restart.
 func TestCopyAdmissionPassExpires(t *testing.T) {
 	api := newFakeAPI()
@@ -104,7 +104,7 @@ func TestCopyAdmissionPassExpires(t *testing.T) {
 	if err := l.VerifyCopyAdmission(context.Background()); err != nil {
 		t.Fatalf("first check: %v", err)
 	}
-	now = now.Add(copyAdmissionRecheckInterval - time.Second)
+	now = now.Add(admissionRecheckInterval - time.Second)
 	if err := l.VerifyCopyAdmission(context.Background()); err != nil {
 		t.Fatal(err)
 	}
