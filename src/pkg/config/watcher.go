@@ -38,6 +38,12 @@ const configMapDataLink = "..data"
 // armed on every save and consumed by whichever reload fired next, so an
 // operator edit landing within the debounce window of a save (or after a
 // save whose own event never arrived) was swallowed.
+//
+// A reload also never reads while this process is itself saving: a save
+// spans several file writes, and bytes read half way through it are a
+// mixture that used to be taken for an outside edit (#27780). reload
+// brackets its reads with BeginConfigRead/Clear and reschedules when a save
+// overlapped them.
 type Watcher struct {
 	path     string
 	extra    []string
@@ -227,18 +233,39 @@ func (w *Watcher) ownWritesOnly() bool {
 }
 
 func (w *Watcher) reload() {
-	if w.ownWritesOnly() {
+	// Never read the config files while this process is in the middle of
+	// saving them (hivecommons/hive#27780). A save rewrites its layer files
+	// one after another, and on a slow volume that takes longer than the
+	// debounce waits: the half-finished save was then taken for an outside
+	// edit, the previous values were loaded as a "reload", and once that
+	// reload was applied it put every setting saved in the meantime back to
+	// its older value. A read that was not clear of a save is thrown away
+	// and tried again after the debounce.
+	epoch := BeginConfigRead()
+	if !epoch.Clear() {
+		w.scheduleReload()
+		return
+	}
+	own := w.ownWritesOnly()
+	var cfg *Config
+	var err error
+	if !own {
+		// Load the seed AND re-apply the dashboard overlay, mirroring the
+		// entrypoint's boot merge. A raw Load(w.path) would drop runtime-reconciled
+		// agent fields (kick_template/mode/model persisted to the overlay by
+		// ApplyPack) whenever a ConfigMap remount rewrites the seed and fires this
+		// watcher — silently reverting a hive's agents to their provision-time
+		// (lower-ACMM) behavior.
+		cfg, err = LoadWithDashboardOverlay(w.path)
+	}
+	if !epoch.Clear() {
+		w.scheduleReload()
+		return
+	}
+	if own {
 		w.logger.Debug("config reload skipped: the files hold this process's own last save", "path", w.path)
 		return
 	}
-
-	// Load the seed AND re-apply the dashboard overlay, mirroring the
-	// entrypoint's boot merge. A raw Load(w.path) would drop runtime-reconciled
-	// agent fields (kick_template/mode/model persisted to the overlay by
-	// ApplyPack) whenever a ConfigMap remount rewrites the seed and fires this
-	// watcher — silently reverting a hive's agents to their provision-time
-	// (lower-ACMM) behavior.
-	cfg, err := LoadWithDashboardOverlay(w.path)
 	if err != nil {
 		w.logger.Warn("config reload failed", "path", w.path, "error", err)
 		return

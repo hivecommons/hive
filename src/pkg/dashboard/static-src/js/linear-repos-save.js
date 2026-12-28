@@ -1271,7 +1271,12 @@
         success = false;
       }
       if (success) {
-        showToast('Configuration saved', 'success');
+        // Take down the messages an earlier failed save left on screen, and
+        // say what was saved: a bare "Configuration saved" beside a stale
+        // error toast reads as if this save had failed too, and does not
+        // name the settings that were stored (hivecommons/hive#27780).
+        if (typeof settingsClearSaveErrors === 'function') settingsClearSaveErrors();
+        showToast(typeof settingsSavedMessage === 'function' ? settingsSavedMessage(dirty) : 'Configuration saved', 'success');
         if (typeof settingsNoteRestartRequired === 'function') settingsNoteRestartRequired(dirty);
         // Optimistically reflect agent-level identity fields that render
         // outside this dialog (sidebar rows, agent cards, token panel,

@@ -187,3 +187,46 @@ func TestShutdownPersistLeavesUnloadableEditUntouched(t *testing.T) {
 		t.Fatalf("in-memory repos = %v, want the boot config kept", got)
 	}
 }
+
+// hivecommons/hive#27780: a reload that was read from the files as this
+// hive's own earlier save left them, while newer saves landed before it was
+// applied, must not be applied over those saves. This is the revert the
+// issue reports: a setting changed and saved, changed back and saved, and
+// minutes later the hive wrote the older value back over every save since.
+func TestApplyPendingReload_DropsReloadOfOwnOlderWrite(t *testing.T) {
+	b, log, path := newReloadDiskBoot(t)
+
+	// The hive's first save leaves its own write on the files.
+	if err := b.cfg.Save(); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	// The watcher reads the files here (in the issue, half way through a
+	// save; any read before the next saves shows the same revert) and the
+	// reload is parked behind a governor tick.
+	stale, err := config.LoadWithDashboardOverlay(path)
+	if err != nil {
+		t.Fatalf("load stale: %v", err)
+	}
+	b.lockCfg()
+	b.submitConfigReload(stale)
+	if !strings.Contains(log.String(), "config reload deferred") {
+		t.Fatalf("reload not parked:\n%s", log.String())
+	}
+	// Newer saves land while the reload sits parked (the operator's changes
+	// through the dashboard, or the tick's own persist).
+	b.cfg.Project.Repos = []string{"repo-newer"}
+	if err := b.cfg.Save(); err != nil {
+		t.Fatalf("newer save: %v", err)
+	}
+	b.unlockCfg()
+
+	if got := b.cfg.Project.Repos; !sameStringSlice(got, []string{"repo-newer"}) {
+		t.Fatalf("in-memory repos = %v, want the newer save kept", got)
+	}
+	if got := reposOnDisk(t, path); !sameStringSlice(got, []string{"repo-newer"}) {
+		t.Fatalf("on-disk repos = %v, want the newer save kept", got)
+	}
+	if !strings.Contains(log.String(), "config reload dropped") {
+		t.Fatalf("drop not logged:\n%s", log.String())
+	}
+}

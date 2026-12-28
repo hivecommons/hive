@@ -1,6 +1,10 @@
 package main
 
-import "github.com/hivecommons/hive/pkg/config"
+import (
+	"errors"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
 
 // submitConfigReload is the config watcher's callback. The governor loop
 // holds cfgReloadMu for a whole tick (minutes on a busy spoke), so waiting
@@ -95,6 +99,11 @@ func (b *boot) saveReloadedConfig() error {
 // holds the pre-reload config, not the operator's edit. The reloaded config
 // is saved back so disk matches memory; the save arms the watcher's SkipNext
 // through the save observer, so it does not trigger another reload.
+//
+// A reload that holds only this hive's own earlier writes while newer saves
+// have landed since it was read is dropped instead (#27780): applying it
+// over those saves is what put a saved setting back to an older value
+// minutes after it was changed.
 func (b *boot) applyPendingReloadLocked() {
 	defer b.publishRequestedSweepConfigLocked()
 	if b.reloadApply == nil {
@@ -124,6 +133,18 @@ func (b *boot) applyPendingReloadLocked() {
 	if err := newCfg.ValidateQuorumPodGate(); err != nil {
 		if b.logger != nil {
 			b.logger.Error("config reload refused; keeping the running config. Correct the setting named in the error and make the config edit again", "error", err)
+		}
+		return
+	}
+	// A reload that was read before newer saves of this hive (on a slow
+	// volume, half way through one) holds only bytes this process wrote
+	// before those saves. Applying it would put every setting saved since
+	// back to an older value minutes later, so it is dropped instead
+	// (hivecommons/hive#27780). A reload holding an operator's edit is
+	// never superseded and keeps the #17467 treatment above.
+	if newCfg.ReloadSupersededByProcessWrites() {
+		if b.logger != nil {
+			b.logger.Info("config reload dropped: it holds only this hive's own earlier writes and the files have moved on to newer saves")
 		}
 		return
 	}
@@ -172,8 +193,15 @@ func (b *boot) reloadIfChangedOnDiskLocked() {
 	if !changed {
 		return
 	}
-	newCfg, err := b.loadConfigFromDisk()
+	newCfg, err := b.loadConfigFromDiskClearOfSaves()
 	if err != nil {
+		if errors.Is(err, errConfigSaveInFlight) {
+			if b.logger != nil {
+				b.logger.Info("config file changed on disk but a save was writing the files while they were read; the reload is retried on the next cycle",
+					"path", path)
+			}
+			return
+		}
 		if b.logger != nil {
 			b.logger.Warn("config file changed on disk but does not load; the persist will not overwrite it",
 				"path", path, "error", err)
@@ -188,6 +216,31 @@ func (b *boot) reloadIfChangedOnDiskLocked() {
 	if prev != next {
 		b.pendingACMM = append(b.pendingACMM, [2]int{prev, next})
 	}
+}
+
+// errConfigSaveInFlight is returned by loadConfigFromDiskClearOfSaves when a
+// save of this process kept overlapping the read (hivecommons/hive#27780):
+// the bytes on disk were a half-finished mixture of two saves and must not
+// be loaded as a reload.
+var errConfigSaveInFlight = errors.New("a config save was writing the files while they were read")
+
+// loadConfigFromDiskClearOfSaves reads the config from disk only while no
+// save of this process is writing the files. On errConfigSaveInFlight the
+// caller should try again later; a persist that follows is still safe: its
+// own save refuses to overwrite a file that holds someone else's edit.
+func (b *boot) loadConfigFromDiskClearOfSaves() (*config.Config, error) {
+	epoch := config.BeginConfigRead()
+	if !epoch.Clear() {
+		return nil, errConfigSaveInFlight
+	}
+	cfg, err := b.loadConfigFromDisk()
+	if err != nil {
+		return nil, err
+	}
+	if !epoch.Clear() {
+		return nil, errConfigSaveInFlight
+	}
+	return cfg, nil
 }
 
 func (b *boot) loadConfigFromDisk() (*config.Config, error) {

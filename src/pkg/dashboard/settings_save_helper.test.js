@@ -365,3 +365,41 @@ test('an agent dialog read leaves a restart block up; the governor read lifts it
   page.settingsNoteLoaded('governor', { settings_write: { writable: true, read_only: [] } });
   assert.strictEqual(page.settingsWriteBlockedMessage(), '');
 });
+
+// ── hivecommons/hive#27780: what the messages say, and what stays on screen ──
+
+test('a label remembered from another tab names the setting, not its raw key', () => {
+  const { page } = makePage();
+  page._settingsSave.labels['governor\u0000maxKicks'] = 'Max kicks per cycle';
+  page._settingsSave.labels['*\u0000litellmDefaultModel'] = 'Default model';
+  assert.strictEqual(page.settingsLabel('governor', 'maxKicks'), 'Max kicks per cycle');
+  assert.strictEqual(page.settingsLabel('*', 'litellmDefaultModel'), 'Default model');
+  assert.strictEqual(page.settingsLabel('governor', 'neverRendered'), 'governor: neverRendered');
+});
+
+test('the success message says what was saved', () => {
+  const { page } = makePage();
+  page._settingsSave.labels['governor\u0000maxKicks'] = 'Max kicks per cycle';
+  const msg = page.settingsSavedMessage({ governor: { maxKicks: 12 }, general: { hiveId: 'oke' } });
+  assert.strictEqual(msg, 'Configuration saved: Max kicks per cycle, general: hiveId.');
+  assert.strictEqual(page.settingsSavedMessage({}), 'Configuration saved');
+  const many = { governor: {} };
+  for (let i = 0; i < 8; i++) many.governor['k' + i] = i;
+  assert.match(page.settingsSavedMessage(many), /^Configuration saved: governor: k0, governor: k1, governor: k2, governor: k3, governor: k4 and 3 more\.$/);
+});
+
+test('a successful save takes down the failure messages an earlier save left', () => {
+  const { page, toasts } = makePage();
+  const removed = [];
+  const live = [];
+  page.showToast = (msg, type) => { const el = { msg, type, parentNode: {} }; live.push(el); return el; };
+  page.dismissToast = el => removed.push(el);
+  page.settingsSaveToast('Not saved: Max kicks per cycle. the save failed', 'error');
+  page.settingsSaveToast('Not changed: the hive still holds 10.', 'warning');
+  assert.strictEqual(live.length, 2);
+  // A toast already gone on its own is simply dropped from the record.
+  live[1].parentNode = null;
+  page.settingsClearSaveErrors();
+  assert.deepStrictEqual(removed, [live[0]], 'the still-shown failure toast is taken down');
+  assert.strictEqual(page._settingsSave.saveToasts.length, 0);
+});

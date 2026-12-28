@@ -66,10 +66,29 @@ var (
 	processWrites   = map[string]contentSum{}
 )
 
+// processWritesHistory keeps, per resolved path, the last few contents this
+// process has written there, beyond the current one in processWrites. A
+// reload read back one of them whenever it was taken between two of this
+// process's own writes — which is what tells such a reload from an
+// operator's edit (hivecommons/hive#27780): an edit never matches bytes this
+// process wrote before.
+var processWritesHistory = map[string][]contentSum{}
+
+// processWritesHistoryCap bounds each path's history: only the writes a
+// reload could still have been read from are interesting, and the map lives
+// for the process's lifetime.
+const processWritesHistoryCap = 8
+
 func recordProcessWrite(path string, sum contentSum) {
 	processWritesMu.Lock()
 	defer processWritesMu.Unlock()
-	processWrites[ResolvedConfigPath(path)] = sum
+	resolved := ResolvedConfigPath(path)
+	processWrites[resolved] = sum
+	history := append(processWritesHistory[resolved], sum)
+	if len(history) > processWritesHistoryCap {
+		history = history[len(history)-processWritesHistoryCap:]
+	}
+	processWritesHistory[resolved] = history
 }
 
 // writtenByThisProcess reports whether sum is the content this process last
@@ -79,6 +98,28 @@ func writtenByThisProcess(resolved string, sum contentSum) bool {
 	defer processWritesMu.Unlock()
 	last, ok := processWrites[resolved]
 	return ok && last == sum
+}
+
+// lastProcessWrite is the content this process last wrote to the file at the
+// resolved path, and whether it ever wrote there.
+func lastProcessWrite(resolved string) (sum contentSum, ok bool) {
+	processWritesMu.Lock()
+	defer processWritesMu.Unlock()
+	sum, ok = processWrites[resolved]
+	return sum, ok
+}
+
+// everWrittenByThisProcess reports whether sum is content this process has
+// written to the file at the resolved path at some point.
+func everWrittenByThisProcess(resolved string, sum contentSum) bool {
+	processWritesMu.Lock()
+	defer processWritesMu.Unlock()
+	for _, s := range processWritesHistory[resolved] {
+		if s == sum {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -135,6 +176,65 @@ func (c *Config) ChangedOnDisk() (path string, changed bool) {
 	defer saveMu.Unlock()
 	path, _, changed = c.changedLayerLocked()
 	return path, changed
+}
+
+// ConfigReadEpoch brackets one read of the config files from disk
+// (hivecommons/hive#27780).
+type ConfigReadEpoch struct {
+	seq     uint64
+	blocked bool
+}
+
+// BeginConfigRead captures the save state before the config files are read
+// from disk. Call it immediately before the read, and Clear after: the bytes
+// read are only usable when no save of this process was in flight at either
+// end and none started in between — otherwise they may be a half-finished
+// mixture of two saves, which must not be taken for an outside edit.
+func BeginConfigRead() ConfigReadEpoch {
+	return ConfigReadEpoch{seq: saveSeq.Load(), blocked: SavesInFlight()}
+}
+
+// Clear reports whether a read bracketed by this epoch stayed clear of this
+// process's own saves.
+func (e ConfigReadEpoch) Clear() bool {
+	if e.blocked || SavesInFlight() {
+		return false
+	}
+	return saveSeq.Load() == e.seq
+}
+
+// ReloadSupersededByProcessWrites reports whether this Config — one loaded
+// from disk as a reload candidate — holds only content this process wrote
+// earlier, while every layer file it was loaded from has since moved on to a
+// newer write of the same process (hivecommons/hive#27780).
+//
+// Such a reload can only revert those newer saves: it carries no operator
+// edit, because an edit never matches bytes this process wrote before. A
+// reload with a layer that still holds what it read, holds content this
+// process never wrote, or no longer holds this process's newest write, is
+// not superseded: it may still deliver the newest state for that layer, and
+// an operator's edit must keep winning (#17467).
+func (c *Config) ReloadSupersededByProcessWrites() bool {
+	if c == nil || c.disk == nil {
+		return false
+	}
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	superseded := false
+	for p, read := range c.disk.sums {
+		cur, ok := sumFile(p)
+		if !ok || cur == read {
+			return false
+		}
+		if !everWrittenByThisProcess(p, read) {
+			return false
+		}
+		if last, ok := lastProcessWrite(p); !ok || last != cur {
+			return false
+		}
+		superseded = true
+	}
+	return superseded
 }
 
 // refuseSaveIfChangedLocked is saveLocked's guard. Caller holds saveMu.

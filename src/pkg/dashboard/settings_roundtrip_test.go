@@ -785,14 +785,21 @@ func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 		}
 	}
 	verify := strings.Index(save, "settingsVerifySaved(dirty)")
-	toast := strings.Index(save, "showToast('Configuration saved', 'success')")
+	toast := strings.Index(save, "settingsSavedMessage(dirty) : 'Configuration saved'")
+	cleared := strings.Index(save, "settingsClearSaveErrors()")
 	if verify < 0 || toast < 0 || toast < verify {
-		t.Error("saveConfig shows \"Configuration saved\" before the stored values were read back and compared")
+		t.Error("saveConfig says what was saved only after the stored values were read back and compared")
+	}
+	if cleared < 0 || cleared > toast {
+		t.Error("saveConfig must take down earlier failure messages beside the saved message")
 	}
 	for _, want := range []string{
 		"function settingsSaveFetch(section)",
 		"async function settingsVerifySaved(dirty)",
 		"function settingsDecorateControls()",
+		"function settingsSavedMessage(dirty)",
+		"function settingsClearSaveErrors()",
+		"function settingsRememberLabels()",
 		"'Not saved: ' + labels.join(', ')",
 		"'The hive is restarting. Changes cannot be saved right now.'",
 		"'Saved, takes effect after restart'",

@@ -56,6 +56,16 @@ var saveSeq atomic.Uint64
 // reached the write stage, from any goroutine.
 func SaveSeq() uint64 { return saveSeq.Load() }
 
+// savesInFlight counts the config writes this process has started but not
+// finished: writeLocked brackets its file writes with it. A reader of the
+// config files pairs it with saveSeq (BeginConfigRead) so it never reads
+// them half way through this process's own save (hivecommons/hive#27780).
+var savesInFlight atomic.Int32
+
+// SavesInFlight reports whether one of this process's config writes is
+// between its start and its last file rename.
+func SavesInFlight() bool { return savesInFlight.Load() > 0 }
+
 var (
 	saveObserverMu sync.Mutex
 	saveObserver   func()

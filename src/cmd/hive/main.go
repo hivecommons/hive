@@ -4878,7 +4878,7 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// saved; the config is then re-read from disk so the dashboard shows the
 	// stored values, not the ones that were asked for (hivecommons/hive#27678).
 	b.dashSrv.SetReloadConfigFromDiskFunc(func() error {
-		newCfg, err := b.loadConfigFromDisk()
+		newCfg, err := b.loadConfigFromDiskClearOfSaves()
 		if err != nil {
 			return err
 		}

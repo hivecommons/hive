@@ -161,6 +161,56 @@ func TestWatcher_CancelStops(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27780: the watcher's reload must never read the config
+// files while this process is between their writes. A save rewrites its
+// layers one after another; on a slow volume the debounce fires in the
+// middle, and the half-finished save used to be taken for an outside edit:
+// the reload loaded the values from before the save and, once it was
+// applied, wrote them back over every setting saved since.
+func TestWatcher_DoesNotReadWhileSaveInFlight(t *testing.T) {
+	dir := isolateDiskStateLayers(t)
+	path := filepath.Join(dir, "hive.yaml")
+	if err := os.WriteFile(path, []byte(minimalValidYAML("before-save", "ghp_tok")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := loadForDiskStateTest(t, path)
+
+	var mu sync.Mutex
+	var delivered []string
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	w := NewWatcher(path, func(cfg *Config) {
+		mu.Lock()
+		defer mu.Unlock()
+		delivered = append(delivered, cfg.Project.Org)
+	}, logger)
+	defer w.cancelTimer()
+
+	// The save observer fires after the save has started but before it has
+	// written a single file — the moment on a slow volume where the debounce
+	// can fire. The reload it triggers runs while the save is in flight.
+	SetSaveObserver(func() { w.reload() })
+	t.Cleanup(func() { SetSaveObserver(nil) })
+
+	cfg.Project.Org = "saved-org"
+	if err := cfg.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(delivered) != 0 {
+		t.Fatalf("watcher reloaded %q from the middle of the hive's own save; that reload reverts the save once applied", delivered)
+	}
+
+	// Once the save is done, a plain reload (the rescheduled one, or one
+	// fired by a later event) must recognize the files as this process's
+	// own last write and still deliver nothing.
+	w.reload()
+	if len(delivered) != 0 {
+		t.Fatalf("watcher reloaded %q from its own process's completed save", delivered)
+	}
+}
+
 func TestWatcher_Debounce(t *testing.T) {
 	dir := isolateDiskStateLayers(t)
 	path := filepath.Join(dir, "hive.yaml")

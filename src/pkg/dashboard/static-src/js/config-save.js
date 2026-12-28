@@ -44,6 +44,8 @@
       restartPending: {},  // 'section\u0000key' -> true, saved this session, needs a restart
       status: null,        // settings_write block of the last settings read
       pollTimer: 0,
+      labels: {},          // 'section\u0000key' -> the words shown beside the control, remembered from the last render of its tab
+      saveToasts: [],      // toast elements raised for a failed settings save, taken down when a later save lands
     };
 
     function settingsControlId(section, key) { return section + '\u0000' + key; }
@@ -210,18 +212,48 @@
       return el ? (el.closest('.config-toggle, .config-field') || el.parentElement) : null;
     }
 
-    // settingsLabel is the words the page shows beside a setting, or
-    // "section: key" when its control is not on the tab being shown.
-    function settingsLabel(section, key) {
-      var row = settingsControlRow(settingsControlEl(section, key));
+    // settingsLabelText is the words shown beside a control's row.
+    function settingsLabelText(row) {
       var lab = row && row.querySelector('.config-toggle-label, label');
-      if (lab) {
-        var text = '';
-        lab.childNodes.forEach(function(n) { if (n.nodeType === 3) text += n.textContent; });
-        text = text.replace(/\s+/g, ' ').trim();
-        if (text) return text;
-      }
+      if (!lab) return '';
+      var text = '';
+      lab.childNodes.forEach(function(n) { if (n.nodeType === 3) text += n.textContent; });
+      return text.replace(/\s+/g, ' ').trim();
+    }
+
+    // settingsLabel is the words the page shows beside a setting. A footer
+    // Save sends every dirty section, so the control is not always on the
+    // tab being shown: the label remembered from that tab's last render
+    // names it, and only a setting never rendered anywhere is named by its
+    // raw config key (hivecommons/hive#27780).
+    function settingsLabel(section, key) {
+      var text = settingsLabelText(settingsControlRow(settingsControlEl(section, key)));
+      if (text) return text;
+      text = _settingsSave.labels[settingsControlId(section, key)];
+      if (text) return text;
       return section === SETTINGS_ANY_SECTION ? String(key) : section + ': ' + key;
+    }
+
+    // settingsRememberLabels records the label of every control on the
+    // rendered tab, so a later message can name a setting whose tab is not
+    // on screen. Runs after every tab render, from settingsDecorateControls.
+    function settingsRememberLabels() {
+      if (typeof document === 'undefined') return;
+      var body = document.getElementById('config-body');
+      if (!body) return;
+      body.querySelectorAll('[data-section][data-key], [data-arg0][data-arg1]').forEach(function(el) {
+        var section = el.getAttribute('data-section') || el.getAttribute('data-arg0');
+        var key = el.getAttribute('data-key') || el.getAttribute('data-arg1');
+        if (!section || !key) return;
+        var text = settingsLabelText(settingsControlRow(el));
+        if (!text) return;
+        _settingsSave.labels[settingsControlId(section, key)] = text;
+        // Writes that only know the key (a direct PUT body) look the label
+        // up under no section; the first tab to show a shared key wins.
+        if (!Object.prototype.hasOwnProperty.call(_settingsSave.labels, settingsControlId(SETTINGS_ANY_SECTION, key))) {
+          _settingsSave.labels[settingsControlId(SETTINGS_ANY_SECTION, key)] = text;
+        }
+      });
     }
 
     function settingsStoredValue(data, section, key) {
@@ -363,19 +395,60 @@
 
     var SETTINGS_TOAST_DEDUPE_MS = 500;
 
+    // settingsSaveToast shows a message about a settings save that did not
+    // fully land and remembers its toast, so a later successful save can
+    // take it down: a message from an earlier failure used to stay on
+    // screen beside a later "Configuration saved" and read as if that save
+    // had failed too (hivecommons/hive#27780).
+    function settingsSaveToast(msg, type) {
+      var el = showToast(msg, type, true);
+      if (el) _settingsSave.saveToasts.push(el);
+    }
+
+    // settingsClearSaveErrors takes down the messages failed settings saves
+    // left on screen. Called where a save is confirmed to have landed.
+    function settingsClearSaveErrors() {
+      _settingsSave.saveToasts = _settingsSave.saveToasts.filter(function(el) {
+        if (el && el.parentNode && typeof dismissToast === 'function') dismissToast(el, null, null, true);
+        return false;
+      });
+    }
+
+    // settingsSavedMessage is the success wording for a footer Save: it
+    // names what was stored, by the labels of the settings that changed,
+    // instead of a bare "Configuration saved" (hivecommons/hive#27780).
+    function settingsSavedMessage(dirty) {
+      var labels = [];
+      Object.keys(dirty || {}).forEach(function(section) {
+        var values = dirty[section];
+        if (!settingsIsObject(values)) return;
+        Object.keys(values).forEach(function(key) {
+          var label = settingsLabel(section, key);
+          if (labels.indexOf(label) === -1) labels.push(label);
+        });
+      });
+      if (!labels.length) return 'Configuration saved';
+      var more = '';
+      if (labels.length > 5) {
+        more = ' and ' + (labels.length - 5) + ' more';
+        labels = labels.slice(0, 5);
+      }
+      return 'Configuration saved: ' + labels.join(', ') + more + '.';
+    }
+
     // settingsToastOnce shows a message unless the caller of the write has
     // shown it already. A section's own error path usually repeats the
     // reason it was handed ("Failed to update X: <reason>"); this waits a
     // moment and stays quiet when a message carrying the same reason is up,
     // so a failure is announced once, and always at least once.
     function settingsToastOnce(msg, type) {
-      if (typeof document === 'undefined') { showToast(msg, type, true); return; }
+      if (typeof document === 'undefined') { settingsSaveToast(msg, type); return; }
       setTimeout(function() {
         var shown = false;
         document.querySelectorAll('#toast-container .toast').forEach(function(t) {
           if ((t.textContent || '').indexOf(msg) !== -1) shown = true;
         });
-        if (!shown) showToast(msg, type, true);
+        if (!shown) settingsSaveToast(msg, type);
       }, SETTINGS_TOAST_DEDUPE_MS);
     }
 
@@ -461,12 +534,12 @@
         if (labels.length) msg = 'Not saved: ' + labels.join(', ') + '. ';
         msg += settingsOutcomeMessage({ notChanged: notChanged, unknown: unknown }).replace(/^\.$/, '');
         if (sent > failed) msg += ' Everything else was saved.';
-        showToast(msg.trim() + ' The form now shows what the hive holds.', labels.length || unknown.length ? 'error' : 'warning', true);
+        settingsSaveToast(msg.trim() + ' The form now shows what the hive holds.', labels.length || unknown.length ? 'error' : 'warning');
         if (fresh) settingsShowStored(fresh);
         return false;
       }
       if (!fresh) {
-        showToast('The settings could not be read back to confirm the save. Open Settings again to check the values before relying on them.', 'warning', true);
+        settingsSaveToast('The settings could not be read back to confirm the save. Open Settings again to check the values before relying on them.', 'warning');
       }
       return true;
     }
@@ -481,7 +554,7 @@
         return settingsLabel(section, k);
       }) : [];
       var what = labels.length ? labels.join(', ') : section;
-      showToast('Not saved: ' + what + '. ' + ((err && err.message) || 'The save failed.'), 'error', true);
+      settingsSaveToast('Not saved: ' + what + '. ' + ((err && err.message) || 'The save failed.'), 'error');
     }
 
     // settingsSaveFailed runs once after a footer Save in which something
@@ -537,6 +610,7 @@
       if (typeof document === 'undefined') return;
       var body = document.getElementById('config-body');
       if (!body) return;
+      settingsRememberLabels();
       body.querySelectorAll('.' + SETTINGS_NOTE_CLASS).forEach(function(n) { n.remove(); });
       Object.keys(_settingsSave.notSaved).forEach(function(id) {
         var parts = id.split('\u0000');
@@ -764,7 +838,7 @@
       var outcomeMsg = settingsOutcomeMessage(outcome);
       settingsShowStoredAfterWrite(failedKeys, 'Not changed: the hive still holds the previous value.');
       if (outcome.saved.length) {
-        showToast(outcomeMsg, 'warning', true);
+        settingsSaveToast(outcomeMsg, 'warning');
         return res;
       }
       settingsToastOnce(outcomeMsg, 'error');

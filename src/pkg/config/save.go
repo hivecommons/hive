@@ -218,6 +218,15 @@ func (c *Config) writeLocked() error {
 		return err
 	}
 
+	// Bracket the file writes (hivecommons/hive#27780): a save rewrites its
+	// layer files one after another, and on a slow volume that takes longer
+	// than the watcher's debounce. A reader pairing BeginConfigRead with
+	// Clear can therefore tell this save from an outside edit and never
+	// read the files half way through it. The counter goes up before the
+	// sequence number so a reader never sees the count move without the
+	// in-flight flag being set.
+	savesInFlight.Add(1)
+	defer savesInFlight.Add(-1)
 	saveSeq.Add(1)
 	notifySaveObserver()
 
