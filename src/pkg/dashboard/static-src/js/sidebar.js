@@ -1322,7 +1322,7 @@
         children: [
           {
             key: 'head',
-            html: _agentTreeDisclosure('oc-agent-section-header', section.persistKey, collapsed, bodyId, tip, '',
+            html: _agentTreeDisclosure('oc-agent-section-header', section.persistKey, collapsed, bodyId, tip, ' data-ux-tier="beginner"',
               '<span class="oc-nav-text">' + esc(section.label) + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(section)) + ')</span>'),
           },
