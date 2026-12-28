@@ -85,19 +85,32 @@ const (
 	DefaultQuorumPodGoneTimeout = 2 * time.Minute
 )
 
-// quorumSecretEnvNames are QUORUM_* variables that carry a secret as a
-// literal value, or that hive owns and sets itself. They never pass to the
-// pod from hive's environment: a Job spec is readable by anyone who can read
-// Jobs, so secrets reach the pod only as files in its Secret, and a
-// QUORUM_*_FILE value names a file in the hive container that is not in the
-// pod. The contract's tunables (QUORUM_* limits) do pass.
-var quorumSecretEnvNames = map[string]bool{
-	"QUORUM_TOKEN":            true,
-	"QUORUM_VEXA_API_KEY":     true,
-	"QUORUM_DISCORD_TOKEN":    true,
-	"QUORUM_TRANSCRIBE_TOKEN": true,
-	"QUORUM_TTS_TOKEN":        true,
-	"QUORUM_LISTEN":           true,
+// quorumPodEnvNames are the QUORUM_* settings that pass to the pod from
+// hive's environment: the ones the pinned Quorum (src/Dockerfile's
+// QUORUM_VERSION) reads, and the two model names hive sets for later
+// releases. It is a list of what may pass, because a Job spec is readable by
+// anyone who can read Jobs: a secret, or a setting not yet reviewed, stays
+// out. No *_FILE name belongs here (it names a file in the hive container),
+// nor QUORUM_LISTEN, which hive sets itself.
+var quorumPodEnvNames = []string{
+	"QUORUM_BARGE_IN", "QUORUM_CHAT_CONFIRM_POLL_MS", "QUORUM_CHAT_CONFIRM_TIMEOUT_MS", "QUORUM_CHAT_MAX_CHARS",
+	"QUORUM_COMPANION_CONNECTED_MS", "QUORUM_COMPANION_EARLY_MS", "QUORUM_COMPANION_MAX_CHUNK_BYTES",
+	"QUORUM_COMPANION_MAX_SEGMENT_S", "QUORUM_COMPANION_MIN_SPEECH_MS", "QUORUM_COMPANION_OUTBOX_MAX",
+	"QUORUM_COMPANION_SILENCE_MS", "QUORUM_COMPANION_TEXT_SEGMENTS", "QUORUM_COMPANION_TONE_TTL_MS",
+	"QUORUM_COMPANION_VAD_THRESHOLD", "QUORUM_DISCORD_AUDIO_WATCHDOG_S", "QUORUM_DISCORD_COMMANDS",
+	"QUORUM_DISCORD_JOIN_TIMEOUT_S", "QUORUM_DISCORD_MAX_SEGMENT_S", "QUORUM_DISCORD_MIN_SEGMENT_MS",
+	"QUORUM_DISCORD_REQUEST_TTL_S", "QUORUM_DISCORD_SILENCE_MS", "QUORUM_DISCORD_VAD_THRESHOLD",
+	"QUORUM_ECHO_WINDOW_S", "QUORUM_LEAVE_DRAIN_TIMEOUT_MS", "QUORUM_LOBBY_TIMEOUT_S", "QUORUM_LOG_LEVEL",
+	"QUORUM_MAX_BODY_BYTES", "QUORUM_MEETING_RETENTION_S", "QUORUM_NOISE_FLOOR_RATIO", "QUORUM_NOISE_HANGOVER_MS",
+	"QUORUM_NOISE_HIGHPASS_HZ", "QUORUM_NOISE_STATS_INTERVAL_S", "QUORUM_NOISE_SUPPRESSION",
+	"QUORUM_NOISE_THRESHOLD", "QUORUM_SAY_CONFIRM_TIMEOUT_MS", "QUORUM_SAY_MAX_CHARS", "QUORUM_SAY_POLL_MS",
+	"QUORUM_SAY_PREWARM_MAX_LINES", "QUORUM_SSE_HEARTBEAT_S", "QUORUM_TRANSCRIBE_BACKOFF_BASE_MS",
+	"QUORUM_TRANSCRIBE_BACKOFF_MAX_MS", "QUORUM_TRANSCRIBE_HOTWORDS", "QUORUM_TRANSCRIBE_LANGUAGE",
+	"QUORUM_TRANSCRIBE_MAX_ATTEMPTS", "QUORUM_TRANSCRIBE_MODEL", "QUORUM_TRANSCRIBE_TIMEOUT_MS",
+	"QUORUM_TRANSCRIBE_URL", "QUORUM_TRANSCRIPT_BUFFER", "QUORUM_TTS_CACHE_MAX_BYTES", "QUORUM_TTS_MODEL",
+	"QUORUM_TTS_TIMEOUT_MS", "QUORUM_TTS_URL", "QUORUM_TTS_VOICE", "QUORUM_VEXA_TIMEOUT_MS", "QUORUM_VEXA_URL",
+	"QUORUM_VEXA_VOICE", "QUORUM_VEXA_WS_BACKOFF_MAX_MS", "QUORUM_VEXA_WS_BACKOFF_MIN_MS",
+	"QUORUM_ZOOM_HOSTED_DOMAINS",
 }
 
 // QuorumPodOptions is what hive passes to StartQuorumPod. The credentials
@@ -121,7 +134,8 @@ type QuorumPodOptions struct {
 	TranscribeModel string
 	TTSModel        string
 	// Resources, NodeSelector, Tolerations and RuntimeClassName are passed
-	// to the pod verbatim; empty leaves the cluster defaults.
+	// to the pod verbatim; empty leaves the cluster defaults, except that
+	// empty Resources gets hive's (see quorumPodPlan.resources).
 	Resources        Resources
 	NodeSelector     map[string]string
 	Tolerations      []Toleration
@@ -460,8 +474,9 @@ func (l *Launcher) quorumJobGone(ctx context.Context, ns, name string) (bool, er
 
 // quorumManagerGone reports whether the hive pod named by a Quorum Job's
 // manager annotation is gone, so its Job is stale and can be replaced. A
-// manager annotation that names no pod, a pod that no longer exists, and a
-// pod whose uid differs (the name was reused) all mean gone; a terminating
+// manager annotation that names no pod, a pod that no longer exists, a pod
+// whose uid differs (the name was reused) and a Failed or Succeeded pod (an
+// evicted one stays listed but runs nothing) all mean gone; a terminating
 // pod does not — it deletes its Job as it shuts down. An answer that cannot
 // be read counts as live: the caller waits rather than deleting a Job a
 // live process may still manage.
@@ -478,11 +493,14 @@ func (l *Launcher) quorumManagerGone(ctx context.Context, ns, manager string) bo
 		Metadata struct {
 			UID string `json:"uid"`
 		} `json:"metadata"`
+		Status struct {
+			Phase string `json:"phase"`
+		} `json:"status"`
 	}
 	if json.Unmarshal(raw, &pod) != nil {
 		return false
 	}
-	return pod.Metadata.UID != uid
+	return pod.Metadata.UID != uid || pod.Status.Phase == "Failed" || pod.Status.Phase == "Succeeded"
 }
 
 // createQuorumPod creates the suspended Job, then its Secret and

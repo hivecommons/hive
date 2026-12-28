@@ -110,7 +110,14 @@ moving the last agent, and use a short-lived projected token as
   `activeDeadlineSeconds`: `jobManifest` always sets one, which would end
   Quorum about an hour after it started by default.
 - **Resources.** Requests and limits from config. Quorum decodes audio and
-  suppresses noise, so a default needs a measurement first.
+  suppresses noise, so a default needs a measurement. When the operator sets
+  neither, hive applies requests of 500m CPU and 512Mi and limits of 2 CPUs
+  and 1Gi. These are not measured; slice 6 should check them.
+- **Image.** A digest is required. When the runtime reports none and hive's
+  pod spec pins none, the start is refused.
+- **Owner.** The Job is owned by hive's own pod, so deleting that pod (a
+  scale to zero, a rollout, a drain) removes the Job, its Secret and its
+  NetworkPolicy. No hive process is needed for that.
 
 ### Environment
 
@@ -121,8 +128,9 @@ moving the last agent, and use a short-lived projected token as
 - A proxy on hive's loopback is unreachable. Do not inherit the proxy
   variables; the operator sets Quorum's proxy explicitly.
 - `QUORUM_*` settings still pass, but a value in a Job spec is readable by
-  anyone who can read Jobs. Pass a known list, and refuse
-  `QUORUM_*_FILE` values, which name files in the hive container.
+  anyone who can read Jobs. Pass a known list (`quorumPodEnvNames` in
+  `src/crux/kubejob/quorumpod.go`), which holds no `*_FILE` name, since those
+  name files in the hive container.
 
 ### Hive's client
 
@@ -175,10 +183,17 @@ recover the token of a running Quorum, so it replaces it:
 
 The same sequence serves a failed pod and a changed credential. It also cleans
 up a Job left suspended by a crash between create and resume. On shutdown hive
-deletes the Job. If hive dies first, Quorum stays connected until hive is back;
-today it dies with the container. Meetings already survive losing Quorum
-through `Manager.Resume`, and the client must take the new address and token
-together.
+deletes the Job. If only the hive container dies, Quorum stays connected until
+hive is back; if the hive pod is deleted, the Job's owner reference takes
+Quorum with it. Meetings already survive losing Quorum through
+`Manager.Resume`, and the client must take the new address and token together.
+
+A boot with pod mode off (today, every boot) deletes the `hive-quorum-*` Jobs
+this process or a gone manager left (`RemoveLeftoverQuorumJobs`), because the
+orphan sweep skips them and their pods hold the Discord token. A live other
+manager keeps its Job. A manager whose pod is `Failed` or `Succeeded` (an
+evicted pod stays listed) counts as gone, here and in the takeover. Slice 5
+must not run this cleanup when the mode is `pod`.
 
 ## Admission
 
