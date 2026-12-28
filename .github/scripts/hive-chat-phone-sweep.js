@@ -31,6 +31,14 @@ const BAD = [
   await ctx.addInitScript(() => {
     try { localStorage.setItem('hive-welcome-state-v1', JSON.stringify({ dismissed: true, checks: {} })); } catch (_) {}
   });
+  // The CI-booted hive never finishes onboarding (placeholder GitHub App, no
+  // agent login), and the getting-started gate hides the chat (#27578). Have
+  // the page treat onboarding as finished. Overriding the gate's state function
+  // also covers later status frames that would put the gate back up. Registered
+  // before the page's own DOMContentLoaded listeners, so it runs first.
+  await ctx.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => { window.hiveOnboardingGateState = () => 'open'; });
+  });
   const page = await ctx.newPage();
   const httpErrors = [];
   page.on('response', r => { if (new URL(r.url()).pathname.startsWith('/api/chat') && r.status() >= 400) httpErrors.push(r.status() + ' ' + r.url()); });
