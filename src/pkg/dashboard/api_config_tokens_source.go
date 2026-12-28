@@ -101,13 +101,6 @@ func (s *Server) tokensSourceSectionResponse(cfg *config.Config) map[string]inte
 	}
 }
 
-func nonNilStrings(v []string) []string {
-	if v == nil {
-		return []string{}
-	}
-	return v
-}
-
 func (s *Server) handleTokensSourceGet(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
