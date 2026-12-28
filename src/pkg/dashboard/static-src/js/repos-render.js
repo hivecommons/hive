@@ -655,7 +655,7 @@
           repaintReposForWidth();
           if (!refocus) return;
           const again = Array.from(grid.querySelectorAll('.repo-card-resize')).find(h => h.dataset.repo === repo);
-          if (again) again.focus();
+          if (again) again.focus({ preventScroll: true });
         }, 200);
       }
 

@@ -872,7 +872,8 @@
       const y = window.scrollY;
       const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
       const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
-      host.innerHTML = customersListHtml(data);
+      const paint = () => { host.innerHTML = customersListHtml(data); };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(host, paint); else paint();
       if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
       if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
       else if (revealId) customersRevealRow(host, revealId);

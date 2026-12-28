@@ -416,6 +416,8 @@
         if (/^(wiki:|vault:sha256:|git_source:)/.test(layer) && fact.source_layer !== layer) return;
         _kbSelectedFact = fact;
         renderKnowledgeDetail();
+        // The detail opens under the list: shown if that is off screen.
+        if (typeof sectionReveal === 'function') sectionReveal(document.getElementById('kb-fact-detail'));
       } catch (e) { /* ignore */ }
     }
 
@@ -1224,7 +1226,13 @@
       html += '</div>'; // kb-layout
       html += '<div id="kb-effective-panel" class="kb-effective"></div>';
       html += '<div id="kb-advisor-panel" class="kb-effective"></div>';
-      panel.innerHTML = html;
+      const paint = () => {
+        panel.innerHTML = html;
+        // The facts already loaded stand in until the reload below answers, so
+        // the list is never empty and keeps its scroll position.
+        if (!_kbGraphView && _kbFacts.length) renderKnowledgeFacts();
+      };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(panel, paint); else paint();
       renderKbEffective();
       renderKbAdvisor();
       if (!_kbAdvisorData && !_kbAdvisorError && !_kbAdvisorLoading) kbAdvisorRefresh();

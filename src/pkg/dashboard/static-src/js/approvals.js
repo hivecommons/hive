@@ -528,6 +528,7 @@
     // Returns whether it wrote, so callers can skip post-render DOM work.
     function setIfChanged(el, html) {
       if (el.innerHTML === html) return false;
-      el.innerHTML = html;
+      const paint = () => { el.innerHTML = html; };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       return true;
     }

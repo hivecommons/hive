@@ -939,6 +939,59 @@
       }
     }
 
+    // The reader's place in the message list across a re-render: the list's
+    // own scroll position and its rows' positions on screen, plus the scroll
+    // position around it for when an open item covers the list (phones).
+    let _inboxPlace = null;
+    let _inboxPlaceView = '';
+    // Which list is shown. Another folder, search or order is another list,
+    // and starts at its top.
+    function inboxPlaceView() {
+      return JSON.stringify([
+        typeof _inboxFolderSel !== 'undefined' ? _inboxFolderSel : '',
+        typeof inboxMailViewSel === 'function' ? inboxMailViewSel() : '',
+        typeof inboxMailSearchActive === 'function' && inboxMailSearchActive() ? _inboxMailSearchQ : null,
+        typeof inboxSortEffective === 'function' ? inboxSortEffective() : '',
+      ]);
+    }
+    function inboxPlaceList(panel) {
+      const list = panel.querySelector ? panel.querySelector('.inbox-list') : null;
+      return list && list.getClientRects && list.getClientRects().length ? list : null;
+    }
+    function inboxKeepPlace(panel, render) {
+      const sec = typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
+      const before = inboxPlaceList(panel);
+      if (before) {
+        const box = before.getBoundingClientRect();
+        _inboxPlace = { view: _inboxPlaceView, top: before.scrollTop, around: sec ? sec.scrollTop : window.scrollY, covered: false,
+          rows: Array.from(before.querySelectorAll('[data-inbox-key]')).map(el => ({ key: el.getAttribute('data-inbox-key'), r: el.getBoundingClientRect() }))
+            .filter(x => x.r.bottom > box.top && x.r.top < box.bottom).map(x => ({ key: x.key, off: x.r.top - box.top })) };
+      }
+      render();
+      _inboxPlaceView = inboxPlaceView();
+      const place = _inboxPlace, list = inboxPlaceList(panel);
+      if (!place) return;
+      if (!list) { place.covered = true; return; }
+      const same = place.view === _inboxPlaceView;
+      list.scrollTop = same ? place.top : 0;
+      // Rows that arrived or left above: the first row still listed goes back
+      // to where it was. A list at its top stays there and shows new items.
+      if (same && place.top > 0) {
+        const now = new Map(Array.from(list.querySelectorAll('[data-inbox-key]')).map(el => [el.getAttribute('data-inbox-key'), el]));
+        const row = place.rows.find(x => now.has(x.key));
+        if (row) {
+          const delta = now.get(row.key).getBoundingClientRect().top - list.getBoundingClientRect().top - row.off;
+          if (Math.abs(delta) >= 1) list.scrollTop += delta;
+        }
+      }
+      // The item that covered the list was closed: back to where it was opened.
+      if (place.covered) {
+        if (sec) sectionScrollBy(panel, place.around - sec.scrollTop);
+        else window.scrollTo(window.scrollX, place.around);
+      }
+      _inboxPlace = null;
+    }
+
     function renderInbox() {
       refreshSectionCardShell('inbox-section');
       const panel = document.getElementById('inbox-panel');
@@ -1015,11 +1068,17 @@
         const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
         html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
       }
-      const paint = () => { panel.innerHTML = html; };
-      inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
+      // Patched in place, not replaced: the message list is a scroll box of
+      // its own, and a new one would start at its top on every selection.
+      const paint = () => {
+        if (typeof morphInnerHtml === 'function' && typeof panel.cloneNode === 'function') morphInnerHtml(panel, html);
+        else panel.innerHTML = html;
+      };
+      const redraw = () => inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
+      if (typeof inboxKeepPlace === 'function') inboxKeepPlace(panel, redraw); else redraw();
       if (restoreBulkFocus) {
         const control = panel.querySelector('[data-action="inboxBulkMenu"]') || panel.querySelector('[data-action="inboxToggleProcessed"]');
-        control?.focus();
+        control?.focus({ preventScroll: true });
       }
       inboxApplyFocus(panel);
     }

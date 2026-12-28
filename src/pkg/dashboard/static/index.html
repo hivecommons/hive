@@ -50803,7 +50803,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const refocus = focused?.classList?.contains('gov-pr-models-colsort') ? '.gov-pr-models-colsort'
         : focused?.classList?.contains('gov-pr-model-sort') ? `.gov-pr-model-head .gov-pr-model-sort[data-arg0="${key}"]` : '';
       renderGovernorFromLastStatus();
-      if (refocus) document.querySelector(refocus)?.focus();
+      if (refocus) document.querySelector(refocus)?.focus({ preventScroll: true });
     }
     window.setGovernorPRModelsColumnSort = setGovernorPRModelsColumnSort;
 
@@ -51228,7 +51228,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       } catch (_) { /* storage unavailable: keep the choice for this page only */ }
       renderGovernorFromLastStatus();
       // The card re-renders from scratch; keep keyboard focus on the header.
-      if (typeof document !== 'undefined') document.querySelector(`.gov-pr-model-table .gov-pr-model-sort[data-arg0="${key}"]`)?.focus();
+      if (typeof document !== 'undefined') document.querySelector(`.gov-pr-model-table .gov-pr-model-sort[data-arg0="${key}"]`)?.focus({ preventScroll: true });
     }
     window.setGovernorPRModelReworkSort = setGovernorPRModelReworkSort;
 
@@ -51799,7 +51799,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ${renderGovernorEvalHeadToHeadTile()}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
-      el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, ''));
+      const paint = () => { el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, '')); };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       applySectionCollapse('governor');
       applySectionCollapse('governor-pr-models-section');
     }
@@ -56042,7 +56043,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const marker = yourTurnOpenerFor(open);
       if (marker) {
         marker.setAttribute('aria-expanded', 'false');
-        if (refocus) marker.focus();
+        if (refocus) marker.focus({ preventScroll: true });
       }
     }
 
@@ -57806,7 +57807,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           repaintReposForWidth();
           if (!refocus) return;
           const again = Array.from(grid.querySelectorAll('.repo-card-resize')).find(h => h.dataset.repo === repo);
-          if (again) again.focus();
+          if (again) again.focus({ preventScroll: true });
         }, 200);
       }
 
@@ -64414,7 +64415,8 @@ function burnAreaChart() {
     // Returns whether it wrote, so callers can skip post-render DOM work.
     function setIfChanged(el, html) {
       if (el.innerHTML === html) return false;
-      el.innerHTML = html;
+      const paint = () => { el.innerHTML = html; };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       return true;
     }
     // ── Experiment Lab (Nous) rendering ──────────────────────────────────────
@@ -66397,6 +66399,8 @@ function burnAreaChart() {
         if (/^(wiki:|vault:sha256:|git_source:)/.test(layer) && fact.source_layer !== layer) return;
         _kbSelectedFact = fact;
         renderKnowledgeDetail();
+        // The detail opens under the list: shown if that is off screen.
+        if (typeof sectionReveal === 'function') sectionReveal(document.getElementById('kb-fact-detail'));
       } catch (e) { /* ignore */ }
     }
 
@@ -67205,7 +67209,13 @@ function burnAreaChart() {
       html += '</div>'; // kb-layout
       html += '<div id="kb-effective-panel" class="kb-effective"></div>';
       html += '<div id="kb-advisor-panel" class="kb-effective"></div>';
-      panel.innerHTML = html;
+      const paint = () => {
+        panel.innerHTML = html;
+        // The facts already loaded stand in until the reload below answers, so
+        // the list is never empty and keeps its scroll position.
+        if (!_kbGraphView && _kbFacts.length) renderKnowledgeFacts();
+      };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(panel, paint); else paint();
       renderKbEffective();
       renderKbAdvisor();
       if (!_kbAdvisorData && !_kbAdvisorError && !_kbAdvisorLoading) kbAdvisorRefresh();
@@ -70261,6 +70271,59 @@ function burnAreaChart() {
       }
     }
 
+    // The reader's place in the message list across a re-render: the list's
+    // own scroll position and its rows' positions on screen, plus the scroll
+    // position around it for when an open item covers the list (phones).
+    let _inboxPlace = null;
+    let _inboxPlaceView = '';
+    // Which list is shown. Another folder, search or order is another list,
+    // and starts at its top.
+    function inboxPlaceView() {
+      return JSON.stringify([
+        typeof _inboxFolderSel !== 'undefined' ? _inboxFolderSel : '',
+        typeof inboxMailViewSel === 'function' ? inboxMailViewSel() : '',
+        typeof inboxMailSearchActive === 'function' && inboxMailSearchActive() ? _inboxMailSearchQ : null,
+        typeof inboxSortEffective === 'function' ? inboxSortEffective() : '',
+      ]);
+    }
+    function inboxPlaceList(panel) {
+      const list = panel.querySelector ? panel.querySelector('.inbox-list') : null;
+      return list && list.getClientRects && list.getClientRects().length ? list : null;
+    }
+    function inboxKeepPlace(panel, render) {
+      const sec = typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
+      const before = inboxPlaceList(panel);
+      if (before) {
+        const box = before.getBoundingClientRect();
+        _inboxPlace = { view: _inboxPlaceView, top: before.scrollTop, around: sec ? sec.scrollTop : window.scrollY, covered: false,
+          rows: Array.from(before.querySelectorAll('[data-inbox-key]')).map(el => ({ key: el.getAttribute('data-inbox-key'), r: el.getBoundingClientRect() }))
+            .filter(x => x.r.bottom > box.top && x.r.top < box.bottom).map(x => ({ key: x.key, off: x.r.top - box.top })) };
+      }
+      render();
+      _inboxPlaceView = inboxPlaceView();
+      const place = _inboxPlace, list = inboxPlaceList(panel);
+      if (!place) return;
+      if (!list) { place.covered = true; return; }
+      const same = place.view === _inboxPlaceView;
+      list.scrollTop = same ? place.top : 0;
+      // Rows that arrived or left above: the first row still listed goes back
+      // to where it was. A list at its top stays there and shows new items.
+      if (same && place.top > 0) {
+        const now = new Map(Array.from(list.querySelectorAll('[data-inbox-key]')).map(el => [el.getAttribute('data-inbox-key'), el]));
+        const row = place.rows.find(x => now.has(x.key));
+        if (row) {
+          const delta = now.get(row.key).getBoundingClientRect().top - list.getBoundingClientRect().top - row.off;
+          if (Math.abs(delta) >= 1) list.scrollTop += delta;
+        }
+      }
+      // The item that covered the list was closed: back to where it was opened.
+      if (place.covered) {
+        if (sec) sectionScrollBy(panel, place.around - sec.scrollTop);
+        else window.scrollTo(window.scrollX, place.around);
+      }
+      _inboxPlace = null;
+    }
+
     function renderInbox() {
       refreshSectionCardShell('inbox-section');
       const panel = document.getElementById('inbox-panel');
@@ -70337,11 +70400,17 @@ function burnAreaChart() {
         const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
         html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
       }
-      const paint = () => { panel.innerHTML = html; };
-      inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
+      // Patched in place, not replaced: the message list is a scroll box of
+      // its own, and a new one would start at its top on every selection.
+      const paint = () => {
+        if (typeof morphInnerHtml === 'function' && typeof panel.cloneNode === 'function') morphInnerHtml(panel, html);
+        else panel.innerHTML = html;
+      };
+      const redraw = () => inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
+      if (typeof inboxKeepPlace === 'function') inboxKeepPlace(panel, redraw); else redraw();
       if (restoreBulkFocus) {
         const control = panel.querySelector('[data-action="inboxBulkMenu"]') || panel.querySelector('[data-action="inboxToggleProcessed"]');
-        control?.focus();
+        control?.focus({ preventScroll: true });
       }
       inboxApplyFocus(panel);
     }
@@ -71417,6 +71486,8 @@ function burnAreaChart() {
     function inboxOpenReading(src, id) {
       _inboxReadingKey = src + '/' + id;
       renderInbox();
+      // The pane starts beside the first item: shown if that is off screen.
+      if (typeof sectionReveal === 'function') sectionReveal(document.getElementById('inbox-reading'));
       // Opening an item reads it, like every mail client.
       if (typeof inboxMailMarkRead === 'function') inboxMailMarkRead(src, id);
       const cached = _inboxContent[_inboxReadingKey];
@@ -73750,7 +73821,7 @@ function burnAreaChart() {
       if (!had) return;
       const next = document.getElementById(INBOX_NOTE_FIELD_ID);
       if (!next || !next.focus) return;
-      next.focus();
+      next.focus({ preventScroll: true });
       try { next.setSelectionRange(start, end); } catch (e) { /* not a text control */ }
     }
     // ── Inbox: input methods (hivecommons/hive#18747) ──
@@ -74212,7 +74283,7 @@ function burnAreaChart() {
         const want = _meetingsFocusRow;
         _meetingsFocusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
     }
 
@@ -74676,7 +74747,7 @@ function burnAreaChart() {
         _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
         if (renderMeetingsImprove()) {
           const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
-          if (header && typeof header.focus === 'function') header.focus();
+          if (header && typeof header.focus === 'function') header.focus({ preventScroll: true });
         }
       }
       _meetingsImproveOpen = !_meetingsImproveOpen;
@@ -77212,7 +77283,8 @@ function burnAreaChart() {
       const y = window.scrollY;
       const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
       const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
-      host.innerHTML = customersListHtml(data);
+      const paint = () => { host.innerHTML = customersListHtml(data); };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(host, paint); else paint();
       if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
       if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
       else if (revealId) customersRevealRow(host, revealId);
@@ -83019,7 +83091,10 @@ function burnAreaChart() {
     // long after a touch (momentum runs on after the finger lifts).
     const SECTION_INPUT_SCROLL_MS = 1500;
     const SECTION_TOUCH_MOMENTUM_MS = 4000;
-    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
+    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'click', 'focusin'];
+    const SECTION_SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Tab'];
+    // Opened detail counts as on screen while this much of it shows.
+    const SECTION_REVEAL_MIN_PX = 120;
     let _sectionInput = { at: -Infinity, touch: false, down: false };
     let _sectionSizes = {};
     let _sectionBoxes = {};
@@ -83057,6 +83132,9 @@ function burnAreaChart() {
       if (sec) {
         const before = sec.scrollTop;
         sec.scrollTop = before + delta;
+        // Moved on purpose: this is the place to hold from here, or the
+        // section's own anchor would undo it.
+        if (!(typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding())) sectionAnchorCapture(sec);
         return sec.scrollTop - before;
       }
       const y = window.scrollY;
@@ -83210,7 +83288,7 @@ function burnAreaChart() {
     //     at its top. That is not the reader scrolling: the position is
     //     kept and returned to as soon as the content is long enough again.
     // Pure: true when a scroll event on a section is the reader's own. Only
-    // input scrolls for a reader: a wheel or key just now, a finger or the
+    // input scrolls for a reader: a wheel or scroll key just now, a finger or the
     // pointer still down, or the momentum that follows a touch. Everything
     // else moved the section without them: the browser pulling the position
     // back to the end of content that got shorter, or resetting it to the
@@ -83221,13 +83299,44 @@ function burnAreaChart() {
       const since = nowMs - input.at;
       return since >= 0 && since <= (input.touch ? SECTION_TOUCH_MOMENTUM_MS : SECTION_INPUT_SCROLL_MS);
     }
+    // Pressing something is not scrolling (hivecommons/hive#27798): a click, a
+    // tap, or Enter on a row re-renders the section, and a scroll position
+    // the browser resets for that re-render is undone, not taken for the
+    // reader's. A press therefore ends the reader's scrolling; it starts again
+    // with a wheel turn, a moving finger, a scroll key, or a scroll while the
+    // pointer is still down (the scrollbar, see sectionScrolled).
     function sectionInputNote(ev) {
-      const t = ev.type;
+      const t = ev.type, was = _sectionInput;
       const touch = t.indexOf('touch') === 0;
-      let down = _sectionInput.down;
-      if (t === 'pointerdown' || t === 'touchstart') down = true;
-      else if (t === 'pointerup' || t === 'pointercancel' || t === 'touchend' || t === 'touchcancel') down = false;
-      _sectionInput = { at: performance.now(), touch: touch || (down && _sectionInput.touch), down };
+      const now = performance.now();
+      if (t === 'pointerdown' || t === 'touchstart') _sectionInput = { at: -Infinity, touch: touch, down: true, moved: false };
+      // Also after a tap, whose own focus change arrives between the finger
+      // lifting and the click.
+      else if (t === 'click') _sectionInput = { at: -Infinity, touch: false, down: false };
+      else if (t === 'touchmove') _sectionInput = { at: now, touch: true, down: true, moved: true };
+      else if (t === 'touchend' || t === 'touchcancel') _sectionInput = { at: was.moved ? now : was.at, touch: true, down: false, moved: false };
+      else if (t === 'pointerup' || t === 'pointercancel') _sectionInput = { at: was.at, touch: was.touch, down: false, moved: was.moved };
+      else if (t === 'keydown') {
+        const kind = sectionKeyKind(ev.key, ev.target);
+        if (kind === 'scroll') _sectionInput = { at: now, touch: false, down: was.down };
+        else if (kind === 'press') _sectionInput = { at: -Infinity, touch: false, down: was.down };
+      }
+      // Script moves the focus into a field it has just opened, and the
+      // browser scrolls that field into view: where the reader is going.
+      else if (t === 'focusin') { if (!was.down) _sectionInput = { at: now, touch: false, down: false }; }
+      else _sectionInput = { at: now, touch: false, down: was.down };
+    }
+    // Pure: what a key does to the scroll position: 'scroll' for the keys that
+    // scroll (and any key typed into a field, whose caret is kept in view),
+    // 'press' for Enter or Space on a control, '' for the rest.
+    function sectionKeyKind(key, target) {
+      const tag = target && target.tagName ? String(target.tagName).toUpperCase() : '';
+      const type = tag === 'INPUT' ? String(target.type || '').toLowerCase() : '';
+      const box = type === 'checkbox' || type === 'radio';
+      if (target && (target.isContentEditable || tag === 'TEXTAREA' || (tag === 'INPUT' && !box))) return 'scroll';
+      if (key === 'Enter') return 'press';
+      if (key === ' ' || key === 'Spacebar') return box || (target && target.closest && target.closest('button, a, summary, select, [role="button"], [role="tab"]')) ? 'press' : 'scroll';
+      return SECTION_SCROLL_KEYS.indexOf(key) >= 0 ? 'scroll' : '';
     }
     function sectionAnchorCapture(sec) {
       if (!sec || !sec.isConnected) return;
@@ -83252,8 +83361,11 @@ function burnAreaChart() {
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
     // A section scrolled: follow the reader, undo anything else.
     function sectionScrolled(sec) {
-      if (sectionReaderScrolling()) sectionAnchorCapture(sec);
-      else sectionAnchorApply(sec);
+      if (sectionReaderScrolling()) {
+        // The scrollbar: a smooth scroll runs on after the button is let go.
+        if (_sectionInput.down) _sectionInput.at = performance.now();
+        sectionAnchorCapture(sec);
+      } else sectionAnchorApply(sec);
     }
     // The place a section is held at, for the reload place (js/page-place.js)
     // to store: { top, block, off }, or null when it is at its top.
@@ -83289,6 +83401,82 @@ function burnAreaChart() {
       // Where the block is now is where the reader is.
       if (el && Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX) a.top = sec.scrollTop;
       return sec.scrollTop - before;
+    }
+
+    // ---- scroll boxes inside a section, and opened detail ----------------
+    // A few lists scroll inside their section (the knowledge facts, a repo's
+    // issues, a model's PRs). A re-render that replaces such a box starts the
+    // new one at its top. The boxes the reader has scrolled are noted as they
+    // scroll, so a re-render can put them back without measuring anything else.
+    const _sectionInner = new Set();
+    function sectionInnerNote(el) {
+      if (el.scrollTop > 0 || el.scrollLeft > 0) _sectionInner.add(el); else _sectionInner.delete(el);
+    }
+    // Where a box is inside host: its selector and index, counted from the
+    // nearest element above it with an id or a repo, so a repo card that moves
+    // in the list keeps its own position.
+    function sectionInnerPath(host, el) {
+      const esc = function(v) { return (window.CSS && CSS.escape) ? CSS.escape(v) : String(v).replace(/[^\w-]/g, '\\$&'); };
+      if (el.id) return { base: '', sel: '#' + esc(el.id), idx: 0 };
+      const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/)[0] : '';
+      const sel = el.tagName.toLowerCase() + (cls ? '.' + esc(cls) : '');
+      const keyed = el.parentElement && el.parentElement.closest('[id], [data-repo]');
+      const inside = keyed && keyed !== host && host.contains(keyed);
+      const base = !inside ? '' : keyed.id ? '#' + esc(keyed.id) : '[data-repo="' + esc(keyed.getAttribute('data-repo')) + '"]';
+      const root = inside ? host.querySelector(base) : host;
+      return { base, sel, idx: root ? Array.prototype.indexOf.call(root.querySelectorAll(sel), el) : -1 };
+    }
+    // Run paint(), which re-renders host, and put every box the reader had
+    // scrolled inside it back where it was.
+    function sectionPaintKeep(host, paint) {
+      const kept = [];
+      _sectionInner.forEach(function(el) {
+        if (!el.isConnected) { _sectionInner.delete(el); return; }
+        if (el === host || !host.contains(el)) return;
+        const top = el.scrollTop, left = el.scrollLeft;
+        if (top > 0 || left > 0) kept.push({ el, top, left, path: sectionInnerPath(host, el) });
+      });
+      const out = paint();
+      kept.forEach(function(k) {
+        let el = k.el.isConnected ? k.el : null;
+        if (!el && k.path.idx >= 0) {
+          const root = k.path.base ? host.querySelector(k.path.base) : host;
+          el = root ? root.querySelectorAll(k.path.sel)[k.path.idx] : null;
+        }
+        if (!el) return;
+        if (el.scrollTop !== k.top) el.scrollTop = k.top;
+        if (el.scrollLeft !== k.left) el.scrollLeft = k.left;
+        sectionInnerNote(el);
+      });
+      return out;
+    }
+    // Pure: how far to scroll to bring detail that was just opened into view:
+    // 0 while enough of it shows, else the least that shows all of it, or its
+    // first screenful when it is taller than the view.
+    function sectionRevealDelta(top, bottom, viewTop, viewBottom) {
+      if (!(viewBottom > viewTop) || !(bottom > top)) return 0;
+      const shows = Math.min(bottom, viewBottom) - Math.max(top, viewTop);
+      if (shows >= Math.min(SECTION_REVEAL_MIN_PX, bottom - top, viewBottom - viewTop)) return 0;
+      return top < viewTop ? top - viewTop : Math.min(bottom - viewBottom, top - viewTop);
+    }
+    // Bring detail the reader has just opened into view when it opened off
+    // screen; otherwise nothing moves.
+    function sectionReveal(el) {
+      if (!el || !el.getClientRects || !el.getClientRects().length) return 0;
+      const sec = sectionScrollerOf(el);
+      const nav = document.getElementById('oc-topbar');
+      let top = nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0, bottom = window.innerHeight;
+      if (sec) {
+        const s = sec.getBoundingClientRect();
+        const bar = sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
+        const end = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : s.bottom;
+        // The part of the box on screen, or the whole box when none of it is.
+        if (Math.min(bottom, end) > Math.max(top, s.top)) { top = Math.max(top, s.top); bottom = Math.min(bottom, end); }
+        else { top = s.top; bottom = end; }
+      }
+      const r = el.getBoundingClientRect();
+      const delta = sectionRevealDelta(r.top, r.bottom, top, bottom);
+      return delta ? sectionScrollBy(el, delta) : 0;
     }
 
     // ---- the boxes, remembered for the next load -------------------------
@@ -83480,6 +83668,7 @@ function burnAreaChart() {
       document.addEventListener('scroll', function(ev) {
         const t = ev.target;
         if (t && t.nodeType === 1 && t.parentElement === root && t.hasAttribute('data-dashboard-section')) sectionScrolled(t);
+        else if (t && t.nodeType === 1 && root.contains(t)) sectionInnerNote(t);
       }, { capture: true, passive: true });
       SECTION_INPUT_EVENTS.forEach(function(type) { window.addEventListener(type, sectionInputNote, { capture: true, passive: true }); });
       // scrollIntoView scrolls every box between the element and the window,
@@ -85594,7 +85783,7 @@ function burnAreaChart() {
       write();
       if (!inside || el.contains(active)) return;
       const next = (id && doc.getElementById(id)) || el.querySelectorAll(SESSIONS_FOCUSABLE)[at];
-      if (next && next.focus) next.focus();
+      if (next && next.focus) next.focus({ preventScroll: true });
     }
     // The New session form's field values by id, so a rewrite (a CLI became
     // available, a group appeared) keeps what the user already entered.
@@ -86267,7 +86456,7 @@ function burnAreaChart() {
       sessionsStoreSet(SESSIONS_SELECTED_KEY, id);
       renderSessions();
       const tab = document.getElementById('sessions-tab-' + id);
-      if (tab && document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs')) tab.focus();
+      if (tab && document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs')) tab.focus({ preventScroll: true });
     }
     // "Retry terminal" in the scrollback note: forget the failed handoff so the
     // pane is rebuilt as a terminal and attaches with a fresh handoff.

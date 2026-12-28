@@ -241,7 +241,7 @@
       const marker = yourTurnOpenerFor(open);
       if (marker) {
         marker.setAttribute('aria-expanded', 'false');
-        if (refocus) marker.focus();
+        if (refocus) marker.focus({ preventScroll: true });
       }
     }
 

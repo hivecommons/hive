@@ -79,6 +79,6 @@
       if (!had) return;
       const next = document.getElementById(INBOX_NOTE_FIELD_ID);
       if (!next || !next.focus) return;
-      next.focus();
+      next.focus({ preventScroll: true });
       try { next.setSelectionRange(start, end); } catch (e) { /* not a text control */ }
     }

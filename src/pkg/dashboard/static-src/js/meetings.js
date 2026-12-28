@@ -371,7 +371,7 @@
         const want = _meetingsFocusRow;
         _meetingsFocusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
     }
 
@@ -835,7 +835,7 @@
         _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
         if (renderMeetingsImprove()) {
           const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
-          if (header && typeof header.focus === 'function') header.focus();
+          if (header && typeof header.focus === 'function') header.focus({ preventScroll: true });
         }
       }
       _meetingsImproveOpen = !_meetingsImproveOpen;
