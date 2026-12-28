@@ -1765,7 +1765,11 @@ knowledge:
 #   # predates this release: `agy` has no focused ccusage command in 20.0.20
 #   # (it stays out of `backends` until one exists) and there is no `offline`
 #   # knob — Hive always runs ccusage with `--offline`. See
-#   # docs/design/token-metering-ccusage.md.
+#   # docs/design/token-metering-ccusage.md. The mode, the two backend lists
+#   # and the two scan bounds can also be changed without a restart in
+#   # Settings, Budget, "Token usage source" (PUT /api/config/tokens/source);
+#   # path and version are set only here, and default to the bundled binary
+#   # when the mode is switched on from Settings.
 #   source:
 #     mode: current            # current | ccusage | hybrid
 #     ccusage:
