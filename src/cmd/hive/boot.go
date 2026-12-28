@@ -124,6 +124,9 @@ type boot struct {
 	// persist path runs itself (hivecommons/hive#19561); nil means
 	// config.LoadWithDashboardOverlay(configPath). Tests replace it.
 	loadConfigForReload func() (*config.Config, error)
+	// reloadSupersededFn replaces Config.SupersededByOwnSave for a parked
+	// reload, in tests.
+	reloadSupersededFn func(*config.Config) bool
 	// sweepConfig is an immutable copy published outside long-running eval IO.
 	sweepConfig atomic.Pointer[config.Config]
 	// sweepConfigStale is set when a config save asks for sweepConfig to be

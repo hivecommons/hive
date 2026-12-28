@@ -4,6 +4,7 @@ import (
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -42,6 +43,40 @@ func (h *ContributeWSHub) draftIssueWorker(repo string, number int) (clankerLane
 		}
 	}
 	return clankerLaneClaim{}, false
+}
+
+// draftOfferedAsIssue reports that draft pull request repo#number can also be
+// had as its issue: an issue on offer has the draft as its never-merge claim.
+// That is how a relay with no role is handed such a draft
+// (contribute_unfinished_draft.go). A pull request with a stage record is no
+// draft and is left to the fix queue.
+func (h *ContributeWSHub) draftOfferedAsIssue(repo string, number int) bool {
+	if h == nil || h.server == nil || number <= 0 {
+		return false
+	}
+	if _, recorded := h.stageStoreOrShared().Get(stagelabels.Key(repo, number)); recorded {
+		return false
+	}
+	h.server.statusMu.RLock()
+	status := h.server.status
+	h.server.statusMu.RUnlock()
+	if status == nil {
+		return false
+	}
+	found := false
+	for _, r := range status.Repos {
+		if !sameLaneRepo(r.Full, repo) {
+			continue
+		}
+		forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(_ map[string]any, ref worksource.Ref) {
+			if found {
+				return
+			}
+			claim, ok := h.neverMergePRClaim(r.Full, ref.Number)
+			found = ok && claim.PRNumber == number
+		})
+	}
+	return found
 }
 
 // neverMergePRClaim returns the ledger's claim on issue repoFull#number when

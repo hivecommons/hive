@@ -32,10 +32,17 @@
     // The page also changes under a reader who does not scroll.
     const DASHBOARD_PLACE_SAVE_EVERY_MS = 5000;
     const DASHBOARD_PLACE_MIN_DELTA_PX = 1;
-    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    // The reader's own input: the first of these, at any time after the
+    // load, ends the hold for good. The restore never fights the reader.
+    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'mousedown', 'keydown'];
     const DASHBOARD_PLACE_MONITOR_ID = 'activity-monitor-section';
     let _dashboardPlace = null;
     let _dashboardPlaceHolding = false;
+    // Where the hold itself last left the window. A window scroll to anywhere
+    // else was not the hold's: the reader dragged the page's scrollbar (which
+    // sends the page no pointer event), used a touchpad gesture, or the page
+    // was scrolled on their behalf.
+    let _dashboardPlaceSetY = null;
     let _dashboardPlaceSaveTimer = 0;
     let _dashboardPlaceSaved = '';
     // The hold ends by itself only when the page has all its data: until
@@ -203,6 +210,7 @@
       };
       let delta = owed();
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      _dashboardPlaceSetY = window.scrollY;
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
       if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
         const before = monitor.scrollTop;
@@ -217,7 +225,26 @@
       if (!_dashboardPlaceHolding) return;
       _dashboardPlaceHolding = false;
       DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      window.removeEventListener('scroll', dashboardPlaceWindowScrolled);
       dashboardPlaceQueueSave();
+    }
+    // Pure: true when a window scroll that ended at y was not the hold's own.
+    // setY is where the hold last left the window and maxY the furthest the
+    // page can scroll now. A position the browser clamped (the page became
+    // shorter than the stored place, and the window sits at its end) is not
+    // the reader's: the hold puts the place back when the page has its
+    // height again.
+    function dashboardPlaceScrollIsReaders(y, setY, maxY) {
+      if (setY == null || !Number.isFinite(Number(y))) return false;
+      if (Math.abs(y - setY) < DASHBOARD_PLACE_MIN_DELTA_PX) return false;
+      if (Number.isFinite(Number(maxY)) && y < setY && y >= maxY - DASHBOARD_PLACE_MIN_DELTA_PX) return false;
+      return true;
+    }
+    function dashboardPlaceWindowScrolled() {
+      if (!_dashboardPlaceHolding) return;
+      const doc = typeof document !== 'undefined' ? document.documentElement : null;
+      const maxY = doc && Number.isFinite(doc.scrollHeight) ? doc.scrollHeight - window.innerHeight : NaN;
+      if (dashboardPlaceScrollIsReaders(window.scrollY, _dashboardPlaceSetY, maxY)) dashboardPlaceEnd();
     }
     function dashboardPlaceFrame() {
       if (!_dashboardPlaceHolding) return;
@@ -239,13 +266,17 @@
       if (_dashboardPlace) {
         _dashboardPlaceHolding = true;
         DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        window.addEventListener('scroll', dashboardPlaceWindowScrolled, { passive: true });
         dashboardPlaceApply();
         requestAnimationFrame(dashboardPlaceFrame);
         // Everything is loaded and drawn: one last time, then the reader's
         // place is theirs again (unless something is still not in place; the
         // frames go on then). Runs without a frame, so a tab that reloaded
         // in the background is in place when it is shown.
-        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+        // Only while the hold is still on: once the reader has scrolled, the
+        // page having its data is no reason to take them back (measured live:
+        // a wheel-up at 17.1 s was undone at 18.3 s, when the data was in).
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (_dashboardPlaceHolding && dashboardPlaceApply()) dashboardPlaceEnd(); });
       }
       window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
       document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });
