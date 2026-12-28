@@ -1,0 +1,1 @@
+- A ready pull request is no longer parked for a decision behind a draft that claims the same issue. A draft cannot merge, so the merge train ignores it until it is marked ready ([#27607](https://github.com/hivecommons/hive/issues/27607)).
