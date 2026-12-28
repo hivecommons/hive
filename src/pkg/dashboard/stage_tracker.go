@@ -175,6 +175,15 @@ type StageTrackerResponse struct {
 	// modal edits (hivecommons/hive#15813), so every viewer — not only the
 	// owner who may read /api/config/dashboard — sees the live values.
 	Settings StageTrackerSettings `json:"settings"`
+
+	// freshness is this build's fact-freshness context
+	// (stage_tracker_freshness.go): when each kind of fact was observed and
+	// how old each may be. Unexported: server-side only, never serialised.
+	freshness trackerFreshness
+	// droppedClosed is how many listed rows the build dropped because a
+	// fresher record already terminalled them
+	// (stageTrackerDropClosedRows); counted into Consistency. Unexported.
+	droppedClosed int
 }
 
 // StageTrackerSettings is the live value of the timing knobs the Activity

@@ -261,6 +261,13 @@ type StageTrackerSimple struct {
 	// stuckOn is, on a row that reads simpleFactStuck, the fact it would have
 	// read: "red", "conflicts", "changes requested", "not started".
 	stuckOn string
+	// Checking is true when a fact the row's outcome relies on was past its
+	// named maximum age and could not be re-read, or the row is one the
+	// restored post-restart snapshot lists and this process has not verified
+	// since (hivecommons/hive#27710, stage_tracker_freshness.go): the
+	// chevron reads "<Stage> · checking", muted, and the row offers nothing
+	// to press. Nothing shown may be out of date.
+	Checking bool `json:"checking,omitempty"`
 	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,
 	// pkg/askpolicy): whether a person owes a decision, a plain "Waiting for
 	// you", the automatic step the hive is on, or the stuck state. Everything
@@ -290,9 +297,20 @@ type StageTrackerConsistency struct {
 
 // stageTrackerApplyConsistency resolves every row, makes waiting_on_you say
 // what the resolved row says, and publishes and logs the counts. It reads the
-// finished rows, so it runs after the gates and the merge blockers.
+// finished rows, so it runs after the gates and the merge blockers. First it
+// drops the rows a fresher record already terminalled
+// (stageTrackerDropClosedRows); after the rows are resolved it marks the ones
+// whose facts are past their limit (stageTrackerApplyFreshness), so nothing
+// downstream offers a decision on a row that may be out of date.
 func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
+	resp.droppedClosed = s.stageTrackerDropClosedRows(resp)
+	resp.OpenIssues, resp.OpenPRs = stageTrackerOpenCounts(resp.Items)
 	resp.Consistency = StageTrackerConsistency{ByRule: map[string]int{}}
+	if resp.droppedClosed > 0 {
+		resp.Consistency.Rows += resp.droppedClosed
+		resp.Consistency.Resolved += resp.droppedClosed
+		resp.Consistency.ByRule[conflictRuleClosedStillListed] = resp.droppedClosed
+	}
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	prs := map[string]*StageTrackerItem{}
 	now := resp.GeneratedAt
@@ -370,6 +388,12 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			prs[key(it.Repo, it.Number)] = it
 		}
 		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
+	}
+	// A row built from a fact past its named maximum age, or restored from
+	// disk and not yet verified, is marked not current before anything
+	// downstream reads its ask (hivecommons/hive#27710).
+	for i, rules := range stageTrackerApplyFreshness(resp) {
+		conflicts[i] = append(conflicts[i], rules...)
 	}
 	stageTrackerSetWaitingFor(resp.Items, now)
 	own := map[int]StageTrackerSimple{}

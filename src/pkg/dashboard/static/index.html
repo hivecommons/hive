@@ -1658,6 +1658,8 @@
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
     .ham-seg.active.ham-simple-stuck { color: var(--status-attention); }
+    .ham-seg.active.ham-simple-checking { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
+    .ham-seg.active.ham-simple-checking::before { display: none; }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -33228,6 +33230,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       draft: 'Draft.', red: 'A check is red.', conflicts: 'The branch has conflicts.', 'fix owed': 'A fix is owed.',
       'waits for merge train slot': 'Waiting for a merge train slot.', 'decision deferred': 'The decision is deferred.',
       'testing in batch': 'A merge train pull request is testing it together with other pull requests.',
+      checking: 'A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.',
     };
     const STAGE_TRACKER_SIMPLE_STILL_HELD = 'decided, still held';
     const STAGE_TRACKER_SIMPLE_PASSED = 'passed';
@@ -33246,6 +33249,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       CI: ['re-running a check'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_STUCK],
     };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
+    // The one muted word a row whose facts are past their limit wears
+    // (hivecommons/hive#27710): nothing else the row shows may be current.
+    const STAGE_TRACKER_SIMPLE_CHECKING = 'checking';
     // What the PR in progress chevron reads when nobody is on it. The stage
     // itself (simple.stage, the filters, the counts) keeps its name. Review has
     // no such word: its chevron says what the review did (a count, "passed",
@@ -33354,6 +33360,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
       opts = opts || {};
+      // A row whose facts are past their limit says so in every column: one
+      // muted word beside the stage, nothing else on the chevron
+      // (hivecommons/hive#27710).
+      if (state && state.checking) {
+        const why = state.why ? stageTrackerSimpleClip(state.why) : '';
+        return { words: state.stage + ' · ' + STAGE_TRACKER_SIMPLE_CHECKING, parked: '', reasons: [stageTrackerSimpleFactLine(STAGE_TRACKER_SIMPLE_CHECKING), why].filter(Boolean) };
+      }
       // A row that carries the one rule's answer is quiet: the stage, and at
       // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
       if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
@@ -33509,7 +33522,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}${state.outcome && state.outcome.state === 'stuck' ? ' ham-simple-stuck' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}${state.outcome && state.outcome.state === 'stuck' ? ' ham-simple-stuck' : ''}${state.checking ? ' ham-simple-checking' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -33556,7 +33569,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
-      const on = worked && !label.parked;
+      // A checking row shows no worker face either: who is on it is one of
+      // the facts being read again.
+      const on = worked && !label.parked && !state.checking;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
@@ -46116,9 +46131,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['pr-hive-may-not-merge', 'merge is yours'],
     ];
 
-    // Whether a row belongs to one of the four health counts.
+    // Whether a row belongs to one of the health counts.
     function stageTrackerHealthMatch(item, filter) {
-      const o = item && item.simple && item.simple.outcome;
+      const simple = item && item.simple;
+      const o = simple && simple.outcome;
+      if (filter === 'checking') return !!(simple && simple.checking);
       if (!o) return false;
       switch (filter) {
         case 'moving': return o.state === 'moving';
@@ -46142,12 +46159,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
       const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
       const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
-      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + [
+      const parts = [
         part('moving', 'Moving', n(h.moving), '', false),
         part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
         part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
         part('stuck', 'Stuck', n(h.stuck), '', true),
-      ].join(sep) + '</span>';
+      ];
+      // Rows the hive is still checking say so when there are any
+      // (hivecommons/hive#27710): nothing shown may be out of date.
+      if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
+      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
     // Called on every payload, beside the attention line.
@@ -46190,7 +46211,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -46199,7 +46220,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
       let said = '';
-      if (o.state === 'stuck') said = 'stuck';
+      if (state.checking) said = 'checking';
+      else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (o.state === 'asks' && state.stage === 'Review') said = 'passed';

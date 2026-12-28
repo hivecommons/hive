@@ -579,6 +579,38 @@ type DashboardStageTrackerConfig struct {
 	// View is the row view a browser with no choice of its own opens the
 	// activity monitor in: "simple" (the default) or "detailed".
 	View string `yaml:"view,omitempty" json:"view,omitempty"`
+	// Freshness is the named maximum age per kind of fact a row's outcome
+	// relies on (hivecommons/hive#27710): a fact past its limit that this
+	// build could not re-read marks the row "checking" — one muted chevron
+	// state, no buttons, no decision offered — until a fresh fact lands.
+	Freshness DashboardStageTrackerFreshnessConfig `yaml:"freshness,omitempty" json:"freshness,omitempty"`
+}
+
+// DashboardStageTrackerFreshnessConfig is dashboard.stage_tracker.freshness:
+// how old each kind of fact may be before a row built on it is marked not
+// current. Every field is minutes; 0 means the default and a negative value
+// never marks that kind stale.
+type DashboardStageTrackerFreshnessConfig struct {
+	// OpenStateM is how old the reading behind a row's open state, labels
+	// and head may be (dashboard.stage_tracker.freshness.open_state_m): the
+	// enumeration's listing, or a webhook re-read when one patched the item
+	// later. Default 15.
+	OpenStateM int `yaml:"open_state_m,omitempty" json:"open_state_m,omitempty"`
+	// CIStateM is how old the head's CI reading may be while it still
+	// claims a check running or queued (dashboard.stage_tracker.freshness.ci_state_m);
+	// a concluded check is pinned by its head and never marks the row.
+	// Default 10, the same age at which the tracker asks for a fresh
+	// check-run listing.
+	CIStateM int `yaml:"ci_state_m,omitempty" json:"ci_state_m,omitempty"`
+	// ReviewStateM is how old the head's review reading may be while the
+	// review is still owed (dashboard.stage_tracker.freshness.review_state_m);
+	// a finished verdict is pinned by its head and never marks the row.
+	// Default 60.
+	ReviewStateM int `yaml:"review_state_m,omitempty" json:"review_state_m,omitempty"`
+	// ClaimStateM is how old the reading behind a row's claim and work
+	// state may be while the claim is being worked
+	// (dashboard.stage_tracker.freshness.claim_state_m). Default 30.
+	ClaimStateM int `yaml:"claim_state_m,omitempty" json:"claim_state_m,omitempty"`
 }
 
 // defaultKickFailureThreshold is the default dashboard.kick_failure_threshold.
@@ -662,6 +694,67 @@ func (c *Config) StageTrackerCIActivityStale() time.Duration {
 		return 0
 	}
 	return time.Duration(c.Dashboard.StageTracker.CIActivityStaleM) * time.Minute
+}
+
+// The defaults of dashboard.stage_tracker.freshness: how old each kind of
+// fact may be before a row built on it reads "checking". The open-state limit
+// covers three enumeration cycles at the default eval interval; the CI limit
+// matches the age at which the tracker re-lists a head's check runs; a review
+// or a claim legitimately changes more slowly.
+const (
+	defaultStageTrackerFreshnessOpenState   = 15 * time.Minute
+	defaultStageTrackerFreshnessCIState     = 10 * time.Minute
+	defaultStageTrackerFreshnessReviewState = 60 * time.Minute
+	defaultStageTrackerFreshnessClaimState  = 30 * time.Minute
+)
+
+// stageTrackerFreshness reads one freshness field as a duration; 0 means the
+// default, negative disables.
+func stageTrackerFreshness(minutes int, def time.Duration) time.Duration {
+	if minutes == 0 {
+		return def
+	}
+	if minutes < 0 {
+		return 0
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
+// StageTrackerFreshnessOpenState is the effective
+// dashboard.stage_tracker.freshness.open_state_m as a duration; 0 means the
+// open state is never marked stale.
+func (c *Config) StageTrackerFreshnessOpenState() time.Duration {
+	if c == nil {
+		return defaultStageTrackerFreshnessOpenState
+	}
+	return stageTrackerFreshness(c.Dashboard.StageTracker.Freshness.OpenStateM, defaultStageTrackerFreshnessOpenState)
+}
+
+// StageTrackerFreshnessCIState is the effective
+// dashboard.stage_tracker.freshness.ci_state_m as a duration; 0 disables.
+func (c *Config) StageTrackerFreshnessCIState() time.Duration {
+	if c == nil {
+		return defaultStageTrackerFreshnessCIState
+	}
+	return stageTrackerFreshness(c.Dashboard.StageTracker.Freshness.CIStateM, defaultStageTrackerFreshnessCIState)
+}
+
+// StageTrackerFreshnessReviewState is the effective
+// dashboard.stage_tracker.freshness.review_state_m as a duration; 0 disables.
+func (c *Config) StageTrackerFreshnessReviewState() time.Duration {
+	if c == nil {
+		return defaultStageTrackerFreshnessReviewState
+	}
+	return stageTrackerFreshness(c.Dashboard.StageTracker.Freshness.ReviewStateM, defaultStageTrackerFreshnessReviewState)
+}
+
+// StageTrackerFreshnessClaimState is the effective
+// dashboard.stage_tracker.freshness.claim_state_m as a duration; 0 disables.
+func (c *Config) StageTrackerFreshnessClaimState() time.Duration {
+	if c == nil {
+		return defaultStageTrackerFreshnessClaimState
+	}
+	return stageTrackerFreshness(c.Dashboard.StageTracker.Freshness.ClaimStateM, defaultStageTrackerFreshnessClaimState)
 }
 
 // StageTrackerCacheTTL is the effective dashboard.stage_tracker.cache_ttl_s:

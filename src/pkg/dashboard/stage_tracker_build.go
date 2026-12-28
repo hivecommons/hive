@@ -29,6 +29,10 @@ import (
 func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Store, now time.Time) StageTrackerResponse {
 	overrides := s.stageDwellOverrides()
 	resp := StageTrackerResponse{GeneratedAt: now, Stages: stageTrackerStages(overrides), Items: []StageTrackerItem{}}
+	// When each fact was observed, and how old each kind may be
+	// (stage_tracker_freshness.go): the rows are marked from it once
+	// resolved.
+	resp.freshness = s.stageTrackerFreshnessOf(status, now)
 	if s.deps != nil && s.deps.StageEngineStatus != nil {
 		st := s.deps.StageEngineStatus()
 		resp.Engine = &st

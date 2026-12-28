@@ -30,8 +30,24 @@ type Health struct {
 	Parked int `json:"parked"`
 	// Held: rows a person put on hold. Not part of the line.
 	Held int `json:"held"`
+	// Checking: rows whose facts the hive is still reading — a fact past its
+	// named maximum age that this build could not re-read, or a row restored
+	// from disk after a restart and not yet verified. Not part of the
+	// outcome counts: the row offers nothing until a fresh fact lands
+	// (hivecommons/hive#27710).
+	Checking int `json:"checking,omitempty"`
 	// Line is the summary as one sentence.
 	Line string `json:"line"`
+}
+
+// NoteChecking records n rows the hive is still checking and says so in the
+// line once n is not zero (hivecommons/hive#27710).
+func (h *Health) NoteChecking(n int) {
+	if h == nil || n <= 0 {
+		return
+	}
+	h.Checking = n
+	h.Line += " · Checking " + strconv.Itoa(n)
 }
 
 // The filters behind the health counts (the tracker's `health` filter).

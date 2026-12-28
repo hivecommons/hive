@@ -1,0 +1,342 @@
+package dashboard
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// Nothing shown may be out of date (hivecommons/hive#27710): the freshness
+// layer's promises. Every test drives a fake clock past one limit and asserts
+// the row changes in the same pass.
+
+// freshnessAt is a build's freshness context at now, whose item lists ran at
+// listedAt.
+func freshnessAt(now, listedAt time.Time) trackerFreshness {
+	return trackerFreshness{now: now, listedAt: listedAt, patchedAt: map[string]time.Time{}, limits: stageTrackerFreshnessLimitsFor(nil)}
+}
+
+// freshnessActivity is an activity track observed at at on the consistency
+// head.
+func freshnessActivity(state string, at time.Time) *StageTrackerActivity {
+	return &StageTrackerActivity{Head: consistencyHead, State: state, ObservedAt: &at}
+}
+
+// freshnessRow is a pull request row with its own resolved state.
+func freshnessRow(stage int, simple StageTrackerSimple, edit func(*StageTrackerItem)) StageTrackerItem {
+	it := StageTrackerItem{Repo: "acme/api", Number: 7, Kind: "pr", Stage: stage, Head: consistencyHead, Simple: &simple}
+	if edit != nil {
+		edit(&it)
+	}
+	return it
+}
+
+// TestFactPastItsLimitMarksRowChecking: a row whose relied-on fact is past
+// its named maximum age reads "checking" in the same pass, whatever the
+// column; a fact within its limit changes nothing. Each kind has its own
+// limit and its own observation.
+func TestFactPastItsLimitMarksRowChecking(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name     string
+		row      StageTrackerItem
+		listedAt time.Time
+		want     bool
+	}{
+		{name: "open state within its limit", row: freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil), listedAt: now.Add(-14 * time.Minute), want: false},
+		{name: "open state past its limit", row: freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil), listedAt: now.Add(-16 * time.Minute), want: true},
+		{name: "ci within its limit", row: freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageCI, Fact: "2/3"}, func(it *StageTrackerItem) {
+			it.CIActivity = freshnessActivity("running", now.Add(-9*time.Minute))
+		}), listedAt: now.Add(-9 * time.Minute), want: false},
+		{name: "ci past its limit", row: freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageCI, Fact: "2/3"}, func(it *StageTrackerItem) {
+			it.CIActivity = freshnessActivity("running", now.Add(-11*time.Minute))
+		}), listedAt: now.Add(-11 * time.Minute), want: true},
+		{name: "a review in flight within its limit", row: freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageReview, Fact: "2/5"}, func(it *StageTrackerItem) {
+			it.ReviewActivity = freshnessActivity("reviewing", now.Add(-59*time.Minute))
+		}), listedAt: now.Add(-5 * time.Minute), want: false},
+		{name: "a review in flight past its limit", row: freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageReview, Fact: "2/5"}, func(it *StageTrackerItem) {
+			it.ReviewActivity = freshnessActivity("reviewing", now.Add(-61*time.Minute))
+		}), listedAt: now.Add(-5 * time.Minute), want: true},
+		{name: "a settled review never goes stale", row: freshnessRow(trackerNumberReviewed, StageTrackerSimple{Stage: simpleStageReview, Fact: simpleFactPassed}, func(it *StageTrackerItem) {
+			it.ReviewActivity = freshnessActivity(reviewStateApproved, now.Add(-61*time.Hour))
+		}), listedAt: now.Add(-5 * time.Minute), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := freshnessAt(now, tc.listedAt)
+			if kind, _ := f.checkingKind(tc.row); (kind != "") != tc.want {
+				t.Fatalf("checking kind = %q, want checking=%v", kind, tc.want)
+			}
+			resp := &StageTrackerResponse{Items: []StageTrackerItem{tc.row}, freshness: f}
+			stageTrackerApplyFreshness(resp)
+			if resp.Items[0].Simple.Checking != tc.want {
+				t.Fatalf("row checking = %v, want %v (simple = %+v)", resp.Items[0].Simple.Checking, tc.want, *resp.Items[0].Simple)
+			}
+			if tc.want && resp.Items[0].Simple.Fact != simpleFactChecking {
+				t.Fatalf("fact = %q, want %q", resp.Items[0].Simple.Fact, simpleFactChecking)
+			}
+		})
+	}
+}
+
+// TestAFactTheRowDoesNotReadIsNotJudged: a CI reading the row's outcome does
+// not rely on (the row is claimed, past its CI) never marks the row, however
+// old.
+func TestAFactTheRowDoesNotReadIsNotJudged(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	row := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, func(it *StageTrackerItem) {
+		it.CIActivity = freshnessActivity("running", now.Add(-48*time.Hour))
+	})
+	f := freshnessAt(now, now)
+	if kind, _ := f.checkingKind(row); kind != "" {
+		t.Fatalf("a claimed row that reads no CI was marked stale by %q", kind)
+	}
+}
+
+// TestCheckingRowOffersNothing: the muted state keeps the column, withdraws
+// the ask and its buttons, and never names a wait time.
+func TestCheckingRowOffersNothing(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	until := now.Add(30 * time.Minute)
+	row := freshnessRow(trackerNumberNeedsDecision, StageTrackerSimple{
+		Stage: simpleStageReview, Fact: simpleFactPassed, NeedsDecision: true, Approve: decisionActionApprove,
+		Why: "The review asks for your sign-off", Wait: "worker takes it", WaitUntil: &until,
+	}, nil)
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{row}, freshness: freshnessAt(now, now.Add(-time.Hour))}
+	broke := stageTrackerApplyFreshness(resp)
+	s := resp.Items[0].Simple
+	if !s.Checking || s.Fact != simpleFactChecking || s.NeedsDecision || s.Approve != "" || s.Wait != "" || s.WaitUntil != nil {
+		t.Fatalf("the checking row still offers something: %+v", *s)
+	}
+	if len(broke[0]) != 2 || broke[0][0] != conflictRuleAskOnStaleRow || broke[0][1] != conflictRuleRowStaleFact {
+		t.Fatalf("rules = %v, want ask-on-stale-row then row-built-from-stale-fact", broke[0])
+	}
+}
+
+// TestFreshnessRulesAreCounted: the consistency summary counts the stale-fact
+// rows, and a row a webhook re-read patched after the listing is left alone.
+func TestFreshnessRulesAreCounted(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	s := newTestServer()
+	stale := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil)
+	current := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, func(it *StageTrackerItem) { it.Number = 8 })
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{stale, current}, freshness: freshnessAt(now, now.Add(-2*time.Hour))}
+	// The second row was patched by a webhook re-read after the listing.
+	resp.freshness.patchedAt[github.ItemPatchKey("acme/api", 8, true)] = now.Add(-time.Minute)
+	s.stageTrackerApplyConsistency(resp)
+	if got := resp.Consistency.ByRule[conflictRuleRowStaleFact]; got != 1 {
+		t.Fatalf("row-built-from-stale-fact = %d, want 1 (by_rule %v)", got, resp.Consistency.ByRule)
+	}
+	if resp.Items[1].Simple.Checking {
+		t.Fatalf("a row patched after the listing reads checking: %+v", *resp.Items[1].Simple)
+	}
+	if !resp.Items[0].Simple.Checking {
+		t.Fatalf("a row built from a stale listing does not read checking: %+v", *resp.Items[0].Simple)
+	}
+}
+
+// TestRestoredRowsReadCheckingUntilVerified: after a restart the snapshot
+// restored from disk is served until the first enumeration; its rows read
+// "checking" until one of their own facts was observed after the restore,
+// and a listing the restore window itself outdates reads checking whatever
+// verified it.
+func TestRestoredRowsReadCheckingUntilVerified(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	restored := now.Add(-3 * time.Minute)
+	// The previous process enumerated five minutes before it went down, so
+	// the listing itself is within its limit: only the restore makes the
+	// rows unverified.
+	snapshotAt := now.Add(-5 * time.Minute)
+	rows := []StageTrackerItem{
+		// Nothing this process has seen: checking.
+		freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, func(it *StageTrackerItem) { it.Number = 1 }),
+		// A CI reading observed after the restore: verified.
+		freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageCI, Fact: "2/3"}, func(it *StageTrackerItem) {
+			it.Number = 2
+			it.CIActivity = freshnessActivity("running", now.Add(-time.Minute))
+		}),
+		// A live holder this process has seen: verified.
+		freshnessRow(trackerNumberFixing, StageTrackerSimple{Stage: simpleStagePR}, func(it *StageTrackerItem) {
+			it.Number = 3
+			it.LiveHolder = &StageTrackerLiveHolder{Login: "sam"}
+		}),
+		// A webhook re-read after the restore: verified.
+		freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, func(it *StageTrackerItem) { it.Number = 4 }),
+	}
+	f := freshnessAt(now, snapshotAt)
+	f.restoredAt = restored
+	f.patchedAt[github.ItemPatchKey("acme/api", 4, true)] = now.Add(-time.Minute)
+	resp := &StageTrackerResponse{Items: rows, freshness: f}
+	stageTrackerApplyFreshness(resp)
+	want := []bool{true, false, false, false}
+	for i, w := range want {
+		if resp.Items[i].Simple.Checking != w {
+			t.Fatalf("row %d checking = %v, want %v: %+v", i, resp.Items[i].Simple.Checking, w, *resp.Items[i].Simple)
+		}
+	}
+	// A listing past its own limit reads checking even on a verified row:
+	// the open state itself is a stale fact.
+	old := freshnessAt(now, now.Add(-40*time.Minute))
+	old.restoredAt = restored
+	old.patchedAt[github.ItemPatchKey("acme/api", 4, true)] = now.Add(-time.Minute)
+	resp = &StageTrackerResponse{Items: []StageTrackerItem{rows[3]}, freshness: old}
+	stageTrackerApplyFreshness(resp)
+	if !resp.Items[0].Simple.Checking {
+		t.Fatalf("a row on a listing past its limit does not read checking: %+v", *resp.Items[0].Simple)
+	}
+}
+
+// TestRestoredWindowIsReadFromTheSnapshot: the freshness context reads the
+// restore marker and the listing time off the status payload.
+func TestRestoredWindowIsReadFromTheSnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	s := newTestServer()
+	status := minimalPayload()
+	status.ListedAt = now.Add(-time.Hour)
+	status.RestartRefresh = &FrontendRestartRefresh{RestoredAt: now.Add(-2 * time.Minute).Format(time.RFC3339)}
+	f := s.stageTrackerFreshnessOf(status, now)
+	if !f.restoredAt.Equal(now.Add(-2 * time.Minute)) {
+		t.Fatalf("restoredAt = %v, want the parsed RestartRefresh time", f.restoredAt)
+	}
+	if !f.listedAt.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("listedAt = %v, want the snapshot's ListedAt", f.listedAt)
+	}
+}
+
+// TestMergedLedgerDropsClosedRow: a pull request the durable merged ledger
+// reports merged after the snapshot's knowledge of it is dropped at the
+// first cheap state check and counted; a merge the listing already knew,
+// and a webhook re-read newer than the merge (a reopen), keep the row.
+func TestMergedLedgerDropsClosedRow(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	merged := now.Add(-20 * time.Minute)
+	s := newTestServer()
+	for _, n := range []int{7, 8, 9} {
+		s.mergedLedger().Record(MergedLedgerEntry{Repo: "acme/api", Number: n, MergedAt: merged}, now)
+	}
+	row := func(number int) StageTrackerItem {
+		return StageTrackerItem{Repo: "acme/api", Number: number, Kind: "pr", Stage: trackerNumberClaimed,
+			Simple: &StageTrackerSimple{Stage: simpleStageClaimed}}
+	}
+	build := func(listedAt time.Time, patches map[string]time.Time) *StageTrackerResponse {
+		f := freshnessAt(now, listedAt)
+		f.patchedAt = patches
+		resp := &StageTrackerResponse{Items: []StageTrackerItem{row(7), row(8), row(9)}, freshness: f}
+		s.stageTrackerApplyConsistency(resp)
+		return resp
+	}
+
+	// The listing predates every merge: all three rows drop.
+	resp := build(now.Add(-time.Hour), nil)
+	if len(resp.Items) != 0 {
+		t.Fatalf("items = %d, want 0 (all merged after the listing)", len(resp.Items))
+	}
+	if got := resp.Consistency.ByRule[conflictRuleClosedStillListed]; got != 3 {
+		t.Fatalf("closed-item-still-listed = %d, want 3 (by_rule %v)", got, resp.Consistency.ByRule)
+	}
+
+	// A webhook re-read newer than the merge is a reopen and keeps its row.
+	patches := map[string]time.Time{github.ItemPatchKey("acme/api", 8, true): now.Add(-time.Minute)}
+	resp = build(now.Add(-time.Hour), patches)
+	if len(resp.Items) != 1 || resp.Items[0].Number != 8 {
+		t.Fatalf("items = %d, want only the reopened #8", len(resp.Items))
+	}
+	// A listing newer than the merges already knows them: every row stays.
+	resp = build(merged.Add(time.Minute), nil)
+	if len(resp.Items) != 3 {
+		t.Fatalf("items = %d, want 3 (the listing already knew the merges)", len(resp.Items))
+	}
+}
+
+// TestHealthCountsCheckingRows: the health line says how many rows the hive
+// is still checking, and a checking row carries no outcome and no buttons.
+func TestHealthCountsCheckingRows(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	stale := askedIssueRow(simpleStageClaimed, nil)
+	fresh := askedIssueRow(simpleStageOpen, func(it *StageTrackerItem) { it.Number, it.triageWaiting = 4, true })
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{stale, fresh}, freshness: freshnessAt(now, now.Add(-2*time.Hour))}
+	// The fresh row was patched by a webhook re-read after the listing.
+	resp.freshness.patchedAt[github.ItemPatchKey("acme/repo", 4, false)] = now.Add(-time.Minute)
+	stageTrackerApplyFreshness(resp)
+	s.stageTrackerApplyAskPolicy(resp)
+	if resp.Health == nil {
+		t.Fatal("no health summary")
+	}
+	if resp.Health.Checking != 1 || !strings.Contains(resp.Health.Line, "Checking 1") {
+		t.Fatalf("health = %+v (%s), want one row still checking", *resp.Health, resp.Health.Line)
+	}
+	row := resp.Items[0].Simple
+	if !row.Checking || row.Outcome != nil || len(row.Surface.Buttons) != 0 || len(row.Surface.Menu) != 3 {
+		t.Fatalf("the checking row = %+v surface %+v, want no outcome and a menu only", *row, *row.Surface)
+	}
+	if !resp.Items[1].Simple.NeedsDecision || resp.Items[1].Simple.Checking {
+		t.Fatalf("the fresh row lost its ask or reads checking: %+v", *resp.Items[1].Simple)
+	}
+}
+
+// TestFreshnessConfigLimits: the named maximum ages are read from
+// dashboard.stage_tracker.freshness; a negative value never marks that kind.
+func TestFreshnessConfigLimits(t *testing.T) {
+	cfg := testConfigForAskPolicy()
+	cfg.Dashboard.StageTracker.Freshness = config.DashboardStageTrackerFreshnessConfig{OpenStateM: -1, CIStateM: 1, ReviewStateM: 120, ClaimStateM: 30}
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	row := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil)
+	f := trackerFreshness{now: now, listedAt: now.Add(-2 * time.Hour), patchedAt: map[string]time.Time{}, limits: stageTrackerFreshnessLimitsFor(cfg)}
+	if kind, _ := f.checkingKind(row); kind != "" {
+		t.Fatalf("a disabled open-state limit marked the row stale by %q", kind)
+	}
+	f.limits.openState = stageTrackerFreshnessLimitsFor(nil).openState
+	if kind, _ := f.checkingKind(row); kind != freshnessKindOpen {
+		t.Fatalf("checking kind = %q, want open-state once the limit is back on", kind)
+	}
+}
+
+// TestClaimedIssueReadsItsClaimFact: an issue row in the Claimed column
+// relies on its claim reading, and a claim reading past its limit marks it.
+func TestClaimedIssueReadsItsClaimFact(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	row := StageTrackerItem{Kind: "issue", Repo: "acme/api", Number: 3, Stage: trackerNumberClaimed,
+		Work:         &StageTrackerWork{Active: true},
+		Simple:       &StageTrackerSimple{Stage: simpleStageClaimed},
+		CodeActivity: freshnessActivity("fixing", now.Add(-31*time.Minute)),
+	}
+	f := freshnessAt(now, now)
+	if kind, _ := f.checkingKind(row); kind != freshnessKindClaim {
+		t.Fatalf("checking kind = %q, want claim-state on a stale claim reading", kind)
+	}
+}
+
+// TestFreshnessSurvivesTheBuild: through the whole tracker build, a snapshot
+// restored from disk serves rows that read "checking", and the first
+// enumeration's fresh listing clears them.
+func TestFreshnessSurvivesTheBuild(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	s, store := stageTrackerFixture(t, now)
+	status := minimalPayload()
+	status.HiveID = "hv-test"
+	status.Repos = []FrontendRepo{{Name: "console", Full: "acme/console",
+		ActionableIssues: []any{github.Issue{Repo: "acme/console", Number: 5, Title: "Stale row", Author: "mina",
+			Labels: []string{"stage/020-claimed"}, CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-time.Hour)}}}}
+	status.RestartRefresh = &FrontendRestartRefresh{RestoredAt: now.Add(-time.Minute).Format(time.RFC3339)}
+	s.UpdateStatus(status)
+	restored := s.buildStageTracker(s.status, store, now)
+	it := trackerItem(t, restored, "issue", 5)
+	if it.Simple == nil || !it.Simple.Checking || it.Simple.Fact != simpleFactChecking {
+		t.Fatalf("a restored row does not read checking: %+v", it.Simple)
+	}
+	// The first enumeration publishes a fresh listing without the restore
+	// marker: the same row stops checking.
+	status.RestartRefresh = nil
+	status.ListedAt = now.Add(-time.Minute)
+	s.UpdateStatus(status)
+	fresh := s.buildStageTracker(s.status, store, now)
+	it = trackerItem(t, fresh, "issue", 5)
+	if it.Simple == nil || it.Simple.Checking {
+		t.Fatalf("a row on a fresh listing still reads checking: %+v", it.Simple)
+	}
+}
