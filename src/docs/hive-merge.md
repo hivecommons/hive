@@ -2673,9 +2673,15 @@ moved.
 not merge a member on its own (the lanes, the merge relay and the forge
 adapter all refuse; a relay request stays queued without spending an
 attempt), does not update a member's branch, and does not offer a member or
-the train pull request itself as rework or fix work. A push or a merge by a
+the train pull request itself as rework or fix work. On a repository Prow
+Tide merges, the [Prow self-satisfaction pass](#prow-merge-gate-self-satisfaction-lgtm--approved)
+applies no `lgtm` or `approved` label to any pull request on that base, the
+train pull request included, and logs the skip as `train-pr:open#<n>`: Tide
+would merge on those labels within the minute and void the train
+([#27654](https://github.com/hivecommons/hive/issues/27654)). A push or a merge by a
 person or another bot is outside its control and voids the train, and so
-does a person's own merge from the dashboard. The merge relay is held back
+does a person's own merge from the dashboard; a person's `/lgtm` and
+`/approve` still let Tide merge. The merge relay is held back
 for members only: when it merges another pull request on the same base, the
 base moves and the train is rebuilt.
 
@@ -2949,6 +2955,9 @@ A PR is labelled only when all of these hold:
   re-arm it); a new push does;
 - it is older than the soak, and its current head is too, so a new push
   re-arms the pass only after another soak;
+- no [train pull request](#the-train-pull-request-one-pull-request-lands-a-train)
+  is open on its base: a merge by Tide would void the train that is being
+  tested ([#27654](https://github.com/hivecommons/hive/issues/27654));
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
 
 The write is recorded under the `self_satisfy_approval` write-back kind and
