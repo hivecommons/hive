@@ -22,12 +22,14 @@ var newQuorumJobRemover = func() quorumJobRemover { return &kubejob.Launcher{} }
 
 // startLeftoverQuorumJobRemoval removes, in the background, the Quorum Jobs
 // left in hive's namespace with nothing to manage them (#27251). It runs at
-// every boot with the Quorum pod mode off; with the mode on
-// (meetings.quorum.mode pod, meetings enabled) it must not: the pod start's
-// takeover lists the hive-quorum-* Jobs itself, replaces the stale ones and
-// waits out a live manager's, so reaping here would race that start.
+// every boot with the Quorum pod mode off; with the mode on it must not: the
+// pod start's takeover lists the hive-quorum-* Jobs itself, replaces the
+// stale ones and waits out a live manager's, so reaping here would race that
+// start. The mode check is Config.QuorumPodModeActive, the same predicate the
+// gate uses, so a reap can never disagree with the gate about whether the
+// mode is on.
 func startLeftoverQuorumJobRemoval(ctx context.Context, cfg *config.Config, audit func(user, action, detail, agent string), logger *slog.Logger) {
-	if cfg != nil && cfg.Meetings.IsEnabled() && cfg.Meetings.QuorumPodMode() {
+	if cfg.QuorumPodModeActive() {
 		if logger != nil {
 			logger.Info("[meetings] leftover quorum job removal skipped: the quorum pod mode's start owns the hive-quorum-* jobs")
 		}

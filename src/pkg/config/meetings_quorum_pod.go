@@ -28,9 +28,12 @@ import "fmt"
 // pod earlier could have copied it, so an operator should restart the hive
 // pod after moving the last agent.
 
-// quorumPodGateActive reports whether the Quorum pod mode is on, so its gate
-// applies to this config.
-func (c *Config) quorumPodGateActive() bool {
+// QuorumPodModeActive reports whether the Quorum pod mode is on for this
+// config: meetings are enabled and meetings.quorum.mode is pod. It is both
+// the gate's trigger and the boot cleanup's stand-down condition, so the two
+// can never disagree (a reap that raced the pod start's takeover would delete
+// live Jobs, #27251).
+func (c *Config) QuorumPodModeActive() bool {
 	return c != nil && c.Meetings.IsEnabled() && c.Meetings.QuorumPodMode()
 }
 
@@ -45,7 +48,7 @@ func (c *Config) quorumPodGateActive() bool {
 // agent under it is what brings it back. nil means the write may proceed,
 // including whenever pod mode is off.
 func (c *Config) ValidateQuorumPodAgent(name string, next AgentConfig) error {
-	if !c.quorumPodGateActive() || !AgentEnabledByConfigDefault(next) {
+	if !c.QuorumPodModeActive() || !AgentEnabledByConfigDefault(next) {
 		return nil
 	}
 	if next.SandboxEnabled(c.AgentSandbox) && next.SandboxRuntime(c.AgentSandbox) == SandboxRuntimeJob {
@@ -61,7 +64,7 @@ func (c *Config) ValidateQuorumPodAgent(name string, next AgentConfig) error {
 // use it. Callers run it wherever the whole effective config is judged:
 // config load and reload, and the save guard over every Config.Save.
 func (c *Config) ValidateQuorumPodGate() error {
-	if !c.quorumPodGateActive() {
+	if !c.QuorumPodModeActive() {
 		return nil
 	}
 	for _, name := range sortedAgentNames(c.Agents) {
