@@ -1,0 +1,1 @@
+- An adoption no longer acts on a pull request carrying a `needs-human` or `do-not-merge/*` label a person applied (the hive's own `needs-human` parks and prow's `do-not-merge/work-in-progress` draft mirror do not block), so a person's park always outlasts the takeover clock, an owner's Adopt now and the bot re-run alike (hivecommons/hive#27407).
