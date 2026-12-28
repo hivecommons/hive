@@ -75,11 +75,11 @@
 #                                   it spawns, so `start --role scanner` and
 #                                   this variable are equivalent entry points.
 #                                   A role whose lane the hive reports as
-#                                   adjudication_queue (adjudicator) or
-#                                   ci_queue (ci-maintainer) is handed to
-#                                   scanner-worker.sh, which runs that lane's
-#                                   own turn contract (an adjudication
-#                                   verdict, a CI fix pushed to the head).
+#                                   adjudication_queue (adjudicator), ci_queue
+#                                   (ci-maintainer) or cadence (strategist,
+#                                   dedupe) is handed to scanner-worker.sh,
+#                                   which runs that lane's own turn contract (a
+#                                   verdict, a CI fix, or one cadence turn).
 #   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
 #                                   (owner/name or owner/*). Empty (default)
 #                                   means every repo in the queue.

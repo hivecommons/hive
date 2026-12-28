@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -469,9 +470,12 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			}
 			// A "blocked" report on an issue the board already shows waiting for
 			// an open issue or pull request asks nobody: the hive offers the
-			// issue again when that is done (hivecommons/hive#27312).
+			// issue again when that is done (hivecommons/hive#27312). The same
+			// goes for an outside event, which nobody in the project can bring
+			// about (hivecommons/hive#27483).
 			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) &&
-				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) {
+				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) &&
+				!(rec.Blocked && it.BlockedOutsideReason != "" && !stageTrackerOutsideWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}
@@ -482,6 +486,28 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		it.workerFinding = finding
 		it.Caption, it.Actor = finding, "maintainer"
 		it.DecisionNeeded = decisionForWorkerFinding(*it, finding, done)
+		s.greyUncarriedDirection(it)
+	}
+}
+
+// greyUncarriedDirection turns off Send back on a pull request the decision
+// endpoint refuses a direction for (delegatedecision.DirectionCarrier). The
+// row's own author kind does not decide it: a registered contributor's pull
+// request reads clanker without the label the endpoint asks for. Like the
+// endpoint, it counts every account of the hive's own as the hive.
+func (s *Server) greyUncarriedDirection(it *StageTrackerItem) {
+	if it.Kind != "pr" || it.DecisionNeeded == nil {
+		return
+	}
+	names := s.deps.Config.Governor.Labels.Author.Names()
+	own := it.hiveAuthored || s.deps.GHClient.IsOwnAccountLogin(it.Author)
+	if delegatedecision.DirectionCarrier(delegatedecision.Input{Labels: it.Labels, HiveAuthored: own}, names) {
+		return
+	}
+	for i := range it.DecisionNeeded.Options {
+		if o := &it.DecisionNeeded.Options[i]; o.Action == decisionActionDirection {
+			o.Enabled, o.ReasonIfDisabled, o.Consequence = false, decisionWhyNoDirectionCarrier, ""
+		}
 	}
 }
 
@@ -563,7 +589,7 @@ func (s *Server) simpleParkIssue(it StageTrackerItem, itemKey string, labelled b
 		// out of Actionable (the `blocked` label), and is asked about all the same.
 		return "", false
 	case !found:
-		if s.simpleIssueHasOpenPR(it) {
+		if s.simpleIssueHasOpenPR(it) || s.simpleIssueHasTaskDraft(it) {
 			return "", false
 		}
 		return h.simpleIssueUnmovedFinding(itemKey), true
@@ -587,6 +613,35 @@ func (s *Server) simpleIssueHasOpenPR(it StageTrackerItem) bool {
 	}
 	_, linked := h.openPRLinkingIssue(contributorAdmissionCandidate{repoFull: repo, repoName: it.Repo, number: it.Number, labels: it.Labels})
 	return linked
+}
+
+// simpleIssueHasTaskDraft reports that an open draft of a hive task covers the
+// issue. The draft is then what a worker finishes and what asks a person, so the
+// issue does not ask that it was left without a pull request. A person's own
+// draft does not count.
+func (s *Server) simpleIssueHasTaskDraft(it StageTrackerItem) bool {
+	repo := s.canonicalLaneRepo(it.Repo)
+	claim, ok := s.contributeHub.neverMergePRClaim(repo, it.Number)
+	if !ok {
+		return false
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return false
+	}
+	for _, r := range status.Repos {
+		if !sameRepoSpelling(r.Full, repo) {
+			continue
+		}
+		for _, d := range frontendRepoDraftPRs(r) {
+			if d.pr.Number == claim.PRNumber {
+				return d.pr.HiveAttributed
+			}
+		}
+	}
+	return false
 }
 
 // noteSuperseded copies the forge check's result onto the record.

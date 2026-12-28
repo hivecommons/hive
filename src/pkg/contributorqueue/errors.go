@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/contributortrust"
+	"github.com/hivecommons/hive/pkg/hivelitequeue"
 )
 
 // ErrClaimed is a claim on an issue someone else holds.
@@ -48,26 +51,35 @@ func (e *ErrRepoNotGranted) Error() string {
 	return fmt.Sprintf("%s is not enrolled for %s", e.Agent, e.Repo)
 }
 
-// Trust tiers, lowest first: the ladder the enrollment layer (#25287)
-// computes. An Agent whose Tier is empty or unknown is treated as a
-// newcomer, so a missing enrollment field never widens what it may claim.
+// Trust tiers, lowest first. pkg/contributortrust owns the ladder, the claim
+// caps and which issue labels need which tier; these are its names as Agent
+// and Task spell them.
 const (
-	TierNewcomer            = "newcomer"
-	TierContributor         = "contributor"
-	TierMaintainerSponsored = "maintainer-sponsored"
+	TierNewcomer            = string(contributortrust.TierNewcomer)
+	TierContributor         = string(contributortrust.TierContributor)
+	TierMaintainerSponsored = string(contributortrust.TierMaintainerSponsored)
 )
 
-var tierRank = map[string]int{TierNewcomer: 0, TierContributor: 1, TierMaintainerSponsored: 2}
+// tierOf reads an Agent's tier. Empty or unknown is a newcomer, so a missing
+// enrollment field never widens what an agent may claim; revoked stays
+// revoked, which satisfies no requirement.
+func tierOf(name string) contributortrust.Tier {
+	if strings.EqualFold(strings.TrimSpace(name), string(contributortrust.TierRevoked)) {
+		return contributortrust.TierRevoked
+	}
+	tier, err := contributortrust.ParseTier(name)
+	if err != nil {
+		return contributortrust.TierNewcomer
+	}
+	return tier
+}
 
 // tierAllows reports whether an agent's tier (have) satisfies the tier an
 // item requires (need).
 // An unknown required tier is refused rather than read as the lowest.
 func tierAllows(have, need string) bool {
-	want, ok := tierRank[need]
-	if !ok {
-		return false
-	}
-	return tierRank[strings.ToLower(strings.TrimSpace(have))] >= want
+	want, err := contributortrust.ParseTier(need)
+	return err == nil && tierOf(have).AtLeast(want)
 }
 
 // ErrTier is a claim on an issue that needs a higher trust tier than the
@@ -85,6 +97,39 @@ func (e *ErrTier) Error() string {
 		have = TierNewcomer
 	}
 	return fmt.Sprintf("%s needs trust tier %s; %s is %s", e.Ref, e.Required, e.Agent, have)
+}
+
+// ErrNoteRequired is a claim that must say why the issue is ready to work
+// (contributortrust.ClaimNeedsNote) and did not.
+type ErrNoteRequired struct{ Ref Ref }
+
+func (e *ErrNoteRequired) Error() string {
+	return fmt.Sprintf("%s is not triaged: the claim needs a note saying why the issue is ready to work", e.Ref)
+}
+
+// ErrClosed is a claim on an issue that is no longer open.
+type ErrClosed struct{ Ref Ref }
+
+func (e *ErrClosed) Error() string { return fmt.Sprintf("%s is closed", e.Ref) }
+
+// ErrNoIssue is a reference that names no issue an agent can work: nothing
+// there, a pull request, or an issue that moved to another repository.
+type ErrNoIssue struct {
+	Ref    Ref
+	Reason string
+}
+
+func (e *ErrNoIssue) Error() string { return fmt.Sprintf("%s: %s", e.Ref, e.Reason) }
+
+// ErrRepoReadOnly is a write on a repository where the hive's operator has
+// switched off writes like it.
+type ErrRepoReadOnly struct {
+	Repo   string
+	Reason string
+}
+
+func (e *ErrRepoReadOnly) Error() string {
+	return fmt.Sprintf("no contributor writes on %s: %s", e.Repo, e.Reason)
 }
 
 // ErrHeld is a claim on an issue a hold or needs-human label parks.
@@ -113,3 +158,20 @@ func (e *ErrPR) Error() string { return fmt.Sprintf("pull request %s: %s", e.URL
 
 // ErrBadReason is a report_blocked reason outside the enum.
 var ErrBadReason = errors.New("contributorqueue: reason must be one of missing-info, needs-decision, infra, quota-frozen, duplicate")
+
+// IsRefusal reports whether err is this package saying no to the caller (a
+// claim someone else holds, a tier, a cap, a bad PR), as opposed to a store
+// or relay failure. A refusal's text is written for the agent to read.
+func IsRefusal(err error) bool {
+	if errors.Is(err, ErrBadReason) || errors.Is(err, ErrBadAgentID) {
+		return true
+	}
+	return errors.As(err, new(*ErrClaimed)) || errors.As(err, new(*ErrNoClaim)) ||
+		errors.As(err, new(*ErrClaimCap)) || errors.As(err, new(*ErrRepoNotGranted)) ||
+		errors.As(err, new(*ErrTier)) || errors.As(err, new(*ErrNoteRequired)) ||
+		errors.As(err, new(*ErrClosed)) || errors.As(err, new(*ErrNoIssue)) ||
+		errors.As(err, new(*ErrRepoReadOnly)) || errors.As(err, new(*ErrHeld)) ||
+		errors.As(err, new(*ErrNotApproved)) || errors.As(err, new(*ErrPR)) ||
+		errors.As(err, new(*ErrIllegalTransition)) || errors.As(err, new(*ErrSpokeExcluded)) ||
+		errors.As(err, new(*ErrLeaseElsewhere)) || errors.As(err, new(*hivelitequeue.ErrNotOffered))
+}

@@ -1,8 +1,9 @@
 # RFC #27251: Run Quorum in its own pod
 
 Status: proposed. Slices 1 (split the supervisor), 2 (no proxy for Quorum
-calls) and 4 (the pod runner) are implemented; slice 3 waits on #27252, and
-slices 5 and 6 wait on the decisions below. The decisions belong on
+calls), 3 (admission) and 4 (the pod runner) are implemented; the four
+decisions below are answered on the issue, and slices 5 and 6 remain. The
+decisions belong on
 [#27251](https://github.com/hivecommons/hive/issues/27251); per the
 [RFC process](../src/docs/rfc-process.md), the issue is where they are made
 and this page is the design record behind them. It checks the proposal against
@@ -12,8 +13,8 @@ into slices.
 
 Depends on: the sandbox Job admission policy,
 [#27248](https://github.com/hivecommons/hive/issues/27248)
-([#27252](https://github.com/hivecommons/hive/pull/27252), open when this was
-written). Related: the copy transport
+([#27252](https://github.com/hivecommons/hive/pull/27252), merged).
+Related: the copy transport
 ([#19621](https://github.com/hivecommons/hive/issues/19621),
 [#19971](https://github.com/hivecommons/hive/issues/19971)) and Quorum's
 transport posture
@@ -110,7 +111,14 @@ moving the last agent, and use a short-lived projected token as
   `activeDeadlineSeconds`: `jobManifest` always sets one, which would end
   Quorum about an hour after it started by default.
 - **Resources.** Requests and limits from config. Quorum decodes audio and
-  suppresses noise, so a default needs a measurement first.
+  suppresses noise, so a default needs a measurement. When the operator sets
+  neither, hive applies requests of 500m CPU and 512Mi and limits of 2 CPUs
+  and 1Gi. These are not measured; slice 6 should check them.
+- **Image.** A digest is required. When the runtime reports none and hive's
+  pod spec pins none, the start is refused.
+- **Owner.** The Job is owned by hive's own pod, so deleting that pod (a
+  scale to zero, a rollout, a drain) removes the Job, its Secret and its
+  NetworkPolicy. No hive process is needed for that.
 
 ### Environment
 
@@ -121,8 +129,9 @@ moving the last agent, and use a short-lived projected token as
 - A proxy on hive's loopback is unreachable. Do not inherit the proxy
   variables; the operator sets Quorum's proxy explicitly.
 - `QUORUM_*` settings still pass, but a value in a Job spec is readable by
-  anyone who can read Jobs. Pass a known list, and refuse
-  `QUORUM_*_FILE` values, which name files in the hive container.
+  anyone who can read Jobs. Pass a known list (`quorumPodEnvNames` in
+  `src/crux/kubejob/quorumpod.go`), which holds no `*_FILE` name, since those
+  name files in the hive container.
 
 ### Hive's client
 
@@ -175,10 +184,17 @@ recover the token of a running Quorum, so it replaces it:
 
 The same sequence serves a failed pod and a changed credential. It also cleans
 up a Job left suspended by a crash between create and resume. On shutdown hive
-deletes the Job. If hive dies first, Quorum stays connected until hive is back;
-today it dies with the container. Meetings already survive losing Quorum
-through `Manager.Resume`, and the client must take the new address and token
-together.
+deletes the Job. If only the hive container dies, Quorum stays connected until
+hive is back; if the hive pod is deleted, the Job's owner reference takes
+Quorum with it. Meetings already survive losing Quorum through
+`Manager.Resume`, and the client must take the new address and token together.
+
+A boot with pod mode off (today, every boot) deletes the `hive-quorum-*` Jobs
+this process or a gone manager left (`RemoveLeftoverQuorumJobs`), because the
+orphan sweep skips them and their pods hold the Discord token. A live other
+manager keeps its Job. A manager whose pod is `Failed` or `Succeeded` (an
+evicted pod stays listed) counts as gone, here and in the takeover. Slice 5
+must not run this cleanup when the mode is `pod`.
 
 ## Admission
 
@@ -191,6 +207,7 @@ The two policies need these changes for `hive-quorum-*`, on top of #27252:
 | Jobs (#27252) | Volumes are `emptyDir` or an allowed claim | For Quorum: `emptyDir`, and a Secret volume naming the Job's own Secret. No claims. |
 | Jobs (#27252) | Pod labels are hive's own or listed | Require `role: quorum` on a Quorum Job, and deny it on every other. |
 | Jobs (#27252) | The command is not limited | For Quorum, pin the exact command, one container and no init containers. |
+| Jobs (#27252) | Hooks, probes and mounts are not limited, except a probe or hook `host` | For Quorum: no lifecycle hooks or probes, and only the mounts hive sends (its Secret read-only at `/etc/quorum`, scratch at `/tmp`, no `subPath`), so the pinned command cannot be bypassed or its bundle replaced. |
 | Jobs (#27252) | Opt-ins apply to the whole namespace | Ignore them for Quorum: no host access or privileged mode, whatever a kick is allowed. |
 
 The label rule carries the most weight. The operator's egress policy trusts
@@ -325,7 +342,17 @@ on the decisions below.
 2. **No proxy for Quorum calls.** Give both clients a transport without a proxy.
    Done: both default clients now use Go's default transport with `Proxy` unset.
 3. **Admission.** Extend both policies and the probe for `hive-quorum-*`, with
-   policy tests for each row of the table above. Needs #27252 merged.
+   policy tests for each row of the table above. Done: both policies admit
+   `hive-quorum-*` (the copy policy by name prefix, the Jobs policy under the
+   rules of the table above — pinned command, one container, no init
+   containers, hooks or probes, fixed mounts, its own Secret, the reserved
+   role label required on a Quorum Job and denied on every other, no opt-in host access, only `QUORUM_*`,
+   proxy and `TZ` environment as plain values), and
+   `Launcher.verifyQuorumAdmission` in `src/crux/kubejob/quorum_admission.go`
+   probes both with a server-side dry run before `StartQuorumPod` creates
+   anything, requiring each new rule's own denial message so a policy from
+   before the change fails the probe. There is no warn mode: the probe fails
+   closed, per "never fall back" below.
 4. **The pod runner.** The manifest, the Secret, the policy, and replacement on
    boot and failure, against a fake API server. This slice also decides the
    ownership claim that keeps a surge rollout to one manager, and any RBAC it
@@ -341,9 +368,12 @@ on the decisions below.
    surfaced `errSessionExpired` for that one call. It now opens a session on
    the current Quorum when `ensureInit` reports the move, before any
    `tools/call` is sent (`TestClientMovedDuringInitialize`). The second is
-   still open: a request already in flight when Quorum moves still goes to
-   the old address (with that Quorum's own token, so the pairing invariant
-   holds), which matters once a pod IP is recycled.
+   done too: a request already in flight when Quorum moved used to stay on the
+   old address, which matters once a pod IP is recycled. `Endpoint()` now also
+   returns a context that ends just before hive stops a Quorum, or when it
+   exits. Open requests and event streams then fail at once, and nothing more
+   is sent to that address. A call cut this way is not retried, because it may
+   have taken effect (`TestClientDropsRequestsWhenQuorumStops`).
 5. **Config, gate and documentation.** `meetings.quorum.mode`, the gate at boot
    and on every write, and the operator guide. The mode becomes reachable only
    here.

@@ -219,3 +219,106 @@ func TestSandboxCopyAdmissionCheckRunsOnlyForTheCopyTransport(t *testing.T) {
 		t.Fatalf("refusal not logged at ERROR: %s", got)
 	}
 }
+
+// fakeJobAdmissionVerifier fails its first len(errs) checks, then passes.
+type fakeJobAdmissionVerifier struct {
+	mu   sync.Mutex
+	errs []error
+}
+
+func (f *fakeJobAdmissionVerifier) VerifyJobAdmission(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.errs) == 0 {
+		return nil
+	}
+	err := f.errs[0]
+	f.errs = f.errs[1:]
+	return err
+}
+
+// fakeJobAdmissionAlerts records the alerts as "add:<severity>" and "clear".
+type fakeJobAdmissionAlerts struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (f *fakeJobAdmissionAlerts) AddSystemAlert(id, severity, _ string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, "add:"+severity+":"+id)
+}
+
+func (f *fakeJobAdmissionAlerts) ClearSystemAlert(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, "clear:"+id)
+}
+
+func (f *fakeJobAdmissionAlerts) String() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.events, " ")
+}
+
+// TestSandboxJobAdmissionCheckAtBoot (#27248): the boot check runs only with
+// the Job runtime configured. It reports a missing policy in the log and on
+// the dashboard, as a warning by default and as an error when an agent sets
+// admission_policy: require, and clears the alert once the policy is enforced.
+func TestSandboxJobAdmissionCheckAtBoot(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	prev, prevRecheck := newJobAdmissionVerifier, sandboxJobAdmissionRecheck
+	t.Cleanup(func() { newJobAdmissionVerifier, sandboxJobAdmissionRecheck = prev, prevRecheck })
+	sandboxJobAdmissionRecheck = time.Millisecond
+	newJobAdmissionVerifier = func() jobAdmissionVerifier { return &fakeJobAdmissionVerifier{} }
+	if startSandboxJobAdmissionCheck(t.Context(), nil, &fakeJobAdmissionAlerts{}, quiet) {
+		t.Fatal("nil config must not probe")
+	}
+	noJobs := &config.Config{}
+	noJobs.Agents = map[string]config.AgentConfig{"scanner": {Backend: "claude"}}
+	if startSandboxJobAdmissionCheck(t.Context(), noJobs, &fakeJobAdmissionAlerts{}, quiet) {
+		t.Fatal("a hive with no Job-runtime agent must not probe")
+	}
+
+	require := jobSweepConfig()
+	require.AgentSandbox.Job = &config.SandboxJobConfig{AdmissionPolicy: "require"}
+	globalOnly := &config.Config{}
+	globalOnly.AgentSandbox.Runtime = "job"
+	globalRequire := &config.Config{}
+	globalRequire.AgentSandbox.Runtime = "job"
+	globalRequire.AgentSandbox.Job = &config.SandboxJobConfig{AdmissionPolicy: "require"}
+	missing := []error{errors.New("probe admitted"), errors.New("probe admitted")}
+	const id = sandboxJobAdmissionAlertID
+	for _, tc := range []struct {
+		name       string
+		cfg        *config.Config
+		errs       []error
+		wantLog    string
+		wantAlerts string
+	}{
+		{"enforced", jobSweepConfig(), nil, "level=INFO", ""},
+		{"missing", jobSweepConfig(), missing, "level=WARN", "add:warning:" + id + " clear:" + id},
+		{"missing, required", require, missing, "level=ERROR", "add:error:" + id + " clear:" + id},
+		{"missing, no Job agent yet", globalOnly, missing, "level=WARN", "add:warning:" + id + " clear:" + id},
+		{"missing, no Job agent yet, required", globalRequire, missing, "level=ERROR", "add:error:" + id + " clear:" + id},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			verifier := &fakeJobAdmissionVerifier{errs: tc.errs}
+			newJobAdmissionVerifier = func() jobAdmissionVerifier { return verifier }
+			var logBuf lockedBuffer
+			alerts := &fakeJobAdmissionAlerts{}
+			if !startSandboxJobAdmissionCheck(t.Context(), tc.cfg, alerts, slog.New(slog.NewTextHandler(&logBuf, nil))) {
+				t.Fatal("the Job runtime must probe at boot")
+			}
+			testutil.Eventually(t, 10*time.Second, func() bool {
+				return strings.Contains(logBuf.String(), "policy is enforced")
+			}, "boot check never saw the policy enforced")
+			if !strings.Contains(logBuf.String(), tc.wantLog) {
+				t.Errorf("log = %q, want %s", logBuf.String(), tc.wantLog)
+			}
+			if got := alerts.String(); got != tc.wantAlerts {
+				t.Errorf("alerts = %q, want %q", got, tc.wantAlerts)
+			}
+		})
+	}
+}

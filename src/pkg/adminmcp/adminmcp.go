@@ -406,7 +406,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolSpendRead, spendReadDescription},
 		{ToolMergedPRsRead, mergedPRsReadDescription},
 		{ToolLaunchCostRead, launchCostReadDescription},
-		{ToolPRModelsRead, prModelsReadDescription},
+		{ToolPRModelsRead, prModelsReadDescription + prModelsSourceDescription},
 		{ToolContributorModelStatsRead, contributorModelStatsReadDescription},
 		{ToolEffectiveModelsRead, effectiveModelsReadDescription},
 		{ToolContributorOutcomesRead, contributorOutcomesReadDescription},

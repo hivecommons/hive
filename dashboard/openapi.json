@@ -8722,6 +8722,29 @@
               ],
               "default": "7d"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "contributor",
+                "hive"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
           }
         ],
         "responses": {
@@ -25139,6 +25162,111 @@
         }
       }
     },
+    "/api/contribute/mcp/tools": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Refuse an event-stream probe on the contributor MCP",
+        "description": "The contributor MCP is one JSON-RPC request per POST and serves no event stream, so a client that probes with GET is told so.",
+        "responses": {
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "405": {
+            "description": "Method not allowed; use POST"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Contributor MCP: work Hive tasks as an enrolled external agent",
+        "description": "Opt-in (contribute.external_agent_join). Streamable-HTTP MCP, one JSON-RPC 2.0 request per POST: initialize, ping, tools/list and tools/call. Authorization: Bearer <hive_contrib_ token> issued by the poll endpoint. Tools: list_tasks, whoami, usage_status, claim_task, heartbeat, submit_work, release_task, report_blocked, report_usage; write tools accept dry_run. Every call is checked by the trust policy before anything is written to GitHub. A refused tool call is a 200 whose result has isError true. See docs/contributor-mcp.md.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "properties": {
+                  "jsonrpc": {
+                    "type": "string",
+                    "enum": [
+                      "2.0"
+                    ]
+                  },
+                  "id": {
+                    "description": "Request id; absent on a notification"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "jsonrpc": {
+                      "type": "string"
+                    },
+                    "id": {},
+                    "result": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Notification accepted"
+          },
+          "400": {
+            "description": "Not a single JSON-RPC 2.0 request"
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "413": {
+            "description": "Request body too large"
+          },
+          "429": {
+            "description": "Rate limit exceeded, or too many failed credentials from this address"
+          }
+        }
+      }
+    },
     "/api/contributors/mcp/join": {
       "get": {
         "tags": [
@@ -25665,6 +25793,15 @@
               ],
               "default": "all"
             }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
           },
           {
             "name": "min_merged_prs",
@@ -30059,7 +30196,7 @@
           "Contributors"
         ],
         "summary": "Assign a contributor's agent role",
-        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
+        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role, for all of the contributor's relays or, with relay_key or session, for one relay. A role for all relays removes the single-relay roles. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
         "parameters": [
           {
             "name": "id",
@@ -30084,6 +30221,14 @@
                   "role": {
                     "type": "string",
                     "description": "Fallback field name if agent_role is empty"
+                  },
+                  "relay_key": {
+                    "type": "string",
+                    "description": "Set the role only for the connected relay with this relay_key in GET /api/contribute/fleet"
+                  },
+                  "session": {
+                    "type": "string",
+                    "description": "Set the role only for the relay with this session name; it may be offline"
                   }
                 }
               }
@@ -30106,6 +30251,10 @@
                     },
                     "effective_role": {
                       "type": "string"
+                    },
+                    "session": {
+                      "type": "string",
+                      "description": "The relay the role was set for; empty for all relays"
                     },
                     "agent_role_grants": {
                       "type": "array",
@@ -30132,6 +30281,9 @@
           },
           "404": {
             "description": "Contributor not found"
+          },
+          "409": {
+            "description": "The relay with this relay_key is no longer connected"
           },
           "500": {
             "description": "Failed to save"
@@ -50403,7 +50555,7 @@
           "System"
         ],
         "summary": "Preview model ranking settings",
-        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Omitted parameters keep their saved values. The preview does not save changes.",
+        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Verdict changes caused by router_aliases are not projected; the effects say so. Omitted parameters keep their saved values. The preview does not save changes.",
         "parameters": [
           {
             "name": "min_merged_prs",
@@ -50433,6 +50585,14 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 365
+            }
+          },
+          {
+            "name": "router_aliases",
+            "in": "query",
+            "description": "JSON object of router alias to model. Replaces the whole list; an empty object clears it.",
+            "schema": {
+              "type": "string"
             }
           }
         ],

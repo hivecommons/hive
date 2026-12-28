@@ -211,6 +211,7 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 			AdoptionStrictAttribution: stage.Adoption.StrictAttributionEnabled(),
 			AdoptionAutoMerge:         stage.Adoption.AutoMergeEnabled(),
 			AdoptionMaintainerPolicy:  stage.Adoption.EffectiveMaintainerPolicy(),
+			AdoptAskWait:              stage.Adoption.EffectiveAskWait(),
 			AdoptSupersedeCloseFirst:  stage.Adoption.Supersede.CloseFirstEnabled(),
 			AdoptCloseSuperseded:      stage.Adoption.EffectiveCloseSuperseded(),
 			HiveID:                    cfg.HiveID,
@@ -861,7 +862,8 @@ func relayRefusalCIReportingStall(refusal, fullRepo string, pr github.PullReques
 }
 
 // eligibleCIReportingStall is the recorded stall behind an eligible verdict
-// whose CI still reads pending: the hive's own PRs take no relay refusal, so
+// whose CI still reads pending: the hive's own PRs take at most a
+// current-base relay refusal, never a CI-reporting one, so
 // relayRefusalCIReportingStall never sees theirs, and the merge step waits on
 // the check all the same. Display only (MergeVerdict.CIReportingStall).
 func eligibleCIReportingStall(fullRepo string, pr github.PullRequest) *github.CIReportingObservation {

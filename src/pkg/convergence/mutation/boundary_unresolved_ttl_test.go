@@ -335,3 +335,33 @@ func TestBoundaryExpiresRefusedUnknownReviewSubmitPastTTL(t *testing.T) {
 		t.Fatalf("stuck = %d, want no report", stuck)
 	}
 }
+
+// hivecommons/hive#27521: branch_update callers reconcile from the live ref
+// right after the refusal, so an hourly retry must not be reported stuck
+// first: not inside the TTL, and past it the op expires instead.
+func TestBoundaryExpiresRefusedUnknownBranchUpdatePastTTL(t *testing.T) {
+	b := testBoundary(t, "enforce")
+	now := time.Unix(100, 0)
+	b.Executor.Now = func() time.Time { return now }
+	stuck := 0
+	b.OnStuck = func(Operation, time.Duration) { stuck++ }
+	claim := effects.Claim{Repo: "acme/widget", Kind: effects.KindBranchUpdate, Target: "19"}
+	id := boundaryEffect(claim).LogicalID()
+	fail := func(context.Context) (effects.Result, error) {
+		return effects.Result{}, errors.New("502 Bad Gateway")
+	}
+	_, _ = b.Execute(context.Background(), claim, fail)
+
+	now = now.Add(effects.DefaultUnresolvedTTL - time.Second)
+	if _, err := b.Execute(context.Background(), claim, fail); !errors.Is(err, effects.ErrNeedsReconciliation) ||
+		errors.Is(err, effects.ErrUnresolvedExpired) {
+		t.Fatalf("inside TTL err = %v, want a plain refusal", err)
+	}
+	now = now.Add(time.Second)
+	if _, err := b.Execute(context.Background(), claim, fail); !errors.Is(err, effects.ErrUnresolvedExpired) {
+		t.Fatalf("past TTL err = %v, want ErrUnresolvedExpired", err)
+	}
+	if op, _ := b.Executor.Journal.Get(id); op.Status != StatusNotApplied || stuck != 0 {
+		t.Fatalf("past TTL: status=%s stuck=%d, want NotApplied and 0", op.Status, stuck)
+	}
+}

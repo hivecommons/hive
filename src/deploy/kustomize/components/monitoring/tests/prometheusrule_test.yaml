@@ -7,6 +7,36 @@ rule_files:
 evaluation_interval: 1m
 
 tests:
+  # A rejected bot token holds the gauge at 1. A channel that recovers within
+  # the 5m hold, or was never rejected, must stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'hive_notification_auth_rejected{hive_id="h1", path="chat", backend="discord"}'
+        values: '1x20'
+      - series: 'hive_notification_auth_rejected{hive_id="blip", path="chat", backend="discord"}'
+        values: '1x3 0x17'
+      - series: 'hive_notification_auth_rejected{hive_id="ok", path="chat", backend="discord"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HiveNotificationAuthRejected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HiveNotificationAuthRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+              path: chat
+              backend: discord
+            exp_annotations:
+              summary: The Hive Discord bot token or permission is rejected
+              description: >-
+                Hive h1 has had its Discord bot polls answered
+                401/403 for 5 minutes. Discord chat commands do not get through
+                until the bot token or channel permissions are fixed.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationauthrejected
+
   - interval: 1m
     input_series:
       - series: 'up{job="hive", instance="10.0.0.1:3002"}'

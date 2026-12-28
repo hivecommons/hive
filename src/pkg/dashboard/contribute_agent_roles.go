@@ -59,8 +59,20 @@ func effectiveAssignedAgentRole(assigned string) string {
 	return assigned
 }
 
-func hasOwnerAgentRoleAssignment(profile *ContributorProfile) bool {
-	return profile != nil && normalizeAgentRole(profile.AssignedAgentRole) != ""
+// assignedAgentRoleFor returns the owner's assignment for one relay: its own
+// entry when it has one, else the assignment for all of the contributor's
+// relays. "" means the owner assigned nothing.
+func assignedAgentRoleFor(profile *ContributorProfile, session string) string {
+	if profile == nil {
+		return ""
+	}
+	if role, ok := profile.RelayAgentRoles[session]; ok && session != "" {
+		if role = normalizeAgentRole(role); role != "unassigned" {
+			return role
+		}
+		return ""
+	}
+	return normalizeAgentRole(profile.AssignedAgentRole)
 }
 
 func hasAgentRoleGrant(profile *ContributorProfile, role string) bool {

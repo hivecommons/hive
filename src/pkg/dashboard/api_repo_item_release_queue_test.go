@@ -290,3 +290,22 @@ assert.deepStrictEqual(req.body, { decision: 'release-queue', comment: 'go', typ
 console.log('release queue menu ok');
 `)
 }
+
+// hivecommons/hive#27407: releasing to the fix queue answers a standing
+// maintainer_policy: ask question, so its clock cannot take the head back.
+func TestRepoItemReleaseQueueAnswersTheAdoptionQuestion(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true}
+	srv, store := takeoverServer(t, mock)
+	key := stagelabels.Key("testorg/testrepo", 8)
+	head := "feedfacefeedfacefeedfacefeedfacefeedface"
+	store.Observe(key, stagelabels.ReturnedToContributor, "check-failing:lint")
+	store.NoteAdoptionAsked(key, head, time.Now())
+
+	if w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"release-queue","type":"pr"}`); w.Code != http.StatusOK {
+		t.Fatalf("release: code=%d body=%s", w.Code, w.Body.String())
+	}
+	rec, _ := store.Get(key)
+	if _, open := rec.AdoptionAskOpen(head); open || !rec.AdoptAskAnswered {
+		t.Fatalf("question still open after release: %+v", rec)
+	}
+}

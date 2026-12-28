@@ -53,9 +53,11 @@ The contributor MCP queue (`src/pkg/contributorqueue`,
 [#25286](https://github.com/hivecommons/hive/issues/25286)) plans the stage
 moves an external agent's tool calls imply (claim, submit, release, park) and
 refuses any edge the issue graph below does not draw, but it performs them
-only through its `Store`. That `Store` is not wired yet; whatever implements
-it must route each `stage/*` write through `stagelabels.Enforce` like the
-claim hooks above, so the single-writer rule still holds. The queue's ledger
+only through its `Store`. The hive's `Store`
+(`src/pkg/github/contributor_store.go`) hands each `stage/*` write to the one
+stage writer, which enforces it through `stagelabels.Enforce`, so the
+single-writer rule still holds. It never moves an issue parked at
+`stage/045-needs-decision`. The queue's ledger
 comment also carries a
 `<!-- hive:claim who=<sponsor>/<name> kind=contributor at=<RFC3339> until=<RFC3339> -->`
 record, which the issue reconciler reads like any other claim marker, so the
@@ -1312,15 +1314,24 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    offers **Adopt now**, which sets `adoption/supersede` (the owner-delegate's
    own request label) so the next sweep adopts as `contributor-offline`.
    The question has a deadline: unanswered for the same wait the author had
-   (`adoption.after_offline`, `adoption.after_unregistered` or
-   `contributor_grace_online`, counted from when it was asked), the hive
-   adopts the PR (hivecommons/hive#27329). One comment per head
+   (`adoption.after_offline`, `adoption.after_unregistered`,
+   `contributor_grace_online` or, with no presence reported,
+   `contributor_grace_offline`, counted from when it was asked), the hive
+   adopts the PR (hivecommons/hive#27329).
+   `governor.labels.stage.adoption.ask_wait` gives the question its own
+   deadline instead (for example `24h`); `"0"` removes the deadline, so the
+   hive waits until somebody answers (hivecommons/hive#27407). One comment per head
    (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
-   time and how to answer; the clock starts only once that comment is posted.
+   time, if there is one, and how to answer; the clock starts only once that comment is posted.
    Releasing it to the fix queue or rerouting it answers the question for
    that head. A `hold` label stops the adoption only while it is on: it does
    not answer the question or stop the clock, so if the hold comes off after
    the takeover time, the next sweep adopts the PR without asking again;
+   a `needs-human` or `do-not-merge/*` label a person applied stops it the
+   same way, for as long as the label is on (the hive's own `needs-human`
+   parks do not — it applies that label itself when parking a PR at 085 —
+   and neither does prow's `do-not-merge/work-in-progress` draft mirror;
+   hivecommons/hive#27407);
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.
    Under every setting a human-authored PR (no `author/clanker`) is never
@@ -1346,7 +1357,8 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    force=true -->`, sets `adoption/supersede` and marks the stage record
    forced, so the next sweep adopts at once in supersede mode whatever the
    author's presence, the grace windows or `maintainer_policy` say (`hold`
-   still blocks it); the marker that follows reads `reason=operator-forced
+   still blocks it, and so does a `needs-human` or `do-not-merge/*` label a
+   person applied); the marker that follows reads `reason=operator-forced
    by=@<login>` and, when the author's hive is online, the adoption comment
    says the maintainer took it over. **Reroute** (decision API `reroute`
    with `to: <login>|any`) hands the follow-up work to another online

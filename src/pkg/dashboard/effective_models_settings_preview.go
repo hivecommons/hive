@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -23,6 +24,15 @@ func (s *Server) handleEffectiveModelsSettingsPreview(w http.ResponseWriter, r *
 		"half_life_days": &patch.HalfLifeDays,
 	}
 	for key, values := range r.URL.Query() {
+		if key == "router_aliases" && len(values) == 1 {
+			aliases := map[string]string{}
+			if err := json.Unmarshal([]byte(values[0]), &aliases); err != nil {
+				jsonError(w, "router_aliases must be a JSON object of alias to model", http.StatusBadRequest)
+				return
+			}
+			patch.RouterAliases = &aliases
+			continue
+		}
 		field, ok := fields[key]
 		if !ok || len(values) != 1 {
 			jsonError(w, fmt.Sprintf("invalid preview parameter %q", key), http.StatusBadRequest)
@@ -49,6 +59,9 @@ func (s *Server) handleEffectiveModelsSettingsPreview(w http.ResponseWriter, r *
 	if saved.HalfLifeDays != next.EffectiveModels.HalfLifeDays {
 		effects = append(effects, "Recency weighting changes detailed effectiveness scores, not the verdict summary.")
 	}
+	if patch.RouterAliases != nil {
+		effects = append(effects, "Router aliases change which model runs and pull requests count for, old ones included. This preview does not project the verdict changes they cause.")
+	}
 	for _, window := range []string{governorPRModelsWindow7d, governorPRModelsWindow30d, governorPRModelsWindowAll} {
 		start := len(effects)
 		if before != after {
@@ -58,7 +71,7 @@ func (s *Server) handleEffectiveModelsSettingsPreview(w http.ResponseWriter, r *
 			proposed := buildGovernorPRModelsSummaryFacts(resp, facts, after)
 			effects = appendModelVerdictChanges(effects, current, proposed)
 		}
-		if start == len(effects) {
+		if start == len(effects) && patch.RouterAliases == nil {
 			effects = append(effects, window+": no verdict changes.")
 		}
 	}

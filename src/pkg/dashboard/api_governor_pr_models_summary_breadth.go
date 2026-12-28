@@ -175,26 +175,50 @@ func (r *prModelSummaryRowFacts) concentration(threshold float64) (contributors 
 	return contributors, top, contributors == 1 || top > threshold
 }
 
-// rowBaseline is the counts the row is compared with under the per-repo
-// baseline: the pool of the repos the row worked in, with its merge rate and
-// first-pass rate re-weighted by the row's own share of decided and merged
-// PRs in each repo (indirect standardization). The sample size is the pool's
-// decided PRs in those repos, so a baseline resting on one small repo stays
-// as wide as that repo's evidence. The run factors stay pooled across the
-// hive. ok is false when the row has no PR in a repo the pool has decided
-// PRs for; the caller then falls back to the pooled baseline.
-func (f *prModelSummaryFacts) rowBaseline(key string, pool prModelSummaryCounts) (prModelSummaryCounts, bool) {
-	if f == nil {
-		return pool, false
+// rowBaseline is what the row is compared with under the per-repo baseline:
+// others is the other models' counts in the repos the row worked in, and whole
+// the same with the row's own PRs and runs (own) included, which sets the
+// sample size Good is judged at. A repo where the other models merged too few
+// PRs keeps its whole pool (withoutRow), so it neither helps nor hurts the
+// row. The run factors stay pooled across the hive. ok is false when the row
+// has no PR in a repo the pool has decided PRs for; both are then hive-wide.
+func (f *prModelSummaryFacts) rowBaseline(key string, own, pool prModelSummaryCounts) (others, whole prModelSummaryCounts, ok bool) {
+	others = pool.withoutRow(own)
+	if f == nil || f.rows[key] == nil {
+		return others, pool, false
 	}
-	row := f.rows[key]
-	if row == nil {
-		return pool, false
+	row := f.rows[key].repos
+	theirs := map[string]*prModelSummaryCounts{}
+	for repo, rc := range row {
+		rp := f.repos[repo]
+		if rp == nil {
+			continue
+		}
+		// The "model not recorded" line is not in the pool.
+		if !prModelSummaryPlaceholder(key) {
+			left := rp.withoutRow(*rc)
+			rp = &left
+		}
+		theirs[repo] = rp
 	}
+	repoOthers, okOthers := prModelSummaryRepoMix(row, theirs, others)
+	repoWhole, okWhole := prModelSummaryRepoMix(row, f.repos, pool)
+	if !okOthers || !okWhole {
+		return others, pool, false
+	}
+	return repoOthers, repoWhole, true
+}
+
+// prModelSummaryRepoMix is pool with its merge rate and first-pass rate taken
+// from repos and re-weighted by the row's own share of decided and merged PRs
+// in each repo (indirect standardization). The sample size is the decided PRs
+// of repos where the row worked, so a baseline resting on one small repo stays
+// as wide as that repo's evidence.
+func prModelSummaryRepoMix(row, repos map[string]*prModelSummaryCounts, pool prModelSummaryCounts) (prModelSummaryCounts, bool) {
 	var decidedW, mergedW, expMerge, expFirstPass float64
 	repoDecided := 0
-	for repo, rc := range row.repos {
-		rp := f.repos[repo]
+	for repo, rc := range row {
+		rp := repos[repo]
 		if rp == nil || rp.merged+rp.closed == 0 {
 			continue
 		}
