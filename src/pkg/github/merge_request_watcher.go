@@ -193,7 +193,9 @@ func (c *Client) mergeRequestReviewHoldRefusal(ctx context.Context, req MergeReq
 // bounded retry path. The hive installs the auto-merge engine's
 // RelayMergeRefusal here so an agent's merge request is held to the same
 // contributor-lane policy (tier, soak, min_head_age, review verdict) the
-// sweep enforces; hive-authored PRs pass through unchanged.
+// sweep enforces; the hive's own and trusted-author PRs answer only the
+// current-base hold (auto_merge.require_current_base) on top of the relay's
+// own checks.
 type MergeRequestPolicyGate func(ctx context.Context, repo string, number int, expectSHA string) (refusal string, err error)
 
 // SetMergeRequestPolicyGate installs the lane-policy gate. Call it before

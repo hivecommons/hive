@@ -577,9 +577,18 @@ names the failing gate in the result the agent sees (for example
 merger, trusted)` or `contributor-lane:soaking, 27m0s remaining`), and is audited
 as `merge_request_refused`. An agent cannot use the relay to land a contributor
 PR the lane would not merge; the lane still merges it on its own tick once the
-gates clear. Hive-authored PRs keep the relay's existing checks. A PR that
-passes every other merge gate but that the relay refuses for a reason no Hive
-lane will clear leaves `merge-eligible.json`, and its dashboard merge verdict
+gates clear. PRs by the hive App, a trusted bot or a trusted author keep the relay's
+existing checks, plus one: where `auto_merge.require_current_base` is on, a
+head that does not contain the current base is refused as `behind`. The sweep
+updates that branch where it can and merges it once CI passes on the new head;
+a branch it cannot update (Renovate, or a fork without maintainer edits) waits
+for its bot or author, or merges as tested on a repo gated only by the default.
+The relay skips this check when the lane that would refresh the PR is not
+running or the repo's auto-merge is off, and counts a head as current where the
+sweep does (for example a head behind only by changelog-only or disjoint base
+moves, or a merge-train member). A PR that passes every other merge gate but
+that the relay refuses for a reason no Hive lane will clear leaves
+`merge-eligible.json`, and its dashboard merge verdict
 is a hand merge (`hand_merge_required`, the Overview card's Merge by hand),
 whether or not the repo's auto-merge is on; the merge itself is still a
 person's. Those reasons are a trust or admission reason, which is also listed

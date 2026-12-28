@@ -373,3 +373,76 @@ func TestOtherBaseRefreshReasonStillFiresFallback(t *testing.T) {
 		t.Fatalf("Next = (%q, ok=%v), want needs-human for a base-refresh reason that is not a named wait", action, ok)
 	}
 }
+
+// TestPreMergeSoakFlapNeverFiresFallback pins projectbluefin/utah-packages#1647
+// (2026-12-27): an approved, green PR waited out its pre-merge soak while the
+// merge train also had it queued behind another PR, so successive passes wrote
+// 095 contributor-lane:soaking and 080 merge-train:queued-behind in turn. The
+// default rule labelled it needs-human. The soak ends on a clock, so the
+// fallback must not fire on it.
+func TestPreMergeSoakFlapNeverFiresFallback(t *testing.T) {
+	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 27, h, m, s, 0, time.UTC) }
+	head := "b7603765fff0b88093f634b737f9df98ff15f517"
+	soak := "contributor-lane:soaking"
+	four := "merge-train:queued-behind#1642:2/4:0/0:upstream-sources.json,supply-chain-provenance.md"
+	two := "merge-train:queued-behind#1642:2/2:0/0:upstream-sources.json,supply-chain-provenance.md"
+	history := []stagelabels.Hop{
+		hop(stagelabels.NeedsDecision, stagelabels.PreMergeSoak, soak, head, at(19, 9, 48)),
+		hop(stagelabels.PreMergeSoak, stagelabels.AwaitingMergeAdmission, four, head, at(19, 13, 9)),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, soak, head, at(19, 58, 26)),
+		hop(stagelabels.PreMergeSoak, stagelabels.AwaitingMergeAdmission, two, head, at(20, 0, 2)),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, soak, head, at(20, 5, 20)),
+		hop(stagelabels.PreMergeSoak, stagelabels.AwaitingMergeAdmission, two, head, at(20, 8, 3)),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, soak, head, at(20, 11, 21)),
+	}
+	if got, want := Cycles(history, soak, head), 3; got != want {
+		t.Fatalf("Cycles = %d, want %d (the live count)", got, want)
+	}
+	action, stall, ok := Next(stagelabels.Record{History: history, Reason: soak}, soak, head)
+	if ok || action != "" || stall.Spent {
+		t.Fatalf("soak: Next = (%q, ok=%v, spent=%v), want no fallback while the PR waits out its soak", action, ok, stall.Spent)
+	}
+}
+
+// TestMergeTrainQueueFlapNeverFiresFallback covers the other half of the same
+// loop: the PR waits its turn behind another PR in the merge train. That wait
+// ends when the train moves, so the fallback must not fire on it either.
+func TestMergeTrainQueueFlapNeverFiresFallback(t *testing.T) {
+	start := time.Date(2026, 12, 27, 20, 0, 2, 0, time.UTC)
+	head := "b7603765fff0b88093f634b737f9df98ff15f517"
+	soak := "contributor-lane:soaking"
+	queued := "merge-train:queued-behind#1642:2/2:0/0:upstream-sources.json,supply-chain-provenance.md"
+	history := []stagelabels.Hop{
+		hop(stagelabels.PreMergeSoak, stagelabels.AwaitingMergeAdmission, queued, head, start),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, soak, head, start.Add(5*time.Minute)),
+		hop(stagelabels.PreMergeSoak, stagelabels.AwaitingMergeAdmission, queued, head, start.Add(8*time.Minute)),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, soak, head, start.Add(11*time.Minute)),
+		hop(stagelabels.PreMergeSoak, stagelabels.AwaitingMergeAdmission, queued, head, start.Add(14*time.Minute)),
+	}
+	if got, want := Cycles(history, queued, head), 2; got != want {
+		t.Fatalf("Cycles = %d, want %d", got, want)
+	}
+	action, stall, ok := Next(stagelabels.Record{History: history, Reason: queued}, queued, head)
+	if ok || action != "" || stall.Spent {
+		t.Fatalf("queued-behind: Next = (%q, ok=%v, spent=%v), want no fallback while the PR waits its turn in the merge train", action, ok, stall.Spent)
+	}
+}
+
+// TestMergeTrainRebaseExhaustedStillFiresFallback guards the neighbour: only
+// the queued-behind wait is exempt. A train state that needs a person and
+// flaps is still a stall and still reaches one.
+func TestMergeTrainRebaseExhaustedStillFiresFallback(t *testing.T) {
+	start := time.Date(2026, 12, 27, 20, 0, 2, 0, time.UTC)
+	head := "b7603765fff0b88093f634b737f9df98ff15f517"
+	reason := "merge-train:rebase-exhausted#1642:2/2:2/2:upstream-sources.json"
+	history := []stagelabels.Hop{
+		hop(stagelabels.None, stagelabels.AwaitingMergeAdmission, reason, head, start),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.NeedsDecision, reason, head, start.Add(5*time.Minute)),
+		hop(stagelabels.NeedsDecision, stagelabels.AwaitingMergeAdmission, reason, head, start.Add(10*time.Minute)),
+		hop(stagelabels.AwaitingMergeAdmission, stagelabels.NeedsDecision, reason, head, start.Add(15*time.Minute)),
+	}
+	action, _, ok := Next(stagelabels.Record{History: history, Reason: reason}, reason, head)
+	if !ok || action != NeedsHuman {
+		t.Fatalf("Next = (%q, ok=%v), want needs-human for a merge-train reason that is not the queue wait", action, ok)
+	}
+}
