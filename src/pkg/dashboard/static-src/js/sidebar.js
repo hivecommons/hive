@@ -518,6 +518,12 @@
         return closest;
       };
 
+      // The tree element outlives its rows (they are redrawn on every roster
+      // poll), so its own two listeners are added once: adding them on every
+      // redraw left two more on the tree each time, for the life of the tab
+      // (measured: about 24 a minute, hivecommons/hive#27640).
+      if (tree.dataset.dragListeners === '1') return;
+      tree.dataset.dragListeners = '1';
       tree.addEventListener('dragover', e => {
         if (!_sidebarDragAgent && !_sidebarDragGroup) return;
         e.preventDefault();

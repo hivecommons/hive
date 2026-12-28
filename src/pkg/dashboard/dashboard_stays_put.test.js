@@ -609,3 +609,15 @@ test('in its own box the monitor is corrected by scrolling the box, never the wi
   api.apply();
   assert.strictEqual(page.boxScroll, at2, 'rows that all left at once and came back are returned to');
 });
+
+// ---- a long-lived tab ----------------------------------------------------
+test('the sidebar agent tree adds its own drag listeners once, not on every redraw', () => {
+  // Measured in a 53-minute soak: the page's listener count grew by about 24 a minute, two per
+  // roster poll, all on #oc-agent-tree (the element outlives the rows redrawn inside it).
+  const src = fnSrc('_sidebarAttachDragHandlers');
+  const guard = src.indexOf("if (tree.dataset.dragListeners === '1') return;");
+  assert.ok(guard >= 0, 'the once-only guard is gone');
+  assert.ok(guard < src.indexOf("tree.addEventListener('dragover'") && guard < src.indexOf("tree.addEventListener('drop'"), 'the tree listeners are added before the guard');
+  // the rows' own listeners die with the rows, so they are still attached on every redraw
+  assert.ok(src.indexOf("handle.addEventListener('dragstart'") < guard);
+});
