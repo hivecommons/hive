@@ -67,6 +67,10 @@ type sharedCIRerunFake struct {
 	forbidRerun  bool
 	forbidAfter  int
 	openLists    int
+	// jobs are the jobs a run's attempt lists, by run ID (none: no jobs), and
+	// annotations the annotation messages of a job, by job ID.
+	jobs        map[int64][]map[string]any
+	annotations map[int64][]string
 }
 
 func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*sharedCIRerunPR) (*httptest.Server, *sharedCIRerunFake) {
@@ -79,6 +83,7 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 	rerunRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/rerun-failed-jobs$`)
 	fullRerunRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/rerun$`)
 	jobsAttemptRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/attempts/(\d+)/jobs$`)
+	annotationsRE := regexp.MustCompile(`^/repos/org/repo/check-runs/(\d+)/annotations$`)
 	updated := "2026-10-15T00:00:00Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -178,7 +183,19 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "workflow_runs": runs})
 		case jobsAttemptRE.MatchString(r.URL.Path) && r.Method == http.MethodGet:
 			// No job logs to read: runRedOnGitTransport answers false.
-			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "jobs": []any{}})
+			id, _ := strconv.ParseInt(jobsAttemptRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
+			jobs := f.jobs[id]
+			if jobs == nil {
+				jobs = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(jobs), "jobs": jobs})
+		case annotationsRE.MatchString(r.URL.Path) && r.Method == http.MethodGet:
+			id, _ := strconv.ParseInt(annotationsRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
+			out := []map[string]any{}
+			for _, msg := range f.annotations[id] {
+				out = append(out, map[string]any{"message": msg, "annotation_level": "failure"})
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		case rerunRE.MatchString(r.URL.Path) && r.Method == http.MethodPost:
 			id, _ := strconv.ParseInt(rerunRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
 			f.reruns = append(f.reruns, id)

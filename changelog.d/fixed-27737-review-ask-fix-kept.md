@@ -1,1 +1,0 @@
-- A worker repairing what a reviewer asked for keeps its task and push key when the pull request's checks finish, instead of being dropped while a second worker gets the same commit ([#27737](https://github.com/hivecommons/hive/issues/27737)).
