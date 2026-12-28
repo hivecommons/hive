@@ -2325,7 +2325,12 @@ records it in the ledger as `kind=human who=<labeler>`, dated by the label,
 and leaves it on. It holds every agent lane, including an agent session that
 runs under the labeler's own login, for one `governor.claims.human_ttl_s`
 from when it was applied; after that it has lapsed and comes off like any
-stale label. Taking it off by hand releases the claim (the holder, or a hive
+stale label. Before that it is released like any person's claim once
+`governor.claims.no_evidence_release_s` (default 30m) passes with no sign of
+the labeler's own work on the issue: the hive takes the label off itself,
+removes the labeler's own assignment and posts one plain comment, asking
+nobody ([Claimed is a short state](../simple-workflow.md#claimed-is-a-short-state)).
+Taking it off by hand releases the claim (the holder, or a hive
 owner as an override). This needs the hive to run as a GitHub App, so its own
 label writes are told from a person's. Claims-off hives leave the label
 alone.

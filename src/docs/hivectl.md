@@ -423,7 +423,9 @@ yanked off the item and handed different work immediately; an agent or an extern
 comment and the `preempted:<login>` label on the issue. At the same rank the command warns (`held`, exit 3
 with the holder named) unless `--force`. A lower rank can never displace a higher one. Claims lapse on their
 own (default 4h for a person, 2h for an agent kick, 15m for a relay task — configurable under `claims:` in
-`hive.yaml`) and a relay's claim is released the moment its task finishes or is revoked. The hive mirrors each
+`hive.yaml`) and a relay's claim is released the moment its task finishes or is revoked. Any claim, a
+person's included, is also released without being asked once `governor.claims.no_evidence_release_s`
+(default 30m) passes with no sign of the holder's own work on the issue. The hive mirrors each
 transition onto the GitHub issue as a `🔒`/`🔁`/`🔓` comment with a machine-readable `<!-- hive:claim … -->`
 marker and a `claimed` label, so a human, a script or another hive can see the hold without asking the API.
 
