@@ -217,7 +217,7 @@ func (h *ContributeWSHub) closeVerifiedReportEnabled() bool {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return false
 	}
-	return h.server.deps.Config.Hub.CloseOnVerifiedReportEnabled()
+	return h.server.deps.Config.HubView().CloseOnVerifiedReportEnabled()
 }
 
 // closeIssueOnVerifiedReport closes repo#number when a worker's "nothing is

@@ -1788,6 +1788,12 @@ func prQueueResponse(queued github.PRAutoMergeQueueResult, label string) map[str
 		"head":             queued.HeadSHA,
 		"review_submitted": queued.ReviewSubmitted,
 	}
+	if queued.LandsWithTrain {
+		out["status"] = repoItemStatusLandsWithTrain
+		out["lands_with_train"] = true
+		out["message"] = repoItemOutcomeLandsWithTrain + " " + repoItemNextLandsWithTrain
+		return out
+	}
 	if queued.ReportingError != "" {
 		out["prow_reporting_error"] = queued.ReportingError
 		out["warning"] = "Queued in hive, but the Prow binding failed: " + queued.ReportingError +

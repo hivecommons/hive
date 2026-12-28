@@ -72,6 +72,28 @@ consistency rule `ask-outside-the-rule`. A reason the rule does not know lands
 here, so an unknown reason fails towards asking. Lifting these parks at their
 source is hivecommons/hive#27747.
 
+### The hive's own open pull request comes first
+
+Before an issue is parked on a choice, handed to the adjudicator or called
+stuck, the park gate looks for the hive's own open pull request that closes the
+issue. When there is one, drafts included, the issue is not parked: it moves on
+that pull request, and an agent that asked for a decision is told to continue
+there. The park goes ahead as before when:
+
+- the ask is triage, a plain "Waiting for you", or any ask on a pull request;
+- the agent's question is on a risk only a person may take, or on a step only
+  the owner can do;
+- the pull request only mentions the issue (`Refs #N`), is somebody else's, is
+  stalled, or carries a person's hold or a `do-not-merge` label;
+- the open pull requests could not be read.
+
+Like every refusal it takes effect with `mode: enforce`; `report` audits it.
+
+Opening a pull request makes the same check whatever the mode is. The hive's
+own draft that closes the same issue, and its own pull request on the same
+issue with overlapping files that is waiting on the owner's answer, take the
+new work instead of a second pull request.
+
 ## Waiting for you
 
 Shown as "Waiting for you: <what>", with no decide pill and no "Let hive

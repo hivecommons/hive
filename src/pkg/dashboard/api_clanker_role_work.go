@@ -636,7 +636,7 @@ func clankerLaneClaimTTLFromConfig(cfg *config.Config) time.Duration {
 	if cfg == nil {
 		return time.Duration(config.DefaultClankerLaneClaimTTLS) * time.Second
 	}
-	secs := cfg.Hub.ClankerLaneClaimTTLS
+	secs := cfg.HubView().ClankerLaneClaimTTLS
 	if secs == 0 {
 		secs = config.DefaultClankerLaneClaimTTLS
 	}
@@ -651,8 +651,8 @@ func clankerLaneClaimTTLFromConfig(cfg *config.Config) time.Duration {
 // (hub.clanker_lane_holder_boot_grace_s), applying the documented default.
 func clankerLaneHolderBootGraceFromConfig(cfg *config.Config) time.Duration {
 	secs := config.DefaultClankerLaneHolderBootGraceS
-	if cfg != nil && cfg.Hub.ClankerLaneHolderBootGraceS > 0 {
-		secs = cfg.Hub.ClankerLaneHolderBootGraceS
+	if cfg != nil && cfg.HubView().ClankerLaneHolderBootGraceS > 0 {
+		secs = cfg.HubView().ClankerLaneHolderBootGraceS
 	}
 	return time.Duration(secs) * time.Second
 }
@@ -2024,7 +2024,7 @@ func (s *Server) sortUnclaimedByOperatorPin(items []clankerRoleWorkItem) {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return
 	}
-	idx := queueOrderIndex(s.deps.Config.Hub.ContributeQueueOrder)
+	idx := queueOrderIndex(s.deps.Config.HubView().ContributeQueueOrder)
 	if len(idx) == 0 {
 		return
 	}

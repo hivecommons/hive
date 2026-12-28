@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,9 +121,13 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 		c.publishTrainServing(plan.owner, plan.repo, base)
 		c.recordTrainLength(plan.owner, plan.repo, base)
 		if !policy.baseAllowed(full, base) {
-			if c.trainPRSessionFor(key) != nil {
-				c.info("train pull request: the setting no longer covers the base; releasing the members of the open one", "repo", plan.displayRepo, "base", base)
-				c.trainPRClearSession(key)
+			if open := c.trainPRSessionFor(key); open != nil {
+				// The setting was switched off for this base. The open train
+				// is closed with a word why, so it does not sit there for
+				// another merger to land it as one squashed commit, and its
+				// members go back to the ordinary path at once.
+				c.info("train pull request: the setting no longer covers the base; closing the open one and releasing its members", "repo", plan.displayRepo, "base", base, "pr", open.Number)
+				c.trainPRVoid(ctx, plan, open, fmt.Sprintf("merge trains were switched off for `%s`, so its pull requests go back to merging one at a time", base))
 			}
 			continue
 		}
@@ -138,6 +143,7 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 		}
 		c.driveTrainPR(ctx, plan, key, full, base)
 	}
+	c.reconcileTrainHoldLabels(ctx, plan, prs)
 }
 
 // driveTrainPR advances one open train pull request under the base's merge

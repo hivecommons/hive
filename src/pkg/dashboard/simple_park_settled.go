@@ -63,8 +63,8 @@ func simpleCIRerunWaitFor(started bool, maxPerHead int) time.Duration {
 }
 
 // simpleAwaitsCIRerun reports a head whose worker found nothing to change, whose
-// CI is red, and whose red runs the stage pass may still re-run by itself or is
-// re-running now.
+// CI is red or was cut off, and whose red runs the stage pass may still re-run
+// by itself or is re-running now.
 func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
 	if it.Kind != "pr" || !s.noChangeRerunAllowed(it) || simpleCIRerunOver(it.Reason) || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
 		return false
@@ -86,7 +86,9 @@ func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
 		return false
 	}
 	// While checks run sig.Checks is empty, even with one red again already.
-	return pr.CIChecksRunning || (len(sig.Checks) > 0 && sig.Checks[0] == "failure")
+	// A check that was cut off (cancelled, timed out, stale) is not counted
+	// in the status, and is what the re-run is for.
+	return pr.CIChecksRunning || (len(sig.Checks) > 0 && sig.Checks[0] == "failure") || len(sig.CutOff) > 0
 }
 
 // checksCutOff names the finished checks on pr's head that ended without a

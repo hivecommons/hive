@@ -14,7 +14,7 @@ func contributeQueueControlsRequested(r *http.Request) bool {
 }
 
 // contributeQueueControls returns the stored lists the queue controls edit:
-// the operator's pinned order (Config.Hub.ContributeQueueOrder), the hold set
+// the operator's pinned order (Config.HubView().ContributeQueueOrder), the hold set
 // (ContributeQueueHold) and each held key's note (ContributeQueueHoldReasons).
 //
 // The queue rows alone cannot answer what these lists hold. A pinned or held
@@ -33,7 +33,7 @@ func (s *Server) contributeQueueControls() map[string]any {
 	hold := []string{}
 	reasons := []map[string]string{}
 	if s.deps != nil && s.deps.Config != nil {
-		hub := s.deps.Config.Hub
+		hub := s.deps.Config.HubView()
 		order = append(order, hub.ContributeQueueOrder...)
 		hold = append(hold, hub.ContributeQueueHold...)
 		for _, key := range hub.ContributeQueueHold {

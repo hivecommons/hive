@@ -61,6 +61,8 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 		{"issue with proposed options", Facts{Kind: KindIssue, Options: 2, ChoiceOwed: true}, AskIssueChoice},
 		{"issue with a recommendation", Facts{Kind: KindIssue, Recommendation: true, ChoiceOwed: true}, AskIssueChoice},
 		{"issue whose choice was made", Facts{Kind: KindIssue, Options: 2}, ""},
+		{"issue with proposed options the hive's own open pull request closes", Facts{Kind: KindIssue, Options: 2, ChoiceOwed: true, OwnOpenPR: 12}, ""},
+		{"untriaged issue the hive's own open pull request closes", Facts{Kind: KindIssue, TriagePending: true, OwnOpenPR: 12}, AskIssueTriage},
 		{"bare 'a person must decide' with nothing proposed", Facts{Kind: KindIssue, ChoiceOwed: true}, ""},
 		{"decision reserved to a maintainer, nothing proposed yet", Facts{Kind: KindIssue, ReservedToMaintainer: true, ChoiceOwed: true}, ""},
 
@@ -243,6 +245,7 @@ func TestNextStepAndStuck(t *testing.T) {
 		{"plain issue: on offer", Facts{Kind: KindIssue}, nil, StepDispatch, StateMoving},
 		{"steps spent: the adjudicator first", with(readyPR(TrustHive), func(f *Facts) { f.CI = CIRed }), Tried{StepSendToFixLane: DefaultFixRoundLimit}, StepEscalate, StateMoving},
 		{"adjudicator spent too: stuck", with(readyPR(TrustHive), func(f *Facts) { f.CI = CIRed }), Tried{StepSendToFixLane: DefaultFixRoundLimit, StepEscalate: DefaultEscalateLimit}, StepNone, StateStuck},
+		{"issue nobody could move, the hive's own pull request open: a wait on it", Facts{Kind: KindIssue, WorkerFailed: true, OwnOpenPR: 12}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit}, StepWait, StateMoving},
 		{"issue nobody could move: stuck", Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit}, StepNone, StateStuck},
 	}
 	for _, tc := range cases {

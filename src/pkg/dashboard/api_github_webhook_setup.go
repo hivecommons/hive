@@ -117,7 +117,7 @@ func (s *Server) webhookPayloadURL(r *http.Request) (url, source string) {
 	pushed := s.hubPushedDashboardURL
 	s.versionMu.RUnlock()
 	if cfg != nil && pushed == "" {
-		pushed = cfg.Hub.DashboardURL
+		pushed = cfg.HubView().DashboardURL
 	}
 	if u := strings.TrimRight(strings.TrimSpace(pushed), "/"); u != "" {
 		return u + githubWebhookPath, payloadURLSourceHub

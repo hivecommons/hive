@@ -750,6 +750,11 @@ func (c *Client) RecordOperatorPullRequestDecision(ctx context.Context, repo str
 	return c.RecordOperatorPullRequestDecisionWith(ctx, repo, number, actor, decision, store, PullRequestDecisionOptions{})
 }
 
+// ErrUnattendedApproval is returned for a direction the hive recorded with
+// nobody asking (PullRequestDecisionOptions.Unattended) whose text reads as an
+// approval: an approval is always a person's.
+var ErrUnattendedApproval = errors.New("an approval is never recorded without a person asking for it")
+
 // PullRequestDecisionOptions are the optional facts a recorded direction
 // carries.
 type PullRequestDecisionOptions struct {
@@ -757,6 +762,10 @@ type PullRequestDecisionOptions struct {
 	// ("Let hive decide"); it is stored on the record
 	// (review.HumanChangeRequest.Delegated).
 	Delegated bool
+	// Unattended says nobody asked for the direction: the hive took a step
+	// it may take by itself, and actor is the hive's own ID, not a GitHub
+	// login. The reply then names the hive and mentions nobody.
+	Unattended bool
 }
 
 // RecordOperatorPullRequestDecisionWith is RecordOperatorPullRequestDecision
@@ -786,6 +795,12 @@ func (c *Client) RecordOperatorPullRequestDecisionWith(ctx context.Context, repo
 		return PullRequestDecisionEvent{}, ErrPullRequestHeadUnknown
 	}
 	mode := prDecisionModeFor(unparkCommand{Kind: unparkCommandDecision, Decision: decision, Text: decision})
+	if opts.Unattended && mode == prDecisionApprove {
+		// The steps the hive takes with nobody asking are send-backs. A text
+		// that would be read as an approval is never recorded on that path,
+		// whoever opened the pull request.
+		return PullRequestDecisionEvent{}, ErrUnattendedApproval
+	}
 	if !selfAuthored && mode == prDecisionApprove {
 		// A bare "approve" is not a direction a contributor's hive can act
 		// on; the dashboard's Approve action is the release for that.
@@ -826,6 +841,9 @@ func (c *Client) RecordOperatorPullRequestDecisionWith(ctx context.Context, repo
 		reply = renderPRDecisionToContributorHiveReply(actor, head, target.author, decision)
 	}
 	body := reply + "\n\n_Recorded from the hive dashboard._"
+	if opts.Unattended {
+		body = renderPRDecisionUnattendedReply(head, target.author, decision, selfAuthored, target.adoptedInPlace)
+	}
 	if err := c.postUnparkReply(ctx, owner, name, number, operatorDecisionMarkerID, body); err != nil {
 		return PullRequestDecisionEvent{}, err
 	}

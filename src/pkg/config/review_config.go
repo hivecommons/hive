@@ -2489,10 +2489,21 @@ type TrainPullRequestAutoMergeConfig struct {
 	// CheckEvery bounds how often an open train pull request is re-read
 	// while its checks run. 0 means DefaultTrainPullRequestCheckEvery.
 	CheckEvery time.Duration `yaml:"check_every,omitempty" json:"check_every,omitempty"`
+	// MemberWait bounds how long an open train pull request waits for a
+	// member whose own checks are running again on the commit the train
+	// carries. Past it the member leaves and the train is rebuilt without
+	// it, so one slow member cannot hold every merge on the base
+	// (hivecommons/hive#27720). 0 means DefaultTrainPullRequestMemberWait.
+	MemberWait time.Duration `yaml:"member_wait,omitempty" json:"member_wait,omitempty"`
 }
 
 // Defaults and bounds for auto_merge.train_pull_request.*.
 const (
+	// DefaultTrainPullRequestMemberWait is how long a train waits for a
+	// member's own re-running checks: a label written to a pull request
+	// re-runs its label-triggered checks for a minute or two, and ten
+	// minutes covers that with room while staying far below proof_ttl.
+	DefaultTrainPullRequestMemberWait = 10 * time.Minute
 	// DefaultTrainPullRequestBatchSize is k, the members one train pull
 	// request carries, when batch_size is unset.
 	DefaultTrainPullRequestBatchSize = 5
@@ -2551,7 +2562,18 @@ func (t TrainPullRequestAutoMergeConfig) Validate() error {
 	if t.CheckEvery < 0 {
 		return fmt.Errorf("auto_merge.train_pull_request.check_every must not be negative, got %s", t.CheckEvery)
 	}
+	if t.MemberWait < 0 {
+		return fmt.Errorf("auto_merge.train_pull_request.member_wait must not be negative, got %s", t.MemberWait)
+	}
 	return nil
+}
+
+// EffectiveMemberWait is member_wait with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectiveMemberWait() time.Duration {
+	if t.MemberWait <= 0 {
+		return DefaultTrainPullRequestMemberWait
+	}
+	return t.MemberWait
 }
 
 // EffectiveBatchSize is batch_size with the default applied.

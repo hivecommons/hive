@@ -288,7 +288,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Un-parking removes the configured already-done label; read live so a
 	// dashboard edit applies without a rebuild.
 	client.SetAlreadyDoneLabelFunc(func() string {
-		return b.cfg.Hub.ContributeAlreadyDoneLabelOrDefault()
+		return b.cfg.HubView().ContributeAlreadyDoneLabelOrDefault()
 	})
 	// Hive-authored superseded PR auto-close (hivecommons/hive#14965):
 	// governor.auto_close_superseded gates it, the repo's ACMM level must
@@ -333,6 +333,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 		releaseLabelClaim = nil
 	}
 	client.SetHumanClaimLabelHooks(recordLabelClaim, releaseLabelClaim)
+	client.SetHumanClaimWithdrawn(humanClaimWithdrawn(func() *claims.Ledger { return b.issueClaims }, b.cfg))
 	// The ledger is the atomic guard for a `claim` request: two autoscaled
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).
