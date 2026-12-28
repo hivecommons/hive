@@ -152,3 +152,17 @@ func TestWithholdPassedSaysWhatIsKnown(t *testing.T) {
 		t.Fatal("a server with no configuration consults nothing")
 	}
 }
+
+// A stuck row is the hive's failure, never a question: under enforce it has
+// no pill, no lead button and no "Let hive decide".
+func TestStuckRowHasNoPillUnderEnforce(t *testing.T) {
+	row := &StageTrackerSimple{Stage: simpleStageActionable, NeedsDecision: true, Approve: decisionActionApprove, SendBack: true, WaitsFor: "sam",
+		Answer: "It stays blocked.", Actions: []StageTrackerSimpleAction{{decisionActionApprove, "Unblock"}}}
+	stageTrackerSetRowFromOutcome(row, askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "CI is red"}})
+	if row.NeedsDecision || row.Approve != "" || row.SendBack || row.WaitsFor != "" || row.Answer != "" || len(row.Actions) != 0 || !row.NoDelegate {
+		t.Fatalf("a stuck row still asks: %+v", *row)
+	}
+	if row.Fact != simpleFactStuckHive {
+		t.Fatalf("fact = %q, want %q", row.Fact, simpleFactStuckHive)
+	}
+}

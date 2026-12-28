@@ -165,7 +165,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
 | `· hold`, `· blocked` | Held by a person; waiting on something named. |
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
-| `· stuck` | The stuck state, in the attention colour. |
+| `· stuck` | The stuck state. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
@@ -178,6 +178,10 @@ this is counted (`passed-without-green-ci`, expected to be zero) and corrected
 in the same pass, in `report` mode too (`passed_needs_green_ci`). An ask the
 rule makes ahead of readiness (a security flag, a trust hold) stays, without
 the word "passed".
+
+Every chevron label, its suffix included, is drawn in the one standard text
+colour of its state (lit or not). Meaning comes from the word, never from a
+colour: no chevron is styled by its fact or suffix.
 
 No clock time, no name and no reason is printed on the chevron. What the row
 waits for, or who has it, is one sentence on the chevron's hover, from the same
