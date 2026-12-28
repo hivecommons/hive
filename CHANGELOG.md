@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.1)
+
+### Fixed
+
+- An adoption no longer acts on a pull request carrying a `needs-human` or `do-not-merge/*` label a person applied (the hive's own `needs-human` parks and prow's `do-not-merge/work-in-progress` draft mirror do not block), so a person's park always outlasts the takeover clock, an owner's Adopt now and the bot re-run alike (hivecommons/hive#27407).
+- A fix task now says that a `gh` refusal to re-run CI is final, and no longer asks for another PR comment when one already names the run.
+
 ## 2026-12-28 (v6.453.0)
 
 ### Added

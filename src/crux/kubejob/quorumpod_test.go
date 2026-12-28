@@ -62,6 +62,23 @@ type quorumAPI struct {
 	// when the Job was POSTed (-1 before).
 	podListPolls  int
 	createdAtPoll int
+
+	// The Quorum admission probes (#27251, slice 3). By default both
+	// policies are live: the Jobs policy denies the probe Job by its
+	// pinned-command rule, the copy policy denies the probe Secret by its
+	// Secret owner rule. A test that sets a probe's message replaces the
+	// denial (an outdated policy answers with its name rule); Admitted
+	// means no policy at all.
+	jobProbeAdmitted    bool
+	jobProbeStatus      int
+	jobProbeMessage     string
+	jobProbes           int
+	jobProbeBody        string
+	secretProbeAdmitted bool
+	secretProbeStatus   int
+	secretProbeMessage  string
+	secretProbes        int
+	secretProbeBody     string
 }
 
 func newQuorumAPI() *quorumAPI {
@@ -89,6 +106,40 @@ func (f *quorumAPI) handler(t *testing.T) http.HandlerFunc {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/jobs"):
 			_, _ = w.Write([]byte(f.jobList))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/jobs") && r.URL.Query().Get("dryRun") != "":
+			// The Quorum Job admission probe. By default the policy is
+			// live and denies the probe by its pinned-command rule.
+			f.jobProbes++
+			body, _ := io.ReadAll(r.Body)
+			f.jobProbeBody = string(body)
+			switch {
+			case f.jobProbeAdmitted:
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(body)
+			case f.jobProbeMessage != "":
+				w.WriteHeader(f.jobProbeStatus)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":` + fmt.Sprintf("%q", f.jobProbeMessage) + `}`))
+			default:
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"jobs.batch ` + quorumAdmissionProbeName + ` is forbidden: ValidatingAdmissionPolicy '` + JobAdmissionPolicyName + `' with binding '` + JobAdmissionPolicyName + `' denied request: ` + quorumCommandRuleMessage + ` node /usr/local/lib/quorum/quorum.mjs serve, in one container, with no init containers"}`))
+			}
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/secrets") && r.URL.Query().Get("dryRun") != "":
+			// The Quorum copy admission probe. By default the policy is
+			// live and denies the probe by its Secret owner rule.
+			f.secretProbes++
+			body, _ := io.ReadAll(r.Body)
+			f.secretProbeBody = string(body)
+			switch {
+			case f.secretProbeAdmitted:
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(body)
+			case f.secretProbeMessage != "":
+				w.WriteHeader(f.secretProbeStatus)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":` + fmt.Sprintf("%q", f.secretProbeMessage) + `}`))
+			default:
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"secrets ` + quorumAdmissionProbeName + ` is forbidden: ValidatingAdmissionPolicy '` + CopyAdmissionPolicyName + `' with binding '` + CopyAdmissionPolicyName + `' denied request: a Secret from hive's service account must be Opaque and ` + quorumSecretOwnerRuleMessage + `"}`))
+			}
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/jobs"):
 			if f.postJob != 0 {
 				w.WriteHeader(f.postJob)
@@ -276,6 +327,19 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 	}
 	if got := pod.JobName(); got != quorumTestJob {
 		t.Errorf("JobName = %s, want %s", got, quorumTestJob)
+	}
+
+	// Both admission probes ran before anything was created (#27251, slice
+	// 3): the Jobs probe is this manifest under the probe's name with the
+	// pinned command replaced, and neither probe body carries the token.
+	if api.jobProbes != 1 || api.secretProbes != 1 {
+		t.Errorf("admission probes = %d Jobs, %d Secrets; want 1 and 1 before the create", api.jobProbes, api.secretProbes)
+	}
+	if !strings.Contains(api.jobProbeBody, `"name":"`+quorumAdmissionProbeName+`"`) || !strings.Contains(api.jobProbeBody, "admission-probe") {
+		t.Error("the Job admission probe must be the Quorum Job under the probe's name, with the pinned command replaced")
+	}
+	if strings.Contains(api.jobProbeBody, pod.Token()) || strings.Contains(api.secretProbeBody, pod.Token()) {
+		t.Error("an admission probe body carries the Quorum pod's token")
 	}
 
 	manifest := api.created[0]
