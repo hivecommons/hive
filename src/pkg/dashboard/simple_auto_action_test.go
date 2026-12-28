@@ -10,7 +10,9 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // autoActionFixture is a simple-workflow hive with the hive's own pull request
@@ -105,6 +107,78 @@ func TestHiveSendsBackToMakeCIGreenInsteadOfAsking(t *testing.T) {
 	f.s.applyAutoActions(items)
 	if items[0].AutoAction != nil {
 		t.Fatalf("row auto_action on another head = %+v, want none", items[0].AutoAction)
+	}
+}
+
+// Nobody pressed a button, so what the hive posts names no requester and
+// mentions nobody for the decision: the hive's ID is not a GitHub login.
+func TestHiveStepNamesNoRequesterAndMentionsNobody(t *testing.T) {
+	f := newAutoActionFixture(t, &repoItemDecisionMock{prMergeState: "blocked", prRedCI: true})
+	f.sweep()
+	posted, asked := f.decisions()
+	if asked || len(posted) != 1 {
+		t.Fatalf("asked the owner = %v, decision comments = %v, want one send-back and no ask", asked, posted)
+	}
+	if !strings.Contains(posted[0], "Decided by the hive as the owner's delegate") || strings.Contains(posted[0], "'s request") {
+		t.Fatalf("decision comment names a requester: %s", posted[0])
+	}
+	f.mock.mu.Lock()
+	defer f.mock.mu.Unlock()
+	reply := ""
+	for _, c := range f.mock.comments {
+		if strings.Contains(c, "@h1") {
+			t.Fatalf("a comment mentions the hive's ID as if it were a login: %s", c)
+		}
+		if strings.Contains(c, "Direction recorded by the hive for") {
+			reply = c
+		}
+	}
+	if reply == "" || !strings.Contains(reply, "Nobody was asked") || strings.Contains(reply, "recorded by @") || strings.Contains(reply, "from the hive dashboard") {
+		t.Fatalf("reply to the recorded direction = %q, want the hive named as the one that decided, with nobody asked", reply)
+	}
+}
+
+// The step is a write nobody asked for: a repository whose write-back mode is
+// off gets none, and the owner is asked as before.
+func TestHiveStepIsRefusedByTheWriteBackGate(t *testing.T) {
+	f := newAutoActionFixture(t, &repoItemDecisionMock{prMergeState: "blocked", prRedCI: true})
+	f.s.deps.GHClient.SetWritebackGate(writeback.New(writeback.Config{
+		PerRepo: map[string]writeback.RepoOverride{f.it.Repo: {Mode: writeback.RepoModeOff}},
+	}, writeback.Deps{}, ""))
+	f.sweep()
+	if got := f.ledgerKinds(); len(got) != 0 {
+		t.Fatalf("ledger = %v, want no step on a repository whose write-back is off", got)
+	}
+	if posted, _ := f.decisions(); len(posted) != 0 {
+		t.Fatalf("decision comments = %v, want none", posted)
+	}
+}
+
+// A worker said the head needs no change, only a re-run, and GitHub refuses
+// the hive that re-run (the App has no Actions write). Sending it back to
+// "make CI green" would only cost another worker's turn: the owner is asked.
+// Where the re-run is not refused, the same report is answered by the hive.
+func TestHiveAsksWhenOnlyARerunItMayNotDoWouldHelp(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		asks         bool
+	}{
+		{"the re-run was refused", prstage.StageReasonUnauthorizedPrefix + prstage.UnauthorizedStepRerunCI, true},
+		{"nothing refused the re-run", "check-failing:unit", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAutoActionFixture(t, &repoItemDecisionMock{prMergeState: "blocked", prRedCI: true})
+			f.it.Reason = tc.reason
+			if !f.s.clankerLaneClaims().recordNoWork(f.it.Repo, f.it.Number, clankerLaneNoWork{HeadSHA: f.it.Head, Outcome: clankerLaneOutcomeNoWorkNeeded,
+				Reason: "build-and-test failed only on a schema download and needs a re-run", Seen: &clankerLaneHeadSignals{}}) {
+				t.Fatal("setup: record refused")
+			}
+			f.sweep()
+			posted, asked := f.decisions()
+			if asked != tc.asks || (len(posted) == 0) != tc.asks {
+				t.Fatalf("asked the owner = %v, decision comments = %v, want asked = %v", asked, posted, tc.asks)
+			}
+		})
 	}
 }
 

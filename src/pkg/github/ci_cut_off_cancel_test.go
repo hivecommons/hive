@@ -45,6 +45,8 @@ func TestRunCutOffNotCancelled(t *testing.T) {
 		{"one job of two names who cancelled", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "cancelled", ranFor), cutOffJob(2, "cancelled", 0)}, says(map[int64][]string{1: {annotationOperationCanceled}, 2: {annotationCanceledByPerson}}), false},
 		{"no job ever started", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "cancelled", 0)}, says(nil), false},
 		{"a job that ran left no annotation", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "cancelled", ranFor)}, says(nil), false},
+		{"a job that ran carries only a workflow's own annotation", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "cancelled", ranFor)}, says(map[int64][]string{1: {"warning-budget ratchet: staticcheck skipped"}}), false},
+		{"one job says it was cut off, another carries nothing", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "cancelled", ranFor), cutOffJob(2, "cancelled", ranFor)}, says(map[int64][]string{1: {annotationOperationCanceled}}), true},
 		{"a job failed beside the cancelled one", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "failure", ranFor), cutOffJob(2, "cancelled", ranFor)}, says(map[int64][]string{2: {annotationOperationCanceled}}), false},
 		{"the annotations cannot be read", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "cancelled", ranFor)}, unread, false},
 		{"no way to read annotations", "cancelled", []*gh.WorkflowJob{cutOffJob(1, "cancelled", ranFor)}, nil, false},
@@ -194,5 +196,73 @@ func TestCutOffReportedAt(t *testing.T) {
 	}
 	if CutOffReportedAt("org/repo", 7, "def456") || CutOffReportedAt("org/repo", 8, "abc123") || CutOffReportedAt("org/repo", 7, "") {
 		t.Fatal("another head or pull request reads as cut off")
+	}
+}
+
+// A workflow run that waits for a maintainer's approval is never approved and
+// never started by the cut-off re-run: only a run that already ran and was cut
+// off is restarted, through the re-run endpoints alone.
+func TestRerunCutOffHeadNeverStartsARunHeldForApproval(t *testing.T) {
+	timedOut := sharedCIRerunRun{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "timed_out"}
+	held := sharedCIRerunRun{ID: 22, WorkflowID: 2, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "action_required"}
+	c, fake := boundedRerunFixture(t, timedOut, held)
+	got, err := c.RerunCutOffHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "hive[bot]", 2)
+	if err != nil || !got.Rerun {
+		t.Fatalf("outcome = %+v, %v, want the timed-out run re-run", got, err)
+	}
+	reruns, _, _ := fake.snap()
+	for _, id := range append(reruns, fake.fullRerunCalls()...) {
+		if id != timedOut.ID {
+			t.Fatalf("run %d was started again; only the cut-off run %d may be", id, timedOut.ID)
+		}
+	}
+
+	// A head whose only run waits for approval has nothing to re-run.
+	c, fake = boundedRerunFixture(t, held)
+	got, err = c.RerunCutOffHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+	if err != nil || got.Rerun {
+		t.Fatalf("held run only: outcome = %+v, %v, want nothing re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns)+len(fake.fullRerunCalls()) != 0 {
+		t.Fatalf("re-run calls = %v %v, want none", reruns, fake.fullRerunCalls())
+	}
+}
+
+// The coordinator's case from another repository of the hive's: its own pull
+// request, one check failed on an infrastructure download, and a worker
+// reported that the head needs no change, only a re-run it may not do itself.
+// The hive re-runs the failed job, bounded by the run attempt; and where
+// GitHub refuses the hive the re-run, the refusal is remembered for the
+// repository so that the owner is asked instead of a worker.
+func TestWorkerRequestedRerunOfAnInfrastructureFailure(t *testing.T) {
+	c, fake := boundedRerunFixture(t, failedRun(21, 1))
+	if c.CIRerunRefused("org/repo") {
+		t.Fatal("setup: the re-run reads as refused")
+	}
+	got, err := c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "hive[bot]", 2)
+	if err != nil || !got.Rerun {
+		t.Fatalf("outcome = %+v, %v, want the failed job re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 1 || reruns[0] != 21 {
+		t.Fatalf("re-run calls = %v, want the failed jobs of run 21 once", reruns)
+	}
+
+	spent := failedRun(21, 1)
+	spent.Attempt = 3
+	c, _ = boundedRerunFixture(t, spent)
+	if got, err := c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "hive[bot]", 2); err != nil || got.Rerun || got.Skipped != CIRerunSkippedExhausted {
+		t.Fatalf("after two re-runs: outcome = %+v, %v, want %s", got, err, CIRerunSkippedExhausted)
+	}
+
+	c, fake = boundedRerunFixture(t, failedRun(21, 1))
+	fake.mu.Lock()
+	fake.forbidRerun = true
+	fake.mu.Unlock()
+	got, err = c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "hive[bot]", 2)
+	if err != nil || got.Rerun || got.Skipped != CIRerunSkippedForbidden {
+		t.Fatalf("refused by GitHub: outcome = %+v, %v, want %s", got, err, CIRerunSkippedForbidden)
+	}
+	if !c.CIRerunRefused("org/repo") || c.CIRerunRefused("org/other") {
+		t.Fatal("the refusal is not remembered for the repository alone")
 	}
 }

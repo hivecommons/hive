@@ -846,6 +846,32 @@ func renderPRDecisionAdoptedReply(actor, head, decision string) string {
 	return body
 }
 
+// renderPRDecisionUnattendedReply is the reply for a direction the hive
+// recorded with nobody asking: a step it may take by itself instead of parking
+// the pull request for its owner. It carries the head marker every recorded
+// direction carries, names the hive as the one that decided, and mentions
+// nobody: the hive's ID is not a login, and the author of a contributor's pull
+// request is told by the nudge, not by this reply.
+func renderPRDecisionUnattendedReply(head, author, decision string, selfAuthored, adoptedInPlace bool) string {
+	who := "the author agent pushes a new head following the instruction below"
+	switch {
+	case adoptedInPlace:
+		who = "the hive adopted this PR in place, so its own fixer pushes a new head following the instruction below, and nothing is asked of the PR's author"
+	case !selfAuthored:
+		whose := "the contributor's hive"
+		if a := strings.TrimPrefix(strings.TrimSpace(author), "@"); a != "" {
+			whose = a + "'s hive"
+		}
+		who = "the PR is returned to the contributor and " + whose + " is nudged with the instruction below"
+	}
+	body := fmt.Sprintf("%s\nDirection recorded by the hive for %s. Nobody was asked: the hive may take this step by itself, and it is treated as a *changes requested* review on that head: %s. The review swarm then re-reviews the new head. A maintainer who wants something else replies `/hive decision <instruction>`, or `/hive decision approve <reason>` to take the head as it is.",
+		prDecisionHeadMarkerLine(head, prDecisionChangesRequested), prHeadRef(head), who)
+	if d := strings.TrimSpace(decision); d != "" {
+		body += "\n\n> " + strings.ReplaceAll(d, "\n", "\n> ")
+	}
+	return body + "\n\n_Recorded by the hive itself, not from the dashboard._"
+}
+
 func renderPRDecisionApprovedReply(actor, head string) string {
 	return fmt.Sprintf("%s\nApproval recorded by @%s for %s. The hive is treating it as your answer to the review swarm's question: nothing is sent back to the author, and the PR follows the merge path on the next pass (merged when the merge gates pass, or handed to you at the ready-for-merge stage where a person has to press the button).",
 		prDecisionHeadMarkerLine(head, prDecisionApprove), actor, prHeadRef(head))

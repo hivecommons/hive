@@ -55,11 +55,14 @@ const (
 	labelNeedsHuman       = "needs-human"
 	labelHumanOnly        = "human-only"
 	labelDoNotMergePrefix = "do-not-merge"
+	// labelNeedsDecisionSuffix ends the stage labels that park an item for a
+	// person's decision (LabelNeedsDecision, LabelIssueNeedsDecision).
+	labelNeedsDecisionSuffix = "-needs-decision"
 )
 
 // AutoActionHeld reports a pull request a person holds or was already asked
-// about: hold, decision-needed, needs-human, needs-owner, human-only, or any
-// do-not-merge label. The hive takes no step by itself on such a pull request.
+// about: hold, decision-needed, needs-human, needs-owner, human-only, a
+// needs-decision stage label, or any do-not-merge label. The hive takes no step by itself on such a pull request.
 func AutoActionHeld(labels []string) bool {
 	for _, l := range labels {
 		l = strings.ToLower(strings.TrimSpace(l))
@@ -67,7 +70,9 @@ func AutoActionHeld(labels []string) bool {
 		case LabelHold, LabelDecisionNeeded, labelNeedsHuman, LabelNeedsOwner, labelHumanOnly:
 			return true
 		}
-		if strings.HasPrefix(l, labelDoNotMergePrefix) {
+		// A needs-decision stage label is a park for a person too, and
+		// recording a direction would take it off.
+		if strings.HasPrefix(l, labelDoNotMergePrefix) || strings.HasSuffix(l, labelNeedsDecisionSuffix) {
 			return true
 		}
 	}

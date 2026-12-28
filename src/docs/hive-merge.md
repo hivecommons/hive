@@ -3640,9 +3640,13 @@ a paused repository, the repository mode and `own_only` still decide. Only runs
 that already ran on the head and ended `failure`, `timed_out` or `stale` are
 restarted: a run that waits for a maintainer's approval is never started this
 way, so a fork's first run stays a maintainer's to approve. A cancelled run is
-re-run only when it was cut off: a job of it ran, and no annotation GitHub
-wrote on its jobs says that a person, an app or a newer run of its concurrency
-group cancelled it. A cancel somebody chose stands. Once the re-runs are spent
+re-run only when it was cut off: a job of it ran and GitHub's own annotation
+on it says it was stopped under it (`The operation was canceled.`, or the job
+time limit's sentence), every cancelled job's annotations were read, and none
+says that a person, an app or a newer run of its concurrency group cancelled it
+(`The run was canceled by @<login>.`, `Canceling since a higher priority
+waiting request for <group> exists`). A cancel somebody chose stands, and so
+does a cancel nothing explains: no job started, or no annotation says why. Once the re-runs are spent
 the pull request is parked with the run named, as below.
 
 **The hive does not ask for a step it may take itself.** Before a pull request
@@ -3668,11 +3672,23 @@ Steps 2 to 4 are taken where the simple workflow would otherwise put
 `needs-human` on the pull request (see
 [When a worker cannot act](simple-workflow.md#when-a-worker-cannot-act)), at
 most `max_per_head` times on one head. After that the owner is asked, as
-before. Never taken this way: an approval, a merge, a close, an adoption, a
-label change, clearing a security flag, a plan that keeps the park for a person
-(owner-only, person-only, a recommendation), and anything on a pull request
-that carries `hold`, `needs-human`, `needs-owner`, `decision-needed`,
-`human-only` or a `do-not-merge` label. Each step is in the audit log as
+before. Never taken this way: an approval, a merge, a close, an adoption,
+clearing a security flag, lifting a hold or a park label, a plan that keeps the
+park for a person (owner-only, person-only, a recommendation), and anything on
+a pull request that carries `hold`, `needs-human`, `needs-owner`,
+`decision-needed`, `human-only`, a needs-decision stage label or a
+`do-not-merge` label. A send-back moves the pull request's stage label to the
+fixing stage, as a person's send-back does; no other label changes. The step is
+a write nobody asked for, so the write-back gate decides: the hive's own pull
+request, or one it adopted in place, is its own item, and any other needs what
+the gate asks of a needs-decision note (`needs_decision_comment`: the level and
+the review opt-in label, unless the repository's mode is `full`); a repository
+whose mode allows no comment gets none. The step is counted in the operator
+action ledger before it is taken, and is not taken when that write fails. What
+it posts says the hive decided with nobody asked and mentions nobody for it.
+Where a worker reported that the head only needs a re-run and GitHub refuses
+the hive that re-run (the App has no Actions write), nothing is sent back: the
+owner is asked, because only a person can re-run it. Each step is in the audit log as
 `hive_auto_action`, a send-back is also in the pull request's operator action
 history as the hive's own *Let hive decide*, and the row carries the newest one
 as `auto_action`. `auto_merge.ci_rerun.before_asking: false` switches all four

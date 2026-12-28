@@ -77,6 +77,15 @@ func TestAutoActionReadsThePlanItIsGiven(t *testing.T) {
 			t.Errorf("%s: automatic step = %q, want none", name, kind)
 		}
 	}
+	// A needs-decision park is a person's: recording a direction would take
+	// its label off, whatever plan is handed in.
+	for _, label := range []string{LabelNeedsDecision, "Stage/085-Needs-Decision"} {
+		parked := in
+		parked.Labels = []string{label}
+		if kind, ok := AutoAction(parked, d); ok {
+			t.Errorf("parked with %s: automatic step = %q, want none", label, kind)
+		}
+	}
 	issue := in
 	issue.Kind = KindIssue
 	if kind, ok := AutoAction(issue, d); ok {

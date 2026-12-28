@@ -9,7 +9,9 @@ import (
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // The hive does not ask a person for a step it may take itself.
@@ -31,13 +33,21 @@ import (
 // on a pull request a person holds, asks as before.
 //
 // Bounded: at most auto_merge.ci_rerun.max_per_head steps on one head, counted
-// in the operator action ledger, so a restart does not hand a head a fresh
-// budget. After that the owner is asked, with the finding, as before.
+// in the operator action ledger on disk before the step is taken, so neither a
+// restart nor a failed write hands a head a fresh budget. After that the owner
+// is asked, with the finding, as before.
 //
 // Recorded: every step is one let-hive-decide entry in the operator action
 // ledger with the hive as its actor and a note that starts "auto-action:",
 // and one audit entry (auditAutoAction). The row carries the newest one on
-// its current head as `auto_action`.
+// its current head as `auto_action`. What the step posts on the pull request
+// says the hive decided with nobody asked, and mentions nobody for it: the
+// hive's ID is not a GitHub login.
+//
+// Gated: the step is a write nobody asked for, so the write-back gate decides
+// (autoActionWriteAllowed), beside the repository's pause and the delegate's
+// own switch. Where GitHub refuses the hive a workflow re-run and a worker
+// said the head only needs one, nothing is sent back: a person re-runs it.
 //
 // The fourth step of the rule, re-running CI that ended without a verdict, is
 // taken by the stage pass (pkg/github/automerge, ci_head_rerun.go). This file
@@ -182,24 +192,43 @@ func (s *Server) simpleActBeforeAsking(ctx context.Context, it StageTrackerItem,
 	if !ok {
 		return false
 	}
+	// The step writes to a pull request with nobody having asked for it, so
+	// the write-back gate decides, as for the hive's other unasked notes.
+	if !s.autoActionWriteAllowed(repo, in) {
+		return false
+	}
+	// The worker said the head needs no change, only a re-run, and GitHub
+	// refuses the hive that re-run: another worker's turn cannot make CI
+	// green either. A person re-runs it, so the person is asked.
+	if kind == delegatedecision.AutoActionCIGreen && standing && rec.Outcome == clankerLaneOutcomeNoWorkNeeded && s.ciRerunRefused(it, repo) {
+		return false
+	}
 	hiveID := s.delegateHiveID()
-	notes, execErr := s.executeDelegatedDecision(ctx, in, plan, hiveID, false)
 	text := autoActionText(string(kind), nil)
+	// The step is counted before it is taken, in the ledger on disk: a step
+	// that cannot be counted is not taken, so no restart and no failed write
+	// hands a head more steps than its bound.
 	entry := OperatorAction{
 		Action: operatorActionLetHiveDecide, Actor: hiveID, At: now, HeadSHA: it.Head, Stage: it.Stage,
 		Note:    autoActionNotePrefix + string(kind) + ": " + text,
-		Outcome: operatorActionOutcomeApplied, Detail: delegatedDecidedDetail(string(plan.Verdict), plan.Rule),
+		Outcome: operatorActionOutcomePending, Detail: delegatedDecidedDetail(string(plan.Verdict), plan.Rule),
 		Verdict: string(plan.Verdict), Rule: plan.Rule,
 	}
+	if err := ledger.Record(repo, it.Number, entry); err != nil {
+		s.logger.Warn("simple workflow: step before asking not taken: the operator action ledger could not be written", "path", operatorActionsPath, "repo", repo, "number", it.Number, "error", err)
+		return false
+	}
+	notes, execErr := s.executeDelegatedDecisionAs(ctx, in, plan, hiveID, false, true)
 	auditAction := auditAutoAction
 	detail := []string{"repo", repo, "number", strconv.Itoa(it.Number), "head", it.Head, "kind", string(kind), "what", text,
 		"count", fmt.Sprintf("%d/%d", taken+1, limit), "rule", plan.Rule, "decision", plan.Text}
+	outcome, outcomeDetail := operatorActionOutcomeApplied, entry.Detail
 	if execErr != nil {
-		entry.Outcome, entry.Detail = operatorActionOutcomeFailed, execErr.Error()
+		outcome, outcomeDetail = operatorActionOutcomeFailed, execErr.Error()
 		auditAction += "_failed"
 		detail = append(detail, "error", execErr.Error())
 	}
-	if err := ledger.Record(repo, it.Number, entry); err != nil {
+	if _, err := ledger.SettleDecision(repo, it.Number, operatorActionLetHiveDecide, outcome, outcomeDetail, string(plan.Verdict), plan.Rule); err != nil {
 		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 	}
 	if s.audit != nil {
@@ -223,6 +252,32 @@ func (s *Server) simpleActBeforeAsking(ctx context.Context, it StageTrackerItem,
 	s.logger.Info("simple workflow: step taken instead of asking", "repo", repo, "number", it.Number, "head", it.Head,
 		"kind", string(kind), "rule", plan.Rule, "count", taken+1, "max", limit, "notes", strings.Join(notes, "; "))
 	return true
+}
+
+// autoActionWriteAllowed asks the write-back gate whether the hive may post a
+// decision nobody asked for on this pull request. The hive's own pull request,
+// and one it adopted in place, is its own item; any other needs what the gate
+// asks of a needs-decision note (the level, and the review opt-in label unless
+// the repository's mode is full). A repository whose mode allows no comment
+// refuses it for every pull request.
+func (s *Server) autoActionWriteAllowed(repo string, in delegatedecision.Input) bool {
+	gh := s.deps.GHClient
+	if gh == nil {
+		return false
+	}
+	own := in.HiveAuthored || in.AdoptedByHive || (in.Author != "" && gh.IsHiveAuthorLogin(in.Author))
+	item := writeback.Item{Number: in.Number, IsPR: true, Author: in.Author, HiveAuthored: own, Labels: in.Labels}
+	return gh.WritebackGate().Decide(repo, item, writeback.KindNeedsDecisionComment).Allowed
+}
+
+// ciRerunRefused reports that GitHub refuses the hive a workflow re-run on the
+// row's repository: the stage pass parked the head for it, or the client was
+// refused within the last hour.
+func (s *Server) ciRerunRefused(it StageTrackerItem, repo string) bool {
+	if strings.TrimSpace(it.Reason) == prstage.StageReasonUnauthorizedPrefix+prstage.UnauthorizedStepRerunCI {
+		return true
+	}
+	return s.deps.GHClient != nil && s.deps.GHClient.CIRerunRefused(repo)
 }
 
 // prRedOnlyCutOff reports a listed pull request whose checks all finished,

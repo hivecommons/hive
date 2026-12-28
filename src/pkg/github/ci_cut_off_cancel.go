@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -19,10 +20,20 @@ import (
 // limit's own sentence.
 //
 // So a cancelled run is re-run here only when at least one of its cancelled
-// jobs ran, every cancelled job's annotations could be read in full, and none
-// of them names who cancelled. A person's cancel stands, and so does a
-// concurrency group's: its newer run is the one that counts. A run none of
-// whose jobs ever started says nothing about why it ended and is left alone.
+// jobs ran and GitHub itself says it was cut off (annotationSaysCutOff), every
+// cancelled job's annotations could be read in full, and none of them names
+// who cancelled. A person's cancel stands, and so does a concurrency group's:
+// its newer run is the one that counts. A cancel nothing explains is left
+// alone: a run none of whose jobs ever started, or whose jobs carry no
+// annotation or only a workflow's own, says nothing about why it ended, and
+// "nobody is named" is not read as "nobody cancelled it".
+//
+// Checked against this repository's own runs on 2026-12-28: every job of a run
+// a person cancelled carried "The run was canceled by @<login>." beside "The
+// operation was canceled."; every job a newer run replaced carried the
+// "higher priority waiting request" sentence beside it; a job that hit its
+// timeout-minutes carried "The job has exceeded the maximum execution time of
+// <d>" beside it. Some cancelled jobs carried none of these.
 //
 // The test reads the absence of GitHub's own sentence, which code in the pull
 // request cannot remove; printing one of the sentences only keeps a run from
@@ -32,6 +43,23 @@ import (
 // cancelAttributions are the parts of an annotation, in lower case, that name
 // a person, an app or a concurrency group as the one that cancelled the job.
 var cancelAttributions = []string{"canceled by", "cancelled by", "higher priority waiting request"}
+
+// cutOffSentences are the parts of an annotation, in lower case, with which
+// GitHub says a job was stopped under it: the runner's own "The operation was
+// canceled." and the job time limit's sentence.
+var cutOffSentences = []string{"the operation was canceled", "the operation was cancelled", "exceeded the maximum execution time"}
+
+// annotationSaysCutOff reports an annotation in which GitHub says the job was
+// stopped while it ran.
+func annotationSaysCutOff(msg string) bool {
+	msg = strings.ToLower(msg)
+	for _, part := range cutOffSentences {
+		if strings.Contains(msg, part) {
+			return true
+		}
+	}
+	return false
+}
 
 // annotationNamesCanceller reports an annotation that says who cancelled.
 func annotationNamesCanceller(msg string) bool {
@@ -72,7 +100,7 @@ func runCutOffNotCancelled(conclusion string, jobs []*gh.WorkflowJob, annotation
 			}
 		}
 		started, completed := job.GetStartedAt().Time, job.GetCompletedAt().Time
-		if len(msgs) > 0 && !started.IsZero() && completed.After(started) {
+		if slices.ContainsFunc(msgs, annotationSaysCutOff) && !started.IsZero() && completed.After(started) {
 			ran++
 		}
 	}
