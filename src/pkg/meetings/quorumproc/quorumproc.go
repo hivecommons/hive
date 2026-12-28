@@ -11,6 +11,11 @@
 // that is removed on Stop; their durable, keystore-sealed copies stay under
 // /data/secrets.
 //
+// Quorum parses untrusted input (Opus and DAVE frames, Discord gateway
+// events), so on a hive with per-agent UID isolation it runs as its own user
+// instead of the hive uid (#27635; see execuser.go and Options.ExecUser).
+// Without isolation the child runs as the hive uid exactly as before.
+//
 // The supervisor starts Quorum, polls GET /healthz, restarts it with
 // exponential backoff when it exits or stops answering, and stops it on
 // shutdown. The supervision loop knows Quorum only as an instance (an address,
@@ -60,9 +65,11 @@ const (
 	// killed.
 	DefaultStopGrace = 10 * time.Second
 
-	tokenBytes      = 32
-	secretFileMode  = 0o600
-	tokenFileName   = "token"
+	tokenBytes     = 32
+	secretFileMode = 0o600
+	tokenFileName  = "token"
+	// The secret file names; secretFileModeShared (execuser.go) is the mode
+	// they get when the child runs as its own user.
 	vexaKeyFileName = "vexa_api_key"
 	discordFileName = "discord_token"
 	// transcribeTokenFileName holds the transcription service bearer token
@@ -123,8 +130,21 @@ type Options struct {
 	// default.
 	TTSModel string
 	// RuntimeDir is the parent of the private runtime directory. Empty means
-	// os.TempDir().
+	// os.TempDir(). With ExecUser set it is the entrypoint-provisioned
+	// runtime directory itself (see ExecUser).
 	RuntimeDir string
+	// ExecUser is the su-exec "user:group" spec the child runs as when the
+	// hive has per-agent UID isolation, for example
+	// "hive-hive-quorum:hive-hive-quorum" (#27635). Empty — every hive
+	// without isolation — runs the child as the hive uid, exactly as before.
+	// With it set, the secret files are written 0640 for that user's private
+	// group, RuntimeDir must name the directory the entrypoint provisioned
+	// (dev-owned, that group, setgid), and the child is stopped through
+	// su-exec as that user.
+	ExecUser string
+	// ExecHome is the HOME handed to the run-as child through the su-exec
+	// wrapper (su-exec resets HOME from passwd). Required with ExecUser.
+	ExecHome string
 	// Logger receives lifecycle events and the child's stderr. Nil discards.
 	Logger *slog.Logger
 
@@ -233,9 +253,25 @@ func New(opts Options) (*Supervisor, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(opts.RuntimeDir, "hive-quorum-")
-	if err != nil {
-		return nil, fmt.Errorf("quorumproc: creating runtime dir: %w", err)
+	// Without an exec user the runtime directory is a fresh private temp
+	// directory. With one it is the directory the entrypoint provisioned for
+	// the Quorum user's group: hive cannot recreate that itself (a directory
+	// hive makes carries hive's own shared group), so it is used as named and
+	// checked before anything is written into it.
+	var dir string
+	if opts.ExecUser != "" {
+		if strings.TrimSpace(opts.RuntimeDir) == "" {
+			return nil, errors.New("quorumproc: runtime dir is required with an exec user")
+		}
+		if strings.TrimSpace(opts.ExecHome) == "" {
+			return nil, errors.New("quorumproc: exec home is required with an exec user")
+		}
+		dir = opts.RuntimeDir
+	} else {
+		dir, err = os.MkdirTemp(opts.RuntimeDir, "hive-quorum-")
+		if err != nil {
+			return nil, fmt.Errorf("quorumproc: creating runtime dir: %w", err)
+		}
 	}
 	s := newSupervisor(opts, nil)
 	s.argv = argv
@@ -244,8 +280,15 @@ func New(opts Options) (*Supervisor, error) {
 	s.token = token
 	s.dir = dir
 	s.start = s.startChild
+	if opts.ExecUser != "" {
+		if err := s.checkExecRuntimeDir(); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.writeRuntimeFiles(); err != nil {
-		_ = os.RemoveAll(dir)
+		if opts.ExecUser == "" {
+			_ = os.RemoveAll(dir)
+		}
 		return nil, err
 	}
 	return s, nil
@@ -316,10 +359,21 @@ func (s *Supervisor) writeRuntimeFiles() error {
 			env = append(env, kv)
 		}
 	}
+	// With the child running as its own user, the secrets are readable by
+	// that user's private group alone; without one they stay owner-only.
+	var mode os.FileMode = secretFileMode
+	if s.opts.ExecUser != "" {
+		mode = secretFileModeShared
+	}
 	write := func(name, value string) (string, error) {
 		path := filepath.Join(s.dir, name)
-		if err := os.WriteFile(path, []byte(value), secretFileMode); err != nil {
+		if err := os.WriteFile(path, []byte(value), mode); err != nil {
 			return "", fmt.Errorf("quorumproc: writing %s: %w", name, err)
+		}
+		// WriteFile's mode applies only at creation, so a file that exists
+		// with a wider mode keeps it: assert the mode on every rewrite.
+		if err := os.Chmod(path, mode); err != nil {
+			return "", fmt.Errorf("quorumproc: chmod %s: %w", name, err)
 		}
 		return path, nil
 	}
@@ -418,7 +472,8 @@ func (s *Supervisor) Token() string {
 	return token
 }
 
-// TokenFile is the path of the 0600 token file.
+// TokenFile is the path of the token file (0600, or 0640 for the Quorum
+// user's group when the child runs as its own user).
 func (s *Supervisor) TokenFile() string { return filepath.Join(s.dir, tokenFileName) }
 
 // Env returns a copy of the child's environment (tests and diagnostics; it
@@ -539,7 +594,11 @@ func (s *Supervisor) startChild(context.Context) (*Instance, error) {
 	s.envMu.RLock()
 	env := append([]string(nil), s.env...)
 	s.envMu.RUnlock()
-	cmd := exec.Command(s.argv[0], s.argv[1:]...)
+	argv := s.argv
+	if s.opts.ExecUser != "" {
+		argv = quorumRunAs(argv, s.opts.ExecUser, s.opts.ExecHome)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env
 	cmd.Dir = s.dir
 	cmd.Stdout = &logWriter{logger: s.logger, stream: "stdout"}
@@ -547,16 +606,16 @@ func (s *Supervisor) startChild(context.Context) (*Instance, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting quorum: %w", err)
 	}
-	s.logger.Info("[meetings] quorum child started", "pid", cmd.Process.Pid, "listen", s.opts.Listen)
+	s.logger.Info("[meetings] quorum child started", "pid", cmd.Process.Pid, "listen", s.opts.Listen, "user", s.opts.ExecUser)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 
 	stop := func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		s.signalChild(cmd, syscall.SIGTERM)
 		select {
 		case <-exited:
 		case <-time.After(s.opts.StopGrace):
-			_ = cmd.Process.Kill()
+			s.signalChild(cmd, syscall.SIGKILL)
 			<-exited
 		}
 	}
@@ -631,7 +690,17 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 // loop that also files an unclassified_error_repeated fleet report
 // (hivecommons/hive#24216). Rewriting every file is cheap and also restores a
 // directory whose contents were partially removed.
+//
+// With an exec user there is nothing to recreate: the directory the entrypoint
+// provisioned carries the Quorum user's private group, and one hive makes
+// itself carries the shared group every agent uid holds — files written into
+// it would be readable by every agent. A missing or re-grouped directory is an
+// error naming the fix instead (#27635); unlike the /tmp cleaner case nothing
+// on a running hive removes it.
 func (s *Supervisor) ensureRuntimeFiles() error {
+	if s.opts.ExecUser != "" {
+		return s.ensureExecRuntimeFiles()
+	}
 	fi, err := os.Lstat(s.dir)
 	recreated := false
 	switch {
