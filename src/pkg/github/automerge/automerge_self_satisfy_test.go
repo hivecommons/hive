@@ -239,6 +239,8 @@ type selfSatisfyAPI struct {
 	mu    sync.Mutex
 	specs map[int]selfSatisfyPRSpec
 	heads map[int]string
+	// labelRemovals records the DELETE label calls (hivecommons/hive#27720).
+	labelRemovals []string
 }
 
 func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
@@ -309,6 +311,10 @@ func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
 				statuses = append(statuses, map[string]any{"context": "tide", "state": "pending", "creator": map[string]string{"login": "prow-bot"}})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"state": "pending", "total_count": len(statuses), "statuses": statuses})
+			return
+		case r.Method == http.MethodDelete && strings.HasPrefix(path, "/repos/acme/widget/issues/") && strings.Contains(path, "/labels/"):
+			a.labelRemovals = append(a.labelRemovals, path)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		case r.Method == http.MethodGet && strings.Contains(path, "/commits/") && strings.HasSuffix(path, "/check-runs"):
 			number := numberFromCheckRunsPath(path, a.specs)

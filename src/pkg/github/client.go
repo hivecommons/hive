@@ -223,6 +223,14 @@ type Client struct {
 	// config reload re-applies it while request handlers read it.
 	autoMergeLabelMu sync.RWMutex
 	autoMergeLabel   string
+	// trainPullRequestBases reports whether the hive lands owner/repo#base
+	// with merge trains (auto_merge.train_pull_request; see
+	// SetTrainPullRequestBases). The queue-approval path reads it to keep
+	// the approval off the labels Tide merges on. Nil means no base is
+	// served and every queue behaves as before. Guarded because config
+	// reload re-applies it while a request handler reads it.
+	trainPullRequestBasesMu sync.RWMutex
+	trainPullRequestBases   func(repo, base string) bool
 	// requiredChecks is the config-declared auto_merge.required_checks default the
 	// merge-request watcher's CI gate consults (#6173); see SetRequiredChecks.
 	requiredChecksMu             sync.RWMutex
@@ -4480,6 +4488,14 @@ type PRAutoMergeQueueResult struct {
 	HeadSHA         string
 	ReviewSubmitted bool
 	SelfAuthored    bool
+	// TrainQueued reports that the PR's base is landed through the hive's
+	// merge trains (auto_merge.train_pull_request): the approval was
+	// recorded (review or comment) and the Tide hold label applied, and
+	// the labels Tide merges on were deliberately NOT written — they
+	// would hand the pull request to Tide, whose merge moves the base and
+	// voids every train on it (hivecommons/hive#27720). The pull request
+	// lands with the next merge train.
+	TrainQueued bool
 }
 
 // ownPullRequestReviewRefusal is the phrase in GitHub's 422 for an APPROVE
@@ -4560,16 +4576,32 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 		changesRequestedGateOptions{allowOverride: true, supersedesOwn: true}); err != nil {
 		return res, fmt.Errorf("approving PR: %w", err)
 	}
+	// A base the hive lands with merge trains must not be handed to Tide:
+	// the approval is recorded (the review, the queue note) and the Tide
+	// hold label goes on, but the labels Tide merges on are NOT written —
+	// they would have Tide merge this pull request within the minute, move
+	// the base and void every train on it (hivecommons/hive#27720). The
+	// pull request lands with the next merge train.
+	trainBase := c.trainPullRequestServesBase(full, pr.GetBase().GetRef())
 	label := c.AutoMergeLabel()
-	if err := c.ensureLabel(ctx, owner, repoName, label); err != nil {
-		return res, fmt.Errorf("ensuring %s label: %w", label, err)
-	}
-	if strings.EqualFold(label, prowLgtmLabel) {
-		if err := c.ensureLabel(ctx, owner, repoName, prowApprovedLabel); err != nil {
-			return res, fmt.Errorf("ensuring %s label: %w", prowApprovedLabel, err)
+	if trainBase {
+		if err := c.ensureLabel(ctx, owner, repoName, TrainPRTideHoldLabel); err != nil {
+			return res, fmt.Errorf("ensuring %s label: %w", TrainPRTideHoldLabel, err)
+		}
+	} else {
+		if err := c.ensureLabel(ctx, owner, repoName, label); err != nil {
+			return res, fmt.Errorf("ensuring %s label: %w", label, err)
+		}
+		if strings.EqualFold(label, prowLgtmLabel) {
+			if err := c.ensureLabel(ctx, owner, repoName, prowApprovedLabel); err != nil {
+				return res, fmt.Errorf("ensuring %s label: %w", prowApprovedLabel, err)
+			}
 		}
 	}
 	body := fmt.Sprintf("Approved by @%s for Hive auto-merge on green CI.", queuedBy)
+	if trainBase {
+		body = fmt.Sprintf("Approved by @%s. This base lands through the hive's merge trains, so the approval is recorded here and the pull request joins the next train.", queuedBy)
+	}
 	if note = strings.TrimSpace(note); note != "" {
 		body += "\n\n" + note
 	}
@@ -4629,15 +4661,21 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// operator's decision is an approval, so the App records the approve
 	// plugin's `approved` label beside `lgtm` for the head it was made on.
 	// Prow removes the label when the head moves, so this never outlives the
-	// reviewed head.
+	// reviewed head. On a base the hive lands with merge trains none of
+	// that is written: the Tide hold label stands for the approval instead
+	// and the train lands the pull request (hivecommons/hive#27720).
 	labels := []string{label}
 	if strings.EqualFold(label, prowLgtmLabel) {
 		labels = append(labels, prowApprovedLabel)
 	}
+	if trainBase {
+		labels = []string{TrainPRTideHoldLabel}
+		res.TrainQueued = true
+	}
 	if err := c.AddLabels(ctx, full, number, labels); err != nil {
 		return res, fmt.Errorf("adding %s label: %w", strings.Join(labels, ", "), err)
 	}
-	if strings.EqualFold(label, prowLgtmLabel) {
+	if !trainBase && strings.EqualFold(label, prowLgtmLabel) {
 		if err := c.bindProwLgtm(ctx, owner, repoName, number, headSHA, queuedBy); err != nil {
 			res.ReportingError = err.Error()
 		}
@@ -5631,6 +5669,36 @@ func (c *Client) AutoMergeLabel() string {
 
 func (c *Client) isExempt(labels []string) bool {
 	return HasExemptLabel(labels, c.exemptLabels)
+}
+
+// SetTrainPullRequestBases installs the oracle that names the bases the
+// hive lands with merge trains (auto_merge.train_pull_request): served is
+// called with owner/repo and the base branch name. Passing nil (or never
+// calling) clears it — no base is served and the queue-approval path
+// writes the labels Tide merges on exactly as before. Re-applied on
+// config reload.
+func (c *Client) SetTrainPullRequestBases(served func(repo, base string) bool) {
+	if c == nil {
+		return
+	}
+	c.trainPullRequestBasesMu.Lock()
+	defer c.trainPullRequestBasesMu.Unlock()
+	c.trainPullRequestBases = served
+}
+
+// trainPullRequestServesBase reports whether the hive lands owner/repo#base
+// with merge trains. Nil-receiver and unset-oracle safe: false, keeping the
+// queue's behaviour unchanged. A base that cannot be read (empty) is never
+// served: the queue must not change shape on a pull request whose base is
+// unknown.
+func (c *Client) trainPullRequestServesBase(repo, base string) bool {
+	if c == nil || strings.TrimSpace(base) == "" {
+		return false
+	}
+	c.trainPullRequestBasesMu.RLock()
+	served := c.trainPullRequestBases
+	c.trainPullRequestBasesMu.RUnlock()
+	return served != nil && served(repo, base)
 }
 
 // isDraftExemptOnlyByWIPMirror reports whether a draft PR's exemption comes

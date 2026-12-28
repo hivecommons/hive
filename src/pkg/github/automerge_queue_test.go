@@ -292,3 +292,134 @@ func TestQueuePRAutoMergeOwnPRRefusalFallsBackToComment(t *testing.T) {
 		t.Fatalf("reviews=%d labels=%d comments=%q result=%+v", reviews, labels, comments, res)
 	}
 }
+
+// TestQueuePRAutoMergeOnTrainBaseKeepsTideOff (hivecommons/hive#27720): on a
+// base the hive lands with merge trains, an approval is recorded (the review)
+// and the Tide hold label applied, and the labels Tide merges on are NOT
+// written — they would hand the pull request to Tide, whose merge moves the
+// base and voids every train on it. No prow/lgtm status is bound either.
+func TestQueuePRAutoMergeOnTrainBaseKeepsTideOff(t *testing.T) {
+	var applied []string
+	var reviewBody string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7":
+			json.NewEncoder(w).Encode(map[string]any{
+				"head": map[string]string{"sha": "head7"},
+				"base": map[string]string{"ref": "v6"},
+				"user": map[string]string{"login": "contributor"},
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/labels/"):
+			// The tide hold label is not provisioned yet (the path may or
+			// may not escape the slash in the label name).
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/labels":
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{"name": TrainPRTideHoldLabel})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
+			var req struct {
+				Body string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			reviewBody = req.Body
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{"id": 1, "state": "APPROVED"})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/issues/7/labels":
+			var labels []string
+			_ = json.NewDecoder(r.Body).Decode(&labels)
+			applied = append(applied, labels...)
+			json.NewEncoder(w).Encode([]map[string]any{{"name": TrainPRTideHoldLabel}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/statuses/head7":
+			t.Fatalf("the prow/lgtm status must not be bound on a train base: %s", r.URL.Path)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer api.Close()
+	c := NewClient("token", "acme", []string{"widget"}, nil, api.URL)
+	c.SetTrainPullRequestBases(func(repo, base string) bool {
+		return repo == "acme/widget" && base == "v6"
+	})
+	res, err := c.QueuePRAutoMergeWithNoteResult(context.Background(), "acme/widget", 7, "alice", "")
+	if err != nil {
+		t.Fatalf("QueuePRAutoMergeWithNoteResult: %v", err)
+	}
+	if !res.TrainQueued || !res.ReviewSubmitted || res.ReportingError != "" {
+		t.Fatalf("result = %+v, want TrainQueued with the review recorded and no Prow binding", res)
+	}
+	if len(applied) != 1 || applied[0] != TrainPRTideHoldLabel {
+		t.Fatalf("applied labels = %q, want only %s", applied, TrainPRTideHoldLabel)
+	}
+	if !strings.Contains(reviewBody, "merge trains") || !strings.Contains(reviewBody, "@alice") {
+		t.Fatalf("review body = %q, want it to record the approval and name the merge train", reviewBody)
+	}
+}
+
+// TestQueuePRAutoMergeOffTrainBaseUnchanged: with no base served (the oracle
+// unset), the queue writes the labels Tide merges on exactly as before.
+func TestQueuePRAutoMergeOffTrainBaseUnchanged(t *testing.T) {
+	var applied []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7":
+			json.NewEncoder(w).Encode(map[string]any{
+				"head": map[string]string{"sha": "head7"},
+				"base": map[string]string{"ref": "v6"},
+				"user": map[string]string{"login": "contributor"},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/"+AutoMergeQueuedLabel:
+			json.NewEncoder(w).Encode(map[string]any{"name": AutoMergeQueuedLabel})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/"+prowApprovedLabel:
+			json.NewEncoder(w).Encode(map[string]any{"name": prowApprovedLabel})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{"id": 1, "state": "APPROVED"})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/statuses/head7":
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{"id": 1, "state": "success"})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/issues/7/labels":
+			var labels []string
+			_ = json.NewDecoder(r.Body).Decode(&labels)
+			applied = append(applied, labels...)
+			json.NewEncoder(w).Encode([]map[string]any{{"name": AutoMergeQueuedLabel}})
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer api.Close()
+	c := NewClient("token", "acme", []string{"widget"}, nil, api.URL)
+	res, err := c.QueuePRAutoMergeWithNoteResult(context.Background(), "acme/widget", 7, "alice", "")
+	if err != nil {
+		t.Fatalf("QueuePRAutoMergeWithNoteResult: %v", err)
+	}
+	if res.TrainQueued {
+		t.Fatalf("result = %+v, want the ordinary queue with no oracle installed", res)
+	}
+	if len(applied) != 2 || applied[0] != AutoMergeQueuedLabel || applied[1] != prowApprovedLabel {
+		t.Fatalf("applied labels = %q, want lgtm and approved as before", applied)
+	}
+}
+
+// TestTrainPullRequestBasesOracle (hivecommons/hive#27720): the queue path's
+// served-base oracle is off until configured, never serves a base it cannot
+// read, and clears back to off.
+func TestTrainPullRequestBasesOracle(t *testing.T) {
+	c := NewClient("token", "acme", []string{"widget"}, nil, "http://unused.example")
+	if c.trainPullRequestServesBase("acme/widget", "v6") {
+		t.Fatal("an unset oracle must not serve any base")
+	}
+	if c.trainPullRequestServesBase("acme/widget", "") {
+		t.Fatal("an unreadable base must never be served")
+	}
+	c.SetTrainPullRequestBases(func(repo, base string) bool { return base == "v6" })
+	if !c.trainPullRequestServesBase("acme/widget", "v6") {
+		t.Fatal("the oracle must serve the base it names")
+	}
+	if c.trainPullRequestServesBase("acme/widget", "v5") {
+		t.Fatal("the oracle must not serve a base it does not name")
+	}
+	c.SetTrainPullRequestBases(nil)
+	if c.trainPullRequestServesBase("acme/widget", "v6") {
+		t.Fatal("a cleared oracle must not serve any base")
+	}
+}

@@ -945,6 +945,12 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		s.invalidateStageTrackerForWebhook()
 		status := "queued-for-merge"
 		result := repoItemDecisionResult(repoFull, number, "pr", decision, comment, "", label, nil)
+		if queued.TrainQueued {
+			// The base lands through the hive's merge trains: the approval
+			// is recorded and the Tide hold label is on, and the labels
+			// Tide merges on were not written (hivecommons/hive#27720).
+			result.Next = "Approved — lands with the next merge train; Tide is kept off the pull request meanwhile."
+		}
 		var reporting []string
 		if event.ReportingError != "" {
 			reporting = append(reporting, event.ReportingError)

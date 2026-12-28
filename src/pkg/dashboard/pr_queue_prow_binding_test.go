@@ -186,3 +186,26 @@ func TestQueuePRAutoMergeHandlerReportsProwBinding(t *testing.T) {
 		})
 	}
 }
+
+// TestQueueResponseNamesTheNextMergeTrain (hivecommons/hive#27720): on a
+// base the hive lands with merge trains, the queue approval's answer says
+// the approval is recorded and the pull request lands with the next merge
+// train — Tide is kept off it, so nothing in the answer may read as a
+// Prow queue.
+func TestQueueResponseNamesTheNextMergeTrain(t *testing.T) {
+	const head = "8a03bf2ac0c53b9346e4d69ed10d2f1dfc517c43"
+	out := prQueueResponse(github.PRAutoMergeQueueResult{HeadSHA: head, ReviewSubmitted: true, TrainQueued: true}, "lgtm")
+	if out["status"] != "queued" {
+		t.Fatalf("a train queue action reports %v", out["status"])
+	}
+	answer, _ := out["answer"].(string)
+	if answer != "approved, lands with the next merge train" {
+		t.Fatalf("answer = %q, want the merge train wording", answer)
+	}
+	if out["tide_hold_label"] != github.TrainPRTideHoldLabel {
+		t.Fatalf("tide hold label = %v, want %s", out["tide_hold_label"], github.TrainPRTideHoldLabel)
+	}
+	if _, ok := out["warning"]; ok {
+		t.Fatalf("a train queue action warns: %v", out)
+	}
+}

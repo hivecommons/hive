@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -44,5 +45,26 @@ func syncAutoMergePolicyToGitHubClient(cfg *config.Config, ghClient *github.Clie
 	ghClient.SetHumanMergePinOnly(pinOnly)
 	ghClient.SetAutoMergeMinHeadAge(cfg.AutoMerge.EffectiveMinHeadAge())
 	ghClient.SetQueueAwareBaseSync(cfg.AutoMerge.EffectiveQueueAwareBaseSync(), cfg.AutoMerge.NativeMergeQueue.EffectiveProbeTTL())
+	// The bases the hive lands with merge trains (auto_merge.train_pull_request):
+	// the queue-approval path reads this to keep an approval off the labels
+	// Tide merges on, which would void every train on the base
+	// (hivecommons/hive#27720). The policy shape mirrors
+	// automerge.TrainPullRequestPolicy.baseAllowed: the repo allow-list is
+	// lower-cased, the base names keep their case, and an empty base list
+	// serves every base of an allowed repository.
+	train := cfg.AutoMerge.TrainPullRequest
+	if train.Enabled {
+		repos := train.RepoSet()
+		bases := train.BaseSet()
+		ghClient.SetTrainPullRequestBases(func(repo, base string) bool {
+			key := strings.ToLower(strings.TrimSpace(repo))
+			if len(repos) > 0 && !repos[key] {
+				return false
+			}
+			return bases == nil || bases[key+"#"+base]
+		})
+	} else {
+		ghClient.SetTrainPullRequestBases(nil)
+	}
 	return set, ok
 }

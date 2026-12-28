@@ -34,6 +34,18 @@ import (
 // request exactly as for a person's branch.
 const TrainPRBranchPrefix = "hive-train-pr/"
 
+// TrainPRTideHoldLabel is the label every pull request wears while the
+// hive lands its base with merge trains: the pull requests the train will
+// land and the open train pull request itself (hivecommons/hive#27720).
+// Tide only honours labels its query names, so the label keeps Tide off a
+// pull request the train owns even when the approval labels are on it; it
+// has to be added to `missingLabels` of the Prow query that covers the
+// organisation before it binds (a change outside this repository). Until
+// then the label is still written — it names the pull requests the train
+// owns — and the approval paths that would have written `lgtm`+`approved`
+// write nothing Tide merges on, which binds at once.
+const TrainPRTideHoldLabel = "hive/merge-train"
+
 // TrainPRBranchName is the branch one train pull request is built on.
 // A `/` in the base name is escaped to `+` so the branch stays one path
 // under TrainPRBranchPrefix.

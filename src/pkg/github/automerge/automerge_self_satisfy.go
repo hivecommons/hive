@@ -537,6 +537,31 @@ func (c *Engine) selfSatisfyWriteLabels(ctx context.Context, owner, repo string,
 	return err
 }
 
+// selfSatisfyTrainHoldHygiene takes the Tide hold label
+// (hgithub.TrainPRTideHoldLabel) off a pull request that no longer wears
+// it rightly: the train pull request setting no longer serves its base,
+// or the pull request left the merge stages (a push, a change request)
+// while the setting stayed on. The label comes off when the pull request
+// leaves the merge stages or the setting is switched off
+// (hivecommons/hive#27720); a member of the base's open train pull
+// request keeps it whatever its stage label says, because the open
+// session is what lands it.
+func (c *Engine) selfSatisfyTrainHoldHygiene(ctx context.Context, displayRepo, owner, repo string, number int, base string, labels []string) {
+	if !hasLabel(labels, hgithub.TrainPRTideHoldLabel) {
+		return
+	}
+	base = strings.TrimSpace(base)
+	if base != "" && c.trainPRPolicyServes(owner, repo, base) &&
+		(stagelabels.Current(labels).Number() >= stagelabels.AwaitingMergeAdmission.Number() || c.trainPRSessionCarries(owner, repo, base, number)) {
+		return
+	}
+	if err := c.removeNonStageLabel(ctx, owner, repo, number, hgithub.TrainPRTideHoldLabel); err != nil {
+		c.warn("self-satisfy merge gate could not take the train tide hold label off", "repo", displayRepo, "pr", number, "error", err)
+		return
+	}
+	c.info("merge train: took the tide hold label off", "repo", displayRepo, "pr", number, "base", base, "label", hgithub.TrainPRTideHoldLabel)
+}
+
 // protectedSelfSatisfyRepo reports whether the pass must never touch the
 // repository: llm-d repos are explicitly out of scope.
 func protectedSelfSatisfyRepo(owner string) bool {
@@ -714,6 +739,10 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				LastAppliedHead:    c.selfSatisfyLastApplied(owner, repo, number),
 				AllowReviewPending: policy.Stage050,
 			}
+			// The Tide hold label comes off a pull request that left the
+			// merge stages, or whose base the setting no longer serves
+			// (hivecommons/hive#27720).
+			c.selfSatisfyTrainHoldHygiene(ctx, displayRepo, owner, repo, number, pre.BaseRef, pre.Labels)
 			if d := listed.GetBase().GetRepo().GetDefaultBranch(); d != "" {
 				pre.DefaultBranch = d
 			}
@@ -857,7 +886,23 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "writeback:"+d.Reason)
 				continue
 			}
-			if err := c.selfSatisfyWriteLabels(ctx, owner, repo, number, labels); err != nil {
+			// A base the hive lands with merge trains never gets Tide's
+			// labels: an approval that writes them hands the pull request
+			// to Tide, which merges it within the minute, moves the base
+			// and voids every train on it (hivecommons/hive#27720). The
+			// approval this pass stands for becomes the Tide hold label
+			// instead; the train lands the pull request.
+			apply := labels
+			trainServed := c.trainPRPolicyServes(owner, repo, facts.BaseRef)
+			if trainServed {
+				if hasLabel(facts.Labels, hgithub.TrainPRTideHoldLabel) {
+					result.Skipped++
+					c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "train-tide-hold-on")
+					continue
+				}
+				apply = []string{hgithub.TrainPRTideHoldLabel}
+			}
+			if err := c.selfSatisfyWriteLabels(ctx, owner, repo, number, apply); err != nil {
 				if errors.Is(err, hgithub.ErrSentinelAlertBlocksApproval) {
 					// An expected refusal (#21964), not a runtime error.
 					c.debug("self-satisfy merge gate skipped: sentinel alert label blocks approval", "repo", displayRepo, "pr", number, "head", head, "error", err)
@@ -869,8 +914,10 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				result.Skipped++
 				continue
 			}
-			c.recordSelfSatisfyApplied(owner, repo, number, head)
-			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak, Stage: stagelabels.Current(facts.Labels).Label(), Evidence: "stage"}
+			if !trainServed {
+				c.recordSelfSatisfyApplied(owner, repo, number, head)
+			}
+			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), apply...), Soak: policy.Soak, Stage: stagelabels.Current(facts.Labels).Label(), Evidence: "stage"}
 			if facts.VerdictResolved {
 				event.Evidence = "aggregate"
 				event.Verdict = facts.Verdict.Verdict
@@ -880,7 +927,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			result.Applied++
 			result.AppliedPRs = append(result.AppliedPRs, event)
-			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak, "stage", event.Stage, "evidence", event.Evidence, "verdict", event.Verdict, "verdict_recorded_at", event.VerdictRecordedAt.Format(time.RFC3339), "perspectives", strings.Join(event.Perspectives, ","))
+			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", apply, "soak", policy.Soak, "stage", event.Stage, "evidence", event.Evidence, "verdict", event.Verdict, "verdict_recorded_at", event.VerdictRecordedAt.Format(time.RFC3339), "perspectives", strings.Join(event.Perspectives, ","))
 			if c.selfSatisfyAudit != nil {
 				c.selfSatisfyAudit(event)
 			}

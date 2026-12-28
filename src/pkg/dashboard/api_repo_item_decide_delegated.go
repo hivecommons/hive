@@ -1503,13 +1503,21 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 					notes = append(notes, "native approval recorded; Prow bridge incomplete: "+queued.ReportingError)
 					s.audit.LogRecord(user, auditRepoItemDecisionDelegated+"_reporting_failed", auditDetail("repo", repoFull, "number", strconv.Itoa(number), "head", in.HeadSHA, "error", queued.ReportingError), "", repoFull, number)
 				}
-				switch {
-				case queued.ReviewSubmitted && commentOpts.HumanMerges:
-					notes = append(notes, "Approve review submitted on the head; auto-merge is off for this repo, so a person merges it once CI is green")
-				case queued.ReviewSubmitted:
-					notes = append(notes, "Approve review submitted on the head and queued for auto-merge (the engine merges per repo settings)")
-				default:
-					notes = append(notes, "queue attribution recorded on the hive's own head (the App cannot review its own pull request; native approval and all other gates are evaluated separately)")
+				if queued.TrainQueued {
+					// The base lands through the hive's merge trains: the
+					// approval is recorded and the pull request joins the
+					// next train; the labels Tide merges on were not
+					// written (hivecommons/hive#27720).
+					notes = append(notes, "approved, lands with the next merge train (Tide is kept off the pull request meanwhile)")
+				} else {
+					switch {
+					case queued.ReviewSubmitted && commentOpts.HumanMerges:
+						notes = append(notes, "Approve review submitted on the head; auto-merge is off for this repo, so a person merges it once CI is green")
+					case queued.ReviewSubmitted:
+						notes = append(notes, "Approve review submitted on the head and queued for auto-merge (the engine merges per repo settings)")
+					default:
+						notes = append(notes, "queue attribution recorded on the hive's own head (the App cannot review its own pull request; native approval and all other gates are evaluated separately)")
+					}
 				}
 			} else {
 				if _, err := client.RecordOperatorPullRequestApproval(ctx, repoFull, number, user); err != nil {

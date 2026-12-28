@@ -1786,6 +1786,14 @@ func prQueueResponse(queued github.PRAutoMergeQueueResult, label string) map[str
 		"head":             queued.HeadSHA,
 		"review_submitted": queued.ReviewSubmitted,
 	}
+	if queued.TrainQueued {
+		// The base lands through the hive's merge trains: the approval is
+		// recorded, the Tide hold label is on, and the labels Tide merges
+		// on were deliberately not written (hivecommons/hive#27720).
+		out["train_queued"] = true
+		out["tide_hold_label"] = github.TrainPRTideHoldLabel
+		out["answer"] = "approved, lands with the next merge train"
+	}
 	if queued.ReportingError != "" {
 		out["prow_reporting_error"] = queued.ReportingError
 		out["warning"] = "Queued in hive, but the Prow binding failed: " + queued.ReportingError +

@@ -62,6 +62,10 @@ type trainPRFake struct {
 	mergeErr error
 	openErr  error
 	listErr  error
+	// comments records the issue comments posted per pull request and
+	// labelAdds the labels applied (hivecommons/hive#27720).
+	comments  []trainPRCommentCall
+	labelAdds []trainPRLabelCall
 	// deleteErr makes DeleteTrainBranch fail (a refused delete, not a
 	// missing branch: the client reports a missing branch as success).
 	deleteErr error
