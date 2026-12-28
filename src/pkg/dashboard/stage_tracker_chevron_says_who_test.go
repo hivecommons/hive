@@ -65,13 +65,13 @@ func TestStageTrackerChevronDrawsWhoIsNext(t *testing.T) {
 const assert = require('assert');
 const say = (stage, fact, opts) => stageTrackerSimpleLabel({ stage, fact }, {}, 0, opts).words;
 assert.deepStrictEqual([
-  say('Review', 'changes requested'), say('Review', 'not started', { work: 'waiting' }), say('Review', 'passed'), say('Review', 'filed for help'), say('Review', '2/5'),
+  say('Review', 'changes requested'), say('Review', 'fix pushed', { work: 'waiting' }), say('Review', 'passed'), say('Review', 'filed for help'), say('Review', '2/5'),
   say('Review', '', { work: 'waiting' }), say('Review', '2/5', { work: 'waiting' }), say('Review', 'asks a person'),
-  say('PR in progress', 'changes requested'), say('PR in progress', 'changes requested', { work: 'waiting' }), say('PR in progress', 'fix owed', { work: 'waiting' }),
+  say('PR in progress', 'changes requested'), say('PR in progress', 'stuck: needs you', { work: 'waiting' }), say('PR in progress', 'fix owed', { work: 'waiting' }),
   say('CI', 're-running a check'), say('CI', '13/30'), say('CI', ''), say('CI', 'passed'),
-], ['Review · changes requested', 'Review · not started', 'Review · passed', 'Review · filed for help', 'Review · 2/5',
+], ['Review · changes requested', 'Review · fix pushed', 'Review · passed', 'Review · filed for help', 'Review · 2/5',
   'Review', 'Review · 2/5', 'Review',
-  'PR in progress · changes requested', 'PR in progress · changes requested', 'PR waiting',
+  'PR in progress · changes requested', 'PR in progress · stuck: needs you', 'PR waiting',
   'CI · re-running a check', 'CI · 13/30', 'CI', 'CI']);
 `)
 }

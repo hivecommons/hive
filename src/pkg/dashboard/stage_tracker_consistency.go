@@ -60,6 +60,13 @@ const (
 	// review parked it.
 	simpleFactNotStarted  = "not started"
 	simpleFactNotFinished = "not finished"
+	// simpleFactFixPushed is a pull request whose reviewer asked for changes
+	// and whose author has pushed since: the reviewer is asked to look again.
+	simpleFactFixPushed = "fix pushed"
+	// simpleFactStuck is the one state in which a pull request that is not
+	// through its review asks a person: the hive has no move left on it. The
+	// chevron itself says so (stageTrackerAskOnlyWhereAllowed).
+	simpleFactStuck = "stuck: needs you"
 	// simpleFactRerunning is CI while the hive's own re-run of a check is in
 	// flight.
 	simpleFactRerunning = "re-running a check"
@@ -99,12 +106,22 @@ const (
 	// is drawn under an issue whose row speaks for another pull request, and no
 	// other issue's row speaks for it (hivecommons/hive#27631).
 	conflictRuleDecisionUndrawn = "needs-decision-but-nothing-to-press"
-	// A row asks a person in words outside the one grammar every asking row
-	// follows (stageTrackerAskOffGrammar).
+	// The rules of the one grammar every row that asks follows
+	// (stageTrackerAskOffGrammar). A pull request asks only at "Review ·
+	// passed", "Review · fix pushed" and "PR in progress · stuck: needs you";
+	// anywhere else is conflictRuleAskOutsideStage, which the resolver makes
+	// impossible and the rule keeps at zero.
+	conflictRuleAskOutsideStage = "ask-outside-allowed-stage"
+	// The lead button is offered on a head that cannot merge.
+	conflictRuleApproveUnmergeable = "approve-offered-not-mergeable"
+	// A chevron word outside the fixed vocabulary.
+	conflictRuleChevronVocabulary = "chevron-text-not-in-vocabulary"
+	// A pull request the hive has no move left on asks at "PR in progress ·
+	// stuck: needs you". Not a contradiction: counted so the number is seen.
+	conflictRuleStuckNeedsYou = "stuck-needs-you"
+	// The "Why you" sentence is missing or longer than simpleWhyMax, or the
+	// lead button is not an approval.
 	conflictRuleAskOffGrammar = "asking-row-off-grammar"
-	// A row asks a person while its chevron says something is still running:
-	// CI, a re-run, or a review count.
-	conflictRuleAskWhileRunning = "asking-while-running"
 	// The signals put a pull request in Review or the merge queue while a check
 	// on its head is red. The row reads PR in progress, red
 	// (stage_tracker_ci_truth.go); the count names the producers to fix.
@@ -213,8 +230,11 @@ type StageTrackerSimple struct {
 	// (stage_tracker_next_step.go).
 	nextStep *trackerNextStep
 	// reviewAsks is true when the review's own verdict left the decision to a
-	// person, whatever Fact reads (stageTrackerSecuritySignOff).
+	// person, whatever Fact reads (stageTrackerReviewVocabulary).
 	reviewAsks bool
+	// stuckOn is, on a row that reads simpleFactStuck, the fact it would have
+	// read: "red", "conflicts", "changes requested", "not started".
+	stuckOn string
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
 	// Own is true when the decision or the marker is the issue's, not PR's:
@@ -712,6 +732,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	redRewritten := stageTrackerKeepRedInPR(&out, ci, pr, red, conflict, terminal)
 	stageTrackerKeepUnmergeableOutOfReview(&out, review, pr, red, conflict, terminal)
 	stageTrackerReviewVocabulary(it, review, &out)
+	stageTrackerAskOnlyWhereAllowed(it, &out)
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string

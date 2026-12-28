@@ -38,7 +38,7 @@ const (
 	simpleWhyOptions       = "The issue needs a choice between options."
 	simpleWhyIssueParked   = "The issue is parked for your direction."
 	simpleWhyOffline       = "The contributor is offline and nobody else will fix it."
-	simpleWhyOldRequest    = "An earlier change request is still open."
+	simpleWhyOldRequest    = "A change request stands and the author pushed a fix: look again."
 	simpleWhyLinkedHold    = "The issue it closes is on hold: #"
 	simpleWhyLinkedPark    = "The issue it works on waits for a decision: #"
 	simpleWhyNeedsHuman    = "Somebody marked it needs-human."
@@ -119,6 +119,8 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		review = *it.ReviewActivity
 	}
 	switch {
+	case s.Fact == simpleFactFixPushed:
+		return simpleWhyOldRequest
 	case s.Blocked:
 		// What it waits for is a sentence the hive wrote
 		// (github.BlockedSentence, the owner's recorded step): kept, and cut
@@ -137,7 +139,7 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 			return simpleWhyNaming(simpleWhyRedChecks, names[0], len(names)-1)
 		}
 		return simpleWhyRed
-	case s.Fact == simpleFactConflicts:
+	case s.Fact == simpleFactConflicts || s.stuckOn == simpleFactConflicts:
 		return simpleWhyConflict
 	case s.Security:
 		for _, d := range it.SentinelDetails {
@@ -171,8 +173,6 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		return simpleWhyNoVerdict
 	case strings.HasPrefix(reason, simpleReasonContributorLane):
 		return simpleWhyLane
-	case it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerChanges && len(it.ChangesRequestedBy) > 0:
-		return simpleWhyOldRequest
 	case reason == simpleReasonNeedsHumanLabel || it.NeedsHumanWhy != nil && it.NeedsHumanWhy.Source == needsHumanSourceMarker:
 		return simpleWhyNeedsHuman
 	case it.Kind == "issue" && it.Stage == trackerNumberIssueDecision:
@@ -232,37 +232,46 @@ func simpleWhyIssueRef(lead, reason, prefix string) string {
 	return lead + number + "."
 }
 
-// The facts a pull request's chevron may carry while its row asks.
-var simpleAskingFacts = []string{
-	"", simpleFactPassed, simpleFactChangesRequested, simpleFactNotStarted, simpleFactNotFinished,
-	simpleFactRed, simpleFactConflicts, simpleFactFiledForHelp,
-}
-
 // The row actions a pull request's lead button may run.
 var simpleAskingApprovals = []string{"", decisionActionApprove, decisionActionQueueMerge, decisionActionMergeNow}
 
-// stageTrackerAskOffGrammar names what a resolved row that asks says outside
-// the grammar: a "Why you" that is missing or longer than simpleWhyMax, a lead
-// button that is not an approval, a chevron word that is not in the fixed
-// vocabulary, a merge offered on a head that cannot merge, or a chevron that
-// says something is still running.
+// The facts on which a head cannot merge.
+var simpleUnmergeableFacts = []string{simpleFactRed, simpleFactConflicts, simpleFactChangesRequested}
+
+// stageTrackerAskOffGrammar names what a resolved row says outside the
+// grammar. The first four are about a pull request, or an issue row that
+// speaks for one: an ask in a state that may not ask, a merge offered on a head
+// that cannot merge, a chevron word outside the vocabulary, and (not a fault,
+// counted to be seen) a row in the stuck state. The last is about any row that
+// asks: a "Why you" that is missing or longer than simpleWhyMax, or a lead
+// button that is not an approval.
 func stageTrackerAskOffGrammar(it StageTrackerItem) []string {
 	s := it.Simple
-	if s == nil || !simpleAsksInGrammar(*s) {
+	if s == nil {
 		return nil
 	}
-	var rules []string
-	running := s.Stage == simpleStageCI || s.Fact == simpleFactRerunning || simpleReviewCountRE.MatchString(s.Fact)
-	if running {
-		rules = append(rules, conflictRuleAskWhileRunning)
-	}
 	pr := it.Kind == "pr" || s.PR != 0 && !s.Own
-	off := s.Why == "" || utf8.RuneCountInString(s.Why) > simpleWhyMax
-	if pr && !running {
-		unmergeable := s.Fact == simpleFactRed || s.Fact == simpleFactConflicts || s.Fact == simpleFactChangesRequested
-		off = off || !slices.Contains(simpleAskingFacts, s.Fact) || !slices.Contains(simpleAskingApprovals, s.Approve) || unmergeable && s.Approve != ""
+	var rules []string
+	if pr && (s.Fact == simpleFactAsksPerson || s.Fact == simpleFactNotStarted || s.Fact == simpleFactNotFinished) {
+		rules = append(rules, conflictRuleChevronVocabulary)
 	}
-	if off {
+	if !simpleAsksInGrammar(*s) {
+		return rules
+	}
+	if pr {
+		passed := s.Stage == simpleStageReview && (s.Fact == simpleFactPassed || s.Fact == simpleFactFixPushed || s.Fact == simpleFactFiledForHelp)
+		stuck := s.Stage == simpleStagePR && s.Fact == simpleFactStuck
+		if !passed && !stuck {
+			rules = append(rules, conflictRuleAskOutsideStage)
+		}
+		if stuck {
+			rules = append(rules, conflictRuleStuckNeedsYou)
+		}
+		if s.Approve != "" && (slices.Contains(simpleUnmergeableFacts, s.Fact) || slices.Contains(simpleUnmergeableFacts, s.stuckOn)) {
+			rules = append(rules, conflictRuleApproveUnmergeable)
+		}
+	}
+	if s.Why == "" || utf8.RuneCountInString(s.Why) > simpleWhyMax || pr && !slices.Contains(simpleAskingApprovals, s.Approve) {
 		rules = append(rules, conflictRuleAskOffGrammar)
 	}
 	return rules

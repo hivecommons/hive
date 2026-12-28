@@ -127,3 +127,31 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 	}
 	out.Security = out.Fact == simpleFactPassed && (security || stageTrackerSentinelHeld(it))
 }
+
+// stageTrackerAskOnlyWhereAllowed makes the chevron the one statement of
+// whether a pull request asks. A pull request asks in these states and no
+// other: "Review · passed" (the review found nothing to change and something
+// is reserved to a person; "Review · filed for help" is that state under its
+// policy's name), "Review · fix pushed" (a person's change request stands and
+// the author has pushed since), and "PR in progress · stuck: needs you". Every other ask the signals produce (a red or conflicting head no
+// worker is offered again, a gate that parked the head before its review
+// ended, a contributor who went offline) is moved to the stuck state, so a
+// chevron that says work is in progress, waiting or running never carries a
+// pill. stuckOn keeps what the row would have read, for its reason.
+func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimple) {
+	if it.Kind != "pr" || !out.NeedsDecision || out.Marker != "" || out.Answer != "" {
+		return
+	}
+	if out.Stage == simpleStageReview && out.Fact == simpleFactFiledForHelp {
+		// The review is done and the park is a named policy
+		// (hivecommons/hive#26992): the chevron already says why it asks.
+		return
+	}
+	if out.Stage == simpleStageReview && out.Fact == simpleFactPassed {
+		if it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerChanges && len(it.ChangesRequestedBy) > 0 {
+			out.Fact = simpleFactFixPushed
+		}
+		return
+	}
+	out.stuckOn, out.Stage, out.Fact = out.Fact, simpleStagePR, simpleFactStuck
+}

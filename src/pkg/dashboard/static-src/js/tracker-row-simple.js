@@ -145,13 +145,15 @@
     // names the park on the chevron (hivecommons/hive#26992).
     const STAGE_TRACKER_SIMPLE_FILED_FOR_HELP = 'filed for help';
     const STAGE_TRACKER_SIMPLE_CHANGES = 'changes requested';
+    // A pull request the hive has no move left on: the one state in which a
+    // row that is not through its review asks (stageTrackerAskOnlyWhereAllowed).
+    const STAGE_TRACKER_SIMPLE_STUCK = 'stuck: needs you';
     // The facts these columns say on the chevron itself. A finished review is
-    // "passed" or "changes requested", whoever is asked; one that a gate ahead
-    // of it stopped is "not started" or "not finished"
-    // (stageTrackerReviewVocabulary, stage_tracker_consistency.go).
+    // "passed" or "changes requested", whoever is asked, or "fix pushed" when
+    // its reviewer is asked to look again (stage_tracker_simple_grammar.go).
     const STAGE_TRACKER_SIMPLE_SAID = {
-      Review: [STAGE_TRACKER_SIMPLE_PASSED, STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_FILED_FOR_HELP, 'not started', 'not finished'],
-      CI: ['re-running a check'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES],
+      Review: [STAGE_TRACKER_SIMPLE_PASSED, STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_FILED_FOR_HELP, 'fix pushed'],
+      CI: ['re-running a check'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_STUCK],
     };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
     // What the PR in progress chevron reads when nobody is on it. The stage
@@ -183,8 +185,9 @@
     //                         words when a security sign-off is owed
     //                         (stageTrackerSimpleSecurityHtml)
     //   Review · changes requested  the review asked for changes
-    //   Review · not started, Review · not finished  the row asks a person
-    //                         before the review ended
+    //   Review · fix pushed   a change request stands and the author pushed
+    //   PR in progress · stuck: needs you  the hive has no move left: the one
+    //                         state outside a finished review that asks
     //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),

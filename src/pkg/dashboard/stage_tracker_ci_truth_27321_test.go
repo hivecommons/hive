@@ -187,8 +187,9 @@ func TestRow27285ReadsPRInProgressRedNotReviewPassed(t *testing.T) {
 	resp := consistencyApply(ciTruthRow27285())
 	it := resp.Items[0]
 	s := it.Simple
-	if s.Stage != simpleStagePR || s.Fact != simpleFactRed {
-		t.Fatalf("row = %+v, want %q with the fact %q, never Review · passed on a red head", *s, simpleStagePR, simpleFactRed)
+	// Its turns are spent, so it asks, in the one state that may: stuck.
+	if s.Stage != simpleStagePR || s.Fact != simpleFactStuck || s.stuckOn != simpleFactRed {
+		t.Fatalf("row = %+v, want %q with the fact %q on a red head, never Review · passed", *s, simpleStagePR, simpleFactStuck)
 	}
 	if it.CIActivity.State != "failing" || it.HumanGate.CI != gateCIRed {
 		t.Fatalf("ci = %q gate = %q, want failing / red", it.CIActivity.State, it.HumanGate.CI)
@@ -317,7 +318,7 @@ func TestNoRowReadsReviewOrMergeQueueWhileCIIsRed(t *testing.T) {
 					if s.Fact == simpleFactPassed || s.Fact == simpleFactTrainSlot || simpleReviewCountRE.MatchString(s.Fact) {
 						t.Errorf("%s: the fact is %q on a red head", name, s.Fact)
 					}
-					if s.Marker == "" && !s.Blocked && !strings.HasPrefix(s.Fact, simpleFactRed) && s.Fact != simpleFactConflicts && s.Fact != simpleFactFixOwed {
+					if s.Marker == "" && !s.Blocked && !strings.HasPrefix(s.Fact, simpleFactRed) && s.Fact != simpleFactConflicts && s.Fact != simpleFactFixOwed && s.Fact != simpleFactStuck {
 						t.Errorf("%s: fact %q, want %q", name, s.Fact, simpleFactRed)
 					}
 					if s.NeedsDecision && !strings.HasPrefix(s.wholeWhy(), simpleRedLead) {

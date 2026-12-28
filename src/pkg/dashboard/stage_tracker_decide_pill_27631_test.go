@@ -63,8 +63,8 @@ func TestStageTrackerSecuritySignOffReadsPassed(t *testing.T) {
 	// A reviewer who asked for changes is never worded "passed", whatever the
 	// security perspective said beside it.
 	changes := asked("passing", reviewVerdictRequiresHuman, reviewStateChangesRequested, "approve")
-	if s := consistencyApply(changes).Items[0].Simple; s.Security || s.Fact != simpleFactChangesRequested || s.Approve != "" {
-		t.Errorf("a requested change beside a security question = %+v, want \"changes requested\" and no mark", *s)
+	if s := consistencyApply(changes).Items[0].Simple; s.Security || s.Stage != simpleStagePR || s.Fact != simpleFactStuck || s.stuckOn != simpleFactChangesRequested || s.Approve != "" {
+		t.Errorf("a requested change beside a security question = %+v, want the stuck state, no mark and no merge offered", *s)
 	}
 }
 
@@ -244,7 +244,7 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 		{"a hold on the issue it closes", parked("linked-issue:hold:#27491:blocked"), simpleFactPassed, "The issue it closes is on hold: #27491."},
 		{"a park on the issue it works on", parked("linked-issue:needs-decision:#12:needs-human"), simpleFactPassed, "The issue it works on waits for a decision: #12."},
 		{"the needs-human label", parked(simpleReasonNeedsHumanLabel), simpleFactPassed, simpleWhyNeedsHuman},
-		{"the sign-off check, before any review", notReviewed, simpleFactNotStarted, simpleWhySignOff},
+		{"the sign-off check, before any review", notReviewed, simpleFactStuck, simpleWhySignOff},
 		{"no review verdict", parked("review-gate:no-review-bundle"), simpleFactPassed, simpleWhyNoVerdict},
 		{"an unknown reason", parked("something-new"), simpleFactPassed, simpleWhyDefault},
 		{"a parked issue", issue, "", simpleWhyIssueParked},
@@ -267,7 +267,7 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 		if s.WhyFull == "" || s.WhyFull == s.Why {
 			t.Errorf("%s: the whole reason is not kept for the hover: %+v", tc.name, *s)
 		}
-		for _, rule := range []string{conflictRuleAskOffGrammar, conflictRuleAskWhileRunning} {
+		for _, rule := range simpleGrammarFaults {
 			if n := resp.Consistency.ByRule[rule]; n != 0 {
 				t.Errorf("%s: %s = %d, want 0 (%+v)", tc.name, rule, n, *s)
 			}
@@ -275,31 +275,112 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 	}
 }
 
-// The rule names what a row that asks says outside the grammar.
+// simpleGrammarFaults are the rules that must stay at zero.
+var simpleGrammarFaults = []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable, conflictRuleChevronVocabulary, conflictRuleAskOffGrammar}
+
+// The rules name what a row says outside the grammar. A pull request asks at
+// "Review · passed", "Review · fix pushed" and "PR in progress · stuck: needs
+// you", and nowhere else.
 func TestStageTrackerAskOffGrammarNamesTheDeviation(t *testing.T) {
 	ask := func(edit func(*StageTrackerSimple)) StageTrackerItem {
 		s := StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyDefault, Approve: decisionActionApprove}
 		edit(&s)
 		return StageTrackerItem{Kind: "pr", Simple: &s}
 	}
+	at := func(stage, fact string) func(*StageTrackerSimple) {
+		return func(s *StageTrackerSimple) { s.Stage, s.Fact = stage, fact }
+	}
 	for _, tc := range []struct {
 		name string
 		item StageTrackerItem
 		want []string
 	}{
-		{"inside the grammar", ask(func(*StageTrackerSimple) {}), nil},
+		{"Review · passed", ask(func(*StageTrackerSimple) {}), nil},
+		{"Review · fix pushed", ask(at(simpleStageReview, simpleFactFixPushed)), nil},
+		{"the stuck state is counted, not a fault", ask(func(s *StageTrackerSimple) { s.Stage, s.Fact, s.Approve = simpleStagePR, simpleFactStuck, "" }), []string{conflictRuleStuckNeedsYou}},
+		{"PR in progress · red", ask(at(simpleStagePR, simpleFactRed)), []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable}},
+		{"PR in progress · conflicts", ask(at(simpleStagePR, simpleFactConflicts)), []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable}},
+		{"PR in progress · fix owed", ask(at(simpleStagePR, simpleFactFixOwed)), []string{conflictRuleAskOutsideStage}},
+		{"PR in progress · draft", ask(at(simpleStagePR, simpleFactDraft)), []string{conflictRuleAskOutsideStage}},
+		{"CI running", ask(at(simpleStageCI, "3/9")), []string{conflictRuleAskOutsideStage}},
+		{"CI re-running", ask(at(simpleStageCI, simpleFactRerunning)), []string{conflictRuleAskOutsideStage}},
+		{"Review still counting", ask(at(simpleStageReview, "2/5")), []string{conflictRuleAskOutsideStage}},
+		{"Review with no word", ask(at(simpleStageReview, "")), []string{conflictRuleAskOutsideStage}},
+		{"Review · changes requested", ask(at(simpleStageReview, simpleFactChangesRequested)), []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable}},
+		{"Merge queue", ask(at(simpleStageMerge, "")), []string{conflictRuleAskOutsideStage}},
+		{"a word outside the vocabulary", ask(at(simpleStageReview, simpleFactAsksPerson)), []string{conflictRuleChevronVocabulary, conflictRuleAskOutsideStage}},
+		{"that word on a row that does not ask", ask(func(s *StageTrackerSimple) { s.NeedsDecision, s.Fact = false, simpleFactAsksPerson }), []string{conflictRuleChevronVocabulary}},
 		{"no reason", ask(func(s *StageTrackerSimple) { s.Why = "" }), []string{conflictRuleAskOffGrammar}},
 		{"a pasted reason", ask(func(s *StageTrackerSimple) { s.Why = strings.Repeat("word ", simpleWhyMax) }), []string{conflictRuleAskOffGrammar}},
-		{"a word outside the vocabulary", ask(func(s *StageTrackerSimple) { s.Fact = simpleFactAsksPerson }), []string{conflictRuleAskOffGrammar}},
 		{"a lead button that is not an approval", ask(func(s *StageTrackerSimple) { s.Approve = gateActionConfirmSentinel }), []string{conflictRuleAskOffGrammar}},
-		{"a review still counting", ask(func(s *StageTrackerSimple) { s.Fact = "2/5" }), []string{conflictRuleAskWhileRunning}},
-		{"CI still running", ask(func(s *StageTrackerSimple) { s.Stage, s.Fact = simpleStageCI, "3/9" }), []string{conflictRuleAskWhileRunning}},
 		{"not asking", ask(func(s *StageTrackerSimple) { s.NeedsDecision, s.Why = false, "" }), nil},
 		{"on hold", ask(func(s *StageTrackerSimple) { s.Marker, s.Why = simpleMarkerHold, "" }), nil},
 	} {
 		if got := stageTrackerAskOffGrammar(tc.item); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: rules = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Every state the signals can put a pull request in resolves to a row that
+// either does not ask or asks in one of the three states that may: the ask is
+// part of the resolved state, so a pill beside a chevron that says work is in
+// progress, waiting or running cannot be built.
+func TestStageTrackerNoPullRequestAsksOutsideTheAllowedStates(t *testing.T) {
+	stages := []int{0, 30, 50, 60, 70, 71, 72, 73, 80, 85, 90}
+	reviews := []string{"", reviewStateNotStarted, "reviewing", reviewStateApproved, reviewStateChangesRequested, reviewStateHumanDecision}
+	cis := []string{"passing", "failing", "running", "unknown"}
+	rows, asking, stuck := 0, 0, 0
+	for _, stage := range stages {
+		for _, review := range reviews {
+			for _, ci := range cis {
+				for variant := 0; variant < 6; variant++ {
+					it := consistencyPR(stage, ci, review)
+					it.NeedsHuman = true
+					switch variant {
+					case 1:
+						it.baseConflict = true
+					case 2:
+						it.workerFinding = "A worker found nothing it could change."
+					case 3:
+						it.SentinelAlert = true
+						it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonSentinel}}
+					case 4:
+						it.Reason = simpleReasonSignOff
+						it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
+						it.DecisionNeeded = &StageTrackerDecision{Question: "A person must decide.", BlockerReason: simpleReasonSignOff,
+							Options: []StageTrackerDecisionOption{decisionOption(decisionActionApprove, "Approve", true, ""), decisionDelegateOption(false, "")}}
+					case 5:
+						it.WaitingOnYou, it.WaitKind, it.DecisionNeeded = true, waitKindReturnedOffline, &StageTrackerDecision{Question: "Adopt it?"}
+					}
+					resp := consistencyApply(it)
+					s := resp.Items[0].Simple
+					rows++
+					for _, rule := range simpleGrammarFaults {
+						if n := resp.Consistency.ByRule[rule]; n != 0 {
+							t.Errorf("stage %d, review %q, CI %s, variant %d: %s (%+v)", stage, review, ci, variant, rule, *s)
+						}
+					}
+					if !s.NeedsDecision || s.Marker != "" || s.Answer != "" {
+						continue
+					}
+					asking++
+					allowed := s.Stage == simpleStageReview && (s.Fact == simpleFactPassed || s.Fact == simpleFactFixPushed || s.Fact == simpleFactFiledForHelp) || s.Stage == simpleStagePR && s.Fact == simpleFactStuck
+					if !allowed {
+						t.Errorf("stage %d, review %q, CI %s, variant %d: asks at %q · %q", stage, review, ci, variant, s.Stage, s.Fact)
+					}
+					if s.Fact == simpleFactStuck {
+						stuck++
+						if resp.Consistency.ByRule[conflictRuleStuckNeedsYou] != 1 {
+							t.Errorf("stage %d, review %q, CI %s, variant %d: a stuck row is not counted", stage, review, ci, variant)
+						}
+					}
+				}
+			}
+		}
+	}
+	if asking == 0 || stuck == 0 || asking == rows {
+		t.Fatalf("%d rows, %d asking, %d stuck: the table does not cover asking, stuck and quiet rows", rows, asking, stuck)
 	}
 }
 
@@ -317,23 +398,26 @@ func TestStageTrackerUnmergeableHeadOffersNoMerge(t *testing.T) {
 	conflicting := parked("passing", reviewStateNotStarted)
 	conflicting.baseConflict = true
 	resp := consistencyApply(conflicting)
-	if s := resp.Items[0].Simple; s.Stage != simpleStagePR || s.Fact != simpleFactConflicts || s.Approve != "" || s.Why != simpleWhyConflict {
-		t.Fatalf("a parked head that conflicts = %+v, want PR in progress · conflicts, no merge offered, and the conflict as the reason", *s)
+	if s := resp.Items[0].Simple; s.Stage != simpleStagePR || s.Fact != simpleFactStuck || s.Approve != "" || s.Why != simpleWhyConflict {
+		t.Fatalf("a parked head that conflicts = %+v, want PR in progress · stuck: needs you, no merge offered, and the conflict as the reason", *s)
 	}
 	clean := consistencyApply(parked("passing", reviewStateApproved))
 	if s := clean.Items[0].Simple; s.Stage != simpleStageReview || s.Fact != simpleFactPassed || s.Approve != decisionActionApprove || s.NoDelegate {
 		t.Fatalf("a parked head that can merge = %+v, want Review · passed with both buttons", *s)
 	}
 	for _, r := range []StageTrackerResponse{resp, clean} {
-		for _, rule := range []string{conflictRuleAskOffGrammar, conflictRuleAskWhileRunning} {
+		for _, rule := range simpleGrammarFaults {
 			if n := r.Consistency.ByRule[rule]; n != 0 {
 				t.Errorf("%s = %d, want 0 (%+v)", rule, n, *r.Items[0].Simple)
 			}
 		}
 	}
 	// The rule itself names a merge offered on a head that cannot merge.
-	off := StageTrackerItem{Kind: "pr", Simple: &StageTrackerSimple{Stage: simpleStagePR, NeedsDecision: true, Fact: simpleFactConflicts, Why: simpleWhyConflict, Approve: decisionActionApprove}}
-	if got := stageTrackerAskOffGrammar(off); !slices.Equal(got, []string{conflictRuleAskOffGrammar}) {
+	if n := resp.Consistency.ByRule[conflictRuleStuckNeedsYou]; n != 1 {
+		t.Errorf("%s = %d, want the stuck row counted", conflictRuleStuckNeedsYou, n)
+	}
+	off := StageTrackerItem{Kind: "pr", Simple: &StageTrackerSimple{Stage: simpleStagePR, NeedsDecision: true, Fact: simpleFactStuck, stuckOn: simpleFactConflicts, Why: simpleWhyConflict, Approve: decisionActionApprove}}
+	if got := stageTrackerAskOffGrammar(off); !slices.Equal(got, []string{conflictRuleStuckNeedsYou, conflictRuleApproveUnmergeable}) {
 		t.Errorf("a merge offered on a conflicting head: rules = %v", got)
 	}
 }
