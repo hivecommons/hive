@@ -258,17 +258,19 @@ The main dashboard layout is browser-local and display-only. Use the `⠿` grip 
 
 ## Resize sections
 
-Each dashboard section has a fixed height and scrolls inside it, so data that arrives, grows, shrinks or fails does not move the rest of the page. Every section starts at a recommended height. While **Governor**, **Tokens** or **Cost** is still loading, a **Loading…** placeholder of the same size holds its place. Collapsed sections, kiosk mode and the popped-out Activity monitor are not held to these heights.
+Each dashboard section is a box of a fixed height, and what is inside it scrolls inside the box. Data that arrives, grows, shrinks or fails therefore does not change the height of the page or move the sections below. Every section starts at a recommended height; the Hive activity monitor takes the window height less a strip for the navbar and its neighbours. Until the page has its data, the boxes of the last visit are shown as quiet placeholders of their final size. A collapsed section keeps its header-only height. Kiosk, pop-out, display and reader views show one section full screen and are not sized.
 
 To change a section's height, use the bar on its bottom edge:
 
-- **Mouse or touch:** drag the bar and release it. Escape during the drag puts the old height back.
-- **Keyboard:** Tab to the bar, then press Up to make the section 40px taller or Down to make it 40px shorter.
-- **Reset:** double-click the bar to go back to the recommended height.
+- **Mouse or touch:** drag the bar and release it.
+- **Keyboard:** Tab to the bar, then press Up or Down to resize it by 24px (Shift for 120px). Home sets the minimum.
+- **Reset:** double-click the bar, or press Enter on it, to go back to the recommended height.
 
-Heights stay between 160px and 2400px. They are browser-local, stored per section in `localStorage` as `hive.dashboard.section-heights`, and survive reloads, restarts and upgrades. They are not part of saved layouts, layout export/import or **Reset layout to default**.
+Heights stay between 160px and 6000px. They are browser-local, stored per section in `localStorage` as `hive.dashboard.sectionSizes`, are applied before the first paint, and survive reloads, restarts and upgrades. **Reset layout to default** clears them. A height saved by an earlier build under `hive.dashboard.section-heights` is carried over once, the first time the page loads; that key is no longer written.
 
-**Audit log** has no such bar: its table is already a resizable scroll box with its own saved height, see [Audit Log](#audit-log).
+There is one box and one bar per section. The section itself is the scroll box (`#<section id>`, for example `#activity-monitor-section`), so a menu or popover that must not be clipped by it is attached to the page body and positioned from the viewport.
+
+**Audit log** also keeps its own resizable table inside its section, with its own saved height, see [Audit Log](#audit-log).
 
 ## Arrange sidebar groups
 
@@ -637,7 +639,7 @@ Project Inception is branded as powered by Spektacular with a linked header pill
 
 ## Audit Log
 
-The Audit Log viewport defaults to a taller resizable panel. Browser-local height changes are persisted in `localStorage` under `hive.audit.panel.height`, separately from the [section heights](#resize-sections), which do not apply to this card; the entry cap/search controls remain in the card header area above the scrollable table. The collapsed **sensitive** badge is actionable: it opens the card, applies the visible **Sensitive only** filter for the same 24-hour window as the badge count, and jumps to the first sensitive row.
+The Audit Log viewport defaults to a taller resizable panel. Browser-local height changes are persisted in `localStorage` under `hive.audit.panel.height`, separately from the [section heights](#resize-sections), which size the section around it; the entry cap/search controls remain in the card header area above the scrollable table. The collapsed **sensitive** badge is actionable: it opens the card, applies the visible **Sensitive only** filter for the same 24-hour window as the badge count, and jumps to the first sensitive row.
 
 ## Hive Chat
 

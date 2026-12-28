@@ -1,0 +1,74 @@
+    /* ---- Fixed-size dashboard sections (hivecommons/hive#27640) ----------
+       Each section is a box of a fixed height (--sec-h, written per section
+       by js/section-boot.js before the first paint) and its content scrolls
+       inside it. What a section holds can then load, grow, shrink or fail
+       without the page changing height, so the page never moves under the
+       reader. A collapsed section keeps its natural, header-only height.
+       The sections are parsed as children of <body> and moved into the root,
+       in the reader's order, when the page starts (js/layout.js): both
+       parents are matched, and nothing of them is drawn until they are in
+       place and the stored scroll position is back (js/page-place.js). */
+    html.hive-sec-sized:not(.hive-sec-ready) :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) { visibility: hidden; animation: hive-sec-reveal 0s var(--hive-sec-reveal-after) forwards; }
+    /* If the page's script never gets that far, the sections still show. */
+    :root { --hive-sec-reveal-after: 4s; }
+    @keyframes hive-sec-reveal { to { visibility: visible; } }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
+      display: flex; flex-direction: column; box-sizing: border-box;
+      height: var(--sec-h); overflow-x: auto; overflow-y: auto;
+      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      /* The section's own anchors hold the reader's place (js/section-size.js). */
+      overflow-anchor: none;
+    }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
+    /* The box's own scrollbar takes no width from what is inside. Where
+       scrollbars have a width (a mouse on Windows or Linux, "always show
+       scroll bars" on a Mac) the stable gutter above is 8 to 17px that the
+       rows used to have: at the narrowest width of the Activity Monitor's
+       lane layout that clipped a row's decision buttons. The box therefore
+       reaches into the page's right margin by the measured scrollbar width
+       (--sec-gutter-w, js/section-size.js; 0 where scrollbars overlay), and
+       never by more than the margin has (--sec-gutter-room). A section that
+       shares its row with another keeps its box inside its own column. */
+    :root { --sec-gutter-room: var(--sp-5); }
+    html[data-ff="phone"] { --sec-gutter-room: 0px; }
+    #hive-dashboard-root > [data-dashboard-section]:is(.span-half, .span-third),
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > [data-dashboard-section]:not(#overview-section):not(#activity-monitor-section) { --sec-gutter-room: 0px; }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) { margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room))); }
+    /* Measures the width of the scrollbar a section box draws (same
+       scrollbar-width as the box); never seen. */
+    .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
+    /* A touch scroll that reaches the end of a section carries on into the
+       page, so a phone reader is never held inside one. */
+    @media (pointer: coarse) {
+      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
+    }
+    /* The monitor's bars stick to the top of its own box, not under the navbar. */
+    html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
+
+    /* The drag bar on the bottom edge. It stays on the edge while the content
+       scrolls, and sits on the edge when the content is shorter than the box. */
+    .sec-resize { display: none; }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize {
+      display: flex; align-items: center; justify-content: center;
+      position: sticky; bottom: 0; z-index: calc(var(--z-sticky) + 3); margin-top: auto;
+      min-height: var(--sp-5); cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none;
+      background: var(--bg); border-top: var(--line-width) solid var(--line-subtle);
+    }
+    /* A finger needs the full touch target (the phone form factor, or any
+       coarse pointer). */
+    html[data-ff="phone"].hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
+    @media (pointer: coarse) {
+      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
+    }
+    .sec-resize::before { content: ''; width: var(--sp-9); height: var(--sp-1); border-radius: var(--r-pill); background: var(--line); }
+    .sec-resize:hover::before, .sec-resize.dragging::before { background: var(--accent); }
+    .sec-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    body.dashboard-layout-locked .sec-resize { pointer-events: none; }
+    body.sec-resizing { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
+
+    /* Placeholder: until the page has its data an empty box shows quiet
+       bars where its content will be, at the size the content will have. */
+    html.hive-sec-booting :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) {
+      background-image: repeating-linear-gradient(180deg, var(--panel-strong) 0, var(--panel-strong) var(--sp-5), transparent var(--sp-5), transparent var(--sp-8));
+      background-origin: content-box; background-clip: content-box; border-radius: var(--r-sm);
+    }
