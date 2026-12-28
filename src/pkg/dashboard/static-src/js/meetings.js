@@ -46,6 +46,20 @@
       return m.url || m.platform || m.id;
     }
 
+    // The Quorum Companion pairs on the server-rendered /companion/token page
+    // (#27612). The link sits outside the owner-only panel: read-write users
+    // mint tokens too. GET /api/companion/info answers only while meetings are
+    // enabled.
+    async function refreshMeetingsCompanionLink() {
+      const link = document.getElementById('meetings-companion-link');
+      if (!link) return;
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write')) { link.hidden = true; return; }
+      try {
+        const r = await fetch('/api/companion/info');
+        link.hidden = !r.ok;
+      } catch (e) { /* transient: keep the last answer */ }
+    }
+
     async function fetchMeetings() {
       const host = document.getElementById('meetings-panel');
       if (!host) return;
@@ -53,6 +67,7 @@
         host.innerHTML = '<p class="muted-xs">Loading meetings…</p>';
         return;
       }
+      refreshMeetingsCompanionLink().catch(console.error);
       if (!meetingsIsOwner()) {
         host.innerHTML = '<p class="empty-dashed">Meetings are visible to the hive owner only.</p>' +
           (window._hiveRoleFailed && !window._hiveRole ? '<p class="muted-xs">Could not determine your role. It will retry automatically.</p>' : '');

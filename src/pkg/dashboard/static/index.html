@@ -12225,6 +12225,7 @@ html[data-ff="phone"] .hive-row-menu {
   <div class="mt-6 mb-8" id="meetings-section" data-dashboard-section="meetings-section">
     <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="meetings-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Meetings section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 🎙 Meetings</h2>
     <div class="section-body">
+      <p id="meetings-companion-link" class="muted-xs" hidden><a href="/companion/token" target="_blank" rel="noopener">Desktop companion token</a></p>
       <div id="meetings-panel" class="meetings-panel"><p class="muted-xs">Loading meetings…</p></div>
       <div id="meetings-improve-panel" class="meetings-panel" aria-live="polite"></div>
     </div>
@@ -72227,6 +72228,20 @@ function burnAreaChart() {
       return m.url || m.platform || m.id;
     }
 
+    // The Quorum Companion pairs on the server-rendered /companion/token page
+    // (#27612). The link sits outside the owner-only panel: read-write users
+    // mint tokens too. GET /api/companion/info answers only while meetings are
+    // enabled.
+    async function refreshMeetingsCompanionLink() {
+      const link = document.getElementById('meetings-companion-link');
+      if (!link) return;
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write')) { link.hidden = true; return; }
+      try {
+        const r = await fetch('/api/companion/info');
+        link.hidden = !r.ok;
+      } catch (e) { /* transient: keep the last answer */ }
+    }
+
     async function fetchMeetings() {
       const host = document.getElementById('meetings-panel');
       if (!host) return;
@@ -72234,6 +72249,7 @@ function burnAreaChart() {
         host.innerHTML = '<p class="muted-xs">Loading meetings…</p>';
         return;
       }
+      refreshMeetingsCompanionLink().catch(console.error);
       if (!meetingsIsOwner()) {
         host.innerHTML = '<p class="empty-dashed">Meetings are visible to the hive owner only.</p>' +
           (window._hiveRoleFailed && !window._hiveRole ? '<p class="muted-xs">Could not determine your role. It will retry automatically.</p>' : '');
