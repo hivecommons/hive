@@ -140,7 +140,9 @@
     .gov-pr-model-prs-toggle { margin:2px 0 0; padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); background:var(--bg); color:var(--muted); font-size:var(--fs-2xs); cursor:pointer; }
     .gov-pr-model-prs-toggle[aria-expanded="true"] { color:var(--text); border-color:var(--amber); }
     .gov-pr-model-prlist { margin:0 0 var(--sp-3); padding:var(--sp-2) var(--sp-3); border-left:2px solid var(--border); font-size:0.74rem; color:var(--muted); }
-    .gov-pr-model-prlist ol { margin:var(--sp-0); padding-left:18px; max-height:320px; overflow-y:auto; }
+    /* No inner scroller: the section's own box is the one scroll box
+       (hivecommons/hive#27779). */
+    .gov-pr-model-prlist ol { margin:var(--sp-0); padding-left:18px; }
     .gov-pr-model-prlist li { margin:var(--sp-1) var(--sp-0); overflow-wrap:anywhere; }
     .gov-pr-model-prlist-outcome.merged { color:var(--green); }
     .gov-pr-model-prlist-outcome.open { color:var(--blue); }

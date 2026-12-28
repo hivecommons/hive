@@ -487,17 +487,16 @@
       }
       var board = panel.querySelector('.review-pipeline-board');
       var left = board ? board.scrollLeft : 0;
-      var scrolls = board ? Array.prototype.map.call(board.querySelectorAll('.review-pipeline-cards'), function(el) { return el.scrollTop; }) : [];
       panel.innerHTML = '<div class="review-pipeline-board">' + cols.map(function(col) {
         return '<div class="review-pipeline-col" data-stage="' + esc(col.stage) + '">' +
           '<div class="review-pipeline-colhead"><span>' + esc(col.label) + '</span><span class="review-pipeline-colcount">' + col.cards.length + '</span></div>' +
           '<div class="review-pipeline-cards">' + (col.cards.length ? col.cards.map(renderReviewPipelineCard).join('') : '<div class="review-pipeline-colempty">No PRs</div>') + '</div></div>';
       }).join('') + '</div>';
+      // The columns no longer scroll inside themselves (the section's box is
+      // the one scroll box, hivecommons/hive#27779); the board still scrolls
+      // sideways, and where it was sideways is kept.
       board = panel.querySelector('.review-pipeline-board');
-      if (board) {
-        board.scrollLeft = left;
-        Array.prototype.forEach.call(board.querySelectorAll('.review-pipeline-cards'), function(el, i) { if (scrolls[i]) el.scrollTop = scrolls[i]; });
-      }
+      if (board) board.scrollLeft = left;
     }
 
     function reviewPipelineFilter(key, value) {

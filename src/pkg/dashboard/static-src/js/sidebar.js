@@ -1416,7 +1416,7 @@
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), 'intermediate',
+              agentTreeUserTip(section, user), 'beginner',
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
@@ -1838,7 +1838,11 @@
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate"' +
+              // The tree's structure is usable at every view level: a
+              // heading hidden at the beginner level left "ClankeRs as
+              // agents" showing nothing that could be opened
+              // (hivecommons/hive#27779).
+              ' data-ux-tier="beginner"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +

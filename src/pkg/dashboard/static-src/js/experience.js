@@ -7,6 +7,12 @@
     // data-acmm-min / data-ux-tier as a matrix-free fallback, so an L1 hive
     // never shows an L6-only control even if the matrix fetch fails.
     var EXPERIENCE_LAYERS_URL = '/api/experience/layers';
+    // The last hive this browser saw, so a choice made or read before the
+    // first status frame (which is what names the hive) still lands on the
+    // right per-hive key instead of an empty one that never matches again
+    // (hivecommons/hive#27779: an owner's tier choice was stored under the
+    // empty id and every later read fell back to beginner).
+    var EXPERIENCE_LAST_HIVE_KEY = 'hive.experience.lastHive';
     var EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
     var EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
     var EXPERIENCE_LEVELS = [1, 2, 3, 4, 5, 6];
@@ -28,7 +34,12 @@
 
     function hiveExperienceHiveID(status) {
       var source = status || window._lastStatus || {};
-      return String(source.hiveId || source.hive_id || '');
+      var id = String(source.hiveId || source.hive_id || '');
+      if (id) return id;
+      // Before the first status frame the hive is unnamed here; the last one
+      // this browser saw is a better key than none. A browser that visits
+      // several hives gets the right key once the frame arrives.
+      return hiveExperienceStorageGet(EXPERIENCE_LAST_HIVE_KEY) || '';
     }
     function hiveExperienceKey(name, hiveID) {
       return 'hive.' + name + '.' + (hiveID || hiveExperienceHiveID(null));
@@ -55,7 +66,13 @@
       return hiveExperienceClampLevel((status && status.acmmLevel) || (window._lastStatus && window._lastStatus.acmmLevel) || 0);
     }
     function hiveExperiencePersistedTier(hiveID) {
-      return hiveExperienceNormalizeTier(hiveExperienceStorageGet(hiveExperienceKey('experience.tier', hiveID)));
+      var tier = hiveExperienceStorageGet(hiveExperienceKey('experience.tier', hiveID));
+      // A choice the page wrote before any status frame named the hive sits
+      // under the empty id (an older build did that for every pre-frame
+      // write): it is still this browser's choice, so it is read before
+      // falling back to beginner (hivecommons/hive#27779).
+      if (tier === null && hiveID) tier = hiveExperienceStorageGet(hiveExperienceKey('experience.tier', ''));
+      return hiveExperienceNormalizeTier(tier);
     }
     function hiveExperienceTierLabel(tier, level) {
       var normalized = hiveExperienceNormalizeTier(tier);
@@ -277,6 +294,10 @@
       var source = _experienceLastStatus || window._lastStatus || {};
       var level = hiveExperienceLevel(source);
       var hiveID = hiveExperienceHiveID(source);
+      // A status frame is what names the hive: remember it, so the tier a
+      // later load reads before any frame has arrived is still the one this
+      // hive's key holds.
+      if (source && (source.hiveId || source.hive_id)) hiveExperienceStorageSet(EXPERIENCE_LAST_HIVE_KEY, hiveID);
       var tier = hiveExperiencePersistedTier(hiveID);
       var layer = hiveExperienceResolve(level, tier);
       hiveExperienceApplyClasses(level, tier);
@@ -294,6 +315,22 @@
       }
       if (!layer) hiveExperienceLoadMatrix();
       return layer;
+    }
+    // Before the first paint: the level and tier this browser already chose
+    // for this hive, applied to the page as it is first drawn, so nothing
+    // appears at one level and then hides (or the other way round) when the
+    // first status frame arrives — on a hive that is still starting that
+    // frame can be half a minute away (hivecommons/hive#27779). A browser
+    // that has never seen a status frame has nothing remembered, and the
+    // first frame decides as before.
+    function hiveExperienceBoot() {
+      var hiveID = hiveExperienceHiveID(null);
+      var stored = hiveExperienceStorageGet(hiveExperienceKey('experience.level', hiveID));
+      var level = parseInt(stored, 10);
+      if (!isFinite(level)) return;
+      var tier = hiveExperiencePersistedTier(hiveID);
+      hiveExperienceApplyClasses(hiveExperienceClampLevel(level), tier);
+      hiveExperienceApplyControls(hiveExperienceClampLevel(level), tier, null);
     }
     function hiveExperienceSetTier(tier, status) {
       var normalized = hiveExperienceNormalizeTier(tier);
@@ -338,6 +375,10 @@
       if (typeof buttons[next].focus === 'function') buttons[next].focus();
     }
     document.addEventListener('keydown', hiveExperienceTierKeydown);
+    // This script runs while the page is being parsed, before anything is
+    // painted: the remembered level and tier are on it from the first paint
+    // (hivecommons/hive#27779).
+    try { hiveExperienceBoot(); } catch (e) { /* a denied storage never stops the page */ }
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });

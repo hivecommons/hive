@@ -2970,7 +2970,7 @@
     .gov-pr-model-prs-toggle { margin:2px 0 0; padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); background:var(--bg); color:var(--muted); font-size:var(--fs-2xs); cursor:pointer; }
     .gov-pr-model-prs-toggle[aria-expanded="true"] { color:var(--text); border-color:var(--amber); }
     .gov-pr-model-prlist { margin:0 0 var(--sp-3); padding:var(--sp-2) var(--sp-3); border-left:2px solid var(--border); font-size:0.74rem; color:var(--muted); }
-    .gov-pr-model-prlist ol { margin:var(--sp-0); padding-left:18px; max-height:320px; overflow-y:auto; }
+    .gov-pr-model-prlist ol { margin:var(--sp-0); padding-left:18px; }
     .gov-pr-model-prlist li { margin:var(--sp-1) var(--sp-0); overflow-wrap:anywhere; }
     .gov-pr-model-prlist-outcome.merged { color:var(--green); }
     .gov-pr-model-prlist-outcome.open { color:var(--blue); }
@@ -3331,8 +3331,7 @@
     .prt-sla-table td[data-sla-state="breach"] { color: var(--red); }
     .prt-sla-stale-list { display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-xs); margin-bottom: var(--sp-2); }
     .prt-sla-stale-list a { color: var(--red); font-weight: 600; }
-    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2);
-      max-height: 420px; overflow-y: auto; }
+    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
     .lc-journey { font-size: 0.78rem; border-radius: var(--r); background: var(--bg); border: 1px solid var(--border); overflow: hidden; flex-shrink: 0; }
     .lc-journey-summary { display: grid; grid-template-columns: minmax(170px, 0.9fr) minmax(220px, 2fr) minmax(120px, 0.7fr); align-items: center; gap: var(--sp-4); width: 100%; padding: 7px 8px; cursor: pointer; }
     .lc-journey-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -3641,7 +3640,7 @@
     .yt-inbox { margin: var(--sp-0) var(--sp-0) var(--sp-4); padding: var(--sp-3) var(--sp-6); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .yt-inbox-head { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-empty { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
-    .yt-inbox-body { margin-top: var(--sp-2); max-height: min(24rem, 50vh); overflow-y: auto; }
+    .yt-inbox-body { margin-top: var(--sp-2); }
     .yt-inbox-group-title { margin: var(--sp-2) var(--sp-0) var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-row { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1.4fr) 5.5rem minmax(0, 2fr) 15rem; align-items: baseline; gap: var(--sp-1) var(--sp-3); padding: var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
     .yt-inbox-end { display: inline-flex; align-items: baseline; gap: var(--sp-3); justify-self: end; }
@@ -6171,7 +6170,7 @@
     .nous-lab-chips-note { margin-top: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
     .nous-lab-empty { padding: var(--sp-6); text-align: center; color: var(--muted); font-size: var(--fs-sm); border: var(--line-width) dashed var(--border); border-radius: var(--r); }
     .nous-lab-invariant { display: inline-block; padding: var(--sp-2) var(--sp-5); border-radius: var(--r-pill); font-size: var(--fs-sm); background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); border: var(--line-width) solid color-mix(in srgb, var(--red) 25%, transparent); }
-    .nous-lab-principles { margin-top: var(--sp-6); max-height: 240px; overflow-y: auto; border-top: var(--line-width) solid var(--line-subtle); }
+    .nous-lab-principles { margin-top: var(--sp-6); border-top: var(--line-width) solid var(--line-subtle); }
     .nous-lab-dialog .nous-config-principle-row { font-size: var(--fs-base); padding: var(--sp-3) var(--sp-0); gap: var(--sp-5); }
     .nous-lab-dialog .nous-config-principle-row .conf { font-size: var(--fs-sm); width: 44px; }
     .nous-lab-dialog .nous-config-principle-row .del-btn { flex: 0 0 auto; }
@@ -6320,7 +6319,7 @@
     .kb-filter-pill.active { background: rgba(88,166,255,0.12); border-color: var(--accent); color: var(--accent); }
     .kb-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .kb-actions { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-bottom: 14px; }
-    .kb-fact-list { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 500px; overflow-y: auto; }
+    .kb-fact-list { display: flex; flex-direction: column; gap: var(--sp-3); }
     .kb-fact-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer; transition: all 0.15s; }
     .kb-fact-item { content-visibility: auto; contain-intrinsic-size: auto 80px; }
     .kb-fact-item:hover { border-color: var(--accent); background: rgba(88,166,255,0.04); }
@@ -7224,7 +7223,7 @@
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
       display: flex; flex-direction: column; box-sizing: border-box;
       height: var(--sec-h); overflow-x: auto; overflow-y: auto;
-      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      scrollbar-gutter: stable; scrollbar-width: thin;
       overflow-anchor: none;
     }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
@@ -7234,9 +7233,6 @@
     html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > [data-dashboard-section]:not(#overview-section):not(#activity-monitor-section) { --sec-gutter-room: 0px; }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) { margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room))); }
     .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
-    @media (pointer: coarse) {
-      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
-    }
     html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
 
     .sec-resize { display: none; }
@@ -9074,7 +9070,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-subsection-body.dash-card-body { padding: var(--sp-4); }
     .review-subsection-body > .review-queue-panel { padding: 0; }
     .review-queue-count { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-4); }
-    .review-queue-panel { padding: var(--sp-4); max-height: 520px; overflow-y: auto; }
+    .review-queue-panel { padding: var(--sp-4); }
     .review-queue-paging { display: none; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
     .review-queue-range { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .review-queue-entry { padding: var(--sp-4) 0; border-bottom: 1px solid var(--terminal-line); }
@@ -9114,7 +9110,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-pipeline-col { flex: 0 0 240px; min-width: 0; border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); }
     .review-pipeline-colhead { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-sm); font-weight: 700; margin-bottom: var(--sp-3); }
     .review-pipeline-colcount { color: var(--muted); font-variant-numeric: tabular-nums; }
-    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 520px; overflow-y: auto; }
+    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); }
     .review-pipeline-card { border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-xs); }
     .review-pipeline-card-title { display: block; font-weight: 600; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
     .review-pipeline-meta { color: var(--muted); margin-top: var(--sp-1); }
@@ -21755,7 +21751,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), 'intermediate',
+              agentTreeUserTip(section, user), 'beginner',
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
@@ -22177,7 +22173,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate"' +
+              // The tree's structure is usable at every view level: a
+              // heading hidden at the beginner level left "ClankeRs as
+              // agents" showing nothing that could be opened
+              // (hivecommons/hive#27779).
+              ' data-ux-tier="beginner"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +
@@ -61295,7 +61295,6 @@ function burnAreaChart() {
     const LC_BAR_MIN_WIDTH_PCT = 1.5;
     const LC_MARKER_MERGE_PCT = 1.1;
     let lcLastDTO = null;
-    let lcScrollTop = 0;
     let lcShowAllRows = false;
     let lcResizeObserver = null;
     let lcLastObservedWidth = 0;
@@ -61516,40 +61515,31 @@ function burnAreaChart() {
       return Math.round(hr / 24) + 'd';
     }
 
-    function lcCaptureScroll() {
-      const list = document.querySelector('#lifecycle-card .lc-journeys');
-      if (list) lcScrollTop = list.scrollTop;
-    }
-
-    function lcRestoreScroll() {
-      const list = document.querySelector('#lifecycle-card .lc-journeys');
-      if (list) list.scrollTop = lcScrollTop;
-    }
+    // The journeys list no longer scrolls inside itself (the section's own
+    // box is the one scroll box, hivecommons/hive#27779), so there is no
+    // list scroll position to keep across a re-render: the section's own
+    // anchors (js/section-size.js) hold the reader's place in the box.
 
     function toggleLifecycleJourney(key) {
       if (!key) return;
-      lcCaptureScroll();
       if (lcExpandedJourneys.has(key)) lcExpandedJourneys.delete(key);
       else lcExpandedJourneys.add(key);
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
 
     function lifecycleExpandAll() {
-      lcCaptureScroll();
       const journeys = Array.isArray(lcLastDTO && lcLastDTO.journeys) ? lcLastDTO.journeys : [];
       journeys.forEach((j) => { const key = lcJourneyKey(j); if (key) lcExpandedJourneys.add(key); });
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
 
     function lifecycleCollapseAll() {
-      lcCaptureScroll();
       const journeys = Array.isArray(lcLastDTO && lcLastDTO.journeys) ? lcLastDTO.journeys : [];
       journeys.forEach((j) => { const key = lcJourneyKey(j); if (key) lcExpandedJourneys.delete(key); });
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
 
     function lifecycleToggleRows() {
-      lcCaptureScroll();
       lcShowAllRows = !lcShowAllRows;
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
@@ -61613,7 +61603,6 @@ function burnAreaChart() {
       const section = document.getElementById('lifecycle-section');
       const card = document.getElementById('lifecycle-card');
       if (!section || !card) return;
-      lcCaptureScroll();
       dto = dto || {};
       lcLastDTO = dto;
       const fleet = dto.fleet || {};
@@ -61673,7 +61662,6 @@ function burnAreaChart() {
 
       card.innerHTML = fleetHtml + windowHtml + listHtml;
       lcApplyMarkerPositions(card);
-      lcRestoreScroll();
       applySectionCollapse('lifecycle-section');
       lcEnsureResizeObserver();
     }
@@ -78658,17 +78646,16 @@ function burnAreaChart() {
       }
       var board = panel.querySelector('.review-pipeline-board');
       var left = board ? board.scrollLeft : 0;
-      var scrolls = board ? Array.prototype.map.call(board.querySelectorAll('.review-pipeline-cards'), function(el) { return el.scrollTop; }) : [];
       panel.innerHTML = '<div class="review-pipeline-board">' + cols.map(function(col) {
         return '<div class="review-pipeline-col" data-stage="' + esc(col.stage) + '">' +
           '<div class="review-pipeline-colhead"><span>' + esc(col.label) + '</span><span class="review-pipeline-colcount">' + col.cards.length + '</span></div>' +
           '<div class="review-pipeline-cards">' + (col.cards.length ? col.cards.map(renderReviewPipelineCard).join('') : '<div class="review-pipeline-colempty">No PRs</div>') + '</div></div>';
       }).join('') + '</div>';
+      // The columns no longer scroll inside themselves (the section's box is
+      // the one scroll box, hivecommons/hive#27779); the board still scrolls
+      // sideways, and where it was sideways is kept.
       board = panel.querySelector('.review-pipeline-board');
-      if (board) {
-        board.scrollLeft = left;
-        Array.prototype.forEach.call(board.querySelectorAll('.review-pipeline-cards'), function(el, i) { if (scrolls[i]) el.scrollTop = scrolls[i]; });
-      }
+      if (board) board.scrollLeft = left;
     }
 
     function reviewPipelineFilter(key, value) {
@@ -80839,6 +80826,12 @@ function burnAreaChart() {
     // data-acmm-min / data-ux-tier as a matrix-free fallback, so an L1 hive
     // never shows an L6-only control even if the matrix fetch fails.
     var EXPERIENCE_LAYERS_URL = '/api/experience/layers';
+    // The last hive this browser saw, so a choice made or read before the
+    // first status frame (which is what names the hive) still lands on the
+    // right per-hive key instead of an empty one that never matches again
+    // (hivecommons/hive#27779: an owner's tier choice was stored under the
+    // empty id and every later read fell back to beginner).
+    var EXPERIENCE_LAST_HIVE_KEY = 'hive.experience.lastHive';
     var EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
     var EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
     var EXPERIENCE_LEVELS = [1, 2, 3, 4, 5, 6];
@@ -80860,7 +80853,12 @@ function burnAreaChart() {
 
     function hiveExperienceHiveID(status) {
       var source = status || window._lastStatus || {};
-      return String(source.hiveId || source.hive_id || '');
+      var id = String(source.hiveId || source.hive_id || '');
+      if (id) return id;
+      // Before the first status frame the hive is unnamed here; the last one
+      // this browser saw is a better key than none. A browser that visits
+      // several hives gets the right key once the frame arrives.
+      return hiveExperienceStorageGet(EXPERIENCE_LAST_HIVE_KEY) || '';
     }
     function hiveExperienceKey(name, hiveID) {
       return 'hive.' + name + '.' + (hiveID || hiveExperienceHiveID(null));
@@ -80887,7 +80885,13 @@ function burnAreaChart() {
       return hiveExperienceClampLevel((status && status.acmmLevel) || (window._lastStatus && window._lastStatus.acmmLevel) || 0);
     }
     function hiveExperiencePersistedTier(hiveID) {
-      return hiveExperienceNormalizeTier(hiveExperienceStorageGet(hiveExperienceKey('experience.tier', hiveID)));
+      var tier = hiveExperienceStorageGet(hiveExperienceKey('experience.tier', hiveID));
+      // A choice the page wrote before any status frame named the hive sits
+      // under the empty id (an older build did that for every pre-frame
+      // write): it is still this browser's choice, so it is read before
+      // falling back to beginner (hivecommons/hive#27779).
+      if (tier === null && hiveID) tier = hiveExperienceStorageGet(hiveExperienceKey('experience.tier', ''));
+      return hiveExperienceNormalizeTier(tier);
     }
     function hiveExperienceTierLabel(tier, level) {
       var normalized = hiveExperienceNormalizeTier(tier);
@@ -81109,6 +81113,10 @@ function burnAreaChart() {
       var source = _experienceLastStatus || window._lastStatus || {};
       var level = hiveExperienceLevel(source);
       var hiveID = hiveExperienceHiveID(source);
+      // A status frame is what names the hive: remember it, so the tier a
+      // later load reads before any frame has arrived is still the one this
+      // hive's key holds.
+      if (source && (source.hiveId || source.hive_id)) hiveExperienceStorageSet(EXPERIENCE_LAST_HIVE_KEY, hiveID);
       var tier = hiveExperiencePersistedTier(hiveID);
       var layer = hiveExperienceResolve(level, tier);
       hiveExperienceApplyClasses(level, tier);
@@ -81126,6 +81134,22 @@ function burnAreaChart() {
       }
       if (!layer) hiveExperienceLoadMatrix();
       return layer;
+    }
+    // Before the first paint: the level and tier this browser already chose
+    // for this hive, applied to the page as it is first drawn, so nothing
+    // appears at one level and then hides (or the other way round) when the
+    // first status frame arrives — on a hive that is still starting that
+    // frame can be half a minute away (hivecommons/hive#27779). A browser
+    // that has never seen a status frame has nothing remembered, and the
+    // first frame decides as before.
+    function hiveExperienceBoot() {
+      var hiveID = hiveExperienceHiveID(null);
+      var stored = hiveExperienceStorageGet(hiveExperienceKey('experience.level', hiveID));
+      var level = parseInt(stored, 10);
+      if (!isFinite(level)) return;
+      var tier = hiveExperiencePersistedTier(hiveID);
+      hiveExperienceApplyClasses(hiveExperienceClampLevel(level), tier);
+      hiveExperienceApplyControls(hiveExperienceClampLevel(level), tier, null);
     }
     function hiveExperienceSetTier(tier, status) {
       var normalized = hiveExperienceNormalizeTier(tier);
@@ -81170,6 +81194,10 @@ function burnAreaChart() {
       if (typeof buttons[next].focus === 'function') buttons[next].focus();
     }
     document.addEventListener('keydown', hiveExperienceTierKeydown);
+    // This script runs while the page is being parsed, before anything is
+    // painted: the remembered level and tier are on it from the first paint
+    // (hivecommons/hive#27779).
+    try { hiveExperienceBoot(); } catch (e) { /* a denied storage never stops the page */ }
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
@@ -83485,6 +83513,10 @@ function burnAreaChart() {
     let _dashboardPlaceHolding = false;
     let _dashboardPlaceSaveTimer = 0;
     let _dashboardPlaceSaved = '';
+    // Where the restore itself last put the window: a scroll event that
+    // lands somewhere else is the reader's (or something acting for them),
+    // and ends the hold like any of their input (#27779).
+    let _dashboardPlaceAppliedY = 0;
     // The hold ends by itself only when the page has all its data: until
     // then a section whose content is still short, or a page that is still
     // short, keeps being returned to its place as the content arrives. With
@@ -83553,7 +83585,22 @@ function burnAreaChart() {
       if (!sec || !pin || !pin.cands || !pin.cands.length) return [];
       // In its own box the pin measures rows from the top of the box.
       const moved = hamViewPinScrollPos() - pin.scrollY;
-      return pin.cands.map(c => ({ key: c.key, off: Math.round((c.top - moved) * 10) / 10 }));
+      // The pin's own order leads with the row under the pointer or the
+      // focus; a reload has neither, and aligning that row moved the
+      // monitor onto a row the reader was not reading (measured after a
+      // reload: the row under the centre of the screen changed while the
+      // scroll position held, #27779). Stored middle-outward — the row
+      // nearest the centre of the view first, as the pin itself picks when
+      // nobody is acting on a row — so the reload comes back to the row the
+      // reader's eyes were on.
+      let mid = Infinity;
+      if (typeof hamViewPinView === 'function') {
+        const view = hamViewPinView();
+        if (view && Number.isFinite(view.top) && Number.isFinite(view.bottom)) mid = (view.top + view.bottom) / 2;
+      }
+      const rows = pin.cands.map(c => ({ key: c.key, off: Math.round((c.top - moved) * 10) / 10, mid: Math.abs((c.top - moved) - mid) }));
+      rows.sort(function(a, b) { return a.mid - b.mid; });
+      return rows.map(function(r) { return { key: r.key, off: r.off }; });
     }
     function dashboardPlaceNow() {
       const sections = {};
@@ -83650,6 +83697,9 @@ function burnAreaChart() {
       };
       let delta = owed();
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      // Wherever the browser left it (a short page clamps) is what the
+      // restore's own scroll events report.
+      _dashboardPlaceAppliedY = window.scrollY;
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
       if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
         const before = monitor.scrollTop;
@@ -83664,7 +83714,27 @@ function burnAreaChart() {
       if (!_dashboardPlaceHolding) return;
       _dashboardPlaceHolding = false;
       DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      window.removeEventListener('scroll', dashboardPlaceReaderMoved, true);
       dashboardPlaceQueueSave();
+    }
+    // The reader scrolled the window — by the scrollbar, a wheel the box
+    // they are over chained into the page, an autoscroll, anything that is
+    // not the restore's own scrollTo. That ends the hold like their wheel or
+    // key does: whatever moved the window, the restore must not fight it
+    // (#27779). Scroll events of the sections themselves (an element is the
+    // target) are not the window's, and neither is a browser clamp: a page
+    // still shorter than the place pulls the window back to its end, and
+    // the hold puts the place back once the page has its height again
+    // (#27640).
+    function dashboardPlaceReaderMoved(ev) {
+      if (!_dashboardPlaceHolding) return;
+      if (ev && ev.target && ev.target !== document) return;
+      if (Math.abs(window.scrollY - _dashboardPlaceAppliedY) < DASHBOARD_PLACE_MIN_DELTA_PX) return;
+      const p = _dashboardPlace;
+      const doc = document.documentElement;
+      const max = Math.max(0, ((doc && doc.scrollHeight) || 0) - window.innerHeight);
+      if (max < p.y && window.scrollY >= max - DASHBOARD_PLACE_MIN_DELTA_PX) return;
+      dashboardPlaceEnd();
     }
     function dashboardPlaceFrame() {
       if (!_dashboardPlaceHolding) return;
@@ -83686,13 +83756,18 @@ function burnAreaChart() {
       if (_dashboardPlace) {
         _dashboardPlaceHolding = true;
         DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        window.addEventListener('scroll', dashboardPlaceReaderMoved, { capture: true, passive: true });
         dashboardPlaceApply();
         requestAnimationFrame(dashboardPlaceFrame);
         // Everything is loaded and drawn: one last time, then the reader's
         // place is theirs again (unless something is still not in place; the
         // frames go on then). Runs without a frame, so a tab that reloaded
         // in the background is in place when it is shown.
-        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+        // The reader may have taken the place over before the page had all
+        // its data — their input ended the hold — and this last apply must
+        // not pull them back to the stored place: it only runs while the
+        // hold is still on (#27779).
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (_dashboardPlaceHolding && dashboardPlaceApply()) dashboardPlaceEnd(); });
       }
       window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
       document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });

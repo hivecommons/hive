@@ -452,6 +452,29 @@ test('the rendered tree has three headings with counts, a heading per person, an
   assert.match(body, /data-agent-nav="agent-1"/);
 });
 
+test('every heading of the tree is usable at the beginner view level', () => {
+  // The per-person headings and the role rows under them were intermediate
+  // tier, so at the beginner level "ClankeRs as agents (n)" showed nothing
+  // that could be opened (hivecommons/hive#27779). The tree's structure —
+  // section headings, person headings, role rows — is beginner tier: what
+  // the section heading counts can always be reached and opened.
+  const p = page({ agents: many(1, i => ({ name: 'agent-' + i })) });
+  p.win._lastClankerAgents = [relay('amy', 'scanner', 1)];
+  p.win._lastClankerTaskAgents = [session('amy', 1)];
+  p.render();
+  const body = p.body();
+  for (const id of ['hive', 'role', 'task']) {
+    assert.match(sectionHeader(body, id), /data-ux-tier="beginner"/, 'the ' + id + ' section heading is beginner tier');
+  }
+  assert.match(userHeader(body, 'role', 'amy'), /data-ux-tier="beginner"/, 'a person heading is beginner tier');
+  assert.match(userHeader(body, 'task', 'amy'), /data-ux-tier="beginner"/);
+  const role = body.slice(body.indexOf('oc-clanker-group-header'));
+  assert.match(role.slice(0, role.indexOf('>')), /data-ux-tier="beginner"/, 'a role row is beginner tier');
+  // The grant actions on a role row keep their own, higher gate.
+  assert.match(html, /data-ux-tier="advanced" data-action="ocClankerAuthorize"/);
+  assert.match(html, /data-ux-tier="advanced" data-action="ocClankerBlock"/);
+});
+
 test('a task-driven session is drawn with the role row: task in the role slot, its item where the work goes', () => {
   const p = page();
   p.win._lastClankerAgents = [relay('amy', 'scanner', 1, {

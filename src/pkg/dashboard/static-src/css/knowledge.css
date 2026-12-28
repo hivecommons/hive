@@ -98,11 +98,14 @@
     .kb-filter-pill.active { background: rgba(88,166,255,0.12); border-color: var(--accent); color: var(--accent); }
     .kb-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .kb-actions { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-bottom: 14px; }
-    .kb-fact-list { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 500px; overflow-y: auto; }
+    /* No inner scroller: the section's own box is the one scroll box
+       (hivecommons/hive#27779). */
+    .kb-fact-list { display: flex; flex-direction: column; gap: var(--sp-3); }
     .kb-fact-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer; transition: all 0.15s; }
-    /* The list can hold thousands of facts inside a 500px scroller; let the
-       browser skip layout and paint for the cards that are scrolled out of
-       view instead of re-rendering all of them on every frame. */
+    /* The list can hold thousands of facts; let the browser skip layout and
+       paint for the cards that are scrolled out of view (the section's box
+       or the page, whichever holds them) instead of re-rendering all of
+       them on every frame. */
     .kb-fact-item { content-visibility: auto; contain-intrinsic-size: auto 80px; }
     .kb-fact-item:hover { border-color: var(--accent); background: rgba(88,166,255,0.04); }
     .kb-fact-item.selected { border-color: var(--accent); background: rgba(88,166,255,0.08); }

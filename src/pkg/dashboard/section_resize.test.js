@@ -92,6 +92,80 @@ test('a section holds no second sized scroll box: only the section itself has a 
   assert.ok(!fixesHeight(' max-height: 200px; min-height: 0; ') && !fixesHeight(' height: auto; '));
 });
 
+// ---- one scroll box per section: no inner fixed-height scroller ---------
+// A section is ONE box that scrolls (hivecommons/hive#27640); a list inside
+// it that gets its own fixed height and its own scrollbar is a second scroll
+// box, and the reader is back to two scrollbars for one list: the wheel
+// traps at the inner box's edge and the place the section keeps is not the
+// place the list keeps (hivecommons/hive#27779: the Projects inbox list, the
+// Review queue panel and pipeline columns, the Advisory journeys list).
+// Every rule that bounds an element's height and makes it scroll vertically
+// must be the section box itself, the measurement probe, or one of the
+// patterns below — an overlay or a widget with a reason to scroll alone.
+// A NEW rule of this shape fails this test: fold the list into the section's
+// own box (drop the bound and the overflow), or, if it is genuinely an
+// overlay or an inline widget, add the pattern here with its reason.
+const SECTION_BOX_RULE = /html\.hive-sec-sized :is\(#hive-dashboard-root, body\) > :is\(\[data-dashboard-section\], #governor\)/;
+const INNER_SCROLLER_ALLOWED = [
+  [/\.sec-gutter-probe/, 'the scrollbar measurement probe, never seen'],
+  [/menu|dialog|modal|gate|popover|-pop\b|tooltip|combo|picker|filter|skin-/i, 'an overlay surface (menu, dialog, popover, picker) floating over the page'],
+  [/\bpre\b|transcript|-log\b|log-|raw|export|diff|markdown|scrollback/i, 'a text pane (code, log, transcript) inside a card or dialog'],
+  [/details|summary|doing|explainer|preview|intents|rail|pill|privacy|config|run-|resizable|outcome/i, 'a widget inside a card, pane or dialog, not the section\'s own content'],
+];
+// Pure: true when a rule is an inner fixed-height scroller that is not
+// allowed. boundsHeight also counts max-height: a capped list scrolls just
+// the same.
+const boundsHeight = body => {
+  const fixed = v => !!v && !/^(auto|none)\b/.test(v.trim());
+  const h = /(?:^|[;{\s])height\s*:\s*([^;]+)/.exec(body);
+  const mh = /(?:^|[;{\s])max-height\s*:\s*([^;]+)/.exec(body);
+  return fixed(h && h[1]) || fixed(mh && mh[1]);
+};
+const innerScrollerOffender = rule =>
+  !SECTION_BOX_RULE.test(rule.selector) &&
+  boundsHeight(rule.body) && scrolls(rule.body) &&
+  !INNER_SCROLLER_ALLOWED.some(([re]) => re.test(rule.selector));
+
+test('no rule makes a list inside a section its own fixed-height scroll box', () => {
+  const rules = cssRules();
+  const offenders = rules.filter(innerScrollerOffender);
+  assert.deepEqual(offenders.map(r => r.selector), [], 'an inner fixed-height scroller: fold it into the section\'s one box, or allow it with a reason above');
+  // The checker itself catches the shapes this is about.
+  for (const bad of [
+    { selector: '.yt-inbox-body', body: ' margin-top: var(--sp-2); max-height: min(24rem, 50vh); overflow-y: auto; ' },
+    { selector: '.review-pipeline-cards', body: ' display: flex; flex-direction: column; gap: var(--sp-3); max-height: 520px; overflow-y: auto; ' },
+    { selector: '.lc-journeys', body: ' display: flex; max-height: 420px; overflow-y: auto; ' },
+    { selector: '.some-new-section-list', body: ' height: 300px; overflow-y: scroll; ' },
+  ]) assert.ok(innerScrollerOffender(bad), bad.selector + ' must be caught');
+  // ...and passes the overlays and widgets that scroll alone for a reason.
+  for (const fine of [
+    { selector: '.ham-decision-pop', body: ' max-height: calc(100vh - 2 * var(--sp-4)); overflow-y: auto; ' },
+    { selector: '.sessions-log', body: ' height: 65vh; overflow: auto; ' },
+    { selector: '.customers-picker-list', body: ' max-height: 12rem; overflow-y: auto; ' },
+    { selector: 'html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed)', body: ' height: var(--sec-h); overflow-y: auto; ' },
+  ]) assert.ok(!innerScrollerOffender(fine), fine.selector + ' is allowed');
+  assert.ok(!boundsHeight(' max-height: none; min-height: 0; ') && !boundsHeight(' height: auto; '));
+});
+
+test('a collapsed section keeps its drag bar: hidden while collapsed, back when expanded', () => {
+  // A collapsed section shows its header only, so it has nothing to resize:
+  // the bar is hidden on purpose. What must never happen is losing it: the
+  // bar element stays the section's last child (js/section-size.js puts it
+  // back on every child change), so expanding the section brings the bar
+  // back with the content (hivecommons/hive#27779).
+  assert.ok(/\.sec-resize\s*\{\s*display:\s*none;?\s*\}/.test(html), 'the bar is hidden by default');
+  const showAt = html.indexOf('> .sec-resize {');
+  const showSelector = html.slice(Math.max(0, showAt - 400), showAt);
+  assert.ok(/:not\(\.collapsed\)/.test(showSelector), 'the bar is drawn only for a section that is not collapsed');
+  assert.ok(/display:\s*flex/.test(html.slice(showAt, html.indexOf('}', showAt))), 'and it is drawn');
+  // The bar is put back whatever state the section is in: the ensure
+  // function never looks at the collapsed class.
+  const start = html.indexOf('function sectionResizeEnsure(');
+  const ensure = html.slice(start, html.indexOf('\n    function ', start));
+  assert.ok(start >= 0 && ensure.length > 0, 'sectionResizeEnsure is on the page');
+  assert.ok(!/collapsed/.test(ensure), 'sectionResizeEnsure must not skip a collapsed section: the bar comes back when it expands');
+});
+
 // ---- heights saved by the removed mechanism --------------------------------
 const PREFS_SRC = between('// ── Per-viewer dashboard preferences', '// ── Fixed-size dashboard sections: boot');
 const BOOT_SRC = between('// ── Fixed-size dashboard sections: boot', '(function() {\n  // One section full screen');

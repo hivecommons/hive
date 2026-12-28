@@ -198,7 +198,9 @@
     .nous-lab-chips-note { margin-top: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
     .nous-lab-empty { padding: var(--sp-6); text-align: center; color: var(--muted); font-size: var(--fs-sm); border: var(--line-width) dashed var(--border); border-radius: var(--r); }
     .nous-lab-invariant { display: inline-block; padding: var(--sp-2) var(--sp-5); border-radius: var(--r-pill); font-size: var(--fs-sm); background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); border: var(--line-width) solid color-mix(in srgb, var(--red) 25%, transparent); }
-    .nous-lab-principles { margin-top: var(--sp-6); max-height: 240px; overflow-y: auto; border-top: var(--line-width) solid var(--line-subtle); }
+    /* No inner scroller: the section's own box is the one scroll box
+       (hivecommons/hive#27779). */
+    .nous-lab-principles { margin-top: var(--sp-6); border-top: var(--line-width) solid var(--line-subtle); }
     .nous-lab-dialog .nous-config-principle-row { font-size: var(--fs-base); padding: var(--sp-3) var(--sp-0); gap: var(--sp-5); }
     .nous-lab-dialog .nous-config-principle-row .conf { font-size: var(--fs-sm); width: 44px; }
     .nous-lab-dialog .nous-config-principle-row .del-btn { flex: 0 0 auto; }

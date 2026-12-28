@@ -303,6 +303,66 @@ test('the persisted tier round-trips per hive and applies the resolved sections'
   assert.equal(h.ctx.hiveExperiencePersistedTier('h1'), 'intermediate');
 });
 
+test('a tier chosen before any status frame named the hive is not lost to beginner', () => {
+  // hivecommons/hive#27779: an owner\'s tier choice was written before the
+  // first status frame arrived, landed under the empty hive id, and every
+  // later read fell back to beginner. A write with no status goes to the
+  // last hive this browser saw, and a choice already orphaned under the
+  // empty id is still read before beginner is assumed.
+  const h = harness();
+  h.window._lastStatus = {};
+  // Nothing named the hive yet, but this browser has seen h1 before.
+  h.store.set('hive.experience.lastHive', 'h1');
+  h.ctx.hiveExperienceSetTier('advanced', null);
+  assert.equal(h.store.get('hive.experience.tier.h1'), 'advanced', 'the choice lands on the last hive\'s key, not an empty one');
+  // A choice an older build already orphaned under the empty id is read for
+  // the hive once its own key has nothing.
+  const h2 = harness();
+  h2.window._lastStatus = {};
+  h2.store.set('hive.experience.tier.', 'intermediate');
+  assert.equal(h2.ctx.hiveExperiencePersistedTier('h1'), 'intermediate', 'the orphaned choice is recovered, not reset to beginner');
+  // A hive with its own choice is not overwritten by the orphaned one.
+  h2.store.set('hive.experience.tier.h1', 'advanced');
+  assert.equal(h2.ctx.hiveExperiencePersistedTier('h1'), 'advanced');
+  // A status frame remembers the hive for the next pre-frame write.
+  const h3 = harness();
+  h3.window._lastStatus = {};
+  h3.ctx.hiveApplyExperienceLayer({ hiveId: 'h9', acmmLevel: 2 });
+  assert.equal(h3.store.get('hive.experience.lastHive'), 'h9');
+  h3.window._lastStatus = {};
+  h3.ctx.hiveExperienceSetTier('intermediate', null);
+  assert.equal(h3.store.get('hive.experience.tier.h9'), 'intermediate');
+});
+
+test('the remembered level and tier are on the page before the first paint', () => {
+  // hivecommons/hive#27779: on a hive that is still starting, the first
+  // status frame can be half a minute away; until it arrived, tier-gated
+  // controls showed at one level and hid when it did. The remembered level
+  // and tier are applied as the page is first drawn.
+  const h = harness();
+  h.window._lastStatus = {};
+  h.store.set('hive.experience.lastHive', 'h1');
+  h.store.set('hive.experience.tier.h1', 'advanced');
+  h.store.set('hive.experience.level.h1', '3');
+  h.ctx.hiveExperienceBoot();
+  assert.ok(h.body.classList.contains('xp-tier-advanced'), 'the remembered tier is on the body');
+  assert.ok(h.body.classList.contains('xp-l3'), 'and the remembered level');
+  assert.equal(h.body.getAttribute('data-xp-tier'), 'advanced');
+  assert.equal(h.body.getAttribute('data-xp-level'), '3');
+  // The attribute gates apply with what is remembered: the advanced-only
+  // debug control shows (level 3, advanced tier), the L6 auto-merge control
+  // stays hidden (level 3 < 6).
+  assert.equal(h.controls[1].classList.contains('xp-control-hidden'), false, 'an advanced-tier control at a remembered level shows');
+  assert.equal(h.controls[0].classList.contains('xp-control-hidden'), true, 'a control above the remembered level stays hidden');
+  // A browser that has never seen a status frame has nothing remembered:
+  // the first frame decides, as before.
+  const fresh = harness();
+  fresh.window._lastStatus = {};
+  fresh.ctx.hiveExperienceBoot();
+  assert.equal(fresh.body.classList.contains('xp-tier-beginner'), false);
+  assert.equal(fresh.controls[1].classList.contains('xp-control-hidden'), false, 'nothing is gated before anything is known');
+});
+
 test('the View control renders all three tiers and marks the persisted one', () => {
   const h = harness();
   h.store.set('hive.experience.tier.h1', 'intermediate');

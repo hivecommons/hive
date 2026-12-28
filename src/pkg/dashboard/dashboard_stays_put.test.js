@@ -89,7 +89,11 @@ test('the boxes of the last visit are held until the page has its data', () => {
 
 test('the section CSS: a fixed box that scrolls inside and does not drag the page', () => {
   const rule = between('html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden])', '}');
-  for (const want of ['height: var(--sec-h)', 'overflow-y: auto', 'overscroll-behavior: contain', 'display: flex', 'overflow-anchor: none']) assert.ok(rule.includes(want), 'missing ' + want);
+  for (const want of ['height: var(--sec-h)', 'overflow-y: auto', 'display: flex', 'overflow-anchor: none']) assert.ok(rule.includes(want), 'missing ' + want);
+  // The wheel is not trapped at the edge of the box: containing the
+  // overscroll held a reader whose pointer was over a box at its top —
+  // more wheel-ups moved nothing (hivecommons/hive#27779).
+  assert.ok(!/overscroll-behavior\s*:\s*(contain|none)/.test(rule), 'a wheel that reaches the edge of a box must carry on into the page');
   const hidden = between('html.hive-sec-sized:not(.hive-sec-ready) :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) {', '}');
   assert.ok(hidden.includes('visibility: hidden'), 'sections are drawn only once ordered and scrolled back into place');
   assert.ok(hidden.includes('animation: hive-sec-reveal') && html.includes('@keyframes hive-sec-reveal { to { visibility: visible; } }'), 'and they still show if the script never gets that far');
@@ -396,7 +400,7 @@ function loadPage(tab, opts) {
   };
   const env = {
     window: win,
-    document: { hidden: false, getElementById: id => page.sections[id] || null, addEventListener: (t, fn) => { (page.docOn[t] = page.docOn[t] || new Set()).add(fn); } },
+    document: { hidden: false, documentElement: { get scrollHeight() { return page.docH; } }, getElementById: id => page.sections[id] || null, addEventListener: (t, fn) => { (page.docOn[t] = page.docOn[t] || new Set()).add(fn); } },
     history: tab.history,
     requestAnimationFrame: fn => { page.frames.push(fn); },
     setTimeout: fn => { page.timer = fn; return 1; },
@@ -413,7 +417,7 @@ function loadPage(tab, opts) {
   page.api = new Function(...names, `${PREFS_SRC}\n${PLACE_SRC}
     return { init: initDashboardPlace, save: dashboardPlaceSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
   page.frame = () => { const q = page.frames.splice(0); q.forEach(fn => fn()); };
-  page.input = type => { [...(page.on[type] || [])].forEach(fn => fn({ type })); };
+  page.input = (type, ev) => { [...(page.on[type] || [])].forEach(fn => fn(ev || { type })); };
   page.win = win;
   return page;
 }
@@ -508,6 +512,119 @@ test('the reader\'s own input ends the hold at once', () => {
     p.docH = 7000; p.y = 300; p.frame();
     assert.strictEqual(p.y, 300, 'the reader is not pulled back after ' + type);
   }
+});
+
+test('the reader\'s own scroll of the window ends the hold, whatever scrolled it', () => {
+  // A scrollbar drag fires mousedown, but a scroll can arrive by any path
+  // that fires no input event at all: an autoscroll, a browser UI control,
+  // an extension. Whatever moved the window, the restore must not fight it
+  // (hivecommons/hive#27779).
+  const tab = newTab();
+  const first = loadPage(tab);
+  first.api.init(); first.y = 5200; first.api.save();
+  const p = loadPage(tab, { docH: 7000 });
+  p.api.init();
+  assert.strictEqual(p.api.holding(), true);
+  assert.strictEqual(p.y, 5200);
+  // the restore's own scrolling (it puts the window back on every frame)
+  // fires scroll events of the window too: they report where the restore
+  // itself left the window, and the hold survives them
+  p.frame();
+  p.input('scroll');
+  assert.strictEqual(p.api.holding(), true, 'the restore scrolling the window to the stored place is not reader input');
+  // the reader scrolls to the top of the page by something that fires no
+  // wheel, touch, mouse or key event
+  p.y = 0;
+  p.input('scroll');
+  assert.strictEqual(p.api.holding(), false, 'a scroll of the window that is not the restore\'s own ends the hold');
+  p.y = 300; p.frame();
+  assert.strictEqual(p.y, 300, 'and the reader is not pulled back afterwards');
+  // a scroll inside a section is not the window's: the hold stands
+  const tab2 = newTab();
+  const first2 = loadPage(tab2, { sections: [['repos-section', 640, 4400]] });
+  first2.api.init(); first2.y = 1200; first2.api.save();
+  const q = loadPage(tab2, { sections: [['repos-section', 640, 4400]] });
+  q.api.init();
+  q.sections['repos-section'].scrollTop = 900;
+  q.input('scroll', { type: 'scroll', target: q.sections['repos-section'] }); // an element scroll event caught on the way down
+  assert.strictEqual(q.api.holding(), true, 'a section scrolling inside itself does not end the hold');
+  // a page still shorter than the place clamps the window to its end: that
+  // is the browser, not the reader — the hold stands and the place comes
+  // back when the page has its height again (#27640)
+  const tab3 = newTab();
+  const first3 = loadPage(tab3);
+  first3.api.init(); first3.y = 5200; first3.api.save();
+  const r = loadPage(tab3, { docH: 1700 });
+  r.api.init();
+  assert.strictEqual(r.y, 800, 'clamped by the browser');
+  r.docH = 3000; r.frame();
+  assert.strictEqual(r.y, 2100, 'the hold follows the page as it grows');
+  r.docH = 1700; r.y = 800; // the page shrinks again: the browser clamps
+  r.input('scroll');
+  assert.strictEqual(r.api.holding(), true, 'a clamp on a page shorter than the place is not the reader');
+  r.docH = 7000; r.frame();
+  assert.strictEqual(r.y, 5200, 'the place comes back when the page has its height again');
+});
+
+test('the page having all its data never pulls the reader back after their input ended the hold', () => {
+  // Measured on the deployed build (hivecommons/hive#27779): a scroll to
+  // the top 10s after load snapped back within 0.3s; a wheel-up at 17.1s
+  // was undone at 18.3s; one at 22s held. The reader's input ended the
+  // hold, but the "page populated" callback still put the stored place back
+  // once more when the page finally had all its data.
+  const tab = newTab();
+  const first = loadPage(tab);
+  first.api.init(); first.y = 5200; first.api.save();
+  const p = loadPage(tab, { docH: 7000 });
+  p.api.init();
+  assert.strictEqual(p.y, 5200);
+  p.input('wheel'); // the reader takes over while the page is still filling in
+  assert.strictEqual(p.api.holding(), false);
+  p.y = 0; // they scroll to the top
+  p.frame();
+  p.populated(); // ...and then the page has all its data
+  assert.strictEqual(p.y, 0, 'the last apply must not run once the reader has taken the place over');
+  p.frame();
+  assert.strictEqual(p.y, 0);
+  // without the reader's input the populated callback still ends the hold
+  // with everything in place
+  const tab2 = newTab();
+  const first2 = loadPage(tab2);
+  first2.api.init(); first2.y = 5200; first2.api.save();
+  const q = loadPage(tab2, { docH: 7000 });
+  q.api.init();
+  q.populated();
+  assert.strictEqual(q.api.holding(), false, 'everything in place and the page populated: the hold ends');
+  assert.strictEqual(q.y, 5200);
+});
+
+test('the stored monitor rows lead with the one nearest the centre of the view, not the pointer\'s', () => {
+  // Measured after a reload (hivecommons/hive#27779): the monitor's centre
+  // row changed while the scroll position held. The pin's candidate order
+  // leads with the row under the pointer or the focus; a reload has neither
+  // reader act, so the place is stored middle-outward — the row the
+  // reader's eyes were on, as the pin itself picks when nobody is acting.
+  const page = { rows: ['a', 'b', 'c', 'd'], scroll: 1000 };
+  const sec = { id: 'activity-monitor-section' };
+  const pin = { cands: [{ key: 'a', top: 120 }, { key: 'b', top: 400 }, { key: 'c', top: 480 }, { key: 'd', top: 560 }], scrollY: 1000 };
+  const env = {
+    window: { location: { pathname: '/', search: '', hash: '' }, scrollY: 0, innerHeight: 900 },
+    document: { getElementById: id => (id === 'activity-monitor-section' ? sec : null) },
+    sectionSizeOn: () => true,
+    sectionSizeIds: () => ['activity-monitor-section'],
+    sectionScrollerOf: () => sec,
+    sectionAnchorOf: () => null,
+    hamViewPinCurrent: () => pin,
+    hamViewPinScrollPos: () => page.scroll,
+    hamViewPinView: () => ({ top: 100, bottom: 800 }),
+  };
+  const names = Object.keys(env);
+  const api = new Function(...names, `${PLACE_SRC}
+    return { rows: dashboardPlaceRows };`)(...names.map(n => env[n]));
+  assert.deepStrictEqual(api.rows().map(r => r.key), ['c', 'b', 'd', 'a'], 'the row nearest the middle of the view leads, the pointer\'s row follows');
+  // without the view there is no middle to measure: the pin's order stands
+  env.hamViewPinView = () => ({ top: NaN, bottom: NaN });
+  assert.deepStrictEqual(api.rows().map(r => r.key), ['a', 'b', 'c', 'd']);
 });
 
 test('without fixed-size sections (kiosk, pop-out) the place is not used', () => {

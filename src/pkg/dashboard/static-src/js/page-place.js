@@ -38,6 +38,10 @@
     let _dashboardPlaceHolding = false;
     let _dashboardPlaceSaveTimer = 0;
     let _dashboardPlaceSaved = '';
+    // Where the restore itself last put the window: a scroll event that
+    // lands somewhere else is the reader's (or something acting for them),
+    // and ends the hold like any of their input (#27779).
+    let _dashboardPlaceAppliedY = 0;
     // The hold ends by itself only when the page has all its data: until
     // then a section whose content is still short, or a page that is still
     // short, keeps being returned to its place as the content arrives. With
@@ -106,7 +110,22 @@
       if (!sec || !pin || !pin.cands || !pin.cands.length) return [];
       // In its own box the pin measures rows from the top of the box.
       const moved = hamViewPinScrollPos() - pin.scrollY;
-      return pin.cands.map(c => ({ key: c.key, off: Math.round((c.top - moved) * 10) / 10 }));
+      // The pin's own order leads with the row under the pointer or the
+      // focus; a reload has neither, and aligning that row moved the
+      // monitor onto a row the reader was not reading (measured after a
+      // reload: the row under the centre of the screen changed while the
+      // scroll position held, #27779). Stored middle-outward — the row
+      // nearest the centre of the view first, as the pin itself picks when
+      // nobody is acting on a row — so the reload comes back to the row the
+      // reader's eyes were on.
+      let mid = Infinity;
+      if (typeof hamViewPinView === 'function') {
+        const view = hamViewPinView();
+        if (view && Number.isFinite(view.top) && Number.isFinite(view.bottom)) mid = (view.top + view.bottom) / 2;
+      }
+      const rows = pin.cands.map(c => ({ key: c.key, off: Math.round((c.top - moved) * 10) / 10, mid: Math.abs((c.top - moved) - mid) }));
+      rows.sort(function(a, b) { return a.mid - b.mid; });
+      return rows.map(function(r) { return { key: r.key, off: r.off }; });
     }
     function dashboardPlaceNow() {
       const sections = {};
@@ -203,6 +222,9 @@
       };
       let delta = owed();
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      // Wherever the browser left it (a short page clamps) is what the
+      // restore's own scroll events report.
+      _dashboardPlaceAppliedY = window.scrollY;
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
       if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
         const before = monitor.scrollTop;
@@ -217,7 +239,27 @@
       if (!_dashboardPlaceHolding) return;
       _dashboardPlaceHolding = false;
       DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      window.removeEventListener('scroll', dashboardPlaceReaderMoved, true);
       dashboardPlaceQueueSave();
+    }
+    // The reader scrolled the window — by the scrollbar, a wheel the box
+    // they are over chained into the page, an autoscroll, anything that is
+    // not the restore's own scrollTo. That ends the hold like their wheel or
+    // key does: whatever moved the window, the restore must not fight it
+    // (#27779). Scroll events of the sections themselves (an element is the
+    // target) are not the window's, and neither is a browser clamp: a page
+    // still shorter than the place pulls the window back to its end, and
+    // the hold puts the place back once the page has its height again
+    // (#27640).
+    function dashboardPlaceReaderMoved(ev) {
+      if (!_dashboardPlaceHolding) return;
+      if (ev && ev.target && ev.target !== document) return;
+      if (Math.abs(window.scrollY - _dashboardPlaceAppliedY) < DASHBOARD_PLACE_MIN_DELTA_PX) return;
+      const p = _dashboardPlace;
+      const doc = document.documentElement;
+      const max = Math.max(0, ((doc && doc.scrollHeight) || 0) - window.innerHeight);
+      if (max < p.y && window.scrollY >= max - DASHBOARD_PLACE_MIN_DELTA_PX) return;
+      dashboardPlaceEnd();
     }
     function dashboardPlaceFrame() {
       if (!_dashboardPlaceHolding) return;
@@ -239,13 +281,18 @@
       if (_dashboardPlace) {
         _dashboardPlaceHolding = true;
         DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        window.addEventListener('scroll', dashboardPlaceReaderMoved, { capture: true, passive: true });
         dashboardPlaceApply();
         requestAnimationFrame(dashboardPlaceFrame);
         // Everything is loaded and drawn: one last time, then the reader's
         // place is theirs again (unless something is still not in place; the
         // frames go on then). Runs without a frame, so a tab that reloaded
         // in the background is in place when it is shown.
-        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+        // The reader may have taken the place over before the page had all
+        // its data — their input ended the hold — and this last apply must
+        // not pull them back to the stored place: it only runs while the
+        // hold is still on (#27779).
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (_dashboardPlaceHolding && dashboardPlaceApply()) dashboardPlaceEnd(); });
       }
       window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
       document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });

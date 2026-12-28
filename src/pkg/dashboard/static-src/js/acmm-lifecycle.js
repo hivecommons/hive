@@ -410,7 +410,6 @@
     const LC_BAR_MIN_WIDTH_PCT = 1.5;
     const LC_MARKER_MERGE_PCT = 1.1;
     let lcLastDTO = null;
-    let lcScrollTop = 0;
     let lcShowAllRows = false;
     let lcResizeObserver = null;
     let lcLastObservedWidth = 0;
@@ -631,40 +630,31 @@
       return Math.round(hr / 24) + 'd';
     }
 
-    function lcCaptureScroll() {
-      const list = document.querySelector('#lifecycle-card .lc-journeys');
-      if (list) lcScrollTop = list.scrollTop;
-    }
-
-    function lcRestoreScroll() {
-      const list = document.querySelector('#lifecycle-card .lc-journeys');
-      if (list) list.scrollTop = lcScrollTop;
-    }
+    // The journeys list no longer scrolls inside itself (the section's own
+    // box is the one scroll box, hivecommons/hive#27779), so there is no
+    // list scroll position to keep across a re-render: the section's own
+    // anchors (js/section-size.js) hold the reader's place in the box.
 
     function toggleLifecycleJourney(key) {
       if (!key) return;
-      lcCaptureScroll();
       if (lcExpandedJourneys.has(key)) lcExpandedJourneys.delete(key);
       else lcExpandedJourneys.add(key);
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
 
     function lifecycleExpandAll() {
-      lcCaptureScroll();
       const journeys = Array.isArray(lcLastDTO && lcLastDTO.journeys) ? lcLastDTO.journeys : [];
       journeys.forEach((j) => { const key = lcJourneyKey(j); if (key) lcExpandedJourneys.add(key); });
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
 
     function lifecycleCollapseAll() {
-      lcCaptureScroll();
       const journeys = Array.isArray(lcLastDTO && lcLastDTO.journeys) ? lcLastDTO.journeys : [];
       journeys.forEach((j) => { const key = lcJourneyKey(j); if (key) lcExpandedJourneys.delete(key); });
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
 
     function lifecycleToggleRows() {
-      lcCaptureScroll();
       lcShowAllRows = !lcShowAllRows;
       if (lcLastDTO) renderLifecycle(lcLastDTO);
     }
@@ -728,7 +718,6 @@
       const section = document.getElementById('lifecycle-section');
       const card = document.getElementById('lifecycle-card');
       if (!section || !card) return;
-      lcCaptureScroll();
       dto = dto || {};
       lcLastDTO = dto;
       const fleet = dto.fleet || {};
@@ -788,7 +777,6 @@
 
       card.innerHTML = fleetHtml + windowHtml + listHtml;
       lcApplyMarkerPositions(card);
-      lcRestoreScroll();
       applySectionCollapse('lifecycle-section');
       lcEnsureResizeObserver();
     }
