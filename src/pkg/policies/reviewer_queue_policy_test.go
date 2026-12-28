@@ -162,3 +162,29 @@ func TestReviewerQueuePolicy_BreadthReviewRule(t *testing.T) {
 		}
 	}
 }
+
+// Only out-of-hive reviewer workers have hive-pr-read.sh, and the endpoint
+// behind it refuses an in-hive agent. A policy that names the helper as the
+// only path sent the in-hive reviewer looking for the script and then for a
+// token, and trajectory review paused the lane (#27717).
+func TestReviewerQueuePolicy_ReadsWithoutPRReadHelper(t *testing.T) {
+	data, err := DefaultPolicies.ReadFile("defaults/reviewer-queue.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	for _, want := range []string{
+		"command -v hive-pr-read.sh",
+		"hive-gh pr diff <N> --repo <owner/repo>",
+		"hive-gh pr checks <N> --repo <owner/repo>",
+		"hive-gh pr view <N> --repo <owner/repo> --json title,author,baseRefName,headRefOid,files\n",
+		"Do NOT search the filesystem for the helper",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("reviewer-queue.md must contain %q (#27717)", want)
+		}
+	}
+	if strings.Contains(body, "`bin/hive-pr-read.sh") {
+		t.Error("reviewer-queue.md names hive-pr-read.sh by a repository path the in-hive reviewer does not have (#27717)")
+	}
+}
