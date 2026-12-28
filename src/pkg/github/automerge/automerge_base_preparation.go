@@ -477,6 +477,16 @@ func preparationKeepsOwner(reason string, err error) bool {
 	return reason == "not-app-authored" || reason == trustedAuthorReasonAppAuthored || reason == contributorLaneReasonAppAuthored || reason == trustedBotLaneSkipReason || reason == promotionLaneSkipReason
 }
 
+// preparationKeepsTicket reports whether a waiting pull request keeps its place
+// in line when its own lane answered reason and its head did not change: it
+// still waits for the slot, or it was read while GitHub had not worked out
+// mergeability or while a release was being cut. Both clear on their own, as
+// preparationKeepsOwner says for the slot's holder.
+func preparationKeepsTicket(reason string) bool {
+	return strings.HasPrefix(reason, basePreparationPrefix) ||
+		reason == prstage.StageReasonMergeableUnknown || reason == releaseInProgressStatusContext
+}
+
 func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullRequest, reason string, merged bool, evalErr error) {
 	if pr == nil || !c.requireCurrentBaseFor(owner+"/"+repo) {
 		return
@@ -506,7 +516,7 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 	for _, w := range snapshot.Waiters {
 		if w.Lane == lane && w.Number == pr.GetNumber() {
 			changes = changes || w.Head != pr.GetHead().GetSHA() ||
-				(!(w.Yielded && keep && !merged) && !strings.HasPrefix(reason, basePreparationPrefix))
+				(!(w.Yielded && keep && !merged) && !preparationKeepsTicket(reason))
 		}
 	}
 	if !changes || c.gh == nil {
@@ -558,7 +568,7 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 			if w.Yielded && keep && !merged {
 				return false
 			}
-			return w.Head != pr.GetHead().GetSHA() || !strings.HasPrefix(reason, basePreparationPrefix)
+			return w.Head != pr.GetHead().GetSHA() || !preparationKeepsTicket(reason)
 		})
 		if owns && !keep {
 			if merged {
