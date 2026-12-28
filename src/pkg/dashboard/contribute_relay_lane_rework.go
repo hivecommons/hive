@@ -273,6 +273,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			}
 			continue
 		}
+		if row.FinishDraft {
+			// A relay already works the issue this draft covers.
+			if _, worked := h.draftIssueWorker(repo, row.Number); worked {
+				filtered[filterReworkClaimed]++
+				continue
+			}
+		}
 		if config.RepoMatchesAny(repo, row.Repo, cfg.Hub.DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++
 			continue
@@ -529,6 +536,41 @@ func (h *ContributeWSHub) fixQueueHolds(key string) bool {
 	for _, d := range sched.InFlight("") {
 		for _, it := range d.Items {
 			if it.Key() == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fixHandoutGrace is how long a pull request in the fix queue counts as a
+// hand-out under way. Past it nobody is coming for it, and the loop guard may
+// ask a person. Relays ask for work every few seconds, so a hand-out that can be
+// taken is taken well inside it.
+const fixHandoutGrace = 10 * time.Minute
+
+// fixHandoutOpen reports whether repo#number is on its way to a relay: it waits
+// in the fix queue, or it was handed out after now, which a pass that started
+// earlier passes in. A worker turn is booked before either
+// (takeLaneReworkHandout), so a turn in this state is counted and not yet had.
+// The queue is read before the tasks: a pull request that moves from one to the
+// other between the two reads is still seen.
+func (h *ContributeWSHub) fixHandoutOpen(repo string, number int, now time.Time) bool {
+	if h == nil || number <= 0 {
+		return false
+	}
+	sched := h.fixQueue()
+	for _, it := range sched.Queued("") {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) && now.Sub(it.EnqueuedAt) <= fixHandoutGrace {
+			return true
+		}
+	}
+	for _, d := range sched.InFlight("") {
+		if !d.At.After(now) {
+			continue // liveFixDispatchFor judges it
+		}
+		for _, it := range d.Items {
+			if it.Number == number && sameLaneRepo(it.Repo, repo) {
 				return true
 			}
 		}

@@ -51,6 +51,8 @@ const (
 	// benchmarksMaxFilesPerRun bounds commits per hour so a cold start does
 	// not burn the installation's write budget in one go.
 	benchmarksMaxFilesPerRun = 60
+	// benchmarksLogFieldMaxRunes bounds spoke-supplied text in one log field.
+	benchmarksLogFieldMaxRunes = 500
 )
 
 var (
@@ -232,6 +234,8 @@ func (s *HubServer) handleBenchmarksIngest(w http.ResponseWriter, r *http.Reques
 // storeBenchmarkRecords merges records by id into <hash>/<month>.json files
 // and returns the relative paths it changed. A record whose source.hive_id
 // is not the authenticated hash is rejected: a spoke publishes only as itself.
+// So is one the published schema refuses: the publisher commits straight to
+// the data repo, whose build fails for every hive on a single invalid record.
 // A record that moved month (opened in one, merged in the next) is dropped
 // from the hash's other month files so its id is filed exactly once.
 func storeBenchmarkRecords(logger *slog.Logger, hash string, recs []benchmarks.Record) (changed []string, rejected int, err error) {
@@ -243,6 +247,16 @@ func storeBenchmarkRecords(logger *slog.Logger, hash string, recs []benchmarks.R
 			continue
 		}
 		r.Source.HiveID = hash
+		// Older exporters send no cost basis; the data repo reads that as unknown.
+		if r.Cost.Basis == "" {
+			r.Cost.Basis = benchmarks.CostBasisUnknown
+		}
+		if verr := benchmarks.ValidateRecord(r); verr != nil {
+			rejected++
+			logger.Warn("benchmarks: record rejected, it does not match the published schema", "hive_hash", hash,
+				"record_id", truncateRunes(r.ID, benchmarksLogFieldMaxRunes), "error", truncateRunes(verr.Error(), benchmarksLogFieldMaxRunes))
+			continue
+		}
 		byMonth[benchmarkMonth(r)] = append(byMonth[benchmarkMonth(r)], r)
 		target[r.ID] = benchmarkMonth(r)
 	}

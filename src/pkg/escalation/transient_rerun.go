@@ -36,6 +36,35 @@ func (s *Store) TransientRerunOwed(repo string, number int, headSHA string) bool
 	return headSHA != "" && e.TransientTriagedSHA == headSHA && e.TransientRerunSHA != headSHA
 }
 
+// TransientRerunForbidden is the skip reason recorded when GitHub refused the
+// head's re-run because the hive's App may not re-run Actions jobs
+// (github.CIRerunSkippedForbidden).
+const TransientRerunForbidden = "rerun-forbidden"
+
+// TransientRerunRefused reports that the PR's red head is still
+// transient-triaged and the hive may not re-run its failed jobs. No fixer can
+// repair that head: only a person's re-run can. headSHA "" means the head the
+// ledger last saw red. A re-run gives the checks new run ids, so the triage
+// goes stale and this turns false by itself.
+func (s *Store) TransientRerunRefused(repo string, number int, headSHA string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.entries[Key(repo, number)]
+	if e == nil {
+		return false
+	}
+	if headSHA == "" {
+		headSHA = e.CurRedSHA
+	}
+	return e.TransientTriagedSHA == headSHA && e.transientRerunForbidden(headSHA)
+}
+
+// transientRerunForbidden reports that headSHA's one re-run was spent on a
+// refusal by GitHub.
+func (e *Entry) transientRerunForbidden(headSHA string) bool {
+	return headSHA != "" && e.TransientRerunSHA == headSHA && e.TransientRerunSkipped == TransientRerunForbidden
+}
+
 // RecordTransientRerun marks the head's one transient re-run as spent. The
 // caller records it once the attempt is settled: re-run, refused by the
 // write-back gate or by GitHub, or nothing left to re-run. An attempt that

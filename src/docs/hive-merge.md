@@ -577,9 +577,18 @@ names the failing gate in the result the agent sees (for example
 merger, trusted)` or `contributor-lane:soaking, 27m0s remaining`), and is audited
 as `merge_request_refused`. An agent cannot use the relay to land a contributor
 PR the lane would not merge; the lane still merges it on its own tick once the
-gates clear. Hive-authored PRs keep the relay's existing checks. A PR that
-passes every other merge gate but that the relay refuses for a reason no Hive
-lane will clear leaves `merge-eligible.json`, and its dashboard merge verdict
+gates clear. PRs by the hive App, a trusted bot or a trusted author keep the relay's
+existing checks, plus one: where `auto_merge.require_current_base` is on, a
+head that does not contain the current base is refused as `behind`. The sweep
+updates that branch where it can and merges it once CI passes on the new head;
+a branch it cannot update (Renovate, or a fork without maintainer edits) waits
+for its bot or author, or merges as tested on a repo gated only by the default.
+The relay skips this check when the lane that would refresh the PR is not
+running or the repo's auto-merge is off, and counts a head as current where the
+sweep does (for example a head behind only by changelog-only or disjoint base
+moves, or a merge-train member). A PR that passes every other merge gate but
+that the relay refuses for a reason no Hive lane will clear leaves
+`merge-eligible.json`, and its dashboard merge verdict
 is a hand merge (`hand_merge_required`, the Overview card's Merge by hand),
 whether or not the repo's auto-merge is on; the merge itself is still a
 person's. Those reasons are a trust or admission reason, which is also listed
@@ -3576,7 +3585,8 @@ request is parked at 085 as
 *required* check on an approved head (`check-cancelled:rerun`) is not governed
 by this switch.
 
-While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
+While a re-run is going the row reads *CI · re-running a check* in the Activity
+Monitor (`ci-rerun:running`). If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
@@ -3595,8 +3605,9 @@ such a run, up to 8 times (or `max_per_head`, if that is higher), when every job
 neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
 and no steps, and carries that annotation. The first re-run starts at once; each
 later one waits until 3 hours after the last attempt ended, because a shortage
-of a runner type can last for hours. The row reads `ci-rerun:running` while it
-waits. A run on the same head that timed out or ended `stale` is re-run with it,
+of a runner type can last for hours. While it waits the row reads *CI ·
+re-running a check* in the Activity Monitor (`ci-rerun:running`). A run on the
+same head that timed out or ended `stale` is re-run with it,
 within the `max_per_head` bound. Any other
 `failure` run on the head stops it, because that one needs a fix. Where GitHub
 refuses this re-run, or the write-back gate is closed, the row stays a failed

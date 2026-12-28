@@ -1,0 +1,1 @@
+- A contributor relay that works on a task no longer starts a repair (`fix-pr`) beside it while it is at its quota reserve, out of provider quota or logged out: it declines the repair, and the hive keeps the pull request in the fix queue without counting an attempt ([#27495](https://github.com/hivecommons/hive/issues/27495)).

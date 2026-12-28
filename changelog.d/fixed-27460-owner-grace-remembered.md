@@ -1,1 +1,0 @@
-- Relays get their answer quickly again when new issues have just been filed: the hive now remembers whether a new issue is still held for its owner instead of asking GitHub about it on every relay scan ([#27460](https://github.com/hivecommons/hive/issues/27460)).

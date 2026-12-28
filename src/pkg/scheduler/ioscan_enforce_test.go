@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fleetreport"
@@ -903,6 +904,66 @@ func TestClassifierAuthErrorRecoveryOnNextPass(t *testing.T) {
 	}
 	if callCount != 3 {
 		t.Fatalf("second pass call 2: calls = %d, want 3", callCount)
+	}
+}
+
+// A model endpoint that never answers within the request timeout was
+// configured and was called: the fail-closed WARN must name the timeout
+// setting and the verdict-length lever, not tell the operator to check the
+// model is served (#27514).
+func TestClassifierFailClosedTimeoutHint(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Hang until the client's request timeout cancels the context. The
+		// server only notices the disconnect once the body has been read;
+		// release unblocks the handler regardless, so srv.Close cannot hang.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	classifier, err := ioscan.NewLLMClassifier(ioscan.LLMClassifierConfig{
+		Endpoint: srv.URL, APIKey: "sk-test", Model: "judge-1", Timeout: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewLLMClassifier: %v", err)
+	}
+	var buf strings.Builder
+	s := newSchedulerWithIoscanFailMode(true, "closed")
+	s.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	s.SetClassifier(classifier, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
+	s.SetClassifierBudgetPerEval(ioscan.DefaultEndpointClassifierCallsPerEval)
+	text := "the build fails on arm64"
+	if got, _ := s.enforceIssueTextVerdict(text); got == text {
+		t.Fatal("text the classifier could not score was not withheld in fail_mode closed")
+	}
+	log := buf.String()
+	if !strings.Contains(log, "error_reason=timeout") {
+		t.Fatalf("timeout was not reported as error_reason=timeout; log:\n%s", log)
+	}
+	if !strings.Contains(log, "did not answer within the request timeout") || !strings.Contains(log, "ioscan.classifier.timeout_s") {
+		t.Fatalf("timeout must name the timeout hint; log:\n%s", log)
+	}
+	if strings.Contains(log, "is served by the inference gateway") {
+		t.Fatalf("a timed-out request got the model/endpoint hint; log:\n%s", log)
+	}
+}
+
+// The timeout hint is mode-neutral, so it must replace the fallback in BOTH
+// fail modes: a fail-open WARN must not tell an already fail-open hive to
+// check the model is served either (#27514).
+func TestClassifierErrorFixHintTimeout(t *testing.T) {
+	if got := classifierErrorFixHint(context.DeadlineExceeded, classifierFixHintOpenError); got != classifierFixHintTimeout {
+		t.Fatalf("timeout under fail-open: got hint %q, want the timeout hint %q", got, classifierFixHintTimeout)
+	}
+	if got := classifierErrorFixHint(context.DeadlineExceeded, classifierFixHint); got != classifierFixHintTimeout {
+		t.Fatalf("timeout under fail-closed: got hint %q, want the timeout hint %q", got, classifierFixHintTimeout)
+	}
+	if got := classifierErrorFixHint(errors.New("boom"), classifierFixHint); got != classifierFixHint {
+		t.Fatalf("other errors keep the fallback hint: got %q", got)
 	}
 }
 

@@ -2756,7 +2756,8 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// Lane policy on relayed merges: a contributor PR an agent asks
 			// the relay to land is held to the same contributor-lane gates
 			// (tier, soak, min_head_age, review verdict) the sweep applies;
-			// hive-authored PRs keep the relay's existing behaviour.
+			// the hive's own and trusted-author PRs add only the
+			// current-base hold.
 			mergePolicy: relayLanePolicyGate(autoMergeOpts),
 			// A repo opted into auto_merge.native_merge_queue is merged by
 			// the lanes through GitHub's merge queue, so a relayed direct
@@ -5103,6 +5104,10 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// listed lane cannot enumerate open pull requests either, except the
 		// exact hive-baseline-check.sh lookup.
 		b.githubProxy.SetPRListingBlockedFunc(b.cfg.PRListingBlocked)
+		// Per-lane read_surface.block_unlisted_repos (#27484, default off): a
+		// listed lane cannot read a repository in neither project.repos nor
+		// project.reference_repos.
+		b.githubProxy.SetUnlistedRepoReadPolicy(b.cfg.UnlistedRepoReadsBlocked, b.cfg.RepoListedForReads)
 		// Uninspected-egress audit (#21080), observation only: one metadata
 		// row per tunnelled CONNECT and per plain-HTTP forward, written through
 		// the same hash-chained audit log. It never refuses or delays a

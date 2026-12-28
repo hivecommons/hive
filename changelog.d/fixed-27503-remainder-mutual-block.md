@@ -1,0 +1,1 @@
+- A partly finished issue is no longer marked `blocked` on an issue that is itself blocked on it, so the two no longer wait for each other forever and a question a worker asked on it stays visible ([#27503](https://github.com/hivecommons/hive/issues/27503)).

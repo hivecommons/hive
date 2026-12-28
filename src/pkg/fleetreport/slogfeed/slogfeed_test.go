@@ -1060,6 +1060,33 @@ func TestGitHubBadCredentialsReportAsCredentialsRejected(t *testing.T) {
 	}
 }
 
+// #27498: a suspended App installation fails every GitHub call under its own
+// call site's message. All of them share one local-only condition; any other
+// 403 stays reportable.
+func TestGitHubInstallationSuspendedReportsAsCredentialsRejected(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const suspended = `Get "https://api.github.com/repos/o/r/commits/51cc63091c11bf3bfd5d1d75488347fbd06e4551/check-runs?per_page=100": getting app token: creating installation token: POST https://api.github.com/app/installations/1/access_tokens: 403 This installation has been suspended []`
+	logger.Warn("failed to fetch check runs", "repo", "r", "pr", 52, "error", errors.New(suspended))
+	logger.Warn("some sweep failed", "err", errors.New(suspended))
+	logger.Warn("sentinel sweep: PR skipped", "detail", suspended)
+	logger.With("error", errors.New(suspended)).Warn("failed to fetch PRs")
+	if n := strings.Count(out.String(), "\n"); n != 4 {
+		t.Fatalf("wrapped handler saw %d records, want 4", n)
+	}
+	if len(*seen) != 4 {
+		t.Fatalf("observed = %+v, want four", *seen)
+	}
+	for i, got := range *seen {
+		if got.class != fleetreport.ClassGitHubCredentialsRejected || got.key != fleetreport.LogFedKeyPrefix+githubInstallationSuspendedKey {
+			t.Fatalf("observed[%d] = %+v, want class %q", i, got, fleetreport.ClassGitHubCredentialsRejected)
+		}
+	}
+	logger.Warn("failed to fetch check runs", "repo", "r", "pr", 52, "error", "GET https://api.github.com/repos/o/r/commits/abc/check-runs: 403 Resource not accessible by integration []")
+	if len(*seen) != 5 || (*seen)[4].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other 403s must stay unclassified: %+v", *seen)
+	}
+}
+
 func TestMergeCIRefusalLogsWithoutFleetReport(t *testing.T) {
 	now := time.Date(2026, 10, 26, 14, 30, 19, 0, time.UTC)
 	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
