@@ -212,6 +212,11 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 			when = "in " + stageTrackerShortDuration(ends.Sub(now))
 		}
 		return "the hive to close it " + when + ", unless someone replies on it: #" + strconv.Itoa(it.Superseded.CloserPR) + " merged and closed its issue"
+	case it.PRWait != nil && it.PRWait.State == prWaitOffered && it.PRWait.For != prWaitWordsOwnDraftFor &&
+		(it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind)):
+		// The lane offers this bot's pull request to workers, so the hover
+		// must not say the hive does not push to it (hivecommons/hive#27632).
+		return "a hive worker to take it: it is on offer, and the bot's next run also replaces it"
 	case it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind):
 		who := "the bot that opened it"
 		if author != "" {

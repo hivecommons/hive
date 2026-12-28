@@ -10,9 +10,13 @@ import (
 // CI needs a person to press a button (hivecommons/hive#26368,
 // hivecommons/hive#26370, hivecommons/hive#26444).
 //
-// The re-runs are an opt-in. On, the hive re-runs, through the Actions API and
-// a bounded number of times per head, the red runs on a head a worker reported
-// as needing no change, the runs of an optional check that timed out (and
+// One re-run is on unless switched off: the red runs on a head a worker
+// reported as needing no change. The worker asked for that re-run and may not
+// press the button itself, so with it off the report could only end in a
+// question to a person (hivecommons/hive#27632). `enabled: false` turns it off.
+//
+// The other re-runs are an opt-in. On, the hive also re-runs, through the Actions API and
+// a bounded number of times per head, the runs of an optional check that timed out (and
 // any stale run beside it), and the failed jobs of an optional run that ended
 // `failure` only because GitHub never gave its jobs a runner (and any timed-out
 // or stale run beside it), and the red runs of another bot's pull request
@@ -26,8 +30,10 @@ import (
 // Separately, and with the re-runs off too, it names a
 // required check that no run on the head produces.
 type CIRerunConfig struct {
-	// Enabled turns the re-runs on when explicitly true. nil means off: a
-	// write to GitHub Actions nobody asked for is the operator's to allow.
+	// Enabled turns the re-runs on when explicitly true. nil means the
+	// re-runs nobody asked for are off (a write to GitHub Actions nobody
+	// asked for is the operator's to allow) and the one a worker asked for
+	// is on (NoChangeIsEnabled). false turns every one of them off.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxPerHead bounds the re-runs of one workflow run, counted by GitHub's
 	// run attempt, so a restart does not reset it. 0/unset means
@@ -52,6 +58,11 @@ const (
 
 // IsEnabled reports whether the re-runs are on; unset is off.
 func (c CIRerunConfig) IsEnabled() bool { return c.Enabled != nil && *c.Enabled }
+
+// NoChangeIsEnabled reports whether the hive re-runs the red runs on a head a
+// worker reported as needing no change. Unset is on: the worker asked for the
+// re-run, and only an explicit `enabled: false` withholds it.
+func (c CIRerunConfig) NoChangeIsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // EffectiveMaxPerHead applies the default re-run bound.
 func (c CIRerunConfig) EffectiveMaxPerHead() int {
