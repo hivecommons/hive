@@ -38,7 +38,9 @@ import (
 // Everything is keyed by ROLE and nothing is specific to producers. Which
 // classes the cadence is enforced on is governor.clanker_cadence_classes
 // (produces by default): a role of any other class is resolved, recorded and
-// shown, and never refused.
+// shown, and never refused. The one exception is a role whose work lane is the
+// cadence lane (dedupe): that lane holds it to its own cadence whatever its
+// class (cadenceLaneRoleCadence), and the status payload says so.
 const (
 	// refusalGovernorCadence is the producer-allowed refusal and the
 	// task_unavailable reason for a role whose cadence has not elapsed since
@@ -395,7 +397,8 @@ type roleCadenceInfo struct {
 	// Drain mode is decided separately and wins.
 	Due bool `json:"due"`
 	// Refusal is why Due is false: governor_cadence, governor_paused or
-	// governor_cadence_invalid.
+	// governor_cadence_invalid, or cadence_lane_min_interval on the cadence
+	// lane.
 	Refusal string `json:"refusal,omitempty"`
 	// Reason is the sentence for Refusal, or for an unenforced cadence.
 	Reason string `json:"reason,omitempty"`
@@ -427,6 +430,14 @@ type roleCadenceInfo struct {
 //     in-pod agent whose last kick was the role's last turn start
 //     (config.Cadence.DueOccurrence).
 func roleCadenceDecision(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time) roleCadenceInfo {
+	return roleCadenceDecisionEnforced(cfg, role, mode, last, now, cfg != nil && cfg.ClankerCadenceApplies(normalizeAgentRole(role)))
+}
+
+// roleCadenceDecisionEnforced is roleCadenceDecision with the class rule
+// (precedence 1) already decided by the caller. The cadence lane holds a
+// non-producer role to its cadence whatever the class list says
+// (cadenceLaneRoleCadence); every other caller uses roleCadenceDecision.
+func roleCadenceDecisionEnforced(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time, enforced bool) roleCadenceInfo {
 	role = normalizeAgentRole(role)
 	if mode = strings.ToLower(strings.TrimSpace(mode)); mode == "" {
 		mode = config.IdleModeKey
@@ -440,7 +451,7 @@ func roleCadenceDecision(cfg *config.Config, role, mode string, last roleTurnRec
 		return info
 	}
 	info.QueueEffect = cfg.AgentQueueEffect(role)
-	info.Enforced = cfg.ClankerCadenceApplies(role)
+	info.Enforced = enforced
 	rc := cfg.RoleCadenceForMode(role, mode)
 	info.Source = rc.Source
 	if rc.Set() {
@@ -646,7 +657,7 @@ func (s *Server) stampClankerRoleCadence(rows []FrontendClankerAgent, now time.T
 		}
 		info, ok := byRole[role]
 		if !ok {
-			info = s.roleCadenceFor(role, now)
+			info = s.statusRoleCadence(role, now)
 			byRole[role] = info
 		}
 		rows[i].CadenceMode = info.Mode
@@ -690,7 +701,7 @@ func (s *Server) clankerRoleCadences(rows []FrontendClankerAgent, now time.Time)
 	sort.Strings(names)
 	out := make([]roleCadenceInfo, 0, len(names))
 	for _, role := range names {
-		out = append(out, s.roleCadenceFor(role, now))
+		out = append(out, s.statusRoleCadence(role, now))
 	}
 	return out
 }
