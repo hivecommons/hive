@@ -492,7 +492,6 @@
     var SETTINGS_ACTION_PATHS = [
       '/api/workflows/compile',
       '/api/workflows/simulate',
-      '/api/workflows/dispatch/retry',
       '/api/task-workflows/validate',
     ];
     var SETTINGS_ACTION_SUFFIXES = ['/test', '/validate', '/discover', '/check-access', '/reset'];

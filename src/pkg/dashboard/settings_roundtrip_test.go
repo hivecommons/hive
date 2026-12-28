@@ -912,6 +912,8 @@ func TestSettingsWritePathsAreGuarded(t *testing.T) {
 		{http.MethodPost, "/api/workflows", true},
 		{http.MethodPost, "/api/workflows/compile", false},
 		{http.MethodPost, "/api/workflows/simulate", false},
+		// The hand-off retry values are a setting, not an action.
+		{http.MethodPut, "/api/workflows/dispatch/retry", true},
 		{http.MethodPost, "/api/task-workflows/settings", true},
 		{http.MethodPost, "/api/task-workflows/validate", false},
 		{http.MethodPost, "/api/meetings/settings", true},

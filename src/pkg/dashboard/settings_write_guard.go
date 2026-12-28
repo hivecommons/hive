@@ -86,10 +86,9 @@ var settingsWritePaths = []string{
 // settingsActionPaths sit under a settings path and change nothing: they
 // compile, preview or run something.
 var settingsActionPaths = map[string]bool{
-	"/api/workflows/compile":        true,
-	"/api/workflows/simulate":       true,
-	"/api/workflows/dispatch/retry": true,
-	"/api/task-workflows/validate":  true,
+	"/api/workflows/compile":       true,
+	"/api/workflows/simulate":      true,
+	"/api/task-workflows/validate": true,
 }
 
 // settingsWriteState is what one guarded request learns while it is served.
