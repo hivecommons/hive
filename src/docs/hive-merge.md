@@ -2747,7 +2747,8 @@ landing would void the proof), exactly as they wait behind a front today.
 **Turning it on.** The seven settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
-pull request**, or through the owner-only settings API. A save applies on the
+pull request**, or through the owner-only settings API. The toggle reads
+"Merge trains: test a temporary combined branch before merging". A save applies on the
 merge lanes' next pass, with no restart, and is kept across restarts. For one
 repository and one base with two pull requests per train pull request:
 
@@ -2771,6 +2772,19 @@ pull requests wait behind it. And a merge on the base by anything else, for
 example a merge bot that acts on labels, voids it: the hive closes it and
 builds and tests it again from the new tip. On a base where such a bot merges
 often, a train pull request may never finish.
+
+**Is it on?** Settings answers from what the merge engine does, not from
+the saved switch ([#27656](https://github.com/hivecommons/hive/issues/27656)).
+The engine reports, on every lane pass, whether it serves a base with train
+pull requests, why not, and its batch size.
+
+- **Settings**, beside the toggle: `Now: off`, `Now: on, active for
+  owner/repo base` (with `testing #<n> now` while a batch is under test),
+  `Now: on, not yet picked up by the merge engine` until the engine has
+  passed over a covered base, `Now: on, not active for owner/repo base:
+  <reason>`, or, just after turning it off, `Now: off, the merge engine still
+  serves ...`. `GET /api/config/governor` carries the same as
+  `auto_merge.train_pull_request_live` (`state`, `text`).
 
 ### Outside merge trains first
 

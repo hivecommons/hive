@@ -47,6 +47,26 @@ func (c *Engine) publishOpenTrain(key string, s *trainPRSession) {
 	t.SetOpenTrain(repo, base, s.Number, heads)
 }
 
+// trainServingTransport is where the dashboard reads what the engine does
+// on a base (hgithub.Client.TrainLive).
+type trainServingTransport interface {
+	SetTrainServing(repo, base string, served bool, why string, batch int)
+}
+
+// publishTrainServing tells the client, on every lane pass, whether this
+// engine serves the base with train pull requests, why not, and the batch
+// size it uses. The Activity Monitor and Settings show that answer, so a
+// saved setting the engine has not picked up cannot read as on
+// (hivecommons/hive#27656).
+func (c *Engine) publishTrainServing(owner, repo, base string) {
+	t, ok := c.transport.(trainServingTransport)
+	if !ok {
+		return
+	}
+	why := c.trainPRNotServedWhy(owner, repo, base)
+	t.SetTrainServing(owner+"/"+repo, base, why == "", why, c.trainPRPolicy().batchSize())
+}
+
 // trainPRHoldReason is the park reason of a member of an open train pull
 // request, "" for any other pull request. With a head, only the head the
 // train carries counts: one its author moved is evaluated as usual while the
@@ -97,6 +117,7 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 	sort.Strings(bases)
 	for _, base := range bases {
 		key := trainPRSessionKey(plan.owner, plan.repo, base)
+		c.publishTrainServing(plan.owner, plan.repo, base)
 		if !policy.baseAllowed(full, base) {
 			if c.trainPRSessionFor(key) != nil {
 				c.info("train pull request: the setting no longer covers the base; releasing the members of the open one", "repo", plan.displayRepo, "base", base)

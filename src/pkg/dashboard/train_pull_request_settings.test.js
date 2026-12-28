@@ -76,3 +76,16 @@ test('the switch stages on and off', () => {
   context.toggleConfigSwitch(el, 'train-pull-request', 'enabled');
   assert.deepEqual(staged(context), { enabled: false });
 });
+
+// The live state from the merge engine is printed beside the toggle
+// (#27656): a saved "on" the engine has not picked up must not read as on.
+test('the block prints the live state the server resolved, escaped, and nothing when there is none', () => {
+  const app = load();
+  const pending = app.trainPullRequestSettingsHtml({ enabled: true }, null, { state: 'pending', text: 'on, not yet picked up by the merge engine <x>' });
+  assert.match(pending, /id="am-train-pr-live" data-live-state="pending"/);
+  assert.match(pending, /<strong>Now: on, not yet picked up by the merge engine &lt;x&gt;\.<\/strong>/);
+  assert.match(pending, /Merge trains: test a temporary combined branch before merging/);
+  const none = app.trainPullRequestSettingsHtml({ enabled: false });
+  assert.match(none, /id="am-train-pr-live" data-live-state=""/);
+  assert.doesNotMatch(none, /Now:/);
+});
