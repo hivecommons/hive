@@ -97,6 +97,10 @@ Estimated spend (`hive_estimated_cost_usd_total`) is rising faster than the conf
 
 The stage engine is rejecting transitions (`hive_stage_transition_anomaly_total` is increasing). Check the hive log for the rejected transitions and the work items involved; a sustained increase suggests a writer is emitting invalid stage changes.
 
+#### HiveNotificationAuthRejected
+
+A chat bot's polls are answered 401/403 (`hive_notification_auth_rejected` is 1), so chat commands do not get through. Check the bot token named by the `backend` label and the bot's channel permissions.
+
 #### HiveBackupJobFailed
 
 A `hive-hub-backup` Job (the disaster-recovery backup CronJob in `hive-hub`) exited non-zero within the last hour — the backup binary fails the Job on purpose so this alert can fire. Check the Job's pod logs (image pull, spoke exec and OCI upload are the usual causes) and confirm the next scheduled run succeeds. Read from kube-state-metrics, not Hive's own `/metrics`.
