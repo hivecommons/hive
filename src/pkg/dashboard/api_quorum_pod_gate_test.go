@@ -100,6 +100,30 @@ func TestQuorumPodGateRefusesSettingsBeforeTheyApply(t *testing.T) {
 	}
 }
 
+// TestQuorumPodGateRefusesTurningMeetingsOn covers a hive configured for pod
+// mode while meetings are off, where the gate does not apply yet: turning
+// meetings on must meet it before the live config or a secret changes.
+func TestQuorumPodGateRefusesTurningMeetingsOn(t *testing.T) {
+	srv := newQuorumPodServer(t)
+	cfg := srv.deps.Config
+	yes := true
+	cfg.Dashboard.Sessions.Enabled = &yes
+	cfg.Meetings.Enabled = false
+	tokenFile := filepath.Join(t.TempDir(), "transcribe")
+	cfg.Meetings.TranscribeTokenFile = tokenFile
+
+	rec := meetingsOwnerPost(srv, "/api/meetings/settings", `{"enabled":true,"transcribe_token":"secret"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "meetings.quorum.mode pod") {
+		t.Errorf("POST = %d %s, want 400 from the gate", rec.Code, rec.Body.String())
+	}
+	if cfg.Meetings.Enabled {
+		t.Error("the refused change is live: meetings are on")
+	}
+	if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
+		t.Errorf("a refused change wrote the transcription token: %v", err)
+	}
+}
+
 // TestQuorumPodGateRefusedCreateLeavesNoPromptFile pins the create path's
 // ordering: the gate runs before the prompt template is written, so a refused
 // create leaves no orphan <name>.md behind (the inline review of #27688).

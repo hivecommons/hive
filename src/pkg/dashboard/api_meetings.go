@@ -745,6 +745,15 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// The Quorum pod mode's gate (#27251): it is off while meetings are, so
+	// turning them on here must meet it before any secret is written or the
+	// change is live.
+	gated := *s.deps.Config
+	gated.Meetings = next
+	if err := gated.ValidateQuorumPodGate(); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	changed := req.Enabled != nil || req.VexaURL != nil || req.DocsKapaSiteID != nil || req.DocsKapaIntegrationID != nil || req.DocsKapaURL != nil ||
 		req.TranscribeURL != nil || req.TTSURL != nil || req.PersonaSearxngURL != nil ||
 		req.TranscribeModel != nil || req.TTSModel != nil
