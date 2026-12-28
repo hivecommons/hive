@@ -263,6 +263,220 @@ func TestWorkflowPermissionsTighteningOnly(t *testing.T) {
 	}
 }
 
+func TestWorkflowPermissionsReadOnlyAdditions(t *testing.T) {
+	cases := []struct {
+		name  string
+		files []ChangedFile
+		ok    bool
+		want  []string
+	}{
+		{
+			// hivecommons/rationguard#582 shape: the workflow newly grants
+			// actions: read and nothing else changes.
+			name: "read scope added to an existing block",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Status: "modified", Patch: hunk(
+				" permissions:",
+				"   contents: read",
+				"+  actions: read",
+			)}},
+			ok:   true,
+			want: []string{"actions: read"},
+		},
+		{
+			name: "new job permissions block with read scopes",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" jobs:",
+				"   audit:",
+				"+    permissions:",
+				"+      contents: read",
+				"+      actions: read",
+			)}},
+			ok:   true,
+			want: []string{"actions: read", "contents: read"},
+		},
+		{
+			name: "read addition plus a narrowing in the same diff",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" permissions:",
+				"-  contents: write",
+				"+  contents: read",
+				"+  actions: read",
+			)}},
+			ok:   true,
+			want: []string{"actions: read"},
+		},
+		{
+			name: "pure tightening is ok with no additions",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" permissions:",
+				"-  contents: write",
+				"+  contents: read",
+			)}},
+			ok:   true,
+			want: nil,
+		},
+		{
+			name: "same scope added in two workflows is deduplicated",
+			files: []ChangedFile{
+				{Path: ".github/workflows/ci.yml", Patch: hunk("+  actions: read")},
+				{Path: ".github/workflows/release.yml", Patch: hunk("+  actions: read")},
+			},
+			ok:   true,
+			want: []string{"actions: read"},
+		},
+		{
+			name: "write scope added",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" permissions:",
+				"+  contents: write",
+			)}},
+			ok: false,
+		},
+		{
+			name: "id-token read added",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" permissions:",
+				"+  id-token: read",
+			)}},
+			ok: false,
+		},
+		{
+			name: "read-all shorthand added",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				"+permissions: read-all",
+			)}},
+			ok: false,
+		},
+		{
+			// The header grants nothing by itself, so the shape is proved —
+			// but with no read addition there is nothing to release.
+			name: "bare header added with no scopes adds nothing",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				"+permissions:",
+			)}},
+			ok:   true,
+			want: nil,
+		},
+		{
+			name: "permissions block removed alongside a read addition",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				"-    permissions:",
+				"-      contents: read",
+				"+  actions: read",
+			)}},
+			ok: false,
+		},
+		{
+			// A1 (strict): the pull request must not change the allowlist
+			// file — or any other file — alongside the grant.
+			name: "read addition plus an allowlist test file",
+			files: []ChangedFile{
+				{Path: ".github/workflows/ci.yml", Patch: hunk("+  actions: read")},
+				{Path: ".github/tests/workflow-permissions.test.cjs", Patch: hunk("+  \"actions: read\",")},
+			},
+			ok: false,
+		},
+		{
+			name: "read addition plus a changelog fragment",
+			files: []ChangedFile{
+				{Path: ".github/workflows/ci.yml", Patch: hunk("+  actions: read")},
+				{Path: "changelog.d/added-582-actions-read.md", Patch: hunk("+- adds actions: read")},
+			},
+			ok: false,
+		},
+		{
+			name: "read addition plus a new trigger",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" on:",
+				"+  pull_request_target:",
+				" permissions:",
+				"+  actions: read",
+			)}},
+			ok: false,
+		},
+		{
+			name: "read addition plus a new action (pinned or not)",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" permissions:",
+				"+  actions: read",
+				" jobs:",
+				"+    - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd904a8",
+			)}},
+			ok: false,
+		},
+		{
+			name: "read addition plus a secrets reference",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" permissions:",
+				"+  actions: read",
+				"+        token: ${{ secrets.GH_TOKEN }}",
+			)}},
+			ok: false,
+		},
+		{
+			name: "read addition plus a run step",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Patch: hunk(
+				" permissions:",
+				"+  actions: read",
+				"+      - run: make test",
+			)}},
+			ok: false,
+		},
+		{
+			name: "read addition in a workflow added whole",
+			files: []ChangedFile{{Path: ".github/workflows/audit.yml", Status: "added", Patch: hunk(
+				"+permissions:",
+				"+  actions: read",
+			)}},
+			ok: false,
+		},
+		{
+			name:  "read addition in a deleted workflow",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Status: "removed", Patch: hunk("+  actions: read")}},
+			ok:    false,
+		},
+		{
+			name:  "read addition in a renamed workflow",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml", Status: "renamed", PreviousPath: ".github/workflows/old.yml", Patch: hunk("+  actions: read")}},
+			ok:    false,
+		},
+		{
+			name:  "missing patch fails closed",
+			files: []ChangedFile{{Path: ".github/workflows/ci.yml"}},
+			ok:    false,
+		},
+		{
+			name:  "no workflow touched",
+			files: []ChangedFile{{Path: "pkg/x/x.go", Patch: hunk("-a", "+b")}},
+			ok:    false,
+		},
+		{
+			name:  "no files",
+			files: nil,
+			ok:    false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := WorkflowPermissionsReadOnlyAdditions(tc.files)
+			if ok != tc.ok {
+				t.Fatalf("WorkflowPermissionsReadOnlyAdditions ok = %v, want %v", ok, tc.ok)
+			}
+			if !ok {
+				return
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("additions = %v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("additions = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestDecisionQuestionRiskClassForPermissionsTightening(t *testing.T) {
 	cases := []struct {
 		question   string
