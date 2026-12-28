@@ -681,8 +681,16 @@ func TestOpenPRForPushedBranchAppliesTheRelayGates(t *testing.T) {
 		{name: "open_prs refuses it", wantErr: "pull requests are off here", gate: func(c *Client) {
 			c.SetPROpenModeGate(func(string, string, []int, string) (string, string) { return "off", "pull requests are off here" })
 		}},
-		{name: "a hold-gated level", opens: true, held: true,
-			gate: func(c *Client) { c.prHoldLabel = func(string, string) bool { return true } }},
+		{name: "writeback forbids the required hold", wantErr: "the required level hold is blocked by writeback", gate: func(c *Client) {
+			c.prHoldLabel = func(string, string) bool { return true }
+			c.WritebackGate().SetConfig(writeback.Config{PerRepo: map[string]writeback.RepoOverride{
+				"org/repo": {Mode: writeback.RepoModeOff},
+			}})
+		}},
+		{name: "a hold-gated level", opens: true, held: true, gate: func(c *Client) {
+			c.prHoldLabel = func(string, string) bool { return true }
+			c.WritebackGate().SetConfig(writeback.Config{})
+		}},
 		{name: "a hold label that fails once", failHoldLabels: 1, opens: true, held: true,
 			gate: func(c *Client) { c.prHoldLabel = func(string, string) bool { return true } }},
 		{name: "a hold label that never lands", failHoldLabels: pushedBranchHoldAttempts, opens: true, wantErr: "level hold could not be applied",

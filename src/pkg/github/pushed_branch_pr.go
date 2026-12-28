@@ -12,6 +12,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // A pushed branch with no pull request is finished work
@@ -175,6 +176,15 @@ func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number 
 	if reason, refused := c.refuseOpenPRs(pushedBranchAgent, repo, []int{number}, pushedBranchVia); refused {
 		return declined(reason)
 	}
+	// Check the required hold before creating the PR. A refusal after creation
+	// would leave the new PR open without its level hold.
+	holdByLevel := c.prHoldLabel != nil && c.prHoldLabel(pushedBranchAgent, repo)
+	if holdByLevel {
+		item := writeback.Item{IsPR: true, HiveAuthored: true}
+		if d := c.WritebackAllowed(repo, item, writeback.KindHoldGateNotice, ReadyForReviewLabelName()); !d.Allowed {
+			return declined("the required level hold is blocked by writeback: " + d.Detail)
+		}
+	}
 	labels := make([]string, 0, len(issue.Labels))
 	for _, l := range issue.Labels {
 		labels = append(labels, l.GetName())
@@ -190,7 +200,7 @@ func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number 
 	create, body := c.draftFirstCreate(repo, "Closes #"+strconv.Itoa(number)+"\n\n"+
 		"Opened by the hive from branch `"+push.Branch+"`: `"+login+"` pushed this branch for the issue and no pull request was opened for it (hivecommons/hive#27695).")
 	res, err := create(ctx, repo, push.Branch, baseBranch, title, body)
-	if err == nil && !res.AlreadyExisted && !res.IsDuplicate() && c.prHoldLabel != nil && c.prHoldLabel(pushedBranchAgent, repo) {
+	if err == nil && !res.AlreadyExisted && !res.IsDuplicate() && holdByLevel {
 		if herr := c.holdPushedBranchPR(ctx, repo, res.Number); herr != nil {
 			err = fmt.Errorf("pull request #%d was opened but its level hold could not be applied: %w", res.Number, herr)
 		}
@@ -218,7 +228,7 @@ func (c *Client) holdPushedBranchPR(ctx context.Context, repo string, number int
 			case <-time.After(pushedBranchHoldRetryWait):
 			}
 		}
-		if err = c.AddLabels(ctx, repo, number, []string{ReadyForReviewLabelName()}); err != nil {
+		if err = c.AddLabels(ctx, repo, number, []string{ReadyForReviewLabelName()}); err != nil { // writeback:gated: OpenPRForPushedBranch checks KindHoldGateNotice before creation
 			continue
 		}
 		owner, name := c.splitRepo(repo)
