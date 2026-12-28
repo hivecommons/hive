@@ -813,12 +813,24 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     muse --version
 
 # --- Layer 8.5: pi CLI (@earendil-works/pi-coding-agent — backend: pi) ---
-# Tolerant of failure like the copilot/codex layers: agents configured for
-# backend: pi simply won't launch if this is absent, same degradation as
-# any other missing backend binary.
+# Installed from the committed lockfile (src/deploy/pi), like cline in Layer 5:
+# pi ships no lockfile, so `npm install pi@X` resolves its whole dependency
+# tree again on every build, and a dependency that is mid-publish fails the
+# install (#27712: an ETARGET for @aws-sdk/credential-provider-login on
+# 2026-12-28). This layer tolerates a failed install, so in that window the
+# image would have been built without pi and said nothing. `npm ci` resolves
+# nothing, so a new publish can neither change nor break the build. The drift
+# check fails the build if the lockfile's pi pin and PI_VERSION are bumped
+# apart (src/scripts/cli-pin-bump.sh moves both). Keep in sync with
+# src/Dockerfile.contributor.
+# The install itself stays tolerant of failure like the copilot/codex layers:
+# agents configured for backend: pi simply won't launch if this is absent,
+# same degradation as any other missing backend binary.
 ARG PI_VERSION=1.12.0
-RUN npm install -g --ignore-scripts --no-fund --no-audit \
-    "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force || \
+COPY src/deploy/pi/package.json src/deploy/pi/package-lock.json /opt/hive/pi/
+RUN node -e 'const lock=require("/opt/hive/pi/package-lock.json"); const pinned=lock.packages["node_modules/@earendil-works/pi-coding-agent"].version; if(pinned!==process.env.PI_VERSION){console.error("src/deploy/pi lockfile pins pi-coding-agent@"+pinned+" but PI_VERSION="+process.env.PI_VERSION+" - bump them together"); process.exit(1)}'
+RUN npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi && npm cache clean --force && \
+    ln -sf /opt/hive/pi/node_modules/.bin/pi /usr/local/bin/pi || \
     echo "WARN: pi CLI install failed — skipping"
 
 # pi-kiro-api: the Kiro API-key provider (kiro-api-key/* models). pi only

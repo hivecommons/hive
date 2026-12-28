@@ -566,7 +566,7 @@ func (m unparkMenu) replies(releaseOnApprove bool) []unparkReply {
 		out = append(out, unparkReply{command: command, does: does, recommended: recommended && m.landedBy == ""})
 	}
 	if m.landedBy != "" {
-		out = append(out, unparkReply{command: "/fixed", does: "the change this issue asks for already landed in " + m.landedBy + "; close it as completed", recommended: true})
+		out = append(out, unparkReply{command: "/hive close", does: "the change this issue asks for already landed in " + m.landedBy + "; close it as completed", recommended: true})
 	}
 	doneFirst := m.doneRecommended()
 	if m.ownerStep {
@@ -580,10 +580,10 @@ func (m unparkMenu) replies(releaseOnApprove bool) []unparkReply {
 	switch {
 	case releaseOnApprove && m.releaseStep != nil:
 		add("/hive approve", fmt.Sprintf("Hive creates release `%s` from `%s`", m.releaseStep.Tag, m.releaseStep.Target), false)
-		add("/hive decision <your instructions>", "go ahead, following your instructions", false)
+		add("/hive note <your instructions>", "go ahead, following your instructions", false)
 	case m.ownerStep && m.approveAnswered:
 		// `/hive approve` already answered this step and did not do it.
-		add("/hive decision <your instructions>", "go ahead, following your instructions", false)
+		add("/hive note <your instructions>", "go ahead, following your instructions", false)
 	case len(m.options) > 0 && m.recommended != "":
 		addApprove("go with the recommendation (option "+m.recommended+")"+m.summaryFor(m.recommended), true)
 		for _, opt := range m.options {
@@ -608,13 +608,22 @@ func (m unparkMenu) replies(releaseOnApprove bool) []unparkReply {
 		}
 	case m.hasRecommendation:
 		addApprove("go with the recommendation", true)
-		add("/hive decision <your instructions>", "go ahead, following your instructions", false)
+		add("/hive note <your instructions>", "go ahead, following your instructions", false)
 	default:
-		add("/hive decision <your instructions>", "go ahead, following your instructions", false)
+		add("/hive note <your instructions>", "go ahead, following your instructions", false)
 	}
 	if m.closesOnNextRun {
 		add("/hive wait-for-run", "leave it for its workflow, which closes it after the next run passes; agents stay off it until a maintainer comments again", false)
 	}
+	// The two row actions every parked issue takes
+	// (hivecommons/hive#27697): the comment commands match the dashboard's
+	// row menu, so close and hold are offered on every row. When the change
+	// already landed, the recommended `/hive close` bullet above is the
+	// close offer; a second one would only repeat it.
+	if m.landedBy == "" {
+		add("/hive close <note>", "close this issue as completed; Hive clears its park labels", false)
+	}
+	add("/hive hold <note>", "hold it: agents stay off this issue until a person removes the hold", false)
 	add("/hive help", "show these again", false)
 	return out
 }
@@ -668,11 +677,11 @@ func (m unparkMenu) approveDecision() (string, bool) {
 // earlier `/hive approve` already answered: the hive parked it again because
 // approving does not do a step only the owner can take, so a second approve
 // would only repeat the loop (Danathar/goodreads-mcp#443).
-const unparkApproveAnsweredReply = "`/hive approve` was already accepted for this step, and the hive parked the issue again because approving does not do a step only you can take. The issue stays parked. Do the step the newest park comment names, then reply `/hive done`; or reply `/hive decision <your instructions>` to un-park it with your own instructions, or `/hive help` for the commands."
+const unparkApproveAnsweredReply = "`/hive approve` was already accepted for this step, and the hive parked the issue again because approving does not do a step only you can take. The issue stays parked. Do the step the newest park comment names, then reply `/hive done`; or reply `/hive note <your instructions>` to un-park it with your own instructions, or `/hive help` for the commands."
 
 // unparkApproveNothingReply answers `/hive approve` on a park with no
 // recommendation and no options; the park stays.
-const unparkApproveNothingReply = "`/hive approve` accepts the recommendation a park names, and this one names none: neither the issue nor the hive's comments on it recommend an option. The issue stays parked. Reply `/hive decision <your instructions>` to un-park it with your own instructions, or `/hive help` for the commands."
+const unparkApproveNothingReply = "`/hive approve` accepts the recommendation a park names, and this one names none: neither the issue nor the hive's comments on it recommend an option. The issue stays parked. Reply `/hive note <your instructions>` to un-park it with your own instructions, or `/hive help` for the commands."
 
 // unparkApproveAsDecisionNote explains why `/hive approve <instructions>`
 // un-parked an issue whose park named no recommendation

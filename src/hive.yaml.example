@@ -1940,3 +1940,13 @@ nous:
 #       enabled: false
 #       listen_addr: ":18446"                                   # required when enabled; no default
 #       endpoint: https://hive-inference.hive-system.svc:18446  # how Job pods reach hive; required when enabled
+
+# Kick Jobs in a namespace of their own (docs/sandbox-isolation.md, #27248):
+# the Jobs, their pods and the copy transport's Secret and NetworkPolicy all
+# run there, so that namespace can hold only kick pods and enforce a stricter
+# Pod Security level than the spoke namespace. Hive-wide only; a per-agent job
+# block cannot set it. The namespace needs the sandbox Roles bound in it and
+# the admission policies labelled and annotated for it before kicks run there.
+# agent_sandbox:
+#   job:
+#     namespace: hive-jobs

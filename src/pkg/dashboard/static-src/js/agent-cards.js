@@ -1449,13 +1449,17 @@
         return;
       }
       morphDomAttributes(from, to);
-      const fromKids = Array.from(from.childNodes);
+      // A section's resize bar is not part of the rendered markup: patching by
+      // position would turn it into the card, or remove it on the next render.
+      const isResizeBar = (k) => k.nodeType === 1 && k.getAttribute('class') === 'section-resize';
+      const bar = Array.from(from.childNodes).find(isResizeBar);
+      const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);
       const n = Math.max(fromKids.length, toKids.length);
       for (let i = 0; i < n; i++) {
         const f = fromKids[i], t = toKids[i];
         if (!t) { f.remove(); continue; }
-        if (!f) { from.appendChild(t); continue; }
+        if (!f) { if (bar) from.insertBefore(t, bar); else from.appendChild(t); continue; }
         morphDomNode(f, t);
       }
     }

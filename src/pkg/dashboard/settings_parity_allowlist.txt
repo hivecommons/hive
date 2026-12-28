@@ -18,6 +18,7 @@ agent_sandbox.job.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExe
 agent_sandbox.job.inference_proxy.enabled # TODO #19619
 agent_sandbox.job.inference_proxy.endpoint # TODO #19619
 agent_sandbox.job.inference_proxy.listen_addr # TODO #19619
+agent_sandbox.job.namespace # TODO #27248 (namespace kick Jobs run in; edited in hive.yaml, Settings control pending)
 agent_sandbox.job.relay_image # TODO #11854
 agent_sandbox.job.relay_run_as_user # TODO #11854
 agent_sandbox.job.runtime_class_name # TODO #11854
@@ -148,6 +149,7 @@ agents.<key>.sandbox.job.github_read_proxy.requests_per_hour # TODO #18865
 agents.<key>.sandbox.job.inference_proxy.enabled # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.endpoint # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.listen_addr # TODO #19619
+agents.<key>.sandbox.job.namespace # TODO #27248 (Jobs' namespace; hive-wide, a per-agent block cannot set it)
 agents.<key>.sandbox.job.relay_image # TODO #11854
 agents.<key>.sandbox.job.relay_run_as_user # TODO #11854
 agents.<key>.sandbox.job.runtime_class_name # TODO #11854

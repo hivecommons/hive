@@ -91,6 +91,7 @@ class N {
   hasAttribute(n) { return n in this._attrs; }
   removeAttribute(n) { delete this._attrs[n]; }
   appendChild(c) { if (c.parentNode) c.remove(); c.parentNode = this; this.childNodes.push(c); return c; }
+  insertBefore(c, ref) { if (c.parentNode) c.remove(); c.parentNode = this; this.childNodes.splice(this.childNodes.indexOf(ref), 0, c); return c; }
   remove() { if (!this.parentNode) return; const p = this.parentNode; p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentNode = null; }
   replaceWith(o) { const p = this.parentNode; const i = p.childNodes.indexOf(this); if (o.parentNode) o.remove(); p.childNodes[i] = o; o.parentNode = p; this.parentNode = null; }
   get outerHTML() { const a = Object.keys(this._attrs).sort().map(k => ' ' + k + '="' + this._attrs[k] + '"').join(''); return '<' + this.tagName + a + '>' + this.childNodes.map(c => c.outerHTML).join('') + '</' + this.tagName + '>'; }
@@ -135,6 +136,18 @@ const sel = new N('SELECT', { class: 'backend-select' }, [new N('OPTION', { valu
 const selWrap = new N('DIV', {}, [sel]);
 morphDomNode(sel, new N('SELECT', { class: 'backend-select' }, [new N('OPTION', { value: 'copilot' }, [])]));
 if (selWrap.childNodes[0] === sel) fail('changed select was not swapped');
+
+// 4. a section's resize bar is neither patched into the card nor removed
+const bar = new N('DIV', { class: 'section-resize', role: 'separator' }, []);
+const panel = new N('DIV', { id: 'cost-panel' }, [bar]);
+const render = (text) => morphDomNode(panel, new N('DIV', { id: 'cost-panel' }, [new N('DIV', { class: 'dash-card' }, [new T(text)])]));
+render('$1');
+const costCard = panel.childNodes[0];
+if (panel.childNodes.length !== 2 || costCard === bar || panel.childNodes[1] !== bar) fail('first render must insert the card above the bar: ' + panel.outerHTML);
+if (bar.getAttribute('class') !== 'section-resize' || bar.getAttribute('role') !== 'separator') fail('resize bar was patched: ' + bar.outerHTML);
+render('$2');
+if (panel.childNodes.length !== 2 || panel.childNodes[0] !== costCard || panel.childNodes[1] !== bar) fail('re-render must keep the card and the bar: ' + panel.outerHTML);
+if (costCard.childNodes[0].nodeValue !== '$2') fail('card text not patched beside the bar');
 console.log('ok');
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()

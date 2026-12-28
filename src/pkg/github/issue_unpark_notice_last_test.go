@@ -145,6 +145,8 @@ func TestUnparkNoticeIsATipAlertWithRecommendedBold(t *testing.T) {
 	want := unparkNoticeMarker + "\n> [!TIP]\n> **What to reply**\n" +
 		"> - **`/hive approve` → go with the recommendation (option A): strip the secret (recommended)**\n" +
 		"> - `/hive decision B` → go with option B: document only\n" +
+		"> - `/hive close <note>` → close this issue as completed; Hive clears its park labels\n" +
+		"> - `/hive hold <note>` → hold it: agents stay off this issue until a person removes the hold\n" +
 		"> - `/hive help` → show these again\n\n"
 	if !strings.HasPrefix(body, want) {
 		t.Fatalf("notice should open with the TIP alert\nwant prefix %q\ngot %q", want, body)
