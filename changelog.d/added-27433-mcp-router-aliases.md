@@ -1,1 +1,0 @@
-- The admin MCP can set and clear the router aliases of the model rankings with `dashboard.effective_models`, so an owner no longer has to open Settings to credit work done through a router to the right model (#27433).

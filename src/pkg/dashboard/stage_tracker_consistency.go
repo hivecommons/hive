@@ -152,6 +152,13 @@ type StageTrackerSimple struct {
 	// Approve is the row action behind "Approve" when NeedsDecision is true;
 	// empty when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
+	// SendBack is true when the row also offers "Send back": the decision has
+	// an enabled `decide:direction`, and the ask is not an early-stage one.
+	SendBack bool `json:"send_back,omitempty"`
+	// WaitsFor is the login of the one person the review's question asks,
+	// while that person still has time to answer. The page draws the ask for
+	// them and "Waiting for <login>" for everybody else.
+	WaitsFor string `json:"waits_for,omitempty"`
 	// Answer is what "Let hive decide" answered when it could not decide, or
 	// what a worker concluded about the rest of a partly done issue: what
 	// the owner must do. Actions then take the place of the two buttons, so
@@ -194,6 +201,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	hiveID := s.configuredHiveID()
 	claimStall := stagelabels.Dwell(stagelabels.Claimed, s.stageDwellOverrides())
 	personClaimStall := s.personClaimWindow()
+	var swarm reviewSwarmState
+	if s != nil && s.deps != nil {
+		swarm.selfLogins, _ = reviewDeciderLoginsFor(s.deps.Config)
+	}
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
@@ -207,6 +218,14 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 				it.DecisionNeeded = decisionForSuperseded(*it, false)
 			} else {
 				it.DecisionNeeded = decisionForOwed(*it, simple.Why)
+			}
+		}
+		if simple.NeedsDecision {
+			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
+			// A row with an answer asks its own question (a superseded PR's
+			// close), not the review's, so it waits for nobody in particular.
+			if simple.Answer == "" {
+				simple.WaitsFor = stageTrackerAskedLogin(*it, simple, swarm.ignoredDeciderMention, now)
 			}
 		}
 		if stageTrackerNextStepUncontrolled(*it, simple) {
@@ -362,6 +381,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 		}
 		kept := *s
 		kept.NeedsDecision, kept.Marker, kept.Why, kept.Approve = mine.NeedsDecision, mine.Marker, mine.Why, mine.Approve
+		kept.SendBack, kept.WaitsFor = mine.SendBack, mine.WaitsFor
 		kept.Blocked = mine.Blocked
 		if mine.Blocked {
 			kept.Fact = mine.Fact
@@ -888,6 +908,32 @@ func stageTrackerOffersDecision(d *StageTrackerDecision) bool {
 	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
 		return o.Enabled && (strings.HasPrefix(o.Action, "decide:") || o.Action == decisionActionAcceptTriage)
 	})
+}
+
+// stageTrackerOffersDirection reports a decision a person can send back with a
+// note now.
+func stageTrackerOffersDirection(d *StageTrackerDecision) bool {
+	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
+		return o.Enabled && o.Action == decisionActionDirection
+	})
+}
+
+// stageTrackerAskedLogin is the one person the review's own question names, ""
+// when it names nobody or several, or once that person has had it for
+// reviewDeciderAnswerWindow: then the row asks everybody. It reads only the
+// question ownership would (reviewDeciderQuestion), never Blocker, which can be
+// a reviewer's summary: a login there is not who is asked. The dashboard owner
+// counts like anybody else here, because the page is read by more people than
+// the owner.
+func stageTrackerAskedLogin(it StageTrackerItem, simple StageTrackerSimple, ignored func(string) bool, now time.Time) string {
+	a := it.ReviewActivity
+	if it.Kind != "pr" || simple.Fact != simpleFactAsksPerson || a == nil || a.Since == nil || now.Sub(*a.Since) >= reviewDeciderAnswerWindow {
+		return ""
+	}
+	if o := it.Ownership; o != nil && o.YourTurn && strings.Contains(o.Reason, reviewDeciderLapsedPhrase) {
+		return ""
+	}
+	return reviewQuestionDecider(a.askedQuestion, it.Author, ignored)
 }
 
 // decisionForOwed is the generic ask, for a row that needs a person and
