@@ -25,6 +25,14 @@ type IssueEvent struct {
 	// SourceRepo is the referencing pull request's lowercased "owner/name"
 	// when GitHub reported it; empty otherwise.
 	SourceRepo string
+	// SourceIssue is the referencing issue's number on a cross-referenced
+	// event whose source is an issue and not a pull request; 0 otherwise.
+	SourceIssue int
+	// SourceOpen reports that the referencing pull request or issue was open
+	// when the timeline was read (GitHub embeds its current state), and
+	// SourceAuthor is the login that opened it.
+	SourceOpen   bool
+	SourceAuthor string
 	// CommitID is the referencing commit on a referenced event.
 	CommitID string
 	// Actor is the login that caused the event (the commenter on a
@@ -62,9 +70,15 @@ func issueEventFrom(t *gh.Timeline, since time.Time) (IssueEvent, bool) {
 	if t.Label != nil {
 		ev.Label = t.Label.GetName()
 	}
-	if src := t.GetSource(); src != nil && src.Issue != nil && src.Issue.IsPullRequest() {
-		ev.SourcePR = src.Issue.GetNumber()
-		ev.SourceRepo = strings.ToLower(src.Issue.GetRepository().GetFullName())
+	if src := t.GetSource(); src != nil && src.Issue != nil {
+		if src.Issue.IsPullRequest() {
+			ev.SourcePR = src.Issue.GetNumber()
+			ev.SourceRepo = strings.ToLower(src.Issue.GetRepository().GetFullName())
+		} else {
+			ev.SourceIssue = src.Issue.GetNumber()
+		}
+		ev.SourceOpen = strings.EqualFold(src.Issue.GetState(), "open")
+		ev.SourceAuthor = src.Issue.GetUser().GetLogin()
 	}
 	actor := t.GetActor()
 	if actor == nil {

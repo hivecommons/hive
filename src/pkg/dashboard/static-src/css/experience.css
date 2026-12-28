@@ -8,6 +8,18 @@
   display: none !important;
 }
 
+/* A control tagged with a view level above the viewer's is not shown. The
+   script marks the same controls (.xp-control-hidden) on every status frame;
+   this rule is what hides one that was drawn in between (the left menu's
+   agent tree is redrawn every few seconds) and, with the level the boot
+   script puts on the document from the last visit (js/experience-boot.js),
+   what makes the first paint right (hivecommons/hive#27779). */
+html.xp-tier-beginner [data-ux-tier="intermediate"],
+html.xp-tier-beginner [data-ux-tier="advanced"],
+html.xp-tier-intermediate [data-ux-tier="advanced"] {
+  display: none !important;
+}
+
 /* The experience chip starts hidden until a status frame resolves a layer. */
 [id="oc-xp-tier"][hidden] {
   display: none !important;

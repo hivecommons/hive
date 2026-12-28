@@ -2309,7 +2309,7 @@ update();  // initial paint: copy block + branded UI in sync from first load
 <div class="ops-card ops-admin" id="ops-admin">
 <div class="ops-card-head"><span class="feed-dot"></span><h3>Operator admin controls</h3><span class="admin-badge" id="admin-role-badge"></span></div>
 <div class="admin-body">
-<p class="ops-note m-0">Mirrored from the Governor Hub configuration. Changes here write the same <code>Config.Hub.*</code> fields the Governor config dialog edits. Owner &amp; read-write only.</p>
+<p class="ops-note m-0">Mirrored from the Governor Hub configuration. Changes here write the same <code>Config.HubView().*</code> fields the Governor config dialog edits. Owner &amp; read-write only.</p>
 
 <div class="admin-section-grid">
 <section class="admin-section" aria-labelledby="admin-section-tokens">
@@ -2702,7 +2702,7 @@ It clears automatically when the period elapses. An operator can shorten or disa
 </span><!-- 7-day queue-depth trend (#persistent-history), hydrated by ccMetricsPoll --><span class="spark spark-inline" id="spark-queue" title="Ready-work queue depth, last 7 days (hourly)"></span>
 <!-- #queue-suspend-btn is the SAME logical control as the Management "Suspend
      contributions" switch (#admin-suspend-switch) — not a related toggle, the
-     identical Config.Hub.ContributeSuspended state surfaced a second place. Both
+     identical Config.HubView().ContributeSuspended state surfaced a second place. Both
      read/write through setContributeSuspended(), which is the single source of
      truth for the PUT + both render updates (see below). Hidden until initAdmin()
      resolves owner/read-write; a read viewer still sees the status pill next to it
@@ -5412,7 +5412,7 @@ function rel(ts){if(!ts)return '';var d=new Date(ts);if(isNaN(d))return '';var s
 // /api/config/governor/hub for read; requireContributorWrite blocks the
 // contributor endpoints), so hiding is UX, not the security boundary.
 var adminEnabled=false;
-var adminHub=null;      // last-loaded Config.Hub.* snapshot (contribute_* fields)
+var adminHub=null;      // last-loaded Config.HubView().* snapshot (contribute_* fields)
 var adminDirty=false;   // filter edits pending Save
 var adminGrantableAgentRoles=[];
 var adminAssignableAgentRoles=['outreach','quality','scanner'];
@@ -5597,7 +5597,7 @@ function ccRenderCooldownCount(){
   }
 }
 
-// Persist a subset of Config.Hub.* through the SAME endpoint the Governor Hub
+// Persist a subset of Config.HubView().* through the SAME endpoint the Governor Hub
 // dialog uses. Only the passed keys are sent; the handler ignores omitted fields.
 function adminDateTimeLocalToRFC3339(v){if(!v)return '';var d=new Date(v);return isNaN(d.getTime())?'':d.toISOString();}
 function adminRFC3339ToDateTimeLocal(v){if(!v)return '';var d=new Date(v);if(isNaN(d.getTime()))return '';var pad=function(n){return String(n).padStart(2,'0');};return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());}

@@ -43,7 +43,7 @@ const quarantineCooldownHours = 6
 const permanentFailureWeight = 3
 
 // cooldownEnabled reports whether post-completion cooldown gating is turned on
-// for this hive. It reads the operator toggle (Config.Hub.ContributeCooldownEnabled)
+// for this hive. It reads the operator toggle (Config.HubView().ContributeCooldownEnabled)
 // through the config resolver, which defaults to ENABLED when unset. A hub built
 // without a Config (direct-in-test construction) is treated as enabled so the
 // historical default behavior is preserved.
@@ -51,12 +51,12 @@ func (h *ContributeWSHub) cooldownEnabled() bool {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return true
 	}
-	return !h.simpleWorkflow() && h.server.deps.Config.Hub.IsContributeCooldownEnabled()
+	return !h.simpleWorkflow() && h.server.deps.Config.HubView().IsContributeCooldownEnabled()
 }
 
 func (h *ContributeWSHub) configuredNeedsDecisionLabel() string {
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		return h.server.deps.Config.Hub.ContributeNeedsDecisionLabelOrDefault()
+		return h.server.deps.Config.HubView().ContributeNeedsDecisionLabelOrDefault()
 	}
 	return (config.HubConfig{}).ContributeNeedsDecisionLabelOrDefault()
 }
@@ -71,7 +71,7 @@ func (h *ContributeWSHub) configuredOwnerActionNudge() time.Duration {
 }
 
 // configuredWithPRCooldown returns the operator-configured WITH-PR completion
-// cooldown duration. It reads Config.Hub.ContributeCooldownHoursOrDefault() —
+// cooldown duration. It reads Config.HubView().ContributeCooldownHoursOrDefault() —
 // which yields the 168h default when unset — and falls back to the
 // completedTaskCooldownHours const when no Config is present (tests). It does NOT
 // consider whether cooldown is enabled; callers gate on cooldownEnabled().
@@ -79,7 +79,7 @@ func (h *ContributeWSHub) configuredWithPRCooldown() time.Duration {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return completedTaskCooldownHours * time.Hour
 	}
-	return time.Duration(h.server.deps.Config.Hub.ContributeCooldownHoursOrDefault()) * time.Hour
+	return time.Duration(h.server.deps.Config.HubView().ContributeCooldownHoursOrDefault()) * time.Hour
 }
 
 // cooldownForLocked returns the cooldown duration to apply to key. Callers must

@@ -1211,6 +1211,9 @@ const (
 	RuleAdoptedPushRefused = "adopted-push-refused"
 )
 
+// ruleFixThenMerge is fixThenMerge's rule name.
+const ruleFixThenMerge = "fix-then-merge"
+
 // decideAdoptedByHive is the adopted-in-place branch of decidePR. The hive
 // owns the branch, so "send it back to its author" is wrong — the hive is
 // the author now. A reviewer requires_human or a head blocker becomes a
@@ -1513,7 +1516,7 @@ func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
 func fixThenMerge(in Input, fix []string) Decision {
 	text := strings.Join(fix, ", ") + "; keep the smallest reversible change, " + in.thenMerges()
 	return Decision{
-		Verdict: VerdictDirection, Rule: "fix-then-merge", Text: text,
+		Verdict: VerdictDirection, Rule: ruleFixThenMerge, Text: text,
 		Rationale: "the head is not mergeable yet; the direction names the fix and nothing else",
 		Actions:   []Action{decisionComment(text)},
 	}

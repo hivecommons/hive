@@ -255,7 +255,7 @@ func (h *ContributeWSHub) tierRateLimitReached(identity, tier string, now time.T
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return tierRateLimitHit{}
 	}
-	limits, ok := h.server.deps.Config.Hub.TierLimits[tier]
+	limits, ok := h.server.deps.Config.HubView().TierLimits[tier]
 	if !ok || (limits.MaxPerHour <= 0 && limits.MaxPerDay <= 0) {
 		return tierRateLimitHit{}
 	}
@@ -501,7 +501,7 @@ func (h *ContributeWSHub) resumeGateReason(c *ContributorConnection) string {
 		return taskUnavailableHubNotReady
 	}
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		if h.server.deps.Config.Hub.ContributeSuspended {
+		if h.server.deps.Config.HubView().ContributeSuspended {
 			return taskUnavailableContributionSuspended
 		}
 	}
@@ -541,7 +541,7 @@ func (h *ContributeWSHub) tierDisabled(tier string) bool {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return false
 	}
-	for _, dt := range h.server.deps.Config.Hub.DisabledTiers {
+	for _, dt := range h.server.deps.Config.HubView().DisabledTiers {
 		if dt == tier {
 			return true
 		}
@@ -750,7 +750,7 @@ func (h *ContributeWSHub) bestIssueRank(c *ContributorConnection) (unclaimedRank
 	}
 	var disabled []string
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		disabled = h.server.deps.Config.Hub.DisabledRepos
+		disabled = h.server.deps.Config.HubView().DisabledRepos
 	}
 	matcher := &ContributeWSHub{server: h.server}
 	best := unclaimedRank{}
@@ -826,7 +826,7 @@ func (h *ContributeWSHub) offerEvalTask(c *ContributorConnection, now time.Time)
 	// default false) gates the whole mode, on top of the contributor's own relay
 	// opt-in checked below: a hive that never asked for eval never offers it.
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil ||
-		!h.server.deps.Config.Hub.ContributeEvalEnabled {
+		!h.server.deps.Config.HubView().ContributeEvalEnabled {
 		return nil
 	}
 	c.mu.Lock()
@@ -986,7 +986,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			}
 		}
 	}
-	if h.server.deps != nil && h.server.deps.Config != nil && h.server.deps.Config.Hub.ContributeSuspended {
+	if h.server.deps != nil && h.server.deps.Config != nil && h.server.deps.Config.HubView().ContributeSuspended {
 		// #2546: the operator suspended the whole contribute queue. Previously this
 		// returned a bare nil and the contributor waited in silence, unable to tell
 		// "suspended" from "misconfigured" from "wedged". Send an explicit
@@ -1080,7 +1080,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// cap they hit. The daily assignment is recorded only once a task is actually
 	// shipped, at the task_assign site below.
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		if limits, ok := h.server.deps.Config.Hub.TierLimits[tier]; ok {
+		if limits, ok := h.server.deps.Config.HubView().TierLimits[tier]; ok {
 			if meterKey != "" && limits.MaxConcurrent > 0 && identityHolds[meterKey] >= limits.MaxConcurrent {
 				h.logger.Warn("[contribute-ws] refusing task: concurrency limit reached",
 					"username", identityOf(c), "tier", tier,
@@ -1171,12 +1171,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	var disabledRepos []string
 	var heldIssues map[string]struct{}
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		disabledRepos = h.server.deps.Config.Hub.DisabledRepos
+		disabledRepos = h.server.deps.Config.HubView().DisabledRepos
 		// Operator HOLD (#queue-hold): a manually-parked issue must never be offered,
 		// indefinitely, until the operator Resumes it. Built once per selectTask from
 		// the same canonical "%s#%d" keys the cooldown/active/failure checks use, so
 		// the exclusion cannot miss on a repo-name spelling mismatch (#2648).
-		heldIssues = queueHoldSet(h.server.deps.Config.Hub.ContributeQueueHold)
+		heldIssues = queueHoldSet(h.server.deps.Config.HubView().ContributeQueueHold)
 	}
 
 	// --- Collect the eligible candidates, then order them (#2390) ---------------
@@ -1806,7 +1806,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// Apply the title / author / label contribute filters: hive-wide
 			// first, then any full-repo override.
 			if h.server.deps != nil && h.server.deps.Config != nil {
-				hub := h.server.deps.Config.Hub
+				hub := h.server.deps.Config.HubView()
 				if !hub.EvaluateContributeFiltersFor(repo.Full, title, author, labels, issueAuthorTrustedFromMap(issue)).Admitted() {
 					filtered[filterConfigFilter]++
 					return
@@ -2054,7 +2054,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// sort ahead of all unpinned ones while their own relative order is the operator's.
 	var queueOrderIdx map[string]int
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		queueOrderIdx = queueOrderIndex(h.server.deps.Config.Hub.ContributeQueueOrder)
+		queueOrderIdx = queueOrderIndex(h.server.deps.Config.HubView().ContributeQueueOrder)
 	}
 	orderRank := func(c candidate) int {
 		if len(queueOrderIdx) == 0 {
@@ -2178,6 +2178,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				continue
 			}
 		}
+		blockedFor := assignGateBlockedTTL
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
 			// An ended hive task's draft is unfinished work, not fresh work
@@ -2207,6 +2208,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				reason = unfinishedDraftTakeoverReason(*draft)
 			default:
 				reason = unfinishedDraftFreshReason(*draft)
+				if !draft.QuietAt.IsZero() {
+					// Not refused any longer than the draft is too fresh.
+					blockedFor = min(blockedFor, max(time.Until(draft.QuietAt), 0))
+				}
 			}
 		}
 		if errors.Is(err, ghpkg.ErrNoGitHubClient) {
@@ -2228,7 +2233,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				"repo", cand.repoFull, "number", cand.number, "error", err)
 			continue
 		}
-		h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateBlockedTTL, reason)
+		h.markAssignBlocked(cand.ref.Key(), time.Now(), blockedFor, reason)
 		if liveGateFirst == "" {
 			liveGateFirst = reason
 		}

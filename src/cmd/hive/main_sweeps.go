@@ -1577,7 +1577,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		}
 		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 			t := cfg.AutoMerge.TrainPullRequest
-			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
 		}
 	}
 	return opts
@@ -2507,10 +2507,10 @@ const issueStageSyncTimeout = 2 * time.Minute
 // recheckSoakHubURL is the hub the soak triage probes, "" when this hive has
 // no hub (the probe then reads the spoke's own /api/version).
 func recheckSoakHubURL(cfg *config.Config) string {
-	if cfg == nil || !cfg.Hub.Enabled {
+	if cfg == nil || !cfg.HubView().Enabled {
 		return ""
 	}
-	return cfg.Hub.URL
+	return cfg.HubView().URL
 }
 
 // reconcileLedgerCoverRecords runs github.BackfillCoveredByLedger with the

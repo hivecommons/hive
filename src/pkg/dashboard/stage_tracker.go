@@ -671,9 +671,6 @@ type StageTrackerItem struct {
 	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
 	// person's decision stands on this issue, so the row does not ask.
 	decisionRecorded bool
-	// personClaimStall is how long a person's claim may go without a pull
-	// request before the row asks about it; 0 leaves the claimed stage's dwell.
-	personClaimStall time.Duration
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -1165,6 +1162,10 @@ type StageTrackerItem struct {
 	// became of it, and OperatorActionCount how many were recorded; the
 	// row's ✓ badge and its hover read these (operator_actions.go).
 	LastOperatorAction *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
+	// AutoAction is the newest step the hive took by itself on this head
+	// instead of asking a person: a send-back to rebase or to get CI green, a
+	// hand-back to the fix lane, or a CI re-run (simple_auto_action.go).
+	AutoAction *StageTrackerAutoAction `json:"auto_action,omitempty"`
 	// ActorKind says who produced the item's most recent recorded activity,
 	// human (a dashboard action) or clanker (a relay session holding the
 	// work), recorded from evidence, never guessed from the shared

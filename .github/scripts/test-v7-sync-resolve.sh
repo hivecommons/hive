@@ -398,6 +398,80 @@ case_changelog_fragments_kept() {
   ! grep -rqE '^(<<<<<<<|=======|>>>>>>>)' src .github CHANGELOG.md || { echo "markers remain"; return 1; }
 }
 
+# A fragment v6 both added and released since the last sync never existed on
+# v7, so there is no v7 copy to keep: the resolver must take it from v6's
+# history (#27408 lost 161 notes this way). One v6 dropped without releasing it
+# (a revert) and one v7 already released stay deleted.
+case_changelog_fragments_released_between_syncs() {
+  new_repo "$WORK/frag-between" && cd "$WORK/frag-between"
+  git checkout -q v6
+  mkdir -p changelog.d
+  echo "- fixed: first wording (#5)" > changelog.d/fixed-5-between.md
+  echo "- fixed: reverted on v6 (#6)" > changelog.d/fixed-6-reverted.md
+  echo "- fixed: v7 already released this (#7)" > changelog.d/fixed-7-v7released.md
+  git add -A && git commit -qm "v6 adds three fragments"
+  echo "- fixed: released wording (#5)" > changelog.d/fixed-5-between.md
+  git rm -q changelog.d/fixed-6-reverted.md
+  git add -A && git commit -qm "v6 rewords fixed-5 and reverts fixed-6"
+  # The release lands as a merge commit, like the release-gate PRs do.
+  git checkout -qb release-gate
+  git rm -q changelog.d/fixed-5-between.md changelog.d/fixed-7-v7released.md
+  echo "- v6 release" >> CHANGELOG.md
+  git add -A && git commit -qm "release v6"
+  git checkout -q v6
+  git merge -q --no-ff --no-edit release-gate
+  git checkout -q v7
+  mkdir -p changelog.d
+  echo "- fixed: v7 already released this (#7)" > changelog.d/fixed-7-v7released.md
+  git add -A && git commit -qm "v7 restores fixed-7"
+  git rm -q changelog.d/fixed-7-v7released.md
+  echo "- v7 release" >> CHANGELOG.md
+  git add -A && git commit -qm "release v7"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+
+  [ -f changelog.d/fixed-5-between.md ] \
+    || { echo "the fragment v6 added and released between syncs was not restored"; return 1; }
+  grep -qxF -- '- fixed: released wording (#5)' changelog.d/fixed-5-between.md \
+    || { echo "the restored fragment is not the text v6 released"; return 1; }
+  git ls-files --error-unmatch changelog.d/fixed-5-between.md >/dev/null \
+    || { echo "the restored fragment is not staged"; return 1; }
+  [ ! -e changelog.d/fixed-6-reverted.md ] \
+    || { echo "a fragment v6 dropped without releasing was restored"; return 1; }
+  [ ! -e changelog.d/fixed-7-v7released.md ] \
+    || { echo "the fragment v7's release consumed was resurrected"; return 1; }
+}
+
+# A sync can leave a v6 note out on purpose, because v7 does not carry the
+# fix yet (#27408 held back two). It is on the next merge base, so v6 releasing
+# it later must not bring it back: v7's release notes would claim the fix.
+case_changelog_fragment_held_back_stays_out() {
+  new_repo "$WORK/frag-held" && cd "$WORK/frag-held"
+  git checkout -q v6
+  mkdir -p changelog.d
+  echo "- fixed: held back on v7 (#8)" > changelog.d/fixed-8-held.md
+  git add -A && git commit -qm "v6 adds fixed-8"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+  git rm -q -f changelog.d/fixed-8-held.md
+  git commit -qm "sync v6, holding fixed-8 back"
+  git checkout -q v6
+  git rm -q changelog.d/fixed-8-held.md
+  echo "- v6 release" >> CHANGELOG.md
+  echo "// v6 edit" >> src/crux/agent/m.go
+  git add -A && git commit -qm "release v6"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+
+  [ ! -e changelog.d/fixed-8-held.md ] \
+    || { echo "a fragment the last sync held back was restored"; return 1; }
+}
+
+expect changelog-fragments-released-between-syncs ok case_changelog_fragments_released_between_syncs
+expect changelog-fragment-held-back-stays-out ok case_changelog_fragment_held_back_stays_out
+
 # v7 owns files beyond the import rewrite (the external-module adaptations).
 # When v6 edits the same regions the resolver must keep v7's side of those
 # conflict hunks instead of taking v6's, while v6's changes outside the

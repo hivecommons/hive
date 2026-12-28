@@ -64,6 +64,7 @@ js/auth-headers.js
 js/reader.js
 js/boot.js
 js/dashboard-prefs.js
+js/experience-boot.js
 js/section-boot.js
 js/form-factors.js
 js/skin-engine.js

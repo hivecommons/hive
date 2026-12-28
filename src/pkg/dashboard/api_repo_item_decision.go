@@ -223,6 +223,14 @@ func parseRepoItemSupersededBy(raw, defaultRepo string) (string, error) {
 	return fmt.Sprintf("%s/%s#%d", owner, name, n), nil
 }
 
+// What an approval answers on a base the hive lands with merge trains
+// (hivecommons/hive#27720).
+const (
+	repoItemStatusLandsWithTrain  = "approved-lands-with-merge-train"
+	repoItemOutcomeLandsWithTrain = "Approved, lands with the next merge train."
+	repoItemNextLandsWithTrain    = "Your approval is recorded. This pull request is in line for a merge train: the hive tests it together with the others that are ready, on a temporary branch, and merges exactly what was tested. If merge trains are switched off before then, the hive merges it from its ordinary queue."
+)
+
 type repoItemDecisionResponse struct {
 	OK       bool   `json:"ok"`
 	Repo     string `json:"repo"`
@@ -945,6 +953,14 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		s.invalidateStageTrackerForWebhook()
 		status := "queued-for-merge"
 		result := repoItemDecisionResult(repoFull, number, "pr", decision, comment, "", label, nil)
+		if queued.LandsWithTrain {
+			// The base is landed by merge trains: the approval is on record
+			// and the pull request rides the next train. Nothing was handed
+			// to another merger (hivecommons/hive#27720).
+			status = repoItemStatusLandsWithTrain
+			result.Outcome = repoItemOutcomeLandsWithTrain
+			result.Next = repoItemNextLandsWithTrain
+		}
 		var reporting []string
 		if event.ReportingError != "" {
 			reporting = append(reporting, event.ReportingError)

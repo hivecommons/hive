@@ -1348,18 +1348,31 @@ const delegatedParkLiftTimeout = 15 * time.Second
 // executeDelegatedDecision runs the allowed actions through the existing
 // GitHub helpers. It stops at the first failure and reports what landed.
 func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecision.Input, d delegatedecision.Decision, user string, mergerRole bool) (notes []string, execErr error) {
+	return s.executeDelegatedDecisionAs(ctx, in, d, user, mergerRole, false)
+}
+
+// executeDelegatedDecisionAs is executeDelegatedDecision. unattended says that
+// nobody pressed "Let hive decide": the hive carries out a step it may take by
+// itself (simple_auto_action.go) and user is the hive's own ID, which is not a
+// GitHub login. What it posts then names no requester and mentions nobody for
+// the decision; the ledger and audit entries still carry user.
+func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedecision.Input, d delegatedecision.Decision, user string, mergerRole, unattended bool) (notes []string, execErr error) {
 	client := s.deps.GHClient
 	repoFull, number := in.Repo, in.Number
 	hiveID := s.delegateHiveID()
 	marker := delegatedecision.Marker(hiveID)
 	commentOpts := s.delegatedCommentOptions(in)
+	requester := user
+	if unattended {
+		requester = ""
+	}
 	if in.Kind == delegatedecision.KindPR && d.Verdict == delegatedecision.VerdictDirection && d.Rule == delegatedecision.RuleAdoptedFixer {
 		// The relay routes by its own ownership check, stricter than
 		// in.AdoptedByHive: the comment promises the hive's fixer only when
 		// the relay will carry the direction to it.
 		commentOpts.HiveFixerConfirmed = client.PullRequestDirectionReachesHiveFixer(ctx, repoFull, number)
 	}
-	comment := delegatedecision.CommentBodyWith(d, hiveID, user, commentOpts)
+	comment := delegatedecision.CommentBodyWith(d, hiveID, requester, commentOpts)
 	if d.Verdict == delegatedecision.VerdictRefused {
 		return append(notes, "refused: "+d.Rationale), nil
 	}
@@ -1463,7 +1476,7 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 				// push the branch, else to the contributor's hive. The record is
 				// marked as the delegate's, so a trusted approval of the head
 				// after it supersedes it on every lane (foldRecordedDecision).
-				if event, err := client.RecordOperatorPullRequestDecisionWith(ctx, repoFull, number, user, d.Text, repoItemDecisionChangeRequests(), ghpkg.PullRequestDecisionOptions{Delegated: true}); err != nil && !errors.Is(err, ghpkg.ErrPullRequestNotHiveAuthored) {
+				if event, err := client.RecordOperatorPullRequestDecisionWith(ctx, repoFull, number, user, d.Text, repoItemDecisionChangeRequests(), ghpkg.PullRequestDecisionOptions{Delegated: true, Unattended: unattended}); err != nil && !errors.Is(err, ghpkg.ErrPullRequestNotHiveAuthored) {
 					return notes, fmt.Errorf("recording PR direction: %w", err)
 				} else if err == nil {
 					switch {

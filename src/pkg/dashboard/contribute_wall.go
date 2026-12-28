@@ -184,8 +184,8 @@ func (s *Server) contributeWallStore() *contributeWallStore {
 }
 
 func (s *Server) wallRetentionDays() int {
-	if s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.ContributeWallRetentionDays > 0 {
-		n := s.deps.Config.Hub.ContributeWallRetentionDays
+	if s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().ContributeWallRetentionDays > 0 {
+		n := s.deps.Config.HubView().ContributeWallRetentionDays
 		if n > contributeWallMaxRetentionDays {
 			return contributeWallMaxRetentionDays
 		}
@@ -195,7 +195,7 @@ func (s *Server) wallRetentionDays() int {
 }
 
 func (s *Server) wallEnabled() bool {
-	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.ContributeWallEnabled
+	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().ContributeWallEnabled
 }
 
 func wallNow() time.Time { return time.Now().UTC() }

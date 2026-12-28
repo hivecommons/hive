@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Server) handleSnapshotAPI(w http.ResponseWriter, r *http.Request) {
-	if s.deps == nil || s.deps.Config == nil || !s.deps.Config.Hub.AutoSnapshot {
+	if s.deps == nil || s.deps.Config == nil || !s.deps.Config.HubView().AutoSnapshot {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"snapshots not enabled"}`))
@@ -43,12 +43,12 @@ func (s *Server) handleSnapshotFrameAncestors(w http.ResponseWriter, r *http.Req
 
 func (s *Server) handleSnapshotPage(w http.ResponseWriter, r *http.Request) {
 	hubURL := "https://hive.hivecommons.dev"
-	if s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.URL != "" {
-		hubURL = s.deps.Config.Hub.URL
+	if s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().URL != "" {
+		hubURL = s.deps.Config.HubView().URL
 	}
 
 	cfg := s.deps.Config
-	if s.deps == nil || cfg == nil || !cfg.Hub.AutoSnapshot {
+	if s.deps == nil || cfg == nil || !cfg.HubView().AutoSnapshot {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="3;url=%s"><title>Hive</title>
 <style>body{font-family:system-ui,sans-serif;background:#0a0a0a;color:#e0e0e0;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0}
@@ -68,7 +68,7 @@ func (s *Server) handleSnapshotPage(w http.ResponseWriter, r *http.Request) {
 	snapDir := s.snapshotDirOrDefault()
 	snapshotFile := filepath.Join(snapDir, fmt.Sprintf("snapshot-%s.html", mode))
 	info, err := os.Stat(snapshotFile)
-	intervalMin := cfg.Hub.SnapshotIntervalMin
+	intervalMin := cfg.HubView().SnapshotIntervalMin
 	if intervalMin < config.MinSnapshotIntervalMin {
 		intervalMin = config.DefaultSnapshotIntervalMin
 	}
@@ -99,7 +99,7 @@ func (s *Server) handleSnapshotPage(w http.ResponseWriter, r *http.Request) {
 	html := string(data)
 	dashURL := ""
 	if s.deps != nil && s.deps.Config != nil {
-		dashURL = s.deps.Config.Hub.DashboardURL
+		dashURL = s.deps.Config.HubView().DashboardURL
 	}
 	if dashURL != "" {
 		html = strings.ReplaceAll(html, `href="`+dashURL, `href="/snapshot`)

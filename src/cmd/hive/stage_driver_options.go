@@ -280,7 +280,8 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 }
 
 // ciRerunPolicyFunc reads auto_merge.ci_rerun.* through cfg on every call. The
-// "nothing to change" heads come from the dashboard's lane ledger.
+// "nothing to change" heads come from the dashboard's lane ledger, the heads
+// whose red checks were all cut off from its pull request listing.
 func ciRerunPolicyFunc(cfg *config.Config) func() automerge.CIRerunPolicy {
 	return func() automerge.CIRerunPolicy {
 		if cfg == nil {
@@ -293,6 +294,8 @@ func ciRerunPolicyFunc(cfg *config.Config) func() automerge.CIRerunPolicy {
 			MaxPerHead:               c.EffectiveMaxPerHead(),
 			RequiredCheckReportGrace: c.EffectiveRequiredCheckReportGrace(),
 			NoChangeReported:         github.NoChangeReportedAt,
+			CutOff:                   c.CutOffIsEnabled(),
+			CutOffReported:           github.CutOffReportedAt,
 		}
 	}
 }

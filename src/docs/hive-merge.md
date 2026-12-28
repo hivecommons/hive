@@ -2681,9 +2681,86 @@ would merge on those labels within the minute and void the train
 ([#27654](https://github.com/hivecommons/hive/issues/27654)). A push or a merge by a
 person or another bot is outside its control and voids the train, and so
 does a person's own merge from the dashboard; a person's `/lgtm` and
-`/approve` still let Tide merge. The merge relay is held back
+`/approve` still let Tide merge until its query excludes
+`lands-with-merge-train` (below). The merge relay is held back
 for members only: when it merges another pull request on the same base, the
 base moves and the train is rebuilt.
+
+**Keeping Tide off the train's pull requests**
+([#27720](https://github.com/hivecommons/hive/issues/27720)). On a
+repository Prow Tide merges, an approval used to write `lgtm` and `approved`,
+Tide merged the pull request by itself within the minute, the base moved and
+the open train was thrown away. The hive now marks the pull requests it will
+land with one label, `lands-with-merge-train`, and that label is the only
+thing the rest of the hive reads:
+
+- **Who wears it.** A pull request on a base the hive lands with trains,
+  that the hive may label, and that is ready to merge (stage 080, 095 or 100,
+  with no hold, needs-human or human-merge label), a member of the open
+  train, or the train pull request itself. "May label" is the write-back
+  gate's answer for a stage label on that pull request: the hive's own pull
+  requests, and others only where the gate allows (for example with the
+  opt-in label).
+- **A pull request the hive may not label keeps the old path.** It wears no
+  label, is never seated in a train (`hold-label-not-allowed`), and an
+  approval of it writes `lgtm` and `approved` as before.
+- **An approval of a pull request in line.** When the pull request wears the
+  label and the base is still landed by trains, the approval is recorded and
+  writes the hive's queue label but not `approved`, the second label Tide
+  needs. The answer reads "Approved, lands with the next merge train." Any
+  other pull request is approved exactly as before, so a pull request whose
+  merge is a person's (a breaking title, `needs-owner-merge`, a human-merge
+  path) is never left with an approval nothing acts on.
+- **Taking it off is never refused.** The hive only puts the label where the
+  gate allows, and may always remove it: when the pull request leaves the
+  merge stages, when the base is no longer landed by trains (the setting is
+  off, or the base cools down), and when the repository's lanes stop because
+  its auto-merge is off. An approval removes a label it finds on a base no
+  train lands, then labels for Tide.
+- **The engine's word expires.** The engine reports on every lane pass
+  whether it lands a base with trains. A report older than 15 minutes is not
+  believed: after a restart before the first lane pass, with the lanes
+  stopped or the hive paused, approvals take the old path.
+- **Tide's query has to list the label** under `missingLabels` in the Prow
+  configuration. Until it does, the label keeps Tide off nothing; the
+  approval rule above works without it.
+- The Prow self-satisfaction pass skips a pull request that wears the label.
+- One lane pass makes at most 20 additions and 20 removals.
+
+The label is not one of the `do-not-merge/*` family on purpose: the hive
+reads every label of that family as a person's hold and would park the pull
+request it is trying to land.
+
+**What still voids a train.** Any merge into the base by something other
+than the train: a pull request the hive may not label that Tide merges on
+its labels (on a repository where the hive writes no labels on pull requests
+it did not author, that is every such pull request); a person's `/lgtm` and
+`/approve` on a pull request not in line; a person's own merge on GitHub or
+from the dashboard; and, until Tide's query lists the label, a person's
+`/lgtm` and `/approve` on a pull request in line. On a base where most
+merges are of pull requests the hive may not label, a train may never
+finish.
+
+**Not yet seen working.** On the hive's own repository no train pull request
+has been landed yet: the last step, the hive merging the train pull request
+through the REST API with a merge commit pinned to its head, has run only in
+tests.
+
+**A member whose checks are only running again.** A label written to a
+member re-runs its label-triggered checks for about a minute. On the commit
+the train carries that is a wait, not a loss: the train stays open and
+merges nothing until the member is green again. The wait is
+`member_wait` (default 10 minutes), short because every other merge on the
+base waits behind an open train; past it the member leaves, the train is
+closed with a comment and built again without it, and the base is not put
+in a cooldown.
+
+**Every close says why.** A train pull request the hive closes without
+merging gets one comment first: a check that failed, by name; a member that
+was merged or closed elsewhere, got a new commit, was put on hold, was asked
+for changes or stayed busy; the base moved; the checks did not finish in
+time; or merge trains were switched off for the base, in which case the open
+train is closed and its members go back to merging one at a time.
 
 **Title and body.** The title starts with the weightiest type among the
 members' own titles (breaking, feature, fix, docs, other) and gives their
@@ -2698,7 +2775,17 @@ members close their issues.
   halved, rebuilt and retested, about log2(k) builds per broken batch —
   until one member fails alone. That member leaves the train with
   `required-check-failing:<check>` and is not tested again at the same
-  head; the rest re-form. After `max_builds` (default 8) builds the train
+  head; the rest re-form. When the front half passes and merges and the
+  other half is one pull request, that one is the culprit without another
+  build: the tree that failed is the new base plus it. A culprit gets a
+  comment that names the check and the train, and no lane seats that commit
+  in a train again; a new commit puts it back in line
+  ([#27720](https://github.com/hivecommons/hive/issues/27720)). Where the
+  write-back gate keeps the hive off the culprit's pull request, the train
+  pull request carries the comment and names it; when neither can be
+  written, the commit is not kept out. The hive
+  starts splitting once every check of the train has finished, not at the
+  first red one. After `max_builds` (default 8) builds the train
   gives the base back to the one-front-at-a-time drain for an hour.
 - An outside merge that moves the base voids the proof; the train pull
   request is closed and rebuilt from the new tip. The branch's own tip is
@@ -2726,7 +2813,7 @@ bound to a pull request's own number or author (a number-bound changelog
 guard, a DCO gate that does not exclude the App's merge commits) cannot
 use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
-left for a person or closes when its checks fail.
+closed with a comment that says so.
 
 **Why was none built?** Each lane pass logs one INFO line per base the
 setting covers, `train pull request: pass`, with `served` and
@@ -2749,8 +2836,9 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.max_builds` | `8` | Builds (bisection included) one train may spend before the base drains one front at a time. |
 | `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
 | `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
+| `auto_merge.train_pull_request.member_wait` | `10m` | How long an open train waits for a member whose own checks are running again, before it is rebuilt without that member. |
 
-**Turning it on.** The seven settings can be changed without editing
+**Turning it on.** The eight settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
 pull request**, or through the owner-only settings API. The toggle reads
@@ -3011,8 +3099,11 @@ A PR is labelled only when all of these hold:
 - it is older than the soak, and its current head is too, so a new push
   re-arms the pass only after another soak;
 - no [train pull request](#the-train-pull-request-one-pull-request-lands-a-train)
-  is open on its base: a merge by Tide would void the train that is being
-  tested ([#27654](https://github.com/hivecommons/hive/issues/27654));
+  is open on its base, and it is not in line for one (it does not wear
+  `lands-with-merge-train` on a base the hive lands with trains): a merge by
+  Tide would void the train
+  ([#27654](https://github.com/hivecommons/hive/issues/27654),
+  [#27720](https://github.com/hivecommons/hive/issues/27720));
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
 
 The write is recorded under the `self_satisfy_approval` write-back kind and
@@ -3619,11 +3710,18 @@ only runs for PRs that passed every other gate of their lane.
 **An unfinished optional run blocks the merge, and the hive can re-run it.** A
 run that ended `cancelled` or `timed_out` never said the head is good, so with
 `block_on_failed_runs` on it holds the merge even when every required check is
-green. By default a person re-runs it. With `auto_merge.ci_rerun.enabled: true`
-the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
-through the Actions API, at most
+green. By default the stage pass re-runs a `timed_out` run, and any `stale` run
+on the same head, through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
-attempt, so a restart does not reset it). Turn it on under
+attempt, so a restart does not reset it). Nobody asked for that re-run, so on a
+pull request the hive did not open the write-back gate wants the review opt-in
+label. A person re-runs it instead where
+`auto_merge.ci_rerun.enabled` is `false`, or where it is not set and
+`auto_merge.ci_rerun.before_asking` is `false`.
+
+`auto_merge.ci_rerun.enabled: true` turns on the other re-runs described below
+(a run that never got a runner, another bot's red pull request) and parks a pull
+request whose re-run was refused or did not help. Turn it on under
 **Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
@@ -3640,15 +3738,78 @@ a paused repository, the repository mode and `own_only` still decide. Only runs
 that already ran on the head and ended `failure`, `timed_out` or `stale` are
 restarted: a run that waits for a maintainer's approval is never started this
 way, so a fork's first run stays a maintainer's to approve. A cancelled run is
-left alone. Once the re-runs are spent the pull request is parked with the run
-named, as below.
+re-run only when it was cut off: a job of it ran and GitHub's own annotation
+on it says it was stopped under it (`The operation was canceled.`, or the job
+time limit's sentence), every cancelled job's annotations were read, and none
+says that a person, an app or a newer run of its concurrency group cancelled it
+(`The run was canceled by @<login>.`, `Canceling since a higher priority
+waiting request for <group> exists`). A cancel somebody chose stands, and so
+does a cancel nothing explains: no job started, or no annotation says why. Once the re-runs are spent
+the pull request is parked with the run named, as below.
+
+**The hive does not ask for a step it may take itself.** Before a pull request
+is parked for its owner, the hive works out what **Let hive decide** would
+answer. Where that answer is one of four steps that approve nothing and can be
+undone, it takes the step and does not ask:
+
+1. Re-run CI that ended without a verdict. When every red run on a head ended
+   `timed_out` or `stale`, or `cancelled` without anybody having chosen to
+   cancel it, and none ended `failure`, nothing on the head is a worker's or the
+   author's to fix. The stage pass re-runs those runs, at most `max_per_head`
+   times per run, with nobody asking. Nobody asked, so the write-back gate
+   applies as for any CI re-run: on a pull request the hive did not open it
+   wants the review opt-in label. The same goes for an optional run that timed
+   out. A head that is still red afterwards is left the red head it was; it is
+   not parked by this re-run.
+2. Send the pull request back to be rebased onto its base.
+3. Send it back to get CI green.
+4. Hand the hive's own pull request, or one it adopted in place, back to its
+   fix lane with the rest of its fix list.
+
+Steps 2 to 4 are taken where the simple workflow would otherwise put
+`needs-human` on the pull request (see
+[When a worker cannot act](simple-workflow.md#when-a-worker-cannot-act)), at
+most `max_per_head` times on one head. After that the owner is asked, as
+before. Never taken this way: an approval, a merge, a close, an adoption,
+clearing a security flag, lifting a hold or a park label, a plan that keeps the
+park for a person (owner-only, person-only, a recommendation), and anything on
+a pull request that carries `hold`, `needs-human`, `needs-owner`,
+`decision-needed`, `human-only`, a needs-decision stage label or a
+`do-not-merge` label. A send-back moves the pull request's stage label to the
+fixing stage, as a person's send-back does; no other label changes. The step is
+a write nobody asked for, so the write-back gate decides: the hive's own pull
+request, or one it adopted in place, is its own item, and any other needs what
+the gate asks of a needs-decision note (`needs_decision_comment`: the level and
+the review opt-in label, unless the repository's mode is `full`); a repository
+whose mode allows no comment gets none. The step is counted in the operator
+action ledger before it is taken, and is not taken when that write fails. What
+it posts says the hive decided with nobody asked and mentions nobody for it.
+Where a worker reported that the head only needs a re-run and GitHub refuses
+the hive that re-run (the App has no Actions write), nothing is sent back: the
+owner is asked, because only a person can re-run it. Each step is in the audit log as
+`hive_auto_action`, a send-back is also in the pull request's operator action
+history as the hive's own *Let hive decide*, and the row carries the newest one
+as `auto_action`. `auto_merge.ci_rerun.before_asking: false` switches steps 2
+to 4 off, and step 1 where `auto_merge.ci_rerun.enabled` is not `true`
+(`ci_rerun_before_asking` in `PUT /api/config/auto-merge` and in the admin
+MCP's `auto_merge.update`). With `enabled: true` one part of step 1 stays on
+whatever `before_asking` says: the re-run of an optional run that timed out,
+with any `stale` run beside it, which `enabled: true` turns on by itself and
+which parks the pull request with the run named once its re-runs are spent. To
+have no re-run that nobody asked for, set `enabled` to `false` or leave it
+unset with `before_asking: false`. `auto_merge.ci_rerun.enabled: false` stops
+every part of step 1.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
-that timed out or never got a runner (not on the `no_work_needed` path, which
-leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
-but only when GitHub's annotation on every cancelled job says the job exceeded
+that timed out or never got a runner (not on the `no_work_needed` path or a head
+whose every red run was cut off, which go by the cut-off rule above), the hive
+re-runs it like a `timed_out` one, but only when GitHub's annotation on every cancelled job says the job exceeded
 its maximum execution time *and* the job ran at least the `timeout-minutes` its
-workflow gives it. A person's cancel or a concurrency group leaves no such
+workflow gives it. A job whose `timeout-minutes` is an expression rather than a
+plain number (`timeout-minutes: ${{ matrix.timeout }}`) cannot be read, so a
+run of that job stays with a person as well; only that job is given up on, and
+the workflow's other jobs keep their limits, so runs without it are still
+re-run. A person's cancel or a concurrency group leaves no such
 annotation, and a job's own code can print one with the same words, but it
 cannot stretch the span GitHub records for the job without limit: the runner
 enforces `timeout-minutes`, and a person's cancel stops a job before its limit
@@ -3657,14 +3818,17 @@ through GitHub's cancellation grace period (about five minutes), which the
 recorded span includes. A forged annotation therefore passes only when a
 person's cancel lands inside that window of the limit, and the re-run budget
 caps what even that can cost. So that a person's cancel stands, every other
-cancelled run is left alone, and once only those hold the head back the pull
-request is parked at 085 as
+cancelled run is left alone, and with `auto_merge.ci_rerun.enabled: true`, once
+only those hold the head back, the pull request is parked at 085 as
 `ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
 *required* check on an approved head (`check-cancelled:rerun`) is not governed
 by this switch.
 
 While a re-run is going the row reads *CI · re-running a check* in the Activity
-Monitor (`ci-rerun:running`). If the
+Monitor (`ci-rerun:running`). What follows applies with
+`auto_merge.ci_rerun.enabled: true` and to a head a worker called "nothing to
+change"; after a re-run only `before_asking` allows, the row stays the red head
+or unfinished run it was. If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most

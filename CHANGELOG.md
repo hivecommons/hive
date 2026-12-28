@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.459.1)
+
+### Changed
+
+- A person's claim on an issue (a `/claim` comment, a self-assignment, a hand-applied `hive/claimed-by-human`, the dashboard or `hivectl`) is now released by the same limit as a worker's, `governor.claims.no_evidence_release_s` (30 minutes by default): with no comment, commit or pull request by the claimant inside the window the hive releases the claim, removes the claimant's own assignment, posts one plain comment and returns the issue to Actionable, and the row no longer asks "Release it?" ([#27689](https://github.com/hivecommons/hive/pull/27689)). A released claim stays released: the old comment, assignment or label no longer counts for any reader, and a new `/claim` claims again. An open pull request by the claimant keeps the claim, also one that only refers to the issue or that links an issue this one is blocked on, and claims already held when a hive gets the rule start their 30 minutes then, so none is released for silence before the upgrade.
+- The hive no longer asks the owner for a step it may take itself: it re-runs CI that was cut off (cancelled with nobody having chosen to cancel it, timed out or stale) with no worker asking, and where **Let hive decide** would only send a pull request back to be rebased or to get CI green it does that instead of putting `needs-human` on it, at most `auto_merge.ci_rerun.max_per_head` times per head. Each step is in the audit log and on the row as `auto_action`; `auto_merge.ci_rerun.before_asking: false` restores asking every time. A cancelled run is re-run only where GitHub's own annotations show it was cut off and name nobody who cancelled it, each step passes the write-back gate and is counted before it is taken, and where GitHub refuses the hive a re-run (the App lacks Actions write) the owner is still asked, since only a person can re-run.
+
+## 2026-12-28 (v6.459.0)
+
+### Added
+
+- A worker's report that "this needs doing and I may not do it" is now a step the hive takes at once instead of a block waiting on a person ([#27719](https://github.com/hivecommons/hive/issues/27719)). An owner-action block whose reason names one of the hive's own automatic steps — re-running a failed, cancelled or timed-out CI job, updating the head from its base, opening the pull request for a branch a worker pushed, re-offering the issue to a worker that has the permission — is lifted by the blocked sweep performing the step itself on the issue's covering pull request, bounded (GitHub's own run_attempt caps re-runs, update-branch refuses an up-to-date branch, and a run awaiting a maintainer's approval is never approved, so an untrusted author's held first run stays a person's), with one note on the issue recording what was done. Workers can name the step directly with a `<!-- hive:request step=rerun-ci|rebase|open-pr-from-branch|redispatch branch=<branch> -->` marker on the first line of their blocked comment (read only when it belongs to the current block and comes from the hive's own accounts, a trusted author or a known contributor), and the assignment prompt tells them to; the contributor relay keeps such a verdict on the `blocked` path instead of `needs-human`, so the sweep — not a person — answers it. The step must be all the report asks for; the covering pull request must close the issue and come from a trusted author or known contributor; and a pull request is opened only from an unprotected branch that names the issue and that the asking account itself pushed within the last day. Only what a person must physically do or decide — a secret, a certificate, a real call, a submission to an outside service — keeps the owner-action block.
+
+### Changed
+
+- The hive can now ask a person for a decision in five cases only (a security flag on a ready pull request, an outside contributor's ready pull request, issue triage, a choice the hive proposed, a pull request of a kind it may not merge) and handles everything else itself or reports it as stuck; the activity monitor shows a one-line health summary and each row offers two buttons and a three-entry menu. One rule (`pkg/askpolicy`, settings under `decisions.one_rule`) decides. It ships reporting only (`mode: report`, sweep `dry-run`): set `decisions.one_rule.mode: enforce` to turn it on, after which a one-time sweep can lift the hive's own `needs-human` where the rule does not ask. See `src/docs/one-decision-rule.md` ([#27691](https://github.com/hivecommons/hive/issues/27691)).
+
+### Fixed
+
+- In the simple workflow, an issue kept back because its worker turns are spent now says so, instead of showing a failure cooldown with an end time that passes while the issue is still offered to nobody ([#27715](https://github.com/hivecommons/hive/issues/27715)).
+- The hub settings block is no longer read by the contributor hub's background loops while a handler or a heartbeat callback writes it: writers change it in one step under a lock, two writers cannot lose each other's change, and readers take a whole copy (hivecommons/hive#27732).
+
+## 2026-12-28 (v6.458.0)
+
+### Added
+
+- **"All agents" lists the Clanker sessions that run on tasks, and folds into three sections with a heading per person** ([#27652](https://github.com/hivecommons/hive/issues/27652)). A contributor session that connects without a role takes whatever task the hive offers, but it had no row anywhere in the left menu. The list is now a tree with a count on every heading: Hive agents, ClankeRs as agents and ClankeRs with tasks, the last two grouped under each person's avatar and login, with the task sessions drawn by the same row as the role instances ("task" where the role goes, the held item where the work goes). Every heading folds and remembers its state, a person with more than 12 instances starts folded and builds no rows until opened, the Producers, Drainers, Checkers and Paused chips apply to the whole tree, and rows that did not change stay in place on each poll. `/api/status` carries the sessions as `clankerTaskAgents` and `GET /api/clankers/roster` as `task_agents` with `task_count`.
+
+### Changed
+
+- Every dashboard section is now a box of a fixed height whose content scrolls inside it, with a drag bar on its bottom edge to resize it (kept per browser), so data loading, growing, shrinking or failing no longer moves the page, and a reload for any reason (browser, restart, upgrade) returns to the same scroll position, the same place inside each section and the same Activity Monitor row ([#27640](https://github.com/hivecommons/hive/issues/27640)).
+
+### Fixed
+
+- Settings no longer shows "Configuration saved" for a change that was not stored: every settings write is answered as an error unless it was read back from the config file the hive starts from, a save is refused while the hive is restarting or another instance is running, and the page reads the settings back after each save and names what was not saved. Turning log compression off in Settings now survives a restart (hivecommons/hive#27678).
+- The rule every kick carries against finding work with `gh search` now says that a keyword search for an existing issue or PR before filing one is allowed unless the agent's policy forbids it, so trajectory review no longer has a reason to pause an agent for a duplicate check its own policy asks for. ([#27722](https://github.com/hivecommons/hive/issues/27722))
+- A worker repairing what a reviewer asked for keeps its task and push key when the pull request's checks finish, instead of being dropped while a second worker gets the same commit ([#27737](https://github.com/hivecommons/hive/issues/27737)).
+
 ## 2026-12-28 (v6.457.0)
 
 ### Added

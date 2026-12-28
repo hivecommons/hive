@@ -396,6 +396,9 @@ type Ledger struct {
 	// handedBack holds the last person's claim an owner ended by hand per issue
 	// key (handed_back.go).
 	handedBack map[string]HandedBack
+	// personRuleSince is when the no-evidence rule first judged a person's
+	// claim on this ledger (handed_back.go).
+	personRuleSince time.Time
 	// attempts holds every agent claim per issue key, oldest first, pruned
 	// after AttemptRetention.
 	attempts map[string][]Attempt
@@ -1602,6 +1605,9 @@ type persisted struct {
 	Trail map[string][]TrailEntry `json:"trail,omitempty"`
 	// HandedBack carries the person's claims an owner ended by hand.
 	HandedBack map[string]HandedBack `json:"handed_back,omitempty"`
+	// PersonRuleSince is when the no-evidence rule first judged a person's
+	// claim (PersonRuleStart); absent while it never has, or is off.
+	PersonRuleSince *time.Time `json:"person_rule_since,omitempty"`
 }
 
 const persistVersion = 1
@@ -1655,6 +1661,9 @@ func (l *Ledger) load() error {
 	for k, h := range p.HandedBack {
 		l.handedBack[k] = h
 	}
+	if p.PersonRuleSince != nil {
+		l.personRuleSince = *p.PersonRuleSince
+	}
 	return nil
 }
 
@@ -1685,6 +1694,10 @@ func (l *Ledger) saveLocked() error {
 	}
 	if len(l.handedBack) > 0 {
 		p.HandedBack = l.handedBack
+	}
+	if !l.personRuleSince.IsZero() {
+		since := l.personRuleSince
+		p.PersonRuleSince = &since
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
