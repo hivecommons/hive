@@ -29,6 +29,13 @@ build_prompt acme/widget 8 "a title" "" scanner rework_author_owned`
 			t.Errorf("the worker's prompt does not say %q", want)
 		}
 	}
+	// Only the hive's or the worker's own draft; never one a person holds.
+	limits := []string{"another author's draft", "sentinel-alert", "needs-human", "hive:draft-first", "hive:factcheck"}
+	for _, want := range limits {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the worker's prompt does not name the limit %q", want)
+		}
+	}
 	if strings.Contains(prompt, "command not found") {
 		t.Error("the prompt text is run as a shell command")
 	}
@@ -39,6 +46,11 @@ build_prompt acme/widget 8 "a title" "" scanner rework_author_owned`
 		}
 		if !strings.Contains(string(data), rule) {
 			t.Errorf("%s does not say %q", path, rule)
+		}
+		for _, want := range limits {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s does not name the limit %q", path, want)
+			}
 		}
 	}
 }

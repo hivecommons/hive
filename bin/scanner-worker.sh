@@ -1260,18 +1260,29 @@ Hard rules:
     a short sentence naming what is still owed to the Outcome file named
     above and stop. The hive hands the row to a worker or relay that can
     push it, so write the sentence for a reader who has not seen this turn.
-- A finished draft needs no push. When the item is a draft pull request in the
-  target repository, its current head has every change the issue asks for, and
-  all that is missing is its description or the ready-for-review mark, finish it
-  even when you may not push:
+- A finished draft needs no push. This rule covers only a draft pull request in
+  the target repository that the hive's App or this contributor identity opened;
+  check its author first. When its current head has every change the issue asks
+  for, and all that is missing is its description or the ready-for-review mark,
+  finish it even when you may not push:
   - Take every result from a finished CI run on the current head, and read it in
     that run's job logs. Never copy a result you did not check there.
   - Add the missing section with gh pr edit <n> --repo <owner/repo> --body-file
     <file>. Keep the rest of the description.
   - Then run gh pr ready <n> --repo <owner/repo>, write nothing to the Outcome
     file and stop.
-  - Use not_writable only when a change to the branch is still missing, or when
-    one of these two commands is refused. Name that command in the sentence.
+  - Leave another author's draft alone, however complete it looks: do not edit
+    its description and do not mark it ready. Its author decides when it is
+    ready. Report not_writable and name what is still owed.
+  - Leave the draft as it is, whoever opened it, when it carries sentinel-alert,
+    needs-human, a hold label or a do-not-merge label (do-not-merge/work-in-progress
+    is on every draft and does not count), when its body has the
+    <!-- hive:draft-first --> marker, or when it is an analysis or report that
+    the hive fact-checks (a review or comment has a hive:factcheck marker, or the
+    repository asks for that check). A person or the hive marks those ready.
+  - Otherwise use not_writable only when a change to the branch is still missing,
+    or when one of these two commands is refused. Name that command in the
+    sentence.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
