@@ -258,9 +258,9 @@ func (rec noWorkVerdictRecord) issueFinding() string {
 	switch {
 	case rec.Blocked:
 		if note == "" {
-			return "A worker says this issue is blocked. Say what to do next, or close it?"
+			return "A worker says this issue is blocked. Say what to do next."
 		}
-		return "A worker says this issue is blocked: " + note + ". Say what to do next, or close it?"
+		return "A worker says this issue is blocked: " + note + ". Say what to do next."
 	case rec.NeedsDecision:
 		if note == "" {
 			return "A worker says a person has to decide the next step."
@@ -304,6 +304,15 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	}
 	login, _, _ := strings.Cut(holder, "#")
 	reason := strings.TrimSpace(req.Reason)
+	if outcome == completionVerdictNoWorkNeeded && isWorkerFailureReport(reason) {
+		// The worker's own failure, not a finding about the issue: a turn that
+		// left no pull request, and the hive opens one for a branch it pushed
+		// (hivecommons/hive#27695).
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: req.Number}.Key(), login, reason, "")
+		go s.contributeHub.openPushedBranchPR(repo, req.Number, login, time.Time{})
+		s.laneSnapshots().invalidate()
+		return map[string]any{"outcome": completionVerdictIdle}
+	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
 		// reporterProven=true: the release endpoint resolved this login with
@@ -395,7 +404,7 @@ func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
 	if last != "" {
 		text += " The last one said: " + last + "."
 	}
-	return text + " Say what to do next, or close it?"
+	return text + " Say what to do next."
 }
 
 // simpleKeepUnmoved keeps that sentence for the row while the owner is asked.

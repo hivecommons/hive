@@ -68,3 +68,48 @@ func TestClaimEvidence_CommitOnTheIssuesDraft(t *testing.T) {
 		})
 	}
 }
+
+// A push to a branch with no pull request leaves nothing on the issue either
+// (hivecommons/hive#27695): the claim lapsed while its holder still worked.
+func TestClaimEvidence_PushedBranchWithoutAPullRequest(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	for _, tc := range []struct {
+		name, ref, actor string
+		age              time.Duration
+		status, released int
+	}{
+		{name: "holder pushed", ref: "fix/27620-row", actor: "Worker", age: 5 * time.Minute, status: http.StatusOK},
+		{name: "pushed with the hive's token", ref: "fix/27620-row", actor: "hive-test[bot]", age: 5 * time.Minute, status: http.StatusOK},
+		{name: "pushes could not be read", status: http.StatusInternalServerError},
+		{name: "another issue's branch", ref: "fix/27621-row", actor: "worker", age: 5 * time.Minute, status: http.StatusOK, released: 1},
+		{name: "someone else pushed", ref: "fix/27620-row", actor: "bystander", age: 5 * time.Minute, status: http.StatusOK, released: 1},
+		{name: "the push is older than the window", ref: "fix/27620-row", actor: "worker", age: window + 30*time.Second, status: http.StatusOK, released: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0.Add(window + time.Minute)
+			hub, s, _, _ := evidenceHub(t, 27620, t0, now)
+			stubItemActivity(hub)
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/repos/myorg/repo1/activity" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				if tc.status != http.StatusOK {
+					fmt.Fprint(w, `{"message":"unavailable"}`)
+					return
+				}
+				fmt.Fprintf(w, `[{"ref":%q,"activity_type":"push","timestamp":%q,"actor":{"login":%q}}]`,
+					"refs/heads/"+tc.ref, now.Add(-tc.age).UTC().Format(time.RFC3339), tc.actor)
+			}))
+			t.Cleanup(api.Close)
+			s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
+			s.deps.GHClient.SetAppBotLogin("hive-test[bot]")
+			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
+				t.Errorf("released %d claims, want %d", n, tc.released)
+			}
+		})
+	}
+}

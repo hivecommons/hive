@@ -22,7 +22,8 @@ import (
 //
 //   - yes only while THIS worker's claim is live — the asking connection
 //     still works the issue and, when the ranked claim ledger is on, the
-//     ledger holds the issue claimed by this worker;
+//     ledger holds the issue claimed by this worker (a claim that lapsed
+//     under a task it still holds is recorded again first);
 //   - once per issue — the first granted ask spends the issue's permission;
 //     a second worker asking for the same issue is refused, however live its
 //     own claim looks, so two workers whose checks raced cannot both create
@@ -104,14 +105,19 @@ func (h *ContributeWSHub) askPROpenPermission(c *ContributorConnection, repo str
 	// its stale grant may be superseded below.
 	claimHeldByThisSession := false
 	// The hive claim itself. With the ranked ledger on, the claim must be
-	// live and held by this worker; a claim another worker holds, or one
-	// that lapsed, is not permission for this create. With claims off (or
+	// live and held by this worker; a claim another worker holds is not
+	// permission for this create. A claim that lapsed while this worker still
+	// holds the task is recorded for it again: its work is finished, and
+	// refusing would strand it (hivecommons/hive#27695). With claims off (or
 	// no ledger) the assignment above is the hive's own record and stands
 	// on its own — the ledger holds nothing then, so requiring it would
 	// refuse every ask.
 	if h.claimsEnabled() {
 		if l := h.claimsLedger(); l != nil {
 			claim, ok := l.Lookup(task.Repo, number)
+			if !ok {
+				claim, ok = h.regrantLapsedClaim(c, task)
+			}
 			if !ok {
 				return false, fmt.Sprintf("no live hive claim on %s#%d: the claim has lapsed", task.Repo, number)
 			}
@@ -214,6 +220,16 @@ func (s *wsSession) handlePROpenAsk(msg WSMessage) {
 	if !allowed && s.h.logger != nil {
 		s.h.logger.Info("[contribute-ws] pull request open permission refused",
 			"username", contributorUsername(s.contributor), "repo", msg.Repo, "number", msg.Number, "reason", reason)
+	}
+	if !allowed {
+		s.contributor.mu.Lock()
+		released := s.contributor.currentTask == nil
+		s.contributor.mu.Unlock()
+		// The worker lost its task and stops here, so nobody else opens the
+		// pull request for what it pushed (hivecommons/hive#27695).
+		if released && s.contributor.profile != nil {
+			go s.h.openPushedBranchPR(strings.TrimSpace(msg.Repo), msg.Number, s.contributor.profile.GitHubUsername, time.Time{})
+		}
 	}
 	_ = s.contributor.send(WSMessage{
 		Type: "pr_open_ask_result", Seq: msg.Seq, TaskID: msg.TaskID,

@@ -6928,6 +6928,16 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					h.recordContributorCredentialProblem(contributorFlapIdentity(s.contributor), completedTask, verdictReason, time.Now())
 				}
 			}
+			// "Nothing left to do" whose reason is that the worker's claim,
+			// push or pull request failed says nothing about the issue: book
+			// the idle it is, never an offer to close (hivecommons/hive#27695).
+			if verdict == completionVerdictNoWorkNeeded && isWorkerFailureReport(verdictReason) {
+				h.logger.Warn("[contribute-ws] no-work verdict reclassified: reason is the worker's own failure to finish, not a finding about the issue",
+					"username", s.contributor.profile.GitHubUsername,
+					"task", msg.TaskID,
+					"verdict_reason", verdictReason)
+				verdict, relayIdle = completionVerdictIdle, true
+			}
 			// A needs-decision verdict whose reason is the target repository's
 			// OWN confirmation gate — "AGENTS.md says offer a spec and wait",
 			// "registered sibling checkout missing" — is not a decision a
@@ -7024,6 +7034,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// author-reply release can tell a question this task
 				// asked from an older one (contribute_author_reply.go).
 				h.stampIdleCompletionTaskStart(completedTask.identityKey(), runStart)
+				// A branch the worker pushed and left without a pull request
+				// is finished work: the hive opens the pull request.
+				if verdict == completionVerdictIdle && verifiedPR == "" && strings.TrimSpace(msg.PRURL) == "" {
+					taskCopy := *completedTask
+					go h.openPushedBranchPRForTask(&taskCopy, s.contributor.profile.GitHubUsername, taskIssuedAt)
+				}
 				// A verified pull request proves this contributor can push
 				// to their fork of the repository: forget the repository-wide
 				// hold and its count. Per-PR rework holds stay until they lapse.

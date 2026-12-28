@@ -1,0 +1,1 @@
+- A worker that pushed its branch but could not open the pull request no longer turns its issue into an offer to close: the hive opens the pull request from the branch, gives a lapsed claim back to the worker that still holds the task, and counts a pushed branch as a sign of work ([#27695](https://github.com/hivecommons/hive/issues/27695)).

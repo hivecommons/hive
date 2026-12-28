@@ -575,3 +575,52 @@ func TestStepRequestCountsOnlyFromTrustedAuthors(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#27695: a branch a worker pushed for its issue and left
+// without a pull request gets one from the hive, and no other branch does.
+func TestOpenPRForPushedBranch(t *testing.T) {
+	at := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
+	push := func(ref, login, when string) string {
+		return `{"ref":"refs/heads/` + ref + `","activity_type":"push","timestamp":"` + when + `","actor":{"login":"` + login + `"}}`
+	}
+	const open = `{"number":5,"title":"Fix the thing","state":"open"}`
+	for _, tc := range []struct {
+		name, login, pushes, issue, timeline string
+		protected, opens                     bool
+	}{
+		{name: "the worker's own branch", pushes: push("fix/5-thing", "contributor", at(time.Minute)), opens: true},
+		{name: "pushed with the hive's token", pushes: push("fix/5-thing", "hive-test[bot]", at(time.Minute)), opens: true},
+		{name: "another account's branch", pushes: push("fix/5-thing", "someone-else", at(time.Minute))},
+		{name: "another account pushed to it too", pushes: push("fix/5-thing", "contributor", at(time.Minute)) + "," + push("fix/5-thing", "someone-else", at(2*time.Minute))},
+		{name: "another issue's branch", pushes: push("fix/6-thing", "contributor", at(time.Minute))},
+		{name: "pushed before this task", pushes: push("fix/5-thing", "contributor", at(3*time.Hour))},
+		{name: "a protected branch", pushes: push("fix/5-thing", "contributor", at(time.Minute)), protected: true},
+		{name: "an unknown contributor", login: "stranger", pushes: push("fix/5-thing", "stranger", at(time.Minute))},
+		{name: "a closed issue", pushes: push("fix/5-thing", "contributor", at(time.Minute)), issue: `{"number":5,"title":"Fix the thing","state":"closed"}`},
+		{name: "a pull request covers the issue", pushes: push("fix/5-thing", "contributor", at(time.Minute)), timeline: coveringPRTimeline},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &ownerStepServer{timeline: `[]`, issue: open, pushes: "[" + tc.pushes + "]", protected: tc.protected}
+			if tc.issue != "" {
+				s.issue = tc.issue
+			}
+			if tc.timeline != "" {
+				s.timeline = tc.timeline
+			}
+			login := tc.login
+			if login == "" {
+				login = "contributor"
+			}
+			c := newOwnerStepClient(t, s.start(t))
+			c.SetAppBotLogin("hive-test[bot]")
+			res, branch, err := c.OpenPRForPushedBranch(context.Background(), "org/repo", 5, login, time.Now().Add(-time.Hour), nil)
+			opened := strings.Contains(s.joined(), "POST /repos/org/repo/pulls")
+			if opened != tc.opens {
+				t.Fatalf("opened = %v, want %v (err %v):\n%s", opened, tc.opens, err, s.joined())
+			}
+			if tc.opens && (err != nil || res.Number != 12 || branch != "fix/5-thing") {
+				t.Fatalf("res = %+v branch = %q err = %v", res, branch, err)
+			}
+		})
+	}
+}
