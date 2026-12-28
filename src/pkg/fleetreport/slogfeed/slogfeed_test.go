@@ -392,6 +392,46 @@ func TestSelfReportUpstreamWriteFailureFeedClass(t *testing.T) {
 	}
 }
 
+// #27489: several conditions clearing at once on a hive whose App installation
+// is suspended each log one terminal WARN. That is the installation owner's to
+// lift and stays in local logs; any other refusal keeps its class.
+func TestSelfReportClearedCommentSuspendedInstallation(t *testing.T) {
+	const msg = "fleet report: cleared comment failed; giving up"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"suspended installation", `reading fleet report issue: Get "https://api.github.com/repos/hivecommons/hive/issues/1": getting app token: creating installation token: POST https://api.github.com/app/installations/1/access_tokens: 403 This installation has been suspended []`, ""},
+		{"no write access", "POST https://api.github.com/repos/hivecommons/hive/issues/1/comments: 403 Resource not accessible by integration []", fleetreport.ClassSelfReportClearedFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			for _, fp := range []string{"fp-1", "fp-2", "fp-3", "fp-4", "fp-5", "fp-6"} {
+				logger.Warn(msg, "fingerprint", fp, "issue", 1, "attempts", 1, "error", errors.New(tc.err))
+			}
+			if n := strings.Count(out.String(), "\n"); n != 6 {
+				t.Fatalf("wrapped handler saw %d records, want 6", n)
+			}
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("suspended installation produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 6 {
+				t.Fatalf("observations = %d, want 6", len(*seen))
+			}
+			for _, o := range *seen {
+				if o.class != tc.class {
+					t.Fatalf("class = %q, want %q", o.class, tc.class)
+				}
+			}
+		})
+	}
+}
+
 func TestUnauthorizedLoginRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const msg = "device-flow login rejected: user not authorized for this hive"
