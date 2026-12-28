@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.452.0)
+
+### Added
+
+- The dashboard Meetings section now links to the Desktop companion token page for owner and read-write users while meetings are enabled, so Quorum Companion users can find where to create their pairing token ([#27612](https://github.com/hivecommons/hive/issues/27612)).
+
 ## 2026-12-28 (v6.451.1)
 
 ### Fixed
