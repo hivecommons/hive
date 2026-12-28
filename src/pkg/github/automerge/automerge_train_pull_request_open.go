@@ -51,6 +51,7 @@ func (c *Engine) publishOpenTrain(key string, s *trainPRSession) {
 // on a base (hgithub.Client.TrainLive).
 type trainServingTransport interface {
 	SetTrainServing(repo, base string, served bool, why string, batch int)
+	TrainServingBases(repo string) []string
 }
 
 // publishTrainServing tells the client, on every lane pass, whether this
@@ -64,7 +65,23 @@ func (c *Engine) publishTrainServing(owner, repo, base string) {
 		return
 	}
 	why := c.trainPRNotServedWhy(owner, repo, base)
+	// Reported here and not in trainPRNotServedWhy: with merge trains off no
+	// new train pull request is built, but an open one is still driven.
+	if why == "" && !c.mergeTrainPolicyNow().Enabled {
+		why = "auto_merge.merge_train is off"
+	}
 	t.SetTrainServing(owner+"/"+repo, base, why == "", why, c.trainPRPolicy().batchSize())
+}
+
+// trainServingBases lists the bases of owner/repo the client holds an answer
+// for. A pass answers for them again even when no pull request is open on
+// them, so an answer does not outlive the setting it came from.
+func (c *Engine) trainServingBases(owner, repo string) []string {
+	t, ok := c.transport.(trainServingTransport)
+	if !ok {
+		return nil
+	}
+	return t.TrainServingBases(owner + "/" + repo)
 }
 
 // trainPRHoldReason is the park reason of a member of an open train pull
@@ -97,21 +114,25 @@ func (c *Engine) trainPRHoldReason(owner, repo string, number int, head string) 
 // green one, bisects a red one and closes one whose members or base moved.
 // It also reads back a train pull request an earlier process left open, and
 // forgets one whose base the setting no longer covers, so its members are
-// not held for good.
+// not held for good. A base reported on before that has no pull request in
+// prs only gets its report refreshed and such a train forgotten.
 func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []*gh.PullRequest) {
 	if c == nil || c.observeOnly || c.gh == nil {
 		return
 	}
 	full := plan.owner + "/" + plan.repo
 	policy := c.trainPRPolicy()
-	seen := map[string]bool{}
+	listed := map[string]bool{} // false for a base only reported on before
+	for _, base := range c.trainServingBases(plan.owner, plan.repo) {
+		listed[base] = false
+	}
 	for _, pr := range prs {
 		if base := pr.GetBase().GetRef(); base != "" {
-			seen[base] = true
+			listed[base] = true
 		}
 	}
-	bases := make([]string, 0, len(seen))
-	for base := range seen {
+	bases := make([]string, 0, len(listed))
+	for base := range listed {
 		bases = append(bases, base)
 	}
 	sort.Strings(bases)
@@ -125,7 +146,7 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 			}
 			continue
 		}
-		if !c.trainPRServesBase(plan.owner, plan.repo, base) {
+		if !listed[base] || !c.trainPRServesBase(plan.owner, plan.repo, base) {
 			continue
 		}
 		s := c.trainPRSessionFor(key)

@@ -82,6 +82,69 @@ func TestTrainPRHoldIsPublishedAndReleased(t *testing.T) {
 	}
 }
 
+// trainServingFixture is an engine on a real client that serves acme/widget
+// main, after one pass that listed a pull request there.
+func trainServingFixture(t *testing.T) (*Engine, *github.Client, *mergeTrainPlan) {
+	t.Helper()
+	client := github.NewClient("token", "acme", []string{"widget"}, nil, "http://127.0.0.1:0")
+	c := New(client, Options{})
+	c.trainPullRequestPolicy = func() TrainPullRequestPolicy {
+		return TrainPullRequestPolicy{Enabled: true, Bases: map[string]bool{"acme/widget#main": true}}
+	}
+	// No server answers the list to adopt from.
+	c.noteTrainPRAdoptionAsked(trainPRSessionKey("acme", "widget", "main"))
+	plan := &mergeTrainPlan{lane: stageLaneTrusted, displayRepo: "acme/widget", owner: "acme", repo: "widget"}
+	c.driveTrainPRs(context.Background(), plan, []*gh.PullRequest{trainPRMemberPR(10, trainPRSHA(10))})
+	if live := client.TrainLive("acme/widget", "main"); !live.Reported || !live.Served {
+		t.Fatalf("live after a pass over the base = %+v, want served", live)
+	}
+	return c, client, plan
+}
+
+// hivecommons/hive#27656: a base whose last pull request closed kept its
+// last report, so Settings named it as served after the setting left it.
+func TestTrainServingReportIsRefreshedOnAQuietBase(t *testing.T) {
+	const notListed = "not in auto_merge.train_pull_request"
+	for _, tc := range []struct {
+		name   string
+		policy TrainPullRequestPolicy
+		why    string
+	}{
+		{"still covered", TrainPullRequestPolicy{Enabled: true}, ""},
+		{"setting turned off", TrainPullRequestPolicy{}, notListed},
+		{"base taken off the list", TrainPullRequestPolicy{Enabled: true, Bases: map[string]bool{"acme/widget#dev": true}}, notListed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, client, plan := trainServingFixture(t)
+			key := trainPRSessionKey("acme", "widget", "main")
+			c.trainPRSetSession(key, &trainPRSession{Number: 500, Base: "main", LastRead: c.clock(), Members: []trainPRMemberRef{{PR: 10, Head: trainPRSHA(10)}}})
+			c.trainPullRequestPolicy = func() TrainPullRequestPolicy { return tc.policy }
+			c.driveTrainPRs(context.Background(), plan, nil)
+			live := client.TrainLive("acme/widget", "main")
+			if live.Served != (tc.why == "") || live.NotServedWhy != tc.why {
+				t.Fatalf("live with no open pull request on the base = %+v, want the reason %q", live, tc.why)
+			}
+			if held := live.Train == 500; held != (tc.why == "") {
+				t.Fatalf("open train = #%d with the reason %q, want it named only while the base is covered", live.Train, tc.why)
+			}
+		})
+	}
+}
+
+// With merge trains off no train pull request is built, so the base must not
+// be reported as served; one already open is still driven.
+func TestTrainServingReportSaysMergeTrainsAreOff(t *testing.T) {
+	c, client, plan := trainServingFixture(t)
+	c.mergeTrainPolicy = func() MergeTrainPolicy { return MergeTrainPolicy{} }
+	c.driveTrainPRs(context.Background(), plan, []*gh.PullRequest{trainPRMemberPR(10, trainPRSHA(10))})
+	if live := client.TrainLive("acme/widget", "main"); live.Served || live.NotServedWhy != "auto_merge.merge_train is off" {
+		t.Fatalf("live with merge trains off = %+v, want not served, with that reason", live)
+	}
+	if !c.trainPRServesBase("acme", "widget", "main") {
+		t.Fatal("merge trains off must not stop the drive of an open train pull request")
+	}
+}
+
 // The members never reach the merge point while they are parked, so the pass
 // itself checks on the train.
 func TestTrainPRPassLandsAGreenTrain(t *testing.T) {

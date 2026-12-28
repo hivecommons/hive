@@ -184,6 +184,23 @@ func (c *Client) SetTrainServing(repo, base string, served bool, why string, bat
 	c.stacked.serving[key][base] = trainServing{served: served, why: strings.TrimSpace(why), batch: batch, at: time.Now()}
 }
 
+// TrainServingBases lists the bases of repo the merge engine has reported on,
+// in order, so its next pass can refresh each report.
+func (c *Client) TrainServingBases(repo string) []string {
+	if c == nil {
+		return nil
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	bases := make([]string, 0, len(c.stacked.serving[key]))
+	for base := range c.stacked.serving[key] {
+		bases = append(bases, base)
+	}
+	sort.Strings(bases)
+	return bases
+}
+
 // TrainLive reports how the merge train of repo's base is merging right now.
 func (c *Client) TrainLive(repo, base string) TrainLive {
 	live := TrainLive{Repo: repo, Base: base}

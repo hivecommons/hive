@@ -2776,7 +2776,10 @@ often, a train pull request may never finish.
 **Is it on?** Settings answers from what the merge engine does, not from
 the saved switch ([#27656](https://github.com/hivecommons/hive/issues/27656)).
 The engine reports, on every lane pass, whether it serves a base with train
-pull requests, why not, and its batch size.
+pull requests, why not, and its batch size. A base it has reported on is
+reported again on every later pass over the repository, even with no open pull
+request left on it. With `auto_merge.merge_train` off it reports the base as
+not active, since no train pull request can be built.
 
 - **Settings**, beside the toggle: `Now: off`, `Now: on, active for
   owner/repo base` (with `testing #<n> now` while a batch is under test),
