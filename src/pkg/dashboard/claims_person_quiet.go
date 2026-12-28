@@ -133,7 +133,8 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 
 // personClaimReleaseComments reports whether the release posts its own
 // comment. `governor.claims.comment: false` posts nothing about claims; with
-// `github.notifications.claim_ledger: false` every claim transition already
+// the claim ledger comment switched off (GitHubNotificationsConfig.ClaimLedger),
+// every claim transition already
 // gets a comment of its own, the release included, and a second one would be
 // noise.
 func (h *ContributeWSHub) personClaimReleaseComments() bool {
