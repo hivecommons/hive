@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.448.1)
+
+### Fixed
+
+- Starting a relay from an AI client with `hivectl mcp` no longer depends on the folder the client is open in. It uses hivectl's built-in launcher, so an old hive checkout in that folder cannot make the start fail; set `HIVE_JUSTFILE` for the server to use a checkout's launcher (#27565).
+
 ## 2026-12-28 (v6.448.0)
 
 ### Added
