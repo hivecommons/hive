@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.0)
+
+### Added
+
+- Before the hive takes a quiet task away, it now asks the worker's relay what it is doing. A running test run or a new commit gives the worker more time, up to 3 hours, and the worker's last note is passed on to the next one ([#27624](https://github.com/hivecommons/hive/issues/27624)).
+
+### Fixed
+
+- One worker at a time on a contributor's draft pull request and its issue, also when the draft is on a fork: while a relay finishes the draft its issue is not handed out, while a relay works the issue the draft is not handed out, and an issue whose fork draft the hive is about to take over is no longer given to a second worker as fresh work ([#27620](https://github.com/hivecommons/hive/issues/27620)).
+
 ## 2026-12-28 (v6.452.4)
 
 ### Security
