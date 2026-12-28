@@ -124,6 +124,9 @@ type taskLease struct {
 	// so leasedIssueKeys withholds each child exactly as it withholds key.
 	// Persisted, so the hold survives a restart with the lease.
 	bundleKeys []string
+	// finishPR is the draft pull request the task was told to finish, 0 for
+	// fresh work (WSTaskAssign.FinishPR). Persisted for the same reason.
+	finishPR int
 }
 
 // leaseTTL is how long a hub-issued task lease remains re-adoptable after the last
@@ -1204,6 +1207,8 @@ type persistedLease struct {
 	// BundleKeys (#22408); omitempty keeps a single-issue lease's record
 	// unchanged.
 	BundleKeys []string `json:"bundle_keys,omitempty"`
+	// FinishPR; omitempty keeps a fresh-work lease's record unchanged.
+	FinishPR int `json:"finish_pr,omitempty"`
 }
 
 // setLeaseClaim records an issue claim on an existing lease (#8380). A lease
@@ -1385,6 +1390,7 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 			ClaimPosted:     l.claimPosted,
 			StageRetries:    l.stageRetries,
 			BundleKeys:      l.bundleKeys,
+			FinishPR:        l.finishPR,
 		}
 		if !l.claimExpiresAt.IsZero() {
 			exp := l.claimExpiresAt
@@ -1564,6 +1570,7 @@ func (h *ContributeWSHub) loadLeases() {
 			claimPosted:     rec.ClaimPosted,
 			stageRetries:    rec.StageRetries,
 			bundleKeys:      rec.BundleKeys,
+			finishPR:        rec.FinishPR,
 		}
 		if rec.ClaimExpiresAt != nil {
 			l.claimExpiresAt = *rec.ClaimExpiresAt
