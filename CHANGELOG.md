@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.449.3)
+
+### Fixed
+
+- A hive whose GitHub App installation is suspended no longer files its own failed "cleared" fleet-report comments as a hive defect; only the installation owner can lift the suspension, so the warning stays in local logs while other refusals are still reported ([#27489](https://github.com/hivecommons/hive/issues/27489)).
+
+## 2026-12-28 (v6.449.2)
+
+### Fixed
+
+- The dashboard's getting-started gate no longer fails with a script error on a repeated or returning unfinished-setup status, so a hive that loaded open and later needs setup shows the gate again ([#27580](https://github.com/hivecommons/hive/issues/27580)).
+
+## 2026-12-28 (v6.449.1)
+
+### Fixed
+
+- When Quorum stops or is replaced, meetings calls and event streams still open to it now fail at once instead of waiting on an address that may no longer be Quorum's, and hive sends nothing more there until the replacement starts ([#27251](https://github.com/hivecommons/hive/issues/27251)).
+
+## 2026-12-28 (v6.449.0)
+
+### Added
+
+- `hivectl relay start --quota-guard off` turns the quota guard off for the relays it starts, and `ask` or `pause` turn it on. An AI client that uses `hivectl mcp` can do the same with the `quota_guard` input of `relay_start`, so a relay is not stuck on `quota_unmeasurable` because the client lacks your shell's settings (#27566).
+
 ## 2026-12-28 (v6.448.4)
 
 ### Fixed
