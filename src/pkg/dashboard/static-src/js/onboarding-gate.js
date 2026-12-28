@@ -294,7 +294,7 @@
     function hiveOnboardingGateOpen() {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = false;
-      window.hiveOnboardingGateOpen = true;
+      window.hiveOnboardingGateActive = true;
       document.body.classList.add('onboarding-gate-open');
       hiveOnboardingGateApplyFirstTimeSkin();
       hiveOnboardingGateStartReclaimTimer();
@@ -305,7 +305,7 @@
     function hiveOnboardingGateClose(wasGated) {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = true;
-      window.hiveOnboardingGateOpen = false;
+      window.hiveOnboardingGateActive = false;
       document.body.classList.remove('onboarding-gate-open');
       hiveOnboardingGateStopReclaimTimer();
       hiveOnboardingGateRemoveFirstTimeSkin();

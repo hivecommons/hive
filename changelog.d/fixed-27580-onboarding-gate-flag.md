@@ -1,0 +1,1 @@
+- The getting-started gate now appears again when a hive that was open or already gated reports unfinished setup, instead of failing with a script error ([#27580](https://github.com/hivecommons/hive/issues/27580)).

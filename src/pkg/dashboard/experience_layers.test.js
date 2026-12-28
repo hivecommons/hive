@@ -463,6 +463,25 @@ test('untagged-control ratchet: the shipped dashboard controls carry an experien
     'or lower the baseline in the same PR that removes untagged controls');
 });
 
+test('a hive that goes gated, open, gated shows the gate again', () => {
+  const h = harness();
+  // In a browser window is the global object, so a window.X assignment can
+  // overwrite a top-level function X. Reload the gate that way.
+  vm.runInContext('Object.assign(globalThis, window); window = globalThis;', h.ctx);
+  vm.runInContext(source('onboarding-gate'), h.ctx);
+  const gatedStatus = { done: false, steps: [{ id: 'github-app', done: false, reason: 'x' }] };
+
+  assert.equal(h.ctx.hiveApplyOnboardingGate(gatedStatus), 'gated');
+  assert.equal(h.ctx.hiveOnboardingGateActive, true);
+  assert.equal(h.ctx.hiveApplyOnboardingGate({ done: true, steps: [] }), 'open');
+  assert.equal(h.ctx.hiveOnboardingGateActive, false);
+  assert.equal(h.elements['onboarding-gate'].hidden, true);
+  assert.equal(h.ctx.hiveApplyOnboardingGate(gatedStatus), 'gated');
+  assert.equal(h.ctx.hiveOnboardingGateActive, true);
+  assert.equal(h.elements['onboarding-gate'].hidden, false);
+  assert.equal(h.body.classList.contains('onboarding-gate-open'), true);
+});
+
 test('the reclaim countdown renders only from a valid server deadline', () => {
   const h = harness();
   const remaining = h.ctx.hiveOnboardingGateReclaimRemaining;
