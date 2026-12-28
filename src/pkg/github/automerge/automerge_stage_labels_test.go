@@ -2578,7 +2578,7 @@ func TestDCOCommitStatsForHiveCountsHiveIdentities(t *testing.T) {
 	if stats.unsigned != 3 || stats.unsignedHive != 1 || stats.unsignedOther != 2 {
 		t.Fatalf("nil predicate: %+v, want unsigned=3 hive=1 other=2", stats)
 	}
-	if old := dcoCommitStatsForSquashAuthor(commits, testHiveAppBotLogin, "thatguywob", true); old != stats {
+	if old := dcoCommitStatsForSquashAuthor(commits, testHiveAppBotLogin, "thatguywob", true); !reflect.DeepEqual(old, stats) {
 		t.Fatalf("dcoCommitStatsForSquashAuthor=%+v, want App-only split %+v", old, stats)
 	}
 }
