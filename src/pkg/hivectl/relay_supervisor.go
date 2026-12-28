@@ -645,6 +645,9 @@ func startSupervisorProcess(opts RelayStartOptions) (<-chan error, error) {
 		// The last value wins over the one in this process's environment.
 		cmd.Env = append(cmd.Env, "HIVE_CONTAINER_MEMORY="+opts.Memory)
 	}
+	if opts.QuotaGuard != "" {
+		cmd.Env = append(cmd.Env, "HIVE_CONTRIBUTOR_QUOTA_GUARD="+opts.QuotaGuard)
+	}
 	if opts.lock != nil {
 		// ExtraFiles[0] is descriptor 3 in the supervisor.
 		cmd.ExtraFiles = []*os.File{opts.lock}
