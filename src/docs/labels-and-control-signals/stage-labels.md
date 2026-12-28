@@ -1327,6 +1327,11 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    that head. A `hold` label stops the adoption only while it is on: it does
    not answer the question or stop the clock, so if the hold comes off after
    the takeover time, the next sweep adopts the PR without asking again;
+   a `needs-human` or `do-not-merge/*` label a person applied stops it the
+   same way, for as long as the label is on (the hive's own `needs-human`
+   parks do not — it applies that label itself when parking a PR at 085 —
+   and neither does prow's `do-not-merge/work-in-progress` draft mirror;
+   hivecommons/hive#27407);
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.
    Under every setting a human-authored PR (no `author/clanker`) is never
@@ -1352,7 +1357,8 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    force=true -->`, sets `adoption/supersede` and marks the stage record
    forced, so the next sweep adopts at once in supersede mode whatever the
    author's presence, the grace windows or `maintainer_policy` say (`hold`
-   still blocks it); the marker that follows reads `reason=operator-forced
+   still blocks it, and so does a `needs-human` or `do-not-merge/*` label a
+   person applied); the marker that follows reads `reason=operator-forced
    by=@<login>` and, when the author's hive is online, the adoption comment
    says the maintainer took it over. **Reroute** (decision API `reroute`
    with `to: <login>|any`) hands the follow-up work to another online
