@@ -932,6 +932,13 @@ var benignSubstrings = []string{
 	// while continuing to use the repository's actual protection checks.
 	// This is operator configuration drift, not a runtime defect (#14351).
 	"automerge required_checks override does not match repo protection",
+	// The mutation boundary (src/pkg/convergence/mutation/boundary.go) logs
+	// this once it has settled an operation left unresolved past its TTL, which
+	// authorizes the caller's retry. An outage leaves one per item, so a repo
+	// with several open PRs crossed the repeat threshold with every operation
+	// recovered (hivecommons/hive#27674). "expiring unresolved external
+	// mutation failed" stays reportable.
+	"external mutation unresolved past ttl; expired to not-applied so a retry may proceed",
 	// The mutation boundary (src/pkg/convergence/mutation/boundary.go) warns
 	// in shadow mode (fencing disabled) when the ledger Acquire would have
 	// denied an external mutation. Shadow mode observes rather than denies:
