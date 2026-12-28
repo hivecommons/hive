@@ -149,8 +149,19 @@ func newTestCCUsageSource(t *testing.T, backend string, fake *fakeCCUsage) *ccus
 	}
 	s := src.(*ccusageSource)
 	s.run = fake.run
+	s.now = func() time.Time { return testCCUsageNow }
 	return s
 }
+
+// testCCUsageNow is the clock the test sources run at; the scanners' 30-day
+// window opens on testCCUsageSince.
+var testCCUsageNow = time.Date(2026, 12, 28, 9, 30, 0, 0, time.UTC)
+
+const testCCUsageSince = "20261128"
+
+// testCCUsageEnv is what the binary must receive for the test sources'
+// HOME-only env: that env plus the fixed interpreter search path.
+var testCCUsageEnv = []string{"HOME=/data/home", "PATH=/usr/local/bin:" + ccusageSystemPath}
 
 func TestCCUsageSource_ScanAttributesAndAggregates(t *testing.T) {
 	fake := &fakeCCUsage{version: "20.0.20", report: readCCUsageFixture(t, "claude-session-20.0.20.json")}
@@ -164,14 +175,19 @@ func TestCCUsageSource_ScanAttributesAndAggregates(t *testing.T) {
 	}
 	wantCalls := [][]string{
 		{"/usr/local/bin/ccusage", "--version"},
-		{"/usr/local/bin/ccusage", "claude", "session", "--json", "--offline"},
+		{"/usr/local/bin/ccusage", "claude", "session", "--json", "--offline", "--since", testCCUsageSince},
 	}
 	if !reflect.DeepEqual(fake.calls, wantCalls) {
 		t.Fatalf("calls = %q, want %q", fake.calls, wantCalls)
 	}
+	// Both the version check and the report get the fixed PATH: without one
+	// the `#!/usr/bin/env node` launcher cannot find its interpreter.
+	if len(fake.envs) != len(wantCalls) {
+		t.Fatalf("envs = %q", fake.envs)
+	}
 	for _, env := range fake.envs {
-		if !reflect.DeepEqual(env, []string{"HOME=/data/home"}) {
-			t.Fatalf("env = %q", env)
+		if !reflect.DeepEqual(env, testCCUsageEnv) {
+			t.Fatalf("env = %q, want %q", env, testCCUsageEnv)
 		}
 	}
 	// The multi-model session splits per model; totals are the sum of the
@@ -251,6 +267,122 @@ func TestNewCCUsageSource_Refuses(t *testing.T) {
 	env := src.(*ccusageSource).env
 	if len(env) != 2 || !strings.HasPrefix(env[0], "HOME=") || env[1] != "NO_COLOR=1" {
 		t.Fatalf("default env = %q", env)
+	}
+}
+
+// TestCCUsageExecEnv pins the interpreter search path. The bundled ccusage is
+// an npm `#!/usr/bin/env node` launcher, and the source's environment is
+// explicit, so an env with no PATH left env(1) to its built-in /bin:/usr/bin
+// default: node lives in /usr/local/bin in the image, and every parallel run
+// failed with "env: 'node': No such file or directory" (#26111).
+func TestCCUsageExecEnv(t *testing.T) {
+	got := ccusageExecEnv([]string{"HOME=/data/home", "NO_COLOR=1"}, "/opt/tools/bin/ccusage")
+	want := []string{"HOME=/data/home", "NO_COLOR=1", "PATH=/opt/tools/bin:" + ccusageSystemPath}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("env = %q, want %q", got, want)
+	}
+	// A caller's own PATH is kept as is, and the input is never modified.
+	own := []string{"PATH=/custom", "HOME=/h"}
+	if got := ccusageExecEnv(own, "/usr/local/bin/ccusage"); !reflect.DeepEqual(got, []string{"PATH=/custom", "HOME=/h"}) {
+		t.Fatalf("own PATH replaced: %q", got)
+	}
+	base := make([]string, 1, 4)
+	base[0] = "HOME=/h"
+	_ = ccusageExecEnv(base, "/usr/local/bin/ccusage")
+	if extended := base[:2]; extended[1] != "" {
+		t.Fatalf("input env's backing array was written: %q", extended)
+	}
+	// Nothing is taken from this process's PATH.
+	t.Setenv("PATH", "/leaked/from/hive")
+	for _, kv := range ccusageExecEnv(nil, "/usr/local/bin/ccusage") {
+		if strings.Contains(kv, "/leaked/from/hive") {
+			t.Fatalf("process PATH inherited: %q", kv)
+		}
+	}
+}
+
+// TestRunCCUsage_FindsInterpreterThroughExecEnv runs a real `#!/usr/bin/env`
+// launcher whose interpreter sits next to it, outside env(1)'s default search
+// path: it fails with the bare environment the source used to pass and runs
+// with ccusageExecEnv's.
+func TestRunCCUsage_FindsInterpreterThroughExecEnv(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/env"); err != nil {
+		t.Skip("no /usr/bin/env")
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	dir := t.TempDir()
+	const interpreter = "hive-test-ccusage-interp"
+	if err := os.WriteFile(filepath.Join(dir, interpreter), []byte("#!/bin/sh\nprintf '20.0.20'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(dir, "ccusage")
+	if err := os.WriteFile(launcher, []byte("#!/usr/bin/env "+interpreter+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bare := []string{"HOME=" + dir, "NO_COLOR=1"}
+	ctx := context.Background()
+	if out, err := runCCUsage(ctx, launcher, []string{"--version"}, bare, 64); err == nil {
+		t.Fatalf("launcher ran without a PATH (%q): the test no longer reproduces the failure", out)
+	}
+	out, err := runCCUsage(ctx, launcher, []string{"--version"}, ccusageExecEnv(bare, launcher), 64)
+	if err != nil || string(out) != "20.0.20" {
+		t.Fatalf("launcher with the fixed PATH: %q %v", out, err)
+	}
+}
+
+// TestCCUsageSince pins the report window to the scanners' 30-day window, as
+// a UTC day.
+func TestCCUsageSince(t *testing.T) {
+	if maxSessionAgeDays != 30 {
+		t.Fatalf("maxSessionAgeDays = %d: update the expected dates below", maxSessionAgeDays)
+	}
+	for now, want := range map[time.Time]string{
+		testCCUsageNow: testCCUsageSince,
+		time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC):                          "20261216",
+		time.Date(2027, 1, 15, 22, 0, 0, 0, time.FixedZone("west", -5*60*60)): "20261217",
+	} {
+		if got := ccusageSince(now); got != want {
+			t.Errorf("ccusageSince(%s) = %q, want %q", now, got, want)
+		}
+	}
+}
+
+// TestCCUsageSource_Limits proves the configured timeout and output bound
+// reach the run, and that zero keeps the defaults.
+func TestCCUsageSource_Limits(t *testing.T) {
+	fake := &fakeCCUsage{version: "20.0.20", report: readCCUsageFixture(t, "claude-session-20.0.20.json")}
+	src := newTestCCUsageSource(t, "claude", fake)
+	if src.timeout != DefaultCCUsageTimeout || src.limit != DefaultCCUsageMaxOutput {
+		t.Fatalf("defaults = %s / %d", src.timeout, src.limit)
+	}
+	src.setLimits(0, 0)
+	if src.timeout != DefaultCCUsageTimeout || src.limit != DefaultCCUsageMaxOutput {
+		t.Fatalf("zero changed the limits: %s / %d", src.timeout, src.limit)
+	}
+	const wantLimit = 3 << 20
+	src.setLimits(7*time.Minute, wantLimit)
+	var gotLimit int
+	var gotDeadline time.Duration
+	src.run = func(ctx context.Context, _ string, args, _ []string, limit int) ([]byte, error) {
+		if len(args) == 1 && args[0] == "--version" {
+			return []byte("20.0.20\n"), nil
+		}
+		gotLimit = limit
+		if dl, ok := ctx.Deadline(); ok {
+			gotDeadline = time.Until(dl)
+		}
+		return fake.report, nil
+	}
+	if _, err := src.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	if gotLimit != wantLimit {
+		t.Fatalf("output bound at run = %d, want %d", gotLimit, wantLimit)
+	}
+	if gotDeadline < 6*time.Minute || gotDeadline > 7*time.Minute {
+		t.Fatalf("deadline at run = %s, want just under 7m", gotDeadline)
 	}
 }
 

@@ -147,7 +147,10 @@
             ocRenderAgentDetail();
           }
           const lastData = window._lastStatus || {};
-          if (lastData.agents) {
+          // Warm-up hold (#27643): an empty fast frame from a hive that is
+          // still starting must not collapse the agents section the last
+          // full status frame is holding last-good content for.
+          if (lastData.agents && !dashboardWarmupHoldSection('agents', lastData)) {
             applyPinOverrides(lastData.agents);
             dashboardRenderSection('agents', ['agents-section', 'agent-activity-section'], () => {
               if (!_dropdownOpen && !_configModalOpen) renderAgents(lastData.agents);

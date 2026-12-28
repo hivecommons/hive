@@ -109,7 +109,8 @@ func (s *Server) guardTerminalSession(next http.Handler) http.Handler {
 			http.Error(w, "sessions are not enabled on this hive", http.StatusNotFound)
 			return
 		}
-		rec, found := s.sessionStoreOrNil().get(strings.TrimPrefix(args[0], sessionTmuxPrefix))
+		st := s.sessionStoreOrNil()
+		rec, found := st.get(strings.TrimPrefix(args[0], sessionTmuxPrefix))
 		actor := s.sessionActorOf(r)
 		if !found || !canViewSession(actor, rec) {
 			http.Error(w, "session not found", http.StatusNotFound)
@@ -124,6 +125,19 @@ func (s *Server) guardTerminalSession(next http.Handler) http.Handler {
 			return
 		}
 		writable := sessionAttachWritable(actor, rec)
+		// A writable attach is a use of the session: someone who is not a
+		// verified owner typing in the terminal takes it off the Workflows
+		// publish tier, recorded before the attach is allowed, the same way a
+		// share is (#26983).
+		if writable && !actor.owner {
+			if err := st.clones.usedByNonOwner(rec.WorkspaceRepo, rec.ID); err != nil {
+				if s.logger != nil {
+					s.logger.Error("sessions: terminal attach refused", "id", rec.ID, "error", err)
+				}
+				http.Error(w, "could not save the session", http.StatusInternalServerError)
+				return
+			}
+		}
 		r = r.WithContext(context.WithValue(r.Context(), sessionAttachModeKey{}, writable))
 		if strings.TrimPrefix(r.URL.Path, terminalPathPrefix) == ttydWebSocketPath {
 			attachID := s.beginSessionAttach(rec.ID, actor.user, writable)

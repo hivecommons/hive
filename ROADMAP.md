@@ -532,11 +532,14 @@ rewrite; anything it cannot resolve fails loudly for a maintainer rather
 than guessing. Crux work itself keeps flowing on the v6 side (for example
 the session-backend seam port
 [#25974](https://github.com/hivecommons/hive/pull/25974)) and reaches `v7`
-through the pin: the stale-pin cycle ports a v6 `src/crux` delta to
-`hivecommons/crux` and bumps the v7 pin
-([#24038](https://github.com/hivecommons/hive/issues/24038)), or re-bumps to
-main's tip when the delta was already ported by hand
-([#25247](https://github.com/hivecommons/hive/pull/25247)).
+through the pin: the stale-pin cycle ports the v6 `src/crux` window to
+`hivecommons/crux` one commit at a time and bumps the v7 pin
+([#24038](https://github.com/hivecommons/hive/issues/24038),
+[#27573](https://github.com/hivecommons/hive/issues/27573)), or re-bumps to
+main's tip when the window was already ported by hand
+([#25247](https://github.com/hivecommons/hive/pull/25247)). When only part
+of the window applies, it pushes a `(partial)` port PR that names the
+commits needing a hand port, leaves the pin alone and stops for a person.
 
 **What `edge` promises here.** `edge` is the newest good build of the line
 with no soak period (see
