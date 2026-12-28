@@ -211,7 +211,7 @@ func (s *Server) decideNextStepBlocked(ctx context.Context, row StageTrackerItem
 	case len(open) > 0:
 		// The row's own sentence when it already names these: a chain says more.
 		if named := stageTrackerBlockedRefs(row); row.Simple != nil && row.Simple.Blocked && len(open) == 1 && len(named) == 1 && named[0] == waiting[0] {
-			return cannot(nextStepBlockedAnswer(row.Simple.Why)), nil
+			return cannot(nextStepBlockedAnswer(row.Simple.wholeWhy())), nil
 		}
 		return cannot(nextStepBlockedAnswer(ghpkg.BlockedSentence(in.Repo, ghpkg.BlockedWait{Refs: waiting}, now))), nil
 	case len(unmerged) > 0:
@@ -470,14 +470,14 @@ func (s *Server) nextStepPlan(ctx context.Context, plan *delegatedDecisionPlan, 
 		// The board stood in for GitHub, or a blocker could not be read.
 		plan.Would = string(delegatedecision.VerdictRecommendOnly)
 		plan.Summary = "Read the issue, then move it forward or say what you must do."
-		plan.Why = row.Simple.Why + "."
+		plan.Why = row.Simple.wholeWhy() + "."
 		return true
 	case !ok:
 		return false
 	}
 	plan.Would, plan.Rule = string(d.Verdict), d.Rule
 	plan.Summary = delegatedecision.CapitalizeFirst(d.Text) + "."
-	plan.Why = row.Simple.Why + "."
+	plan.Why = row.Simple.wholeWhy() + "."
 	if d.KeepsPark {
 		plan.Primary = nextStepSayButton
 		plan.Consequences = []string{"The hive says this on the issue, and the row offers what you can do."}

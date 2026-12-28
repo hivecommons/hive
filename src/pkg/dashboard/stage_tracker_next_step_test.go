@@ -406,14 +406,14 @@ func TestNextStepYieldsToTheChurnAsk(t *testing.T) {
 	}
 }
 
-// One worker finding is one ask, in the worker's words.
+// One worker finding is one ask, with the worker's words kept whole.
 func TestNextStepYieldsToAWorkerFinding(t *testing.T) {
 	it := nextStepIssue(func(it *StageTrackerItem) {
 		it.Withheld = &StageTrackerWithheld{Reason: withheldReasonHumanOnly, Short: "owner-only"}
 		it.workerFinding = "A worker says this issue is blocked: the key is missing"
 	})
 	s := consistencyApply(it).Items[0].Simple
-	if !s.NeedsDecision || s.nextStep != nil || s.Why != it.workerFinding {
+	if !s.NeedsDecision || s.nextStep != nil || s.Why != simpleWhyWorker || s.WhyFull != it.workerFinding {
 		t.Fatalf("simple = %+v, want the worker's sentence alone", s)
 	}
 }

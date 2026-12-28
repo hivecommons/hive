@@ -44,7 +44,10 @@ import (
 //     ref and ride the owner's next publish (#26983 review). When the hive cannot show it, the tier is
 //     refused and the push continues as a contributor push, whose token
 //     GitHub fences workflow files with;
-//  4. only then is the token minted (pushbroker.TokenMinter, scoped to the
+//  4. for a Workflows push, the hive checks the outgoing commits in that
+//     private repository and requires the owner's confirmation of the commit
+//     and workflow paths before minting the push token (#27675);
+//  5. only then is the token minted (pushbroker.TokenMinter, scoped to the
 //     one repository), written to a 0600 file in that private directory for a
 //     one-shot `credential.helper=store` (the path is in argv, the token never
 //     is), and the private repository pushes ONE fixed, non-force refspec
@@ -281,8 +284,10 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 // Even when workflows returns true, the runtime refuses the tier unless it can
 // show the session's branch was moved only from its own worktree
 // (sessionBranchWorkflowsOwn). A refused tier falls back to the contributor
-// one.
-func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, string, error) {
+// one. A Workflows push that changes workflow files requires confirmed to
+// match the private commit and its outgoing paths. Otherwise the error is a
+// *crux.UserSessionWorkflowConfirmation and nothing is pushed.
+func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", "", err
 	}
@@ -365,7 +370,25 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	//    The caller is asked only now that the commit is in the hive's hands.
 	trusted := workflows != nil && workflows() && r.sessionBranchWorkflowsOwn(ctx, org, name, id, uid, branch, commit)
 
-	// 4. Only now the token: minted, stored in the private directory, used
+	// 4. Only GitHub's trusted tier grants Workflows. Use a separate read-only
+	// credential to locate the upstream base, never a push token.
+	if trusted && base == pushbroker.DefaultForgeBaseURL {
+		auth, cleanup := r.workspaceCloneAuth(ctx, base, pushbroker.WithTier(minter, pushbroker.ReadOnlyTier), repo, work)
+		defer cleanup()
+		files, err := sessionWorkflowFiles(func(args ...string) ([]byte, error) {
+			return hiveGit(bare, args...)
+		}, auth, url, ref, commit)
+		cleanup()
+		if err != nil {
+			return "", "", fmt.Errorf("checking workflow changes: %w", err)
+		}
+		changes := &crux.UserSessionWorkflowConfirmation{Commit: commit, Files: files}
+		if err := changes.RequireConfirmation(confirmed); err != nil {
+			return "", "", err
+		}
+	}
+
+	// 5. Only now the token: minted, stored in the private directory, used
 	//    by one push of one fixed non-force refspec, removed.
 	if trusted {
 		// The trusted tier asks GitHub for `workflows: write`. The mint falls
@@ -394,7 +417,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	if err != nil {
 		err = outputErr("git push "+branch+" to "+repo, err, out)
 		if userSessionWorkflowRefusalPattern.Match(out) {
-			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared, this hive has never had a session but hive owners' and made its clone of the repository after it began recording them, the session's branch was moved only from its own clean worktree, and the hive's GitHub App has the Workflows: write permission. Commit or clean uncommitted work first, or push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
+			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared, this hive has never had a session but hive owners' and made its clone of the repository after it began recording them, the session's branch was moved only from its own clean worktree, and the hive's GitHub App has the Workflows: write permission, and the owner confirms the changes. Commit or clean uncommitted work first, or push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
 		}
 		return "", "", err
 	}

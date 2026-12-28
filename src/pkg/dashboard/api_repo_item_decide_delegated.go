@@ -1293,6 +1293,12 @@ func (s *Server) gatherDelegatedRecordedPark(repoFull string, number int, head s
 	in.ReviewerFinding = strings.TrimSpace(agg.DecisionFinding)
 	in.SecurityFinding = delegatedSecurityFinding(agg)
 	in.SecurityRequiresPerson = agg.SecurityRequiresPerson()
+	// Condition 1 of the read-only workflow permission release
+	// (hivecommons/hive#27328): the security perspective is the sole
+	// holdout and the review recorded nothing against the head. The proof
+	// from the change lands on SecurityReadOnlyScopes in the PR gather.
+	in.SecuritySoleHoldout = securityHoldIsBare(agg)
+	in.SecurityHoldSoaked = s.securityHoldSoaked(agg, time.Now())
 }
 
 // delegatedSecurityFinding: the reviewer's finding is the security
@@ -1356,6 +1362,13 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 	comment := delegatedecision.CommentBodyWith(d, hiveID, user, commentOpts)
 	if d.Verdict == delegatedecision.VerdictRefused {
 		return append(notes, "refused: "+d.Rationale), nil
+	}
+	if in.Kind == delegatedecision.KindPR && d.Verdict == delegatedecision.VerdictApprove && d.Rule == delegatedecision.RuleSecurityReadOnlyScopes {
+		// The owner's condition for the read-only workflow permission
+		// release (hivecommons/hive#27328): every release names the exact
+		// permission lines it let through, in its own audit row.
+		s.audit.LogRecord(user, auditRepoItemDecisionDelegated+"_read_only_scopes",
+			auditDetail("repo", repoFull, "number", strconv.Itoa(number), "head", in.HeadSHA, "scopes", strings.Join(in.SecurityReadOnlyScopes, ", ")), "", repoFull, number)
 	}
 	approvalApplied := false
 	defer func() {

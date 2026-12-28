@@ -395,3 +395,66 @@ func TestStageRepoFullName(t *testing.T) {
 		t.Fatalf("no owner/repo falls back to the display: %q", got)
 	}
 }
+
+// hivecommons/hive#27633: the author's relay started its branch from a hive
+// candidate commit, kept the bot's sign-off on it and added its own commit on
+// top. The author can fix that, so the head goes back to them with the commit
+// named, and nobody else is asked.
+func TestAuthorCarriedHiveCommitGoesBackToAuthor(t *testing.T) {
+	commits := []stageCommitFixture{testsuite991Commits[1], testsuite991Commits[0]}
+	api, rec, _, again := runSignoffCase(t, signoffCase{commits: commits, reason: contributorLaneReasonNoVerdict})
+	if rec.Stage != stagelabels.ReturnedToContributor || rec.Reason != stagelabels.LaneReasonHiveSignoffAttribution {
+		t.Fatalf("record %+v, want 072 on hive-signoff-attribution", rec)
+	}
+	if notes := commentsWith(api, SignoffAttributionDecisionMarkerPrefix); len(notes) != 0 {
+		t.Fatalf("a maintainer was asked: %q", notes)
+	}
+	asks := commentsWith(api, ContributorNudgeMarkerPrefix)
+	if len(asks) != 1 {
+		t.Fatalf("comments = %q, want one author note", api.comments)
+	}
+	for _, want := range []string{"(`c0`)", "git rebase -i c0^", `sed '/\[bot\]/s/^Signed-off-by:/Co-authored-by:/'`, "git commit --amend --reset-author -s"} {
+		if !strings.Contains(asks[0], want) {
+			t.Fatalf("author note missing %q:\n%s", want, asks[0])
+		}
+	}
+	again()
+}
+
+// A push the hive recorded keeps the head a maintainer's, whatever the order
+// of its commits.
+func TestSignoffHiveCausedByCommitOrderAndPush(t *testing.T) {
+	commits := func(order ...int) []*gh.RepositoryCommit {
+		var out []*gh.RepositoryCommit
+		for _, i := range order {
+			f := testsuite991Commits[i]
+			out = append(out, &gh.RepositoryCommit{
+				SHA:    gh.Ptr([]string{"person", "bot"}[i]),
+				Author: &gh.User{Login: gh.Ptr(f.authorLogin)},
+				Commit: &gh.Commit{Message: gh.Ptr(f.message), Author: &gh.CommitAuthor{Name: gh.Ptr(f.authorName), Email: gh.Ptr(f.authorEmail)}},
+			})
+		}
+		return out
+	}
+	pushed := func(head string) stagelabels.Record { return stagelabels.Record{HivePushedHeads: []string{head}} }
+	for _, tc := range []struct {
+		name    string
+		commits []*gh.RepositoryCommit
+		rec     stagelabels.Record
+		want    bool
+	}{
+		{"bot commit first", commits(1, 0), stagelabels.Record{}, false},
+		{"bot commit last", commits(0, 1), stagelabels.Record{}, true},
+		{"bot commit between the author's", commits(0, 1, 0), stagelabels.Record{}, true},
+		{"bot commit first, pushed by the hive", commits(1, 0), pushed("bot"), true},
+		{"bot commit first, head pushed by the hive", commits(1, 0), pushed("person"), true},
+	} {
+		stats := dcoCommitStatsForHive(tc.commits, testHiveAppBotLogin, "j1mc", false, nil)
+		if stats.squashUnsafeHive != 1 {
+			t.Fatalf("%s: stats %+v, want one hive commit", tc.name, stats)
+		}
+		if got := signoffHiveCaused(stats, tc.rec, true, "person"); got != tc.want {
+			t.Errorf("%s: hive caused = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

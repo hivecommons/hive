@@ -235,6 +235,11 @@ func TestParkedRedRowDefersItsQuestionAndAsksItAgain(t *testing.T) {
 				t.Fatalf("%s: why = %q, want the red checks named first", name, simple.Why)
 			}
 		}
+		// A head parked before its review ended asks in the stuck state, at
+		// PR in progress (hivecommons/hive#27631).
+		if simple.Fact == simpleFactStuck {
+			stage = simpleStagePR
+		}
 		if got.ParkedFix != "" || !simple.NeedsDecision || simple.Stage != stage || !strings.Contains(simple.Why, parkedQuestion) {
 			t.Fatalf("%s: parked_fix = %q row = %+v, want %s asking %q", name, got.ParkedFix, simple, stage, parkedQuestion)
 		}

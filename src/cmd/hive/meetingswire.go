@@ -207,7 +207,23 @@ func wireMeetings(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 			return nil
 		}
 	}
-	sup, err := newQuorumSupervisor(meetingsQuorumOptions(ctx, cfg.Meetings, logger))
+	opts := meetingsQuorumOptions(ctx, cfg.Meetings, logger)
+	// Under per-agent UID isolation the Quorum child runs as its own user,
+	// never the hive uid: Quorum parses untrusted Discord and Vexa input, and
+	// the entrypoint provisions the user, its private group and the runtime
+	// directory for exactly that (#27635). A hive whose isolation is active
+	// but broken gets no meetings rather than Quorum on hive's credentials.
+	if spec, err := quorumExecUser(); err != nil {
+		if logger != nil {
+			logger.Error("[meetings] quorum cannot run under its own user; meetings unavailable", "error", err)
+		}
+		return nil
+	} else if spec != "" {
+		opts.ExecUser = spec
+		opts.ExecHome = quorumHomeDir
+		opts.RuntimeDir = quorumRuntimeDir
+	}
+	sup, err := newQuorumSupervisor(opts)
 	if err != nil {
 		if logger != nil {
 			logger.Error("[meetings] quorum supervisor not created; meetings unavailable", "error", err)
