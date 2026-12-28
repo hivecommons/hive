@@ -213,9 +213,21 @@ kubectl -n hive patch cronjob hive-surgery-watchdog -p '{"spec":{"suspend":true}
 After scaling the Deployment back up, run the same command with
 `"suspend":false`.
 
-Without an `ALERT:` line the watchdog itself is broken (for example its image,
-RBAC or API access). Fix that before the next config surgery, because nothing
-will restore a drained hive until a pass succeeds.
+Without an `ALERT:` line the pass failed before it finished (or never ran), and
+the hive may still be down, for example when the scale-up itself failed. Check
+it before debugging the watchdog:
+
+```bash
+kubectl -n hive get deployment hive -o yaml
+```
+
+If `spec.replicas` is 0, this is not a deliberate pause, and the
+`hive.io/config-surgery-window-end` annotation is absent or in the past, scale
+it back by hand. Use the count from a `restoring hive/hive to N replicas` error
+in the log or from the `hive.io/config-surgery-prior-replicas` annotation;
+failing both, use the count your overlay sets. Then fix the watchdog (for
+example its image, RBAC or API access), because it will not restore a drained
+hive until a pass succeeds.
 
 ### HiveSurgeryWatchdogStale
 
