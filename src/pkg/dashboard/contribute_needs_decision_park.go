@@ -93,14 +93,14 @@ func needsDecisionParkComment(taskID, reporter, reason, label string) string {
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "**Parked for a maintainer decision.** %s stopped on this issue with a decision it could not take, and the hosted contributor relay applied `%s`. The agent did not post its question here, so Hive posts what it reported.\n\n", who, label)
 	if reason == "" {
-		b.WriteString("**Question:** the agent stated none. Reply `/hive decision <your instructions>` to send the issue back with direction, or remove the label to re-offer it as it is.\n")
+		b.WriteString("**Question:** the agent stated none. Reply `/hive note <your instructions>` to send the issue back with direction, or remove the label to re-offer it as it is.\n")
 		return b.String()
 	}
 	fmt.Fprintf(&b, "**Question:** %s\n\n", reason)
 	if rec := parkRecommendation(reason); rec != "" {
 		fmt.Fprintf(&b, "**Recommendation:** %s\n", rec)
 	} else {
-		b.WriteString("The agent named no preferred option. Reply `/hive decision <your instructions>` with the direction to take.\n")
+		b.WriteString("The agent named no preferred option. Reply `/hive note <your instructions>` with the direction to take.\n")
 	}
 	return b.String()
 }

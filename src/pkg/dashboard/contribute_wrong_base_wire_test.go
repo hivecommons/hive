@@ -82,7 +82,7 @@ func TestWrongBaseParkWireShape(t *testing.T) {
 		if p.repo != "acme/widgets" || p.number != 1272 || p.marker != wrongBaseParkMarker(assign.TaskID) {
 			t.Fatalf("park call = %+v", p)
 		}
-		for _, want := range []string{"@Karibhou's agent", "The agent said: “testing — Implementation is paused", "/hive decision"} {
+		for _, want := range []string{"@Karibhou's agent", "The agent said: “testing — Implementation is paused", "/hive note"} {
 			if !strings.Contains(p.body, want) {
 				t.Errorf("park note missing %q: %s", want, p.body)
 			}

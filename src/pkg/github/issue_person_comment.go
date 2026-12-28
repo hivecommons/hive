@@ -491,19 +491,21 @@ func directionWithdrawalComment(body string) bool {
 // maintainerCommentChangesDirection reports whether a maintainer's comment
 // changes a recorded direction rather than merely talking about it
 // (hivecommons/hive#26503): it is a new decision command the un-park sweep
-// honours — `/hive decision` (including `/hive wait-for-run`), `/hive
-// approve`, `/hive done`, `/fixed` (alias `/close`), or a prose
-// `Decision: <text>` first line — which ends the old text whether or not a
-// newer accepted reply carries a replacement (an accepted `/hive decision`,
-// `/hive approve` or `/hive done` answered by the sweep does; `/fixed` and
-// `/hive wait-for-run` leave no new direction behind), or it
-// explicitly withdraws the direction. Any other maintainer comment —
-// confirming the direction, asking about it, musing about another option —
-// changes nothing, so the direction stands until one of these does.
+// honours — `/hive decision` (including `/hive note` and `/hive
+// wait-for-run`), `/hive approve`, `/hive done`, `/fixed` (alias `/close`),
+// `/hive close`, or a prose `Decision: <text>` first line — which ends the
+// old text whether or not a newer accepted reply carries a replacement (an
+// accepted `/hive decision`, `/hive approve` or `/hive done` answered by the
+// sweep does; `/fixed`, `/hive close` and `/hive wait-for-run` leave no new
+// direction behind), or it explicitly withdraws the direction. Any other
+// maintainer comment — confirming the direction, asking about it, musing
+// about another option — changes nothing, so the direction stands until one
+// of these does. `/hive hold` holds the item without touching the recorded
+// direction, so it is deliberately absent.
 func maintainerCommentChangesDirection(body string) bool {
 	if cmd, ok := parseUnparkCommand(body); ok {
 		switch cmd.Kind {
-		case unparkCommandDecision, unparkCommandApprove, unparkCommandDone, unparkCommandFixed:
+		case unparkCommandDecision, unparkCommandApprove, unparkCommandDone, unparkCommandFixed, unparkCommandClose:
 			return true
 		}
 		return false
