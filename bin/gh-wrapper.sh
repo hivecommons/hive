@@ -2471,15 +2471,12 @@ esac
 
 # ── `gh pr ready`: only a draft that is the hive's to finish (#27622) ──
 # Marking a draft ready puts it into review and on the merge path, so a worker
-# may do it only for:
-#   - a draft this gh identity opened;
-#   - a draft an App opened on a branch of the repository itself, with a hive
-#     mark in its body: the hive's own. Any App can write that mark, so it
-#     counts only where the hive's own login is not known; where BOT_LOGIN_FILE
-#     names it, the author has to be that login, which the first rule checks;
-#   - a draft on such a branch that the hive's assignment names as this
-#     relay's job (`finish_pr`, or a `fix_prs` entry the hive queued as its own
-#     idle draft).
+# may do it only for a draft that _resolve_self_login's login opened: the hive
+# App's in a hive image, the contributor's own in a contributor image.
+# Two things never count as proof, because the worker can write both: a hive
+# mark in the body (`gh pr edit --body` works on other authors' pull requests)
+# and the relay's task file (HIVE_TASK_FILE). A relay handed another login's
+# draft reports what is owed.
 # Whoever opened it, a draft stays a draft while a label holds it for a person,
 # while it is draft-first (the hive's sweep marks it ready), and once the
 # analysis fact-check has written on it (review.analysis_factcheck.ready_policy
@@ -2490,7 +2487,7 @@ esac
 # rule covers it; the holds do not, because back to draft is the safe direction.
 # A pull request that cannot be read is refused: unlike the cover check, the
 # safe answer here is to leave the pull request as it is.
-_PR_READY_FIELDS='number,url,state,isDraft,isCrossRepository,author,labels,body,comments,reviews'
+_PR_READY_FIELDS='number,url,state,isDraft,author,labels,body,comments,reviews'
 # The facts are joined with 0x1f because `read` merges neighbouring tabs, which
 # would drop an empty field and shift the ones after it.
 _PR_READY_FACTS='
@@ -2500,37 +2497,13 @@ _PR_READY_FACTS='
   (.body // "") as $body
   | [ .state,
       (.isDraft | tostring),
-      (.isCrossRepository | tostring),
       (.number | tostring),
       (.url | split("/") | .[3:5] | join("/")),
       (if .author.is_bot then (.author.login | ltrimstr("app/") | rtrimstr("[bot]")) + "[bot]" else .author.login end),
-      ($body | test("(^|\\n)[ \\t]*(--|—) hive: |\\*\\*Hive Agent\\*\\*:") | tostring),
       ($body | contains("<!-- hive:draft-first -->") | tostring),
       ([$body, (.comments[]?.body), (.reviews[]?.body)] | any(. != null and contains("<!-- hive:factcheck")) | tostring),
       ([.labels[]?.name | select(held)] | join(", "))
     ] | join("\u001f")'
-
-# _task_names_draft <owner/repo> <number>: the relay's task record names this
-# pull request as the draft to finish.
-_task_names_draft() {
-  _contributor_mode || return 1
-  local task_file="${HIVE_TASK_FILE:-/tmp/contributor-task.json}"
-  [[ -r "$task_file" ]] || return 1
-  python3 - "$task_file" "$1" "$2" <<'PY' 2>/dev/null
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as f:
-    task = json.load(f)
-want = (sys.argv[2].lower(), int(sys.argv[3]))
-named = []
-if task.get("kind") == "issue":
-    named.append((task.get("repo"), task.get("finish_pr")))
-elif task.get("kind") == "fix-pr":
-    named += [(p.get("repo"), p.get("number")) for p in task.get("fix_prs") or [] if p.get("reason") == "own-draft-idle"]
-raise SystemExit(0 if any((str(r or "").lower(), n) == want for r, n in named) else 1)
-PY
-}
 
 # _hive_login_known: BOT_LOGIN_FILE names the hive App's login, so
 # _resolve_self_login answers with it.
@@ -2560,8 +2533,8 @@ _pr_ready_check() {
   if [[ -n "$selector" ]]; then view+=("$selector"); fi
   if [[ -n "$repo" ]]; then view+=(--repo "$repo"); fi
   facts="$("$REAL_GH" "${view[@]}" --json "$_PR_READY_FIELDS" --jq "$_PR_READY_FACTS" 2>/dev/null </dev/null)" || facts=""
-  local state draft fork number full author marked draft_first factcheck held
-  IFS=$'\x1f' read -r state draft fork number full author marked draft_first factcheck held <<<"$facts" || true
+  local state draft number full author draft_first factcheck held
+  IFS=$'\x1f' read -r state draft number full author draft_first factcheck held <<<"$facts" || true
   if [[ -z "$state" || -z "$author" || ! "$number" =~ ^[0-9]+$ ]]; then
     _deny pr_ready_unverified "could not read the pull request to check whose it is, so it stays as it is; name it as 'gh pr ready <number> --repo <owner/repo>' and try once more."
   fi
@@ -2581,11 +2554,10 @@ _pr_ready_check() {
   local self
   self="$(_resolve_self_login 2>/dev/null || true)"
   if [[ -n "$self" && "$(_lower "$author")" = "$(_lower "$self")" ]]; then return 0; fi
-  if [[ "$fork" = "false" ]]; then
-    if [[ "$author" = *"[bot]" && "$marked" = "true" ]] && ! _hive_login_known; then return 0; fi
-    if _task_names_draft "$full" "$number"; then return 0; fi
+  if [[ -z "$self" ]] || { [[ "$author" = *"[bot]" ]] && ! _contributor_mode && ! _hive_login_known; }; then
+    _deny pr_ready_unverified "could not tell whether ${full}#${number} by @${author} is the hive's or yours (this session's own GitHub login is not known); leave its draft state and its description alone and report what is still owed."
   fi
-  _deny pr_ready_not_owned "${full}#${number} is @${author}'s pull request, not the hive's or yours; its author decides when it is ready. Leave its draft state and its description alone and report what is still owed."
+  _deny pr_ready_not_owned "${full}#${number} is @${author}'s pull request, not one this session's login opened; its author decides when it is ready. Leave its draft state and its description alone and report what is still owed."
 }
 
 if [[ "$subcmd/$action" = "pr/ready" ]]; then

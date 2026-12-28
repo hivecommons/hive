@@ -218,6 +218,7 @@ func unfinishedDraftPromptSection(repoFull string, d unfinishedDraft) string {
 		"Where the issue's own steps tell you to start a new branch, to leave another agent's branch alone, or to open a pull request, this section replaces those steps: the existing branch and pull request #%[1]d are yours now. "+
 		"When the issue's steps say the pull request may be opened or marked ready, put the results in the existing pull request's body with 'gh pr edit %[1]d --repo %[4]s --body-file <file>' and then run 'gh pr ready %[1]d --repo %[4]s'. "+
 		"Never leave it as a draft when the work is done: a draft is not reviewed or merged. "+
+		"The one exception is a draft your own GitHub login did not open ('gh pr view %[1]d --repo %[4]s --json author' names who did): 'gh pr ready' is refused for it. Push the missing work, leave its description and its draft state alone, post the results and what is still owed in one comment on #%[1]d, and print 'HIVE_VERDICT: blocked — a person has to mark %[4]s#%[1]d ready' as the final line. "+
 		"If a gh command is refused with a message that tells you to stop and print no_work_needed because pull request #%[1]d already covers the issue, that message is about opening a second pull request and does not apply to finishing #%[1]d: do not print no_work_needed for it. "+
 		"If you cannot push to that branch (a permission or credential error), do not open another pull request: say what failed and end the task the way these instructions tell you to for a failure of your own environment.",
 		d.Number, d.URL, d.Branch, repoFull)

@@ -1004,11 +1004,11 @@ CAPTURE_EXTRA_ENV=()
 
 # ── `gh pr ready` only on a draft that is the hive's to finish (#27622) ──
 # Marking a draft ready puts it on the merge path. A worker may do that to its
-# own draft, the hive App's, or the one its relay task names, and to nobody
-# else's; a held, draft-first or fact-checked draft stays a draft.
+# own login's draft and to nobody else's; a held, draft-first or fact-checked
+# draft stays a draft.
 _draft_json() { # [jq edit]
   jq -nc '{number: 9, url: "https://github.com/test/repo/pull/9", state: "OPEN",
-    isDraft: true, isCrossRepository: false, author: {login: "someone", is_bot: false},
+    isDraft: true, author: {login: "someone", is_bot: false},
     labels: [{name: "do-not-merge/work-in-progress"}, {name: "size/S"}],
     body: "Fixes #7\n\n-- hive: backend=claude model=m", comments: [], reviews: []}
     | '"${1:-.}"
@@ -1046,27 +1046,19 @@ _expect_refused "a user named like the App's slug is not the App" pr_ready_not_o
 _ready_run "$READY_NO_TASK" "$READY_OWN"
 _expect_readied "pr ready goes through for the identity's own draft"
 _ready_run "$READY_NO_TASK" "$READY_APP"
-_expect_readied "pr ready goes through for the hive App's draft"
-_ready_run "$READY_NO_TASK" "$READY_APP"' | .body = "Bump widget"'
-_expect_refused "an App draft without a hive mark is not the hive's" pr_ready_not_owned pr ready
-_ready_run "$READY_NO_TASK" "$READY_APP"' | .isCrossRepository = true'
-_expect_refused "an App draft from a fork is not the hive's" pr_ready_not_owned pr ready
+_expect_refused "another App's draft stays a draft in a contributor image, hive mark or not" pr_ready_not_owned pr ready
 
-# The hive hands a relay an earlier task's draft to finish.
+# The caller sets HIVE_TASK_FILE and can write the file, so a task that names
+# the draft proves nothing.
 READY_TASK="${WORK_DIR}/ready-task.json"
 printf '%s\n' '{"kind":"issue","repo":"test/repo","number":7,"finish_pr":9}' >"$READY_TASK"
 _ready_run "$READY_TASK" .
-_expect_readied "pr ready goes through for the draft the relay's task names"
-_ready_run "$READY_TASK" '.isCrossRepository = true'
-_expect_refused "a task does not open a fork's draft" pr_ready_not_owned pr ready
-_ready_run "$READY_TASK" '.number = 10' pr ready 10 --repo test/repo
-_expect_refused "a task opens only the draft it names" pr_ready_not_owned pr ready
+_expect_refused "a task file naming another author's draft does not open it" pr_ready_not_owned pr ready
+_ready_run "$READY_TASK" "$READY_OWN"
+_expect_readied "pr ready goes through for an own draft the task names"
 printf '%s\n' '{"kind":"fix-pr","repo":"test/repo","number":9,"fix_prs":[{"repo":"test/repo","number":9,"reason":"own-draft-idle"}]}' >"$READY_TASK"
 _ready_run "$READY_TASK" .
-_expect_readied "pr ready goes through for an idle own draft handed to a relay"
-printf '%s\n' '{"kind":"fix-pr","repo":"test/repo","number":9,"fix_prs":[{"repo":"test/repo","number":9,"reason":"ci-failure"}]}' >"$READY_TASK"
-_ready_run "$READY_TASK" .
-_expect_refused "a fix-pr task for another reason does not mark the draft ready" pr_ready_not_owned pr ready
+_expect_refused "a fix-pr task file does not open another author's draft" pr_ready_not_owned pr ready
 
 for held_label in sentinel-alert needs-human ready-for-review decision-needed hold on-hold hold/review hive-pause/some-hive do-not-merge do-not-merge/hold Do-Not-Merge/Needs-Rebase; do
   _ready_run "$READY_NO_TASK" "$READY_OWN"' | .labels += [{name: "'"$held_label"'"}]'

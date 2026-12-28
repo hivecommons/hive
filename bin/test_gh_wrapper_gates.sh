@@ -837,22 +837,22 @@ assert_author "#6908 an authorless search is still allowed" \
   "$(run_author_wrapper "$USER_STUB" "${WORK}/no-such-login-file" -- search prs --state open)" \
   "exit=0 last=search prs --state open*"
 
-# ── #27622: where the hive's login is on file, only it owns an App draft ─────
+# ── #27622: only the login on file owns an App draft ─────────────────────────
 #
-# Any App can write a `-- hive:` mark, so with the trusted file present the
-# mark proves nothing: `gh pr ready` needs the author to be that login. The
-# marked body still counts where no login is on file.
+# Anyone who can edit the body can write a `-- hive:` mark, so it proves
+# nothing: `gh pr ready` needs the author to be the login on file, and with no
+# login on file an App draft is refused as unverified.
 echo "-- pr ready compares an App draft with the login on file (#27622) --"
 READY_STUB="${WORK}/gh-stub-ready"
 cat >"$READY_STUB" <<'STUBEOF'
 #!/usr/bin/env bash
 printf '%s\n' "$1 $2" >> "${STUB_LOG}"
 case "$1 $2" in
-  "api user") exit 1 ;;
+  "api user") [ -n "${READY_SELF:-}" ] || exit 1; echo "$READY_SELF" ;;
   "pr view")
     while [ $# -gt 0 ] && [ "$1" != "--jq" ]; do shift; done
     jq -nr --arg login "$READY_AUTHOR" '{number: 9, url: "https://github.com/owner/repo/pull/9",
-      state: "OPEN", isDraft: true, isCrossRepository: false, author: {login: $login, is_bot: true},
+      state: "OPEN", isDraft: true, author: {login: $login, is_bot: ($login | startswith("app/"))},
       labels: [], body: "x\n-- hive: backend=claude", comments: [], reviews: []} | '"$2" ;;
 esac
 STUBEOF
@@ -863,8 +863,20 @@ assert_author "pr ready goes through for the App login on file" \
 assert_author "pr ready refuses another App's draft, hive mark or not" \
   "$(run_author_wrapper "$READY_STUB" "$TRUSTED_LOGIN_FILE" READY_AUTHOR=app/other-app -- pr ready 9 --repo owner/repo)" \
   "exit=1 last=pr view ::: *reason=pr_ready_not_owned*"
-assert_author "pr ready accepts a marked App draft where no login is on file" \
+assert_author "pr ready refuses a marked App draft where the login file is missing" \
   "$(run_author_wrapper "$READY_STUB" "${WORK}/no-such-login-file" READY_AUTHOR=app/test-app -- pr ready 9 --repo owner/repo)" \
+  "exit=1 *reason=pr_ready_unverified*"
+EMPTY_LOGIN_FILE="${WORK}/gh-bot-login-empty"
+printf '\n' >"$EMPTY_LOGIN_FILE"
+assert_author "pr ready refuses a marked App draft where the login file is empty" \
+  "$(run_author_wrapper "$READY_STUB" "$EMPTY_LOGIN_FILE" READY_AUTHOR=app/test-app -- pr ready 9 --repo owner/repo)" \
+  "exit=1 *reason=pr_ready_unverified*"
+# With a user token the login resolves, but it is not the hive App's.
+assert_author "pr ready refuses an App draft as unverified when only a user login is known" \
+  "$(run_author_wrapper "$READY_STUB" "${WORK}/no-such-login-file" READY_AUTHOR=app/test-app READY_SELF=someuser -- pr ready 9 --repo owner/repo)" \
+  "exit=1 *reason=pr_ready_unverified*"
+assert_author "pr ready goes through for a user login's own draft with no login on file" \
+  "$(run_author_wrapper "$READY_STUB" "${WORK}/no-such-login-file" READY_AUTHOR=someuser READY_SELF=someuser -- pr ready 9 --repo owner/repo)" \
   "exit=0 last=pr ready ::: *"
 
 # ── #12545: routing/provenance labels only on the hive's OWN PRs ─────────────
