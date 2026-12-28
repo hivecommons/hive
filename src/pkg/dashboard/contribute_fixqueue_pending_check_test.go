@@ -184,3 +184,24 @@ func TestFixTaskEndsWhenTheHeadMovedUnderAPendingCheck(t *testing.T) {
 		t.Error("the push key was not revoked after the PR moved to a newer head")
 	}
 }
+
+// A fix handed out while the PR already waits on a check, on a head newer
+// than the one it left 072 on, works on the PR's own head: a stage pass that
+// sees the check still running must not drop it. Observed 2026-12-28 on
+// hivecommons/hive#27688 (hive v6): the dropped task's worker kept going and
+// a second relay got the same head 12 seconds later.
+func TestFixTaskOnANewerHeadSurvivesItsPendingCheck(t *testing.T) {
+	lp, task := runningLentFix(t)
+	key := stagelabels.Key("org/r", 7)
+	// The PR left 072 on an older head; the running task's head "abc" came
+	// later, at the same stage, so the last hop still names the older head.
+	lp.store.ObserveHead(key, "old", stagelabels.ReviewPending, "check-pending")
+	lp.store.NoteActivity(key, stagelabels.Activity{Head: "abc"})
+	lp.leaveRework("abc", stagelabels.ReviewPending, "check-pending")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Fatal("a pending check on the running task's own head dropped the task")
+	}
+	if !lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 0 {
+		t.Fatal("a pending check on the running task's own head revoked its push key")
+	}
+}
