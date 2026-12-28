@@ -1016,6 +1016,11 @@ type StatusPayload struct {
 	// quiet (it can be starved by full-broadcast suppression; see
 	// BroadcastAgentStatus).
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ClankerTaskAgents lists the live task-driven Clanker sessions: relay
+	// connections that declared no role and take whatever task is offered
+	// (see ContributeWSHub.ClankerTaskAgents). Each row has an empty role.
+	// Stamped at serve time like ClankerAgents.
+	ClankerTaskAgents []FrontendClankerAgent `json:"clankerTaskAgents,omitempty"`
 	// ContributorRotation is the contributor round-robin as the "All agents"
 	// section reads it: per role lane, each contributor's hand-out counts,
 	// runners in flight, idle workers waiting and whose turn it is
@@ -1439,6 +1444,11 @@ type FrontendClankerAgent struct {
 	// disagree about what the instance holds; it says how. The items shown
 	// are then the ledger's. Empty when they agree.
 	Mismatch string `json:"mismatch,omitempty"`
+	// CLIBackend and RelayVersion name the client behind a task-driven row
+	// (ClankerTaskAgents): the CLI the relay drives and the hive release the
+	// relay reported, when it said. Empty on a role row.
+	CLIBackend   string `json:"cliBackend,omitempty"`
+	RelayVersion string `json:"relayVersion,omitempty"`
 }
 
 // FrontendUnregisteredClankerRole names a role the hive has granted to a
@@ -4608,7 +4618,7 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v|%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles, roleCadenceSignature(p.ClankerRoleCadences))
+	return fmt.Sprintf("%v|%v|%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles, roleCadenceSignature(p.ClankerRoleCadences), p.ClankerTaskAgents)
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
@@ -4621,7 +4631,7 @@ func agentStatusSkippedAfterFull(recentFull bool, p *AgentStatusPayload, runners
 	if !recentFull {
 		return false
 	}
-	if p != nil && (len(p.Doctors) > 0 || len(p.ClankerAgents) > 0) {
+	if p != nil && (len(p.Doctors) > 0 || len(p.ClankerAgents) > 0 || len(p.ClankerTaskAgents) > 0) {
 		return false
 	}
 	return !runnersChanged
@@ -4639,6 +4649,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	if payload != nil {
 		now := time.Now()
 		payload.ClankerAgents = s.clankerRosterAgents(now)
+		payload.ClankerTaskAgents = s.clankerTaskRosterAgents(now)
 		payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 		payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 		payload.Doctors = s.contributeHub.ClankerDoctors(now)
@@ -4679,6 +4690,7 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	// Same server-derived Clanker runs and doctor list as BroadcastAgentStatus.
 	now := time.Now()
 	payload.ClankerAgents = s.clankerRosterAgents(now)
+	payload.ClankerTaskAgents = s.clankerTaskRosterAgents(now)
 	payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 	payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)

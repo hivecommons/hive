@@ -698,6 +698,7 @@
       // does not send them must clear stale rows, not keep them.
       window._lastDoctors = data.doctors || [];
       window._lastClankerAgents = data.clankerAgents || [];
+      window._lastClankerTaskAgents = data.clankerTaskAgents || [];
       window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
       window._lastClankerRoleCadences = data.clankerRoleCadences || [];
       window._configuredAgents = data.configuredAgents || [];

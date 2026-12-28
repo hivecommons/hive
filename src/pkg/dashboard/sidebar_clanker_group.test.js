@@ -31,6 +31,14 @@ function extractFunction(text, name) {
   throw new Error(`unterminated ${name}`);
 }
 
+// The "All agents" tree helpers (#27652) the shipped ocUpdateSidebarAgents
+// builds its sections with: one marked block of constants and functions.
+function agentTreeHelpers(text) {
+  const m = text.match(/\/\/ agent tree helpers begin\n([\s\S]*?)\/\/ agent tree helpers end/);
+  assert.ok(m, 'agent tree helpers not found');
+  return m[1];
+}
+
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -110,6 +118,8 @@ function render(clankerAgents, options) {
     extractFunction(html, '_clankerRowGroups'),
     extractFunction(html, '_clankerItemsText'),
     extractFunction(html, '_sidebarClankerAgents'),
+    extractFunction(html, '_sidebarClankerTaskAgents'),
+    agentTreeHelpers(html),
     extractFunction(html, '_sidebarUnregisteredClankerRoles'),
     extractFunction(html, '_clankerPersistKey'),
     extractFunction(html, '_clankerDomKey'),

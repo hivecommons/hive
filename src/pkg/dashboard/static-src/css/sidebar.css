@@ -172,6 +172,21 @@
     .oc-runner-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.4; border: 1px solid currentColor; color: var(--blue); }
     /* Hive Doctors (#24939): a person's row, distinct from agent rows. The
        detail is the hive's own self-report identity table. */
+    /* All agents as a tree (#27652): three folding sections, and a heading
+       per person under the two ClankeR sections. Headings are buttons with
+       the .oc-tree-toggle look; the arrow follows the same collapsed
+       convention. A folded body is not displayed and, for the ClankeR
+       sections, holds no rows at all. */
+    .oc-agent-section { display: flex; flex-direction: column; }
+    .oc-agent-section-header { display: flex; align-items: center; gap: var(--oc-nav-item-gap); width: calc(100% - 16px); margin: 1px 8px; padding: 3px var(--oc-nav-item-pad-x) 3px calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset)); min-height: 24px; border: 0; border-radius: var(--r); background: transparent; font: inherit; font-size: var(--fs-xs); text-align: left; color: var(--muted); cursor: pointer; user-select: none; }
+    .oc-agent-section-header:hover { color: var(--text); background: var(--surface-2); }
+    .oc-agent-section-header:focus-visible, .oc-agent-user-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-agent-section-header.collapsed .oc-clanker-arrow, .oc-agent-user-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
+    .oc-agent-section-header .oc-tree-count, .oc-agent-user-header .oc-tree-count { flex-shrink: 0; margin-left: var(--sp-1); font-size: var(--fs-2xs); }
+    .oc-agent-section-body.collapsed, .oc-agent-user-body.collapsed { display: none; }
+    .oc-agent-user { display: flex; flex-direction: column; }
+    .oc-agent-user-header { width: 100%; text-align: left; background: transparent; border: 0; font: inherit; cursor: pointer; }
+    .oc-agent-user-body { display: flex; flex-direction: column; gap: var(--sp-1); padding-left: var(--sp-3); }
     .oc-clanker-agent-list { display: flex; flex-direction: column; gap: var(--sp-1); }
     .oc-clanker-agent { cursor: default; }
     .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }

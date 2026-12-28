@@ -1,0 +1,191 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+// taskRelay registers a relay connection that declared no role, the way a
+// task-driven session reaches the hub.
+func taskRelay(s *Server, connID, login, contributorID string, lastPong, connectedAt time.Time) *ContributorConnection {
+	conn := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: login, ContributorID: contributorID, TrustTier: "trusted"},
+		lastPong:    lastPong,
+		connectedAt: connectedAt,
+	}
+	s.contributeHub.mu.Lock()
+	s.contributeHub.connections[connID] = conn
+	s.contributeHub.mu.Unlock()
+	return conn
+}
+
+// A session that connects without a role holds tasks and does work, so it is
+// listed: one row per live connection, shaped like a role row, with an empty
+// role, the item it holds, since when, and when it was last heard from. A
+// connection with a role is not in this list, and a role-less one is not in
+// the role list.
+func TestClankerTaskAgentsListRoleLessSessions(t *testing.T) {
+	s := rosterTestServer(t)
+	now := time.Now()
+	assigned := now.Add(-3 * time.Minute)
+
+	busy := taskRelay(s, "conn-busy", "alice", "c-alice", now.Add(-5*time.Second), now.Add(-time.Hour))
+	busy.currentTask = &WSTaskAssign{TaskID: "t1", Kind: "issue", Repo: "acme/widgets", Number: 5, Title: "Fix the widget"}
+	busy.taskAssignedAt = assigned
+	busy.cliBackend = "claude"
+	busy.relayVersion = "v6.1.0"
+
+	taskRelay(s, "conn-idle", "alice", "c-alice", now, now.Add(-10*time.Minute))
+
+	waiting := taskRelay(s, "conn-bob", "Bob", "c-bob", now, now.Add(-time.Minute))
+	waiting.modelPendingSince = waiting.connectedAt
+
+	// A role holder is a "Clanker as agent", not a task-driven session.
+	rosterRelay(s, "conn-scanner", "scanner", now)
+
+	rows := s.contributeHub.ClankerTaskAgents(now)
+	if len(rows) != 3 {
+		t.Fatalf("task-driven rows = %+v, want alice's two sessions and Bob's one", rows)
+	}
+	for _, row := range rows {
+		if row.Role != "" {
+			t.Fatalf("task-driven row %+v carries a role; the connection declared none", row)
+		}
+		if row.Transport != ClankerTransportRelay {
+			t.Fatalf("task-driven row %+v, want the relay transport", row)
+		}
+	}
+	// Ordered by login, then by connection time; the ordinal is per login.
+	first, second, third := rows[0], rows[1], rows[2]
+	if first.Login != "alice" || first.InstanceID != "c-alice-1" || second.Login != "alice" || second.InstanceID != "c-alice-2" {
+		t.Fatalf("alice's sessions = %+v, %+v, want c-alice-1 (oldest) then c-alice-2", first, second)
+	}
+	if third.Login != "Bob" || third.InstanceID != "c-bob-1" {
+		t.Fatalf("Bob's session = %+v, want c-bob-1 with the login as the profile spells it", third)
+	}
+
+	if first.State != clankerStateWorking || len(first.Items) != 1 {
+		t.Fatalf("busy session = %+v, want working with its one item", first)
+	}
+	item := first.Items[0]
+	if item.Repo != "acme/widgets" || item.Number != 5 || item.Title != "Fix the widget" || item.Since != clankerRosterTime(assigned) || item.Source != clankerItemSourceDispatch {
+		t.Fatalf("held item = %+v, want acme/widgets#5 since its dispatch time, from the dispatch record", item)
+	}
+	if first.Since != clankerRosterTime(now.Add(-time.Hour)) || first.LastSeen != clankerRosterTime(now.Add(-5*time.Second)) {
+		t.Fatalf("busy session times = since %q, last seen %q", first.Since, first.LastSeen)
+	}
+	if first.ContributorID != "c-alice" || first.CLIBackend != "claude" || first.RelayVersion != "v6.1.0" {
+		t.Fatalf("busy session = %+v, want its contributor id and the client it reported", first)
+	}
+	if second.State != clankerStateIdle || len(second.Items) != 0 {
+		t.Fatalf("idle session = %+v, want idle and no item", second)
+	}
+	if third.State != clankerStateConnecting {
+		t.Fatalf("session with no accepted model yet = %+v, want connecting", third)
+	}
+
+	// The two lists never share a connection.
+	for _, row := range s.contributeHub.ClankerAgents(now) {
+		if row.Role == "" {
+			t.Fatalf("role list carries a role-less row: %+v", row)
+		}
+	}
+}
+
+// One definition of "live" for both lists: signed in, with a current
+// heartbeat. The pool's by_role figure counts every connection with no role,
+// so it is the larger number when a socket has gone quiet or never signed in;
+// with only live sessions connected the two agree.
+func TestClankerTaskAgentCountsAgreeWithThePoolForLiveSessions(t *testing.T) {
+	s := rosterTestServer(t)
+	now := time.Now()
+
+	taskRelay(s, "conn-a", "alice", "c-alice", now, now.Add(-time.Minute))
+	taskRelay(s, "conn-b", "bob", "c-bob", now, now.Add(-time.Minute))
+	rosterRelay(s, "conn-scanner", "scanner", now)
+
+	rows := s.contributeHub.ClankerTaskAgents(now)
+	if got := s.contributeHub.RoleBreakdown()[ClankerTaskDrivenRole]; got != len(rows) || got != 2 {
+		t.Fatalf("pool counts %d task-driven connections, the list has %d: with only live sessions they must agree", got, len(rows))
+	}
+
+	// A socket whose heartbeat stopped, and one that never signed in: the
+	// pool still counts both, the list shows neither.
+	taskRelay(s, "conn-quiet", "carol", "c-carol", now.Add(-2*wsHeartbeatTimeout), now.Add(-time.Hour))
+	taskRelay(s, "conn-anon", "", "", now, now)
+
+	rows = s.contributeHub.ClankerTaskAgents(now)
+	if len(rows) != 2 {
+		t.Fatalf("task-driven rows = %+v, want only the two live signed-in sessions", rows)
+	}
+	if got := s.contributeHub.RoleBreakdown()[ClankerTaskDrivenRole]; got != 4 {
+		t.Fatalf("pool counts %d task-driven connections, want all 4 role-less connections", got)
+	}
+}
+
+// The roster endpoint, the status payload and the fast agent frame all carry
+// the list, under the keys the dashboard reads, and the roster's counts are
+// counted from its rows. The role rows' own count is unchanged by it.
+func TestClankerTaskAgentsTravelWithTheRosterAndStatus(t *testing.T) {
+	s := rosterTestServer(t)
+	now := time.Now()
+
+	taskRelay(s, "conn-a", "alice", "c-alice", now, now.Add(-2*time.Minute))
+	taskRelay(s, "conn-b", "alice", "c-alice", now, now.Add(-time.Minute))
+	rosterRelay(s, "conn-scanner", "scanner", now)
+
+	resp := s.clankerRoster(now)
+	rosterCountsAgree(t, resp)
+	if resp.Count != 1 || len(resp.Agents) != 1 {
+		t.Fatalf("role rows = %+v (count %d), want the one scanner: task-driven sessions are listed apart", resp.Agents, resp.Count)
+	}
+	if resp.TaskCount != 2 || len(resp.TaskAgents) != resp.TaskCount {
+		t.Fatalf("task rows = %+v (task_count %d), want two rows and a count taken from them", resp.TaskAgents, resp.TaskCount)
+	}
+	data, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal roster: %v", err)
+	}
+	for _, key := range []string{`"task_count":2`, `"task_agents":[`} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("roster answer is missing %s: %s", key, data)
+		}
+	}
+
+	// An empty hub answers an empty list, never null: the dashboard reads a
+	// missing list as "this hub does not send it".
+	empty := rosterTestServer(t)
+	data, err = json.Marshal(empty.clankerRoster(now))
+	if err != nil {
+		t.Fatalf("marshal empty roster: %v", err)
+	}
+	if !strings.Contains(string(data), `"task_agents":[]`) || !strings.Contains(string(data), `"task_count":0`) {
+		t.Fatalf("empty roster = %s, want task_agents [] and task_count 0", data)
+	}
+
+	rows := s.clankerTaskRosterAgents(now)
+	for name, payload := range map[string]any{
+		"status":       StatusPayload{ClankerTaskAgents: rows},
+		"agent-status": AgentStatusPayload{ClankerTaskAgents: rows},
+	} {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("marshal %s payload: %v", name, err)
+		}
+		if !strings.Contains(string(data), `"clankerTaskAgents":[`) {
+			t.Fatalf("%s payload does not carry clankerTaskAgents: %s", name, data)
+		}
+	}
+
+	// The fast frame is not skipped as redundant while it lists a task-driven
+	// session, and a change in the list is a change in the frame.
+	with := &AgentStatusPayload{ClankerTaskAgents: rows}
+	if agentStatusSkippedAfterFull(true, with, false) {
+		t.Fatal("an agent-status frame listing task-driven sessions was skipped after a full frame")
+	}
+	if agentRunnersSignature(with) == agentRunnersSignature(&AgentStatusPayload{}) {
+		t.Fatal("the runner signature ignores the task-driven list, so a session that left would not be sent")
+	}
+}
