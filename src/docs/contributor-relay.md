@@ -3249,7 +3249,10 @@ issue, the hive first asks the relay that holds it, if the relay declares
 ```
 
 The relay answers at once and does not interrupt the agent. `note` is the line
-the agent wrote to its work note file. The hive checks the answer:
+the agent wrote to its work note file, `.hive-work-note-<id>.txt` in the task's
+workspace, where a sandboxed agent can write. `<id>` is per relay, so relays that
+share a workspace keep separate notes. The relay reads only a regular file there,
+never a link. The hive checks the answer:
 
 | Answer | Result |
 |---|---|

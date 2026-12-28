@@ -10442,9 +10442,12 @@ function headlessProgressTick(task) {
 // literal path before the agent ever sees the variable. The quoted shell
 // commands work identically with a literal path.
 const WORKSPACE_DIR_VARIABLE = /\$\{?HIVE_WORKSPACE_DIR\}?/g;
+function workNoteFile() {
+  return require('./lib/work-answer.js').noteFile(activeWorkspaceDir, TASK_FILE);
+}
 function resolveTaskPrompt(task) {
   const prompt = task.prompt || `Work on ${task.kind} ${taskDisplay(task)}: ${task.title || ''}`;
-  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, activeWorkspaceDir).replace(/\$HIVE_WORK_NOTE\b/g, () => require('./lib/work-answer.js').noteFile(TASK_FILE));
+  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, activeWorkspaceDir).replace(/\$HIVE_WORK_NOTE\b/g, () => workNoteFile());
   if (task.forge === 'forgejo') {
     const withCache = resolved.replace(/\$\{HIVE_FORGEJO_TOKEN_CACHE\}/g, shellQuote(FORGEJO_TOKEN_CACHE));
     const branch = forgejoTaskBranch(task);
@@ -19550,26 +19553,20 @@ function handleMessage(data, hub) {
       // The hive sees no sign of work on this task and asks before it takes
       // the task away. Answer at once with facts; the agent is not interrupted.
       if (!currentTask || currentTaskHub() !== hub || currentTask.task_id !== msg.task_id) break;
-      const { noteFile, buildWorkAnswer } = require('./lib/work-answer.js');
+      const { readNote, buildWorkAnswer } = require('./lib/work-answer.js');
       const headless = CONTRIBUTOR_MODE === MODE_HEADLESS;
       let commit = '';
-      let note = '';
-      let noteMtimeMs = 0;
       try {
         const dir = taskCheckoutDir(currentTask.repo);
         if (dir) commit = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim();
       } catch (_) { /* no checkout yet: answer without a commit */ }
-      try {
-        const file = noteFile(TASK_FILE);
-        noteMtimeMs = fs.statSync(file).mtimeMs;
-        note = redactTokens(fs.readFileSync(file, 'utf8').slice(0, 2000));
-      } catch (_) { /* the agent left no note */ }
+      const { note, noteMtimeMs } = readNote(workNoteFile());
       sendTo(hub, {
         type: 'work_answer', seq: msg.seq, task_id: currentTask.task_id, task_gen: currentTask.task_gen,
         work_answer: buildWorkAnswer({
           nowMs: Date.now(), taskStartedMs: Date.parse(currentTaskStartedAt) || 0,
           lastChangeMs: headless ? 0 : lastPaneChangeAt, paneLines: headless ? [] : captureTmuxLines(200),
-          commit, note, noteMtimeMs,
+          commit, note: redactTokens(note), noteMtimeMs,
         }),
       });
       break;

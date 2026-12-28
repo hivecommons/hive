@@ -206,23 +206,58 @@ func TestRelayBuildsItsWorkAnswerFromFacts(t *testing.T) {
 	}
 	const script = `
 const assert = require('node:assert/strict');
-const { buildWorkAnswer, noteFile } = require('../../../bin/lib/work-answer.js');
+const { buildWorkAnswer } = require('../../../bin/lib/work-answer.js');
 const run = n => 'https://github.com/myorg/repo1/actions/runs/' + n;
 const base = { nowMs: 1000000, taskStartedMs: 500000, lastChangeMs: 940000, commit: 'a'.repeat(40), paneLines: ['run: ' + run(1), 'run: ' + run(2)], note: 'waiting for tests,\n then the results', noteMtimeMs: 600000 };
 assert.deepEqual(buildWorkAnswer(base), { idle_s: 60, commit: 'a'.repeat(40), note: 'waiting for tests, then the results', run_url: run(2) });
 assert.equal(buildWorkAnswer({ ...base, note: 'waiting for ' + run(3) }).run_url, run(3));
 assert.equal(buildWorkAnswer({ ...base, noteMtimeMs: 400000 }).note, undefined);
 assert.deepEqual(buildWorkAnswer({ nowMs: 1000000, lastChangeMs: 0, commit: '', paneLines: [], note: '', noteMtimeMs: 0, taskStartedMs: 0 }), {});
-assert.equal(noteFile('/tmp/a/contributor-task.json'), '/tmp/a/contributor-work-note.txt');
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("the relay's work answer is wrong: %v\n%s", err, out)
 	}
 }
 
+// A sandboxed agent can write only its workspace, and the relay that reads the
+// note back is not sandboxed.
+func TestWorkNoteIsWritableByASandboxedAgentAndSafeToRead(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable: the relay's work note was not executed")
+	}
+	const script = `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { noteFile, readNote } = require('../../../bin/lib/work-answer.js');
+const dir = process.argv[1];
+const workspace = path.join(dir, 'workspace');
+fs.mkdirSync(workspace);
+const file = noteFile(workspace, path.join(dir, 'config', 'contributor-task.json'));
+assert.equal(path.dirname(file), workspace, 'the note is outside the workspace');
+assert.notEqual(noteFile(workspace, path.join(dir, 'other', 'contributor-task.json')), file, 'two relays share one note');
+const none = { note: '', noteMtimeMs: 0 };
+assert.deepEqual(readNote(file), none);
+fs.writeFileSync(file, 'x'.repeat(5000));
+assert.deepEqual(readNote(file), { note: 'x'.repeat(2000), noteMtimeMs: fs.statSync(file).mtimeMs });
+fs.unlinkSync(file);
+const secret = path.join(dir, 'secret');
+fs.writeFileSync(secret, 'secret');
+fs.symlinkSync(secret, file);
+assert.deepEqual(readNote(file), none, 'the relay followed a link');
+fs.unlinkSync(file);
+fs.mkdirSync(file);
+assert.deepEqual(readNote(file), none);
+`
+	if out, err := exec.Command(node, "-e", script, t.TempDir()).CombinedOutput(); err != nil {
+		t.Fatalf("the relay's work note is wrong: %v\n%s", err, out)
+	}
+}
+
 func TestWorkQuestionIsWired(t *testing.T) {
 	for file, wants := range map[string][]string{
-		"../../../bin/contributor-relay.js": {"'work_question_v1'", "case 'work_question': {", "type: 'work_answer', seq: msg.seq", `.replace(/\$HIVE_WORK_NOTE\b/g`},
+		"../../../bin/contributor-relay.js": {"'work_question_v1'", "case 'work_question': {", "type: 'work_answer', seq: msg.seq", `.replace(/\$HIVE_WORK_NOTE\b/g, () => workNoteFile())`, "noteFile(activeWorkspaceDir, TASK_FILE)", "readNote(workNoteFile())"},
 		"contribute_ws.go":                  {`case "work_answer":`, "s.handleWorkAnswer(msg)"},
 		"contribute_select.go":              {"prompt += h.workNotePromptSection(c, chosen.ref.Key(), time.Now())"},
 	} {

@@ -1,15 +1,39 @@
 'use strict';
 // What the relay answers when the hive asks about a quiet task
-// (work_question_v1). Pure: the caller reads the clock, pane, file and git.
+// (work_question_v1). The caller reads the clock, pane and git.
+const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 
 const RUN_URL = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[0-9]+/g;
 const NOTE_MAX = 300;
+const NOTE_READ_MAX = 2000;
 
-// noteFile is where the agent leaves its one-line work note: beside the task
-// file, so relays that keep separate task files keep separate notes.
-function noteFile(taskFile) {
-  return path.join(path.dirname(taskFile), 'contributor-work-note.txt');
+// noteFile is where the agent leaves its one-line work note: in the task's
+// workspace, which a sandboxed agent can write. Relays on one machine may share
+// a workspace, so the name carries a digest of the relay's own task file.
+function noteFile(workspace, taskFile) {
+  const id = crypto.createHash('sha256').update(path.resolve(taskFile)).digest('hex').slice(0, 12);
+  return path.join(workspace, `.hive-work-note-${id}.txt`);
+}
+
+// readNote reads the start of the note, or nothing. The agent can write the
+// workspace and the relay is not sandboxed, so a link is never followed and
+// only a regular file is read; O_NONBLOCK keeps a FIFO from hanging the open.
+function readNote(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return { note: '', noteMtimeMs: 0 };
+    const buf = Buffer.alloc(NOTE_READ_MAX);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    return { note: buf.toString('utf8', 0, n), noteMtimeMs: stat.mtimeMs };
+  } catch (_) {
+    return { note: '', noteMtimeMs: 0 };
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
 }
 
 function lastRunURL(text) {
@@ -31,4 +55,4 @@ function buildWorkAnswer(facts) {
   return out;
 }
 
-module.exports = { noteFile, buildWorkAnswer };
+module.exports = { noteFile, readNote, buildWorkAnswer };
