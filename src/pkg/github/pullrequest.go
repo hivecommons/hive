@@ -819,7 +819,7 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 		if errors.As(apiErr, &accepted) {
 			apiErr = nil
 		}
-		return effects.Result{Provenance: owner + "/" + repo + "#" + strconv.Itoa(number)}, apiErr
+		return effects.Result{Provenance: owner + "/" + repo + "#" + strconv.Itoa(number)}, BranchUpdateAPIErrorNotApplied(apiErr)
 	})
 	if err != nil {
 		return fmt.Errorf("updating branch for PR %s/%s#%d: %w", owner, repo, number, err)

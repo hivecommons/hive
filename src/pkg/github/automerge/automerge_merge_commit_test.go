@@ -499,3 +499,61 @@ func TestMergerSelfSignedFixContributorRoleStaysInLane(t *testing.T) {
 		t.Fatalf("note posted for a refused election: %v", h.api.comments)
 	}
 }
+
+// hivecommons/hive#27431: the maintainer's approval of the head took the
+// dashboard's form, not a GitHub review — prow restricts the `/lgtm` the
+// dashboard posts as the App to collaborators, so no review exists — and
+// the review-only approval read refused the election the anchors allow.
+// The squash then landed the multi-author head the post-merge monitor
+// rejects (pr-commit-not-by-pr-author). The election now reads every
+// head-bound approval the lane honours, so the same PR is labelled
+// `merge-method/merge` and its note lands while the PR is still open.
+func TestMergerSelfSignedFixDashboardApprovalElectsMergeCommit(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, adoptPolicy())
+	defer done()
+	h.e.SetMergerAuthorizer(func(login string) bool { return strings.EqualFold(login, "clubanderson") })
+	h.api.commitDetails = map[int][]stageCommitFixture{7: maintainerFixCommits}
+	h.adopt.issueComments = map[int][]map[string]any{
+		7: {dashboardApproveComment(1, "clubanderson", "b1f2c3d", "2026-10-16T11:00:00Z")},
+	}
+	key := stageKey("acme", "widget", 7)
+
+	h.observe(adoptPR(7, "b1f2c3d", "stage/050-review-pending", "role/contributor", "author/clanker"), contributorLaneReasonNoVerdict)
+	if !containsLabel(h.addedLabels(), stagelabels.MergeCommitLabel) {
+		t.Fatalf("labels: added=%v removed=%v", h.addedLabels(), h.api.removed)
+	}
+	if notes := mergeCommitComments(h.api); len(notes) != 1 {
+		t.Fatalf("merge-commit note: %v", h.api.comments)
+	}
+	rec, ok := h.e.stageStoreOrShared().Get(key)
+	if !ok || !rec.MergeCommitNoted("b1f2c3d") {
+		t.Fatalf("record: %+v", rec)
+	}
+
+	// Next sweep, label on: nothing new.
+	h.api.reset()
+	h.clock.advance(time.Minute)
+	labelled := []string{"stage/050-review-pending", "role/contributor", "author/clanker", stagelabels.MergeCommitLabel, stagelabels.DCOYes.Label()}
+	h.observe(adoptPR(7, "b1f2c3d", labelled...), contributorLaneReasonNoVerdict)
+	if h.api.writes() != 0 {
+		t.Fatalf("second sweep wrote: added=%v removed=%v comments=%v", h.api.added, h.api.removed, h.api.comments)
+	}
+}
+
+// The anchor is unchanged: a dashboard approval bound to a previous head
+// elects nothing for the current one, exactly as a stale-head review never
+// did.
+func TestMergerSelfSignedFixDashboardApprovalStaleHeadRefused(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, adoptPolicy())
+	defer done()
+	h.e.SetMergerAuthorizer(func(login string) bool { return strings.EqualFold(login, "clubanderson") })
+	h.api.commitDetails = map[int][]stageCommitFixture{7: maintainerFixCommits}
+	h.adopt.issueComments = map[int][]map[string]any{
+		7: {dashboardApproveComment(1, "clubanderson", "aaa111", "2026-10-16T11:00:00Z")},
+	}
+
+	h.observe(adoptPR(7, "b1f2c3d", "stage/050-review-pending", "role/contributor", "author/clanker"), contributorLaneReasonNoVerdict)
+	if containsLabel(h.addedLabels(), stagelabels.MergeCommitLabel) || containsLabel(h.addedLabels(), stagelabels.NeedsDecision.Label()) || len(mergeCommitComments(h.api)) != 0 {
+		t.Fatalf("stale-head approval was acted on: added=%v removed=%v comments=%v", h.api.added, h.api.removed, h.api.comments)
+	}
+}

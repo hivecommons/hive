@@ -149,12 +149,17 @@ func (h *ContributeWSHub) withoutLaneHeldFixes(takeable map[string]fixTake, queu
 		return takeable
 	}
 	claims := h.liveLaneFixClaims()
-	if len(claims) == 0 {
-		return takeable
-	}
 	for _, it := range queued {
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
+		}
+		if it.Cause.Signature == finishDraftReason {
+			// Its issue may be a relay's task already: one draft, one worker
+			// (draft_worker_exclusivity.go).
+			if _, worked := h.draftIssueWorker(it.Repo, it.Number); worked {
+				delete(takeable, it.Key())
+				continue
+			}
 		}
 		if claim, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
 			delete(takeable, it.Key())
@@ -189,6 +194,11 @@ func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock fu
 	for _, it := range next {
 		if _, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
 			return unlock, false
+		}
+		if it.Cause.Signature == finishDraftReason {
+			if _, worked := h.draftIssueWorker(it.Repo, it.Number); worked {
+				return unlock, false
+			}
 		}
 		if _, pending := h.server.residentFixerOn(residentState, it.Repo, it.Number, it.HeadSHA, residentTTL, now); pending {
 			return unlock, false
@@ -352,6 +362,9 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 		if d, ok := hub.liveFixDispatchFor(repo, number, time.Now()); ok {
 			rec := hub.fixDispatchHolderClaim(d, repo, number)
 			return &rec, true, unlock
+		}
+		if worker, ok := hub.draftIssueWorker(repo, number); ok {
+			return &worker, false, unlock
 		}
 	}
 	// Asked under the lock: a fix kick that took its hold since the reads

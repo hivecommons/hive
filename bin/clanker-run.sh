@@ -19,14 +19,21 @@
 #   tion_queue adjudication_queue (adjudicator): the relay is REFUSED work for
 #              those lanes (agent_role_no_work_lane), so the lane worker is
 #              their only runnable entry point.
+#   issue_lane bin/scanner-worker.sh run as well, for the SCANNER only
+#              (hivecommons/hive#26319), and only while the worker answers
+#              `serves-issues` (its turn is confined: Claude's native sandbox,
+#              the contributor container or the broker), the backend is claude
+#              and a worker token is readable. Otherwise the relay, whose local
+#              mode confines the turn. The other issue roles (quality, guide,
+#              ...) always keep the relay: its task payload carries the role's
+#              own prompt, while the worker's issue turn runs ONE policy
+#              (HIVE_SCANNER_POLICY, default the scanner's) — a local fleet of
+#              another issue role runs bin/scanner-worker.sh directly with
+#              HIVE_SCANNER_ROLE and that role's policy.
+#              HIVE_CLANKER_ISSUE_ROLES=relay keeps the scanner on the relay
+#              too.
 #   <other>    the relay, through `just contribute-hive <backend> local`, with
 #              HIVE_AGENT_ROLE=<role> and HIVE_CONTRIBUTOR_INSTANCE=<role>-<n>.
-#              The issue roles (issue_lane: scanner and the rest) stay here:
-#              the relay's local mode is the confinement proven live for
-#              public issue text — the lane worker now sandboxes its own
-#              default launch the same way (hivecommons/hive#26319), and the
-#              flip of these roles onto the lane worker waits on that posture
-#              being proven live too.
 #
 # The lane is read once per role, best-effort (GET /api/contribute/role-work
 # ?role=<role>&limit=1, `.lane`), with any of the Clanker worker tokens; a
@@ -51,8 +58,14 @@
 # every instance it started, and leaves the rest of the set alone.
 #
 # Configuration (environment):
-#   HIVE_CLANKER_BACKEND          relay backend, relay roles only (default
-#                                 claude; --backend overrides it). Lane-worker
+#   HIVE_CLANKER_ISSUE_ROLES      entry point for the scanner's issue_lane
+#                                 work: lane (default, subject to the
+#                                 conditions above) or relay. The other issue
+#                                 roles always run the relay (the worker's
+#                                 issue turn runs one policy, the scanner's)
+#   HIVE_CLANKER_BACKEND          relay backend (default claude; --backend
+#                                 overrides it). A backend other than claude
+#                                 keeps the scanner on the relay. Lane-worker
 #                                 roles ignore it: their agent is picked by
 #                                 the worker itself (HIVE_SCANNER_AGENT_BIN,
 #                                 default claude, or HIVE_SCANNER_AGENT_CMD),
@@ -81,6 +94,7 @@ BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 
 BACKEND="${HIVE_CLANKER_BACKEND:-claude}"
+ISSUE_ROLES="${HIVE_CLANKER_ISSUE_ROLES:-lane}"
 CONFIG_DIR="${HIVE_CLANKER_CONFIG_DIR:-${HOME}/.config/hive}"
 STATE="${HIVE_CLANKER_STATE:-${HOME}/.local/state/hive/clanker-run}"
 FARM="${HIVE_CLANKER_REVIEWER_FARM:-$BIN_DIR/reviewer-farm.sh}"
@@ -107,6 +121,9 @@ LANE_WORKER_KINDS="ci_queue adjudication_queue cadence"
 # the FIRST ask for a role must happen in the main shell (prime_role_lanes)
 # or every substitution would ask the hive again.
 ROLE_LANE_CACHE=""
+# issue_role_on_lane's per-run cache, "role:yes" or "role:no" lines, filled in
+# the main shell for the same reason: one sandbox preflight per role.
+ISSUE_LANE_CACHE=""
 
 # shellcheck source=/dev/null
 source "$BIN_DIR/contributor-local-relay.sh"
@@ -265,11 +282,56 @@ $role:$lane"
   printf '%s' "$lane"
 }
 
+# worker_token_readable: the lane worker reads its own token (scanner, or the
+# reviewer one bridged at start); HIVE_CLANKER_TOKEN serves the lane read only.
+worker_token_readable() {
+  [[ -n "${HIVE_SCANNER_TOKEN:-}" || -n "${HIVE_REVIEWER_TOKEN:-}" ]] && return 0
+  if [[ -n "${HIVE_SCANNER_TOKEN_FILE:-}" ]]; then
+    [[ -r "$HIVE_SCANNER_TOKEN_FILE" ]]
+    return
+  fi
+  [[ -r "$HOME/.config/hive/scanner-token" ||
+     -r "${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}" ]]
+}
+
+# issue_role_on_lane ROLE - may this issue_lane role start the lane worker? The
+# scanner only: the worker's issue turn runs ONE policy (HIVE_SCANNER_POLICY,
+# default the scanner's own), so another issue role would silently run scanner
+# behaviour on the lane, while the relay's task payload carries the role's own
+# prompt — that role keeps the relay until the worker can take a per-role
+# policy (a local fleet of one runs bin/scanner-worker.sh directly with
+# HIVE_SCANNER_ROLE and HIVE_SCANNER_POLICY). For the scanner, the worker
+# itself answers whether its turn is confined; any other answer, including a
+# worker that does not know the question, keeps the relay.
+issue_role_on_lane() {
+  local role="$1" state answer=no
+  if printf '%s\n' "$ISSUE_LANE_CACHE" | grep -q "^$role:"; then
+    printf '%s\n' "$ISSUE_LANE_CACHE" | grep -qx "$role:yes"
+    return
+  fi
+  if [[ "$role" != "scanner" ]]; then
+    log "$role: the lane worker's issue turn runs the scanner's policy, so this role keeps the relay (run bin/scanner-worker.sh directly with HIVE_SCANNER_ROLE and HIVE_SCANNER_POLICY for a local fleet of it)" >&2
+  elif [[ "$ISSUE_ROLES" == "lane" && "$BACKEND" == "claude" ]] && worker_token_readable; then
+    state="$(lane_state_dir "$(instance_of "$role" 1)")"
+    mkdir -p "$state" "$LOG_DIR"
+    if env "HIVE_SCANNER_ROLE=$role" "HIVE_SCANNER_WORKER_STATE=$state" \
+      "$LANE_WORKER" serves-issues >>"$LOG_DIR/$role-lane-check.log" 2>&1; then
+      answer=yes
+    else
+      log "$role: the lane worker cannot confine an issue turn here; using the relay (see $LOG_DIR/$role-lane-check.log)" >&2
+    fi
+  fi
+  ISSUE_LANE_CACHE="$ISSUE_LANE_CACHE
+$role:$answer"
+  [[ "$answer" == "yes" ]]
+}
+
 # mechanism_for ROLE prints the entry point a start uses: farm, lane or relay.
 # reviewer keeps the farm (its lane is the review queue the farm serves). A
 # role whose hive lane only the role-work REST surface serves gets the
-# role-generic lane worker. Everything else, and any role whose lane could not
-# be read, keeps the relay.
+# role-generic lane worker, as does an issue_lane role issue_role_on_lane
+# admits. Everything else, and any role whose lane could not be read, keeps the
+# relay.
 mechanism_for() {
   local role="$1" lane
   if [[ "$role" == "reviewer" ]]; then
@@ -279,6 +341,8 @@ mechanism_for() {
   lane="$(role_lane "$role")"
   # An unreadable lane (empty) must not match: the guard names the kind.
   if [[ -n "$lane" && " $LANE_WORKER_KINDS " == *" $lane "* ]]; then
+    printf 'lane'
+  elif [[ "$lane" == "issue_lane" ]] && issue_role_on_lane "$role"; then
     printf 'lane'
   else
     printf 'relay'
@@ -298,6 +362,8 @@ prime_role_lanes() {
     role="${roles[i]}"
     if [[ "$role" != "reviewer" ]]; then
       role_lane "$role" >/dev/null
+      # Same main-shell rule for the issue roles' sandbox preflight.
+      mechanism_for "$role" >/dev/null
     fi
   done
 }
@@ -622,6 +688,10 @@ main() {
     esac
   done
   check_backend "$BACKEND"
+  if [[ "$ISSUE_ROLES" != "lane" && "$ISSUE_ROLES" != "relay" ]]; then
+    echo "clanker-run: HIVE_CLANKER_ISSUE_ROLES must be lane or relay, got $ISSUE_ROLES" >&2
+    exit 2
+  fi
   case "$mode" in
     start) run_start ;;
     stop) run_stop ;;

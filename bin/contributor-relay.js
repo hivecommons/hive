@@ -15311,7 +15311,7 @@ function alreadyDoneAwaitsNextRun(reason) {
 }
 
 function isAlreadyDoneNoWork(noWork) {
-  if (!noWork || noWork.verdict !== HIVE_VERDICT_NO_WORK) return false;
+  if (!noWork || noWork.verdict !== HIVE_VERDICT_NO_WORK || noWork.needsDecision) return false;
   return alreadyDoneVerdictFields(noWork.reason).verdict_reason_kind === ALREADY_DONE_REASON_KIND;
 }
 
