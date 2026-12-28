@@ -394,7 +394,8 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 const selfReportWriteFailedMessage = "fleet report: upstream write failed"
 
 // selfReportLookupFailedMessage is the publisher's WARN when it cannot look up
-// the issue of a cleared condition. Keep the two strings in sync.
+// the issue of a cleared condition (src/cmd/hive/selfreport_publish.go). Keep
+// the two strings in sync.
 const selfReportLookupFailedMessage = "fleet report: recovery lookup failed"
 
 // selfReportInstallationSuspended is GitHub's refusal to mint a token for a

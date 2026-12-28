@@ -2773,4 +2773,9 @@ func TestSelfReportSuspendedInstallationStaysInLogs(t *testing.T) {
 	if len(*seen) != 0 {
 		t.Fatalf("suspended installation produced observations: %+v", *seen)
 	}
+	// Any other lookup failure stays reportable.
+	logger.Warn(selfReportLookupFailedMessage, "fingerprint", "fp-1", "error", "403 Resource not accessible by integration []")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other lookup failures = %+v", *seen)
+	}
 }
