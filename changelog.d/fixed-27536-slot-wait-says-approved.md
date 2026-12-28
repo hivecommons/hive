@@ -1,0 +1,1 @@
+- The Activity Monitor says "Approved 5/5" on an approved pull request that only waits for a base-refresh slot, instead of saying that it waits for a review verdict ([#27536](https://github.com/hivecommons/hive/issues/27536)).
