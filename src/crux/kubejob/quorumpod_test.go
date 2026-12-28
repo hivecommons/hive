@@ -255,7 +255,7 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 	opts.TTSToken = "tts-secret"
 	opts.Environ = func() []string {
 		return []string{
-			"QUORUM_MAX_FRAME=3",
+			"QUORUM_CHAT_MAX_CHARS=3",
 			"QUORUM_TTS_TOKEN_FILE=/data/secret",
 			"QUORUM_DISCORD_TOKEN=literal-secret",
 			"QUORUM_LISTEN=127.0.0.1:9999",
@@ -310,10 +310,17 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 		t.Errorf("command = %s, want node running the pinned bundle", cmd)
 	}
 	sc := asJSON(c["securityContext"])
-	for _, want := range []string{`"runAsNonRoot":true`, `"readOnlyRootFilesystem":true`, `"allowPrivilegeEscalation":false`, `"runAsUser":65534`} {
+	for _, want := range []string{`"runAsNonRoot":true`, `"readOnlyRootFilesystem":true`, `"allowPrivilegeEscalation":false`, `"runAsUser":65534`, `"capabilities":{"drop":["ALL"]}`, `"seccompProfile":{"type":"RuntimeDefault"}`} {
 		if !strings.Contains(sc, want) {
 			t.Errorf("container securityContext = %s, want it to contain %s", sc, want)
 		}
+	}
+	if got := asJSON(podSpec["securityContext"]); got != `{"seccompProfile":{"type":"RuntimeDefault"}}` {
+		t.Errorf("pod securityContext = %s, want the RuntimeDefault seccomp profile", got)
+	}
+	jobOwner := asJSON(md["ownerReferences"])
+	if want := `[{"apiVersion":"v1","kind":"Pod","name":"` + testSelfPod + `","uid":"self-uid-1"}]`; jobOwner != want {
+		t.Errorf("Job ownerReferences = %s, want hive's own pod %s: a scale to zero must remove the Job", jobOwner, want)
 	}
 	env := asJSON(c["env"])
 	for _, want := range []string{
@@ -321,7 +328,7 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 		`"name":"QUORUM_TOKEN_FILE","value":"/etc/quorum/token"`,
 		`"name":"QUORUM_DISCORD_TOKEN_FILE","value":"/etc/quorum/discord_token"`,
 		`"name":"QUORUM_VEXA_URL","value":"https://vexa.example"`,
-		`"name":"QUORUM_MAX_FRAME","value":"3"`,
+		`"name":"QUORUM_CHAT_MAX_CHARS","value":"3"`,
 		`"name":"TZ","value":"UTC"`,
 	} {
 		if !strings.Contains(env, want) {
@@ -356,6 +363,10 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 	owner := api.secret["metadata"].(map[string]any)["ownerReferences"].([]any)[0].(map[string]any)
 	if owner["name"] != quorumTestJob || owner["kind"] != "Job" {
 		t.Errorf("Secret ownerReference = %v, want the Job of the same name", owner)
+	}
+	policyOwner := api.policy["metadata"].(map[string]any)["ownerReferences"].([]any)[0].(map[string]any)
+	if policyOwner["name"] != quorumTestJob || policyOwner["kind"] != "Job" || policyOwner["uid"] != "quorum-uid-1" {
+		t.Errorf("NetworkPolicy ownerReference = %v, want the Job of the same name", policyOwner)
 	}
 
 	policy := asJSON(api.policy)

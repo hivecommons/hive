@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -55,6 +56,16 @@ func (l *Launcher) resolveQuorumPod(ctx context.Context, ns string, opts QuorumP
 	pod, err := l.selfPod(ctx, ns)
 	if err != nil {
 		return nil, fmt.Errorf("kubejob: quorum pod reads hive's own pod for its image, labels and identity: %w", err)
+	}
+	// By digest only: a tag can move after hive pulled it, and this pod is
+	// given the Discord token. A digest written in hive's pod spec counts
+	// when the runtime reports none.
+	if !strings.Contains(image.image, "@sha256:") {
+		spec := pod.specImage()
+		if !strings.Contains(spec, "@sha256:") {
+			return nil, fmt.Errorf("kubejob: quorum pod runs the hive image by digest, and the cluster reports only %q for hive's own pod; deploy hive with a repository@sha256 image reference", image.image)
+		}
+		image.image = spec
 	}
 	if len(pod.Metadata.Labels) == 0 {
 		return nil, errors.New("kubejob: quorum pod needs hive's own pod to carry labels the NetworkPolicy can admit; it has none")
@@ -111,9 +122,7 @@ func (p *quorumPodPlan) manifest(ns string) map[string]any {
 		// the platform assigns one (OpenShift).
 		"securityContext": p.containerSecurityContext(),
 	}
-	if len(p.opts.Resources.Limits) > 0 || len(p.opts.Resources.Requests) > 0 {
-		container["resources"] = p.opts.Resources
-	}
+	container["resources"] = p.resources()
 	podSpec := map[string]any{
 		// Hive's supervisor is the only thing that restarts Quorum.
 		"restartPolicy": restartNever,
@@ -138,6 +147,7 @@ func (p *quorumPodPlan) manifest(ns string) map[string]any {
 	if rc := strings.TrimSpace(p.opts.RuntimeClassName); rc != "" {
 		podSpec["runtimeClassName"] = rc
 	}
+	hivePod, hiveUID, _ := strings.Cut(p.manager, "/")
 	return map[string]any{
 		"apiVersion": "batch/v1",
 		"kind":       "Job",
@@ -146,6 +156,10 @@ func (p *quorumPodPlan) manifest(ns string) map[string]any {
 			"namespace":   ns,
 			"labels":      labels,
 			"annotations": map[string]string{quorumManagerAnnotation: p.manager},
+			// Owned by hive's own pod: the garbage collector removes the Job,
+			// and with it the Secret and NetworkPolicy, once that pod is
+			// deleted. After a scale to zero no hive process is left to.
+			"ownerReferences": []map[string]any{{"apiVersion": "v1", "kind": "Pod", "name": hivePod, "uid": hiveUID}},
 		},
 		"spec": map[string]any{
 			// One attempt: the supervisor, not the Job controller, restarts
@@ -166,6 +180,19 @@ func (p *quorumPodPlan) manifest(ns string) map[string]any {
 	}
 }
 
+// resources is the operator's requests and limits, or, when they set
+// neither, defaults that stop a runaway Quorum from starving its node. The
+// defaults are not measured; the requests are the design record's example.
+func (p *quorumPodPlan) resources() Resources {
+	if len(p.opts.Resources.Limits) > 0 || len(p.opts.Resources.Requests) > 0 {
+		return p.opts.Resources
+	}
+	return Resources{
+		Requests: map[string]string{"cpu": "500m", "memory": "512Mi"},
+		Limits:   map[string]string{"cpu": "2", "memory": "1Gi"},
+	}
+}
+
 // containerSecurityContext is the relay init container's, which passes
 // OpenShift's restricted SCC and the "restricted" Pod Security Standard.
 func (p *quorumPodPlan) containerSecurityContext() map[string]any {
@@ -182,10 +209,9 @@ func (p *quorumPodPlan) containerSecurityContext() map[string]any {
 	return sc
 }
 
-// env builds the Quorum container's environment: the QUORUM_* tunables an
-// operator set on hive, then hive's own settings, which win. Values that
-// name files in the hive container or carry a secret as a literal never
-// pass (see quorumSecretEnvNames).
+// env builds the Quorum container's environment: TZ and the listed QUORUM_*
+// settings an operator set on hive (see quorumPodEnvNames), then hive's own
+// settings, which win.
 func (p *quorumPodPlan) env() []map[string]string {
 	env := map[string]string{}
 	environ := os.Environ
@@ -194,14 +220,12 @@ func (p *quorumPodPlan) env() []map[string]string {
 	}
 	for _, kv := range environ() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || v == "" {
+		// Set but empty means unset to Quorum, except for the hosted Zoom
+		// list, which it turns off.
+		if !ok || (v == "" && k != "QUORUM_ZOOM_HOSTED_DOMAINS") {
 			continue
 		}
-		if k == "TZ" {
-			env[k] = v
-			continue
-		}
-		if strings.HasPrefix(k, "QUORUM_") && !strings.HasSuffix(k, "_FILE") && !quorumSecretEnvNames[k] {
+		if k == "TZ" || slices.Contains(quorumPodEnvNames, k) {
 			env[k] = v
 		}
 	}
