@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.450.1)
+
+### Fixed
+
+- A hive no longer files a fleet self-report when reading a pull request's CI or mergeability from a Forgejo forge times out; the pull request stays "CI unknown" and is read again on the next pass, while other read failures are still reported (#27593).
+
 ## 2026-12-28 (v6.450.0)
 
 ### Added
