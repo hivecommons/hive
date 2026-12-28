@@ -662,7 +662,7 @@ func sharedRuntimeDir(t *testing.T) string {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o2770); err != nil {
+	if err := os.Chmod(dir, os.ModeSetgid|0o770); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -762,7 +762,7 @@ func TestExecUserRejectsUnprovisionedRuntimeDir(t *testing.T) {
 		t.Fatal("no secret may be written into a directory that failed the check")
 	}
 	world := sharedRuntimeDir(t)
-	if err := os.Chmod(world, 0o2777); err != nil {
+	if err := os.Chmod(world, os.ModeSetgid|0o777); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := New(Options{Listen: "127.0.0.1:1", Binary: "/q", ExecUser: "u:g", ExecHome: "/h", RuntimeDir: world}); err == nil ||
