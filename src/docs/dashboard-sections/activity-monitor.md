@@ -416,7 +416,7 @@ requests outside trains wait (`outside_waiting`), why it is not handed out now
 (`waiting`), `no_rebase`, `starved`, and the line to show (`note`). The
 monitor does not draw the hand-out fields yet; they are in the payload.
 
-The per-train view is the **Early merge trains** rail above the list, beside
+The per-train view is the **PR overlap report** rail above the list (it reports which open pull requests overlap; how the merge train merges is on the merge train header: "one at a time" or "tested together on a temporary branch"), beside
 the GitHub merge queues: the payload's `head_overlap.repos[]` drawn as one
 block per repository — each train with its members in merge order (linked to
 their rows, with `ready`, `priority`, heads per member, the rebases a

@@ -848,6 +848,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
 	resp.MergeTrainStacks = s.stageTrackerMergeTrainStacks(now)
+	resp.MergeTrainModes = s.stageTrackerMergeTrainModes(resp.Items)
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
 	resp.BasePreparation = s.stageTrackerPreparation(resp.Items, now, func(repo string, number int) string {
 		for _, merged := range resp.Merged24h {

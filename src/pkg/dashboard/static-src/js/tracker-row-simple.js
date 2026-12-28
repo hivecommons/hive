@@ -384,7 +384,13 @@
         const t = trains[i], prev = trains[i - 1], next = trains[i + 1];
         if (t && (!prev || prev.key !== t.key)) {
           runs[t.key] = (runs[t.key] || 0) + 1;
-          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc('Merge train · ' + t.size + ' PRs · front #' + t.front)}</span></div>` });
+          // The header always names how the train merges
+          // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
+          const it = e && e.group ? e.item : e;
+          const rest = t.size + ' PRs · front #' + t.front;
+          const head = typeof stageTrackerMergeTrainHead === 'function'
+            ? stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest) : { text: 'Merge train · ' + rest, link: '' };
+          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc(head.text)}${head.link}</span></div>` });
         }
         out.push(rowOf(e, i, t ? ' ham-train' + (!next || next.key !== t.key ? ' ham-train-last' : '') : ''));
       });

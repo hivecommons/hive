@@ -48,6 +48,10 @@ type StageTrackerResponse struct {
 	Stages          []StageTrackerStage            `json:"stages"`
 	Items           []StageTrackerItem             `json:"items"`
 	BasePreparation []StageTrackerPreparationQueue `json:"base_preparation,omitempty"`
+	// MergeTrainModes says, per repository and base, how the merge train is
+	// merging right now: one at a time, or a batch tested together on a
+	// temporary branch (stage_tracker_merge_train_mode.go).
+	MergeTrainModes []StageTrackerMergeTrainMode `json:"merge_train_modes,omitempty"`
 	// MergeTrainStacks lists, per repository and base that has one, the
 	// merge train tested as a stack on throwaway refs
 	// (stage_tracker_merge_train_stack.go): the refs being tested with their
@@ -390,6 +394,7 @@ type StageTrackerItem struct {
 	// DisplayColumn is presentation only; native stages, filters and merge gates remain unchanged.
 	DisplayColumn int                           `json:"display_column,omitempty"`
 	Preparation   *StageTrackerPreparation      `json:"preparation,omitempty"`
+	TrainBatch    int                           `json:"train_batch,omitempty"` // the open train pull request testing this PR in a batch now (stage_tracker_merge_train_mode.go)
 	Superseded    *github.ReviewQueueSuperseded `json:"superseded,omitempty"`
 	Repo          string                        `json:"repo"`
 	Number        int                           `json:"number"`

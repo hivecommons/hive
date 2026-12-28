@@ -2558,7 +2558,7 @@ members behind that its own merge will force to rebase (`forces_rebase_of`). `no
 line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
 will require this PR to rebase". The Activity Monitor draws it: a muted chip
 on the PR row (**head train · 2nd of 3**) whose hover is the note, and the
-per-train **Early merge trains** rail with the members in order, their
+per-train **PR overlap report** rail with the members in order, their
 heads, the rebases sibling merges caused, the time since the first head, the
 consolidation signal and the merged comparison
 ([#26260](https://github.com/hivecommons/hive/issues/26260)).
@@ -2773,7 +2773,7 @@ example a merge bot that acts on labels, voids it: the hive closes it and
 builds and tests it again from the new tip. On a base where such a bot merges
 often, a train pull request may never finish.
 
-**Is it on?** Settings answers from what the merge engine does, not from
+**Is it on?** Three places answer from what the merge engine does, not from
 the saved switch ([#27656](https://github.com/hivecommons/hive/issues/27656)).
 The engine reports, on every lane pass, whether it serves a base with train
 pull requests, why not, and its batch size.
@@ -2785,6 +2785,17 @@ pull requests, why not, and its batch size.
   <reason>`, or, just after turning it off, `Now: off, the merge engine still
   serves ...`. `GET /api/config/governor` carries the same as
   `auto_merge.train_pull_request_live` (`state`, `text`).
+- **The Activity Monitor's merge train header** always names the mode:
+  `Merge train · one at a time · 8 PRs · front #7`, or `Merge train · tested
+  together on a temporary branch · batch of 2 · testing #7 + #8` with a
+  **combined CI run** link to the train pull request, or, on a served base
+  with no batch open, `Merge train · tested together on a temporary branch ·
+  no batch under test now · 3 PRs · front #7`.
+- **`GET /api/stage-tracker`** carries `merge_train_modes[]`, one entry per
+  repository and base with a pull request (`repo`, `base_ref`, `mode`:
+  `one-at-a-time`, `batch` or `batch-waiting`, `text`, and for a batch
+  `train_pr`, `members`, `batch_size`, `url`), and `train_batch` on each
+  pull request row that is a member of the batch under test.
 
 ### Outside merge trains first
 

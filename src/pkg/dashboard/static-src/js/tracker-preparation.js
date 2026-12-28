@@ -3,6 +3,32 @@
     var _stageTrackerPreparationShown = new Map();
     var _stageTrackerPreparationRendered = new Map();
     var _stageTrackerPreparationInline = [];
+    // How each base's merge train is merging right now, as the server
+    // resolved it from the merge engine (merge_train_modes,
+    // hivecommons/hive#27656): one at a time, or a batch tested together on a
+    // temporary branch. Every merge train header prints it, always.
+    var _stageTrackerMergeTrainModes = [];
+    const STAGE_TRACKER_TRAIN_ONE_AT_A_TIME = 'one at a time';
+    const STAGE_TRACKER_TRAIN_MODE_BATCH = 'batch';
+    const STAGE_TRACKER_TRAIN_BATCH_LINK = 'combined CI run';
+    // Pure: the mode entry of repo's base; a base the payload does not name
+    // merges one at a time.
+    function stageTrackerMergeTrainMode(repo, base) {
+      const r = String(repo || '').toLowerCase();
+      return _stageTrackerMergeTrainModes.find(m => m && String(m.repo || '').toLowerCase() === r && m.base_ref === base)
+        || { mode: 'one-at-a-time', text: STAGE_TRACKER_TRAIN_ONE_AT_A_TIME };
+    }
+    // Pure: a merge train header's words and, for a batch under test, the
+    // link to the train pull request where its combined CI run reports. rest
+    // is the count and front of a one-at-a-time train ("8 PRs · front #7");
+    // a batch names its own members instead.
+    function stageTrackerMergeTrainHead(repo, base, rest) {
+      const m = stageTrackerMergeTrainMode(repo, base);
+      const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH;
+      return { text: 'Merge train · ' + m.text + (!batch && rest ? ' · ' + rest : ''),
+        link: batch && /^https:\/\//.test(String(m.url || ''))
+          ? ` <a class="ham-train-link" href="${esc(m.url)}" target="_blank" rel="noopener" data-stop="1">${esc(STAGE_TRACKER_TRAIN_BATCH_LINK)}</a>` : '' };
+    }
     var _stageTrackerPreparationNow = 0;
     const STAGE_TRACKER_PREPARATION_ACCENT = 3;
     function stageTrackerPreparationKey(repo, number) {
@@ -178,6 +204,7 @@
       _stageTrackerPreparationShown = new Map();
       _stageTrackerPreparationRendered = new Map();
       _stageTrackerPreparationNow = nowMs;
+      _stageTrackerMergeTrainModes = data && Array.isArray(data.merge_train_modes) ? data.merge_train_modes : [];
       _stageTrackerPreparationInline = data && Array.isArray(data.items)
         ? stageTrackerPreparationVisualModel(data, listedRows, pageRows, stages)
         : [{ queue: { state: 'unavailable', message: 'Waiting for a current tracker snapshot' }, members: [], unverified: [] }];
@@ -235,10 +262,11 @@
       const front = q.owner && q.owner.state !== 'inactive'
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
-      const text = 'Merge train · ' + (q.state !== 'observed' ? 'unavailable' : count + front)
-        + (continuation ? ' · continuation' : '');
+      const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '' }
+        : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + front);
+      const text = head.text + (continuation ? ' · continuation' : '');
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}${head.link}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header
