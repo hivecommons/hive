@@ -1837,7 +1837,6 @@
     .config-info.ham-acted { width: auto; height: auto; min-width: 1.6em; border-radius: var(--r-pill); margin-left: 0; padding: 0 var(--sp-2); display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--panel-strong); border-color: var(--line-subtle); color: var(--text); font-size: var(--fs-xs); font-weight: 600; cursor: help; }
     .config-info.ham-acted:hover, .config-info.ham-acted:focus-visible { background: var(--text); border-color: var(--text); color: var(--bg); }
     .config-info.ham-acted .ham-history-ico { width: 11px; height: 11px; stroke-width: 1.8; }
-    .ham-acted-n { font-variant-numeric: tabular-nums; line-height: 1; }
     .ham-seg.cap.todo .ham-history-ico { opacity: 0.9; }
     .ham-history-head { cursor: help; }
     .config-info.ham-acted.ham-acted-stuck { background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
@@ -1849,6 +1848,23 @@
     .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
     .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
     .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
+    .config-info.ham-acted.ham-history-btn { width: 15px; height: 15px; min-width: 0; padding: 0; margin: 0 var(--sp-1) 0 0; border-radius: 50%; background: transparent; border-color: transparent; color: var(--text-faint); }
+    .config-info.ham-acted.ham-history-btn:hover, .config-info.ham-acted.ham-history-btn:focus-visible { background: var(--text); border-color: var(--text); color: var(--bg); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-stuck, .config-info.ham-acted.ham-history-btn.ham-acted-blocked { color: var(--yellow); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-failed { color: var(--red); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-stuck:hover, .config-info.ham-acted.ham-history-btn.ham-acted-stuck:focus-visible,
+    .config-info.ham-acted.ham-history-btn.ham-acted-blocked:hover, .config-info.ham-acted.ham-history-btn.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-failed:hover, .config-info.ham-acted.ham-history-btn.ham-acted-failed:focus-visible { background: var(--red); border-color: var(--red); color: var(--bg); }
+    @media (pointer: coarse) {
+      .ham-history-btn::after { content: ""; position: absolute; inset: calc((var(--tap-target) - 15px) / -2); }
+    }
+    .ham-acted-tip:has(.ham-history-line) { width: max-content; min-width: min(16rem, calc(100vw - var(--sp-8))); max-width: min(26rem, calc(100vw - var(--sp-8))); }
+    .ham-acted-tip .ham-history-count { display: block; margin-bottom: var(--sp-1); font-weight: 600; }
+    .ham-acted-tip .ham-history-line { display: block; }
+    .ham-acted-tip .ham-history-line time { font-variant-numeric: tabular-nums; }
+    .ham-acted-tip .ham-history-earlier { display: block; margin-top: var(--sp-1); color: var(--text-faint); }
+    .ham-details-ico { transition: transform .15s ease; }
+    .ham-simple-more[aria-expanded="true"] .ham-details-ico { transform: rotate(180deg); }
     .ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
     .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
     .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
@@ -28070,6 +28086,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       100: '<path d="M3 5h10M3 8h10M3 11h10"/>',
       110: '<path d="M3 8l3 3 7-7"/>',
       history: '<path d="M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.83L2 5.33"/><path d="M2 2v3.33h3.33"/><path d="M8 4.67V8l2.67 1.33"/>',
+      // The Simple row's show-details control: a chevron, never the
+      // clock-and-arrow — that glyph is the row's history icon alone
+      // (hivecommons/hive#27659).
+      details: '<path d="M4 6.25 8 10.25 12 6.25"/>',
       issue: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/>',
       human: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',
       clanker: '<rect x="3" y="5" width="10" height="8" rx="1.5"/><path d="M8 5V2M5 2h6"/><circle cx="6" cy="9" r="0.9"/><circle cx="10" cy="9" r="0.9"/>',
@@ -29464,7 +29484,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const parked = !active.cap && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
       const said = active.detour && active.detour.text ? active.detour.text : active.short;
       const label = said + (parked && !new RegExp(' · ' + parked + '\\b').test(said) ? ' · ' + parked : '');
-      const since = (stageTrackerSinceHtml(item, nowMs).match(/>([^<]*)<\/span>/) || [])[1] || '';
+      // The since cell may carry the history icon before the time
+      // (hivecommons/hive#27659); its own spans end first, so the age is
+      // the text of the cell's closing tag — the last </span>.
+      const since = (stageTrackerSinceHtml(item, nowMs).match(/>([^<]*)<\/span>$/) || [])[1] || '';
       const motion = active.cap && (active.terminal || item.terminal_merge) ? 'merged' : stageTrackerMotion(item);
       const words = `Step ${step}/${total} · ${label}${since ? ' · ' + since : ''}`;
       return `<button type="button" class="ham-pill" data-motion="${esc(motion)}" data-action="stageTrackerPillSheet" data-arg0="${esc(stageTrackerItemKey(item))}" data-stop="1" aria-label="${esc(words + ' — show pipeline steps')}"><span class="ham-pill-step">Step ${step}/${total}</span><span class="ham-pill-label">${typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(label, esc(label), parked) : esc(label)}</span>${since ? `<span class="ham-pill-since">${esc(since)}</span>` : ''}</button>`;
@@ -30362,6 +30385,87 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // tick. Colour and border carry the state; the aria-label says it in words.
     const STAGE_TRACKER_HISTORY_ICON = '<svg class="ham-ico ham-history-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + STAGE_TRACKER_ICONS.history + '</svg>';
     const STAGE_TRACKER_ACTED_GLYPH = { waiting: STAGE_TRACKER_HISTORY_ICON, addressed: STAGE_TRACKER_HISTORY_ICON, stuck: STAGE_TRACKER_HISTORY_ICON, pending: STAGE_TRACKER_HISTORY_ICON, failed: STAGE_TRACKER_HISTORY_ICON, executing: STAGE_TRACKER_HISTORY_ICON, blocked: STAGE_TRACKER_HISTORY_ICON };
+
+    /* ---- the history list (hivecommons/hive#27659) -----------------------
+       The row's history icon (the badge below, beside the elapsed time in
+       the age/since cell) hovers, focuses or taps into the shared
+       .config-info tooltip portal, which lists what people did to the item
+       from the dashboard: every signed-in person's actions, oldest first,
+       the 10 newest shown and the earlier ones counted. The list reads the
+       payload's operator_actions (the operator action ledger, capped
+       server-side); starring never reaches the ledger, so it is not
+       history. */
+    // How many lines the hover lists (the server sends the same 10 newest).
+    const STAGE_TRACKER_HISTORY_LIST_MAX = 10;
+    // A typed note is cut at a word, like the Simple row's why line.
+    const STAGE_TRACKER_HISTORY_NOTE_MAX = 80;
+    // What the person did, in the past tense a history list reads in
+    // ("Approved"), not the menu's imperative ("Approve").
+    const STAGE_TRACKER_HISTORY_WORDS = {
+      approve: 'Approved', 'give-direction': 'Gave direction', 'let-hive-decide': 'Let hive decide',
+      'close-superseded': 'Closed as superseded', wontfix: "Closed as won't-fix", 'close-read': 'Closed as read',
+      'close-issue': 'Closed the issue', hold: 'Put on hold', release: 'Released the hold',
+      'accept-triage': 'Accepted triage', 'mark-needs-human': 'Marked needs-human',
+      'merge-now': 'Merged it', 'queue-merge': 'Approved, queued for merge',
+      adopt: 'Adopted', 'adopt-now': 'Adopted', reroute: 'Rerouted', 're-author': 'Re-authored',
+      'release-queue': 'Released to the fix queue', 'release-filed-for-help': 'Released the filer to work on it',
+      'give-back-to-agents': 'Gave it back to agents', 'confirm-sentinel': 'Confirmed safe',
+      watch: 'Watched', unwatch: 'Stopped watching',
+    };
+    // Pure: the row's history events and their total count — the item's
+    // own, else (an issue row drawn over its single covering PR) that PR's;
+    // null when the row has none recorded.
+    function stageTrackerHistoryOf(item) {
+      if (!item) return null;
+      const own = Array.isArray(item.operator_actions) ? item.operator_actions : [];
+      if (own.length) return { events: own, count: Math.max(own.length, Number(item.operator_action_count) || 0) };
+      const linked = Array.isArray(item.linked_prs) ? item.linked_prs : [];
+      if (item.kind === 'issue' && linked.length === 1) {
+        const lp = Array.isArray(linked[0].operator_actions) ? linked[0].operator_actions : [];
+        if (lp.length) return { events: lp, count: Math.max(lp.length, Number(linked[0].operator_action_count) || 0) };
+      }
+      return null;
+    }
+    // Pure: the local clock time (14:32) a history line leads with.
+    function stageTrackerHistoryClock(atMs) {
+      const d = new Date(Number(atMs) || 0);
+      const p = n => (n < 10 ? '0' : '') + n;
+      return p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+    // Pure: a typed note cut at a word.
+    function stageTrackerHistoryClip(text) {
+      const t = String(text || '').replace(/\s+/g, ' ').trim();
+      return t.length > STAGE_TRACKER_HISTORY_NOTE_MAX ? t.slice(0, STAGE_TRACKER_HISTORY_NOTE_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+    }
+    // Pure: one history line — when (the local time plus how long ago),
+    // who (a plain login, never a link), and what in plain words. Times
+    // are <time datetime> elements; a target names what it pointed at
+    // ("Closed as superseded by #N"), a note is cut.
+    function stageTrackerHistoryLineHtml(ev, nowMs) {
+      if (!ev) return '';
+      const atMs = Date.parse(ev.at || '');
+      const clock = atMs ? stageTrackerHistoryClock(atMs) : '';
+      const ago = atMs ? stageTrackerActedAgo((Number(nowMs) || Date.now()) - atMs) : '';
+      const word = STAGE_TRACKER_HISTORY_WORDS[ev.action] || stageTrackerActedLabel(ev.action);
+      const target = String(ev.target || '');
+      const pointed = target ? (/^#?\d+$/.test(target) ? ' by #' + target.replace(/^#/, '') : ' to ' + target) : '';
+      const note = ev.note ? ': ' + stageTrackerHistoryClip(ev.note) : '';
+      const when = atMs ? `<time datetime="${esc(ev.at)}">${esc(clock)}</time>${ago ? ' (' + esc(ago) + ')' : ''} · ` : '';
+      return `<span class="ham-history-line">${when}${esc(ev.actor ? '@' + ev.actor : 'someone')} · ${esc(word + pointed)}${note ? esc(note) : ''}</span>`;
+    }
+    // Pure: the hover's list — the heading names the count, the lines are
+    // oldest first, and the actions older than the 10 shown are counted,
+    // not listed. '' when the row has no history (the badge then falls
+    // back to the single-action tip).
+    function stageTrackerHistoryListHtml(item, nowMs) {
+      const h = stageTrackerHistoryOf(item);
+      if (!h) return '';
+      const shown = h.events.slice(-STAGE_TRACKER_HISTORY_LIST_MAX);
+      const lines = shown.map(ev => stageTrackerHistoryLineHtml(ev, nowMs)).join('');
+      const earlier = Math.max(0, h.count - shown.length);
+      return `<span class="ham-history-count">History: ${h.count} action${h.count === 1 ? '' : 's'}</span>${lines}` +
+        (earlier > 0 ? `<span class="ham-history-earlier">+${earlier} earlier action${earlier === 1 ? '' : 's'}</span>` : '');
+    }
     function stageTrackerActedLabel(action) { return STAGE_TRACKER_ACTED_LABELS[action] || String(action || '').replace(/-/g, ' '); }
     // Pure: the record a row's badge reads — the item's own, else (an issue
     // row drawn over its single covering PR) that PR's; null when none.
@@ -30503,9 +30607,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (src.count > 1) lines.push((src.count - 1) + ' earlier action' + (src.count > 2 ? 's' : '') + ' on this item.');
       return lines.join('\n');
     }
-    // Pure: the badge HTML ('' when the row has no recorded action). An
-    // in-app tooltip (the shared .config-info portal: hover or focus),
-    // never a native title.
+    // Pure: the history icon button ('' when the row has no recorded
+    // action) — the clock-and-arrow beside the elapsed time in the row's
+    // age/since cell, the only one on the row. Hover, keyboard focus or a
+    // tap opens the history list in the shared .config-info portal (over
+    // the page: the row's height and the scroll never move; Escape, scroll
+    // and an outside click close it), never a native title. A payload from
+    // a server without the list (a cached one, right after an upgrade)
+    // falls back to the single-action tip.
     function stageTrackerActedBadgeHtml(item, nowMs) {
       const src = stageTrackerActedSource(item);
       if (!src) return '';
@@ -30517,11 +30626,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const dec = src.item.decided || item.decided;
       if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
       const id = 'ham-acted-tip-' + String((src.item.repo || '') + '-' + (Number(src.item.number) || 0)).replace(/[^A-Za-z0-9_-]/g, '-');
-      const tip = stageTrackerActedTip(item, nowMs);
+      // Guarded: test harnesses lift the badge helpers by name.
+      const list = typeof stageTrackerHistoryListHtml === 'function' ? stageTrackerHistoryListHtml(item, nowMs) : '';
+      const tip = list || esc(stageTrackerActedTip(item, nowMs)).replace(/\n/g, '<br>');
       const short = dec ? (dec.word || stageTrackerActedLabel(src.action.action)) + ' — ' + (dec.verdict || '') : stageTrackerActedLabel(src.action.action);
       const n = Math.max(1, Number(src.count) || 1);
       const label = 'History: ' + n + ' action' + (n === 1 ? '' : 's') + ' — ' + short + ' — ' + state;
-      return `<span class="ham-badge ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" tabindex="0" role="img" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span class="ham-acted-n" aria-hidden="true">${n}</span><span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${esc(tip).replace(/\n/g, '<br>')}</span></span>`;
+      return `<button type="button" class="ham-history-btn ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${tip}</span></button>`;
     }
     // How long a row shows the one-line result of the last action taken on
     // it (hivecommons/hive#25432). After that only the history badge
@@ -30925,7 +31036,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A blocked row without stage_since still shows its age, from created_at.
       if (!sinceMs && mods.indexOf('blocked') >= 0) sinceMs = stageTrackerOpenSince(item).ms;
       const stalled = mods.indexOf('stalled') >= 0;
-      return `<span class="ham-since${stalled ? ' ham-stalled' : ''}">${esc(sinceMs ? stageTrackerShortAgo(nowMs - sinceMs) : '')}</span>`;
+      // The history icon rides beside the elapsed time (its hover is the
+      // action list, hivecommons/hive#27659); the time keeps the cell's
+      // right edge, so every row's age lines up with or without one.
+      const history = typeof stageTrackerActedBadgeHtml === 'function' ? stageTrackerActedBadgeHtml(item, nowMs) : '';
+      return `<span class="ham-since${stalled ? ' ham-stalled' : ''}${history ? ' ham-has-history' : ''}">${history}${esc(sinceMs ? stageTrackerShortAgo(nowMs - sinceMs) : '')}</span>`;
     }
 
     const STAGE_TRACKER_LINKED_TIP = "linked PR, shown on its issue's row";
@@ -31177,7 +31292,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-sub${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(pr, ctx) : ''}${typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(pr, stages, ctx) : ''}" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}">
           ${typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(pr) : ''}
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
+            ${stageTrackerHeadColsHtml([ref], '', (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
           </div>
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
@@ -31695,7 +31810,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
-          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && !shown.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
+          ${stageTrackerHeadColsHtml(prRefs, leadHtml, (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && !shown.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
         </div>
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
@@ -31941,7 +32056,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
-      const ageText = (/>([^<]*)<\/span>/.exec(sinceHtml) || [])[1] || (Number(nowMs) && Date.parse(shown.stage_since || '') ? stageTrackerShortAgo(nowMs - Date.parse(shown.stage_since)) : '');
+      // The since cell may carry the history icon before the time
+      // (hivecommons/hive#27659), so the age is the text of the cell's
+      // closing tag — the last </span>.
+      const ageText = (/>([^<]*)<\/span>$/.exec(sinceHtml) || [])[1] || (Number(nowMs) && Date.parse(shown.stage_since || '') ? stageTrackerShortAgo(nowMs - Date.parse(shown.stage_since)) : '');
       const age = ageText ? `<span class="ham-phone-age">${esc(ageText)}</span>` : '';
 
       const claimant = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
@@ -32019,8 +32137,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        needs a person's decision, and how old it is. The server settles the
        first two (item.simple, stage_tracker_consistency.go); this file draws
        them and derives nothing. Everything else the Detailed row draws
-       (tracker-row-render.js) is behind the history icon at the end of the
-       chevrons. */
+       (tracker-row-render.js) is behind the show-details chevron at the end
+       of the chevrons; what people did to the item from the dashboard is
+       the history icon beside the age (tracker-row-acted.js). */
     const STAGE_TRACKER_VIEW_KEY = 'hive.tracker.view';
     const STAGE_TRACKER_VIEW_SIMPLE = 'simple';
     const STAGE_TRACKER_VIEW_DETAILED = 'detailed';
@@ -32298,7 +32417,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
-      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
+      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('details', 'ham-ico ham-details-ico')}</button></li>`;
     }
     // Pure: links, by number, to an issue's other open pull requests.
     function stageTrackerSimpleOtherPRs(item, subject) {
@@ -32346,7 +32465,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons), parked: label.parked,
         face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         state: on && !claimed ? stageTrackerWorkState(item, review) : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
-      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
+      // The history icon rides beside the elapsed time (its hover is the
+      // action list, hivecommons/hive#27659): the row's own item carries
+      // the ledger, and the time keeps the cell's right edge so every
+      // row's age lines up with or without one.
+      const history = typeof stageTrackerActedBadgeHtml === 'function' ? stageTrackerActedBadgeHtml(item, nowMs) : '';
+      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age${history ? ' ham-has-history' : ''}" title="${esc(age.tip)}">${history}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
       ctx = ctx || {};

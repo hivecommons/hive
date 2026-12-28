@@ -402,17 +402,16 @@
     .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
     /* "Did I act on this?" badge (operator_actions.go): the history mark
-       (clock + counter-clockwise arrow) with the count of recorded actions,
-       a filled neutral pill once an action is recorded — never the green
-       "ok" ✓, which read as "done", nor the brand amber, which is the stuck
-       state — amber when the row has not moved since, red when the action
-       failed, dotted while the hive is still deciding. It rides the
-       shared .config-info tooltip portal, so the circle recipe is undone
-       here in favour of the pill. */
+       (clock + counter-clockwise arrow), a small icon beside the elapsed
+       time in the row's age/since cell once an action is recorded — never
+       the green "ok" ✓, which read as "done", nor the brand amber, which
+       is the stuck state — amber when the row has not moved since, red
+       when the action failed, dotted while the hive is still deciding. It
+       rides the shared .config-info tooltip portal, so the circle recipe
+       is undone here; the compact icon sizing is .ham-history-btn below. */
     .config-info.ham-acted { width: auto; height: auto; min-width: 1.6em; border-radius: var(--r-pill); margin-left: 0; padding: 0 var(--sp-2); display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--panel-strong); border-color: var(--line-subtle); color: var(--text); font-size: var(--fs-xs); font-weight: 600; cursor: help; }
     .config-info.ham-acted:hover, .config-info.ham-acted:focus-visible { background: var(--text); border-color: var(--text); color: var(--bg); }
     .config-info.ham-acted .ham-history-ico { width: 11px; height: 11px; stroke-width: 1.8; }
-    .ham-acted-n { font-variant-numeric: tabular-nums; line-height: 1; }
     /* Unmerged cap chevron and the column header: the muted outline says
        "history lives here" without claiming anything passed. */
     .ham-seg.cap.todo .ham-history-ico { opacity: 0.9; }
@@ -428,6 +427,36 @@
     .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
     .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
     .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
+    /* The history icon beside the elapsed time (hivecommons/hive#27659): the
+       acted badge as a small icon-only button inside the age/since cell,
+       before the time so the cell's right edge — every row's lined-up age —
+       never moves. The count and the action list live in its hover; the
+       state keeps its colour (amber stuck, red failed). */
+    .config-info.ham-acted.ham-history-btn { width: 15px; height: 15px; min-width: 0; padding: 0; margin: 0 var(--sp-1) 0 0; border-radius: 50%; background: transparent; border-color: transparent; color: var(--text-faint); }
+    .config-info.ham-acted.ham-history-btn:hover, .config-info.ham-acted.ham-history-btn:focus-visible { background: var(--text); border-color: var(--text); color: var(--bg); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-stuck, .config-info.ham-acted.ham-history-btn.ham-acted-blocked { color: var(--yellow); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-failed { color: var(--red); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-stuck:hover, .config-info.ham-acted.ham-history-btn.ham-acted-stuck:focus-visible,
+    .config-info.ham-acted.ham-history-btn.ham-acted-blocked:hover, .config-info.ham-acted.ham-history-btn.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
+    .config-info.ham-acted.ham-history-btn.ham-acted-failed:hover, .config-info.ham-acted.ham-history-btn.ham-acted-failed:focus-visible { background: var(--red); border-color: var(--red); color: var(--bg); }
+    /* A touch target is bigger than the icon; the hit area pads out without
+       moving the cell (the glyph keeps its 15px box). */
+    @media (pointer: coarse) {
+      .ham-history-btn::after { content: ""; position: absolute; inset: calc((var(--tap-target) - 15px) / -2); }
+    }
+    /* The hover's list: one line per recorded action, oldest first, the
+       count up front and the older actions counted, not listed. Times are
+       tabular so the lines read as a column; a line wraps rather than
+       widening past the viewport. */
+    .ham-acted-tip:has(.ham-history-line) { width: max-content; min-width: min(16rem, calc(100vw - var(--sp-8))); max-width: min(26rem, calc(100vw - var(--sp-8))); }
+    .ham-acted-tip .ham-history-count { display: block; margin-bottom: var(--sp-1); font-weight: 600; }
+    .ham-acted-tip .ham-history-line { display: block; }
+    .ham-acted-tip .ham-history-line time { font-variant-numeric: tabular-nums; }
+    .ham-acted-tip .ham-history-earlier { display: block; margin-top: var(--sp-1); color: var(--text-faint); }
+    /* The Simple row's show-details chevron points down and turns when the
+       details are open; the clock-and-arrow stays the history icon alone. */
+    .ham-details-ico { transition: transform .15s ease; }
+    .ham-simple-more[aria-expanded="true"] .ham-details-ico { transform: rotate(180deg); }
     /* One-line result of the last row action, shown for ten minutes under
        the strip (hivecommons/hive#25432); the history badge keeps the
        full trail. Green while it went through, amber when something is

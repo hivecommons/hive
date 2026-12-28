@@ -837,7 +837,10 @@
       const parked = !active.cap && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
       const said = active.detour && active.detour.text ? active.detour.text : active.short;
       const label = said + (parked && !new RegExp(' · ' + parked + '\\b').test(said) ? ' · ' + parked : '');
-      const since = (stageTrackerSinceHtml(item, nowMs).match(/>([^<]*)<\/span>/) || [])[1] || '';
+      // The since cell may carry the history icon before the time
+      // (hivecommons/hive#27659); its own spans end first, so the age is
+      // the text of the cell's closing tag — the last </span>.
+      const since = (stageTrackerSinceHtml(item, nowMs).match(/>([^<]*)<\/span>$/) || [])[1] || '';
       const motion = active.cap && (active.terminal || item.terminal_merge) ? 'merged' : stageTrackerMotion(item);
       const words = `Step ${step}/${total} · ${label}${since ? ' · ' + since : ''}`;
       return `<button type="button" class="ham-pill" data-motion="${esc(motion)}" data-action="stageTrackerPillSheet" data-arg0="${esc(stageTrackerItemKey(item))}" data-stop="1" aria-label="${esc(words + ' — show pipeline steps')}"><span class="ham-pill-step">Step ${step}/${total}</span><span class="ham-pill-label">${typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(label, esc(label), parked) : esc(label)}</span>${since ? `<span class="ham-pill-since">${esc(since)}</span>` : ''}</button>`;

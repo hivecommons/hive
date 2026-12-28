@@ -1141,6 +1141,11 @@ type StageTrackerItem struct {
 	// became of it, and OperatorActionCount how many were recorded; the
 	// row's ✓ badge and its hover read these (operator_actions.go).
 	LastOperatorAction *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
+	// OperatorActions is the item's owner-action history for the row's
+	// history icon (hivecommons/hive#27659): the 10 newest ledger records,
+	// oldest first, each with who acted, when and the note they typed;
+	// OperatorActionCount names the total including the older ones.
+	OperatorActions []StageTrackerOperatorActionEvent `json:"operator_actions,omitempty"`
 	// ActorKind says who produced the item's most recent recorded activity,
 	// human (a dashboard action) or clanker (a relay session holding the
 	// work), recorded from evidence, never guessed from the shared
@@ -1278,6 +1283,9 @@ type StageTrackerLinkedPR struct {
 	// row fields so its sub-row wears the ✓ badge too.
 	LastOperatorAction  *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
 	OperatorActionCount int                         `json:"operator_action_count,omitempty"`
+	// OperatorActions mirrors the nested PR's own row field so its sub-row's
+	// history icon lists the same actions (hivecommons/hive#27659).
+	OperatorActions []StageTrackerOperatorActionEvent `json:"operator_actions,omitempty"`
 	// ActorKind / ActorSession mirror the nested PR's own row fields so its
 	// sub-row draws the same producer indicator (actor_kind.go).
 	ActorKind    string `json:"actor_kind,omitempty"`

@@ -217,17 +217,16 @@ test('long metadata wraps in bounded slots and the narrow layout resets both gri
 });
 
 test('issue-only, linked and PR-only controls ride the title line, right-anchored in the PR span, never a line of their own', () => {
-  for (const [number, label, history, blocked] of [
-    [15329, 'Let hive decide', 1, false],
-    [16242, '', 0, false],
-    [16422, 'Accept triage', 0, false],
-    [16423, '', 1, false],
-    [16363, '', 0, false],
-    [16424, 'Close now', 0, false],
-    [431, '', 1, true],
+  for (const [number, label, blocked] of [
+    [15329, 'Let hive decide', false],
+    [16242, '', false],
+    [16422, 'Accept triage', false],
+    [16423, '', false],
+    [16363, '', false],
+    [16424, 'Close now', false],
+    [431, '', true],
   ]) {
     const ctx = load();
-    ctx.stageTrackerActedBadgeHtml = () => history ? '<span class="ham-badge ham-acted" tabindex="0">history ' + history + '</span>' : '';
     ctx.stageTrackerChipsHtml = () => blocked ? '<span class="ham-badge">blocked</span>' : '';
     ctx.stageTrackerLeadButtonHtml = () => label ? '<button type="button" class="ham-lead-act" data-action="fixtureAction">' + label + '</button>' : '';
     for (const item of [{ ...issue, number, is_tracker: number === 16242 }, { ...issue, number, linked_prs: [pr] }, { ...pr, number }]) {
@@ -243,7 +242,6 @@ test('issue-only, linked and PR-only controls ride the title line, right-anchore
         assert.equal(rendered.split(label).length - 1, 1, 'action is not duplicated to fake alignment');
         assert.match(chipsHtml, /type="button"[^]*data-action="fixtureAction"/);
       }
-      if (history) assert.match(chipsHtml, /ham-acted" tabindex="0">history 1/);
       if (blocked) assert.match(chipsHtml, />blocked</);
       const lead = rendered.match(/<li class="ham-seg ham-head-lead[^"]*">([^]*?)<\/li>/)[1];
       assert.doesNotMatch(lead, /ham-lead-act|ham-acted|>blocked</);
@@ -267,7 +265,6 @@ test('12:01 screenshot density: real multi-PR/sub-row structure preserves distin
     const text = item.linked_prs?.length > 1 ? 'Let hive decide — all ' + item.linked_prs.length + ' PRs' : item.decision_needed ? 'Let hive decide' : item.manual_merge ? 'Approve and let hive merge' : '';
     return text ? `<button type="button" class="ham-lead-act">${esc(text)}</button>` : '';
   };
-  ctx.stageTrackerActedBadgeHtml = item => item.operator_action_count ? '<span class="ham-badge ham-acted" tabindex="0">history 1</span>' : '';
   ctx.stageTrackerHumanContextHtml = item => item.reason ? `<div class="cue-event ham-human-context"><span>${esc(item.reason)}</span></div>` : '';
   let multi = 0, nested = 0;
   for (const item of fixture.rows) {

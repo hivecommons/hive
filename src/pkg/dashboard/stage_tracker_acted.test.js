@@ -1,11 +1,13 @@
 // "Did I act on this?" badge in the Hive activity monitor: the tracker
-// payload carries `last_operator_action` (operator_actions.go) and the row
-// wears a history badge (clock + counter-clockwise arrow, never a ✓: the
-// tick read as "done") whose in-app tooltip names the action, when, the outcome
-// and the current stage; amber once the row has sat at the same stage past
-// the window; a Decisions filter narrows to awaiting / acted / stuck. The
-// functions are lifted straight out of index.html so this runs against the
-// shipped source.
+// payload carries `last_operator_action` and `operator_actions`
+// (operator_actions.go) and the row's time cell wears a history button
+// (clock + counter-clockwise arrow, never a ✓: the tick read as "done")
+// whose in-app hover lists what people did to the item, oldest first
+// (hivecommons/hive#27659); a payload without the list falls back to the
+// single-action tip naming the action, when, the outcome and the current
+// stage; amber once the row has sat at the same stage past the window; a
+// Decisions filter narrows to awaiting / acted / stuck. The functions are
+// lifted straight out of index.html so this runs against the shipped source.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -44,10 +46,18 @@ const src = [
   pick(/const STAGE_TRACKER_ACTED_OPTION_ID = [^\n]*\n/, 'STAGE_TRACKER_ACTED_OPTION_ID'),
   pick(/function stageTrackerActedOptions\(item, action, state\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedOptions'),
   pick(/function stageTrackerActedTip\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedTip'),
+  pick(/const STAGE_TRACKER_HISTORY_LIST_MAX = [^\n]*\n/, 'STAGE_TRACKER_HISTORY_LIST_MAX'),
+  pick(/const STAGE_TRACKER_HISTORY_NOTE_MAX = [^\n]*\n/, 'STAGE_TRACKER_HISTORY_NOTE_MAX'),
+  pick(/const STAGE_TRACKER_HISTORY_WORDS = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_HISTORY_WORDS'),
+  pick(/function stageTrackerHistoryOf\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerHistoryOf'),
+  pick(/function stageTrackerHistoryClock\(atMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerHistoryClock'),
+  pick(/function stageTrackerHistoryClip\(text\) \{[\s\S]*?\n    \}\n/, 'stageTrackerHistoryClip'),
+  pick(/function stageTrackerHistoryLineHtml\(ev, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerHistoryLineHtml'),
+  pick(/function stageTrackerHistoryListHtml\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerHistoryListHtml'),
   pick(/function stageTrackerActedBadgeHtml\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedBadgeHtml'),
   pick(/function stageTrackerActedMatches\(item, mode, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedMatches'),
 ].join('\n');
-const api = new Function(src + '; return { plain: stageTrackerActedPlain, state: stageTrackerActedState, tip: stageTrackerActedTip, badge: stageTrackerActedBadgeHtml, matches: stageTrackerActedMatches, source: stageTrackerActedSource };')();
+const api = new Function(src + '; return { plain: stageTrackerActedPlain, state: stageTrackerActedState, tip: stageTrackerActedTip, badge: stageTrackerActedBadgeHtml, matches: stageTrackerActedMatches, source: stageTrackerActedSource, list: stageTrackerHistoryListHtml, historyOf: stageTrackerHistoryOf };')();
 
 const NOW = Date.parse('2026-10-28T16:00:00Z');
 function act(over) {
@@ -68,19 +78,20 @@ test('no recorded action: no badge, acted filters exclude, awaiting includes par
   assert.strictEqual(api.matches({ repo: 'r', number: 3, kind: 'pr', stage: 85, parked: true, simple: { stage: 'PR in progress', needs_decision: false } }, 'awaiting', NOW), false, 'parked at 085, but the row says a fix is owed first');
 });
 
-test('fresh action: history badge (clock + arrow, count 1) with an in-app tooltip, no native title', () => {
+test('fresh action: history button (clock + arrow, a button labelled with the count) with an in-app tooltip, no native title', () => {
   const h = api.badge(row(), NOW);
-  assert.match(h, /class="ham-badge ham-acted ham-acted-waiting config-info"/);
+  assert.match(h, /^<button type="button" class="ham-history-btn ham-acted ham-acted-waiting config-info"/);
   assert.match(h, /<svg class="ham-ico ham-history-ico"[^>]*aria-hidden="true"><path d="M2 8a6 6 0 1 0 6-6/, 'history glyph');
   assert.match(h, /data-ham-acted-count="1"/);
-  assert.match(h, /<span class="ham-acted-n" aria-hidden="true">1<\/span>/);
   assert.match(h, /aria-label="History: 1 action — Approve — waiting"/);
   assert.doesNotMatch(h, /[✓✔✗]/, 'no check glyph in the history badge');
-  assert.match(h, /tabindex="0"/);
+  assert.doesNotMatch(h, /ham-acted-n/, 'no visible count span: the label and the hover name it');
   assert.match(h, /data-action="gh3" data-stop="1"/);
   assert.match(h, /aria-describedby="ham-acted-tip-hivecommons-hive-42"/);
   assert.match(h, /<span id="ham-acted-tip-hivecommons-hive-42" class="config-tooltip ham-acted-tip" role="tooltip">/);
   assert.doesNotMatch(h, / title="/);
+  // A payload without the list (a cached one, right after an upgrade) keeps
+  // the single-action tip.
   const tip = api.tip(row(), NOW);
   assert.strictEqual(tip, 'At Merge gate — waiting on merge gate.\nYou chose Approve · 15:55 (5 min ago) · done.');
   assert.doesNotMatch(tip, /085/);
@@ -134,8 +145,65 @@ test('target, note and earlier-action count surface in the tooltip; HTML is esca
   assert.match(h, /Your note: &lt;b&gt;dup&lt;\/b&gt;/);
   assert.match(h, /<br>/);
   assert.match(h, /data-ham-acted-count="3"/);
-  assert.match(h, /<span class="ham-acted-n" aria-hidden="true">3<\/span>/);
   assert.match(h, /aria-label="History: 3 actions — Close as superseded — waiting"/);
+});
+
+test('history list: the hover lists what people did, oldest first, capped at the 10 newest with the earlier ones counted', () => {
+  const events = [];
+  for (let i = 0; i < 12; i++) events.push({ action: 'approve', actor: 'someone-' + i, at: new Date(NOW - (12 - i) * 60000).toISOString() });
+  events[2].note = 'a'.repeat(120);
+  events[11] = { action: 'close-superseded', actor: 'someone-11', at: events[11].at, target: '41' };
+  const r = row({ operator_action_count: 12, operator_actions: events });
+  const list = api.list(r, NOW);
+  assert.match(list, /^<span class="ham-history-count">History: 12 actions<\/span>/);
+  const lines = list.match(/<span class="ham-history-line">[\s\S]*?<\/span>/g);
+  assert.strictEqual(lines.length, 10, 'the 10 newest are listed');
+  assert.match(lines[0], /@someone-2 /, 'oldest first: the two older actions are dropped, not the newest');
+  assert.match(lines[9], /@someone-11 · Closed as superseded by #41/);
+  assert.match(list, /<span class="ham-history-earlier">\+2 earlier actions<\/span>/);
+  // Each line: a <time datetime> element, the local clock, how long ago, a
+  // plain login (never a link), and what they did in plain words.
+  assert.match(lines[5], /<time datetime="[^"]+">\d\d:\d\d<\/time> \(\d+ min ago\) · /);
+  assert.doesNotMatch(lines[5], /<a[ >]/, 'logins are plain text');
+  // Long typed text is cut.
+  assert.match(lines[0], /Approved: a{79}…/);
+  assert.ok(!lines[0].includes('a'.repeat(100)), 'the note is clipped');
+});
+
+test('history list: past-tense words, the covering PR\'s list, and no list without records', () => {
+  const words = [
+    [{ action: 'approve' }, /Approved/], [{ action: 'give-direction', note: 'rework the tests' }, /Gave direction: rework the tests/],
+    [{ action: 'let-hive-decide' }, /Let hive decide/], [{ action: 'hold' }, /Put on hold/], [{ action: 'release' }, /Released the hold/],
+    [{ action: 'adopt' }, /Adopted/], [{ action: 'unknown-verb' }, /unknown verb/],
+  ];
+  for (const [ev, re] of words) {
+    const line = api.list(row({ operator_actions: [Object.assign({ actor: 'who', at: new Date(NOW - 60000).toISOString() }, ev)], operator_action_count: 1 }), NOW);
+    assert.match(line, re, JSON.stringify(ev));
+  }
+  // An issue row drawn over its single covering PR lists that PR's actions.
+  const issue = { repo: 'r', number: 7, kind: 'issue', stage: 85, linked_prs: [{ number: 8, stage: 85, last_operator_action: act(), operator_action_count: 1, operator_actions: [{ action: 'hold', actor: 'who', at: new Date(NOW - 60000).toISOString() }] }] };
+  assert.match(api.list(issue, NOW), /Put on hold/);
+  assert.strictEqual(api.list(row(), NOW), '', 'no records, no list');
+  assert.strictEqual(api.historyOf(row()), null);
+});
+
+test('the history button in the time cell: a button whose hover is the list; the Simple row keeps one clock-and-arrow', () => {
+  const r = row({ operator_actions: [{ action: 'hold', actor: 'clubanderson', at: new Date(NOW - 5 * 60000).toISOString() }], operator_action_count: 1 });
+  const h = api.badge(r, NOW);
+  assert.match(h, /aria-label="History: 1 action — Approve — waiting"/);
+  assert.match(h, /role="tooltip"><span class="ham-history-count">History: 1 action<\/span>/);
+  assert.match(h, /Put on hold/, 'the list names the recorded hold, not just the newest action');
+  // The badge rides the age/since cell beside the elapsed time, and the
+  // phone pill's age extraction reads the cell's closing tag, not the badge.
+  assert.ok(html.includes("${history}${esc(sinceMs ? stageTrackerShortAgo(nowMs - sinceMs) : '')}</span>"), 'the since cell carries the icon before the time');
+  assert.ok(html.includes("${history}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span>"), 'the Simple age cell carries the icon before the time');
+  assert.ok(html.includes("const since = (stageTrackerSinceHtml(item, nowMs).match(/>([^<]*)<\\/span>$/) || [])[1] || '';"), 'the pill reads the age from the cell\'s closing tag');
+  // The Simple row's show-details control wears a chevron, so the history
+  // icon is the only clock-and-arrow on a row.
+  assert.ok(html.includes("stageTrackerIcon('details', 'ham-ico ham-details-ico')"), 'show-details wears a chevron');
+  const moreBtn = html.match(/<button type="button" class="ham-simple-more"[\s\S]*?<\/button>/);
+  assert.ok(moreBtn, 'the show-details button renders');
+  assert.doesNotMatch(moreBtn[0], /ham-history-ico/, 'no clock-and-arrow on the show-details control');
 });
 
 test('the history column: header and unmerged cap chevron wear the history mark, not a ✓; merged keeps its ✓', () => {

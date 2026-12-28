@@ -6,6 +6,87 @@
     // tick. Colour and border carry the state; the aria-label says it in words.
     const STAGE_TRACKER_HISTORY_ICON = '<svg class="ham-ico ham-history-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + STAGE_TRACKER_ICONS.history + '</svg>';
     const STAGE_TRACKER_ACTED_GLYPH = { waiting: STAGE_TRACKER_HISTORY_ICON, addressed: STAGE_TRACKER_HISTORY_ICON, stuck: STAGE_TRACKER_HISTORY_ICON, pending: STAGE_TRACKER_HISTORY_ICON, failed: STAGE_TRACKER_HISTORY_ICON, executing: STAGE_TRACKER_HISTORY_ICON, blocked: STAGE_TRACKER_HISTORY_ICON };
+
+    /* ---- the history list (hivecommons/hive#27659) -----------------------
+       The row's history icon (the badge below, beside the elapsed time in
+       the age/since cell) hovers, focuses or taps into the shared
+       .config-info tooltip portal, which lists what people did to the item
+       from the dashboard: every signed-in person's actions, oldest first,
+       the 10 newest shown and the earlier ones counted. The list reads the
+       payload's operator_actions (the operator action ledger, capped
+       server-side); starring never reaches the ledger, so it is not
+       history. */
+    // How many lines the hover lists (the server sends the same 10 newest).
+    const STAGE_TRACKER_HISTORY_LIST_MAX = 10;
+    // A typed note is cut at a word, like the Simple row's why line.
+    const STAGE_TRACKER_HISTORY_NOTE_MAX = 80;
+    // What the person did, in the past tense a history list reads in
+    // ("Approved"), not the menu's imperative ("Approve").
+    const STAGE_TRACKER_HISTORY_WORDS = {
+      approve: 'Approved', 'give-direction': 'Gave direction', 'let-hive-decide': 'Let hive decide',
+      'close-superseded': 'Closed as superseded', wontfix: "Closed as won't-fix", 'close-read': 'Closed as read',
+      'close-issue': 'Closed the issue', hold: 'Put on hold', release: 'Released the hold',
+      'accept-triage': 'Accepted triage', 'mark-needs-human': 'Marked needs-human',
+      'merge-now': 'Merged it', 'queue-merge': 'Approved, queued for merge',
+      adopt: 'Adopted', 'adopt-now': 'Adopted', reroute: 'Rerouted', 're-author': 'Re-authored',
+      'release-queue': 'Released to the fix queue', 'release-filed-for-help': 'Released the filer to work on it',
+      'give-back-to-agents': 'Gave it back to agents', 'confirm-sentinel': 'Confirmed safe',
+      watch: 'Watched', unwatch: 'Stopped watching',
+    };
+    // Pure: the row's history events and their total count — the item's
+    // own, else (an issue row drawn over its single covering PR) that PR's;
+    // null when the row has none recorded.
+    function stageTrackerHistoryOf(item) {
+      if (!item) return null;
+      const own = Array.isArray(item.operator_actions) ? item.operator_actions : [];
+      if (own.length) return { events: own, count: Math.max(own.length, Number(item.operator_action_count) || 0) };
+      const linked = Array.isArray(item.linked_prs) ? item.linked_prs : [];
+      if (item.kind === 'issue' && linked.length === 1) {
+        const lp = Array.isArray(linked[0].operator_actions) ? linked[0].operator_actions : [];
+        if (lp.length) return { events: lp, count: Math.max(lp.length, Number(linked[0].operator_action_count) || 0) };
+      }
+      return null;
+    }
+    // Pure: the local clock time (14:32) a history line leads with.
+    function stageTrackerHistoryClock(atMs) {
+      const d = new Date(Number(atMs) || 0);
+      const p = n => (n < 10 ? '0' : '') + n;
+      return p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+    // Pure: a typed note cut at a word.
+    function stageTrackerHistoryClip(text) {
+      const t = String(text || '').replace(/\s+/g, ' ').trim();
+      return t.length > STAGE_TRACKER_HISTORY_NOTE_MAX ? t.slice(0, STAGE_TRACKER_HISTORY_NOTE_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+    }
+    // Pure: one history line — when (the local time plus how long ago),
+    // who (a plain login, never a link), and what in plain words. Times
+    // are <time datetime> elements; a target names what it pointed at
+    // ("Closed as superseded by #N"), a note is cut.
+    function stageTrackerHistoryLineHtml(ev, nowMs) {
+      if (!ev) return '';
+      const atMs = Date.parse(ev.at || '');
+      const clock = atMs ? stageTrackerHistoryClock(atMs) : '';
+      const ago = atMs ? stageTrackerActedAgo((Number(nowMs) || Date.now()) - atMs) : '';
+      const word = STAGE_TRACKER_HISTORY_WORDS[ev.action] || stageTrackerActedLabel(ev.action);
+      const target = String(ev.target || '');
+      const pointed = target ? (/^#?\d+$/.test(target) ? ' by #' + target.replace(/^#/, '') : ' to ' + target) : '';
+      const note = ev.note ? ': ' + stageTrackerHistoryClip(ev.note) : '';
+      const when = atMs ? `<time datetime="${esc(ev.at)}">${esc(clock)}</time>${ago ? ' (' + esc(ago) + ')' : ''} · ` : '';
+      return `<span class="ham-history-line">${when}${esc(ev.actor ? '@' + ev.actor : 'someone')} · ${esc(word + pointed)}${note ? esc(note) : ''}</span>`;
+    }
+    // Pure: the hover's list — the heading names the count, the lines are
+    // oldest first, and the actions older than the 10 shown are counted,
+    // not listed. '' when the row has no history (the badge then falls
+    // back to the single-action tip).
+    function stageTrackerHistoryListHtml(item, nowMs) {
+      const h = stageTrackerHistoryOf(item);
+      if (!h) return '';
+      const shown = h.events.slice(-STAGE_TRACKER_HISTORY_LIST_MAX);
+      const lines = shown.map(ev => stageTrackerHistoryLineHtml(ev, nowMs)).join('');
+      const earlier = Math.max(0, h.count - shown.length);
+      return `<span class="ham-history-count">History: ${h.count} action${h.count === 1 ? '' : 's'}</span>${lines}` +
+        (earlier > 0 ? `<span class="ham-history-earlier">+${earlier} earlier action${earlier === 1 ? '' : 's'}</span>` : '');
+    }
     function stageTrackerActedLabel(action) { return STAGE_TRACKER_ACTED_LABELS[action] || String(action || '').replace(/-/g, ' '); }
     // Pure: the record a row's badge reads — the item's own, else (an issue
     // row drawn over its single covering PR) that PR's; null when none.
@@ -147,9 +228,14 @@
       if (src.count > 1) lines.push((src.count - 1) + ' earlier action' + (src.count > 2 ? 's' : '') + ' on this item.');
       return lines.join('\n');
     }
-    // Pure: the badge HTML ('' when the row has no recorded action). An
-    // in-app tooltip (the shared .config-info portal: hover or focus),
-    // never a native title.
+    // Pure: the history icon button ('' when the row has no recorded
+    // action) — the clock-and-arrow beside the elapsed time in the row's
+    // age/since cell, the only one on the row. Hover, keyboard focus or a
+    // tap opens the history list in the shared .config-info portal (over
+    // the page: the row's height and the scroll never move; Escape, scroll
+    // and an outside click close it), never a native title. A payload from
+    // a server without the list (a cached one, right after an upgrade)
+    // falls back to the single-action tip.
     function stageTrackerActedBadgeHtml(item, nowMs) {
       const src = stageTrackerActedSource(item);
       if (!src) return '';
@@ -161,11 +247,13 @@
       const dec = src.item.decided || item.decided;
       if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
       const id = 'ham-acted-tip-' + String((src.item.repo || '') + '-' + (Number(src.item.number) || 0)).replace(/[^A-Za-z0-9_-]/g, '-');
-      const tip = stageTrackerActedTip(item, nowMs);
+      // Guarded: test harnesses lift the badge helpers by name.
+      const list = typeof stageTrackerHistoryListHtml === 'function' ? stageTrackerHistoryListHtml(item, nowMs) : '';
+      const tip = list || esc(stageTrackerActedTip(item, nowMs)).replace(/\n/g, '<br>');
       const short = dec ? (dec.word || stageTrackerActedLabel(src.action.action)) + ' — ' + (dec.verdict || '') : stageTrackerActedLabel(src.action.action);
       const n = Math.max(1, Number(src.count) || 1);
       const label = 'History: ' + n + ' action' + (n === 1 ? '' : 's') + ' — ' + short + ' — ' + state;
-      return `<span class="ham-badge ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" tabindex="0" role="img" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span class="ham-acted-n" aria-hidden="true">${n}</span><span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${esc(tip).replace(/\n/g, '<br>')}</span></span>`;
+      return `<button type="button" class="ham-history-btn ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${tip}</span></button>`;
     }
     // How long a row shows the one-line result of the last action taken on
     // it (hivecommons/hive#25432). After that only the history badge

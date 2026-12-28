@@ -306,14 +306,61 @@ func TestOperatorActionRecordedByDecisionEndpoint(t *testing.T) {
 	if items[0].OperatorActionCount != 2 || items[0].LastOperatorAction == nil || (items[0].LastOperatorAction.Outcome != operatorActionOutcomeNoOp && items[0].LastOperatorAction.Outcome != operatorActionOutcomeSuperseded) || items[0].LastOperatorAction.State == "" {
 		t.Fatalf("tracker item count=%d last=%+v", items[0].OperatorActionCount, items[0].LastOperatorAction)
 	}
-	if items[1].OperatorActionCount != 0 || items[1].LastOperatorAction != nil {
+	if len(items[0].OperatorActions) != 2 || items[0].OperatorActions[0].Action != operatorActionApprove || items[0].OperatorActions[1].Action != operatorActionApprove {
+		t.Fatalf("tracker item history = %+v", items[0].OperatorActions)
+	}
+	if items[1].OperatorActionCount != 0 || items[1].LastOperatorAction != nil || items[1].OperatorActions != nil {
 		t.Fatalf("untouched item must stay bare: %+v", items[1])
 	}
 	payload, _ := json.Marshal(items[0])
-	for _, k := range []string{`"last_operator_action":{`, `"operator_action_count":2`, `"state":"`, `"stuck_after_seconds":`} {
+	for _, k := range []string{`"last_operator_action":{`, `"operator_action_count":2`, `"operator_actions":[{`, `"state":"`, `"stuck_after_seconds":`} {
 		if !strings.Contains(string(payload), k) {
 			t.Errorf("row payload lacks %s: %s", k, payload)
 		}
+	}
+}
+
+// The row's history list (hivecommons/hive#27659): the 10 newest ledger
+// records, oldest first, carrying who acted, when and the note — the
+// outcome and verdict fields stay behind the item detail endpoint.
+func TestOperatorActionHistoryCappedOldestFirst(t *testing.T) {
+	if got := operatorActionHistory(nil); got != nil {
+		t.Fatalf("no records must render no history: %+v", got)
+	}
+	actions := make([]OperatorAction, 0, operatorActionsMaxPerItem+4)
+	for i := 0; i < operatorActionsMaxPerItem+4; i++ {
+		actions = append(actions, OperatorAction{Action: operatorActionApprove, Actor: "owner", At: time.Date(2026, 12, 28, 9, i, 0, 0, time.UTC), Note: "note", Outcome: operatorActionOutcomeApplied})
+	}
+	actions[3].Action = operatorActionGiveDirection
+	actions[3].Note = "please rework the tests"
+	got := operatorActionHistory(actions)
+	if len(got) != operatorActionsHistoryMax {
+		t.Fatalf("history length = %d, want %d", len(got), operatorActionsHistoryMax)
+	}
+	// Oldest first, and the dropped records are the oldest ones: the list
+	// opens on the 11th-newest record, not the 4th oldest.
+	first := actions[len(actions)-operatorActionsHistoryMax]
+	if !got[0].At.Equal(first.At) || got[0].Action != operatorActionApprove || !got[len(got)-1].At.Equal(actions[len(actions)-1].At) {
+		t.Fatalf("history is not the newest records, oldest first: %+v", got)
+	}
+	for _, ev := range got {
+		if ev.At.Equal(actions[3].At) {
+			t.Fatalf("a dropped oldest record reached the list: %+v", ev)
+		}
+	}
+	for _, ev := range got {
+		if ev.Actor != "owner" || ev.Note != "note" || ev.Target != "" {
+			t.Fatalf("event carries the ledger line: %+v", ev)
+		}
+	}
+	// The lean wire copy keeps the note and the target a close-superseded
+	// names, and never the outcome.
+	one := operatorActionHistory([]OperatorAction{{Action: operatorActionCloseSuperseded, Actor: "owner", At: time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC), Note: "dup", Target: "#41", Outcome: operatorActionOutcomeApplied, Detail: "closed"}})
+	if len(one) != 1 || one[0].Action != operatorActionCloseSuperseded || one[0].Note != "dup" || one[0].Target != "#41" {
+		t.Fatalf("close-superseded event = %+v", one)
+	}
+	if b, _ := json.Marshal(one); strings.Contains(string(b), `"outcome"`) || strings.Contains(string(b), `"detail"`) {
+		t.Fatalf("the history list carries no outcome fields: %s", b)
 	}
 }
 
@@ -353,6 +400,14 @@ func stageTrackerActedJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_ACTED_OPTION_ID"),
 		jsFunc(t, html, "stageTrackerActedOptions"),
 		jsFunc(t, html, "stageTrackerActedTip"),
+		jsConstLine(t, html, "STAGE_TRACKER_HISTORY_LIST_MAX"),
+		jsConstLine(t, html, "STAGE_TRACKER_HISTORY_NOTE_MAX"),
+		jsConstBlock(t, html, "STAGE_TRACKER_HISTORY_WORDS"),
+		jsFunc(t, html, "stageTrackerHistoryOf"),
+		jsFunc(t, html, "stageTrackerHistoryClock"),
+		jsFunc(t, html, "stageTrackerHistoryClip"),
+		jsFunc(t, html, "stageTrackerHistoryLineHtml"),
+		jsFunc(t, html, "stageTrackerHistoryListHtml"),
 		jsFunc(t, html, "stageTrackerActedBadgeHtml"),
 		jsFunc(t, html, "stageTrackerActedMatches"),
 	}, "\n")

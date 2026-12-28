@@ -222,7 +222,10 @@
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
-      const ageText = (/>([^<]*)<\/span>/.exec(sinceHtml) || [])[1] || (Number(nowMs) && Date.parse(shown.stage_since || '') ? stageTrackerShortAgo(nowMs - Date.parse(shown.stage_since)) : '');
+      // The since cell may carry the history icon before the time
+      // (hivecommons/hive#27659), so the age is the text of the cell's
+      // closing tag — the last </span>.
+      const ageText = (/>([^<]*)<\/span>$/.exec(sinceHtml) || [])[1] || (Number(nowMs) && Date.parse(shown.stage_since || '') ? stageTrackerShortAgo(nowMs - Date.parse(shown.stage_since)) : '');
       const age = ageText ? `<span class="ham-phone-age">${esc(ageText)}</span>` : '';
 
       const claimant = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;

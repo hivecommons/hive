@@ -114,7 +114,12 @@ const (
 	// model uses (hivecommons/hive#15134), so the two compose.
 	operatorActionBlockerWorkflows = "capability:workflows-permission"
 
-	operatorActionsMaxPerItem       = 20
+	operatorActionsMaxPerItem = 20
+	// operatorActionsHistoryMax is how many ledger records the tracker
+	// payload's per-item history list carries (hivecommons/hive#27659): the
+	// row's history icon lists the 10 newest, and the older ones are only
+	// counted (operator_action_count).
+	operatorActionsHistoryMax       = 10
 	operatorActionNoteMax           = 280
 	operatorActionBodyMax           = 64 << 10
 	operatorActionStuckAfterDefault = 30 * time.Minute
@@ -834,6 +839,37 @@ func operatorActionNoopDetail(verdict string, res *RowActionResult) string {
 	return out
 }
 
+// StageTrackerOperatorActionEvent is one line of a row's history list
+// (hivecommons/hive#27659): what a signed-in person did to the item from
+// the dashboard, when, and the note they typed — the lean wire copy of a
+// ledger record. The full record, with outcomes and decision verdicts,
+// stays behind GET /api/repos/{owner}/{repo}/items/{number}.
+type StageTrackerOperatorActionEvent struct {
+	Action string    `json:"action"`
+	Actor  string    `json:"actor"`
+	At     time.Time `json:"at"`
+	Note   string    `json:"note,omitempty"`
+	Target string    `json:"target,omitempty"`
+}
+
+// operatorActionHistory is the row's history list: the operatorActionsHistoryMax
+// newest ledger records, oldest first, as the history icon's hover lists them.
+func operatorActionHistory(actions []OperatorAction) []StageTrackerOperatorActionEvent {
+	if len(actions) == 0 {
+		return nil
+	}
+	if len(actions) > operatorActionsHistoryMax {
+		actions = actions[len(actions)-operatorActionsHistoryMax:]
+	}
+	out := make([]StageTrackerOperatorActionEvent, 0, len(actions))
+	for _, a := range actions {
+		out = append(out, StageTrackerOperatorActionEvent{
+			Action: a.Action, Actor: a.Actor, At: a.At, Note: a.Note, Target: a.Target,
+		})
+	}
+	return out
+}
+
 // StageTrackerOperatorAction is the row-payload view of the newest recorded
 // action: the record plus what the tracker can say about it now.
 type StageTrackerOperatorAction struct {
@@ -1165,6 +1201,7 @@ func (s *Server) applyOperatorActions(items []StageTrackerItem, now time.Time) {
 		}
 		actions := st.List(it.Repo, it.Number)
 		it.OperatorActionCount = len(actions)
+		it.OperatorActions = operatorActionHistory(actions)
 		var exec operatorActionExecution
 		if len(actions) > 0 && actions[len(actions)-1].Outcome == operatorActionOutcomeExecuting {
 			rec, hasRec := store.Get(stagelabels.Key(it.Repo, it.Number))
