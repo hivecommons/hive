@@ -301,7 +301,11 @@ write_report() {
 git fetch origin v6
 git clone https://github.com/hivecommons/crux /tmp/crux
 git -C /tmp/crux switch -c v6-hand-port
-# repeat from here through the commit for each v6 commit
+commit_port() {
+  git -C /tmp/crux commit -s --author="$(git log -1 --format='%an <%ae>' "$c")" \
+    -m "$(git log -1 --format=%s "$c")" -m "Hive-Commit: $c"
+}
+# repeat from here through `fi` for each v6 commit
 c="$(git rev-parse <v6-sha>)"
 git show --format= --no-renames --binary "$c" -- src/crux \
   | sed -e 's#a/src/crux/README\.md#a/docs/MODULE.md#g' \
@@ -310,13 +314,17 @@ git show --format= --no-renames --binary "$c" -- src/crux \
         -e 's#b/src/crux/#b/#g' \
         -e 's#github.com/hivecommons/hive/crux#github.com/hivecommons/crux#g' \
   > /tmp/crux-port.patch
-git -C /tmp/crux apply --index /tmp/crux-port.patch \
-  || git -C /tmp/crux apply --reject /tmp/crux-port.patch
-# if git apply reported failures, port those by hand (rejected hunks are in
-# *.rej files; delete them when done)
-git -C /tmp/crux add -A
-git -C /tmp/crux commit -s --author="$(git log -1 --format='%an <%ae>' "$c")" \
-  -m "$(git log -1 --format=%s "$c")" -m "Hive-Commit: $c"
+# only a clean apply is committed: after a failed one the trailer would stop
+# the sync retrying whatever was left out
+if git -C /tmp/crux apply --index /tmp/crux-port.patch; then
+  commit_port
+else
+  git -C /tmp/crux apply --reject /tmp/crux-port.patch
+  echo "NOT COMMITTED: $c needs a hand port"
+fi
+# after NOT COMMITTED, finish that commit before the next one: port the *.rej
+# hunks and any file git apply skipped whole (those leave no *.rej), delete
+# the *.rej files, then run:  git -C /tmp/crux add -A && commit_port
 # a squashed or reshaped port carries one `Hive-Commit: <full v6 sha>` line
 # per v6 commit, so the sync stops retrying them; then push the branch, open
 # a PR against hivecommons/crux, and merge it

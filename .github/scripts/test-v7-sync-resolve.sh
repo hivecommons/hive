@@ -875,13 +875,16 @@ case_stale_pin_names_failed_commits() {
 
   # Step 1 of the printed recipe, run for one commit, must add that commit on
   # top of crux main and leave the reshaped hand port alone.
-  sed -n '/^# 1\. Port/,/^# 2\. Bump/p' "$WORK/named-report.md" \
-    | sed -e "s#https://github.com/hivecommons/crux /tmp/crux#$d.crux /tmp/crux#" \
-      -e "s#/tmp/crux#$d.recipe#g" -e "s#<v6-sha>#${third}#" > "$WORK/named-recipe.sh"
+  recipe_step_one() {
+    sed -n '/^# 1\. Port/,/^# 2\. Bump/p' "$WORK/named-report.md" \
+      | sed -e "s#https://github.com/hivecommons/crux /tmp/crux#$d.crux /tmp/crux#" \
+        -e "s#/tmp/crux#$2#g" -e "s#<v6-sha>#$1#"
+  }
+  local -x GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+  recipe_step_one "$third" "$d.recipe" > "$WORK/named-recipe.sh"
   git remote add origin "$PWD"
-  GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
-    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com \
-    bash -euo pipefail "$WORK/named-recipe.sh" \
+  bash -euo pipefail "$WORK/named-recipe.sh" \
     || { echo "the recipe's port step failed"; return 1; }
   [ "$(git -C "$d.recipe" diff --name-only HEAD^ HEAD)" = agent/third.go ] \
     || { echo "the recipe changed more than the ported commit"; return 1; }
@@ -889,6 +892,25 @@ case_stale_pin_names_failed_commits() {
     || { echo "the recipe overwrote the reshaped hand port"; return 1; }
   git -C "$d.recipe" log -1 --format=%B | grep -qx "Hive-Commit: ${third}" \
     || { echo "the recipe's commit does not carry the Hive-Commit trailer"; return 1; }
+
+  # A commit that only partly applies must not be committed, even pasted into
+  # a shell without `set -e`. crux main lacks third.go, so git apply skips it
+  # whole and leaves no *.rej behind.
+  local partial
+  git worktree add -q --detach "$d.v6-more" "$third"
+  echo '// changed' >> "$d.v6-more/src/crux/agent/third.go"
+  printf 'package agent\n' > "$d.v6-more/src/crux/agent/fourth.go"
+  git -C "$d.v6-more" add -A
+  git -C "$d.v6-more" commit -qm "v6 edits Third and adds fourth"
+  partial="$(git -C "$d.v6-more" rev-parse HEAD)"
+  recipe_step_one "$partial" "$d.recipe-partial" > "$WORK/named-recipe-partial.sh"
+  bash "$WORK/named-recipe-partial.sh" > "$WORK/named-recipe-partial.log" 2>&1
+  [ -f "$d.recipe-partial/agent/fourth.go" ] \
+    || { echo "the recipe did not apply what it could"; cat "$WORK/named-recipe-partial.log"; return 1; }
+  [ "$(git -C "$d.recipe-partial" rev-parse HEAD)" = "$(git --git-dir="$d.crux" rev-parse main)" ] \
+    || { echo "the recipe committed a partly applied port"; return 1; }
+  grep -qx "NOT COMMITTED: ${partial} needs a hand port" "$WORK/named-recipe-partial.log" \
+    || { echo "the recipe does not say the commit needs a hand port"; return 1; }
 
   # Merge the partial port (rebase-merge: the port commit becomes main's tip)
   # and run again with the pin mapped from that tip. The mapping must not move
