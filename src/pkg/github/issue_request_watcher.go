@@ -747,6 +747,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		issueDecisionDowngrade, dErr = c.issueDecisionDowngradeForLabel(ctx, req, addLabels)
 		if dErr != nil {
 			err = dErr
+		} else if issueDecisionDowngrade.OwnPR > 0 {
+			// The issue waits on the pull request; it is not back on offer.
+			addLabels = removeDecisionParkLabels(addLabels, c.needsDecisionLabel())
 		} else if issueDecisionDowngrade.Active {
 			addLabels = replaceDecisionParkWithActionable(addLabels, c.needsDecisionLabel())
 		}
@@ -1132,6 +1135,8 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			commentBody := issueOwnerStepBody(body, req.NeedsDecision && !issueDecisionDowngrade.Active, req.OwnerStep)
 			if issueDecisionDowngrade.workflows() {
 				commentBody = appendWorkflowsHandoff(commentBody, issueDecisionDowngrade)
+			} else if issueDecisionDowngrade.OwnPR > 0 {
+				commentBody = strings.TrimSpace(strings.TrimRight(commentBody, "\n") + "\n\n" + issueDecisionDowngrade.Note)
 			} else if issueDecisionDowngrade.Active {
 				commentBody = appendHiveDecisionTaken(commentBody, issueDecisionDowngrade.Question)
 			}
@@ -1687,6 +1692,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 	} else if issueDecisionDowngrade.SelfPush {
 		c.recordWriteAudit(AuditActionAgentIssueDecisionResolved, meta, WriteTarget{Repo: req.Repo, Number: resp.Number},
 			"policy", "workflows-self-push", "lane", req.Agent)
+	} else if issueDecisionDowngrade.OwnPR > 0 {
+		c.recordWriteAudit(AuditActionAgentIssueDecisionResolved, meta, WriteTarget{Repo: req.Repo, Number: resp.Number},
+			"policy", "own-open-pr", "pr", strconv.Itoa(issueDecisionDowngrade.OwnPR))
 	} else if issueDecisionDowngrade.Active {
 		c.recordWriteAudit(AuditActionAgentIssueDecisionResolved, meta, WriteTarget{Repo: req.Repo, Number: resp.Number},
 			"policy", decisionpolicy.PolicyResolve, "question", issueDecisionDowngrade.Question)
@@ -1835,6 +1843,10 @@ type issueDecisionDowngrade struct {
 	// workflow change and the installation grants it (workflowsHandoff):
 	// the park is refused and the issue stays with that lane.
 	SelfPush bool
+	// OwnPR is the hive's own open pull request that already closes the issue
+	// (ownOpenPRDecisionDowngrade): the park is refused in its favour and no
+	// decision was taken.
+	OwnPR int
 }
 
 // workflows reports a workflow-only park the relay did not park: handed to
@@ -1864,7 +1876,10 @@ func (c *Client) issueDecisionDowngradeForComment(ctx context.Context, req Issue
 	if d := c.workflowsHandoff(ctx, req.Agent, req.Repo, "", body); d.Active {
 		return d
 	}
-	return c.issueDecisionDowngrade("", body)
+	if d := c.issueDecisionDowngrade("", body); d.Active {
+		return d
+	}
+	return c.ownOpenPRDecisionDowngrade(ctx, req.Repo, req.Number, "", body)
 }
 
 func (c *Client) issueDecisionDowngradeForLabel(ctx context.Context, req IssueRequest, addLabels []string) (issueDecisionDowngrade, error) {
@@ -1883,7 +1898,10 @@ func (c *Client) issueDecisionDowngradeForLabel(ctx context.Context, req IssueRe
 		}
 		text = strings.TrimSpace(issue.GetTitle() + "\n" + issue.GetBody())
 	}
-	return c.issueDecisionDowngrade("", text), nil
+	if d := c.issueDecisionDowngrade("", text); d.Active {
+		return d, nil
+	}
+	return c.ownOpenPRDecisionDowngrade(ctx, req.Repo, req.Number, "", text), nil
 }
 
 func (c *Client) issueDecisionDowngrade(title, body string) issueDecisionDowngrade {

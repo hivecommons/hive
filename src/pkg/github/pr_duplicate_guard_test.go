@@ -438,6 +438,44 @@ func TestCreatePR_DuplicateGuard(t *testing.T) {
 			wantNumber: 99,
 		},
 		{
+			// hivecommons/hive#27696: a draft-first repository opens every
+			// hive PR as a draft.
+			name:         "the hive's own draft closing the same issue is a duplicate",
+			g:            &guardServer{open: []guardPR{{Number: 7, Ref: "a", Body: "Fixes #42", User: bot, Draft: true, Labels: []string{wipMirrorLabel}}}},
+			body:         "Closes #42",
+			wantReason:   DuplicateReasonClosesIssue,
+			wantNumber:   7,
+			wantComments: 1,
+		},
+		{
+			name:       "the hive's own stalled draft closing the same issue is skipped",
+			g:          &guardServer{open: []guardPR{{Number: 7, Ref: "a", Body: "Fixes #42", User: bot, Draft: true, Labels: []string{"stage/stalled"}}}},
+			body:       "Closes #42",
+			wantNumber: 99,
+		},
+		{
+			// hivecommons/hive#27696: the hive parked its own PR on a question
+			// for the owner, then opened a second PR that answered it.
+			name:         "the hive's own PR parked on a question absorbs a head on the same finding",
+			g:            &guardServer{open: []guardPR{{Number: 8, Ref: "b", Body: "Refs #42", User: bot, Files: []string{"a.go", "b.go"}, Labels: []string{DefaultDecisionNeededLabel}}}, headFiles: []string{"a.go"}},
+			body:         "Part of #42",
+			wantReason:   DuplicateReasonOverlappingFiles,
+			wantNumber:   8,
+			wantComments: 1,
+		},
+		{
+			name:       "the hive's own parked PR on another finding does not absorb the head",
+			g:          &guardServer{open: []guardPR{{Number: 8, Ref: "b", Body: "Refs #41", User: bot, Files: []string{"a.go", "b.go"}, Labels: []string{DefaultDecisionNeededLabel}}}, headFiles: []string{"a.go"}},
+			body:       "Part of #42",
+			wantNumber: 99,
+		},
+		{
+			name:       "a person's hold on the hive's own PR still keeps the head apart",
+			g:          &guardServer{open: []guardPR{{Number: 8, Ref: "b", Body: "Refs #42", User: bot, Files: []string{"a.go", "b.go"}, Labels: []string{DefaultDecisionNeededLabel, "hold"}}}, headFiles: []string{"a.go"}},
+			body:       "Part of #42",
+			wantNumber: 99,
+		},
+		{
 			name: "redirect comment is not stacked on retry",
 			g: &guardServer{
 				open:             []guardPR{{Number: 7, Ref: "a", Body: "Fixes #42", User: "human"}},
