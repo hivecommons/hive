@@ -310,6 +310,11 @@
     // Pure: one repo's merged_in_train / merged_solo comparison — "merged
     // from a train: 5 PRs · 2.4 heads/PR · 41m first head→merge — solo:
     // 9 PRs · 1.2 heads/PR · 18m".
+    // The rail is a report of which open pull requests overlap. It does not
+    // say how anything merges, so it is not called a merge train and wears no
+    // train (hivecommons/hive#27656): the merge train header says the mode.
+    const STAGE_TRACKER_OVERLAP_TITLE = 'PR overlap report';
+    const STAGE_TRACKER_OVERLAP_MERGED = 'merged with overlapping PRs';
     function stageTrackerHeadTrainsOutcomes(repo) {
       const line = (o, lead) => {
         if (!o || typeof o !== 'object' || !Number(o.merged)) return '';
@@ -317,7 +322,7 @@
           + (Number(o.sibling_rebases) ? ' · ' + Number(o.sibling_rebases) + ' sibling rebases' : '')
           + ' · ' + stageTrackerHeadTrainsNum(o.minutes_first_head_to_merge) + 'm first head→merge';
       };
-      const train = line(repo.merged_in_train, 'merged from a train'), solo = line(repo.merged_solo, 'solo');
+      const train = line(repo.merged_in_train, STAGE_TRACKER_OVERLAP_MERGED), solo = line(repo.merged_solo, 'solo');
       return [train, solo].filter(Boolean).join(' — ');
     }
     // Pure: the rail — a header chip and summary, then one block per repo:
@@ -342,8 +347,8 @@
       const merged = repos.reduce((n, r) => n + (r.merged_in_train && Number(r.merged_in_train.merged) || 0), 0);
       const summary = [trainCount + (trainCount === 1 ? ' train' : ' trains') + ' · ' + members + (members === 1 ? ' PR' : ' PRs') + ' overlap',
         candidates ? candidates + (candidates === 1 ? ' consolidation candidate' : ' consolidation candidates') : '',
-        merged ? merged + ' merged from a train' : ''].filter(Boolean).join(' · ');
-      const head = `<div class="ham-train-head ham-native-head"><span class="ham-train-chip">🚂 Early merge trains</span><span class="ham-native-sum">${esc(summary)}</span></div>`;
+        merged ? merged + ' ' + STAGE_TRACKER_OVERLAP_MERGED : ''].filter(Boolean).join(' · ');
+      const head = `<div class="ham-train-head ham-native-head"><span class="ham-train-chip">${esc(STAGE_TRACKER_OVERLAP_TITLE)}</span><span class="ham-native-sum">${esc(summary)}</span></div>`;
       const blocks = repos.map(repo => {
         const rows = repo.trains.map(t => {
           const ms = Array.isArray(t.members) ? t.members.filter(m => m && typeof m === 'object') : [];

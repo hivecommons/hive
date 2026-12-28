@@ -46,6 +46,11 @@ type SourceDiffSettings struct {
 	Backends []string
 	// ParallelDiff are the backends to run side by side.
 	ParallelDiff []string
+	// Timeout bounds one ccusage scan and MaxOutputBytes its stdout
+	// (tokens.source.ccusage.timeout_seconds and max_output_mib). Zero means
+	// DefaultCCUsageTimeout and DefaultCCUsageMaxOutput.
+	Timeout        time.Duration
+	MaxOutputBytes int
 }
 
 // SourceDiffTotals is one side's usage for a backend.
@@ -122,6 +127,9 @@ func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
 		src, err := NewCCUsageSource(b, s.Path, s.Version, env)
 		if err != nil {
 			return err
+		}
+		if cc, ok := src.(*ccusageSource); ok {
+			cc.setLimits(s.Timeout, s.MaxOutputBytes)
 		}
 		sources[b] = src
 	}

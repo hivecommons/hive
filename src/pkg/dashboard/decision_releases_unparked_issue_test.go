@@ -348,7 +348,7 @@ func TestVerifiedDoneAskSurvivesTheEarlyStageRule(t *testing.T) {
 				it.DecisionNeeded = decisionForVerifyClose(it, false)
 				resp := consistencyApply(it)
 				row := resp.Items[0]
-				if !row.Simple.NeedsDecision || !strings.Contains(row.Simple.Why, "Close it, or remove "+label) {
+				if !row.Simple.NeedsDecision || !strings.Contains(row.Simple.wholeWhy(), "Close it, or remove "+label) {
 					t.Fatalf("%s, %s: simple = %+v, want the close question", label, name, row.Simple)
 				}
 				body, err := json.Marshal(resp)

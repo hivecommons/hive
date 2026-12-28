@@ -3200,6 +3200,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	startSandboxJobBootSweep(b.ctx, b.cfg, b.agentMgr, b.dashSrv.AuditLog, b.logger)
 	// That sweep skips Quorum Jobs (#27251).
 	startLeftoverQuorumJobRemoval(b.ctx, b.dashSrv.AuditLog, b.logger)
+	// Say at boot, in the log and on the dashboard, when nothing limits the
+	// Jobs hive's service account may create (hivecommons/hive#27248).
+	startSandboxJobAdmissionCheck(b.ctx, b.cfg, b.dashSrv, b.logger)
 	// Refuse the copy transport loudly at boot when nothing enforces its
 	// admission policy (hivecommons/hive#19971).
 	startSandboxCopyAdmissionCheck(b.ctx, b.cfg, b.logger)
@@ -3434,11 +3437,13 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// default) leaves it off; totals and budget input never change.
 	if src := b.cfg.Tokens.Source; src != nil && b.cfg.Tokens.SourceMode() != config.TokenSourceModeCurrent {
 		if err := b.tokenCollector.SetSourceDiff(tokens.SourceDiffSettings{
-			Mode:         b.cfg.Tokens.SourceMode(),
-			Path:         src.CCUsage.Path,
-			Version:      src.CCUsage.Version,
-			Backends:     src.CCUsage.Backends,
-			ParallelDiff: src.CCUsage.ParallelDiff,
+			Mode:           b.cfg.Tokens.SourceMode(),
+			Path:           src.CCUsage.Path,
+			Version:        src.CCUsage.Version,
+			Backends:       src.CCUsage.Backends,
+			ParallelDiff:   src.CCUsage.ParallelDiff,
+			Timeout:        src.CCUsage.ScanTimeout(),
+			MaxOutputBytes: src.CCUsage.ScanMaxOutputBytes(),
 		}); err != nil {
 			b.logger.Warn("ccusage parallel run disabled", "error", err)
 		}

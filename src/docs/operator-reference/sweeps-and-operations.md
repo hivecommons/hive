@@ -168,7 +168,11 @@ on) — judged against live hub presence each sweep: relay offline for
 heartbeat, no contributor profile here for `adoption.after_unregistered`
 (default 2h) since the first nudge, or online but silent for
 `contributor_grace_online` (default 2h; `contributor_grace_offline`, 15m, when
-the hub reports no presence). `hold`/`do-not-merge` blocks adoption. The
+the hub reports no presence). `hold`/`do-not-merge` blocks adoption, and so
+does a `needs-human` or other `do-not-merge/*` label **a person applied**
+(whoever applied it last on the pull request; the hive's own `needs-human`
+parks and prow's `do-not-merge/work-in-progress` draft mirror do not —
+hivecommons/hive#27407). The
 author's repository role does not: clanker PRs are adoptable on disconnect
 regardless of the owner's repo role
 (`governor.labels.stage.adoption.maintainer_policy`, default `adopt`; owner
@@ -191,7 +195,8 @@ repository". Whatever the policy and the clocks say, the row's ⋯ menu on a
 072 / 071 clanker PR offers the operator **Adopt now**
 (decision API `adopt` + `force: true`: supersede adoption on the next nudged
 sweep, bypassing presence, grace, `maintainer_policy` and an earlier
-Approve's admission; `hold` still stops it; marker `hive:adopted
+Approve's admission; `hold` still stops it, and so does a `needs-human` or
+`do-not-merge/*` label a person applied; marker `hive:adopted
 reason=operator-forced by=@login`; the row shows *adopting… (queued)* and
 drops the action until the copy opens — see *Adopt now always wins over an
 earlier Approve* in [App self-merge sweep](README.md#app-self-merge-sweep-auto_merge)) and
@@ -1036,6 +1041,15 @@ the guard. Only the guard is lifted: the opt-in label, the level, a pause,
 the repo mode and `own_only` still decide the write as they would for a
 newer PR. Such a write is not counted among the pre-existing items left
 untouched.
+
+A fourth write is let through for a different reason: the CI re-run a worker
+asked for (`worker-requested-rerun`,
+[#27632](https://github.com/hivecommons/hive/issues/27632)). The hive handed
+the pull request to a worker, the worker reported its head as needing no
+change, and the worker may not re-run a job. The re-run restarts jobs that
+already ran and writes nothing on the pull request, so neither the guard nor
+the opt-in label applies to it. The `ci_rerun` level, a pause, the repo mode
+and `own_only` still decide.
 
 ### Duplicate-write suppression
 

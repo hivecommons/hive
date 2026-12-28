@@ -564,7 +564,7 @@ Discord audio is transcribed by the shared transcription service, which needs tw
 
 - the transcribe URL, `meetings.transcribe_url` (or `HIVE_MEETINGS_TRANSCRIBE_URL`). Where the service runs in the same cluster as the hive (the `vexa-transcription` Service in the `meetings` namespace), use the in-cluster address `http://vexa-transcription.meetings.svc.cluster.local:8000`;
 - the transcription token, the service's API token. Paste it in the **Transcription token** field in **Settings, Meetings** (or set `HIVE_MEETINGS_TRANSCRIBE_TOKEN`). Hive stores it keystore-sealed at `meetings.transcribe_token_file` (`/data/secrets/meetings_transcribe_token`) and never returns it; the panel only shows whether it is set. At boot hive writes the plaintext to an owner-only file in Quorum's private runtime directory and passes it as `QUORUM_TRANSCRIBE_TOKEN_FILE`;
-- the transcription model, `meetings.transcribe_model` (or `HIVE_MEETINGS_TRANSCRIBE_MODEL`), when the transcribe URL points at an OpenAI-compatible gateway in front of a local model that must be named: hive passes it as `QUORUM_TRANSCRIBE_MODEL`, empty keeps Quorum's own default, and it needs a Quorum release after v0.7.5 (earlier bundles ignore it).
+- the transcription model, `meetings.transcribe_model` (or `HIVE_MEETINGS_TRANSCRIBE_MODEL`), when the transcribe URL points at an OpenAI-compatible gateway in front of a local model that must be named: hive passes it as `QUORUM_TRANSCRIBE_MODEL`, empty keeps Quorum's own default, and it needs Quorum v0.8.0 or later, which the hive image bundles (earlier bundles ignore it).
 
 Without the URL and token Discord meetings join but nothing is transcribed. All three (bot token, transcribe URL, transcription token) apply after a restart.
 
@@ -574,7 +574,7 @@ Spoken replies on Discord (Quorum v0.2.0 and later) go through a text-to-speech 
 
 - the TTS URL, `meetings.tts_url` (or `HIVE_MEETINGS_TTS_URL`). On hive-oke the `vexa-tts` Service in the `meetings` namespace answers in-cluster at `http://vexa-tts.meetings.svc.cluster.local:8880`;
 - the TTS token. Paste it in the **TTS token** field in **Settings, Meetings** (or set `HIVE_MEETINGS_TTS_TOKEN`). Like the transcription token it is write-only: hive stores it keystore-sealed at `meetings.tts_token_file` (`/data/secrets/meetings_tts_token`), the API reports only `tts_token_set`, and at boot hive writes the plaintext to an owner-only file in Quorum's private runtime directory and passes it as `QUORUM_TTS_TOKEN_FILE`. On hive-oke the operator copies the token from the Secret `vexa-tts` in the `meetings` namespace;
-- the TTS model, `meetings.tts_model` (or `HIVE_MEETINGS_TTS_MODEL`), when the TTS URL points at a gateway that must be told its model: hive passes it as `QUORUM_TTS_MODEL`, empty keeps Quorum's own default, and it needs a Quorum release after v0.7.5 (earlier bundles ignore it).
+- the TTS model, `meetings.tts_model` (or `HIVE_MEETINGS_TTS_MODEL`), when the TTS URL points at a gateway that must be told its model: hive passes it as `QUORUM_TTS_MODEL`, empty keeps Quorum's own default, and it needs Quorum v0.8.0 or later, which the hive image bundles (earlier bundles ignore it).
 
 Hive also passes `QUORUM_TTS_VOICE` (the persona's voice, `meetings.persona.voice`, default `af_heart`) and sends the same voice as `voice_id` on every `meeting.join`, so Betty sounds the same on Discord and on the Vexa platforms. Without the TTS URL and token, Discord replies stay in chat. Both apply after a restart.
 

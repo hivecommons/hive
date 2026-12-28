@@ -837,7 +837,7 @@ importance:
   `<workspace>/.sessions/<id>/<org>/<repo>` on branch `hive-session/<id>`: the
   hive makes the directory under hive-owned `0711` parents, root only hands
   that one empty directory (never one another session already owns) to
-  `<session uid>:<gid> 2770`, and the session uid itself runs
+  `<session uid>:<gid> 2700`, and the session uid itself runs
   `git worktree add`. Git never runs as root in the clone. `spektacular init`
   runs in the session's worktree as the session uid.
 - **The shared clone's git config and hooks are locked.** Before any session
@@ -855,10 +855,10 @@ importance:
   add its own entry, but the sticky bit stops it from renaming or replacing
   anything root or another session owns there. A session's entry under
   `.git/worktrees/` is created with no group write, even while
-  `git worktree add` is still checking it out. A session's pane gets no
+  `git worktree add` is still checking it out, and is then closed to every
+  other uid (`0700`). A session's pane gets no
   `safe.directory`, because its worktree is its own; git's ownership check
-  therefore refuses a `.git` that another uid swapped into the
-  group-writable worktree. As a result, **one session can no longer plant a
+  therefore refuses a `.git` that another uid swapped in. As a result, **one session can no longer plant a
   config entry, hook, filter driver, `core.fsmonitor` or alias that runs as
   another session's uid**, whether in that person's own git or in the git the
   hive runs for them. The hive's own git always passes
@@ -868,8 +868,9 @@ importance:
   entry's `commondir` are the session's own and lead back to the clone; if
   they don't, the scripts refuse. What stays shared is data, not code: any
   session can still read, write or delete the shared objects and refs, and a
-  branch another session made. A worktree is group-writable, so another
-  session can edit or delete its files. The worktree keeps one person's
+  branch another session made. A worktree is closed to every other session
+  (`2700`; one made by an earlier release is closed when its session is
+  resumed). The worktree keeps one person's
   working tree, checked-out branch and spek workflow state (`.spektacular/`)
   apart from another's; it is not a defence against a session that sets out
   to corrupt shared data. The lock also costs these, by design: writes to the
@@ -877,8 +878,12 @@ importance:
   use `git config --worktree`), deleting a ref that is still in the clone's
   `packed-refs` fails (for example a remote-tracking branch that
   `git fetch --prune` drops; session branches are never packed), gc and
-  maintenance are off, submodules can't be initialised, and hooks only run
-  from a path the session names with `git config --worktree core.hooksPath`.
+  maintenance are off (a manual `git gc` or `git prune` from one session
+  still deletes objects that only another session's closed worktree entry
+  reaches — its index, detached `HEAD` or worktree reflog — because that
+  session's git can no longer see the entry), submodules can't be
+  initialised, and hooks only run from a path the session names with
+  `git config --worktree core.hooksPath`.
 - **Deleting a session never silently drops its work.** The removal script
   runs as the worktree's owner uid. It auto-saves anything uncommitted
   (untracked files included, ignored ones not) as a commit on the worktree's
@@ -1071,7 +1076,44 @@ importance:
   argv, the environment, the clone's config or remotes, or anywhere a session
   uid can read. No authenticated git ever runs in the session-writable clone
   or worktree, so a planted hook, config entry, URL rewrite, credential
-  helper or symlink cannot capture the token or redirect the push. See
+  helper or symlink cannot capture the token or redirect the push.
+  The token asks for GitHub's Workflows permission only when all of this
+  holds; otherwise the push falls back to the contributor tier:
+  - a hive owner publishes a session they created that was never shared (one
+    with no recorded sharing history counts as shared) and that no one but a
+    verified owner ever used: a use by anyone else — typing, uploading,
+    attaching a writable terminal, resuming — is recorded in the ledger the
+    same way a share is, before the use is allowed;
+  - the hive has never had a session but hive owners'. All sessions share one
+    group, so a session of any repository can write the branches of every
+    clone, and an owner's session could start from, or merge, what another
+    person's session put there. The hive keeps a ledger of every session it
+    started (`session-clones.json` in the sessions directory). A deleted
+    session stays in it, and an owner's session that is or was shared, a jam
+    session, and any session from before the ledger count as another person's.
+    So one session of a read-write user turns this off for the whole hive;
+  - the hive made its clone of the repository after the ledger. An older clone
+    has an unknown history. A downgrade can hide sessions: one that was both
+    created and deleted under a release without the ledger is in neither the
+    ledger nor the sessions store. After such a downgrade, delete
+    `session-clones.json` before upgrading again; every existing clone then
+    stays off this tier. This also erases the record of other people's deleted
+    sessions, and if the sessions store still lists any session, the whole hive
+    stays off the tier;
+  - the session's branch was moved only from the session's own worktree. Other
+    sessions can write the branch ref, so the hive compares it with the
+    worktree's own `HEAD` reflog, which no other session can write. The reflog
+    must run without a gap from the branch's creation to the commit being
+    pushed, and each switch back to the branch must find it where the session
+    left it. The worktree must also hold no file of another uid, and be on its
+    own branch with no uncommitted change to a tracked file. A manual
+    `git pack-refs` packs the branch ref, which is then no loose file the
+    hive can read through one descriptor, so it takes the session off this
+    tier until its next commit makes the ref loose again.
+
+  GitHub enforces the refusal of a contributor-tier push, not the hive: on another
+  forge, such as Forgejo, what the push token may change is up to how the
+  operator set up that token. See
   [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 - **Resume ids** never start with `-` and a resume command may carry only the
   vendor binary, a fixed set of resume words and a flag-free id, so a planted
@@ -1099,8 +1141,9 @@ outcome of the background start), `session_autostart` (how the startup auto-answ
 screens it answered), `session_closed`, `session_renamed`, `session_archived` (an archive or unarchive of a
 finished session; detail `archived=true` or `archived=false`), `session_input` and
 `session_upload` record the user and session id (never input text).
-`session_publish` records the user, session id, repository, the branch and
-commit pushed, the issues filed and the outcome (or the refused repository).
+`session_publish` records the user, session id, repository, the branch,
+commit and token tier pushed (`workflows` or `contributor`), the issues filed
+and the outcome (or the refused repository).
 `session_input` is written when a queued Send is actually typed into the pane,
 as the user who queued it, so attribution follows the sender, not the moment
 of delivery. `session_keyboard` records every keyboard hand-over (`from`,

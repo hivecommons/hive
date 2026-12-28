@@ -731,6 +731,16 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, reason)
 				continue
 			}
+			// An open train pull request is being tested on this base. The
+			// labels would have Tide merge this pull request within the
+			// minute, and any merge on the base throws the train away, so the
+			// pass waits for the train like the merge lanes do
+			// (hivecommons/hive#27654).
+			if hold := c.trainPRBaseHoldReason(owner, repo, pre.BaseRef); hold != "" {
+				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, hold)
+				continue
+			}
 			pr, _, err := c.gh.PullRequests.Get(ctx, owner, repo, number)
 			if err != nil {
 				c.warn("self-satisfy merge gate could not read PR", "repo", displayRepo, "pr", number, "error", err)

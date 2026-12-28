@@ -7,6 +7,7 @@ dashboard.onboarding.reclaim_deadline # provisioner-stamped (HIVE_PROVISIONED_AT
 dashboard.skins.lock_layout # Layouts tab disables per-device picks when set; no control to set it yet (#23021 follow-up)
 dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+agent_sandbox.job.admission_policy # TODO #27248 (Job admission policy check; edited in hive.yaml, Settings control pending)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].values[] # TODO #18809
@@ -130,6 +131,7 @@ agents.<key>.role # TODO #11854
 agents.<key>.sandbox.enabled # TODO #11854
 agents.<key>.sandbox.env_allowlist[] # TODO #11854
 agents.<key>.sandbox.image # TODO #11854
+agents.<key>.sandbox.job.admission_policy # TODO #27248 (Job admission policy check; edited in hive.yaml, Settings control pending)
 agents.<key>.sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agents.<key>.sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
 agents.<key>.sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].values[] # TODO #18809
@@ -1090,6 +1092,8 @@ tokens.source.ccusage.path # TODO #26111 (token-metering source: operator-only, 
 tokens.source.ccusage.version # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
 tokens.source.ccusage.backends[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
 tokens.source.ccusage.parallel_diff[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.timeout_seconds # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; bounds the report-only ccusage parallel run, no Settings control yet)
+tokens.source.ccusage.max_output_mib # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; bounds the report-only ccusage parallel run, no Settings control yet)
 tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
 meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
 meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback
