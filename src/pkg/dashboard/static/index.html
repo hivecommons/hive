@@ -7199,6 +7199,42 @@
       padding-bottom: var(--sp-3);
     }
 
+    html.hive-sec-sized:not(.hive-sec-ready) :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) { visibility: hidden; animation: hive-sec-reveal 0s var(--hive-sec-reveal-after) forwards; }
+    :root { --hive-sec-reveal-after: 4s; }
+    @keyframes hive-sec-reveal { to { visibility: visible; } }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
+      display: flex; flex-direction: column; box-sizing: border-box;
+      height: var(--sec-h); overflow-x: auto; overflow-y: auto;
+      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      overflow-anchor: none;
+    }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
+    @media (pointer: coarse) {
+      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
+    }
+    html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
+
+    .sec-resize { display: none; }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize {
+      display: flex; align-items: center; justify-content: center;
+      position: sticky; bottom: 0; z-index: calc(var(--z-sticky) + 3); margin-top: auto;
+      min-height: var(--sp-5); cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none;
+      background: var(--bg); border-top: var(--line-width) solid var(--line-subtle);
+    }
+    html[data-ff="phone"].hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
+    @media (pointer: coarse) {
+      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
+    }
+    .sec-resize::before { content: ''; width: var(--sp-9); height: var(--sp-1); border-radius: var(--r-pill); background: var(--line); }
+    .sec-resize:hover::before, .sec-resize.dragging::before { background: var(--accent); }
+    .sec-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    body.dashboard-layout-locked .sec-resize { pointer-events: none; }
+    body.sec-resizing { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
+
+    html.hive-sec-booting :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) {
+      background-image: repeating-linear-gradient(180deg, var(--panel-strong) 0, var(--panel-strong) var(--sp-5), transparent var(--sp-5), transparent var(--sp-8));
+      background-origin: content-box; background-clip: content-box; border-radius: var(--r-sm);
+    }
     .agent-card .agent-card-details { transition: max-height 200ms ease, opacity 200ms ease; overflow-y: auto; overflow-x: hidden; resize: vertical; min-height: 12rem; max-height: 70vh; padding-right: var(--sp-2); }
     .agent-card.compact .agent-card-details { max-height: 0 !important; min-height: 0 !important; resize: none; opacity: 0; pointer-events: none; }
     .agent-card .compact-toggle {
@@ -10686,6 +10722,210 @@ html[data-ff="phone"] .hive-row-menu {
     document.head.appendChild(link);
     document.addEventListener('DOMContentLoaded', renderStyleState);
   }
+})();
+// ── Per-viewer dashboard preferences ────────────────────────────────
+// One small place for what the dashboard remembers on this device about
+// how a viewer left it: section heights, the boxes of the last visit, the
+// scroll place a reload returns to (hivecommons/hive#27640). Loaded before
+// the page is parsed, so a preference can shape the first paint.
+//
+//   hivePrefs.get(key, fallback)        the stored JSON value, or fallback
+//   hivePrefs.set(key, value)           store a JSON value; null removes it
+//   hivePrefs.text(key)                 the stored text as it is, '' if none
+//   hivePrefs.session.get / set / text  the same, for this tab only
+//
+// The first three keep across restarts, upgrades and browser reloads
+// (localStorage); session values last as long as the tab (sessionStorage),
+// which is right for "where was I" and wrong for a setting. Storage that is
+// denied or full (private mode, quota) never throws: get answers the
+// fallback and set answers false. Keys are the caller's; use a
+// 'hive.dashboard.' prefix and keep a version field inside the value.
+var hivePrefs = (function() {
+  function make(pick) {
+    function area() { try { return pick(); } catch (e) { return null; } }
+    function text(key) {
+      try { var a = area(); return a ? (a.getItem(key) || '') : ''; } catch (e) { return ''; }
+    }
+    function get(key, fallback) {
+      var t = text(key);
+      if (!t) return fallback;
+      try { var v = JSON.parse(t); return v === null || v === undefined ? fallback : v; } catch (e) { return fallback; }
+    }
+    function set(key, value) {
+      try {
+        var a = area();
+        if (!a) return false;
+        if (value === null || value === undefined) a.removeItem(key);
+        else a.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+        return true;
+      } catch (e) { return false; }
+    }
+    return { get: get, set: set, text: text };
+  }
+  var prefs = make(function() { return window.localStorage; });
+  prefs.session = make(function() { return window.sessionStorage; });
+  return prefs;
+})();
+// ── Fixed-size dashboard sections: boot ─────────────────────────────
+// Every dashboard section is a box of a fixed height whose content scrolls
+// inside it (hivecommons/hive#27640). Data arriving, growing, shrinking or
+// failing therefore never changes the height of the page, so nothing the
+// reader is looking at moves, and a reload can put the page back exactly
+// where it was. This part runs before the sections are parsed, so the first
+// paint already has every box at its final size:
+//   - the recommended height of each section (SECTION_SIZE_DEFAULT_PX) and
+//     the reader's own height where they dragged one (js/section-size.js);
+//   - the boxes as they were when the page was last seen: which sections
+//     were shown, and how tall a collapsed one was. A section that only
+//     appears once its data has loaded is held open as an empty placeholder
+//     until it does, instead of pushing everything below it down later.
+// Kiosk, pop-out, display and reader views show one section full screen and
+// keep their own layout.
+var SECTION_SIZE_KEY = 'hive.dashboard.sectionSizes';
+var SECTION_BOX_KEY = 'hive.dashboard.sectionBoxes';
+var SECTION_SIZE_VERSION = 1;
+var SECTION_SIZE_MIN_PX = 160;
+var SECTION_SIZE_MAX_PX = 6000;
+var SECTION_SIZE_FALLBACK_PX = 480;
+// What stays visible of the page around a default-sized section: the navbar
+// above it and a strip of its neighbours, so the page can always be scrolled
+// from outside the section.
+var SECTION_SIZE_VIEWPORT_MARGIN_PX = 128;
+// The activity monitor is the main working surface: by default it takes the
+// window, less the navbar and a strip of the page.
+var SECTION_SIZE_FILL = 'fill';
+var SECTION_SIZE_DEFAULT_PX = {
+  'overview-section': 620,
+  'governor': 640,
+  'runs-section': 360,
+  'pr-throughput-section': 640,
+  'repos-section': 640,
+  'activity-monitor-section': SECTION_SIZE_FILL,
+  'knowledge-section': 520,
+  'search-section': 420,
+  'inbox-section': 560,
+  'calendar-section': 520,
+  'meetings-section': 520,
+  'customers-section': 520,
+  'review-queue-section': 520,
+  'contributors-section': 480,
+  'advisory-section': 560,
+  'token-panel': 480,
+  'cost-panel': 560,
+  'sessions-section': 520,
+  'acmm-eval-section': 520,
+  'debug-section': 480,
+  'audit-section': 480,
+  'approvals-section': 420,
+  'nous-section': 480,
+  'logs-section': 520,
+  'agents-section': 560,
+  'agent-activity-section': 480,
+  'faq-section': 520
+};
+var SECTION_SIZE_STYLE_ID = 'hive-sec-size-style';
+var SECTION_BOX_STYLE_ID = 'hive-sec-box-style';
+// The notices slot sits above every section, so its height is remembered too.
+var SECTION_BOX_NOTICES_ID = 'dash-notices';
+var SECTION_SIZED_CLASS = 'hive-sec-sized';
+var SECTION_BOOTING_CLASS = 'hive-sec-booting';
+// Set once the sections are in the reader's order and the stored scroll
+// position is back; until then the sections are not drawn.
+var SECTION_READY_CLASS = 'hive-sec-ready';
+
+// Pure: a stored or dragged height as a whole number of pixels inside the
+// allowed range, or 0 when it is not a usable number.
+function sectionSizeClamp(px) {
+  var n = Math.round(Number(px));
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.max(SECTION_SIZE_MIN_PX, Math.min(SECTION_SIZE_MAX_PX, n));
+}
+// Pure: the reader's own heights out of the stored text: { id: px } for the
+// known sections only. Anything malformed is dropped.
+function sectionSizeParse(text) {
+  var out = {}, doc = null;
+  try { doc = JSON.parse(text || 'null'); } catch (e) { return out; }
+  var sizes = doc && typeof doc === 'object' && doc.sizes && typeof doc.sizes === 'object' ? doc.sizes : null;
+  if (!sizes) return out;
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    var px = sectionSizeClamp(sizes[id]);
+    if (px) out[id] = px;
+  });
+  return out;
+}
+// Pure: the CSS height of a section left at its recommended size. It never
+// exceeds the window, and it does not follow a phone's address bar (svh).
+function sectionSizeDefaultCSS(id) {
+  var d = Object.prototype.hasOwnProperty.call(SECTION_SIZE_DEFAULT_PX, id) ? SECTION_SIZE_DEFAULT_PX[id] : SECTION_SIZE_FALLBACK_PX;
+  var room = 'calc(100svh - ' + SECTION_SIZE_VIEWPORT_MARGIN_PX + 'px)';
+  if (d === SECTION_SIZE_FILL) return 'max(' + SECTION_SIZE_FALLBACK_PX + 'px, ' + room + ')';
+  return 'max(' + SECTION_SIZE_MIN_PX + 'px, min(' + d + 'px, ' + room + '))';
+}
+// Pure: the style sheet that gives every section its height.
+function sectionSizeCSS(sizes) {
+  var css = '';
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    var own = sizes && sizes[id] ? sectionSizeClamp(sizes[id]) : 0;
+    css += '#' + id + '{--sec-h:' + (own ? own + 'px' : sectionSizeDefaultCSS(id)) + ';}';
+  });
+  return css;
+}
+// Pure: the boxes as last seen, { id: { shown, collapsed, h } }.
+function sectionBoxParse(text) {
+  var out = {}, doc = null;
+  try { doc = JSON.parse(text || 'null'); } catch (e) { return out; }
+  var boxes = doc && typeof doc === 'object' && doc.boxes && typeof doc.boxes === 'object' ? doc.boxes : null;
+  if (!boxes) return out;
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    var b = boxes[id];
+    if (!b || typeof b !== 'object') return;
+    var h = Math.round(Number(b.h));
+    out[id] = { shown: !!b.shown, collapsed: !!b.collapsed, h: isFinite(h) && h > 0 ? h : 0 };
+  });
+  return out;
+}
+// Pure: the style sheet that holds the boxes as they were until the page
+// has its data. `released` lists the sections that no longer need it. A
+// section that was shown is held open at its size whatever hides it for now
+// (no data yet, a feature flag or an experience level not known yet); one
+// that was collapsed keeps its header-only height; one that was not shown
+// stays out. notices is the height of the notices slot above the sections.
+function sectionBoxCSS(boxes, released, notices) {
+  var css = '', root = 'html.' + SECTION_SIZED_CLASS + ' ';
+  Object.keys(boxes || {}).forEach(function(id) {
+    if (released && released[id]) return;
+    var b = boxes[id], sel = root + '#' + id;
+    if (!b.shown) { css += sel + '{display:none !important;}'; return; }
+    if (b.collapsed && b.h) css += sel + '{display:block !important;height:' + b.h + 'px !important;overflow:hidden !important;}';
+    else if (!b.collapsed) css += sel + '{display:flex !important;flex-direction:column;box-sizing:border-box;height:var(--sec-h);overflow:auto;}';
+  });
+  var n = Math.round(Number(notices));
+  if (isFinite(n) && n > 0 && !(released && released[SECTION_BOX_NOTICES_ID])) css += root + '#' + SECTION_BOX_NOTICES_ID + '{min-height:' + n + 'px;}';
+  return css;
+}
+// Pure: the remembered height of the notices slot, or 0.
+function sectionBoxNoticesParse(text) {
+  var doc = null;
+  try { doc = JSON.parse(text || 'null'); } catch (e) { return 0; }
+  var n = doc && typeof doc === 'object' ? Math.round(Number(doc.notices)) : 0;
+  return isFinite(n) && n > 0 ? n : 0;
+}
+function sectionSizeStyleEl(id) {
+  var el = document.getElementById(id);
+  if (!el) { el = document.createElement('style'); el.id = id; document.head.appendChild(el); }
+  return el;
+}
+function sectionSizeStored(key) {
+  return hivePrefs.text(key);
+}
+(function() {
+  // One section full screen: nothing to size.
+  if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
+  var root = document.documentElement;
+  root.classList.add(SECTION_SIZED_CLASS, SECTION_BOOTING_CLASS);
+  sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)));
+  var boxText = sectionSizeStored(SECTION_BOX_KEY);
+  sectionSizeStyleEl(SECTION_BOX_STYLE_ID).textContent = sectionBoxCSS(sectionBoxParse(boxText), null, sectionBoxNoticesParse(boxText));
 })();
 // Form-factor detection (RFC #22969 S-18): writes <html data-ff> before
 // first paint. Resolve order: ?ff=, the viewer pin (hive.skin.ff.<id>),
@@ -16482,13 +16722,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function collapseAllDashboardSections(){setAllDashboardSectionsCollapsed(true);}
     function exportDashboardLayoutJSON(){dashboardDownloadJSON('hive-dashboard-layout.json',dashboardLayoutSnapshot());showToast('Layout JSON ready to copy','success');}
     function importDashboardLayoutJSON(){var input=document.createElement('input');input.type='file';input.accept='application/json,.json';input.addEventListener('change',function(){var file=input.files&&input.files[0];if(!file)return;var reader=new FileReader();reader.onload=function(){try{var parsed=JSON.parse(String(reader.result||''));var state=dashboardNormalizeSnapshot(parsed);dashboardApplySnapshotState(state);dashboardMarkAppliedLayout('custom','', '', state);showToast('Layout imported','success');}catch(e){showToast('Layout import failed: invalid JSON','error');}};reader.readAsText(file);});input.click();}
-    async function resetDashboardLayout(){var before=dashboardLayoutSnapshot();if(!await hiveConfirm({title:'Reset layout to default?',message:'This clears your working dashboard section order, collapsed sections, hidden sections, sidebar group order and collapsed groups, and saved layout display tweaks on this device. You can undo for a few seconds after reset.',confirmLabel:'Reset layout',danger:true}))return;try{localStorage.removeItem(DASHBOARD_LAYOUT_KEY);localStorage.removeItem(DASHBOARD_HIDDEN_SECTIONS_KEY);dashboardLayoutAllIds().forEach(function(id){localStorage.removeItem(SECTION_LS_PREFIX+id);});dashboardLayoutExtraKeys().forEach(function(k){localStorage.removeItem(k);});}catch(e){}dashboardApplyLayout(dashboardLayoutNormalize(null));dashboardLayoutAllIds().forEach(applySectionCollapse);dashboardApplyHiddenSections();if(typeof navGroupsApplySnapshot==='function')navGroupsApplySnapshot(null,{});if(typeof repaintReposForWidth==='function')repaintReposForWidth();if(typeof renderAgents==='function')renderAgents(((window._lastStatus||{}).agents)||window._lastAgents||[]);if(typeof ocUpdateSidebarAgents==='function')ocUpdateSidebarAgents();dashboardMarkAppliedLayout('default','', '', dashboardLayoutDefaultSnapshot());dashboardLayoutAnnounce('Dashboard layout reset to the default.');showToast('Dashboard layout reset to default','info',{actionLabel:'Undo',autoDismissMs:10000,onAction:function(){dashboardApplySnapshotState(before);dashboardMarkAppliedLayout('custom','', '', before);dashboardLayoutAnnounce('Dashboard layout reset undone.');}});}
+    async function resetDashboardLayout(){var before=dashboardLayoutSnapshot();if(!await hiveConfirm({title:'Reset layout to default?',message:'This clears your working dashboard section order, collapsed sections, hidden sections, sidebar group order and collapsed groups, and saved layout display tweaks on this device. You can undo for a few seconds after reset.',confirmLabel:'Reset layout',danger:true}))return;try{localStorage.removeItem(DASHBOARD_LAYOUT_KEY);localStorage.removeItem(DASHBOARD_HIDDEN_SECTIONS_KEY);dashboardLayoutAllIds().forEach(function(id){localStorage.removeItem(SECTION_LS_PREFIX+id);});dashboardLayoutExtraKeys().forEach(function(k){localStorage.removeItem(k);});}catch(e){}if(typeof sectionSizeResetAll==='function')sectionSizeResetAll();dashboardApplyLayout(dashboardLayoutNormalize(null));dashboardLayoutAllIds().forEach(applySectionCollapse);dashboardApplyHiddenSections();if(typeof navGroupsApplySnapshot==='function')navGroupsApplySnapshot(null,{});if(typeof repaintReposForWidth==='function')repaintReposForWidth();if(typeof renderAgents==='function')renderAgents(((window._lastStatus||{}).agents)||window._lastAgents||[]);if(typeof ocUpdateSidebarAgents==='function')ocUpdateSidebarAgents();dashboardMarkAppliedLayout('default','', '', dashboardLayoutDefaultSnapshot());dashboardLayoutAnnounce('Dashboard layout reset to the default.');showToast('Dashboard layout reset to default','info',{actionLabel:'Undo',autoDismissMs:10000,onAction:function(){dashboardApplySnapshotState(before);dashboardMarkAppliedLayout('custom','', '', before);dashboardLayoutAnnounce('Dashboard layout reset undone.');}});}
     function dashboardIsSectionNode(node){return !!(node&&node.getAttribute&&node.getAttribute('data-dashboard-section'));}
     function dashboardTopAnchor(region){var anchor=document.getElementById(DASHBOARD_LAYOUT_ANCHOR_ID);if(!region||!anchor)return null;if(anchor.parentElement!==region||region.firstElementChild!==anchor)region.insertBefore(anchor,region.firstElementChild||null);return anchor;}
     function dashboardPinNoticeAnchor(region){var anchor=dashboardTopAnchor(region);if(!region||!anchor||!region.children)return;var children=Array.prototype.slice.call(region.children),moved=[];for(var i=0;i<children.length&&children[i]!==anchor;i++){if(dashboardIsSectionNode(children[i]))moved.push(children[i]);}if(!moved.length)return;var ref=anchor.nextElementSibling||null;moved.forEach(function(card){region.insertBefore(card,ref);});dashboardTopAnchor(region);}
     function dashboardFirstSection(region){if(!region)return null;dashboardPinNoticeAnchor(region);var anchor=dashboardTopAnchor(region);if(anchor&&region.children){var after=false,children=Array.prototype.slice.call(region.children);for(var i=0;i<children.length;i++){if(children[i]===anchor){after=true;continue;}if(after&&dashboardIsSectionNode(children[i]))return children[i];}}return region.querySelector(':scope > '+DASHBOARD_LAYOUT_CARD_SELECTOR);}
     function dashboardInsertSection(region,card,before){if(!region||!card)return;dashboardPinNoticeAnchor(region);if(before){var anchor=dashboardTopAnchor(region);if(anchor&&region.children){var children=Array.prototype.slice.call(region.children),anchorIdx=children.indexOf(anchor),beforeIdx=children.indexOf(before);if(anchorIdx>=0&&beforeIdx>=0&&beforeIdx<=anchorIdx)before=dashboardFirstSection(region);}region.insertBefore(card,before);dashboardPinNoticeAnchor(region);return;}var sections=region.querySelectorAll(':scope > '+DASHBOARD_LAYOUT_CARD_SELECTOR);var last=sections.length?sections[sections.length-1]:null;if(last&&last!==card){var siblings=Array.prototype.slice.call(region.children),next=siblings[siblings.indexOf(last)+1]||null;region.insertBefore(card,next);}else region.appendChild(card);dashboardPinNoticeAnchor(region);}
-    function dashboardApplyLayout(layout){var region=dashboardRegionEl('main');if(!region)return;dashboardPinNoticeAnchor(region);var ids=(layout&&layout.main)||[];for(var i=ids.length-1;i>=0;i--){if(dashboardFeatureSectionHidden(ids[i]))continue;var card=dashboardCardEl(ids[i]);if(card)dashboardInsertSection(region,card,dashboardFirstSection(region));}dashboardApplyHiddenSections();dashboardUpdateResetButton();dashboardSortSidebar();}
+    // Every status frame applies the layout again, and re-inserting a section
+    // that is already in place is not free: moving a node resets the scroll
+    // position inside it, so a reader inside a fixed-size section was thrown
+    // back to its top on each refresh (hivecommons/hive#27640). The sections
+    // are only moved when the wanted ones are not already in the wanted
+    // order under the root (a section that is not part of the layout, its
+    // feature off, may sit between them).
+    function dashboardApplyLayout(layout){var region=dashboardRegionEl('main');if(!region)return;dashboardPinNoticeAnchor(region);var ids=(layout&&layout.main)||[];var want=ids.filter(function(id){return !dashboardFeatureSectionHidden(id)&&!!dashboardCardEl(id);});var have=Array.prototype.map.call(region.querySelectorAll(':scope > '+DASHBOARD_LAYOUT_CARD_SELECTOR),function(c){return c.getAttribute('data-dashboard-section');}).filter(function(id){return want.indexOf(id)>=0;});var inPlace=want.length===have.length&&want.every(function(id,i){return id===have[i];});if(!inPlace){for(var i=ids.length-1;i>=0;i--){if(dashboardFeatureSectionHidden(ids[i]))continue;var card=dashboardCardEl(ids[i]);if(card)dashboardInsertSection(region,card,dashboardFirstSection(region));}}dashboardApplyHiddenSections();dashboardUpdateResetButton();dashboardSortSidebar();}
     // Sidebar nav links for layout sections. A link authored inside a named
     // sidebar group other than the Dashboard group (Collaborate, Resources,
     // Intelligence, Admin, Help) belongs to that group: it keeps its place and
@@ -20536,6 +20783,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return closest;
       };
 
+      // The tree element outlives its rows (they are redrawn on every roster
+      // poll), so its own two listeners are added once: adding them on every
+      // redraw left two more on the tree each time, for the life of the tab
+      // (measured: about 24 a minute, hivecommons/hive#27640).
+      if (tree.dataset.dragListeners === '1') return;
+      tree.dataset.dragListeners = '1';
       tree.addEventListener('dragover', e => {
         if (!_sidebarDragAgent && !_sidebarDragGroup) return;
         e.preventDefault();
@@ -35143,7 +35396,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const pager = anchor.host.querySelector('.ham-pager');
       if (!pager) return;
       const delta = pager.getBoundingClientRect().top - anchor.top;
-      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+      // In its own fixed-size box the monitor scrolls inside the box
+      // (js/section-size.js); otherwise with the page.
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(pager, delta); else window.scrollBy(0, delta); }
     }
 
     function hamFilter(key, value) {
@@ -37186,6 +37441,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // stageTrackerLoadFilter starts at page 1 and would take the viewer off
     // the page they were on (hivecommons/hive#27000).
     var _stageTrackerFilterLoaded = false;
+    // A hive that has just restarted answers 'initializing', then with the
+    // part of its list it has read so far. Below this share of the rows on
+    // screen, an answer given while the hive is still starting is not drawn.
+    const STAGE_TRACKER_WARMING_KEEP_RATIO = 0.5;
+    // Pure: true when `next` must not replace `prev` on screen. prev is the
+    // payload drawn now, next the one just read, warming whether the hive
+    // says it is still starting (refresh.js hiveWarmingUp). With no rows on
+    // screen there is nothing to keep. Outside the starting window a short or
+    // empty list is the truth and is drawn.
+    function stageTrackerKeepLastGood(prev, next, warming) {
+      const have = prev && Array.isArray(prev.items) ? prev.items.length : 0;
+      if (!have) return false;
+      if (!next || next.status === 'initializing' || !Array.isArray(next.items)) return true;
+      return !!warming && next.items.length < have * STAGE_TRACKER_WARMING_KEEP_RATIO;
+    }
     async function fetchStageTracker() {
       try {
         const firstLoad = !_stageTrackerFilterLoaded;
@@ -37194,6 +37464,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (firstLoad) stageTrackerApplyUrlFilter();
         if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
+        if (firstLoad && typeof dashboardPlacePage === 'function') dashboardPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -37209,13 +37480,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return;
         }
         if (!r.ok) { stageTrackerPollFailed('HTTP ' + r.status); return; }
-        _stageTrackerEtag = r.headers.get('ETag') || '';
+        const etag = r.headers.get('ETag') || '';
         const text = await r.text();
+        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerPollOk(); stageTrackerTickClock(); return; }
+        const next = JSON.parse(text);
+        // The hive restarted and has not caught up: keep the rows on screen
+        // (and the cached payload a reload draws from) and ask again, without
+        // the etag, so the full list is read as soon as it is there.
+        // Right after a reload nothing is drawn yet: what the tab cached counts.
+        const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
+        if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
+          _stageTrackerEtag = '';
+          if (shown !== _stageTracker) renderStageTracker(shown);
+          stageTrackerPollFailed('starting');
+          return;
+        }
+        _stageTrackerEtag = etag;
         stageTrackerPollOk();
-        if (text === _stageTrackerSig) { stageTrackerTickClock(); return; }
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);
-        renderStageTracker(JSON.parse(text));
+        renderStageTracker(next);
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
         dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
       } catch (e) {
@@ -47303,7 +47587,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const card = (snap.key && grid) ? grid.querySelector(`.agent-card[data-agent="${agentCssEscape(snap.key)}"]`) : null;
       if (card && card.getClientRects().length) {
         const delta = card.getBoundingClientRect().top - snap.top;
-        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) window.scrollBy(0, delta);
+        // In a fixed-size section the cards scroll inside the section's box,
+        // not with the page (js/section-size.js).
+        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(card, delta); else window.scrollBy(0, delta); }
       } else if (window.scrollY !== snap.scrollY) {
         window.scrollTo(snap.scrollX, snap.scrollY);
       }
@@ -76099,13 +76385,16 @@ function burnAreaChart() {
       const row = customersRowEl(host, id);
       if (!row) return;
       const delta = row.getBoundingClientRect().top - top;
-      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      // In a fixed-size section the list scrolls inside the section's box
+      // (js/section-size.js); otherwise with the page.
+      const scrollList = function(by) { if (typeof sectionScrollBy === 'function') sectionScrollBy(row, by); else window.scrollBy(0, by); };
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) scrollList(delta);
       const profile = row.querySelector('.customers-profile');
       if (!profile) return;
       const view = window.innerHeight || document.documentElement.clientHeight || 0;
       const rowTop = row.getBoundingClientRect().top;
       const r = profile.getBoundingClientRect();
-      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) scrollList(r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
     }
 
     // customersRevealRow brings a customer's row (not its whole profile) into
@@ -79206,10 +79495,14 @@ function burnAreaChart() {
     // How far below the navbar to look for the block, nearest first.
     const DASHBOARD_BLOCK_PROBE_PX = [28, 120, 240];
     const DASHBOARD_BLOCK_PROBE_X_PX = 400;
-    function dashboardBlockAnchor(section) {
+    // fromY (optional) is the viewport y to look down from; the default is
+    // the bottom of the navbar. A fixed-size section passes the top of its
+    // own box (js/section-size.js).
+    function dashboardBlockAnchor(section, fromY) {
       if (!section || typeof document.elementFromPoint !== 'function') return null;
       const bar = document.getElementById('oc-topbar');
-      const from = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const navBottom = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const from = Number.isFinite(fromY) ? Math.max(fromY, navBottom) : navBottom;
       const sr = section.getBoundingClientRect();
       const x = sr.left + Math.min(sr.width / 2, DASHBOARD_BLOCK_PROBE_X_PX);
       for (let p = 0; p < DASHBOARD_BLOCK_PROBE_PX.length; p++) {
@@ -79309,6 +79602,24 @@ function burnAreaChart() {
       // Row anchoring (#24050) is unaffected: an in-section refresh never holds
       // a navigation, so it still restores against the keyed row below.
       if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
+      // A reload is still on its way back to the stored place (js/page-place.js).
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return;
+      // Fixed-size sections (js/section-size.js): what moves inside a section
+      // is put back by scrolling that section (the view pin for the tracker,
+      // the section's own block anchor for the rest), and the window is only
+      // scrolled when the section's box itself moved, which is all that can
+      // still move it: a notice appearing above the sections.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) {
+        if (typeof hamViewPinActive === 'function' && hamViewPinActive()) hamViewPinApply();
+        if (anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length) {
+          if (typeof sectionAnchorApply === 'function') sectionAnchorApply(anchor.el);
+          const delta = anchor.el.getBoundingClientRect().top - anchor.top;
+          if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+        } else if (Math.abs(window.scrollY - anchor.scrollY) >= 1) {
+          window.scrollTo(0, anchor.scrollY);
+        }
+        return;
+      }
       // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
       // one owner of the scroll position. It holds the row against its own
       // remembered target, so applying this anchor too would count the same
@@ -79416,8 +79727,55 @@ function burnAreaChart() {
       updateACMMChecklist(acmmChecklistLevel);
     });
 
+    // ── Hive restarting or still starting ─────────────────────────────
+    // The frame says when the hive is still starting
+    // (dashboardFrameStillStarting above, #27643): /api/status answers
+    // {"status":"initializing"} until its first evaluation, and then carries
+    // restartRefresh for as long as it serves the snapshot it restored from
+    // disk. That is remembered here between frames, with a dropped event
+    // stream, for what is not drawn from a status frame: the tracker's own
+    // poll (tracker-filter-fetch.js), the reload place (page-place.js) and
+    // the connection chip (hivecommons/hive#27640).
+    let _hiveInitializing = false;
+    let _hiveStreamDown = false;
+    // Pure: true while the hive is restarting or has not caught up yet.
+    function hiveWarmingState(initializing, streamDown, status) {
+      return !!initializing || !!streamDown || dashboardFrameStillStarting(status);
+    }
+    // Pure: a status frame carries its timestamp and sequence; anything
+    // without either, and without the lists every frame has, is not one.
+    function dashboardLooksLikeStatus(data) {
+      return !!data && typeof data === 'object' && (data.timestamp != null || data.statusSeq != null || Array.isArray(data.agents) || Array.isArray(data.repos));
+    }
+    function hiveWarmingUp() { return hiveWarmingState(_hiveInitializing, _hiveStreamDown, window._lastStatus); }
+    function hiveNoteStream(down) {
+      if (_hiveStreamDown === !!down) return;
+      _hiveStreamDown = !!down;
+      // A stream that dropped may be a hive going down: what state it comes
+      // back in is not known until it sends a status frame (render clears it).
+      if (down) _hiveInitializing = true;
+      hiveWarmingPaint();
+    }
+    // The connection chip says what the reader is looking at.
+    function hiveWarmingPaint() {
+      const conn = document.getElementById('conn');
+      if (!conn || _hiveStreamDown) return;
+      const starting = hiveWarmingUp();
+      const want = starting ? 'hive is starting' : 'live';
+      if (conn.getAttribute('data-conn-state') === want) return;
+      conn.setAttribute('data-conn-state', want);
+      conn.className = 'connection live';
+      conn.innerHTML = '<span class="dot-live">●</span> ' + want;
+      conn.title = starting ? 'The hive restarted and is still loading its data. The dashboard keeps showing what it had until the hive has caught up.' : '';
+    }
+
     function render(data) {
+      if (data && data.status === 'initializing') { _hiveInitializing = true; hiveWarmingPaint(); }
       if (!data || data.error || data.status === 'initializing') return;
+      // Not a status frame at all (an empty body from a gateway or a hive
+      // that is half up): drawing it would empty every section.
+      if (!dashboardLooksLikeStatus(data)) return;
+      _hiveInitializing = false;
       // ── Stale-snapshot guard (#4348) ──────────────────────────────────
       // Status payloads arrive from several racing sources (SSE pushes,
       // periodic refetches, post-action refreshStatus calls). Two drops:
@@ -79467,6 +79825,7 @@ function burnAreaChart() {
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
       window._lastStatus = data;
       applyDashboardFeatureVisibility();
+      hiveWarmingPaint();
       // Getting-started gate and experience layer ride every status frame, so
       // a step finishing opens the dashboard without a reload and an ACMM
       // change re-resolves sections on the same tick.
@@ -79577,16 +79936,24 @@ function burnAreaChart() {
               // Instant behavior (no animation on load), but still routed
               // through the settle loop: first-load layout shifts the most
               // (deferred sections, images, async fetches all land late).
+              // With fixed-size sections page-place.js keeps the place.
+              if (typeof dashboardPlaceOwns === 'function' && dashboardPlaceOwns()) return;
               if (typeof hamReloadPlaceOwns !== 'function' || !hamReloadPlaceOwns()) ocScrollToAgentDetail('instant');
             }
           });
         } else {
           // A reload that returns to the reader's place keeps that place
-          // (tracker-reload-place.js): the section they were in is only made
+          // (page-place.js with fixed-size sections, tracker-reload-place.js
+          // without): the section they were in is only made
           // active, and it wins over the section in the address, which is
           // the last section clicked in the sidebar, not where they were.
           const savedSection = (typeof hamReloadPlaceSection === 'function' && hamReloadPlaceSection()) || _ocSectionFromHash();
-          if (savedSection) {
+          if (typeof dashboardPlaceOwns === 'function' && dashboardPlaceOwns()) {
+            // Fixed-size sections: page-place.js holds the place, and the
+            // section it is anchored on is the one to make active.
+            const placedSection = dashboardPlaceSection() || savedSection;
+            if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
+          } else if (savedSection) {
             _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }
@@ -80985,6 +81352,8 @@ function burnAreaChart() {
     let _hamViewPinFollowing = false;
     let _hamViewPinLookQueued = false;
     let _hamViewPinObserver = null;
+    // The pin whose rows all left the list at once (boxed list only).
+    let _hamViewPinLost = null;
 
     // Pure: the anchor candidates, best first. rows is the panel's keyed
     // rows in document order as { key, top, bottom, leaving }; a row is
@@ -81100,6 +81469,37 @@ function burnAreaChart() {
     function hamViewPinPanel() {
       return typeof document !== 'undefined' ? document.getElementById('activity-monitor-panel') : null;
     }
+    // What the list scrolls in: the monitor's own fixed-size box
+    // (js/section-size.js), or null when it scrolls with the window. In its
+    // box, every position the pin works with is measured from the top of
+    // the box, and only scrolling inside the box counts: the box moving on
+    // the page (the reader scrolling the page, a notice above the sections)
+    // is not the pin's to correct.
+    function hamViewPinScroller() {
+      const panel = hamViewPinPanel();
+      return panel && typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
+    }
+    // The viewport y that row positions are measured from.
+    function hamViewPinOrigin() {
+      const s = hamViewPinScroller();
+      return s ? s.getBoundingClientRect().top : 0;
+    }
+    function hamViewPinScrollPos() {
+      const s = hamViewPinScroller();
+      return s ? s.scrollTop : window.scrollY;
+    }
+    // Scroll the list by delta pixels. Returns the pixels moved.
+    function hamViewPinScrollBy(delta) {
+      const s = hamViewPinScroller();
+      if (s) {
+        const before = s.scrollTop;
+        s.scrollTop = before + delta;
+        return s.scrollTop - before;
+      }
+      const before = window.scrollY;
+      window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      return window.scrollY - before;
+    }
     // The top edge of whatever is fixed over the bottom of the list (the
     // phone's bottom bar), or the viewport's own bottom.
     function hamViewPinChromeTop() {
@@ -81108,16 +81508,33 @@ function burnAreaChart() {
       const r = bar.getBoundingClientRect();
       return r.height > 0 && r.top > window.innerHeight / 2 ? r.top : window.innerHeight;
     }
+    // The part of the viewport the list shows in, as { top, bottom } measured
+    // from hamViewPinOrigin(): between the bars stuck over the list and the
+    // bottom of the viewport, and inside the monitor's box when it has one.
+    function hamViewPinView() {
+      let top = hamViewPinChromeBottom(), bottom = hamViewPinChromeTop();
+      const s = hamViewPinScroller();
+      if (!s) return { top, bottom };
+      const r = s.getBoundingClientRect();
+      const bar = s.querySelector(':scope > .sec-resize');
+      const edge = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : r.bottom;
+      top = Math.max(top, r.top);
+      bottom = Math.min(bottom, edge);
+      return { top: top - r.top, bottom: bottom - r.top };
+    }
     // The bottom edge of whatever is stuck over the top of the list: the
     // navbar, the monitor's sticky bar, the column header.
     function hamViewPinChromeBottom() {
       let bottom = 0;
       const half = window.innerHeight / 2;
+      const box = hamViewPinScroller();
+      const boxed = !!box, boxTop = box ? box.getBoundingClientRect().top : 0;
       const nodes = document.querySelectorAll('#oc-topbar, #activity-monitor-sticky, #activity-monitor-attn-line, #activity-monitor-panel > .ham-cols');
       for (let i = 0; i < nodes.length; i++) {
         const pos = getComputedStyle(nodes[i]).position;
         if (pos !== 'sticky' && pos !== 'fixed') continue;
         const r = nodes[i].getBoundingClientRect();
+        if (boxed && nodes[i].id !== 'oc-topbar') { if (r.height > 0 && r.bottom > bottom && r.top - boxTop < half) bottom = r.bottom; continue; }
         if (r.height > 0 && r.top < half && r.bottom < half && r.bottom > bottom) bottom = r.bottom;
       }
       return bottom;
@@ -81157,7 +81574,7 @@ function burnAreaChart() {
       const row = panel.querySelector(`.ham-row[data-ham-key="${safe}"]:not(.ham-leaving)`);
       if (!row) return null;
       const r = row.getBoundingClientRect();
-      return r.height > 0 ? r.top : null;
+      return r.height > 0 ? r.top - hamViewPinOrigin() : null;
     }
 
     // Measure the rows and remember the candidates. Returns the pin, or null
@@ -81198,19 +81615,29 @@ function burnAreaChart() {
     }
     function hamViewPinMeasure(keepKey) {
       const panel = hamViewPinPanel();
+      // A list pinned in its own box that is not drawn for a moment (its
+      // section hidden and shown again) keeps its pin: the box comes back at
+      // its top and the rows are put back where they were.
+      if (panel && !panel.getClientRects().length && _hamViewPin && _hamViewPin.boxed) return _hamViewPin;
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
       if (pr.bottom <= 0 || pr.top >= window.innerHeight) { _hamViewPin = null; return null; }
       const nodes = panel.querySelectorAll('.ham-row[data-ham-key]');
-      const rows = [];
+      const rows = [], origin = hamViewPinOrigin();
       for (let i = 0; i < nodes.length; i++) {
         const r = nodes[i].getBoundingClientRect();
-        rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top, bottom: r.bottom, leaving: nodes[i].classList.contains('ham-leaving') });
+        rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top - origin, bottom: r.bottom - origin, leaving: nodes[i].classList.contains('ham-leaving') });
       }
-      const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
+      const view = hamViewPinView();
+      const viewTop = view.top, viewBottom = view.bottom;
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
       const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
-      _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
+      // In its own box, a list with no rows at all (the skeleton of a
+      // re-read, a hive that is starting) keeps the pin it had: when the rows
+      // are drawn again they go back where they were, instead of the list
+      // being left at the top of its box.
+      if (!cands.length && !nodes.length && _hamViewPin && hamViewPinScroller()) return _hamViewPin;
+      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller() } : null;
       return _hamViewPin;
     }
     // True while a tracker row is the viewer's anchor: the section anchors
@@ -81235,10 +81662,21 @@ function burnAreaChart() {
       const pin = _hamViewPin;
       if (!pin || !mark || mark.pin !== pin || !Number.isFinite(mark.scrollY)) return 0;
       mark.pin = null;
+      // In its own box the list does not move when the window does.
+      if (hamViewPinScroller()) return 0;
       const forced = window.scrollY - mark.scrollY;
       if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
       pin.scrollY += forced;
       return forced;
+    }
+    // The list's box was scrolled by the browser, not the reader (its content
+    // got shorter and the position was pulled back): the pin's baseline moves
+    // with it, so the next correction puts the rows back.
+    function hamViewPinForced() {
+      const pin = _hamViewPin;
+      if (!pin) return 0;
+      pin.scrollY = hamViewPinScrollPos();
+      return hamViewPinApply();
     }
     // True for the scroll event the pin's own correction produced. The row
     // menu closes on a window scroll; a correction keeps the row (and so the
@@ -81249,7 +81687,7 @@ function burnAreaChart() {
     }
     // A view change the viewer asked for (filter, sort, page, grouping): the
     // rows are a different list, so nothing is carried over.
-    function hamViewPinDrop() { _hamViewPin = null; }
+    function hamViewPinDrop() { _hamViewPin = null; _hamViewPinLost = null; }
     function hamViewPinHeld() {
       // A sidebar or hash navigation owns the scroll until it settles.
       if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
@@ -81259,19 +81697,37 @@ function burnAreaChart() {
     // Put the anchor row back where it was. Returns the pixels scrolled.
     // light (the per-frame follow) skips the re-measure when nothing moved.
     function hamViewPinApply(light) {
+      if (_hamViewPinLost && hamViewPinScroller() && !hamViewPinHeld()) {
+        const lostPanel = hamViewPinPanel();
+        const back = lostPanel ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null) : null;
+        if (back) {
+          _hamViewPinLost = null;
+          const went = Math.abs(back.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX ? hamViewPinScrollBy(back.delta) : 0;
+          if (went) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          hamViewPinCapture(back.key);
+          return went;
+        }
+      }
       const pin = _hamViewPin;
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
       if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
-      if (!hit) { hamViewPinCapture(); return 0; }
+      // In its own box the reader's scrolling always measures afresh (the
+      // scroll listener), so a position that differs with no input from them
+      // was moved by the browser (the list got shorter for a moment, the box
+      // was hidden and shown): nothing of it is netted out, it is undone.
+      const boxed = !!hamViewPinScroller();
+      const readerScrolled = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling() ? 0 : hamViewPinScrollPos() - pin.scrollY;
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView());
+      // In its own box, rows that all left at once (a list that came back
+      // short for one poll) are remembered: if they are drawn again before the
+      // reader scrolls, the list goes back to them.
+      if (!hit) { if (pin.boxed) _hamViewPinLost = pin; hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
       if (Math.abs(hit.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX) {
-        const before = window.scrollY;
-        window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
-        moved = window.scrollY - before;
+        moved = hamViewPinScrollBy(hit.delta);
         if (moved) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       }
       // Re-measure the candidates (rows came and went), but keep the anchor's
@@ -81335,10 +81791,19 @@ function burnAreaChart() {
       _hamViewPinObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
       // The viewer's own scrolling picks new rows to hold; a correction's
       // scroll event re-measures too, which is harmless.
-      window.addEventListener('scroll', function() {
+      // Caught on the way down: the window's scroll and the scroll of the
+      // monitor's own box (an element's scroll event does not bubble).
+      document.addEventListener('scroll', function(e) {
+        const t = e.target;
+        if (t !== document && t !== hamViewPinScroller()) return;
         if (hamViewPinSelfScrolling() && _hamViewPin) return;
+        // The box scrolled with no input from the reader: the browser pulled
+        // it back because the list got shorter for a moment. Not theirs, so
+        // it is undone like any other shift.
+        if (t !== document && _hamViewPin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
+        if (t !== document) _hamViewPinLost = null;
         hamViewPinCapture();
-      }, { passive: true });
+      }, { capture: true, passive: true });
       // A viewport resize (rotation, a window drag, a phone's address bar
       // sliding) re-flows what is above the list: sections sized in viewport
       // units grow and shrink with it. The anchor row's target is its offset
@@ -81561,6 +82026,9 @@ function burnAreaChart() {
     function initHamReloadPlace() {
       // A kiosk is a broadcast surface that nobody scrolls.
       if (window.HIVE_KIOSK) return;
+      // Fixed-size sections: the page has its height from the first paint and
+      // the monitor scrolls in its own box; page-place.js owns the place.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) return;
       let text = '';
       try { text = sessionStorage.getItem(HAM_RELOAD_PLACE_KEY) || ''; } catch (e) { /* storage denied */ }
       _hamReloadPlace = hamReloadPlaceParse(text, window.location.href);
@@ -81591,6 +82059,747 @@ function burnAreaChart() {
     if (typeof document !== 'undefined') {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamReloadPlace);
       else queueMicrotask(initHamReloadPlace);
+    }
+    // ── Fixed-size dashboard sections ───────────────────────────────────
+    // The sizes themselves are set before the first paint (js/section-boot.js).
+    // This part gives each section its drag bar, keeps the reader's place
+    // inside a section while its content changes, and remembers the boxes
+    // for the next load (hivecommons/hive#27640).
+    const SECTION_RESIZE_CLASS = 'sec-resize';
+    const SECTION_RESIZE_KEY_STEP_PX = 24;
+    const SECTION_RESIZE_KEY_BIG_STEP_PX = 120;
+    const SECTION_BOX_SAVE_DELAY_MS = 400;
+    const SECTION_POPULATED_CHECK_MS = 250;
+    // The page counts as populated once nothing has been waiting to load or
+    // draw for this long.
+    const SECTION_POPULATED_QUIET_MS = 1500;
+    const SECTION_ANCHOR_MIN_DELTA_PX = 1;
+    // How long after a wheel turn or a key press a section's scrolling is
+    // still the reader's (smooth scrolling runs on after the input), and how
+    // long after a touch (momentum runs on after the finger lifts).
+    const SECTION_INPUT_SCROLL_MS = 1500;
+    const SECTION_TOUCH_MOMENTUM_MS = 4000;
+    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
+    let _sectionInput = { at: -Infinity, touch: false, down: false };
+    let _sectionSizes = {};
+    let _sectionBoxes = {};
+    let _sectionBoxReleased = {};
+    let _sectionBoxNotices = 0;
+    const _sectionBoxSeenCollapsed = {};
+    let _sectionBoxSaveTimer = 0;
+    let _sectionPopulated = false;
+    let _sectionPopulatedQuietSince = 0;
+    let _sectionResizeDrag = null;
+    const _sectionAnchors = new Map();
+    const _sectionPopulatedWaiters = [];
+
+    // False too when the boot part has not run (the main script evaluated by
+    // itself): everything here then stands down.
+    function sectionSizeOn() {
+      return typeof document !== 'undefined' && typeof SECTION_SIZED_CLASS !== 'undefined' && document.documentElement.classList.contains(SECTION_SIZED_CLASS);
+    }
+    function sectionSizeIds() { return Object.keys(SECTION_SIZE_DEFAULT_PX); }
+    // The fixed-size section an element scrolls in, or null when it scrolls
+    // with the page (sizing is off, the section is collapsed, or the element
+    // is outside every section).
+    function sectionScrollerOf(el) {
+      if (!sectionSizeOn() || !el || !el.closest) return null;
+      const sec = el.closest('[data-dashboard-section]');
+      if (!sec || !sec.parentElement || sec.parentElement.id !== 'hive-dashboard-root') return null;
+      if (sec.classList.contains('collapsed') || !sec.getClientRects().length) return null;
+      return sec;
+    }
+    // Scroll whatever holds `el` by delta pixels: its section when the section
+    // is a fixed-size box, the window otherwise. Returns the pixels moved.
+    function sectionScrollBy(el, delta) {
+      const sec = sectionScrollerOf(el);
+      if (sec) {
+        const before = sec.scrollTop;
+        sec.scrollTop = before + delta;
+        return sec.scrollTop - before;
+      }
+      const y = window.scrollY;
+      window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      return window.scrollY - y;
+    }
+
+    // ---- sizes --------------------------------------------------------
+    function sectionSizeSave() {
+      hivePrefs.set(SECTION_SIZE_KEY, Object.keys(_sectionSizes).length ? { v: SECTION_SIZE_VERSION, sizes: _sectionSizes } : null);
+    }
+    function sectionSizeRepaint() {
+      sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(_sectionSizes);
+      sectionSizeIds().forEach(sectionResizeDescribe);
+    }
+    // px sets the reader's own height for a section; 0 returns it to the
+    // recommended one.
+    function sectionSizeSet(id, px) {
+      const own = sectionSizeClamp(px);
+      if (own) _sectionSizes[id] = own; else delete _sectionSizes[id];
+      sectionSizeSave();
+      sectionSizeRepaint();
+      sectionBoxQueueSave();
+    }
+    function sectionSizeResetAll() {
+      _sectionSizes = {};
+      sectionSizeSave();
+      sectionSizeRepaint();
+    }
+    function sectionSizeNow(sec) { return Math.round(sec.getBoundingClientRect().height); }
+
+    // ---- the drag bar ---------------------------------------------------
+    function sectionResizeName(sec) {
+      return typeof dashboardLayoutCardName === 'function' ? dashboardLayoutCardName(sec) : sec.id;
+    }
+    function sectionResizeDescribe(id) {
+      const sec = document.getElementById(id);
+      const bar = sec && sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
+      if (!bar) return;
+      const name = sectionResizeName(sec);
+      bar.setAttribute('aria-label', 'Resize the ' + name + ' section');
+      bar.setAttribute('aria-valuemin', String(SECTION_SIZE_MIN_PX));
+      bar.setAttribute('aria-valuemax', String(SECTION_SIZE_MAX_PX));
+      if (sec.getClientRects().length) bar.setAttribute('aria-valuenow', String(sectionSizeNow(sec)));
+      bar.title = 'Drag to resize this section. Arrow keys resize it too; double-click or Enter returns it to the recommended height.';
+    }
+    // The bar is the section's last child. A section that redraws itself
+    // whole (innerHTML) drops it, so it is put back on every child change.
+    function sectionResizeEnsure(sec) {
+      if (!sec) return;
+      let bar = sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
+      if (bar && sec.lastElementChild === bar) return;
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = SECTION_RESIZE_CLASS;
+        bar.setAttribute('role', 'separator');
+        bar.setAttribute('aria-orientation', 'horizontal');
+        bar.setAttribute('tabindex', '0');
+        bar.setAttribute('data-sec-resize', sec.id);
+        bar.setAttribute('data-stop', '1');
+      }
+      sec.appendChild(bar);
+      sectionResizeDescribe(sec.id);
+    }
+    function sectionResizeBar(target) {
+      return target && target.closest ? target.closest('.' + SECTION_RESIZE_CLASS) : null;
+    }
+    function sectionResizeStart(ev, bar) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const sec = bar.parentElement;
+      if (!sec) return;
+      ev.preventDefault();
+      _sectionResizeDrag = { sec, bar, startY: ev.clientY, startH: sectionSizeNow(sec), h: 0 };
+      try { bar.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic event */ }
+      bar.classList.add('dragging');
+      document.body.classList.add('sec-resizing');
+    }
+    function sectionResizeMove(ev) {
+      const d = _sectionResizeDrag;
+      if (!d) return;
+      ev.preventDefault();
+      d.h = sectionSizeClamp(d.startH + (ev.clientY - d.startY));
+      d.sec.style.setProperty('--sec-h', d.h + 'px');
+      d.bar.setAttribute('aria-valuenow', String(d.h));
+    }
+    function sectionResizeEnd(save) {
+      const d = _sectionResizeDrag;
+      if (!d) return;
+      _sectionResizeDrag = null;
+      d.bar.classList.remove('dragging');
+      document.body.classList.remove('sec-resizing');
+      d.sec.style.removeProperty('--sec-h');
+      if (save && d.h) sectionSizeSet(d.sec.id, d.h);
+      else sectionResizeDescribe(d.sec.id);
+    }
+    function sectionResizeKey(ev, bar) {
+      const sec = bar.parentElement;
+      if (!sec) return;
+      const step = ev.shiftKey ? SECTION_RESIZE_KEY_BIG_STEP_PX : SECTION_RESIZE_KEY_STEP_PX;
+      let px = 0;
+      if (ev.key === 'ArrowDown') px = sectionSizeNow(sec) + step;
+      else if (ev.key === 'ArrowUp') px = sectionSizeNow(sec) - step;
+      else if (ev.key === 'PageDown') px = sectionSizeNow(sec) + SECTION_RESIZE_KEY_BIG_STEP_PX;
+      else if (ev.key === 'PageUp') px = sectionSizeNow(sec) - SECTION_RESIZE_KEY_BIG_STEP_PX;
+      else if (ev.key === 'Home') px = SECTION_SIZE_MIN_PX;
+      else if (ev.key === 'Enter') { ev.preventDefault(); sectionSizeSet(sec.id, 0); return; }
+      else return;
+      ev.preventDefault();
+      sectionSizeSet(sec.id, Math.max(SECTION_SIZE_MIN_PX, px));
+    }
+
+    // ---- the reader's place inside a section -----------------------------
+    // A section's content is redrawn as its data changes. Two things are
+    // remembered for a section the reader has scrolled into:
+    //   - the block at the top of what they see (the same fingerprint the
+    //     page anchor uses, refresh.js), put back when content above it
+    //     changed size;
+    //   - where they scrolled to. A redraw that empties the section for a
+    //     moment (innerHTML), or data that is short for one poll, makes the
+    //     browser pull the scroll position back to the end of the shorter
+    //     content, and a section that is hidden and shown again comes back
+    //     at its top. That is not the reader scrolling: the position is
+    //     kept and returned to as soon as the content is long enough again.
+    // Pure: true when a scroll event on a section is the reader's own. Only
+    // input scrolls for a reader: a wheel or key just now, a finger or the
+    // pointer still down, or the momentum that follows a touch. Everything
+    // else moved the section without them: the browser pulling the position
+    // back to the end of content that got shorter, or resetting it to the
+    // top when a hidden section is shown again.
+    function sectionScrollIsReaders(input, nowMs) {
+      if (!input) return false;
+      if (input.down) return true;
+      const since = nowMs - input.at;
+      return since >= 0 && since <= (input.touch ? SECTION_TOUCH_MOMENTUM_MS : SECTION_INPUT_SCROLL_MS);
+    }
+    function sectionInputNote(ev) {
+      const t = ev.type;
+      const touch = t.indexOf('touch') === 0;
+      let down = _sectionInput.down;
+      if (t === 'pointerdown' || t === 'touchstart') down = true;
+      else if (t === 'pointerup' || t === 'pointercancel' || t === 'touchend' || t === 'touchcancel') down = false;
+      _sectionInput = { at: performance.now(), touch: touch || (down && _sectionInput.touch), down };
+    }
+    function sectionAnchorCapture(sec) {
+      if (!sec || !sec.isConnected) return;
+      const top = sec.scrollTop;
+      if (top <= 0) { _sectionAnchors.delete(sec.id); return; }
+      const sr = sec.getBoundingClientRect();
+      const block = typeof dashboardBlockAnchor === 'function' ? dashboardBlockAnchor(sec, Math.max(0, sr.top)) : null;
+      _sectionAnchors.set(sec.id, { top, block, off: block ? block.top - sr.top : 0 });
+    }
+    // A scroll the page itself asks for on the reader's behalf (a deep link to
+    // a row, "show me this card") counts like their input for as long as a
+    // smooth scroll runs. Every scrollIntoView goes through here (see
+    // initSectionSize); code that sets scrollTop on a section itself calls
+    // this first.
+    function sectionScrollIntended() {
+      _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
+      // It is also where the reader is going: a reload place still being
+      // held (js/page-place.js) lets go, as it does for their own input.
+      if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
+    }
+    // True while a section's scrolling is the reader's own (see above).
+    function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
+    // A section scrolled: follow the reader, undo anything else.
+    function sectionScrolled(sec) {
+      if (sectionReaderScrolling()) sectionAnchorCapture(sec);
+      else sectionAnchorApply(sec);
+    }
+    // The place a section is held at, for the reload place (js/page-place.js)
+    // to store: { top, block, off }, or null when it is at its top.
+    function sectionAnchorOf(sec) {
+      const a = sec && _sectionAnchors.get(sec.id);
+      return a ? { top: Math.round(a.top), block: a.block ? { sel: a.block.sel, idx: a.block.idx, print: a.block.print } : null, off: Math.round(a.off * 10) / 10 } : null;
+    }
+    // Set by the reload place: the section is where the reader left it,
+    // whatever its content is for now. Returns true when it is in place: on
+    // the stored block when that is drawn, else at the stored position.
+    function sectionAnchorRestore(sec, stored) {
+      if (!sec || !stored || !(stored.top > 0)) return true;
+      const a = { top: stored.top, block: stored.block || null, off: Number(stored.off) || 0 };
+      _sectionAnchors.set(sec.id, a);
+      const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
+      const before = sec.scrollTop;
+      const want = el ? before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off) : a.top;
+      if (Math.abs(want - before) >= SECTION_ANCHOR_MIN_DELTA_PX) sec.scrollTop = want;
+      return Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX;
+    }
+    function sectionAnchorApply(sec) {
+      const a = sec && _sectionAnchors.get(sec.id);
+      if (!a || !sec.isConnected || !sec.getClientRects().length) return 0;
+      // A tracker row on screen: the view pin holds the monitor.
+      if (sec.id === 'activity-monitor-section' && typeof hamViewPinActive === 'function' && hamViewPinActive()) return 0;
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return 0;
+      const before = sec.scrollTop;
+      const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
+      let want = a.top;
+      if (el) want = before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off);
+      if (Math.abs(want - before) < SECTION_ANCHOR_MIN_DELTA_PX) return 0;
+      sec.scrollTop = want;
+      // Where the block is now is where the reader is.
+      if (el && Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX) a.top = sec.scrollTop;
+      return sec.scrollTop - before;
+    }
+
+    // ---- the boxes, remembered for the next load -------------------------
+    function sectionBoxMeasure() {
+      const boxes = {};
+      sectionSizeIds().forEach(function(id) {
+        const sec = document.getElementById(id);
+        if (!sec) return;
+        const shown = sec.getClientRects().length > 0;
+        boxes[id] = { shown, collapsed: shown && sec.classList.contains('collapsed'), h: shown ? sectionSizeNow(sec) : 0 };
+      });
+      return boxes;
+    }
+    function sectionBoxSave() {
+      _sectionBoxSaveTimer = 0;
+      // Before the page has its data the boxes are still the remembered ones.
+      if (!_sectionPopulated || !sectionSizeOn()) return;
+      // A hive that is restarting hides sections it will show again: not a
+      // layout to come back to.
+      if (typeof hiveWarmingUp === 'function' && hiveWarmingUp()) return;
+      _sectionBoxes = sectionBoxMeasure();
+      const order = typeof dashboardLayoutCurrent === 'function' ? dashboardLayoutCurrent().main : [];
+      const notices = document.getElementById(SECTION_BOX_NOTICES_ID);
+      const noticesH = notices && notices.getClientRects().length ? Math.round(notices.getBoundingClientRect().height) : 0;
+      hivePrefs.set(SECTION_BOX_KEY, { v: SECTION_SIZE_VERSION, boxes: _sectionBoxes, notices: noticesH, order: order });
+    }
+    function sectionBoxQueueSave() {
+      if (!_sectionBoxSaveTimer) _sectionBoxSaveTimer = setTimeout(sectionBoxSave, SECTION_BOX_SAVE_DELAY_MS);
+    }
+    // True when the section shows without the remembered box holding it open.
+    function sectionBoxNatural(sec) {
+      if (!sec || sec.hidden) return false;
+      const inline = sec.style && sec.style.display === 'none';
+      return !inline && !sec.classList.contains('dashboard-section-hidden') && !sec.classList.contains('hive-skin-hidden') && !sec.classList.contains('xp-section-hidden');
+    }
+    // Let go of the remembered box of every section that now stands on its
+    // own; `all` lets go of the rest too (the page has its data).
+    function sectionBoxRelease(all) {
+      let changed = false;
+      const drawn = !!window._lastStatus && !(typeof hiveWarmingUp === 'function' && hiveWarmingUp());
+      Object.keys(_sectionBoxes).forEach(function(id) {
+        if (_sectionBoxReleased[id]) return;
+        const b = _sectionBoxes[id];
+        const sec = document.getElementById(id);
+        // A shown box is held until the section shows by itself; a collapsed
+        // one until the section has been drawn collapsed.
+        // A section the reader, the skin or the experience level hides is
+        // hidden for good once the first status frame has been drawn; only one
+        // waiting for its own data (hidden attribute, inline display) is not.
+        const hiddenByChoice = !!sec && (sec.classList.contains('dashboard-section-hidden') || sec.classList.contains('hive-skin-hidden') || sec.classList.contains('xp-section-hidden'));
+        // The reader (or the page, from their stored choice) collapsed a
+        // section remembered open, or expanded one remembered collapsed: the
+        // remembered box must not hold it at the other size.
+        const isCollapsed = !!sec && sec.classList.contains('collapsed');
+        if (isCollapsed) _sectionBoxSeenCollapsed[id] = true;
+        const toggled = !!sec && b.shown && (b.collapsed ? (!isCollapsed && _sectionBoxSeenCollapsed[id] === true) : isCollapsed);
+        if (toggled) { _sectionBoxReleased[id] = true; changed = true; return; }
+        const ready = all || !sec || (drawn && (hiddenByChoice || (b.shown && sectionBoxNatural(sec) && b.collapsed === sec.classList.contains('collapsed'))));
+        if (!ready) return;
+        _sectionBoxReleased[id] = true;
+        changed = true;
+      });
+      if (all && !_sectionBoxReleased[SECTION_BOX_NOTICES_ID]) { _sectionBoxReleased[SECTION_BOX_NOTICES_ID] = true; changed = true; }
+      if (changed) sectionSizeStyleEl(SECTION_BOX_STYLE_ID).textContent = sectionBoxCSS(_sectionBoxes, _sectionBoxReleased, _sectionBoxNotices);
+    }
+
+    // ---- "the page has its data" ----------------------------------------
+    // Pure: everything has been loaded and drawn once: the first status
+    // frame, the deferred loaders, the tracker (when it is shown), and every
+    // loader and draw that was waiting (loading counts those still on their
+    // first round).
+    function dashboardDrawnNow(st) {
+      return !!st && !!st.status && !!st.deferredDone && !st.loading && !st.drawing && (!!st.tracker || !st.trackerShown);
+    }
+    // Pure: drawn, from a hive that is not restarting or still starting.
+    function dashboardPopulatedNow(st) {
+      return dashboardDrawnNow(st) && !st.warming;
+    }
+    let _sectionDeferredDone = false;
+    let _sectionDrawn = false;
+    // The loaders and draws seen waiting since the page started, and whether
+    // each has finished once. The page polls for ever, so "nothing is
+    // waiting" may never hold for long; "everything that was waiting has
+    // been done once" does.
+    const _sectionFirstRound = new Map();
+    // Pure: note the keys waiting now in `seen` (key -> finished once) and
+    // return how many of the keys seen so far have not finished once.
+    function sectionFirstRoundPending(seen, waiting) {
+      const now = new Set(waiting || []);
+      now.forEach(function(k) { if (!seen.has(k)) seen.set(k, false); });
+      let pending = 0;
+      seen.forEach(function(done, k) {
+        if (!done && !now.has(k)) { seen.set(k, true); return; }
+        if (!done) pending++;
+      });
+      return pending;
+    }
+    function sectionPopulatedState() {
+      const monitor = document.getElementById('activity-monitor-section');
+      const loading = typeof _dashboardBackgroundJobs !== 'undefined' ? Array.from(_dashboardBackgroundJobs.keys()).map(function(k) { return 'load:' + k; }) : [];
+      const drawing = typeof _dashboardRenderJobs !== 'undefined' ? Array.from(_dashboardRenderJobs.keys()).map(function(k) { return 'draw:' + k; }) : [];
+      const pending = sectionFirstRoundPending(_sectionFirstRound, loading.concat(drawing));
+      return {
+        status: !!window._lastStatus,
+        deferredDone: _sectionDeferredDone,
+        loading: pending,
+        drawing: 0,
+        tracker: typeof _stageTrackerSig !== 'undefined' && !!_stageTrackerSig && typeof _stageTracker !== 'undefined' && !!_stageTracker && Array.isArray(_stageTracker.items),
+        trackerShown: !!monitor && monitor.getClientRects().length > 0 && !monitor.classList.contains('collapsed'),
+        warming: typeof hiveWarmingUp === 'function' && hiveWarmingUp(),
+      };
+    }
+    function dashboardPopulated() { return _sectionPopulated; }
+    // Runs fn once the page has its data (at once when it already has).
+    function dashboardWhenPopulated(fn) {
+      if (_sectionPopulated) fn(); else _sectionPopulatedWaiters.push(fn);
+    }
+    function sectionPopulatedTick() {
+      if (_sectionPopulated) return;
+      sectionBoxRelease(false);
+      if (!_sectionDeferredDone && typeof _deferredLoadPromise !== 'undefined' && _deferredLoadPromise && !_deferredLoadPromise._secWatched) {
+        _deferredLoadPromise._secWatched = true;
+        const done = function() { _sectionDeferredDone = true; };
+        _deferredLoadPromise.then(done, done);
+      }
+      const now = performance.now();
+      const st = sectionPopulatedState();
+      // Drawn: the placeholders have their content, whatever state the hive is in.
+      if (!_sectionDrawn && dashboardDrawnNow(st)) { _sectionDrawn = true; document.documentElement.classList.remove(SECTION_BOOTING_CLASS); }
+      if (!dashboardPopulatedNow(st)) { _sectionPopulatedQuietSince = 0; return; }
+      if (!_sectionPopulatedQuietSince) { _sectionPopulatedQuietSince = now; return; }
+      if (now - _sectionPopulatedQuietSince < SECTION_POPULATED_QUIET_MS) return;
+      _sectionPopulated = true;
+      dashboardClearInterval('section-populated');
+      document.documentElement.classList.remove(SECTION_BOOTING_CLASS);
+      sectionBoxRelease(true);
+      sectionBoxQueueSave();
+      _sectionPopulatedWaiters.splice(0).forEach(function(fn) { try { fn(); } catch (e) { console.error(e); } });
+    }
+
+    function initSectionSize() {
+      if (!sectionSizeOn()) return;
+      _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
+      _sectionBoxes = sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
+      _sectionBoxNotices = sectionBoxNoticesParse(sectionSizeStored(SECTION_BOX_KEY));
+      const root = document.getElementById('hive-dashboard-root');
+      if (!root) return;
+      // The order the sections stood in when the page was last seen. A skin
+      // sets its order only once the hive has answered; until then the page
+      // would stand in the default order and re-arrange under the reader.
+      // Applied, never saved: the viewer's own layout is not touched.
+      const stored = hivePrefs.get(SECTION_BOX_KEY, null);
+      const order = stored && Array.isArray(stored.order) ? stored.order.filter(function(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(SECTION_SIZE_DEFAULT_PX, id); }) : [];
+      if (order.length && typeof dashboardApplyLayout === 'function' && typeof dashboardLayoutNormalize === 'function' && !(typeof dashboardLayoutRead === 'function' && dashboardLayoutRead())) dashboardApplyLayout(dashboardLayoutNormalize({ main: order }));
+      const sections = sectionSizeIds().map(function(id) { return document.getElementById(id); }).filter(Boolean);
+      sections.forEach(sectionResizeEnsure);
+      if (typeof MutationObserver !== 'undefined') {
+        const kids = new MutationObserver(function(records) {
+          const seen = new Set();
+          records.forEach(function(r) { if (r.target && r.target.nodeType === 1) seen.add(r.target); });
+          seen.forEach(sectionResizeEnsure);
+        });
+        sections.forEach(function(sec) { kids.observe(sec, { childList: true }); });
+        // Shown, hidden or collapsed: remember the boxes.
+        const attrs = new MutationObserver(function(records) { sectionBoxQueueSave(); if (!_sectionPopulated) sectionBoxRelease(false); records.forEach(function(r) { sectionAnchorApply(r.target); }); });
+        sections.forEach(function(sec) { attrs.observe(sec, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); });
+      }
+      // Content that changes size inside a section: put the reader's block
+      // back before the frame is painted.
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(function(entries) {
+          const seen = new Set();
+          entries.forEach(function(e) { const sec = e.target.parentElement; if (sec) seen.add(sec); });
+          seen.forEach(sectionAnchorApply);
+        });
+        const watch = function(sec) { Array.prototype.forEach.call(sec.children, function(c) { if (!c.classList.contains(SECTION_RESIZE_CLASS)) ro.observe(c); }); };
+        sections.forEach(watch);
+        if (typeof MutationObserver !== 'undefined') {
+          const added = new MutationObserver(function(records) { records.forEach(function(r) { if (r.target && r.target.nodeType === 1) { watch(r.target); sectionAnchorApply(r.target); } }); });
+          sections.forEach(function(sec) { added.observe(sec, { childList: true }); });
+        }
+      }
+      // The reader's own scrolling inside a section moves its anchor. Scroll
+      // events do not bubble, so they are caught on the way down.
+      document.addEventListener('scroll', function(ev) {
+        const t = ev.target;
+        if (t && t.nodeType === 1 && t.parentElement === root && t.hasAttribute('data-dashboard-section')) sectionScrolled(t);
+      }, { capture: true, passive: true });
+      SECTION_INPUT_EVENTS.forEach(function(type) { window.addEventListener(type, sectionInputNote, { capture: true, passive: true }); });
+      // scrollIntoView scrolls every box between the element and the window,
+      // which is how a row inside a fixed-size section is brought into view.
+      if (typeof Element !== 'undefined' && Element.prototype.scrollIntoView && !Element.prototype.scrollIntoView._hiveSection) {
+        const nativeScrollIntoView = Element.prototype.scrollIntoView;
+        const wrapped = function() { sectionScrollIntended(); return nativeScrollIntoView.apply(this, arguments); };
+        wrapped._hiveSection = true;
+        Element.prototype.scrollIntoView = wrapped;
+      }
+      root.addEventListener('pointerdown', function(ev) { const bar = sectionResizeBar(ev.target); if (bar) sectionResizeStart(ev, bar); });
+      root.addEventListener('pointermove', sectionResizeMove);
+      root.addEventListener('pointerup', function() { sectionResizeEnd(true); });
+      root.addEventListener('pointercancel', function() { sectionResizeEnd(false); });
+      root.addEventListener('dblclick', function(ev) { const bar = sectionResizeBar(ev.target); if (bar && bar.parentElement) sectionSizeSet(bar.parentElement.id, 0); });
+      root.addEventListener('keydown', function(ev) { const bar = sectionResizeBar(ev.target); if (bar && ev.target === bar) sectionResizeKey(ev, bar); });
+      dashboardSetInterval('section-populated', sectionPopulatedTick, SECTION_POPULATED_CHECK_MS);
+      // The reload place (js/page-place.js) starts after this, in the same
+      // turn; the sections are shown once it has put the scroll back.
+      queueMicrotask(function() { document.documentElement.classList.add(SECTION_READY_CLASS); });
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initSectionSize);
+      else queueMicrotask(initSectionSize);
+    }
+    // ── Dashboard place: fixed-size sections ────────────────────────────
+    // A reload for any reason (the browser's own when a tab uses a lot of
+    // memory, a hive restart, a new version) comes back to where the reader
+    // was (hivecommons/hive#27640; the Activity Monitor row part is #27352,
+    // the place away from the monitor #27645). This is the place for a page
+    // of fixed-size sections; tracker-reload-place.js keeps the pop-out and
+    // display views, where the page still has no height before its data.
+    //
+    // The sections are boxes of a fixed height (js/section-boot.js), so the
+    // page has its full height at the first paint and the stored position can
+    // be put back at once, before any data has loaded. What is stored, in
+    // sessionStorage, while the page is open (a tab the browser kills gets no
+    // pagehide):
+    //   - the window's scroll position, and which section is under the centre
+    //     of the screen with where its top edge is: the notices above the
+    //     sections differ from one load to the next (an upgrade banner, an
+    //     error banner), so the section is what the window is put back on;
+    //   - the scroll position inside every section, with the block at the
+    //     top of what the reader saw there (its fingerprint, refresh.js);
+    //   - the Activity Monitor rows on screen, best first, by item key with
+    //     their offset from the top of the monitor, and the list page.
+    // After the reload the place is HELD: it is applied again on every frame
+    // while the page fills in (a hive that has just restarted serves nothing,
+    // then part of its data, then all of it), and the monitor is aligned on
+    // the stored row as soon as the tracker has drawn it. Only two things end
+    // the hold: the reader's own input, or the page having all its data
+    // (which a hive that is still starting does not report). A timer does
+    // not.
+    const DASHBOARD_PLACE_KEY = 'hive.dashboard.place';
+    const DASHBOARD_PLACE_VERSION = 1;
+    const DASHBOARD_PLACE_SAVE_DELAY_MS = 250;
+    // The page also changes under a reader who does not scroll.
+    const DASHBOARD_PLACE_SAVE_EVERY_MS = 5000;
+    const DASHBOARD_PLACE_MIN_DELTA_PX = 1;
+    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    const DASHBOARD_PLACE_MONITOR_ID = 'activity-monitor-section';
+    let _dashboardPlace = null;
+    let _dashboardPlaceHolding = false;
+    let _dashboardPlaceSaveTimer = 0;
+    let _dashboardPlaceSaved = '';
+    // The hold ends by itself only when the page has all its data: until
+    // then a section whose content is still short, or a page that is still
+    // short, keeps being returned to its place as the content arrives. With
+    // all the data in, what still cannot be reached is as far as it goes.
+    let _dashboardPlacePopulated = false;
+
+    // Pure: the address a place belongs to. A deep link opened in the same
+    // tab is another address and says where to go itself.
+    function dashboardPlaceAddress(loc) {
+      return String(loc.pathname || '') + String(loc.search || '') + String(loc.hash || '');
+    }
+    // Pure: the stored place, or null when it is missing, malformed or was
+    // written for another address.
+    function dashboardPlaceParse(text, address) {
+      let p = null;
+      try { p = JSON.parse(text || 'null'); } catch (e) { return null; }
+      if (!p || typeof p !== 'object' || p.v !== DASHBOARD_PLACE_VERSION || p.at !== address) return null;
+      const y = Number(p.y);
+      if (!Number.isFinite(y) || y < 0) return null;
+      const sections = {};
+      if (p.sections && typeof p.sections === 'object') {
+        Object.keys(p.sections).forEach(function(id) {
+          const v = p.sections[id], top = Number(v && v.top);
+          if (!Number.isFinite(top) || !(top > 0)) return;
+          const b = v.block;
+          const block = b && typeof b.sel === 'string' && Number.isInteger(b.idx) && typeof b.print === 'string' ? { sel: b.sel, idx: b.idx, print: b.print } : null;
+          sections[id] = { top, block, off: block && Number.isFinite(v.off) ? v.off : 0 };
+        });
+      }
+      const rows = Array.isArray(p.rows) ? p.rows.filter(r => r && typeof r.key === 'string' && r.key && Number.isFinite(r.off)).map(r => ({ key: r.key, off: r.off })) : [];
+      const anchor = p.anchor && typeof p.anchor.id === 'string' && p.anchor.id && Number.isFinite(p.anchor.top) ? { id: p.anchor.id, top: p.anchor.top } : null;
+      return { at: address, y, anchor, sections, rows, page: Math.max(1, Math.floor(Number(p.page)) || 1) };
+    }
+    // Pure: what to store. rows are the view pin's candidates with their
+    // offsets from the top of the monitor.
+    // anchor is { id, top }: a section and the viewport y of its top edge.
+    function dashboardPlaceText(address, y, sections, rows, page, anchor) {
+      return JSON.stringify({ v: DASHBOARD_PLACE_VERSION, at: address, y: Math.round(Number(y) || 0), anchor: anchor || null, sections: sections || {}, rows: rows || [], page: Number(page) || 1 });
+    }
+    // Pure: the section a place is anchored on: the one under the centre of
+    // the viewport, else the first one still on screen. boxes is the shown
+    // sections in document order as { id, top, bottom } in viewport pixels.
+    function dashboardPlaceAnchor(boxes, viewH) {
+      const list = boxes || [], mid = viewH / 2;
+      const hit = list.find(b => b.top <= mid && b.bottom > mid) || list.find(b => b.bottom > 0 && b.top < viewH);
+      return hit ? { id: hit.id, top: Math.round(hit.top * 10) / 10 } : null;
+    }
+    // Pure: how far the monitor has to scroll to put the first stored row
+    // that is drawn back at its offset, or null when none of them is drawn.
+    // offOf(key) is the row's offset from the top of the monitor now.
+    function dashboardPlaceRowDelta(rows, offOf) {
+      for (const r of (rows || [])) {
+        const off = offOf(r.key);
+        if (off != null) return off - r.off;
+      }
+      return null;
+    }
+
+    function dashboardPlaceMonitor() {
+      const sec = document.getElementById(DASHBOARD_PLACE_MONITOR_ID);
+      return sec && typeof sectionScrollerOf === 'function' && sectionScrollerOf(sec) === sec ? sec : null;
+    }
+    function dashboardPlaceRows() {
+      const sec = dashboardPlaceMonitor();
+      const pin = typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null;
+      if (!sec || !pin || !pin.cands || !pin.cands.length) return [];
+      // In its own box the pin measures rows from the top of the box.
+      const moved = hamViewPinScrollPos() - pin.scrollY;
+      return pin.cands.map(c => ({ key: c.key, off: Math.round((c.top - moved) * 10) / 10 }));
+    }
+    function dashboardPlaceNow() {
+      const sections = {};
+      if (typeof sectionSizeIds === 'function') {
+        sectionSizeIds().forEach(function(id) {
+          const sec = document.getElementById(id);
+          if (!sec || !(sec.scrollTop > 0) || sectionScrollerOf(sec) !== sec) return;
+          // where the section is held (its block, when it has one), else where it is
+          const held = typeof sectionAnchorOf === 'function' ? sectionAnchorOf(sec) : null;
+          sections[id] = held && Math.abs(held.top - sec.scrollTop) < DASHBOARD_PLACE_MIN_DELTA_PX ? held : { top: Math.round(sec.scrollTop), block: null, off: 0 };
+        });
+      }
+      const page = typeof _stageTrackerFilter !== 'undefined' && _stageTrackerFilter ? _stageTrackerFilter.page : 1;
+      const boxes = [];
+      if (typeof sectionSizeIds === 'function') {
+        sectionSizeIds().forEach(function(id) {
+          const sec = document.getElementById(id);
+          if (!sec || !sec.getClientRects().length) return;
+          const r = sec.getBoundingClientRect();
+          boxes.push({ id, top: r.top, bottom: r.bottom });
+        });
+        // document order, not the order of the size table
+        boxes.sort(function(a, b) { return a.top - b.top; });
+      }
+      return dashboardPlaceText(dashboardPlaceAddress(window.location), window.scrollY, sections, dashboardPlaceRows(), page, dashboardPlaceAnchor(boxes, window.innerHeight));
+    }
+    function dashboardPlaceSave() {
+      if (_dashboardPlaceSaveTimer) { clearTimeout(_dashboardPlaceSaveTimer); _dashboardPlaceSaveTimer = 0; }
+      // Still on the way back to the stored place: do not write over it.
+      if (_dashboardPlaceHolding) return;
+      const text = dashboardPlaceNow();
+      if (text === _dashboardPlaceSaved) return;
+      if (hivePrefs.session.set(DASHBOARD_PLACE_KEY, text)) _dashboardPlaceSaved = text;
+    }
+    function dashboardPlaceQueueSave() {
+      if (!_dashboardPlaceSaveTimer) _dashboardPlaceSaveTimer = setTimeout(dashboardPlaceSave, DASHBOARD_PLACE_SAVE_DELAY_MS);
+    }
+
+    // True when this load goes back to a stored place: the first status
+    // frame's scroll to the section or agent in the address stands down.
+    function dashboardPlaceOwns() { return !!_dashboardPlace; }
+    // The section the reader was in, when a stored place owns this reload: it
+    // is made the active one instead of the section in the address, which is
+    // the last one clicked in the sidebar (#27645).
+    function dashboardPlaceSection() { return _dashboardPlace && _dashboardPlace.anchor ? _dashboardPlace.anchor.id : ''; }
+    // True while the place is still being held: the other anchors stand down.
+    function dashboardPlaceHolding() { return _dashboardPlaceHolding; }
+    // The page number is not part of the saved filter, so the row's page is
+    // put back before the tracker's first render and on every frame of the
+    // hold: a render that runs before the stars or the viewer login arrived
+    // matches nothing and clamps the page number back to 1.
+    function dashboardPlacePage() {
+      if (_dashboardPlaceHolding && _dashboardPlace && _dashboardPlace.rows.length && typeof _stageTrackerFilter !== 'undefined' && _stageTrackerFilter) _stageTrackerFilter.page = _dashboardPlace.page;
+    }
+
+    // Put everything back where it was. Idempotent: it only writes a scroll
+    // position that differs from the stored one. Returns true when all of it
+    // is in place: the window, every section, and the monitor on its row
+    // (or, when none of the stored rows is drawn, at its stored position).
+    function dashboardPlaceApply() {
+      const p = _dashboardPlace;
+      if (!p) return true;
+      dashboardPlacePage();
+      let placed = true;
+      const monitor = dashboardPlaceMonitor();
+      let rowDelta = null;
+      if (monitor && p.rows.length && typeof hamViewPinPanel === 'function') {
+        const panel = hamViewPinPanel();
+        // The pin's own choice of row: a stored row that was re-sorted
+        // while the page was away is set aside for one that stayed in order.
+        const offOf = function(key) { return hamViewPinRowTop(panel, key); };
+        const hit = panel && typeof hamViewPinDelta === 'function' ? hamViewPinDelta(p.rows.map(r => ({ key: r.key, top: r.off })), offOf, 0) : null;
+        if (hit) rowDelta = hit.delta;
+        else if (panel && typeof hamViewPinDelta !== 'function') rowDelta = dashboardPlaceRowDelta(p.rows, offOf);
+      }
+      Object.keys(p.sections).forEach(function(id) {
+        // The stored row, once drawn, says where the monitor is.
+        if (id === DASHBOARD_PLACE_MONITOR_ID && rowDelta != null) return;
+        const sec = document.getElementById(id);
+        if (!sec || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(sec) !== sec) { placed = false; return; }
+        // On the stored block when it is drawn, else at the stored position;
+        // the section keeps it through its own redraws from here.
+        const there = typeof sectionAnchorRestore === 'function' ? sectionAnchorRestore(sec, p.sections[id]) : true;
+        // Short of it with all the data in: the content is shorter than it
+        // was, this is as far as it goes.
+        const atEnd = _dashboardPlacePopulated && sec.scrollTop >= sec.scrollHeight - sec.clientHeight - DASHBOARD_PLACE_MIN_DELTA_PX;
+        if (!there && !atEnd) placed = false;
+      });
+      // The window: on the anchor section when it is drawn, else at the
+      // stored position.
+      const owed = function() {
+        const a = p.anchor ? document.getElementById(p.anchor.id) : null;
+        return a && a.getClientRects().length ? a.getBoundingClientRect().top - p.anchor.top : p.y - window.scrollY;
+      };
+      let delta = owed();
+      if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
+      if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
+        const before = monitor.scrollTop;
+        monitor.scrollTop = before + rowDelta;
+        if (Math.abs(monitor.scrollTop - before - rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
+        // The pin measures afresh, or it would hold the rows where they were.
+        if (typeof hamViewPinCapture === 'function') hamViewPinCapture();
+      }
+      return placed;
+    }
+    function dashboardPlaceEnd() {
+      if (!_dashboardPlaceHolding) return;
+      _dashboardPlaceHolding = false;
+      DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      dashboardPlaceQueueSave();
+    }
+    function dashboardPlaceFrame() {
+      if (!_dashboardPlaceHolding) return;
+      const placed = dashboardPlaceApply();
+      if (placed && _dashboardPlacePopulated) { dashboardPlaceEnd(); return; }
+      requestAnimationFrame(dashboardPlaceFrame);
+    }
+
+    function initDashboardPlace() {
+      // A kiosk is a broadcast surface that nobody scrolls; without fixed-size
+      // sections the page has no height to return to before its data.
+      if (window.HIVE_KIOSK || typeof sectionSizeOn !== 'function' || !sectionSizeOn()) return;
+      const text = hivePrefs.session.text(DASHBOARD_PLACE_KEY);
+      _dashboardPlace = dashboardPlaceParse(text, dashboardPlaceAddress(window.location));
+      _dashboardPlaceSaved = text;
+      // The browser's own restoration runs against whatever height the page
+      // has at that moment, and competes with this one.
+      try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* not allowed here */ }
+      if (_dashboardPlace) {
+        _dashboardPlaceHolding = true;
+        DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        dashboardPlaceApply();
+        requestAnimationFrame(dashboardPlaceFrame);
+        // Everything is loaded and drawn: one last time, then the reader's
+        // place is theirs again (unless something is still not in place; the
+        // frames go on then). Runs without a frame, so a tab that reloaded
+        // in the background is in place when it is shown.
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+      }
+      window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
+      document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });
+      window.addEventListener('pagehide', dashboardPlaceSave);
+      // Back to a page the browser kept frozen: its own restoration is off, so
+      // the place is put back by hand (#27645).
+      window.addEventListener('pageshow', function(e) {
+        if (!e.persisted || _dashboardPlaceHolding) return;
+        const kept = dashboardPlaceParse(hivePrefs.session.text(DASHBOARD_PLACE_KEY), dashboardPlaceAddress(window.location));
+        if (!kept) return;
+        _dashboardPlace = kept;
+        dashboardPlaceApply();
+      });
+      document.addEventListener('visibilitychange', function() { if (document.hidden) dashboardPlaceSave(); });
+      dashboardSetInterval('dashboard-place', dashboardPlaceSave, DASHBOARD_PLACE_SAVE_EVERY_MS);
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initDashboardPlace);
+      else queueMicrotask(initDashboardPlace);
     }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the
@@ -81634,10 +82843,17 @@ function burnAreaChart() {
       return false;
     }
 
+    // The window scrolls in whole pixels and a shift is a fraction: what a
+    // correction could not reach is owed to the next one instead of being
+    // forgotten. Measured in WebKit: a 44.4px banner appearing and going
+    // again was corrected by +44 and -45, one pixel of creep per banner,
+    // always the same way (hivecommons/hive#27640).
+    let _ssOwedPx = 0;
     function _ssCapture() {
       _ssCaptureQueued = false;
       if (typeof captureScrollAnchor !== 'function') return;
       _ssAnchor = window.scrollY > 0 ? captureScrollAnchor() : null;
+      if (_ssAnchor && _ssOwedPx && _ssAnchor.el) _ssAnchor.top -= _ssOwedPx;
     }
 
     function _ssQueueCapture() {
@@ -81649,6 +82865,11 @@ function burnAreaChart() {
     // Returns the vertical delta the anchor has drifted by, or 0.
     function _ssDrift(anchor) {
       if (!anchor) return 0;
+      // Fixed-size sections (js/section-size.js): rows, cards and blocks are
+      // held inside their own section; only the section's box moves the page.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) {
+        return anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length ? anchor.el.getBoundingClientRect().top - anchor.top : 0;
+      }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
@@ -81676,7 +82897,15 @@ function burnAreaChart() {
       // pin's targets survive a viewport resize, and this callback is the
       // last one before the paint, so it is what catches a section sized in
       // viewport units re-flowing in the frame of the resize.
-      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
+      // With fixed-size sections the pin holds the rows inside the monitor's
+      // own box and this callback still looks after the page (a notice above
+      // the sections moving every box).
+      const sized = typeof sectionSizeOn === 'function' && sectionSizeOn();
+      if (!sized) {
+        if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
+      } else if (typeof hamViewPinActive === 'function' && hamViewPinActive()) hamViewPinKick();
+      // A reload is still on its way back to its stored place (js/page-place.js).
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) { _ssQueueCapture(); return; }
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
@@ -81686,12 +82915,21 @@ function burnAreaChart() {
         window.scrollBy(0, delta);
         // Clamped at an edge: no scroll event will follow, so clear the flag.
         if (window.scrollY === before) _ssSelfScroll = false;
+        // delta is measured against an anchor that already carries what was
+        // owed, so what is left of it now is the whole of what is owed.
+        const left = delta - (window.scrollY - before);
+        _ssOwedPx = sized && Math.abs(left) < SCROLL_STABILIZER_MIN_DELTA_PX ? left : 0;
       }
       // Content may have changed which section is topmost; refresh the
       // anchor so the next shift is measured from where the reader is now.
       _ssQueueCapture();
     }
 
+    // Fixed-size sections do not follow the viewport height (svh), so the
+    // section the reader is in is a sound anchor across a resize: the resize
+    // listener keeps it, and the ResizeObserver callback of the same frame
+    // puts the section back. A narrower window re-flows the sections above
+    // by as much as a thousand pixels (measured: 1,311).
     function _ssObserveSections() {
       if (!_ssObserver) return;
       const sections = document.querySelectorAll('[data-dashboard-section]');
@@ -81703,6 +82941,11 @@ function burnAreaChart() {
       _ssObserver = new ResizeObserver(_ssCorrect);
       _ssObserver.observe(document.documentElement);
       if (document.body) _ssObserver.observe(document.body);
+      // The notices slot sits above every section: a banner appearing in it
+      // moves all of them, and it is watched by itself so that is corrected in
+      // the frame it happens in.
+      const notices = document.getElementById('dash-notices');
+      if (notices) _ssObserver.observe(notices);
       _ssObserveSections();
       // Sections that are rendered later (lazy panels) must be observed too;
       // observe() is idempotent so re-walking on any subtree change is safe.
@@ -81718,12 +82961,15 @@ function burnAreaChart() {
       // The reader's own scrolling moves the anchor; our corrections do not.
       window.addEventListener('scroll', function() {
         if (_ssSelfScroll) { _ssSelfScroll = false; return; }
+        _ssOwedPx = 0;
         _ssQueueCapture();
       }, { passive: true });
       // A viewport resize changes every rect; re-measure instead of correcting.
       // The quiet window also absorbs the address bar's slide, which fires a
       // rapid series of resizes on a real phone.
       window.addEventListener('resize', function() {
+        // Fixed-size sections keep their anchor (see above _ssObserveSections).
+        if (typeof sectionSizeOn === 'function' && sectionSizeOn()) return;
         _ssAnchor = null;
         _ssResizeQuietUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + SCROLL_STABILIZER_RESIZE_QUIET_MS;
         _ssQueueCapture();
@@ -90651,6 +91897,7 @@ function burnAreaChart() {
     var _sseEverFrameAtMs = 0;
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
+      if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
     }
     // sseWatchdogTick recycles a silent stream (see sseStreamIdle). `force`
@@ -90691,8 +91938,9 @@ function burnAreaChart() {
           // hook drops it.
           if (typeof window.hiveTVTickerFrame === 'function') window.hiveTVTickerFrame(data);
           if (conn) {
-            conn.className = 'connection live';
-            conn.innerHTML = '<span class="dot-live">●</span> live';
+            // "live", or "hive is starting" while it has not caught up (refresh.js).
+            conn.removeAttribute('data-conn-state');
+            hiveWarmingPaint();
           }
           // Append to local history for instant sparkline updates
           const snap = {
@@ -90823,6 +92071,7 @@ function burnAreaChart() {
       });
 
       source.onerror = () => {
+        if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;
           const rolling = roll && roll.source === 'roll' && !roll.completedAt;

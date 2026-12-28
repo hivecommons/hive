@@ -237,7 +237,9 @@
       const pager = anchor.host.querySelector('.ham-pager');
       if (!pager) return;
       const delta = pager.getBoundingClientRect().top - anchor.top;
-      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+      // In its own fixed-size box the monitor scrolls inside the box
+      // (js/section-size.js); otherwise with the page.
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(pager, delta); else window.scrollBy(0, delta); }
     }
 
     function hamFilter(key, value) {

@@ -40,10 +40,17 @@
       return false;
     }
 
+    // The window scrolls in whole pixels and a shift is a fraction: what a
+    // correction could not reach is owed to the next one instead of being
+    // forgotten. Measured in WebKit: a 44.4px banner appearing and going
+    // again was corrected by +44 and -45, one pixel of creep per banner,
+    // always the same way (hivecommons/hive#27640).
+    let _ssOwedPx = 0;
     function _ssCapture() {
       _ssCaptureQueued = false;
       if (typeof captureScrollAnchor !== 'function') return;
       _ssAnchor = window.scrollY > 0 ? captureScrollAnchor() : null;
+      if (_ssAnchor && _ssOwedPx && _ssAnchor.el) _ssAnchor.top -= _ssOwedPx;
     }
 
     function _ssQueueCapture() {
@@ -55,6 +62,11 @@
     // Returns the vertical delta the anchor has drifted by, or 0.
     function _ssDrift(anchor) {
       if (!anchor) return 0;
+      // Fixed-size sections (js/section-size.js): rows, cards and blocks are
+      // held inside their own section; only the section's box moves the page.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) {
+        return anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length ? anchor.el.getBoundingClientRect().top - anchor.top : 0;
+      }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
@@ -82,7 +94,15 @@
       // pin's targets survive a viewport resize, and this callback is the
       // last one before the paint, so it is what catches a section sized in
       // viewport units re-flowing in the frame of the resize.
-      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
+      // With fixed-size sections the pin holds the rows inside the monitor's
+      // own box and this callback still looks after the page (a notice above
+      // the sections moving every box).
+      const sized = typeof sectionSizeOn === 'function' && sectionSizeOn();
+      if (!sized) {
+        if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
+      } else if (typeof hamViewPinActive === 'function' && hamViewPinActive()) hamViewPinKick();
+      // A reload is still on its way back to its stored place (js/page-place.js).
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) { _ssQueueCapture(); return; }
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
@@ -92,12 +112,21 @@
         window.scrollBy(0, delta);
         // Clamped at an edge: no scroll event will follow, so clear the flag.
         if (window.scrollY === before) _ssSelfScroll = false;
+        // delta is measured against an anchor that already carries what was
+        // owed, so what is left of it now is the whole of what is owed.
+        const left = delta - (window.scrollY - before);
+        _ssOwedPx = sized && Math.abs(left) < SCROLL_STABILIZER_MIN_DELTA_PX ? left : 0;
       }
       // Content may have changed which section is topmost; refresh the
       // anchor so the next shift is measured from where the reader is now.
       _ssQueueCapture();
     }
 
+    // Fixed-size sections do not follow the viewport height (svh), so the
+    // section the reader is in is a sound anchor across a resize: the resize
+    // listener keeps it, and the ResizeObserver callback of the same frame
+    // puts the section back. A narrower window re-flows the sections above
+    // by as much as a thousand pixels (measured: 1,311).
     function _ssObserveSections() {
       if (!_ssObserver) return;
       const sections = document.querySelectorAll('[data-dashboard-section]');
@@ -109,6 +138,11 @@
       _ssObserver = new ResizeObserver(_ssCorrect);
       _ssObserver.observe(document.documentElement);
       if (document.body) _ssObserver.observe(document.body);
+      // The notices slot sits above every section: a banner appearing in it
+      // moves all of them, and it is watched by itself so that is corrected in
+      // the frame it happens in.
+      const notices = document.getElementById('dash-notices');
+      if (notices) _ssObserver.observe(notices);
       _ssObserveSections();
       // Sections that are rendered later (lazy panels) must be observed too;
       // observe() is idempotent so re-walking on any subtree change is safe.
@@ -124,12 +158,15 @@
       // The reader's own scrolling moves the anchor; our corrections do not.
       window.addEventListener('scroll', function() {
         if (_ssSelfScroll) { _ssSelfScroll = false; return; }
+        _ssOwedPx = 0;
         _ssQueueCapture();
       }, { passive: true });
       // A viewport resize changes every rect; re-measure instead of correcting.
       // The quiet window also absorbs the address bar's slide, which fires a
       // rapid series of resizes on a real phone.
       window.addEventListener('resize', function() {
+        // Fixed-size sections keep their anchor (see above _ssObserveSections).
+        if (typeof sectionSizeOn === 'function' && sectionSizeOn()) return;
         _ssAnchor = null;
         _ssResizeQuietUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + SCROLL_STABILIZER_RESIZE_QUIET_MS;
         _ssQueueCapture();
