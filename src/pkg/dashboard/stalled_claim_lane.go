@@ -233,6 +233,10 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 	}
 	if hub.isTaskInFailureCooldownKey(key) {
 		w.Reason = withheldReasonFailureCooldown
+		if hub.simpleWorkflow() {
+			w.Detail = simpleTurnsSpentDetail
+			return w, true
+		}
 		if until := hub.failureCooldownExpiryKey(key); !until.IsZero() {
 			w.CooldownUntil = until.UTC().Format(time.RFC3339)
 		}

@@ -267,6 +267,10 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 	}
 	if h.isTaskInFailureCooldownKey(itemKey) {
 		w := withheldCooldownItem(cand, withheldReasonFailureCooldown, h.failureCooldownExpiryKey(itemKey))
+		if h.simpleWorkflow() {
+			w = newWithheldItem(cand, withheldReasonFailureCooldown)
+			w.Detail = simpleTurnsSpentDetail
+		}
 		return admissionOutcome{withheld: &w}
 	}
 	if hold, isActive := lc.active[itemKey]; isActive {
@@ -468,6 +472,9 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 	case withheldReasonCooldown:
 		return "cooldown"
 	case withheldReasonFailureCooldown:
+		if w.Detail == simpleTurnsSpentDetail {
+			return "worker turns spent"
+		}
 		return "failure cooldown"
 	case withheldReasonRepoUnmintable:
 		return "repo token mint failed"
