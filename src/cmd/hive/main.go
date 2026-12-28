@@ -7622,6 +7622,15 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		if _, err := b.ghClient.MigrateIssueNeedsDecisionStage(b.ctx, github.IssueNeedsDecisionMigrationOptions{Logger: b.logger}); err != nil {
 			b.logger.Warn("issue needs-decision stage migration incomplete; open issues may still carry "+github.PRNeedsDecisionStageLabel+" instead of "+github.NeedsDecisionStageLabel, "error", err)
 		}
+		// The one rule for asking a person (hivecommons/hive#27691): once per
+		// data directory, items the hive itself parked on `needs-human` before
+		// the rule are re-evaluated and released where the rule does not ask.
+		// decisions.one_rule.upgrade_sweep: dry-run (default), on, off.
+		if sweep := b.cfg.Decisions.OneRuleUpgradeSweep(); sweep != config.OneRuleSweepOff {
+			if _, err := b.ghClient.SweepOneRuleUpgrade(b.ctx, github.OneRuleSweepOptions{DryRun: sweep == config.OneRuleSweepDryRun, Logger: b.logger}); err != nil {
+				b.logger.Warn("one rule upgrade sweep incomplete; it retries at the next start", "error", err)
+			}
+		}
 		// The hive/<hive-id> provenance label is retired (#12539): the origin
 		// marker in every agent-written body carries the same fact. Runs
 		// after the hold migration so that migration still sees the label

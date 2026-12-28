@@ -44,6 +44,7 @@ func TestTwoWorkersWithoutAPullRequestAskTheOwner(t *testing.T) {
 
 func TestPersonClaimAsksAfterTheWindow(t *testing.T) {
 	s := newQueueServer(t, statusWith("acme/repo"))
+	upstreamOfTheOneRule(s)
 	now := time.Now()
 	row := func(age time.Duration, edit func(*StageTrackerItem)) StageTrackerItem {
 		since := now.Add(-age)
@@ -178,6 +179,7 @@ func TestLaneAndRowAgreeOnAnActionableIssue(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newQueueServer(t, statusWith("acme/repo", map[string]any{"number": float64(1), "title": "x", "labels": tc.labels}))
+			upstreamOfTheOneRule(s)
 			_, withheld, _ := s.clankerIssueLaneItems("scanner")
 			lane := ""
 			for _, w := range withheld {

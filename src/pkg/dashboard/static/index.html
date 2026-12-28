@@ -1642,6 +1642,12 @@
     .ham-labels-more { color: var(--text-faint); border-style: dashed; }
     .ham-needs-human-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-needs-human-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    .ham-health-line { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-touch); color: var(--text-muted, inherit); }
+    .ham-health { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+    .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+    .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
+    .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
+    .ham-seg.active.ham-simple-stuck { color: var(--status-attention); }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -12417,6 +12423,7 @@ html[data-ff="phone"] .hive-row-menu {
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
       </div>
+      <div class="ham-health-line" id="activity-monitor-health" hidden></div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
       <div id="activity-monitor-head-trains" class="ham-native-rail" role="region" aria-label="PR overlap report" hidden></div>
@@ -26889,7 +26896,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', stages: [], labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', stages: [], labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', health: '', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -32671,7 +32678,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const wait = String((state && state.wait) || '').trim();
       if (!wait) return '';
       const clock = stageTrackerSimpleClock(state.wait_until, nowMs);
-      return !clock ? wait : wait + (state.wait_overdue ? ', overdue since ' : ' at ') + clock;
+      if (!clock) return wait;
+      // A time that has passed is never drawn as if it were ahead. Where the
+      // server did not flag it, the row says by how much it is overdue, so a
+      // lapse on the server is seen (hivecommons/hive#27691).
+      const untilMs = Date.parse(state.wait_until);
+      if (!state.wait_overdue && Number.isFinite(untilMs) && Number.isFinite(nowMs) && nowMs > untilMs) {
+        return wait + ', overdue by ' + Math.max(1, Math.round((nowMs - untilMs) / 60000)) + 'm';
+      }
+      return wait + (state.wait_overdue ? ', overdue since ' : ' at ') + clock;
     }
     // What the holder of a claimed issue has shown stands after "Claimed" when
     // the server says it (work.claim, hivecommons/hive#27658): "working ·
@@ -32741,6 +32756,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
       opts = opts || {};
+      // A row that carries the one rule's answer is quiet: the stage, and at
+      // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
+      if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
       const stage = state.stage;
       const fact = String(state.fact || '');
       const stillHeld = fact.indexOf(STAGE_TRACKER_SIMPLE_STILL_HELD) === 0;
@@ -32873,6 +32891,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // (simple.why_full) is its tooltip. None where the hive's answer already
     // stands beside the pill.
     function stageTrackerSimpleWhyHtml(subject, state) {
+      // The second line is for a row that wants something from a person: one
+      // of the five decisions (below), or a plain "Waiting for you". A row
+      // the hive is handling has none (hivecommons/hive#27691).
+      if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
+      // The rule asks (a security flag stands) and the head is not ready for
+      // its buttons yet: the row still says what is owed.
+      if (state.outcome && state.outcome.state === 'asks' && !state.needs_decision && state.outcome.line) return `<p class="ham-simple-why">Why you: ${esc(state.outcome.line)}</p>`;
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
@@ -32886,7 +32911,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}${state.outcome && state.outcome.state === 'stuck' ? ' ham-simple-stuck' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -34492,6 +34517,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.needsHuman = !!f.needsHuman;
       f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
+      f.health = typeof f.health === 'string' ? f.health : '';
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
       // its filter folds into Your turn, so a stored filter or an old
       // am.needsHuman=1 link migrates here instead of surviving as an
@@ -34517,7 +34543,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.stages.length > 0 || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.stages.length > 0 || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all' || !!f.health;
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -34549,6 +34575,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.stages && f.stages.length && f.stages.indexOf(stageTrackerRowStage(item)) < 0) return false;
       if (f.waitingOnYou && !members.some(m => m.waiting_on_you && (f.yourTurnKind === 'all' || typeof stageTrackerYourTurnMatch !== 'function' || stageTrackerYourTurnMatch(m, f.yourTurnKind)))) return false;
+      if (f.health && typeof stageTrackerHealthMatch === 'function' && !members.some(m => stageTrackerHealthMatch(m, f.health))) return false;
       if (f.repo && item.repo !== f.repo) return false;
       const q = f.q.trim().toLowerCase();
       const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
@@ -35490,6 +35517,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'stage': f.stages = f.stages.indexOf(value) >= 0 ? f.stages.filter(s => s !== value) : f.stages.concat(value); break;
         case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
+        // One of the four health counts (tracker-health.js); pressing the
+        // count that is on turns it off.
+        case 'health': f.health = f.health === String(value || '') ? '' : String(value || ''); break;
         // The dialog's Clear button counts the Your turn and stage chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.
@@ -37348,6 +37378,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let freshHtml = '';
       if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
+      if (typeof stageTrackerRenderHealth === 'function') stageTrackerRenderHealth(d);
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
@@ -38414,6 +38445,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: ' + (c.source === 'assignee' || c.source === 'claim-comment' ? 'take ' + who + ' off the issue on GitHub' : 'it ends when ' + who + ' stops working on the issue')) : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
       return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: !why, why };
     }
+    // The row's menu as it is drawn. With `simple.surface` on the row
+    // (hivecommons/hive#27691) it is exactly the entries the server lists
+    // there, each carried out by the action stageTrackerRowActions already
+    // has for it; the other actions stay reachable through the API only. A
+    // row with no surface (an older spoke) and a merged row keep the full list.
+    function stageTrackerRowMenu(item, ctx) {
+      const all = stageTrackerRowActions(item, ctx);
+      const surface = item && item.simple && item.simple.surface;
+      if (!surface || !Array.isArray(surface.menu) || typeof stageTrackerSurfaceMenu !== 'function') return all;
+      if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) return all;
+      return stageTrackerSurfaceMenu(item, all, surface.menu);
+    }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
       if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) {
@@ -38960,7 +39003,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerOpenMenu(items, at) {
       stageTrackerCloseMenu(false);
       if (!items.length) return;
-      let actions = items.length === 1 ? stageTrackerRowActions(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
+      let actions = items.length === 1 ? (typeof stageTrackerRowMenu === 'function' ? stageTrackerRowMenu : stageTrackerRowActions)(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
       // Phone rows fold the gate verbs into this one kebab menu: every
       // reason-bound verb stays visible with its reason, and bulk selection
       // enters through "Select multiple rows" rather than a permanent
@@ -45307,7 +45350,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // every surface, so they cannot compute different numbers.
     function stageTrackerYourTurn(d) {
       const w = d && (d.your_turn || d.waiting_on_human);
-      if (w) return { count: Array.isArray(w.items) && Number.isSafeInteger(w.count) && w.count >= 0 ? w.count : null, items: Array.isArray(w.items) ? w.items : [] };
+      if (w) return { count: Array.isArray(w.items) && Number.isSafeInteger(w.count) && w.count >= 0 ? w.count : null, items: Array.isArray(w.items) ? w.items : [], ownerWaits: Number(w.owner_waits) || 0, stuck: Number(w.stuck) || 0 };
       if (!Array.isArray(d?.items)) return { count: null, items: [] };
       const items = d.items.filter(it => it && it.waiting_on_you && !it.nested_under)
         .map(it => ({ repo: it.repo, number: it.number, type: it.kind, kind: it.wait_kind || 'other-human-wait', since: it.stage_since, who: 'operator' }));
@@ -45318,7 +45361,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Tooltip: "N in your turn" then the five longest waits, one per line.
     function stageTrackerWaitingTitle(w, nowMs) {
-      if (!w.count) return 'Nothing is in your turn';
+      // Beside the decisions: plain waits on you, and rows the hive could not
+      // move. Neither is a decision, and neither is silent.
+      const beyond = (w.ownerWaits ? '\n' + w.ownerWaits + ' waiting for something only you can do' : '') + (w.stuck ? '\n' + w.stuck + ' stuck: the hive ran out of steps' : '');
+      if (!w.count) return 'Nothing is in your turn' + beyond;
       const lines = w.items.slice(0, STAGE_TRACKER_WAITING_TOOLTIP_MAX).map(it => {
         const since = it.since ? Date.parse(it.since) : NaN;
         const ago = Number.isFinite(since) && nowMs ? ' · ' + stageTrackerActedAgo(nowMs - since) : '';
@@ -45326,7 +45372,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return it.repo.split('/').pop() + '#' + it.number + ' — ' + stageTrackerWaitKindWords(it.kind) + who + ago;
       });
       const more = w.count > lines.length ? '\n… and ' + (w.count - lines.length) + ' more' : '';
-      return w.count + ' in your turn — click to show\n' + lines.join('\n') + more;
+      return w.count + ' in your turn — click to show\n' + lines.join('\n') + more + beyond;
     }
 
     // Sidebar badge, topbar pill, activity monitor chip and the Overview
@@ -45424,6 +45470,111 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerFilter.waitingOnYou = true;
       stageTrackerSaveFilter();
       return true;
+    }
+    // The one-line health summary at the top of the activity monitor
+    // (hivecommons/hive#27691): how smoothly the hive is working. The server
+    // counts it from the same answer each row is drawn from (`health` on the
+    // tracker payload, `simple.outcome` on a row), so this file counts
+    // nothing: it words the line, and each count filters the table.
+    const STAGE_TRACKER_HEALTH_ASK_WORDS = [
+      ['pr-security', 'security'],
+      ['pr-untrusted-author', 'outside contributor'],
+      ['issue-triage', 'triage'],
+      ['issue-choice', 'choice'],
+      ['pr-hive-may-not-merge', 'merge is yours'],
+    ];
+
+    // Whether a row belongs to one of the four health counts.
+    function stageTrackerHealthMatch(item, filter) {
+      const o = item && item.simple && item.simple.outcome;
+      if (!o) return false;
+      switch (filter) {
+        case 'moving': return o.state === 'moving';
+        case 'waiting-for-you': return o.state === 'asks' || o.state === 'waiting-for-you' || o.state === 'parked';
+        case 'waiting-outside': return o.state === 'waiting-outside';
+        case 'stuck': return o.state === 'stuck';
+      }
+      return false;
+    }
+
+    function stageTrackerHealthHtml(h, active) {
+      if (!h) return '';
+      const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+      const part = (filter, label, count, extra, attention) =>
+        `<button type="button" class="ham-health__part${attention && count ? ' ham-health__part--attention' : ''}" data-ux-tier="beginner" data-action="hamFilter" data-arg0="health" data-arg1="${filter}" aria-pressed="${active === filter ? 'true' : 'false'}" title="Show only these rows; press again to show all">${label} ${count}${extra}</button>`;
+      const decisions = h.decisions || {};
+      const kinds = STAGE_TRACKER_HEALTH_ASK_WORDS.filter(k => n(decisions[k[0]]) > 0).map(k => k[1] + ' ' + n(decisions[k[0]]));
+      let ownerOnly = 0;
+      Object.keys(h.owner_waits || {}).forEach(k => { ownerOnly += n(h.owner_waits[k]); });
+      if (ownerOnly) kinds.push('only you can do ' + ownerOnly);
+      if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
+      const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
+      const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
+      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + [
+        part('moving', 'Moving', n(h.moving), '', false),
+        part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
+        part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
+        part('stuck', 'Stuck', n(h.stuck), '', true),
+      ].join(sep) + '</span>';
+    }
+
+    // Called on every payload, beside the attention line.
+    function stageTrackerRenderHealth(d) {
+      const el = document.getElementById('activity-monitor-health');
+      if (!el) return;
+      const h = d && d.health;
+      el.hidden = !h;
+      const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
+      const html = stageTrackerHealthHtml(h, active);
+      if (el.innerHTML !== html) el.innerHTML = html;
+    }
+
+    // The whole set of things a row's menu offers (hivecommons/hive#27691):
+    // the three entries the server lists in `simple.surface.menu`, each
+    // carried out by the action the row already had for it. A row whose
+    // payload has no surface (an older spoke) keeps its full menu.
+    function stageTrackerSurfaceMenu(item, all, menu) {
+      const find = ids => { for (const id of ids) { const a = all.find(x => x && x.id === id); if (a) return a; } return null; };
+      const out = [];
+      menu.forEach(entry => {
+        let a = null;
+        if (entry.verb === 'send-back') a = find(['decide:direction']);
+        else if (entry.verb === 'close') a = find(item.kind === 'issue' ? ['decide:close-issue', 'decide:close-wontfix', 'decide:close-superseded'] : ['decide:close-superseded', 'decide:close-wontfix']);
+        else if (entry.verb === 'hold') a = find(['release', 'hold']);
+        if (!a) {
+          out.push({ id: 'surface:' + entry.verb, label: entry.label, enabled: false, why: 'Not available on this row right now' });
+          return;
+        }
+        const label = a.id === 'release' ? 'Release hold' : entry.label + (/…$/.test(String(a.label || '')) ? '…' : '');
+        out.push(Object.assign({}, a, { label, lead: false, sep: false, hint: '' }));
+      });
+      return out;
+    }
+
+    // The chevron's whole vocabulary on a row that carries the one rule's
+    // answer (hivecommons/hive#27691): the stage name, plus at most one of
+    // these words, or a progress count in CI and Review. A row that needs
+    // nothing from the owner gives him nothing to read: no clock times, no
+    // "who", no reason. What the row waits for is one sentence on the hover,
+    // from the same answer (`outcome.line`). pkg/askpolicy lists the same
+    // words (ChevronWords) and a test holds the two together.
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck'];
+    function stageTrackerQuietLabel(state, place, opts) {
+      opts = opts || {};
+      const o = state.outcome || {};
+      const fact = String(state.fact || '');
+      const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
+      const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
+      const count = /^\d+\/\d+$/.test(fact) ? fact : '';
+      let said = '';
+      if (o.state === 'stuck') said = 'stuck';
+      else if (held) said = 'hold';
+      else if (blocked) said = 'blocked';
+      else if (o.state === 'asks' && state.stage === 'Review') said = 'passed';
+      else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
+      const hover = o.line || state.why || '';
+      const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
+      return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
     /* ---- Pop out & full screen -------------------------------------------
        Two header buttons next to the settings gear (hivecommons/hive#15829)

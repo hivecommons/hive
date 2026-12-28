@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -208,7 +209,14 @@ func (s *Server) handleReviewPipelineSendToHuman(w http.ResponseWriter, r *http.
 	}
 
 	gh := s.deps.GHClient
-	if err := gh.AddLabels(r.Context(), repo, number, []string{config.DefaultNeedsHumanLabel}); err != nil {
+	// The review loop reached its safety cap: the hive's steps are spent,
+	// which is the stuck state, not a question (hivecommons/hive#27691).
+	parkCtx := ghpkg.WithParkIntent(r.Context(), ghpkg.ParkIntent{
+		Producer: "review-loop-cap",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, ChangesRequested: true, WorkerFailed: true},
+		Tried:    askpolicy.StepsSpent(),
+	})
+	if err := gh.AddLabels(parkCtx, repo, number, []string{config.DefaultNeedsHumanLabel}); err != nil {
 		jsonError(w, fmt.Sprintf("applying %s: %v", config.DefaultNeedsHumanLabel, err), http.StatusBadGateway)
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 )
 
@@ -694,7 +695,13 @@ func (c *Client) tryAnnotateNonTaskListRefs(ctx context.Context, owner, repo str
 			itemblocker.Shared().Observe(owner+"/"+repo, number, "needs-human: "+strings.TrimSpace(ref.Remainder), ref.MergedAt)
 		}
 	}
-	if unansweredNeedsHuman && !c.hasNeedsHumanLabel(labels) {
+	// A merged pull request left a remainder its author says only a person
+	// can do: a plain "Waiting for you", admitted by the one rule
+	// (hivecommons/hive#27691), never a bare question.
+	if _, _, admitted := c.ParkForPerson(ctx, owner+"/"+repo, number, ParkIntent{
+		Producer: "task-list-remainder",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, OwnerOnlyStep: taskListRemainderOwnerStep},
+	}); unansweredNeedsHuman && admitted && !c.hasNeedsHumanLabel(labels) {
 		_, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{issueNeedsHumanLabel})
 		if err != nil {
 			return fmt.Errorf("adding %s label to %s/%s#%d: %w", issueNeedsHumanLabel, owner, repo, number, err)

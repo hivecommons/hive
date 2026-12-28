@@ -10,6 +10,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -145,6 +146,15 @@ func supersessionExtraFiles(open, closer map[string]bool) []string {
 // beside the label until the automerge sweep next looks (#13782 wore
 // stage/050-review-pending + needs-human for fifteen minutes).
 func (c *Client) parkSupersededPR(ctx context.Context, prRepo string, number int) error {
+	// Two pull requests for one piece of work is the hive's to settle. The
+	// label keeps this one out of the merge lanes, and under the one rule
+	// (hivecommons/hive#27691) it is the hand-off to the adjudicator and then
+	// the stuck state, never a question.
+	ctx = WithParkIntent(ctx, ParkIntent{
+		Producer: "supersession",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, Superseded: true},
+		Tried:    askpolicy.StepsSpent(),
+	})
 	if err := c.AddLabels(ctx, prRepo, number, []string{issueNeedsHumanLabel, prstage.SupersessionPendingLabel}); err != nil {
 		return fmt.Errorf("labeling superseded PR %s#%d: %w", prRepo, number, err)
 	}

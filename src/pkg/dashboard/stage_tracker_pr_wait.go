@@ -169,6 +169,10 @@ type prWaitFacts struct {
 	// draftTakeoverOff: the hive takes no contributor's draft over
 	// (config.HubConfig.DraftTakeoverEnabled).
 	draftTakeoverOff bool
+	// withheld is why the lane does not offer the row though nothing is in
+	// flight on it: its base is red, a worker left a finding, its turns are
+	// spent. "" when the lane offers it or skips it.
+	withheld string
 }
 
 // stageTrackerPRWaits reports the rows the invariant is about: a pull request
@@ -215,6 +219,13 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 			at := f.ownDraftAt.Add(f.offerLimit)
 			out.Deadline = &at
 		}
+	case f.ownDraft && !f.now.Before(f.ownDraftAt) && f.withheld != "":
+		// Its idle limit ran out and the lane still does not offer it. The
+		// promise "a worker takes it at <time>" is over: say what holds it
+		// and when the hive looks again (hivecommons/hive#27691).
+		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, f.withheld
+		at := f.now.Add(f.recheck)
+		out.Deadline, out.Then = &at, "the hive looks at it again"
 	case f.ownDraft:
 		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, prWaitWordsOwnDraftFor
 		at := f.ownDraftAt
@@ -321,6 +332,12 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
 	f.offered = v.admitted
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
+	if !v.admitted && !v.skip && !inFlight {
+		f.withheld = strings.TrimSpace(v.detail)
+		if f.withheld == "" {
+			f.withheld = strings.TrimSpace(v.withheldReason)
+		}
+	}
 	if !v.admitted && !v.skip && inFlight && v.detail != simpleHeldFork {
 		// A fork nobody here may push to is its author's to move, or the
 		// adoption's: it is a contributor wait, not a step in flight.
@@ -338,7 +355,28 @@ func (s *Server) stageTrackerSetPRWait(it *StageTrackerItem, simple StageTracker
 	}
 	it.PRWait = stageTrackerPRWaitOf(*it, simple, s.stageTrackerPRWaitFacts(*it, now))
 	stageTrackerSayPRWait(it)
+	stageTrackerMarkPastWait(it, now)
 	return it.PRWait.unowned()
+}
+
+// conflictRuleWaitDeadlinePast: a row names a time that has passed. A wait
+// with a time is a promise the hive keeps or restates in the pass in which
+// the time passes; this must be zero (hivecommons/hive#27691).
+const conflictRuleWaitDeadlinePast = "wait-deadline-in-the-past"
+
+// stageTrackerMarkPastWait marks a row whose wait names a time already past
+// as overdue at once, without the slack the count of unowned waits allows, so
+// the page says "overdue" and never shows a past time as if it were ahead.
+func stageTrackerMarkPastWait(it *StageTrackerItem, now time.Time) {
+	if it.Simple == nil || it.Simple.WaitUntil == nil || !now.After(*it.Simple.WaitUntil) {
+		return
+	}
+	it.Simple.WaitOverdue = true
+}
+
+// stageTrackerWaitDeadlinePast reports a row that shows a past time.
+func stageTrackerWaitDeadlinePast(it StageTrackerItem, now time.Time) bool {
+	return it.Simple != nil && it.Simple.WaitUntil != nil && now.After(*it.Simple.WaitUntil)
 }
 
 // stageTrackerSayPRWait puts the wait on the Simple row itself, so the
