@@ -12225,6 +12225,7 @@ html[data-ff="phone"] .hive-row-menu {
   <div class="mt-6 mb-8" id="meetings-section" data-dashboard-section="meetings-section">
     <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="meetings-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Meetings section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 🎙 Meetings</h2>
     <div class="section-body">
+      <p id="meetings-companion-link" class="muted-xs" hidden><a href="/companion/token" target="_blank" rel="noopener">Desktop companion token</a></p>
       <div id="meetings-panel" class="meetings-panel"><p class="muted-xs">Loading meetings…</p></div>
       <div id="meetings-improve-panel" class="meetings-panel" aria-live="polite"></div>
     </div>
@@ -19854,6 +19855,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // 'info' (shown, not enforced) or '' (nothing to show).
     function roleCadenceState(c) {
       if (!c || !c.mode) return '';
+      // The cadence lane's own minimum holds a role no cadence paces, so it
+      // is a wait whether or not the class is enforced or a cadence is set.
+      if (c.refusal === 'cadence_lane_min_interval') return 'waiting';
       if (c.enforced !== true) return c.cadence ? 'info' : '';
       if (c.refusal === 'governor_paused') return 'paused';
       if (c.refusal === 'governor_cadence') return 'waiting';
@@ -19867,7 +19871,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!state) return '';
       if (state === 'paused') return 'paused by governor in ' + c.mode;
       if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
-      const base = c.cadence + ' in ' + c.mode;
+      const base = c.refusal === 'cadence_lane_min_interval' ? 'lane minimum' : c.cadence + ' in ' + c.mode;
       if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
       if (state === 'due') return base + ' · due now';
       return base + ' · not enforced';
@@ -72224,6 +72228,20 @@ function burnAreaChart() {
       return m.url || m.platform || m.id;
     }
 
+    // The Quorum Companion pairs on the server-rendered /companion/token page
+    // (#27612). The link sits outside the owner-only panel: read-write users
+    // mint tokens too. GET /api/companion/info answers only while meetings are
+    // enabled.
+    async function refreshMeetingsCompanionLink() {
+      const link = document.getElementById('meetings-companion-link');
+      if (!link) return;
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write')) { link.hidden = true; return; }
+      try {
+        const r = await fetch('/api/companion/info');
+        link.hidden = !r.ok;
+      } catch (e) { /* transient: keep the last answer */ }
+    }
+
     async function fetchMeetings() {
       const host = document.getElementById('meetings-panel');
       if (!host) return;
@@ -72231,6 +72249,7 @@ function burnAreaChart() {
         host.innerHTML = '<p class="muted-xs">Loading meetings…</p>';
         return;
       }
+      refreshMeetingsCompanionLink().catch(console.error);
       if (!meetingsIsOwner()) {
         host.innerHTML = '<p class="empty-dashed">Meetings are visible to the hive owner only.</p>' +
           (window._hiveRoleFailed && !window._hiveRole ? '<p class="muted-xs">Could not determine your role. It will retry automatically.</p>' : '');
@@ -79650,18 +79669,22 @@ function burnAreaChart() {
     function hiveOnboardingGateOpen() {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = false;
-      window.hiveOnboardingGateOpen = true;
+      // The gate owns the first screen; the Getting Started dialog would
+      // duplicate the same steps on top of it. Close it only on the way in:
+      // every gated status frame lands here, and a guide opened from the Help
+      // menu after that must stay open.
+      if (!window.hiveOnboardingGateActive && typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
+      // Not named after this function: the script is one classic <script>, so
+      // window.hiveOnboardingGateOpen would overwrite it.
+      window.hiveOnboardingGateActive = true;
       document.body.classList.add('onboarding-gate-open');
       hiveOnboardingGateApplyFirstTimeSkin();
       hiveOnboardingGateStartReclaimTimer();
-      // The gate owns the first screen; the Getting Started dialog would
-      // duplicate the same steps on top of it.
-      if (typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
     }
     function hiveOnboardingGateClose(wasGated) {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = true;
-      window.hiveOnboardingGateOpen = false;
+      window.hiveOnboardingGateActive = false;
       document.body.classList.remove('onboarding-gate-open');
       hiveOnboardingGateStopReclaimTimer();
       hiveOnboardingGateRemoveFirstTimeSkin();
@@ -90768,6 +90791,7 @@ function burnAreaChart() {
       { tab: 'Project Observability', section: 'Target platforms', label: 'Project observability targets', key: 'governor.project_observability.open_source[]', text: 'project observability telemetry operations open source kube native commercial references endpoint env credential secret' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Question auto-close', key: 'governor.question_autoclose.enabled', text: 'question auto close answered questions labels human objection window' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
+      { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: release after no work', key: 'governor.claims.no_evidence_release_s', text: 'issue claims release after no work idle quiet no sign of work evidence window relay contributor agent governor.claims.no_evidence_release_s' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: claim lifetimes', key: 'governor.claims.human_ttl_s', text: 'issue claims claim lifetime ttl expiry human agent contributor maximum governor.claims.human_ttl_s governor.claims.agent_ttl_s governor.claims.contributor_ttl_s governor.claims.max_ttl_s claim comments labels escalate stall needs-human governor.claims.comment governor.claims.label governor.claims.escalate_after_claims epic umbrella never claim governor.claims.never_claim_labels governor.claims.never_claim_labels[]' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Provider rotation thresholds', key: 'governor.rotation.threshold_pct', text: 'provider rotation threshold percent high volume cadence subscription exhausted governor.rotation.threshold_pct governor.rotation.high_volume_cadence_s headroom source ccleft builtin governor.rotation.headroom_source' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Trajectory review', key: 'governor.trajectory.enabled', text: 'trajectory review reviewer model interval endpoint transcript lines reasoning effort max tokens divergence pause alert governor.trajectory.enabled governor.trajectory.model governor.trajectory.interval_s governor.trajectory.endpoint governor.trajectory.transcript_lines governor.trajectory.reasoning_effort governor.trajectory.max_tokens governor.trajectory.on_divergence' },
@@ -111575,6 +111599,11 @@ function burnAreaChart() {
             <input type="text" value="${esc(f.claimsNeverClaimLabels || '')}" placeholder="${esc(f.claimsNeverClaimDefault || 'epic')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNeverClaimLabels" data-arg-types="s,s,s">
             <div class="config-help">Blank uses the default (${esc(f.claimsNeverClaimDefault || 'epic')}); "none" turns the gate off. Applies immediately.</div>
           </div>
+          <div class="config-field mt-3">
+            <label>Release after no work ${yamlHint('governor.claims.no_evidence_release_s')} ${settingHelpMark('settings', 'features', 'Release after no work', `How long a relay contributor or one of this hive's agents may hold an issue with no pull request, commit or comment on it. After that the claim is released and the task is taken back, so another worker can have the issue. Raise it when workers need longer before their first push.`)}</label>
+            <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceRelease || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceRelease" data-arg-types="s,s,s">
+            <div class="config-help">A duration such as 45m, from 5m to 24h. Blank uses the default (${esc(f.claimsNoEvidenceDefault || '30m0s')}); "off" turns the rule off. Applies immediately, also to claims already held.</div>
+          </div>
         </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Issue lifecycle ${settingHelpMark('settings', 'features', 'Issue lifecycle', `When a PR that fixes an issue merges, Hive posts a close marker and closes the fixed issue as completed itself, because GitHub only auto-closes keyword-linked PRs that target the repository default branch.`)}</div>
@@ -120533,7 +120562,7 @@ function burnAreaChart() {
       // Kiosk displays (#15594) are unattended: nothing can dismiss a dialog.
       // A pop-out (#15829) is the tracker alone; the welcome tour belongs to the main window.
       if (window.hivePopoutMode && window.hivePopoutMode()) return;
-      if (!_welcomeState.dismissed && !(window.hiveKioskMode && window.hiveKioskMode()) && !window.hiveOnboardingGateOpen) openWelcomeDialog();
+      if (!_welcomeState.dismissed && !(window.hiveKioskMode && window.hiveKioskMode()) && !window.hiveOnboardingGateActive) openWelcomeDialog();
     }
 
     /** Open the Getting Started guide; stepId (a WELCOME_STEPS id such as

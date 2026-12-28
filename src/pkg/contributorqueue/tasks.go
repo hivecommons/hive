@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/contributortrust"
 )
 
 // ListTasks reads the issues at stage/010-actionable in repo, plus the ones
@@ -36,7 +38,15 @@ func (s *Service) ListTasks(ctx context.Context, agent Agent, repo string, limit
 	var tasks []Task
 	seen := map[Ref]bool{}
 	for _, is := range issues {
-		if seen[is.Ref] || s.offerable(is, now) != nil {
+		// Labels first: they rule out most issues without the comment read
+		// a store may have left for later (Issue.CommentsOmitted).
+		if seen[is.Ref] || !s.labelsOffer(agent, is) {
+			continue
+		}
+		if is, err = s.withComments(ctx, is); err != nil {
+			return nil, err
+		}
+		if s.offerable(is, now) != nil {
 			continue
 		}
 		if spoke != nil && spokeOfferable(is, now) != nil {
@@ -55,14 +65,49 @@ func (s *Service) ListTasks(ctx context.Context, agent Agent, repo string, limit
 	return tasks, nil
 }
 
+// labelsOffer reports whether the labels alone leave the issue claimable by
+// agent. offerable has the last word, once the comments are read.
+func (s *Service) labelsOffer(agent Agent, is Issue) bool {
+	if holdLabel(is.Labels) != "" || contributortrust.ReservedForPeople(is.Labels) {
+		return false
+	}
+	switch Stage(is.Labels) {
+	case StageActionable:
+	case StageClaimed:
+		// Only a lapsed contributor claim is offered from 020, and it wears
+		// the claimed-by label.
+		if !hasLabel(is.Labels, ClaimedByLabel) {
+			return false
+		}
+	default:
+		return false
+	}
+	if !s.opts.AllowUnapproved && !hasLabel(is.Labels, ApprovedDirectionLabel) {
+		return false
+	}
+	return tierAllows(agent.Tier, describe(is).TrustTierRequired)
+}
+
+// withComments returns is with its comments, reading the issue again when
+// the store's listing left them out.
+func (s *Service) withComments(ctx context.Context, is Issue) (Issue, error) {
+	if !is.CommentsOmitted {
+		return is, nil
+	}
+	return s.store.Issue(ctx, is.Ref)
+}
+
 // offerable returns why the issue may not be claimed right now, or nil. An
 // issue a departed writer left at stage/020-claimed with an expired
 // external claim is offerable: Claim expires it on the way in.
 func (s *Service) offerable(is Issue, now time.Time) error {
+	if is.Closed {
+		return &ErrClosed{Ref: is.Ref}
+	}
 	if l := holdLabel(is.Labels); l != "" {
 		return &ErrHeld{Ref: is.Ref, Label: l}
 	}
-	if hasLabel(is.Labels, NeedsHumanLabel) || Stage(is.Labels) == StageNeedsDecision {
+	if contributortrust.ReservedForPeople(is.Labels) || Stage(is.Labels) == StageNeedsDecision {
 		return &ErrHeld{Ref: is.Ref, Label: NeedsHumanLabel}
 	}
 	_, stale := staleClaim(is, s.opts.TTL, s.opts.LedgerAuthor, now)
@@ -92,19 +137,14 @@ var (
 
 // describe turns an offerable issue into the task list_tasks returns.
 func describe(is Issue) Task {
-	t := Task{Ref: is.Ref, Title: is.Title, URL: is.URL, Scope: "unknown", TrustTierRequired: TierContributor}
+	t := Task{Ref: is.Ref, Title: is.Title, URL: is.URL, Scope: "unknown", TrustTierRequired: string(contributortrust.RequiredTier(is.Labels)),
+		NoteRequired: contributortrust.ClaimNeedsNote(is.Labels)}
 	t.Labels = append([]string(nil), is.Labels...)
 	sort.Strings(t.Labels)
 	for _, l := range is.Labels {
 		if m := sizeLabel.FindStringSubmatch(l); m != nil {
 			t.Scope = m[1]
 		}
-	}
-	switch {
-	case hasLabel(is.Labels, "security"):
-		t.TrustTierRequired = TierMaintainerSponsored
-	case hasLabel(is.Labels, ApprovedDirectionLabel):
-		t.TrustTierRequired = TierNewcomer
 	}
 	inSection := false
 	for _, line := range strings.Split(is.Body, "\n") {

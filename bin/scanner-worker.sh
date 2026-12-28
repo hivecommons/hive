@@ -207,7 +207,8 @@
 #                                this lane's work, so this worker is the
 #                                role's only shipped entry point). A producer
 #                                role the table gives no item lane
-#                                (`strategist`, `redteam`) takes the cadence
+#                                (`strategist`, `redteam`), and `dedupe`
+#                                (its consolidation turn), takes the cadence
 #                                lane: the lane offers ONE turn item while the
 #                                governor's cadence for the role allows a
 #                                turn to start and nothing while it does not,
@@ -1152,7 +1153,8 @@ Hard rules:
 - Follow the target repository's own AGENTS.md / CLAUDE.md and issue rules.
 - Do not invent evidence: if you cannot verify something, say so.
 - Never write a /hive command, never add or remove labels, never close or
-  merge anything: the turn files issues under your own identity, nothing else.
+  merge anything: the turn files issues under your own identity, or updates an
+  issue this identity filed on an earlier turn, nothing else.
 
 When the turn ends, write ONE line to the Outcome file and stop:
 
