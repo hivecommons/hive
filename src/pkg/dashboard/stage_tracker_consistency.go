@@ -163,8 +163,17 @@ type StageTrackerSimple struct {
 	// what a worker concluded about the rest of a partly done issue: what
 	// the owner must do. Actions then take the place of the two buttons, so
 	// the same click is not offered for the same answer.
-	Answer  string                     `json:"answer,omitempty"`
-	Actions []StageTrackerSimpleAction `json:"actions,omitempty"`
+	// Wait is what a pull request in progress that nobody works on waits for,
+	// in the few words the chevron shows after "PR waiting": "offered to a
+	// worker", "worker takes it", "hive takes it over from sam". Set on every
+	// row that carries pr_wait, from it (StageTrackerPRWait.words). WaitUntil
+	// is when that wait ends on its own, where the row names a time, and
+	// WaitOverdue says the time passed with the row still waiting.
+	Wait        string                     `json:"wait,omitempty"`
+	WaitUntil   *time.Time                 `json:"wait_until,omitempty"`
+	WaitOverdue bool                       `json:"wait_overdue,omitempty"`
+	Answer      string                     `json:"answer,omitempty"`
+	Actions     []StageTrackerSimpleAction `json:"actions,omitempty"`
 	// nextStep is set on a decision the early-stage rule asks for
 	// (stage_tracker_next_step.go).
 	nextStep *trackerNextStep

@@ -3559,11 +3559,25 @@ green. By default a person re-runs it. With `auto_merge.ci_rerun.enabled: true`
 the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
 through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
-attempt, so a restart does not reset it). The same switch lets it re-run the red
-runs on a head a worker released as `no_work_needed`. Turn it on under
+attempt, so a restart does not reset it). Turn it on under
 **Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
+
+**A head a worker called "nothing to change" is re-run without that switch.**
+A worker that finds a red head needs no commit, because a check is a flake or
+needs a re-run, may not press "Re-run jobs" itself. The stage pass re-runs the
+red runs on that head, at most `max_per_head` times per run, unless
+`auto_merge.ci_rerun.enabled` is `false`
+([#27632](https://github.com/hivecommons/hive/issues/27632)). The worker asked
+for it, so the write-back gate does not ask for a review opt-in label on a pull
+request the hive did not open (`worker-requested-rerun`); the `ci_rerun` level,
+a paused repository, the repository mode and `own_only` still decide. Only runs
+that already ran on the head and ended `failure`, `timed_out` or `stale` are
+restarted: a run that waits for a maintainer's approval is never started this
+way, so a fork's first run stays a maintainer's to approve. A cancelled run is
+left alone. Once the re-runs are spent the pull request is parked with the run
+named, as below.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
 that timed out or never got a runner (not on the `no_work_needed` path, which

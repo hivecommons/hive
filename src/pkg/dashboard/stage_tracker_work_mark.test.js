@@ -155,12 +155,12 @@ const labels = [
   ['PR in progress', at('PR in progress', 30, {}), []],
   ['PR in progress', at('PR in progress', 30, { fact: 'red' }, { work: busy }), ['Working on it now: sam (clanker), for 1h.', 'A check is red.']],
   ['PR in progress', at('PR in progress', 30, { fact: 'conflicts' }, { work: busy }), ['Working on it now: sam (clanker), for 1h.', 'The branch has conflicts.']],
-  ['PR waiting', at('PR in progress', 30, {}, { work: idle }), ['Waiting for a worker: no one is working on this.']],
-  ['PR waiting', at('PR in progress', 30, { fact: 'draft' }, { work: idle, modifiers: ['draft'] }), ['Draft. Waiting for a worker: no one is working on this.']],
-  ['PR waiting', at('PR in progress', 30, { fact: 'red' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'A check is red.']],
-  ['PR waiting', at('PR in progress', 30, { fact: 'conflicts' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'The branch has conflicts.']],
-  ['PR waiting', at('PR in progress', 30, { fact: 'fix owed' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'A fix is owed.']],
-  ['PR waiting', at('PR in progress', 30, { fact: 'red, decision deferred', why: 'The question waits for a green head.' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'A check is red. The decision is deferred.', 'The question waits for a green head.']],
+  ['PR waiting · nobody has it', at('PR in progress', 30, {}, { work: idle }), ['Waiting for a worker: no one is working on this.']],
+  ['PR waiting · nobody has it', at('PR in progress', 30, { fact: 'draft' }, { work: idle, modifiers: ['draft'] }), ['Draft. Waiting for a worker: no one is working on this.']],
+  ['PR waiting · nobody has it', at('PR in progress', 30, { fact: 'red' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'A check is red.']],
+  ['PR waiting · nobody has it', at('PR in progress', 30, { fact: 'conflicts' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'The branch has conflicts.']],
+  ['PR waiting · nobody has it', at('PR in progress', 30, { fact: 'fix owed' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'A fix is owed.']],
+  ['PR waiting · nobody has it', at('PR in progress', 30, { fact: 'red, decision deferred', why: 'The question waits for a green head.' }, { work: idle }), ['Waiting for a worker: no one is working on this.', 'A check is red. The decision is deferred.', 'The question waits for a green head.']],
   ['PR · hold', at('PR in progress', 30, { marker: 'hold', fact: 'hold' }, { work: busy }), ['On hold: a person parked this; the hive leaves it alone.']],
   ['PR · blocked', at('PR in progress', 30, { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #4.' }, { work: idle }), ['Waiting for #4.']],
   ['CI · 13/30', at('CI', 80, { fact: '13/30' }), []],
@@ -207,11 +207,45 @@ test('Simple: PR in progress has exactly three texts, whatever the fact', () => 
       for (const marker of ['', 'hold']) {
         const words = simpleWords(at('PR in progress', 30, marker ? { marker, fact: 'hold' } : { fact }, { work }));
         seen.add(words);
-        assert.equal(words, marker ? 'PR · hold' : work && !work.active ? 'PR waiting' : 'PR in progress', fact);
+        assert.equal(words, marker ? 'PR · hold' : work && !work.active ? 'PR waiting · nobody has it' : 'PR in progress', fact);
       }
     }
   }
-  assert.deepEqual([...seen].sort(), ['PR in progress', 'PR waiting', 'PR · hold']);
+  assert.deepEqual([...seen].sort(), ['PR in progress', 'PR waiting · nobody has it', 'PR · hold']);
+});
+// hivecommons/hive#27632: six rows read only "PR waiting" while workers were
+// idle. The chevron now says what the row waits for, from the server's
+// simple.wait (pr_wait), and the time the wait ends where there is one.
+test('Simple: a waiting pull request says what it waits for, and never reads "PR waiting" alone', () => {
+  const now = Date.parse('2026-12-28T15:00:00Z');
+  // The time is the reader's own: "16:27" today, with the date on another day.
+  const clock = iso => ctx.stageTrackerSimpleClock(iso, now);
+  assert.match(clock(new Date(now).toISOString()), /^\d\d:\d\d$/);
+  assert.match(clock('2026-12-31T15:10:00Z'), /^[A-Z][a-z]{2} \d{1,2} \d\d:\d\d$/);
+  assert.equal(clock(''), '');
+  const label = (simple, work) => ctx.stageTrackerSimpleLabel(Object.assign({ stage: 'PR in progress' }, simple), PR, 0, { work: work || 'waiting', now }).words;
+  const soon = '2026-12-28T15:10:00Z', past = '2026-12-28T14:50:00Z';
+  assert.equal(label({ wait: 'worker takes it', wait_until: soon }), 'PR waiting · worker takes it at ' + clock(soon));
+  assert.equal(label({ wait: 'offered to a worker' }), 'PR waiting · offered to a worker');
+  assert.equal(label({ wait: 'offered to a worker', wait_until: past, wait_overdue: true }), 'PR waiting · offered to a worker, overdue since ' + clock(past));
+  assert.equal(label({ wait: 'hive takes it over from sam', wait_until: soon, fact: 'fix owed' }), 'PR waiting · hive takes it over from sam at ' + clock(soon));
+  assert.equal(label({ wait: 'hive re-runs its CI', fact: 'red' }), 'PR waiting · hive re-runs its CI');
+  assert.equal(label({ wait: "dependabot's next run" }), "PR waiting · dependabot's next run");
+  const far = '2026-12-31T15:10:00Z';
+  assert.equal(label({ wait: 'hive closes it', wait_until: far }), 'PR waiting · hive closes it at ' + clock(far));
+  // A row that asks a person, and a payload from a server without the words.
+  assert.equal(label({ needs_decision: true }), 'PR waiting · needs a decision');
+  assert.equal(label({}), 'PR waiting · nobody has it');
+  // Whatever the server sent, the words never end at "PR waiting".
+  for (const simple of [{}, { wait: '' }, { wait: '   ' }, { wait: 'x' }, { wait_until: soon }, { wait_overdue: true }, { needs_decision: true }, { fact: 'red' }, { fact: 'draft' }, { fact: 'conflicts' }]) {
+    assert.match(label(simple), /^PR waiting · \S/, JSON.stringify(simple));
+  }
+  // Somebody is working: the stage keeps its name and says no wait.
+  assert.equal(label({ wait: 'offered to a worker' }, 'working'), 'PR in progress');
+  // The whole row draws the same words, and the hover opens with them.
+  const row = at('PR in progress', 30, { fact: 'red', wait: 'offered to a worker' }, { work: idle });
+  assert.equal(simpleWords(row), 'PR waiting · offered to a worker');
+  assert.equal(hoverOf(lit(views.Simple(row)))[0], 'PR waiting · offered to a worker');
 });
 test('Simple: a finished review keeps its words, on the dimmed fill', () => {
   for (const review of [{ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 }, { active: false, idle: 'decision', finished: true }, { active: false, idle: 'reviewed' }]) {
@@ -255,7 +289,7 @@ test('the hover starts with the full chevron text, with and without a work line'
     for (const fact of ['fix owed', 'a fact so long that no chevron on any screen would ever show the end of it']) {
       for (const work of [undefined, { active: false, idle: 'nobody' }]) {
         const chevron = lit(render(Object.assign({}, PR, { work, simple: { stage: 'PR in progress', fact } })));
-        const words = view === 'Simple' ? (work ? 'PR waiting' : 'PR in progress') : 'Remediating';
+        const words = view === 'Simple' ? (work ? 'PR waiting · nobody has it' : 'PR in progress') : 'Remediating';
         assert.equal(hoverOf(chevron)[0], words, view);
         assert.equal(hoverOf(chevron)[1] === 'Waiting for a worker: no one is working on this.', !!work, view);
         if (view === 'Simple') assert.equal(hoverOf(chevron)[work ? 2 : 1], fact === 'fix owed' ? 'A fix is owed.' : 'A fact so long that no chevron on any screen would ever show the end of it.', 'the fact the chevron no longer shows');
@@ -405,7 +439,7 @@ test('the Detailed strip draws the short form beside the full text; the Simple r
   // In both views the block takes the place of the claim's age.
   const blocked = Object.assign({}, claimed, { modifiers: ['blocked'], simple: { stage: 'Claimed', fact: 'blocked', blocked: true, why: 'Waiting for #4 to be done.' } });
   const waiting = Object.assign({}, PR, { work: { active: false, idle: 'nobody' } });
-  for (const [item, view, want, full] of [[PR, 'Simple', '', 'PR in progress'], [waiting, 'Simple', '', 'PR waiting'], [claimed, 'Simple', '', 'Claimed · 3h'], [blocked, 'Simple', '', 'Claimed · blocked'], [blocked, 'Detailed', 'Blocked', 'x · blocked']]) {
+  for (const [item, view, want, full] of [[PR, 'Simple', '', 'PR in progress'], [waiting, 'Simple', '', 'PR waiting · nobody has it'], [claimed, 'Simple', '', 'Claimed · 3h'], [blocked, 'Simple', '', 'Claimed · blocked'], [blocked, 'Detailed', 'Blocked', 'x · blocked']]) {
     const chevron = lit(views[view](item));
     const short = / class="ham-chevron-fit" data-short="([^"]*)"/.exec(chevron);
     assert.equal(short ? short[1] : '', want, view + ': ' + full);
@@ -420,7 +454,7 @@ test('the Detailed strip draws the short form beside the full text; the Simple r
 // one line, and nothing stands before them but what a screen reader hears.
 const SIMPLE_LABELS = {
   Open: ['Open', 'Open · hold', 'Open · blocked'], Actionable: ['Actionable', 'Actionable · hold'], Claimed: ['Claimed · 7m'],
-  'PR in progress': ['PR in progress', 'PR waiting', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review waiting', 'Review · passed', 'Review · blocked'],
+  'PR in progress': ['PR in progress', 'PR waiting · nobody has it', 'PR waiting · worker takes it at 16:27', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review waiting', 'Review · passed', 'Review · blocked'],
   'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Hive deciding…'],
 };
 test('Simple: the lit chevron draws its full label and no icon, with and without a face', () => {

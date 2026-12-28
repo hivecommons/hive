@@ -111,6 +111,10 @@ type ciHeadRerunCause struct {
 	// only because GitHub never gave its jobs a runner
 	// (runRedOnUnassignedRunner, hivecommons/hive#26444).
 	unassignedRunnerRed bool
+	// workerRequested states to the write-back gate that a worker the hive
+	// handed the pull request to asked for this re-run
+	// (writeback.Item.WorkerRequestedRerun). Only the no-change cause sets it.
+	workerRequested bool
 }
 
 var (
@@ -255,7 +259,7 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	}
 	ciShutdownRerunMu.Unlock()
 	item := writeback.Item{Number: number, IsPR: true, Author: author,
-		HiveAuthored: author != "" && c.IsHiveAuthorLogin(author)}
+		HiveAuthored: author != "" && c.IsHiveAuthorLogin(author), WorkerRequestedRerun: cause.workerRequested}
 	preview := fmt.Sprintf("re-run the failed jobs on %s#%d at %s (%s)", repo, number, shortSHA(headSHA), cause.label)
 	if d := c.WritebackAllowed(repo, item, writeback.KindCIRerun, preview); !d.Allowed {
 		return CIShutdownRerunOutcome{Skipped: d.Reason}, nil
