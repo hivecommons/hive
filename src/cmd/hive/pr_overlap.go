@@ -98,12 +98,17 @@ func (d prOverlapDashSource) ordinaryAfter() int {
 // than one of the given pull requests changes, from the file lists the lanes
 // already read (never a GitHub call), and how many of them have no list for
 // their current head yet.
-func (d prOverlapDashSource) SharedFiles(repo string, heads map[int]string) ([]proverlap.SharedFile, int, bool) {
+func (d prOverlapDashSource) SharedFiles(repo string, heads map[int]string) ([]dashboard.TrainSharedFile, int, bool) {
 	if d.store == nil || d.cfg == nil || !d.cfg().IsEnabled() {
 		return nil, 0, false
 	}
 	known, pending := d.store.Heads(repo, heads)
-	return proverlap.SharedFiles(known), pending, true
+	shared := proverlap.SharedFiles(known)
+	files := make([]dashboard.TrainSharedFile, 0, len(shared))
+	for _, f := range shared {
+		files = append(files, dashboard.TrainSharedFile{Path: f.Path, PRs: f.PRs})
+	}
+	return files, pending, true
 }
 
 // HeadOverlaps implements dashboard.HeadOverlapSource.

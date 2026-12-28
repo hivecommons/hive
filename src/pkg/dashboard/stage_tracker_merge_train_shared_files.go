@@ -1,10 +1,6 @@
 package dashboard
 
-import (
-	"strings"
-
-	"github.com/hivecommons/hive/pkg/proverlap"
-)
+import "strings"
 
 // The files more than one pull request of a merge train changes, for the
 // hover on the train's header (hivecommons/hive#27656). The page showed how
@@ -15,13 +11,22 @@ import (
 // paths, so a base adds a few hundred bytes and at most about 3 KB.
 const mergeTrainOverlapFilesShown = 30
 
+// TrainSharedFile is one path that more than one pull request of a train
+// changes. It mirrors pkg/proverlap's SharedFile; cmd/hive converts, so this
+// package does not import the comparison (dashboard_import_allowlist.txt).
+type TrainSharedFile struct {
+	Path string `json:"path"`
+	// PRs are the pull requests that change it, lowest number first.
+	PRs []int `json:"prs"`
+}
+
 // TrainSharedFilesSource is the optional second face of the head-overlap
 // source cmd/hive installs. SharedFiles lists the paths that more than one
 // of the pull requests in heads (number to head commit) changes, the most
 // shared first; pending counts those whose file list is not read yet; ok is
 // false when the comparison is switched off.
 type TrainSharedFilesSource interface {
-	SharedFiles(repo string, heads map[int]string) (files []proverlap.SharedFile, pending int, ok bool)
+	SharedFiles(repo string, heads map[int]string) (files []TrainSharedFile, pending int, ok bool)
 }
 
 // StageTrackerTrainOverlap is one train's shared files.
@@ -31,13 +36,13 @@ type StageTrackerTrainOverlap struct {
 	Members int `json:"members"`
 	Pending int `json:"pending,omitempty"`
 	// Total counts every shared file; Files are the first of them.
-	Total int                    `json:"total"`
-	Files []proverlap.SharedFile `json:"files"`
+	Total int               `json:"total"`
+	Files []TrainSharedFile `json:"files"`
 }
 
 // mergeTrainOverlapOf caps the list and keeps the full count.
-func mergeTrainOverlapOf(files []proverlap.SharedFile, members, pending int) *StageTrackerTrainOverlap {
-	o := &StageTrackerTrainOverlap{Members: members, Pending: pending, Total: len(files), Files: []proverlap.SharedFile{}}
+func mergeTrainOverlapOf(files []TrainSharedFile, members, pending int) *StageTrackerTrainOverlap {
+	o := &StageTrackerTrainOverlap{Members: members, Pending: pending, Total: len(files), Files: []TrainSharedFile{}}
 	if len(files) > mergeTrainOverlapFilesShown {
 		files = files[:mergeTrainOverlapFilesShown]
 	}
