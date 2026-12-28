@@ -393,12 +393,22 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 // fails (src/cmd/hive/selfreport_publish.go). Keep the two strings in sync.
 const selfReportWriteFailedMessage = "fleet report: upstream write failed"
 
-// selfReportUpstreamTransientSubstrings are the failures that mean the
-// upstream was briefly unreachable rather than rejecting the report: transport
-// errors, plus the hub answering 502, 503 or 504 (a restarting hub or hive
-// answers 502 "hive unavailable ... retry shortly" and did not apply the
-// request). A 500 or any 4xx stays reportable. Lower-case; matched against
-// the record's error attribute.
+// selfReportLookupFailedMessage is the publisher's WARN when it cannot look up
+// the issue of a cleared condition (src/cmd/hive/selfreport_publish.go). Keep
+// the two strings in sync.
+const selfReportLookupFailedMessage = "fleet report: recovery lookup failed"
+
+// selfReportInstallationSuspended is GitHub's refusal to mint a token for a
+// suspended App installation. Only the installation's owner can lift it, so it
+// is not a hive defect (hivecommons/hive#27475).
+const selfReportInstallationSuspended = "this installation has been suspended"
+
+// selfReportUpstreamTransientSubstrings are the upstream failures that are
+// not hive defects: transport errors, the hub answering 502, 503 or 504 (a
+// restarting hub or hive answers 502 "hive unavailable ... retry shortly" and
+// did not apply the request), and a suspended App installation. A 500 or any
+// other 4xx stays reportable. Lower-case; matched against the record's error
+// attribute.
 var selfReportUpstreamTransientSubstrings = []string{
 	"connection refused",
 	"connection reset by peer",
@@ -416,10 +426,12 @@ var selfReportUpstreamTransientSubstrings = []string{
 	"hub answered 502",
 	"hub answered 503",
 	"hub answered 504",
+	selfReportInstallationSuspended,
 }
 
 // selfReportUpstreamUnavailable reports whether r is the self-report
-// publisher failing to deliver a report because the upstream (the hub relay
+// publisher failing to look up or deliver a report because the App
+// installation is suspended or because the upstream (the hub relay
 // or the report repo) was briefly unreachable, including a restarting hub
 // answering 502, 503 or 504 (hivecommons/hive#22968). The publisher retries with
 // exponential backoff and the report itself stays pending, so this is
@@ -434,7 +446,9 @@ var selfReportUpstreamTransientSubstrings = []string{
 // filtered here and are reported under ClassSelfReportWriteFailed. The WARN
 // stays in local logs.
 func selfReportUpstreamUnavailable(r slog.Record) bool {
-	if strings.TrimSpace(r.Message) != selfReportWriteFailedMessage {
+	switch strings.TrimSpace(r.Message) {
+	case selfReportWriteFailedMessage, selfReportLookupFailedMessage:
+	default:
 		return false
 	}
 	transient := false

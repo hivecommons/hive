@@ -44,6 +44,9 @@ func (s *Server) autoMergeSectionResponseWithBots(cfg *config.Config) map[string
 		}
 	}
 	resp["bot_authors"] = botAuthorCatalogue(cfg.AutoMerge, discovered)
+	// What the merge engine does with the train pull request right now, beside
+	// the saved setting (stage_tracker_merge_train_mode.go).
+	resp["train_pull_request_live"] = s.trainPullRequestLive(cfg.AutoMerge.TrainPullRequest.Enabled)
 	return resp
 }
 
@@ -836,6 +839,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 
 		// auto_merge.ci_rerun, with the defaults resolved.
 		"ci_rerun_enabled":                     am.CIRerun.IsEnabled(),
+		"ci_rerun_worker_request_enabled":      am.CIRerun.NoChangeIsEnabled(),
 		"ci_rerun_max_per_head":                am.CIRerun.EffectiveMaxPerHead(),
 		"ci_rerun_required_check_report_grace": am.CIRerun.EffectiveRequiredCheckReportGrace().String(),
 		"merge_train": map[string]interface{}{

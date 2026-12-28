@@ -36,6 +36,88 @@ func TestAggregateSecurityRoutedNeedsRequiresHuman(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27328: the read-only workflow permission release may
+// only take a head whose one holdout is the security perspective — every
+// other perspective approved.
+func TestAggregateSecuritySoleHoldout(t *testing.T) {
+	got := AggregateReports(soleHoldoutReports(nil), AggregateOptions{})
+	if !got.SecurityRequiresPerson() {
+		t.Fatalf("control: the head must be routed to a person first: %+v", got)
+	}
+	if !got.SecuritySoleHoldout() {
+		t.Fatalf("security as the only holdout must be a sole holdout: %+v", got)
+	}
+}
+
+// soleHoldoutReports is a complete review the security perspective alone
+// withheld, with any perspective's verdict overridden.
+func soleHoldoutReports(override map[Perspective]Verdict) []PerspectiveReport {
+	var reports []PerspectiveReport
+	for _, p := range DefaultPerspectives {
+		v := VerdictApprove
+		if p == PerspectiveSecurity {
+			v = VerdictRequiresHuman
+		}
+		if o, ok := override[p]; ok {
+			v = o
+		}
+		reports = append(reports, baseReport(p, v))
+	}
+	return reports
+}
+
+func TestAggregateSecuritySoleHoldoutRefusedShapes(t *testing.T) {
+	cases := []struct {
+		name    string
+		reports []PerspectiveReport
+	}{
+		{
+			name:    "a sibling perspective also withheld approval",
+			reports: soleHoldoutReports(map[Perspective]Verdict{PerspectiveCorrectness: VerdictRequiresHuman}),
+		},
+		{
+			name:    "a sibling perspective asked for changes",
+			reports: soleHoldoutReports(map[Perspective]Verdict{PerspectiveCorrectness: VerdictChangesRequested}),
+		},
+		{
+			name:    "security approved and another perspective held",
+			reports: soleHoldoutReports(map[Perspective]Verdict{PerspectiveSecurity: VerdictApprove, PerspectiveStyle: VerdictRequiresHuman}),
+		},
+		{
+			name: "an owed perspective never reported",
+			reports: []PerspectiveReport{
+				baseReport(PerspectiveCorrectness, VerdictApprove),
+				baseReport(PerspectiveSecurity, VerdictRequiresHuman),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AggregateReports(tc.reports, AggregateOptions{}); got.SecuritySoleHoldout() {
+				t.Fatalf("%s: must not be a sole security holdout: %+v", tc.name, got)
+			}
+		})
+	}
+	// A security decision question is a person's question, not the bare
+	// hand-off the release is for.
+	asked := soleHoldoutReports(nil)
+	for i := range asked {
+		if asked[i].Perspective == PerspectiveSecurity {
+			asked[i].DecisionRequested = true
+			asked[i].DecisionQuestion = "is the new token scope acceptable?"
+		}
+	}
+	if got := AggregateReports(asked, AggregateOptions{}); got.SecuritySoleHoldout() {
+		t.Fatalf("a security decision question must not be a sole holdout: %+v", got)
+	}
+	// A verdict recorded without the owed set cannot show it was complete.
+	legacy := AggregateReports(soleHoldoutReports(nil), AggregateOptions{})
+	legacy.Owed = nil
+	if legacy.SecuritySoleHoldout() {
+		t.Fatalf("an aggregate with no recorded owed set must not be a sole holdout: %+v", legacy)
+	}
+}
+
 func TestSecurityRequiresHumanSummaryOtherPerspective(t *testing.T) {
 	for _, text := range []string{"correctness requires human: unclear intent", "the security of the change looks fine", ""} {
 		if SecurityRequiresHumanSummary(text) {

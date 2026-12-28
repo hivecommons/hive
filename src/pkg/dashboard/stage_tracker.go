@@ -48,6 +48,10 @@ type StageTrackerResponse struct {
 	Stages          []StageTrackerStage            `json:"stages"`
 	Items           []StageTrackerItem             `json:"items"`
 	BasePreparation []StageTrackerPreparationQueue `json:"base_preparation,omitempty"`
+	// MergeTrainModes says, per repository and base, how the merge train is
+	// merging right now: one at a time, or a batch tested together on a
+	// temporary branch (stage_tracker_merge_train_mode.go).
+	MergeTrainModes []StageTrackerMergeTrainMode `json:"merge_train_modes,omitempty"`
 	// MergeTrainStacks lists, per repository and base that has one, the
 	// merge train tested as a stack on throwaway refs
 	// (stage_tracker_merge_train_stack.go): the refs being tested with their
@@ -390,6 +394,7 @@ type StageTrackerItem struct {
 	// DisplayColumn is presentation only; native stages, filters and merge gates remain unchanged.
 	DisplayColumn int                           `json:"display_column,omitempty"`
 	Preparation   *StageTrackerPreparation      `json:"preparation,omitempty"`
+	TrainBatch    int                           `json:"train_batch,omitempty"` // the open train pull request testing this PR in a batch now (stage_tracker_merge_train_mode.go)
 	Superseded    *github.ReviewQueueSuperseded `json:"superseded,omitempty"`
 	Repo          string                        `json:"repo"`
 	Number        int                           `json:"number"`
@@ -782,6 +787,9 @@ type StageTrackerItem struct {
 	// lastPushAt and lastProgressAt are the stage record's newest head change
 	// and newest activity; `work` is judged on them.
 	lastPushAt, lastProgressAt time.Time
+	// hiveSignedCommits are the commits on this head signed off by the hive
+	// rather than the author; the sign-off decision names them.
+	hiveSignedCommits []string
 	// What `work.review` is judged on besides the review track
 	// (stage_tracker_work_review.go): the red checks the review lane refuses
 	// this head for, a person's newest review of it, and whether this hive
@@ -1159,6 +1167,12 @@ type StageTrackerItem struct {
 	// and the decision that led to the adoption.
 	AdoptedFrom         *StageTrackerAdoptedFrom `json:"adopted_from,omitempty"`
 	OperatorActionCount int                      `json:"operator_action_count,omitempty"`
+	// ActionHistory lists what people did to the item from the dashboard,
+	// oldest first, cut to the newest stageTrackerActionHistoryMax;
+	// ActionHistoryEarlier counts the older ones left out. The history icon
+	// in the row's time column reads both (stage_tracker_action_history.go).
+	ActionHistory        []StageTrackerActionHistoryEntry `json:"action_history,omitempty"`
+	ActionHistoryEarlier int                              `json:"action_history_earlier,omitempty"`
 	// New is set on a 000-new item — open, unplaced, nothing holding it —
 	// with who moves it next and the gates ahead; the Open column renders
 	// it as "New · waiting for …" (hivecommons/hive#15094).

@@ -101,7 +101,7 @@
     // a small map of known reasons; else that clause's first sentence.
     const STAGE_TRACKER_NEEDS_HUMAN_SHORT = {
       'workflow path': 'edits CI workflows',
-      'hive signoff attribution': 'hive signoff attribution',
+      'hive signoff attribution': 'a commit is signed by the hive bot',
       'high-risk review': 'high-risk review',
       'optional check failing': 'optional check failing',
       'capability:workflows-permission': 'Workflow push permission blocked',

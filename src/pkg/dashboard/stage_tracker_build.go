@@ -165,6 +165,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
 			}
+			it.hiveSignedCommits, _, _ = rec.DCOHiveCommitsFor(it.Head)
 			it.FirstCommitAt = timePtr(rec.FirstCommitAt)
 			it.lastPushAt, it.lastProgressAt = rec.LastHeadChange(), rec.LastActivityAt
 		}
@@ -711,7 +712,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// approval-kind, decision-source filter the ownership pass does, so
 		// a changes_requested directive never clears the ask.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
-		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.FailingGatingChecks(), stageTrackerPersonReview(pr), !reviewerLane
+		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
@@ -775,6 +776,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerMergeTrainStallWarnings(&s.mergeTrains, resp.Items, now)
 	stageTrackerLineageFillAuthors(resp.Items)
 	s.applyOperatorActions(resp.Items, now)
+	s.applyActionHistory(resp.Items)
 	// A row the operator just closed from the dashboard leaves at once,
 	// before GitHub's list catches up (hivecommons/hive#15436).
 	resp.Items = stageTrackerDropOperatorClosed(resp.Items, now, operatorActionClosedGrace())
@@ -865,6 +867,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		return ""
 	})
+	resp.MergeTrainModes = s.stageTrackerMergeTrainModes(resp.Items)
+	stageTrackerAttachTrainHistory(resp.MergeTrainModes, resp.BasePreparation, resp.Merged24h, now)
+	stageTrackerAttachTrainOverlap(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
 	unclaimedPRs := s.stageTrackerLinkUnclaimedPRs(resp.Items, qualifyRepo)
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]

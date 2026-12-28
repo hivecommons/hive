@@ -527,6 +527,7 @@ func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisi
 			"On an existing checkout verify upstream points to that exact URL. "+
 			"Read and follow AGENTS.md and CONTRIBUTING; preserve any pre-existing uncommitted work, never discard it. "+
 			"Fetch upstream, branch from %s, implement the issue, and sign commits with git commit -s. "+
+			stagelabels.AdoptedCommitRule+" "+
 			"Push your branch to upstream, then POST /repos/%s/pulls with JSON title, body, head and base to open a ready-for-review pull request; "+
 			"verify its base and print its URL. Never merge your own PR. %s"+
 			"If nothing is shippable, print 'HIVE_VERDICT: no_work_needed — <reason>'; "+
@@ -775,7 +776,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			// exception, so say it.
 			"Commit with 'git commit -s' so every commit carries a Signed-off-by "+
 			"trailer — the DCO check blocks the merge without it, and the trailer's "+
-			"email must match the commit author's email. "+
+			"email must match the commit author's email. "+stagelabels.AdoptedCommitRule+" "+
 			// #20678: per-PR session notes appended to a shared file make
 			// every concurrent PR conflict on it.
 			stagelabels.SessionNotesRule+" "+stagelabels.SessionNotesRebaseRule+" "+

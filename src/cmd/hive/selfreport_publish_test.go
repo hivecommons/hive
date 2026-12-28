@@ -887,3 +887,52 @@ func TestPublishFleetReportsRecordsCloseFromRelay(t *testing.T) {
 		t.Fatalf("closed fingerprint retried: relays=%d ensures=%d", relays, len(w.ensures))
 	}
 }
+
+// A failing recovery lookup backs off and warns once instead of repeating on
+// every cycle (#27475).
+func TestPublishRecoveryLookupFailureBacksOff(t *testing.T) {
+	srv := selfReportTestServer(t)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	fp := "fp-lookup-suspended"
+	failing, calls := true, 0
+	w := &fakeSelfReportWriter{lookup: func(string) (github.FleetReportResult, bool, error) {
+		calls++
+		if failing {
+			return github.FleetReportResult{}, false, errors.New("403 This installation has been suspended")
+		}
+		return github.FleetReportResult{}, false, nil
+	}}
+	deps := selfReportDeps(w, &now)
+	t.Cleanup(func() { clearSelfReportFailure(selfReportLookupFailedMsg, fp) })
+	srv.UpdateFleetReportState(func(st *fleetreport.State) {
+		st.Open[fp] = fleetreport.OpenIssue{Trigger: fleetreport.TriggerRuntimeError, Class: fleetreport.ClassPanicRecovered}
+	})
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	rec := &fleetreport.Result{Recoveries: []fleetreport.Report{{Fingerprint: fp, Trigger: fleetreport.TriggerRuntimeError, Class: fleetreport.ClassPanicRecovered}}}
+
+	publishFleetReportsWith(context.Background(), logger, srv, rec, deps)
+	publishFleetReportsWith(context.Background(), logger, srv, rec, deps)
+	if calls != 1 {
+		t.Fatalf("lookups inside backoff = %d, want 1", calls)
+	}
+	now = now.Add(selfReportWriteBaseBackoff)
+	publishFleetReportsWith(context.Background(), logger, srv, rec, deps)
+	if calls != 2 {
+		t.Fatalf("lookups after backoff = %d, want 2", calls)
+	}
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Fatalf("warns = %d, want 1:\n%s", n, buf.String())
+	}
+
+	failing = false
+	now = now.Add(selfReportWriteMaxBackoff)
+	publishFleetReportsWith(context.Background(), logger, srv, rec, deps)
+	st := srv.FleetReportState()
+	if _, ok := st.WriteRetries[fp]; ok {
+		t.Fatalf("retry state not cleared: %#v", st.WriteRetries[fp])
+	}
+	if _, ok := st.Open[fp]; ok {
+		t.Fatalf("unfiled entry not dropped: %#v", st.Open[fp])
+	}
+}
