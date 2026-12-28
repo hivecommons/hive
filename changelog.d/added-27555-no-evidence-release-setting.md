@@ -1,0 +1,1 @@
+- The time a worker may hold an issue with no pull request, commit or comment on it (`governor.claims.no_evidence_release_s`, 30 minutes by default) can now be set from Governor Config → Features → Issue claims and with the admin MCP `governor.feature_settings`; before, it needed an edit of the config file ([#27555](https://github.com/hivecommons/hive/issues/27555))
