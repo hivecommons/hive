@@ -215,7 +215,7 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			// engine will not run.
 			head := it.Head
 			if head == "" {
-				head = rec.NudgeHead
+				head = rec.TakeoverClock().Head
 			}
 			adoptionBlocked := rec.AdoptionBlocked(head) != ""
 			v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now)

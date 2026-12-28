@@ -1,0 +1,242 @@
+package dashboard
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/escalation"
+	"github.com/hivecommons/hive/pkg/gfi"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// The simple workflow takes its own needs-human off a pull request once the
+// finding it asked about is gone: the head moved, or the check the worker
+// reported about ended differently. liftStallFallbackNeedsHuman needs the
+// adjudicator to clear the head; this needs only that nothing is left to ask.
+
+// simpleCIRerunWait is how long a "nothing to change" report on a red head
+// waits for the bounded CI re-run (auto_merge.ci_rerun) before the owner is
+// asked. needs-human stops that re-run, so asking first would cancel it.
+const simpleCIRerunWait = time.Hour
+
+// simpleAwaitsCIRerun reports a head whose worker found nothing to change, whose
+// CI is red, and whose red runs the stage pass may still re-run by itself or is
+// re-running now.
+func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
+	if it.Kind != "pr" || !s.ciRerunEnabled() || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
+		return false
+	}
+	rec, ok := s.standingNoWork(s.clankerLaneClaims(), it.Repo, it.Number, it.Head)
+	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded || now.Sub(rec.At) >= simpleCIRerunWait {
+		return false
+	}
+	pr, listed := s.listedPR(s.canonicalLaneRepo(it.Repo), it.Number)
+	if !listed || !strings.EqualFold(pr.HeadSHA, it.Head) {
+		return false
+	}
+	sig := clankerLaneHeadSignalsOf(pr)
+	if len(sig.ChangesRequestedBy) > 0 {
+		return false
+	}
+	// While checks run sig.Checks is empty, even with one red again already.
+	return pr.CIChecksRunning || (len(sig.Checks) > 0 && sig.Checks[0] == "failure")
+}
+
+// checksCutOff names the finished checks on pr's head that ended without a
+// verdict (cancelled, timed out, stale). CIStatus does not count them as red.
+// nil means the head's checks were not read; empty means there are none.
+func checksCutOff(pr ghpkg.PullRequest) []string {
+	a := pr.CIActivity
+	if a == nil || !strings.EqualFold(a.Head, pr.HeadSHA) {
+		return nil
+	}
+	names := []string{}
+	for _, c := range a.Checks {
+		if c.State == "completed" && ghpkg.CheckConclusionIsRed(c.Conclusion) && c.Conclusion != "failure" && c.Conclusion != "action_required" {
+			names = append(names, c.Name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// simpleParkHeadGreen reports that every check seen on the listed head finished
+// and passed, leaving out the check needs-human itself keeps red. It counts the
+// checks itself: with native-queue-policy as the only required check the row's
+// own CI state reads "unknown" while needs-human is on, never "passing".
+func simpleParkHeadGreen(it StageTrackerItem, pr ghpkg.PullRequest, now time.Time) bool {
+	sig := clankerLaneHeadSignalsOf(pr)
+	if len(sig.Checks) != 1 || sig.Checks[0] != "success" || sig.Conflict || len(sig.ChangesRequestedBy) > 0 {
+		return false
+	}
+	row := it.CIActivity
+	if row == nil || !strings.EqualFold(row.Head, it.Head) || (row.State != "passing" && (row.State != "unknown" || row.Blocker != "")) {
+		return false
+	}
+	a := ghpkg.HeadCIActivity(it.Repo, it.Head, pr.CIActivity)
+	if a == nil || !strings.EqualFold(a.Head, it.Head) || a.WorkflowApprovalUnknown || len(a.WorkflowStartupFailures) > 0 ||
+		(a.WorkflowApproval != nil && a.WorkflowApproval.Pending > 0) {
+		return false
+	}
+	// The row's own tally drops the check needs-human keeps red by name
+	// whatever its state (stageTrackerDropHeldPolicy), which is the right
+	// reading for a display. A label-lift decision takes the tighter one:
+	// only a check that ended red is excused, so a pending or passing check
+	// of that name still counts toward the head. The name match itself
+	// stays the documented trade-off of HeldPolicyChecks — an actor who
+	// could name a failing job so could take the label off by hand.
+	counted := stageTrackerCITestActivity(a)
+	counted.Checks = slices.DeleteFunc(counted.Checks, func(c ghpkg.PRActivityCheck) bool {
+		return c.State == "completed" && ghpkg.CheckConclusionIsRed(c.Conclusion) && ghpkg.IsHeldPolicyCheck(pr.Labels, c.Name)
+	})
+	var seen StageTrackerActivity
+	stageTrackerCountHeadChecks(&seen, counted, now)
+	return seen.ChecksTotal > 0 && seen.ChecksPassed == seen.ChecksTotal
+}
+
+// simpleParkSettled reports a pull request parked only by the simple workflow's
+// own needs-human, whose finding is gone and whose head has nothing left to
+// fix or to ask.
+func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, now time.Time) bool {
+	if it.Kind != "pr" || it.Head == "" || it.OnHold || rec.StallAt.IsZero() ||
+		rec.StallAction != stagelabels.StallActionNeedsHuman || rec.StallReason != simpleUnmovedReason ||
+		it.Reason != "label:"+config.DefaultNeedsHumanLabel || !escalation.HasNeedsHumanLabel(it.Labels) {
+		return false
+	}
+	// The park asked about a worker report. A new green head answers "nothing
+	// to change", "could not move it" and "cannot push to the branch"; it does
+	// not answer "close it?" (superseded) or a wait on another item (blocked),
+	// and a park from before the outcome was recorded is not lifted either.
+	switch rec.StallOutcome {
+	case clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeUnmoved, clankerLaneOutcomeNotWritable:
+	default:
+		return false
+	}
+	if simpleParkOtherQuestion(it) || stageTrackerReworkDefects(it).any() {
+		return false
+	}
+	// The review as a whole can ask for a person while every perspective approves.
+	if a := it.ReviewActivity; a != nil && (a.State == reviewStateHumanDecision || slices.ContainsFunc(a.Perspectives, func(p StageTrackerPerspective) bool {
+		return !strings.EqualFold(p.Verdict, string(review.VerdictApprove))
+	})) {
+		return false
+	}
+	repo := s.canonicalLaneRepo(it.Repo)
+	if _, onHead := s.clankerLaneClaims().noWorkAtHead(repo, it.Number, it.Head); onHead {
+		return false
+	}
+	// No report stands on this head: it is a new head, or a check the worker
+	// reported about changed. What is left is that the head needs nothing.
+	pr, listed := s.listedPR(repo, it.Number)
+	return listed && strings.EqualFold(pr.HeadSHA, it.Head) && simpleParkHeadGreen(it, pr, now) &&
+		!s.changesRequestedSince(repo, it.Number, it.Head, rec.StallAt) && s.simpleReworkUnheld(it, now)
+}
+
+// simpleParkOtherQuestion reports that somebody else's question stands on the
+// pull request too.
+func simpleParkOtherQuestion(it StageTrackerItem) bool {
+	for _, label := range []string{ownershipLabelReviewerHandoff, ownershipLabelReviewerRecommendClose, delegatedecision.LabelNeedsOwner, gfi.SkipHumanOnly, prstage.SupersessionPendingLabel} {
+		if hasLabelFold(it.Labels, label) {
+			return true
+		}
+	}
+	return it.SentinelAlert
+}
+
+// simpleParkSentBack reports a pull request parked only by the simple
+// workflow's own needs-human on which a person asked for changes afterwards,
+// on the current head: that review is the answer the park asked for. The
+// review is read from the listing, because the merge lanes stop at the label or
+// a conflict before they record it. A question whether to close the pull
+// request, or a branch no worker can push to, is not answered by a review.
+func (s *Server) simpleParkSentBack(it StageTrackerItem, rec stagelabels.Record, now time.Time) bool {
+	if it.Kind != "pr" || it.Head == "" || it.OnHold || rec.StallAt.IsZero() ||
+		rec.StallAction != stagelabels.StallActionNeedsHuman || rec.StallReason != simpleUnmovedReason ||
+		(rec.StallOutcome != clankerLaneOutcomeUnmoved && rec.StallOutcome != clankerLaneOutcomeNoWorkNeeded) ||
+		!escalation.HasNeedsHumanLabel(it.Labels) || simpleParkOtherQuestion(it) {
+		return false
+	}
+	pr, listed := s.listedPR(s.canonicalLaneRepo(it.Repo), it.Number)
+	if !listed || !strings.EqualFold(pr.HeadSHA, it.Head) || pr.Protection == nil {
+		return false
+	}
+	f := pr.Protection
+	return f.LatestHumanReviewState == ghpkg.ReviewDecisionChangesRequested && strings.EqualFold(f.LatestHumanReviewCommit, it.Head) &&
+		f.LatestHumanReviewSubmittedAt.After(rec.StallAt) && s.simpleReworkUnheld(it, now)
+}
+
+// liftSettledSimplePark removes the needs-human simpleParkUnmoved added, when
+// simpleParkSettled or simpleParkSentBack and nobody labeled it again since. Any
+// failed read leaves the label on. It reports whether it removed the label.
+func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem, rec stagelabels.Record, store *stagelabels.Store, now time.Time) bool {
+	why := ""
+	switch {
+	case s.simpleParkSettled(it, rec, now):
+		why = "the finding is gone and the head is green"
+	case s.simpleParkSentBack(it, rec, now):
+		why = "a person asked for changes on this head"
+	default:
+		return false
+	}
+	gh := s.deps.GHClient
+	appLogin := strings.TrimSpace(gh.AppBotLogin())
+	if appLogin == "" {
+		return false
+	}
+	if _, paused := s.repoWritesPaused(it.Repo); paused {
+		return false
+	}
+	// The escalation ledger asked for the label too while it was already on,
+	// which leaves no event on GitHub's timeline. A ledger that cannot be read
+	// may hold that request, so it keeps the label on.
+	ledger, err := escalation.LoadStrict(ownershipEscalationLedgerPath)
+	if err != nil {
+		s.logger.Warn("simple workflow: settled park not lifted: the escalation ledger is unreadable", "repo", it.Repo, "number", it.Number, "error", err)
+		return false
+	}
+	if at, ok := ledger.LabelAppliedAt(it.Repo, it.Number); ok && at.After(rec.StallAt) {
+		return false
+	}
+	// Neither does a person's send-to-human: its comment is the only trace.
+	handedOff, err := gh.HasReviewLoopHandOffNotice(ctx, it.Repo, it.Number)
+	if err != nil {
+		s.logger.Warn("simple workflow: settled park not lifted: reading the comments failed", "repo", it.Repo, "number", it.Number, "error", err)
+		return false
+	}
+	if handedOff {
+		return false
+	}
+	events, err := gh.IssueTimelineSince(ctx, it.Repo, it.Number, rec.StallAt)
+	if err != nil {
+		s.logger.Warn("simple workflow: settled park not lifted: reading the timeline failed", "repo", it.Repo, "number", it.Number, "error", err)
+		return false
+	}
+	if needsHumanRelabeledByOther(events, appLogin, rec.StallAt) {
+		return false
+	}
+	if err := gh.RemoveLabel(ctx, it.Repo, it.Number, config.DefaultNeedsHumanLabel); err != nil { // writeback:solicited takes back the simple workflow's own needs-human once its finding is gone
+		s.logger.Warn("simple workflow: settled park not lifted: removing needs-human failed", "repo", it.Repo, "number", it.Number, "error", err)
+		return false
+	}
+	store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), rec.StallReason, rec.StallHead,
+		stagelabels.StallActionNeedsHumanLifted, "", rec.StallCycles, rec.StallAt)
+	if s.audit != nil {
+		s.audit.LogRecord(s.delegateHiveID(), auditStallFallbackLift, auditDetail(
+			"repo", it.Repo,
+			"number", fmt.Sprint(it.Number),
+			"head", it.Head,
+			"parked_head", rec.StallHead,
+			"why", why,
+		), "", it.Repo, it.Number)
+	}
+	s.logger.Info("simple workflow: own needs-human lifted", "why", why, "repo", it.Repo, "number", it.Number, "head", it.Head, "parked_head", rec.StallHead)
+	return true
+}

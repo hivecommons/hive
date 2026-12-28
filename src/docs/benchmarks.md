@@ -15,7 +15,7 @@ than on vendor evals. Design discussion: hivecommons/hive#17694.
 
 One record per PR per role, conforming to
 [`schema/result.schema.json`](https://github.com/hivecommons/benchmarks/blob/main/schema/result.schema.json)
-(vendored in `pkg/evidence/benchmarks/testdata/`):
+(vendored in `src/pkg/evidence/benchmarks/result.schema.json`):
 
 | Field | Source |
 |---|---|
@@ -23,7 +23,7 @@ One record per PR per role, conforming to
 | `source.hive_version`, `source.cluster` | Build version and `HIVE_CLUSTER_ID`. |
 | `agent.name`, `agent.role` (`author` / `reviewer`), `agent.harness` | Bundle `author.agent`, `author.backend`; reviewer records come from the dominant `(backend, model)` among the swarm verdicts. |
 | `model.provider`, `model.name`, `model.canonical`, `model.effort` | Bundle `author.model`. `name` is the id exactly as the harness reported it; `canonical` folds CLI spellings to one id (`claude-sonnet-5-5`, `anthropic/claude-sonnet-5.5` → `claude-sonnet-5.5`; `openai-codex/gpt-6.1-sol` → `gpt-6.1-sol`; `auto` for a runtime auto-select) and `effort` holds a stripped reasoning-effort suffix (`gemini-3.8-flash-low` → `low`). `provider` is the vendor of the canonical family, never a CLI or gateway name. Rules: `pkg/modelfamily.Resolve`. |
-| `sandbox_runtime` | Stamped on new bundles from the agent's effective crux sandbox (`podman`, `kubernetes-job`, …) or `none` when agents run in-process. Old bundles fall back to the current config. |
+| `sandbox_runtime` | Stamped on new bundles from the agent's effective crux sandbox (`podman`, `job`, …) or `none` when agents run in-process. Old bundles fall back to the current config. |
 | `task.kind` | Stamped from the agent's lane (`docs`, `security-fix`, `ci-repair`, `release`, `dependency-update`, `triage`, `refactor`); `issue-fix` when the lane gave no more specific kind and the PR's title or body claims an issue with a closing keyword (recorded at bundle start, never from `issue_closures`, which only exist for merged PRs); else `unknown`. Reviewer records are `pr-review`. |
 | `task.size` | Author records only: bundle `diff_size` — changed files, additions and deletions captured when the bundle started — exported with `bucket`, which folds additions plus deletions into the Prow size convention with XXL folded into `xl` (`xs` 0–9, `s` 10–29, `m` 30–99, `l` 100–499, `xl` 500+); reviewer records carry no size. The leaderboard requires `size.bucket` on `issue-fix` records; absent when the bundle's PR snapshot carried no diff numbers. |
 | `task.acmm_level` | `policy.acmm_level` at review time. |
@@ -87,7 +87,13 @@ spoke (/data/evidence)  --hourly POST /api/benchmarks/ingest-->  hub (/data/benc
    (`payload too large`) or a proxy in front of it refused the body. Requests
    use the same per-hive heartbeat bearer used for NPS and task-status pushes. The hub recomputes the hash
    from the authenticated hive id and rejects any record claiming a different
-   `source.hive_id`, so one spoke cannot write into another's rows. Push was
+   `source.hive_id`, so one spoke cannot write into another's rows. It also
+   rejects, one by one, records that do not match the published schema (logged
+   with the record id and failing field) and stores the rest, because one
+   invalid record would fail the site build for every hive. The spoke does not
+   resend rejected records, so a new enum value must reach the schema in
+   `hivecommons/benchmarks` and the hub's copy
+   (`src/pkg/evidence/benchmarks/result.schema.json`) before spokes emit it. Push was
    chosen over hub-pull because the hub holds no credential for spokes and
    most spoke dashboards are cluster-private. When nothing is newer than the
    watermark the spoke still POSTs an empty batch as a check-in, and the hub
@@ -134,7 +140,7 @@ An owner who does not want the hourly push, or wants to review the records first
 
 ## Code map
 
-- `pkg/evidence/benchmarks` — record types, `HiveHash`, `Convert` (bundles → records), schema golden test.
+- `pkg/evidence/benchmarks` — record types, `HiveHash`, `Convert` (bundles → records), `ValidateRecord` against the embedded copy of the published schema.
 - `pkg/dashboard/api_benchmarks.go` — export endpoint, status block, hourly pusher, Settings panel data.
 - `pkg/dashboard/benchmarks_cost.go` — `CostLookup` over the launch-cost collector (daily rollup USD + snapshot tokens).
 - `pkg/hub/benchmarks.go` — ingest, month-file store, hourly GitHub publisher, status endpoint.

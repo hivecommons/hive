@@ -470,7 +470,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .clanker-row>.admin-actions,.clanker-row>.feed-time{grid-column:1/-1}
 .clanker-av{width:28px;height:28px;border-radius:50%%;flex-shrink:0;background:var(--line-strong)}
 .clanker-main{min-width:0}
-.clanker-user{font-size:.88rem;color:var(--text);font-weight:500}
+.clanker-user{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);font-size:.88rem;color:var(--text);font-weight:500}
 .clanker-sub{font-size:.74rem;color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;word-break:break-word}
 /* #7317 item 3: per-clanker diagnostics. The last failure reads in the same
    mono sub-line voice as the rest of the row, tinted so a run of them stands
@@ -612,6 +612,10 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .effective-verdict-group.verdict-good{border-left-color:var(--cc-green)}
 .effective-verdict-group.verdict-mixed{border-left-color:var(--cc-amber,var(--text-muted))}
 .effective-verdict-group.verdict-poor{border-left-color:var(--cc-red,var(--text-muted))}
+.effective-verdict-why{color:var(--text)}
+.verdict-good .effective-verdict-why{color:var(--cc-green)}
+.verdict-mixed .effective-verdict-why{color:var(--cc-amber,var(--text-muted))}
+.verdict-poor .effective-verdict-why{color:var(--cc-red,var(--text-muted))}
 .effective-verdict-head{color:var(--text-muted);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;padding:var(--sp-1) 0}
 .effective-verdict-row{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4);justify-content:space-between;padding:var(--sp-2) 0;border-top:1px solid var(--border)}
 .effective-verdict-nums{display:flex;gap:var(--sp-4);font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:var(--fs-xs)}
@@ -697,7 +701,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .custom-css-example{box-sizing:border-box;width:100%%;margin:var(--sp-3) var(--sp-0) var(--sp-2);background:var(--surface-2);border:1px solid var(--line-strong);border-radius:var(--r);color:var(--text);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:var(--sp-3)}
 /* Compact tier badge inline next to a connected clanker's identity. */
 /* Same metrics as .clanker-status so the status and tier pills on a clanker row sit at one height. */
-.tier-badge.tier-inline{padding:3px 7px 3px 5px;font-size:var(--fs-xs);margin-left:var(--sp-3);vertical-align:middle}
+.tier-badge.tier-inline{padding:3px 7px 3px 5px;font-size:var(--fs-xs)}
 .tier-badge.tier-inline::before{width:6px;height:6px}
 /* Larger tier-badge variant used as the hero medallion on the personal Me-card
    (see below) — same canonical tier colors/dot, just sized up for a hero slot. */
@@ -1077,7 +1081,7 @@ select.admin-act{min-width:0;max-width:100%%}
 /* A clanker actively receiving a travelling task pulses its border briefly */
 @keyframes cc-landing{0%%{box-shadow:0 0 0 0 rgba(88,166,255,.5)}100%%{box-shadow:0 0 0 6px rgba(88,166,255,0)}}
 .clanker-row.cc-landing{animation:cc-landing .8s ease}
-.clanker-status{display:inline-flex;align-items:center;font-size:var(--fs-xs);font-weight:600;line-height:1;padding:3px 7px;border-radius:var(--r-pill);margin-left:var(--sp-3);border:1px solid transparent;vertical-align:middle}
+.clanker-status{display:inline-flex;align-items:center;font-size:var(--fs-xs);font-weight:600;line-height:1;padding:3px 7px;border-radius:var(--r-pill);border:1px solid transparent}
 .clanker-status.working{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .clanker-status.reviewing{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
 .clanker-status.idle{background:rgba(139,148,158,.12);color:var(--text-muted);border-color:rgba(139,148,158,.3)}
@@ -2553,8 +2557,8 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-halflife="30d" title="Each PR and run contributes 0.5^(age/30d) to the counts behind the score, so old records weigh less">30d half-life</button>
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-filter="all">All work</button>
-  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor">Contributor relays</button>
-  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive">Hive agents</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor" title="Only pull requests that came from a contributor relay's run">Contributor relays</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive" title="Only pull requests this hive's own agents opened">Hive agents</button>
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-sort="raw" title="Rank by the raw score">Raw</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-sort="adjusted" title="Rank by the score adjusted for how hard each model's tasks were">Difficulty-adjusted</button>
@@ -3488,7 +3492,8 @@ function effectiveDifficultyCell(x){
 }
 function effectiveIssueQualityCell(x){
   var m=x.issue_quality_mix;if(!m)return '—';
-  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+Number(m.unknown||0)+' unknown</div>';
+  var given=Number(m.code_given||0);
+  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+(given?given+' gave the code · ':'')+Number(m.unknown||0)+' unknown</div>';
 }
 function effectiveScoreCell(x){
   var adj=effectiveModelsSort==='adjusted';
@@ -3716,7 +3721,13 @@ function renderEffectiveVerdicts(d){
       var heading=r.heading||((r.model||'unknown')+' ('+(r.effort_label||r.effort||'unknown')+')');
       var seen=(r.model_spellings&&r.model_spellings.length>1)?('seen as: '+r.model_spellings.join(', ')):'';
       var tip=(r.configuration||'configuration unknown')+(seen?'\n'+seen:'');
-      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div>'+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
+      // The short reason in the verdict color, the same line as Governor > PRs
+      // by model; the full sentence and its numbers stay in the hover text.
+      var why=r.verdict_why||{};
+      if(why.text)tip+='\n'+why.text+(why.data?'\n'+why.data:'');
+      var whyHtml=why.short?'<div class="effective-sub effective-verdict-why"><b>'+esc(v[1])+':</b> '+esc(why.short)+'</div>':'';
+      var numbers=why.short?(r.numbers||''):(r.reason||'');
+      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span>'+whyHtml+'<div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div>'+(numbers?'<div class="effective-sub">'+esc(numbers)+'</div>':'')+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
     }).join('')+'</div>';
   });
   mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a model under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
@@ -3724,7 +3735,7 @@ function renderEffectiveVerdicts(d){
 var effectiveVerdictSeq=0;
 function loadEffectiveVerdicts(){
   var seq=++effectiveVerdictSeq;
-  fetch('/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&view=summary').then(function(r){return r.json();}).then(function(d){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts(d||{});}).catch(function(){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts({});});
+  fetch('/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+'&view=summary').then(function(r){return r.json();}).then(function(d){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts(d||{});}).catch(function(){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts({});});
 }
 function loadEffectiveModels(){
   effectiveModelsRequested=true;
@@ -6026,10 +6037,11 @@ onEl('clanker-list','change',function(e){
     return;
   }
   if(controlRole==='agent-role'){
-    var cidRole=sel.getAttribute('data-cid'),acting=sel.value||'none';
-    fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_role:acting})})
+    var cidRole=sel.getAttribute('data-cid'),picked=clankerRoleChoice(sel.value,sel.getAttribute('data-relay-key')),acting=picked.agent_role;
+    var onWhich=' - '+sel.options[sel.selectedIndex].parentNode.label;
+    fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(picked)})
       .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
-      .then(function(x){if(x.ok){toast(acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting),true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
+      .then(function(x){if(x.ok){toast((acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting))+onWhich,true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
       .catch(function(){toast('Failed to set acting role',false);opsPoll();});
     return;
   }
@@ -6289,6 +6301,13 @@ function syncAssignableAgentRoles(policy){
   });
   adminAssignableAgentRoles=out.sort();
 }
+// clankerRoleChoice turns an "Acting as" option into the request body: a
+// "relay:" option is for the relay on this card, any other for all relays.
+function clankerRoleChoice(value,relayKey){
+  var v=value||'none';
+  if(v.indexOf('relay:')!==0)return {agent_role:v};
+  return {agent_role:v.slice(6),relay_key:relayKey};
+}
 function clankerActingAsControl(c,cid){
   var current=String(c.role||'').trim().toLowerCase();
   var assigned=String(c.assigned_agent_role||'').trim().toLowerCase();
@@ -6296,11 +6315,23 @@ function clankerActingAsControl(c,cid){
   if(current&&roles.indexOf(current)<0)roles.push(current);
   if(assigned&&assigned!=='none'&&roles.indexOf(assigned)<0)roles.push(assigned);
   roles.sort();
-  var opts='<option value="unassigned"'+(!assigned?' selected':'')+'>relay decides</option>'+
-    '<option value="none"'+(assigned==='none'?' selected':'')+'>none (general work)</option>'+
-    roles.map(function(r){return '<option value="'+esc(r)+'"'+(r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  var own=!!c.relay_role_assigned,same=c.same_name_relays|0;
+  var all='<option value="unassigned"'+(!own&&!assigned?' selected':'')+'>relay decides</option>'+
+    '<option value="none"'+(!own&&assigned==='none'?' selected':'')+'>none (general work)</option>'+
+    roles.map(function(r){return '<option value="'+esc(r)+'"'+(!own&&r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  // A role for one relay is stored under the relay's name, so a relay without
+  // a name gets only the choices for all relays.
+  var one='';
+  if(c.relay_key&&same>0){
+    one='<optgroup label="'+(same>1?'These '+same+' relays (same name)':'This relay only')+'">'+
+      [['unassigned','relay decides'],['none','none (general work)']].concat(roles.map(function(r){return [r,r];})).map(function(o){
+        return '<option value="relay:'+esc(o[0])+'"'+(own&&o[0]===(assigned||'unassigned')?' selected':'')+'>'+esc(o[1])+'</option>';
+      }).join('')+'</optgroup>';
+  }
+  var opts=one+'<optgroup label="All relays of '+esc(c.github_username||'this contributor')+'">'+all+'</optgroup>';
   var tip=c.role_mismatch||'Owner assignment takes effect on the next task request and never rewrites the current in-flight task.';
-  return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-role="agent-role">'+opts+'</select>';
+  return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-relay-key="'+esc(c.relay_key||'')+'" data-role="agent-role">'+opts+'</select>'+
+    '<span class="clanker-sub">'+(!own?'all relays':(same>1?'these '+same+' relays':'this relay only'))+'</span>';
 }
 function clankerAgentRoleGrantControl(c,cid){
   var grants=(c.agent_role_grants||[]).map(function(r){return String(r||'').trim().toLowerCase();}).filter(Boolean);
@@ -6352,6 +6383,9 @@ function renderClankers(list){
   // Summaries above stay live; only the cards wait until the last form closes, or
   // until the viewer lets go of text they selected in an agent pane.
   if(el.querySelector('.op-msg-form')||ccPaneSelectionActive(el)){ccDeferredClankers=list;return;}
+  // An open menu on a card is lost when the card is redrawn, so wait for it too.
+  // typeof: some node render tests run this function without the menu code.
+  if(typeof ccMenuActive==='function'&&ccMenuActive()){ccDeferredClankers=list;return;}
   ccDeferredClankers=null;
   if(!list.length){el.innerHTML='<div class="ops-empty">No contributor agents connected right now.</div>';return;}
   if(typeof clankerView==='function'){
@@ -6384,10 +6418,13 @@ function clankerBodySections(blocks){
 // ccOpenPanes exactly as the inline code did.
 function clankerCardHTML(c){
   var user=c.github_username||c.contributor_id||'contributor agent';
-  // Row key: the data-clanker attribute and the pane's open-state key. Declared
-  // first because the pane block below reads it; a later var left it undefined
+  // Row key: the data-clanker attribute, and paneKey's fallback. Both are declared
+  // first because the pane block below reads paneKey; a later var left it undefined
   // there, so an open pane closed on every 4-second poll.
   var key=(c.github_username||c.contributor_id||'').toLowerCase();
+  // Open panels are remembered per relay: one person can have many connected.
+  // Hubs older than relay_key fall back to the person.
+  var paneKey=c.relay_key||key;
   var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
   // Trust tier is now surfaced as a compact medallion beside the identity (below),
   // so drop it from the middot sub-line to avoid duplicating the same string.
@@ -6438,7 +6475,7 @@ function clankerCardHTML(c){
   // this snapshot since #2547 and was never drawn. Plus a link that fills the
   // run-history lookup below with this login, which is where the record of
   // EVERY run (not just the last failure) lives.
-  var failLine=clankerFailureLine(c.last_failure,key);
+  var failLine=clankerFailureLine(c.last_failure,paneKey);
   var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
   // #22612: console history stays reachable after a handoff, revocation or
   // reconnect; the read itself is read-write/owner gated server-side.
@@ -6447,13 +6484,13 @@ function clankerCardHTML(c){
   // "Relay details" disclosure, whose open state survives the fleet poll
   // through ccOpenPanes like the agent pane. Run history stays visible.
   var relayBody=clankerReworkDetailLine(c)+capsLine+knowLine+interestsLine+consLink;
-  var relayKey=key+':relay';
+  var relayKey=paneKey+':relay';
   var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
   var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
   // The agent's terminal, as the relay last reported it, while a task is in
   // flight. Server-gated: the field is absent for a viewer the hub does not
   // admit, and then nothing renders — no "sign in" nag on every row.
-  var paneBlock=clankerPaneBlock(c.pane_tail,key);
+  var paneBlock=clankerPaneBlock(c.pane_tail,paneKey);
   // #2534: owner/read-write get per-contributor admin actions wired to the
   // EXISTING endpoints — set trust tier / promote (PUT /api/contributors/{id}/trust),
   // revoke (POST .../revoke), remove (DELETE .../{id}). Hidden for read viewers.
@@ -6479,7 +6516,7 @@ function clankerCardHTML(c){
     // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
     // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
     // confirm dialogs), whose open state survives the poll.
-    var menuKey=key+':menu';
+    var menuKey=paneKey+':menu';
     var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
       '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
       '<div class="clanker-menu-items">'+requeueBtn+
@@ -6662,6 +6699,19 @@ function ccPaneSelectionActive(el){
     return !!(n&&n.closest&&n.closest('.clanker-pane')&&el.contains(n));
   });
 }
+// A menu (Tier, Acting as, + grant) on a contributor card closes when the fleet
+// poll redraws the card. The browser does not say when such a menu is open, so
+// the cards wait from the last click or key on it until a choice is made or the
+// menu loses focus, or for 30 seconds when it is closed but keeps focus. Leaving
+// the menu ends the wait so the fleet filters, search and sort draw at once.
+var ccMenuTouchedAt=0;
+function ccMenuTouch(e){if(e.target&&e.target.tagName==='SELECT')ccMenuTouchedAt=Date.now();}
+function ccMenuDone(){ccMenuTouchedAt=0;}
+function ccMenuActive(){return ccMenuTouchedAt>0&&Date.now()-ccMenuTouchedAt<30000;}
+onEl('clanker-list','pointerdown',ccMenuTouch);
+onEl('clanker-list','keydown',ccMenuTouch);
+onEl('clanker-list','change',ccMenuDone);
+onEl('clanker-list','focusout',function(e){if(e.target&&e.target.tagName==='SELECT')ccMenuDone();});
 // The scroll offset of each open pane's <pre>, read just before the re-render
 // and put back after it, so a reader scrolled inside the tail stays put.
 function ccPaneScrollsRead(el){
@@ -7489,6 +7539,7 @@ function ccLookupDecisions(user){
 }
 
 var adminTokenLastPoll=0;
+var opsPollTimer;
 async function opsPoll(){
   if(adminEnabled&&Date.now()-adminTokenLastPoll>60000){adminTokenLastPoll=Date.now();adminLoadTokens();}
   try{
@@ -7530,7 +7581,8 @@ async function opsPoll(){
   try{ccLoadMine();}catch(e){console.error('contribution stats poll failed',e);}
   try{ccLoadAssignments();}catch(e){console.error('assignments poll failed',e);}
   var tab=document.getElementById('tab-ops');
-  if(tab&&tab.classList.contains('active'))setTimeout(opsPoll,4000);
+  // One loop only: every admin action calls opsPoll once more.
+  if(tab&&tab.classList.contains('active')){clearTimeout(opsPollTimer);opsPollTimer=setTimeout(opsPoll,4000);}
 }
 
 // ── Operator messages addressed to the signed-in contributor ────────────────

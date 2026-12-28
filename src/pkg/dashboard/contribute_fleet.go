@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -196,8 +198,14 @@ func (h *ContributeWSHub) RoleBreakdown() map[string]int {
 // FleetClanker is a read-only view of one connected contributor ("clanker")
 // session as the operator-facing Management & Operations tab renders it. It
 // carries only what the contributor handshake already put on the wire plus the
-// live connection timing the hub already tracks — no secrets, no new state.
+// live connection timing the hub already tracks, and RelayKey, a hash of the
+// hub's own connection ID — no secrets, no new state.
 type FleetClanker struct {
+	// RelayKey tells two relays of the same contributor apart on the page. It
+	// is a hash of the connection ID, which itself stays in the hub, so it
+	// changes when the relay reconnects.
+	RelayKey string `json:"relay_key,omitempty"`
+
 	ContributorID   string `json:"contributor_id"`
 	GitHubUsername  string `json:"github_username,omitempty"`
 	CLIBackend      string `json:"cli_backend,omitempty"`
@@ -303,7 +311,14 @@ type FleetClanker struct {
 	// AgentRoleGrants is the operator-managed grant list for privileged spoke
 	// agent roles. It is shown to owner/read-write viewers in the fleet row; the
 	// server-side mutation endpoint remains the enforcement boundary.
-	AgentRoleGrants  []string                     `json:"agent_role_grants,omitempty"`
+	AgentRoleGrants []string `json:"agent_role_grants,omitempty"`
+	// RelayRoleAssigned: the owner chose AssignedRole for this relay, not for
+	// all of the contributor's relays.
+	RelayRoleAssigned bool `json:"relay_role_assigned,omitempty"`
+	// SameNameRelays is how many of the contributor's connected relays share
+	// this relay's name, itself included; a role set for the relay applies to
+	// all of them. 0 means it has no name, so it cannot have its own role.
+	SameNameRelays   int                          `json:"same_name_relays,omitempty"`
 	OperatorMessages []ContributorOperatorMessage `json:"operator_messages,omitempty"`
 	// Protocol compares the contributor-protocol version this client DECLARED
 	// against the one this hub speaks (#2547 peer-compatibility criterion,
@@ -317,6 +332,15 @@ type FleetClanker struct {
 	// the fix-queue depth and the contributor's stage-072 PRs not yet
 	// dispatched to them. See contribute_fleet_rework.go.
 	FleetRework
+}
+
+// fleetRelayKey is the public stand-in for a connection ID.
+func fleetRelayKey(connID string) string {
+	if connID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(connID))
+	return hex.EncodeToString(sum[:8])
 }
 
 // FleetWorkItem is a read-only view of one in-flight task the fleet is working,
@@ -406,16 +430,21 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	// that helper takes h.mu.RLock and FleetSnapshot already holds it. Keep
 	// the two in step when either changes.
 	heldFix := map[string]bool{}
+	sameName := map[[2]string]int{}
 	for _, c := range h.connections {
 		c.mu.Lock()
 		for id := range c.fixTasks {
 			heldFix[id] = true
+		}
+		if c.profile != nil && c.session != "" {
+			sameName[[2]string{c.profile.ContributorID, c.session}]++
 		}
 		c.mu.Unlock()
 	}
 	for _, c := range h.connections {
 		c.mu.Lock()
 		fc := FleetClanker{
+			RelayKey:              fleetRelayKey(c.connID),
 			CLIBackend:            c.cliBackend,
 			Model:                 c.model,
 			ReasoningEffort:       c.reasoningEffort,
@@ -486,6 +515,8 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			fc.GitHubUsername = c.profile.GitHubUsername
 			fc.TrustTier = c.profile.TrustTier
 			fc.EligibleForTrusted = contributorEligibleForTrusted(c.profile)
+			fc.SameNameRelays = sameName[[2]string{c.profile.ContributorID, c.session}]
+			_, fc.RelayRoleAssigned = c.profile.RelayAgentRoles[c.session]
 			// #2677: mirror the contributor's own label interests read-only (a copy
 			// so the snapshot never aliases the live profile slice).
 			if len(c.profile.LabelInterests) > 0 {

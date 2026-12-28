@@ -136,6 +136,8 @@ const (
 	MeetingsTTSURLEnv                = "HIVE_MEETINGS_TTS_URL"
 	MeetingsTTSTokenEnv              = "HIVE_MEETINGS_TTS_TOKEN"
 	MeetingsTTSTokenFileEnv          = "HIVE_MEETINGS_TTS_TOKEN_FILE"
+	MeetingsTranscribeModelEnv       = "HIVE_MEETINGS_TRANSCRIBE_MODEL"
+	MeetingsTTSModelEnv              = "HIVE_MEETINGS_TTS_MODEL"
 	MeetingsDeliveryEnv              = "HIVE_MEETINGS_DELIVERY"
 	MeetingsVoiceOnAddressEnv        = "HIVE_MEETINGS_VOICE_ON_ADDRESS"
 	MeetingsListeningToneEnv         = "HIVE_MEETINGS_LISTENING_TONE"
@@ -188,6 +190,15 @@ type MeetingsConfig struct {
 	// TTSTokenFile is the keystore-sealed secret file holding the TTS
 	// service token (QUORUM_TTS_TOKEN_FILE). A path, never the token.
 	TTSTokenFile string `yaml:"tts_token_file,omitempty" json:"tts_token_file,omitempty"`
+	// TranscribeModel is the model the transcription service is asked to
+	// use (QUORUM_TRANSCRIBE_MODEL, hivecommons/hive#27113). Empty leaves
+	// it unset, so Quorum keeps its own default; it names the model behind
+	// an OpenAI-compatible transcribe_url gateway.
+	TranscribeModel string `yaml:"transcribe_model,omitempty" json:"transcribe_model,omitempty"`
+	// TTSModel is the model the text-to-speech service is asked to use
+	// (QUORUM_TTS_MODEL, hivecommons/hive#27113). Empty leaves it unset, so
+	// Quorum keeps its own default.
+	TTSModel string `yaml:"tts_model,omitempty" json:"tts_model,omitempty"`
 	// Delivery is where meeting output goes by default. Only "chat".
 	Delivery string `yaml:"delivery,omitempty" json:"delivery,omitempty"`
 	// VoiceOnAddress lets hive speak when the meeting addresses it by name
@@ -642,6 +653,19 @@ func MeetingsTTSURLEnvSet() bool {
 	return strings.TrimSpace(os.Getenv(MeetingsTTSURLEnv)) != ""
 }
 
+// MeetingsTranscribeModelEnvSet reports whether
+// HIVE_MEETINGS_TRANSCRIBE_MODEL is set and would therefore override
+// meetings.transcribe_model.
+func MeetingsTranscribeModelEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsTranscribeModelEnv)) != ""
+}
+
+// MeetingsTTSModelEnvSet reports whether HIVE_MEETINGS_TTS_MODEL is set and
+// would therefore override meetings.tts_model.
+func MeetingsTTSModelEnvSet() bool {
+	return strings.TrimSpace(os.Getenv(MeetingsTTSModelEnv)) != ""
+}
+
 // QuorumBinary returns the Quorum bundle or executable path.
 func (m MeetingsConfig) QuorumBinary() string {
 	return meetingsEnvString(MeetingsQuorumBinaryEnv, m.Quorum.Binary, DefaultMeetingsQuorumBinary)
@@ -709,6 +733,18 @@ func (m MeetingsConfig) TTSURLOrEmpty() string {
 // TranscribeURLOrEmpty returns the transcription service URL.
 func (m MeetingsConfig) TranscribeURLOrEmpty() string {
 	return strings.TrimRight(meetingsEnvString(MeetingsTranscribeURLEnv, m.TranscribeURL, ""), "/")
+}
+
+// TranscribeModelOrEmpty returns the transcription service model, empty when
+// Quorum keeps its own default.
+func (m MeetingsConfig) TranscribeModelOrEmpty() string {
+	return meetingsEnvString(MeetingsTranscribeModelEnv, m.TranscribeModel, "")
+}
+
+// TTSModelOrEmpty returns the TTS service model, empty when Quorum keeps its
+// own default.
+func (m MeetingsConfig) TTSModelOrEmpty() string {
+	return meetingsEnvString(MeetingsTTSModelEnv, m.TTSModel, "")
 }
 
 // DeliveryOrDefault returns the default delivery channel.

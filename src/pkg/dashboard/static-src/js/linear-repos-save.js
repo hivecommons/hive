@@ -940,6 +940,17 @@
       // the single commit point now that "Save Template" is gone).
       capturePromptTemplate();
       const templateDirty = !!_configState.promptTemplateDirty;
+      // The threshold text boxes are checked before anything is sent, and
+      // before the "No changes" exit: a box left empty or unreadable stages
+      // no change, and closing on it would look like it had been accepted. A
+      // bad ladder is refused with the two numbers that were compared.
+      if (_configState.type === 'governor') {
+        const thresholdError = governorThresholdsSaveError();
+        if (thresholdError) {
+          showToast(`Thresholds not saved: ${thresholdError}`, 'error');
+          return;
+        }
+      }
       if (Object.keys(dirty).length === 0 && !templateDirty) {
         showToast('No changes to save', 'info');
         closeConfigDialog();

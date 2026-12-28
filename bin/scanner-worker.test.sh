@@ -29,8 +29,11 @@ export HIVE_SCANNER_TOKEN=test-token
 # The claim-mechanics cases below use generic lane rows without a `source`, so
 # they opt into "every source" (an item with no source is never assumed ours,
 # so the lane-only default would drop those rows). The scanner's real default
-# is the lane-only list (cases 11 and 20, unset here); the narrowing cases
-# (13, 19g) set the list explicitly to exercise the knob.
+# is the lane-only list (cases 11 and 20, unset here) because these cases run
+# a custom HIVE_SCANNER_AGENT_CMD, and a custom launch command is the
+# operator's posture: the worker confines only its own default launch
+# (section 26). The narrowing cases (13, 19g) set the list explicitly to
+# exercise the knob.
 export HIVE_SCANNER_REST_SOURCES="*"
 # The cases below pin WHICH item a worker takes, so they walk the lane exactly
 # as it is listed. The DEFAULT (each worker walks a priority tier in its own
@@ -208,6 +211,16 @@ cat >"$stub_agent" <<'STUB'
 printf '%s\n' "$1" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
 if [[ -n "${STUB_PROMPT_DUMP:-}" ]]; then
   printf '%s\n' "$1" >"$STUB_PROMPT_DUMP"
+fi
+if [[ -n "${STUB_ENV_DUMP:-}" ]]; then
+  # The turn's environment, for the cases that prove no credential reaches
+  # the agent (both entrypoints' token names are stripped).
+  {
+    printf 'HIVE_SCANNER_TOKEN=%s\n' "${HIVE_SCANNER_TOKEN:-}"
+    printf 'HIVE_SCANNER_TOKEN_FILE=%s\n' "${HIVE_SCANNER_TOKEN_FILE:-}"
+    printf 'HIVE_REVIEWER_TOKEN=%s\n' "${HIVE_REVIEWER_TOKEN:-}"
+    printf 'HIVE_REVIEWER_TOKEN_FILE=%s\n' "${HIVE_REVIEWER_TOKEN_FILE:-}"
+  } >"$STUB_ENV_DUMP"
 fi
 if [[ -n "${STUB_OUTCOME:-}" ]]; then
   # Leave the structured outcome where the prompt says to.
@@ -879,12 +892,12 @@ fi
 rm -f "$claim_answers"
 
 # ── 11. the scanner default leaves issue_lane to the relay ──────────────────
-# hivecommons/hive#27099 review: the lane worker's agent turn has no sandbox
-# for public issue text (the relay's local mode does — the same reason
-# bin/clanker-run.sh starts the issue roles as relays), so with no
-# HIVE_SCANNER_REST_SOURCES set the scanner's default is the lane-only list:
-# the issue_lane row is left for a relay pool and the rework row is taken.
-# The hub's one-issue and one-fixer rules (not this allowlist) keep a relay
+# This suite runs a custom HIVE_SCANNER_AGENT_CMD, and a custom launch
+# command is the operator's posture: the worker confines only its own
+# default launch (section 26), so with no HIVE_SCANNER_REST_SOURCES set the
+# default here is the lane-only list (hivecommons/hive#26319) — the
+# issue_lane row is left for a relay pool and the rework row is taken. The
+# hub's one-issue and one-fixer rules (not this allowlist) keep a relay
 # and a worker from double-pulling one item once an operator widens to `*`.
 state="$(instance case11)"
 : >"$INVOCATIONS"
@@ -1161,7 +1174,7 @@ cover_turn() { # <case-dir> [VAR=value ...] - one worker turn on issue #80
 pr_creates() { grep -c '^pr create' "$gh_calls" || true; }
 lane <<'JSON'
 {"role":"scanner","lane":"issues","total":1,"items":[
-  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issues"}
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane"}
 ]}
 JSON
 
@@ -1271,7 +1284,7 @@ fi
 # 18i. A stale cover record from an earlier turn is not replayed.
 lane <<'JSON'
 {"role":"scanner","lane":"issues","total":1,"items":[
-  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issues"}
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane"}
 ]}
 JSON
 mkdir -p "$tmp/case18i/state"
@@ -1294,8 +1307,8 @@ fi
 
 # ── 19. an adjudicator worker takes the adjudication lane and delivers ───────
 # its verdict with the release. The role comes from HIVE_SCANNER_ROLE; the
-# worker claims its lane's own source (the default takes every source, and
-# the role's lane is what scopes the work).
+# worker claims its lane's own source (the unconfined default drops only
+# issue_lane; the role's lane is what scopes the work).
 adjudication_lane() {
   lane <<'JSON'
 {"role":"adjudicator","lane":"adjudication_queue","total":1,"items":[
@@ -1785,6 +1798,494 @@ if grep -q 'When Source is fix_ci or fix_review' "$tmp/case25/prompt.txt" \
 else
   bad "the fix-queue prompt branch is missing its push path: $(grep -A3 'fix_ci or fix_review' "$tmp/case25/prompt.txt" | head -4 | tr '\n' ' ')"
 fi
+
+# ── 26. the default launch confines its turns where it can ──────────────────
+# hivecommons/hive#26319: the relay's local mode sandboxes a turn on public
+# issue text with Claude Code's native OS sandbox and the lane worker's
+# one-shot launch did not, which is why the scanner's source default stayed
+# lane-only (hivecommons/hive#27099 review). The worker now launches its
+# DEFAULT turn (no HIVE_SCANNER_AGENT_CMD, claude binary, a host) with the
+# same posture `just contribute-hive claude local` gives the relay, and the
+# scanner's default widens to every source exactly where the turn is
+# confined. These cases run the real bin/agent-launch.sh against a stub
+# `claude` binary that records its argv, its environment and its cwd, with
+# stub bwrap/socat standing in for the sandbox dependencies the preflight
+# checks. HOME is pointed at a scratch directory so the launch path (git
+# hooks, XDG state) writes nothing real.
+mkdir -p "$tmp/case26/home"
+agentbin="$tmp/case26/agentbin"
+mkdir -p "$agentbin"
+cat >"$agentbin/claude" <<'STUB'
+#!/bin/bash
+# Record argv (one word per line), the launch environment and the cwd, then
+# behave like the agent stub: pull the Item line out of the -p prompt.
+printf '%s\n' "$@" >>"$CLAUDE_ARGS_FILE"
+{
+  printf 'cwd=%s\n' "$(pwd)"
+  printf 'GOCACHE=%s\n' "${GOCACHE:-}"
+  printf 'TMPDIR=%s\n' "${TMPDIR:-}"
+  printf 'HIVE_WORKSPACE_DIR=%s\n' "${HIVE_WORKSPACE_DIR:-}"
+} >>"$CLAUDE_ENV_FILE"
+prompt=""
+prev=""
+for a in "$@"; do
+  if [[ "$prev" == "-p" ]]; then prompt="$a"; break; fi
+  prev="$a"
+done
+printf '%s\n' "$prompt" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
+exit 0
+STUB
+chmod +x "$agentbin/claude"
+# The sandbox dependencies the Linux preflight names. bwrap only has to
+# succeed: the probe checks that a sandboxed no-op can run, and a stub that
+# exits 0 answers exactly the question the probe asks of the real one. The
+# failing variant answers the other question: a host where the sandbox
+# cannot run must leave the launch unconfined, not start turns that fail.
+sandboxbin="$tmp/case26/sandboxbin"
+mkdir -p "$sandboxbin"
+cp "$agentbin/claude" "$sandboxbin/claude"
+printf '#!/bin/sh\nexit 0\n' >"$sandboxbin/bwrap"
+printf '#!/bin/sh\nexit 0\n' >"$sandboxbin/socat"
+chmod +x "$sandboxbin/bwrap" "$sandboxbin/socat"
+failbin="$tmp/case26/failbin"
+mkdir -p "$failbin"
+cp "$agentbin/claude" "$failbin/claude"
+printf '#!/bin/sh\nexit 1\n' >"$failbin/bwrap"
+printf '#!/bin/sh\nexit 0\n' >"$failbin/socat"
+chmod +x "$failbin/bwrap" "$failbin/socat"
+claude_settings_json() {
+  # The value of the one --settings argument the stub recorded.
+  awk 'prev == "--settings" { print; exit } { prev = $0 }' "$1"
+}
+claude_arg_count() {
+  # How many times a word appears in the recorded argv. The -- guard keeps
+  # grep from reading a --settings/--permission-mode word as its own option.
+  grep -cxF -- "$1" "$CLAUDE_ARGS_FILE" || true
+}
+
+# 26a. confined by default: the sandbox engages, the scanner's default is
+# every source, and the turn carries the posture.
+state="$(instance case26a)"
+mkdir -p "$tmp/case26a"
+: >"$INVOCATIONS"
+reset_requests
+CLAUDE_ARGS_FILE="$tmp/case26a/args.txt" CLAUDE_ENV_FILE="$tmp/case26a/env.txt"
+export CLAUDE_ARGS_FILE CLAUDE_ENV_FILE
+: >"$CLAUDE_ARGS_FILE"; : >"$CLAUDE_ENV_FILE"
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"rework_author_owned","stage":"stage/072-returned-to-contributor"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26a/ledger" \
+  "$WORKER" run --once >"$tmp/case26a/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#91" ]]; then
+  ok "a confined worker takes the issue_lane row by default"
+else
+  bad "confined worker took '$(cat "$INVOCATIONS")', want acme/widget#91 (the issue row)"
+fi
+if grep -q 'agent sandbox on' "$tmp/case26a/state/logs/worker.log"; then
+  ok "the worker log names the sandbox posture it runs"
+else
+  bad "the worker log does not say the sandbox is on"
+fi
+if [[ "$(claude_arg_count "--permission-mode")" == "1" ]] && grep -qxF dontAsk "$CLAUDE_ARGS_FILE"; then
+  ok "the turn launches with dontAsk permissions"
+else
+  bad "the turn is not launched with --permission-mode dontAsk: $(tr '\n' ' ' <"$CLAUDE_ARGS_FILE" | head -c 200)"
+fi
+settings="$(claude_settings_json "$CLAUDE_ARGS_FILE")"
+if jq -e '.sandbox.enabled == true and .sandbox.failIfUnavailable == true' \
+    <<<"$settings" >/dev/null 2>&1 \
+  && jq -e --arg d "$state" '.sandbox.filesystem.allowWrite | index($d) != null' \
+    <<<"$settings" >/dev/null 2>&1 \
+  && jq -e --arg d "$tmp/case26/ws" '.sandbox.filesystem.allowWrite | index($d) != null' \
+    <<<"$settings" >/dev/null 2>&1; then
+  ok "the sandbox settings confine writes to the workspace and the worker state"
+else
+  bad "the sandbox settings do not name the writable roots: $settings"
+fi
+if grep -qxF -- "--add-dir" "$CLAUDE_ARGS_FILE" && grep -qxF "$state" "$CLAUDE_ARGS_FILE" \
+  && grep -qxF "$tmp/case26/ws" "$CLAUDE_ARGS_FILE"; then
+  ok "the turn grants the workspace and the worker state as working roots"
+else
+  bad "the turn is missing an --add-dir root: $(tr '\n' ' ' <"$CLAUDE_ARGS_FILE" | head -c 200)"
+fi
+if grep -qxF -- "--disallowed-tools" "$CLAUDE_ARGS_FILE" && grep -qF 'Bash(sudo:*)' "$CLAUDE_ARGS_FILE"; then
+  ok "the turn keeps the host-state command deny-list"
+else
+  bad "the turn lost the host-state deny-list"
+fi
+if [[ "$(grep -c '^cwd=' "$CLAUDE_ENV_FILE")" == "1" ]] \
+  && grep -q "^cwd=$state/agent-cwd$" "$CLAUDE_ENV_FILE"; then
+  ok "the turn starts in the worker's agent cwd"
+else
+  bad "the turn does not start in the agent cwd: $(grep '^cwd=' "$CLAUDE_ENV_FILE")"
+fi
+if grep -q "^GOCACHE=$tmp/case26/cache/go-build$" "$CLAUDE_ENV_FILE" \
+  && grep -q "^TMPDIR=$tmp/case26/cache/tmp$" "$CLAUDE_ENV_FILE" \
+  && grep -q "^HIVE_WORKSPACE_DIR=$tmp/case26/ws$" "$CLAUDE_ENV_FILE"; then
+  ok "the turn's build caches and workspace point inside the sandbox roots"
+else
+  bad "the turn's environment misses the cache redirects: $(cat "$CLAUDE_ENV_FILE")"
+fi
+if grep -qxF -- "-p" "$CLAUDE_ARGS_FILE"; then
+  ok "the turn still passes the prompt through -p"
+else
+  bad "the turn lost its -p prompt argument"
+fi
+
+# 26b. a host the sandbox cannot run on: the default stays lane-only, the
+# turn runs unconfined, and one log line names the failed probe. Linux only:
+# the dependency check and the probe are the Linux branch of the resolution.
+if [[ "$(uname -s)" == "Linux" ]]; then
+  state="$(instance case26b)"
+  mkdir -p "$tmp/case26b"
+  : >"$INVOCATIONS"
+  reset_requests
+  : >"$CLAUDE_ARGS_FILE"; : >"$CLAUDE_ENV_FILE"
+  lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"rework_author_owned","stage":"stage/072-returned-to-contributor"}
+]}
+JSON
+  env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+    HOME="$tmp/case26/home" PATH="$failbin:$PATH" \
+    HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26b/ledger" \
+    "$WORKER" run --once >"$tmp/case26b/out.log" 2>&1
+  if [[ "$(cat "$INVOCATIONS")" == "acme/widget#92" ]]; then
+    ok "a host the sandbox cannot run on leaves issue_lane to a relay"
+  else
+    bad "unconfined worker took '$(cat "$INVOCATIONS")', want acme/widget#92 (the lane-only row)"
+  fi
+  if grep -q 'agent sandbox off: a sandboxed no-op failed' "$tmp/case26b/state/logs/worker.log"; then
+    ok "one log line names the failed sandbox probe"
+  else
+    bad "the log does not name the failed probe: $(grep 'sandbox' "$tmp/case26b/state/logs/worker.log" | head -2)"
+  fi
+  if ! grep -qxF -- "--permission-mode" "$CLAUDE_ARGS_FILE" && ! grep -qxF -- "--settings" "$CLAUDE_ARGS_FILE"; then
+    ok "an unconfined turn launches with no sandbox flags"
+  else
+    bad "an unconfined turn carries sandbox flags: $(tr '\n' ' ' <"$CLAUDE_ARGS_FILE" | head -c 200)"
+  fi
+else
+  ok "failed-probe case skipped (not Linux; the probe is the Linux branch)"
+fi
+
+# 26b2. the missing dependency names itself. Only runnable where the host
+# itself has no bwrap (a host with one cannot have it un-installed from
+# under the test); CI's ubuntu runners ship without it.
+if [[ "$(uname -s)" == "Linux" ]] && ! command -v bwrap >/dev/null 2>&1; then
+  state="$(instance case26b2)"
+  mkdir -p "$tmp/case26b2"
+  : >"$INVOCATIONS"
+  reset_requests
+  : >"$CLAUDE_ARGS_FILE"; : >"$CLAUDE_ENV_FILE"
+  env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+    HOME="$tmp/case26/home" PATH="$agentbin:$PATH" \
+    HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26b2/ledger" \
+    "$WORKER" run --once >"$tmp/case26b2/out.log" 2>&1
+  if grep -q 'agent sandbox off: bwrap is not installed' "$tmp/case26b2/state/logs/worker.log"; then
+    ok "the missing sandbox dependency is named with its remedy"
+  else
+    bad "the log does not name the missing dependency: $(grep 'sandbox' "$tmp/case26b2/state/logs/worker.log" | head -2)"
+  fi
+else
+  ok "missing-dependency log skipped (not Linux, or this host has bwrap on PATH)"
+fi
+
+# 26c. the operator opts out: same posture as 26b, silently.
+state="$(instance case26c)"
+mkdir -p "$tmp/case26c"
+: >"$INVOCATIONS"
+reset_requests
+: >"$CLAUDE_ARGS_FILE"; : >"$CLAUDE_ENV_FILE"
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"rework_author_owned","stage":"stage/072-returned-to-contributor"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" HIVE_SCANNER_AGENT_SANDBOX=0 \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26c/ledger" \
+  "$WORKER" run --once >"$tmp/case26c/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#92" ]] \
+  && ! grep -qxF -- "--permission-mode" "$CLAUDE_ARGS_FILE"; then
+  ok "HIVE_SCANNER_AGENT_SANDBOX=0 keeps the launch unconfined and the default lane-only"
+else
+  bad "the opt-out did not take: took '$(cat "$INVOCATIONS")', flags: $(tr '\n' ' ' <"$CLAUDE_ARGS_FILE" | head -c 120)"
+fi
+
+# 26d. attribution keys fold into the sandbox settings: one --settings flag.
+state="$(instance case26d)"
+mkdir -p "$tmp/case26d"
+: >"$INVOCATIONS"
+reset_requests
+: >"$CLAUDE_ARGS_FILE"; : >"$CLAUDE_ENV_FILE"
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" HIVE_AGENT_STRIP_AI_COAUTHORS=1 \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26d/ledger" \
+  "$WORKER" run --once >"$tmp/case26d/out.log" 2>&1
+if [[ "$(claude_arg_count "--settings")" == "1" ]]; then
+  ok "a stripping worker passes exactly one --settings flag"
+else
+  bad "the turn passed $(claude_arg_count "--settings") --settings flags, want 1"
+fi
+settings="$(claude_settings_json "$CLAUDE_ARGS_FILE")"
+if jq -e '.sandbox.enabled == true and .includeCoAuthoredBy == false and .attribution.commit == ""' \
+    <<<"$settings" >/dev/null 2>&1; then
+  ok "the attribution keys are folded into the sandbox settings"
+else
+  bad "the folded settings lost a side: $settings"
+fi
+
+# 26e. an explicit every-source pin with no boundary warns once. The opt-out
+# forces the no-boundary state on every host (on a mac the sandbox would
+# otherwise engage with no dependency check to stop it).
+state="$(instance case26e)"
+mkdir -p "$tmp/case26e"
+: >"$INVOCATIONS"
+reset_requests
+: >"$CLAUDE_ARGS_FILE"; : >"$CLAUDE_ENV_FILE"
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"rework_author_owned","stage":"stage/072-returned-to-contributor"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD \
+  HOME="$tmp/case26/home" PATH="$agentbin:$PATH" HIVE_SCANNER_REST_SOURCES="*" \
+  HIVE_SCANNER_AGENT_SANDBOX=0 \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26e/ledger" \
+  "$WORKER" run --once >"$tmp/case26e/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#91" ]]; then
+  ok "an explicit every-source pin is honoured with no boundary"
+else
+  bad "the explicit pin was not honoured: took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q "no boundary around this worker's agent turn" "$tmp/case26e/state/logs/worker.log"; then
+  ok "the unconfined every-source pin logs one warning"
+else
+  bad "the unconfined every-source pin does not warn: $(grep -i 'boundary\|sandbox' "$tmp/case26e/state/logs/worker.log" | head -2)"
+fi
+# 26f. `serves-issues`, the launcher's question (hivecommons/hive#26319): yes
+# only when issue rows are among the sources AND the turn has a boundary.
+serves_issues() {
+  env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+    HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+    HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+    HIVE_SCANNER_WORKER_STATE="$(instance case26f)" "$@" \
+    "$WORKER" serves-issues >/dev/null 2>&1
+}
+if serves_issues; then
+  ok "serves-issues answers yes for a confined worker"
+else
+  bad "serves-issues refused a confined worker"
+fi
+for refusal in HIVE_SCANNER_AGENT_SANDBOX=0 HIVE_SCANNER_AGENT_CMD=/bin/true \
+  HIVE_SCANNER_REST_SOURCES=rework_author_owned; do
+  if serves_issues "$refusal"; then
+    bad "serves-issues answered yes with $refusal"
+  else
+    ok "serves-issues answers no with $refusal"
+  fi
+done
+
+# 26g. any role that may sit on an issue lane fails closed on issue rows
+# wherever its own turn runs behind no boundary: the narrowing is held by the
+# row's source, not the role's name (the launcher's preflight answered for its
+# own environment; this resolution can disagree — a tmux start inherits the
+# tmux server's environment, a probe can fail on a later restart).
+state="$(instance case26g)"
+mkdir -p "$tmp/case26g"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"quality","lane":"issue_lane","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"fix_review","stage":"stage/070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_ROLE=quality HIVE_SCANNER_AGENT_SANDBOX=0 \
+  HOME="$tmp/case26/home" PATH="$agentbin:$PATH" \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26g/ledger" \
+  "$WORKER" run --once >"$tmp/case26g/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#92" ]]; then
+  ok "an unconfined non-scanner issue role leaves the issue row and takes the fix row"
+else
+  bad "unconfined quality took '$(cat "$INVOCATIONS")', want acme/widget#92 (the fix row)"
+fi
+if [[ "$(count_requests POST 'acme/widget.*91')" == "0" ]]; then
+  ok "the issue row is never claimed by an unconfined non-scanner role"
+else
+  bad "the unconfined quality worker claimed the issue row"
+fi
+if [[ "$(count_requests GET 'role=quality.*sources=rework_author_owned,fix_review')" == "1" ]]; then
+  ok "the unconfined non-scanner default asks for every source except issue_lane"
+else
+  bad "the unconfined non-scanner ask did not carry the narrowed default: $(jq -r 'select(.method == "GET") | .path' "$requests" | head -1)"
+fi
+
+# 26g2. the same worker confined takes the issue row: the narrowing is the
+# boundary's, not the role's.
+state="$(instance case26g2)"
+mkdir -p "$tmp/case26g2"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"quality","lane":"issue_lane","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"fix_review","stage":"stage/070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_ROLE=quality \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26g2/ledger" \
+  "$WORKER" run --once >"$tmp/case26g2/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#91" ]]; then
+  ok "a confined non-scanner issue role takes the issue row by default"
+else
+  bad "confined quality took '$(cat "$INVOCATIONS")', want acme/widget#91 (the issue row)"
+fi
+
+# 26h. the issue turn's prompt names the role and the policy it runs: a
+# direct-invocation fleet of another issue role (HIVE_SCANNER_ROLE with
+# HIVE_SCANNER_POLICY) must not be told it is the scanner.
+state="$(instance case26h)"
+mkdir -p "$tmp/case26h"
+printf '# quality policy stub\n' >"$tmp/case26h/quality-policy.md"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"quality","lane":"issue_lane","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":94,"claim_key":"k94","source":"issue_lane"}
+]}
+JSON
+env HIVE_SCANNER_ROLE=quality HIVE_SCANNER_POLICY="$tmp/case26h/quality-policy.md" \
+  STUB_PROMPT_DUMP="$tmp/case26h/prompt.txt" STUB_OUTCOME="none" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26h/ledger" \
+  "$WORKER" run --once >"$tmp/case26h/out.log" 2>&1
+if grep -q 'You are the hive quality agent' "$tmp/case26h/prompt.txt" 2>/dev/null \
+  && grep -q "Read the quality policy at $tmp/case26h/quality-policy.md" "$tmp/case26h/prompt.txt" 2>/dev/null \
+  && ! grep -q 'You are the hive scanner agent' "$tmp/case26h/prompt.txt"; then
+  ok "the issue prompt names the role and its policy for a non-scanner role"
+else
+  bad "the issue prompt still names the scanner for quality: $(sed -n '1,4p' "$tmp/case26h/prompt.txt" 2>/dev/null)"
+fi
+
+# 26h2. with no HIVE_SCANNER_POLICY, an issue role's turn follows the role's
+# OWN policy (hivecommons/hive#26319): <role>.md, else <role>-full.md, from
+# HIVE_SCANNER_POLICY_DIR — never the scanner's under another role's name.
+mkdir -p "$tmp/case26h2/policies"
+printf '# quality\n' >"$tmp/case26h2/policies/quality.md"
+printf '# architect full\n' >"$tmp/case26h2/policies/architect-full.md"
+printf '# scanner\n' >"$tmp/case26h2/policies/scanner.md"
+for pair in quality:quality.md architect:architect-full.md; do
+  prole="${pair%%:*}" pfile="${pair#*:}"
+  state="$(instance "case26h2-$prole")"
+  : >"$INVOCATIONS"
+  reset_requests
+  lane <<JSON
+{"role":"$prole","lane":"issue_lane","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":96,"claim_key":"k96","source":"issue_lane"}
+]}
+JSON
+  rm -f "$tmp/case26h2/prompt-$prole.txt"
+  env -u HIVE_SCANNER_POLICY HIVE_SCANNER_ROLE="$prole" \
+    HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies" HIVE_SCANNER_REST_SOURCES='*' \
+    STUB_PROMPT_DUMP="$tmp/case26h2/prompt-$prole.txt" STUB_OUTCOME="none" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26h2/ledger-$prole" \
+    "$WORKER" run --once >"$tmp/case26h2/out-$prole.log" 2>&1
+  if grep -q "Read the $prole policy at $tmp/case26h2/policies/$pfile" "$tmp/case26h2/prompt-$prole.txt" 2>/dev/null; then
+    ok "the default policy for $prole is its own $pfile"
+  else
+    bad "the default policy for $prole is not $pfile: $(grep 'policy at' "$tmp/case26h2/prompt-$prole.txt" 2>/dev/null)"
+  fi
+done
+# A role with no policy of its own is never told to follow the scanner's:
+# serves-issues answers no even when confined, and its default sources drop
+# issue_lane (it keeps its pull-request rows).
+if serves_issues HIVE_SCANNER_ROLE=quality HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies"; then
+  ok "serves-issues answers yes for a confined role with its own policy"
+else
+  bad "serves-issues refused a confined quality role that has quality.md"
+fi
+if serves_issues HIVE_SCANNER_ROLE=outreach HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies"; then
+  bad "serves-issues answered yes for a role with no policy of its own"
+else
+  ok "serves-issues answers no for a role with no policy of its own"
+fi
+if serves_issues HIVE_SCANNER_ROLE=outreach HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies" \
+  HIVE_SCANNER_POLICY="$tmp/case26h2/policies/quality.md"; then
+  ok "an explicit HIVE_SCANNER_POLICY counts as the role's own"
+else
+  bad "serves-issues refused a role whose policy was named by hand"
+fi
+state="$(instance case26h2-none)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"outreach","lane":"issue_lane","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":97,"claim_key":"k97","source":"issue_lane"},
+  {"repo":"acme/widget","number":98,"claim_key":"k98","source":"fix_review","stage":"stage/070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES -u HIVE_SCANNER_POLICY \
+  HIVE_SCANNER_ROLE=outreach HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies" \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26h2/ledger-none" \
+  "$WORKER" run --once >"$tmp/case26h2/out-none.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#98" ]]; then
+  ok "a confined role with no policy of its own leaves the issue row and takes the fix row"
+else
+  bad "a role with no own policy took '$(cat "$INVOCATIONS")', want acme/widget#98 (the fix row)"
+fi
+
+# 26i. the turn inherits no credential: both entrypoints' token names are
+# stripped from the agent environment (an issue turn reads public text; the
+# reviewer one is what a machine running the farm or the launcher beside this
+# worker exports).
+state="$(instance case26i)"
+mkdir -p "$tmp/case26i"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":95,"claim_key":"k95"}
+]}
+JSON
+env HIVE_REVIEWER_TOKEN=reviewer-secret HIVE_REVIEWER_TOKEN_FILE="$tmp/case26i/reviewer-token" \
+  STUB_ENV_DUMP="$tmp/case26i/agent-env.txt" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26i/ledger" \
+  "$WORKER" run --once >"$tmp/case26i/out.log" 2>&1
+if [[ -s "$tmp/case26i/agent-env.txt" ]] \
+  && ! grep -qE '^HIVE_(SCANNER|REVIEWER)_TOKEN(FILE)?=..*' "$tmp/case26i/agent-env.txt"; then
+  ok "the agent turn runs with no scanner or reviewer token in its environment"
+else
+  bad "the agent turn inherited a credential: $(cat "$tmp/case26i/agent-env.txt" 2>/dev/null)"
+fi
+unset CLAUDE_ARGS_FILE CLAUDE_ENV_FILE
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

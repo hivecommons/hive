@@ -273,6 +273,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			}
 			continue
 		}
+		if row.FinishDraft {
+			// A relay already works the issue this draft covers.
+			if _, worked := h.draftIssueWorker(repo, row.Number); worked {
+				filtered[filterReworkClaimed]++
+				continue
+			}
+		}
 		if config.RepoMatchesAny(repo, row.Repo, cfg.Hub.DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++
 			continue
@@ -286,9 +293,15 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			continue
 		}
 		rec, hasRec := store.Get(stagelabels.Key(repo, row.Number))
-		if !hasRec {
+		// The hive's own stale draft has no stage: its lane row says what the
+		// job is, and its turns are counted in ownDraftTurns.
+		if !hasRec && (!row.FinishDraft || strings.TrimSpace(row.HeadSHA) == "") {
 			filtered[filterReworkNoRecord]++
 			continue
+		}
+		since := rec.EnteredAt
+		if !hasRec {
+			since = now.Add(-time.Duration(row.AgeMinutes) * time.Minute)
 		}
 		author := nonEmpty(strings.TrimSpace(row.Author), rec.Author)
 		own := author != "" && strings.EqualFold(author, login)
@@ -306,11 +319,11 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		// Whose turn it is (hivecommons/hive#26265), asked before a hand-out
 		// is spent on the head: the dispatch below asks again and books it.
-		if turn := h.rotationRelayVerdict(c, s.rotationReworkItem(role, repo, row.Number, author, rec.EnteredAt, row.Priority), now); turn.Withheld {
+		if turn := h.rotationRelayVerdict(c, s.rotationReworkItem(role, repo, row.Number, author, since, row.Priority), now); turn.Withheld {
 			filtered[turn.Reason]++
 			continue
 		}
-		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.NudgeHead)
+		head := nonEmpty(strings.TrimSpace(row.HeadSHA), rec.TakeoverClock().Head)
 		if h.simpleWorkflow() {
 			rec.ReworkRequeue = h.simpleCountSinceDecision(stagelabels.Key(repo, row.Number), rec.ReworkRequeue)
 		}
@@ -318,14 +331,14 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[why]++
 			continue
 		}
-		if laneReworkRecentlyDropped(rec.ReworkRequeue, head, now) {
+		if laneReworkRecentlyDropped(rec.ReworkRequeue, head, now) || s.ownDraftTurns().recentlyDropped(s.canonicalLaneRepo(repo), row.Number, head, now) {
 			filtered[filterReworkCooldown]++
 			continue
 		}
 		checks, asks := automerge.ReasonDiagnosis(rec.Reason)
 		item := fixqueue.Item{
 			Repo: repo, Number: row.Number, HeadSHA: head, Title: row.Title, URL: row.URL,
-			OpenedAt: rec.EnteredAt,
+			OpenedAt: since,
 			Cause:    fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
 			Summary:  strings.Join(append(checks, asks...), "; "),
 			Author:   author,
@@ -333,6 +346,8 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		// A parked row's recorded reason is the person's question, never the
 		// worker's job.
 		switch {
+		case row.FinishDraft:
+			item.Cause, item.Summary = fixqueue.Cause{Signature: finishDraftReason}, finishDraftAsk
 		case row.RebaseOnly:
 			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
 		case row.CIOnly:
@@ -364,7 +379,11 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[filterReworkNoLongerOffered]++
 			continue
 		}
-		if why := h.takeLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now); why != "" {
+		if !hasRec {
+			// The lane's re-check above holds a draft's turn limit and idle
+			// clock; booking restarts the clock.
+			s.simpleBookOwnDraftTurn(repo, row.Number, head, now)
+		} else if why := h.takeLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now); why != "" {
 			filtered[why]++
 			continue
 		}
@@ -374,14 +393,18 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		h.rememberFixOwner("", item.Key())
 		h.logger.Info("[contribute-ws] lane rework queued for an idle relay",
-			"username", login, "role", role, "pr", item.Key(), "author", author, "head", shortSHA(head), "reason", rec.Reason)
+			"username", login, "role", role, "pr", item.Key(), "author", author, "head", shortSHA(head), "reason", item.Cause.Signature)
 		// The ordinary boundary dispatch decides from here: push access,
 		// the one-fixer rule against the lane's claims, the PR's live state.
 		msg, _ := h.dispatchFixesHeld([]*ContributorConnection{c}, true)
 		if !h.fixQueueHolds(item.Key()) {
 			// The dispatch dropped the row (its conflict cleared, its head
 			// moved, it closed): no worker got it.
-			h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
+			if !hasRec {
+				s.ownDraftTurns().unbook(s.canonicalLaneRepo(repo), row.Number, head, now)
+			} else {
+				h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
+			}
 		}
 		if msg != nil {
 			return msg, nil
@@ -513,6 +536,41 @@ func (h *ContributeWSHub) fixQueueHolds(key string) bool {
 	for _, d := range sched.InFlight("") {
 		for _, it := range d.Items {
 			if it.Key() == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fixHandoutGrace is how long a pull request in the fix queue counts as a
+// hand-out under way. Past it nobody is coming for it, and the loop guard may
+// ask a person. Relays ask for work every few seconds, so a hand-out that can be
+// taken is taken well inside it.
+const fixHandoutGrace = 10 * time.Minute
+
+// fixHandoutOpen reports whether repo#number is on its way to a relay: it waits
+// in the fix queue, or it was handed out after now, which a pass that started
+// earlier passes in. A worker turn is booked before either
+// (takeLaneReworkHandout), so a turn in this state is counted and not yet had.
+// The queue is read before the tasks: a pull request that moves from one to the
+// other between the two reads is still seen.
+func (h *ContributeWSHub) fixHandoutOpen(repo string, number int, now time.Time) bool {
+	if h == nil || number <= 0 {
+		return false
+	}
+	sched := h.fixQueue()
+	for _, it := range sched.Queued("") {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) && now.Sub(it.EnqueuedAt) <= fixHandoutGrace {
+			return true
+		}
+	}
+	for _, d := range sched.InFlight("") {
+		if !d.At.After(now) {
+			continue // liveFixDispatchFor judges it
+		}
+		for _, it := range d.Items {
+			if it.Number == number && sameLaneRepo(it.Repo, repo) {
 				return true
 			}
 		}

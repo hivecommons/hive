@@ -750,8 +750,8 @@ type StageAdoptionConfig struct {
 	// admin or maintain on the repository (hivecommons/hive#14524):
 	// AdoptionMaintainerPolicyAdopt (default) ignores the role — a
 	// clanker PR whose hive disconnected is adopted like any other;
-	// AdoptionMaintainerPolicyAsk never adopts on its own but parks the
-	// question with the owner (an Adopt action in the activity monitor);
+	// AdoptionMaintainerPolicyAsk puts the question to the owner first (an
+	// Adopt action on the row) and adopts when it goes unanswered (#27329);
 	// AdoptionMaintainerPolicyNever is the pre-#14524 rule: the hive never
 	// takes a maintainer's PR over and releases any adoption of one.
 	MaintainerPolicy string `yaml:"maintainer_policy,omitempty"`

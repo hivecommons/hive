@@ -60,6 +60,9 @@ type Client struct {
 	// blocked sweep read from a comment marker (blockedReasonFor,
 	// hivecommons/hive#26504). Zero value ready.
 	blockedOutsideReasons sync.Map
+	// blockedScans records which blocked issues the sweep has read the
+	// comments of since the process started (issue_blocked_unread.go).
+	blockedScans blockedScanMemory
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
@@ -153,9 +156,9 @@ type Client struct {
 	// the config (nil = package default; see SetNeverClaimLabels).
 	neverClaimMu     sync.RWMutex
 	neverClaimLabels []string
-	// contributorGraceNanos is governor.claims.contributor_grace_s as a
-	// duration in nanoseconds (0 = off; see SetContributorGrace).
+	// governor.claims.contributor_grace_s (0 = off) and the guard answers it gave.
 	contributorGraceNanos atomic.Int64
+	graceAnswers          graceAnswerCache
 	// filedForHelpReleaseNanos is project.filed_for_help_release_after
 	// (hivecommons/hive#23105): 0 keeps the filed-for-help binding, > 0 is
 	// the age after which the filer may claim, < 0 is "off" (see
@@ -1578,9 +1581,9 @@ type PullRequest struct {
 	HiveTool        string `json:"hive_tool,omitempty"`
 	HiveToolVersion string `json:"hive_tool_version,omitempty"`
 	HiveVersion     string `json:"hive_version,omitempty"`
-	// IssueQuality is the coarse specification grade ("specified", "partial",
-	// "bare") of the issue this PR addresses, recorded at claim/enumeration
-	// time (#24046).
+	// IssueQuality is the coarse specification grade ("code_given",
+	// "specified", "partial", "bare") of the issue this PR addresses,
+	// recorded at claim/enumeration time (#24046).
 	IssueQuality string `json:"issue_quality,omitempty"`
 	// ReviewModel, ReviewHarnessName, ReviewHarnessVersion, ReviewHiveVersion
 	// record the reviewer model, harness and hive version from the PR's
@@ -1887,8 +1890,12 @@ type PRReworkStats struct {
 	TimeToMergeMinutes  int       `json:"time_to_merge_minutes,omitempty"`
 	FirstReviewAt       time.Time `json:"first_review_at,omitempty"`
 	FirstPass           bool      `json:"first_pass,omitempty"`
-	FixerModels         []string  `json:"fixer_models,omitempty"`
-	FixerBackends       []string  `json:"fixer_backends,omitempty"`
+	// FirstPassChecked marks a FirstPass that also counted the fixes made
+	// before the first review. Results stored earlier lack it, and
+	// recheckStoredFirstPass checks them again.
+	FirstPassChecked bool     `json:"first_pass_checked,omitempty"`
+	FixerModels      []string `json:"fixer_models,omitempty"`
+	FixerBackends    []string `json:"fixer_backends,omitempty"`
 	// FixCommitAuthors lists the distinct author classes ("contributor",
 	// "hive_fixer", "maintainer") that pushed fix commits after the first
 	// review (#24046).
@@ -3994,6 +4001,10 @@ func isMetaCheck(name string) bool {
 // names, e.g. "Test (chromium, shard 1)", "Test (chromium, shard 2/4)".
 var chromiumShardCheckRE = regexp.MustCompile(`(?i)^test \(chromium,\s*shard`)
 
+// advisoryMutationCheckPrefix is the lower-cased start of the advisory
+// mutation job's display name.
+const advisoryMutationCheckPrefix = "mutation score"
+
 // isIgnorableCICheck reports check runs this project's standing merge policy
 // treats as non-required: it is the superset used to decide whether a
 // check-run's COMPLETED CONCLUSION (not just its presence) is allowed to
@@ -4035,6 +4046,15 @@ func isIgnorableCICheck(name string) bool {
 		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
+		return true
+	}
+	// The same advisory mutation job under its display name, "Mutation score
+	// of changed files": continue-on-error, and cancelled by its own
+	// timeout-minutes on head after head. Read as red, an approved pull
+	// request with every other check green was sent back to "make CI green"
+	// and sat at fix owed for most of a day (hivecommons/docs#975,
+	// hivecommons/hive#27321).
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(name)), advisoryMutationCheckPrefix) {
 		return true
 	}
 	// A check whose name ends in "(report only)" says it never gates a merge:

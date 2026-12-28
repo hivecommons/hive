@@ -116,3 +116,29 @@ func TestPRModelSummaryVerdictWhyBaselineUnavailable(t *testing.T) {
 		t.Fatalf("why = %+v, want baseline_unavailable", w)
 	}
 }
+
+// A row above the baseline's lowest that is Mixed only because of its larger
+// sample says so, with the low bound it did not beat (#27459).
+func TestPRModelSummaryVerdictWhyLargerSampleAlone(t *testing.T) {
+	now := time.Now().UTC()
+	four := []string{"a1", "a2", "a3", "a4"}
+	prs := breadthPRs("big-model", "org/a", 1, 300, 210, four, now)
+	prs = append(prs, breadthPRs("rest-model", "org/a", 1000, 60, 42, four, now)...)
+	got, _ := breadthSummary(t, prs, now)
+
+	big := breadthRow(t, got, "big-model")
+	w := big.VerdictWhy
+	if big.Verdict != prModelVerdictMixed || w.Code != prModelWhyMixedOverlap || w.ScoreInterval[0] <= w.BaselineInterval[0] {
+		t.Fatalf("big-model = %s, why %+v, want mixed with a low end above the baseline's", big.Verdict, w)
+	}
+	if want := "Not clearly better than the baseline yet: its lead could come from its larger sample alone."; w.Text != want {
+		t.Errorf("text = %q, want %q", w.Text, want)
+	}
+	low, _, _ := prModelSummaryCounts{merged: 360, firstPass: 252}.interval()
+	if want := fmt.Sprintf("lowest likely score %.3f not above %.3f, the baseline's lowest at the sample size of all models together", w.ScoreInterval[0], low); !strings.Contains(w.Data, want) {
+		t.Errorf("data = %q, want it to contain %q", w.Data, want)
+	}
+	if rest := breadthRow(t, got, "rest-model").VerdictWhy; strings.Contains(rest.Text+rest.Data, "sample") {
+		t.Errorf("rest-model why = %+v, want no larger-sample note", rest)
+	}
+}

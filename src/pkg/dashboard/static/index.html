@@ -1584,6 +1584,7 @@
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
     #activity-monitor-section { --ham-sticky-bar-h: 36px; }
     #activity-monitor-section { overflow-anchor: none; }
+    html.ham-view-pinned { overflow-anchor: none; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
     :root {
       --ham-tab-w: 30px;
@@ -2668,6 +2669,8 @@
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
     .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+    .ham-pr-group-issue > .ham-simple-why { order: 2; flex: 1 1 100%; }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-toast-more { font-size: var(--fs-xs); }
@@ -2679,7 +2682,7 @@
     .ham-pr-group > .ham-train-head { align-items: center; margin-top: 0; padding: 0; font-size: var(--fs-sm); }
     .ham-pr-group > .ham-train-head .ham-pr-ref { font-size: inherit; color: inherit; vertical-align: bottom; }
     .ham-pr-group > .ham-strip-row { position: relative; }
-    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-simple-why::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
     .ham-pr-group > .ham-train-head::before { top: 50%; }
     .ham-pr-group-issue::before { top: 0; bottom: 0; }
     .ham-pr-group-issue:last-child::before { bottom: 50%; }
@@ -2894,6 +2897,10 @@
     .gov-pr-verdict-secondary, .gov-pr-verdict-marker { font-size:var(--fs-xs); }
     .gov-pr-verdict-low-sample { color:var(--muted); }
     .gov-pr-verdict-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+    .gov-pr-verdict-why { white-space:normal; color:var(--text); }
+    .verdict-good .gov-pr-verdict-why { color:var(--green); }
+    .verdict-mixed .gov-pr-verdict-why { color:var(--amber); }
+    .verdict-poor .gov-pr-verdict-why { color:var(--red); }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -19282,6 +19289,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     let _ocSummaryTailing = true;
     let _ocSummaryScrollTop = null;
+    // The summary's height-persisting observer must survive across full
+    // redraws of the detail pane as ONE instance: ocRenderAgentDetail()
+    // rebuilds #oc-summary-scroll via innerHTML on every full redraw, and an
+    // observer created per redraw is never disconnected, so a long-lived tab
+    // accumulated one (and its detached target) per redraw (#27352).
+    let _ocSummaryResizeObserver = null;
+    function ocBindSummaryResize(summaryEl) {
+      if (typeof ResizeObserver === 'undefined') return;
+      if (!_ocSummaryResizeObserver) {
+        _ocSummaryResizeObserver = new ResizeObserver(entries => {
+          for (const entry of entries) {
+            const el = entry.target;
+            localStorage.setItem('hive-oc-summary-height', el.style.height || el.offsetHeight + 'px');
+          }
+        });
+      } else {
+        // The previous redraw's element is gone; stop watching it before
+        // taking the new one so the observer's target list stays bounded.
+        _ocSummaryResizeObserver.disconnect();
+      }
+      _ocSummaryResizeObserver.observe(summaryEl);
+    }
 
     // One human-readable sentence answering WHO paused this agent, WHY and
     // WHEN — e.g. "paused by bketelsen via dashboard, 3d ago" or
@@ -19658,10 +19687,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (summaryEl) {
         const savedHeight = localStorage.getItem('hive-oc-summary-height');
         if (savedHeight) summaryEl.style.height = savedHeight;
-        const resizeObs = new ResizeObserver(() => {
-          localStorage.setItem('hive-oc-summary-height', summaryEl.style.height || summaryEl.offsetHeight + 'px');
-        });
-        resizeObs.observe(summaryEl);
+        ocBindSummaryResize(summaryEl);
         if (_ocSummaryTailing) {
           summaryEl.scrollTop = summaryEl.scrollHeight;
         } else if (_ocSummaryScrollTop !== null) {
@@ -19828,6 +19854,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // 'info' (shown, not enforced) or '' (nothing to show).
     function roleCadenceState(c) {
       if (!c || !c.mode) return '';
+      // The cadence lane's own minimum holds a role no cadence paces, so it
+      // is a wait whether or not the class is enforced or a cadence is set.
+      if (c.refusal === 'cadence_lane_min_interval') return 'waiting';
       if (c.enforced !== true) return c.cadence ? 'info' : '';
       if (c.refusal === 'governor_paused') return 'paused';
       if (c.refusal === 'governor_cadence') return 'waiting';
@@ -19841,7 +19870,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!state) return '';
       if (state === 'paused') return 'paused by governor in ' + c.mode;
       if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
-      const base = c.cadence + ' in ' + c.mode;
+      const base = c.refusal === 'cadence_lane_min_interval' ? 'lane minimum' : c.cadence + ' in ' + c.mode;
       if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
       if (state === 'due') return base + ' · due now';
       return base + ' · not enforced';
@@ -29950,7 +29979,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_CHEVRON_SHORT = {
       'waits for merge train slot': 'Waiting', 'released to agents': 'Released', 'claim released': 'Released', 'hive is deciding': 'Deciding',
       'decision not applied': 'Not applied', 'owner must decide': 'Decide', 'owner must choose an option': 'Choose', 'Queued for merge': 'Queued',
-      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting',
+      'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting', 'asks a person': 'Asks', 're-running a check': 'Re-running',
       'Hive deciding…': 'Deciding', 'Asking the hive…': 'Asking…', 'Hive deciding each PR…': 'Deciding', 'Hive deciding again…': 'Deciding', 'Releasing claim…': 'Releasing…', 'Releasing hold…': 'Releasing…',
     };
     // Pure: what a narrow chevron shows instead of `words`; '' when they have no
@@ -30076,7 +30105,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
       if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
-      if (w.idle !== 'no-push') return draft + 'Waiting for a worker: no one is working on this.' + last;
+      // The server names who or what it waits for (work.waiting_for); without
+      // a name the general sentence stands.
+      const forWhat = String(w.waiting_for || '').trim().replace(/\.$/, '');
+      if (w.idle !== 'no-push') return draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + last;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
       return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
@@ -32011,6 +32043,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_RELEASE = 'claim:release';
     const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
     const STAGE_TRACKER_SIMPLE_WHY_MAX = 90;
+    const STAGE_TRACKER_SIMPLE_WHY_LINE_MAX = 160;
+    // The approvals after which the hive merges the pull request.
+    const STAGE_TRACKER_SIMPLE_MERGES = ['decide:approve', 'decide:queue-merge', 'decide:merge-now'];
     const STAGE_TRACKER_SIMPLE_TRAIN_MIN = 2;
     const STAGE_TRACKER_SIMPLE_DATE_CHARS = 10;
 
@@ -32107,6 +32142,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // A PR parked at 085 on the filed-for-help issue its own agent filed
     // names the park on the chevron (hivecommons/hive#26992).
     const STAGE_TRACKER_SIMPLE_FILED_FOR_HELP = 'filed for help';
+    // The facts these two columns say on the chevron itself. "passed" is an
+    // approval; "asks a person" a verdict that left the decision to one.
+    const STAGE_TRACKER_SIMPLE_SAID = { Review: [STAGE_TRACKER_SIMPLE_PASSED, STAGE_TRACKER_SIMPLE_FILED_FOR_HELP, 'asks a person'], CI: ['re-running a check'] };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
     // What a chevron nobody is on reads in place of its stage name. The stage
     // itself (simple.stage, the filters, the counts) keeps its name.
@@ -32126,9 +32164,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   PR waiting            nobody is
     //   PR · hold, PR · blocked
     //   CI · 13/30
+    //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          somebody is reviewing, or the server does not say
     //   Review waiting        nobody is, and the review is not finished
-    //   Review · passed
+    //   Review · passed       the review approved
+    //   Review · asks a person  the review left the decision to a person
     //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
@@ -32154,15 +32194,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
       else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
-      else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && (fact === STAGE_TRACKER_SIMPLE_PASSED || fact === STAGE_TRACKER_SIMPLE_FILED_FOR_HELP)) said = fact;
+      else if ((STAGE_TRACKER_SIMPLE_SAID[stage] || []).indexOf(fact) >= 0) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
-    function stageTrackerSimpleClip(text) {
+    function stageTrackerSimpleClip(text, max) {
+      const most = max || STAGE_TRACKER_SIMPLE_WHY_MAX;
       const t = String(text || '').replace(/\s+/g, ' ').replace(/^@[\w-]+[,:]?\s+/, '').trim();
-      return t.length > STAGE_TRACKER_SIMPLE_WHY_MAX ? t.slice(0, STAGE_TRACKER_SIMPLE_WHY_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+      return t.length > most ? t.slice(0, most - 1).replace(/\s+\S*$/, '') + '…' : t;
     }
 
     // ---- age ----
@@ -32201,9 +32242,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return esc(text).replace(/(^|[\s(])((?:[\w.-]+\/[\w.-]+)?)#(\d+)\b/g, (all, lead, repo, number) => (base
         ? `${lead}<a class="ham-ref" href="${esc(base[1] + '/' + (repo || item.repo) + '/issues/' + number)}" target="_blank" rel="noopener">${repo}#${number}</a>` : all));
     }
+    // Whose answer the row waits for when it is not the reader's, else ''. A
+    // reader the page cannot name on GitHub is asked: hiding the question from
+    // the person it is for is worse than showing it to one more.
+    function stageTrackerSimpleWaitsFor(state) {
+      const who = String(state.waits_for || '');
+      const me = String((typeof window !== 'undefined' && window._hiveGitHubLogin) || '');
+      return me && who.toLowerCase() !== me.toLowerCase() ? who : '';
+    }
+    // Pure: what the row wants, in the words of its own buttons.
+    function stageTrackerSimpleAskWord(state) {
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return 'You: release the claim';
+      return state.approve && state.send_back && !state.answer ? 'You: approve or send back' : 'You: decide';
+    }
     // The only pill of a Simple row, and its buttons. They come and go
     // together: a decision nobody can press would say nothing. "Approve" is
-    // drawn where approving moves the item.
+    // drawn where approving moves the item, "Send back" where somebody can
+    // carry the note. The first button is filled, the others are outlined.
     function stageTrackerSimpleMarkerHtml(subject, state) {
       const why = esc(stageTrackerSimpleClip(state.why));
       // Why it is blocked stands beside the pill; the answer slot below shows
@@ -32212,13 +32267,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>${reason}`;
       if (!state.needs_decision) return '';
       const ref = stageTrackerRefOf(subject);
-      const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
-      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>`;
+      const other = stageTrackerSimpleWaitsFor(state);
+      if (other) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc('Waiting for ' + other)}</span>`;
+      const button = ([id, label], i) => `<button type="button" class="ham-lead-act ham-simple-act${i ? ' ham-act-secondary' : ''}" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(stageTrackerSimpleAskWord(state))}</span>`;
       // The hive answered and could not decide: its sentence, and what the
       // owner can do. "Let hive decide" would only repeat the answer.
-      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => button(a.id, a.label)).join('')}`;
-      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button(state.approve, 'Release');
-      return `${pill}${reason}${state.approve ? button(state.approve, 'Approve') : ''}${button('decide:delegate', 'Let hive decide')}`;
+      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button([state.approve, 'Release'], 0);
+      const approve = subject.kind === 'pr' && STAGE_TRACKER_SIMPLE_MERGES.indexOf(state.approve) >= 0 ? 'Approve and merge' : 'Approve';
+      const offers = [state.approve && [state.approve, approve], state.send_back && ['decide:direction', 'Send back'], ['decide:delegate', 'Let hive decide']].filter(Boolean);
+      return `${pill}${reason}${offers.map(button).join('')}`;
+    }
+    // The line under the title that says why the reader is asked, without the
+    // server's own lead-in; the full text is its tooltip. None where the reason
+    // already stands beside the pill (blocked, or the hive's answer).
+    function stageTrackerSimpleWhyHtml(subject, state) {
+      if (!state.needs_decision || state.marker || state.blocked || state.answer || !state.why || stageTrackerSimpleWaitsFor(state)) return '';
+      const said = String(state.why).replace(/^A reviewer handed this to a person: /, '').replace(/^[\w-]+ requires human: /, '');
+      return `<p class="ham-simple-why" title="${esc(state.why)}">Why you: ${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(said, STAGE_TRACKER_SIMPLE_WHY_LINE_MAX), subject)}</p>`;
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -32292,6 +32359,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(state.own ? item : subject, state) + notes)}</div>
+        ${stageTrackerSimpleWhyHtml(state.own ? item : subject, state)}
         ${stageTrackerSimpleStripRowHtml(item, subject, state, stageTrackerSimpleTrain(item, stages), key, open, nowMs)}
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;
@@ -35231,6 +35299,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<li class="ham-sub ham-pr-group-issue" tabindex="-1" data-ham-sub-key="${esc(stageTrackerItemKey(item))}"${state.own ? ' data-ham-own="1"' : ''}>
           ${stageTrackerRowToolsHtml(item)}
           <div class="ham-row-head">${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
+          ${state.own ? stageTrackerSimpleWhyHtml(item, state) : ''}
           ${stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
         </li>`;
     }
@@ -35249,6 +35318,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row ham-simple ham-pr-group${ctx.simpleTrain || ''}" role="group" aria-label="${esc('Pull request #' + number + ' ' + says)}" tabindex="0" data-ham-kind="pr" data-ham-repo="${esc(subject.repo || '')}" data-ham-stage="${Number(subject.stage) || 0}" data-ham-prs="${esc(stageTrackerPRKey(subject.repo, number))}">
         ${stageTrackerPRGroupToolsHtml(subject, starred, stageTrackerItemStarred(subject, ctx.starred))}
         <div class="ham-row-head ham-train-head"><span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
+        ${stageTrackerSimpleWhyHtml(subject, state)}
         ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
         <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>
         ${open ? stageTrackerSimpleDetailHtml(subject, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(subject, hamNotesCtx(subject))}
@@ -36609,6 +36679,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
         if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (firstLoad) stageTrackerApplyUrlFilter();
+        if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -41881,6 +41952,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // PR read as "closed" before the merge fact landed — still flips
       // false → true and celebrates (hivecommons/hive#16658).
       closed.forEach(k => { _stageTrackerClosedNoted[k] = true; delete _stageTrackerPRLast[k]; });
+      // Only a close still to be explained reads the last item. Merged is
+      // final and a close is noted once, so drop those rows here: kept, they
+      // pile up one whole item per merge for the life of the tab (#27352).
+      for (const k of Object.keys(_stageTrackerPRLast)) if (next[k] === true || _stageTrackerClosedNoted[k]) delete _stageTrackerPRLast[k];
       _stageTrackerMergeState = next;
       // A merged PR is no longer in this payload, so its last host survives.
       if (typeof stageTrackerPRHosts === 'function') Object.assign(_stageTrackerPRHost, stageTrackerPRHosts(d));
@@ -41926,8 +42001,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var _stageTrackerMergingHoldMs = STAGE_TRACKER_MERGING_HOLD_DEFAULT_MS;
     var _stageTrackerMergingHold = {};
     var _stageTrackerPRItems = {};
-    // PR key → the last item ever seen for it (survives the payload
-    // dropping it: the closed toast's reason, the hold's row).
+    // PR key → the last item seen for it (survives the payload dropping it,
+    // for the closed toast's reason) until the PR is merged or noted closed.
     var _stageTrackerPRLast = {};
     var _stageTrackerClosedNoted = {};
     var _stageTrackerMergingHoldTimer = 0;
@@ -48097,7 +48172,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Query-string suffix for /api/governor/pr-models; empty when nothing is set.
     function governorPRModelsSampleQuery() {
       const s = govPRModelsSample;
-      return (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '')
+      return governorPRModelsSourceQuery() + (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '')
         + (s.rankBy !== 'success' ? `&rank_by=${s.rankBy}` : '')
         + (s.halfLife === 'off' ? '&half_life=0' : (s.halfLife ? `&half_life=${s.halfLife}` : ''));
     }
@@ -48179,7 +48254,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const groupButtons = [['model', 'collapse', 'One row per model: every effort and run configuration rolled up'], ['model_effort_config', 'split', 'One row per model, reasoning effort and run configuration']].map(([v, label, help]) => `<button type="button" class="${s.group === v ? 'active' : ''}" aria-pressed="${s.group === v}" data-action="setGovernorPRModelsGroupBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
       const rankButtons = [['success', 'success', 'Rank by the composite success score'], ['quality', 'quality', 'Success times one minus the Wilson upper bounds of the maintainer-edit and 14-day revert rates'], ['cost', 'cost', 'Success divided by tokens per merged PR; rows with unknown usage stay unranked']].map(([v, label, help]) => `<button type="button" class="${s.rankBy === v ? 'active' : ''}" aria-pressed="${s.rankBy === v}" data-action="setGovernorPRModelsRankBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
       const halfLifeButtons = [['', 'default', 'Follow the hive\'s saved recency half-life default'], ['off', 'off', 'No recency weighting: every PR and run counts equally'], ...GOV_PR_MODELS_HALF_LIVES.map(v => [v, v, `Each PR and run contributes 0.5^(age/${v}) to the counts behind the score`])].map(([v, label, help]) => `<button type="button" class="${s.halfLife === v ? 'active' : ''}" aria-pressed="${s.halfLife === v}" data-action="setGovernorPRModelsHalfLife" data-arg0="${v}" title="${help}">${label === 'default' ? 'half-life default' : (label === 'off' ? 'half-life off' : `half-life ${label}`)}</button>`).join('');
-      return `<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Minimum sample and grouping">
+      return `${governorPRModelsSourceHtml()}<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Minimum sample and grouping">
         <label>min sample <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorPRModelsMinSample" data-arg-types="v" aria-label="Minimum sample">${opts}</select></label>${customInput}
         <span class="gov-pr-models-sample-group" role="group" aria-label="Sample basis">${basisButtons}</span>
         <span class="gov-pr-models-sample-group" role="group" aria-label="Rows">${groupButtons}</span>
@@ -48206,7 +48281,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // model (one row per canonical model, #24297) is Good, Mixed, Poor or Not enough data against this
     // hive's baseline, with a one-line reason and at most five numbers. The
     // server computes it (GET /api/governor/pr-models?view=summary, which
-    // depends on the window only), so this view, Operations → Most effective
+    // depends on the window and the source below only), so this view, Operations → Most effective
     // models and MCP pr_models_read show the same verdicts. The detailed
     // table and its controls stay behind "Detailed analysis", unchanged; the
     // choice lives in the page URL (?gov_pr_view=detailed).
@@ -48242,24 +48317,79 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       },
     };
 
+    // Whose work the card counts: all work, the hive's own agents (one agent
+    // or all of them) or contributor relays. It applies to the summary and the
+    // detailed table, and stays in the page URL (?models_filter=, ?models_agent=).
+    const GOV_PR_MODEL_SOURCES = [
+      ['all', 'All work', 'Every pull request with a recorded model'],
+      ['hive', 'Hive agents', 'Only pull requests this hive’s own agents opened, so the ratings compare models on the hive’s own work'],
+      ['contributor', 'Contributor relays', 'Only pull requests that came from a contributor relay’s run'],
+    ];
+    let govPRModelsSource = (() => {
+      try {
+        const q = new URLSearchParams(window.location.search);
+        const filter = q.get('models_filter');
+        if (filter === 'hive') return { filter, agent: q.get('models_agent') || '' };
+        if (filter === 'contributor') return { filter, agent: '' };
+      } catch (_) { /* no URL: all work */ }
+      return { filter: 'all', agent: '' };
+    })();
+
+    function governorPRModelsSourceQuery() {
+      const { filter, agent } = govPRModelsSource;
+      return filter === 'all' ? '' : `&filter=${filter}${agent ? `&agent=${encodeURIComponent(agent)}` : ''}`;
+    }
+
+    function applyGovernorPRModelsSource(filter, agent) {
+      govPRModelsSource = { filter: filter === 'hive' || filter === 'contributor' ? filter : 'all', agent: filter === 'hive' ? String(agent || '') : '' };
+      try {
+        const u = new URL(window.location.href);
+        const { filter: f, agent: a } = govPRModelsSource;
+        if (f !== 'all') u.searchParams.set('models_filter', f); else u.searchParams.delete('models_filter');
+        if (a) u.searchParams.set('models_agent', a); else u.searchParams.delete('models_agent');
+        window.history.replaceState(window.history.state, '', u.toString());
+      } catch (_) { /* the view still switches */ }
+      govPRModelsData = null; // never show the previous source's table under the new button
+      renderGovernorFromLastStatus();
+      loadGovernorPRModelsSummary(true, govPRModelsWindow);
+      return loadGovernorPRModels(true, govPRModelsWindow);
+    }
+    function setGovernorPRModelsSource(filter) { return applyGovernorPRModelsSource(filter, ''); }
+    window.setGovernorPRModelsSource = setGovernorPRModelsSource;
+    function setGovernorPRModelsAgent(agent) { return applyGovernorPRModelsSource('hive', agent); }
+    window.setGovernorPRModelsAgent = setGovernorPRModelsAgent;
+
+    function governorPRModelsSourceHtml() {
+      const { filter, agent } = govPRModelsSource;
+      const buttons = GOV_PR_MODEL_SOURCES.map(([v, label, help]) => `<button type="button" class="${filter === v ? 'active' : ''}" aria-pressed="${filter === v}" data-ux-tier="beginner" data-action="setGovernorPRModelsSource" data-arg0="${v}" title="${escapeHtml(help)}">${label}</button>`).join('');
+      let agents = '';
+      if (filter === 'hive') {
+        const list = Array.isArray(govPRModelsSummaryData?.agents) ? govPRModelsSummaryData.agents : [];
+        const known = !agent || list.some(a => a.agent === agent) ? list : [{ agent, prs: 0 }, ...list];
+        agents = `<label>agent <select class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-change-action="setGovernorPRModelsAgent" data-arg-types="v" aria-label="Hive agent"><option value="">All agents</option>${known.map(a => `<option value="${escapeHtml(a.agent)}"${a.agent === agent ? ' selected' : ''}>${escapeHtml(a.agent)} (${Number(a.prs) || 0} PRs)</option>`).join('')}</select></label>`;
+      }
+      return `<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Whose work">${buttons}${agents}</div>`;
+    }
+
     async function loadGovernorPRModelsSummary(force, windowName = govPRModelsWindow) {
       const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
       if (govPRModelsSummaryLoading) return;
-      if (!force && govPRModelsSummaryData && govPRModelsSummaryData.window === requestedWindow) return;
+      const source = governorPRModelsSourceQuery();
+      if (!force && govPRModelsSummaryData && govPRModelsSummaryData.window === requestedWindow && govPRModelsSummaryData._source === source) return;
       govPRModelsSummaryLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&view=summary`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${source}&view=summary`);
         if (res.ok) {
           const data = await res.json();
-          govPRModelsSummaryData = { ...data, window: data?.window || requestedWindow };
+          govPRModelsSummaryData = { ...data, window: data?.window || requestedWindow, _source: source };
         }
       } catch (_) {
-        govPRModelsSummaryData = { window: requestedWindow, rows: [], columns: [], counts: {} };
+        govPRModelsSummaryData = { window: requestedWindow, rows: [], columns: [], counts: {}, _source: source };
       } finally {
         govPRModelsSummaryLoading = false;
         renderGovernorFromLastStatus();
       }
-      if (govPRModelsWindow !== requestedWindow) loadGovernorPRModelsSummary(true, govPRModelsWindow);
+      if (govPRModelsWindow !== requestedWindow || governorPRModelsSourceQuery() !== source) loadGovernorPRModelsSummary(true, govPRModelsWindow);
     }
 
     function setGovernorPRModelsDetailed(on) {
@@ -48333,7 +48463,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
-      return d && d.window === govPRModelsWindow ? d : null;
+      return d && d.window === govPRModelsWindow && (d._source || '') === governorPRModelsSourceQuery() ? d : null;
     }
 
     function governorPRModelsSummaryBaselineHtml(d) {
@@ -48345,6 +48475,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function governorPRModelsSummaryHtml() {
+      return governorPRModelsSourceHtml() + governorPRModelsVerdictsHtml();
+    }
+
+    function governorPRModelsVerdictsHtml() {
       const d = governorPRModelsSummaryCurrent();
       if (!d) return '<div class="gov-pr-models-empty">Loading verdicts…</div>';
       const rows = Array.isArray(d.rows) ? d.rows : [];
@@ -48375,18 +48509,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // numbers that decided it, before the summary of its numbers.
           const why = governorPRModelVerdictWhyText(r);
           const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${why ? `${why}\n` : ''}${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          // The short reason is always visible; the numbers that decided it
+          // stay in the tooltip and the screen-reader text.
+          const short = (r.verdict_why && r.verdict_why.short) || '';
+          const whyHtml = short
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
+            : '';
+          const reasonHtml = short
+            ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
+            : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div></div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
+      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}${d.filter === 'hive' ? '' : '; one that rests on a single contributor is never listed as Good'}.`;
+      const baselineNote = 'Each model is compared with how the other models did in the same repos over the same period (the baseline). Failed and rework runs are compared across the whole hive, not per repo. Some repos are stricter than others, so a rate like “70% on the first try” means little by itself. The comparison shows whether a model does better or worse than you would normally get here.';
+      return `<div class="gov-pr-verdicts"><div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(baselineNote)}</div>${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }
@@ -49001,7 +49145,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const mix = eff.difficulty_mix || {};
       const iq = eff.issue_quality_mix;
       const iqText = iq ? ` · spec ${iq.specified || 0}/${iq.partial || 0}/${iq.bare || 0}${iq.unknown ? ` (${iq.unknown} unk)` : ''}` : '';
-      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}`;
+      const fp = eff.first_pass_by_difficulty;
+      const fpParts = fp ? ['easy', 'medium', 'hard'].filter(k => mix[k]).map(k => `${k} ${fp[k] || 0} of ${mix[k]}`) : [];
+      const fpText = fpParts.length ? ` · first try: ${fpParts.join(', ')}` : '';
+      const givenText = iq && iq.code_given ? ` · issue gave the code: ${iq.code_given} (first try ${(eff.first_pass_by_issue_quality || {}).code_given || 0})` : '';
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}${iqText}${fpText}${givenText}`;
     }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
@@ -49022,7 +49170,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     window.setGovernorPRModelsColumnSort = setGovernorPRModelsColumnSort;
 
     function governorPRModelPRsKey(windowName, model) {
-      return `${normalizeGovernorPRModelsWindowName(windowName)}\u0000${model}`;
+      const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+      return `${normalizeGovernorPRModelsWindowName(windowName)}${source}\u0000${model}`;
     }
 
     async function loadGovernorPRModelPRs(model, windowName = govPRModelsWindow) {
@@ -49031,7 +49180,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (govPRModelPRsLoading[key] || govPRModelPRsCache[key]) return;
       govPRModelPRsLoading[key] = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&model=${encodeURIComponent(model)}`);
+        const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${source}&model=${encodeURIComponent(model)}`);
         const data = res.ok ? await res.json() : null;
         govPRModelPRsCache[key] = data && Array.isArray(data.prs)
           ? { prs: data.prs, truncated: !!data.prs_truncated }
@@ -49107,7 +49257,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the narrow breakpoint.
     const GOV_PR_MODEL_COLUMNS = [
       ['merged', 'Merged', 'Merged PRs in the window. Rank requires at least the minimum shown in the subtitle.'],
-      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
+      ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round or commit written after they were ready for review. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
       ['pr_runs', 'PR runs', 'Share of recorded task runs (from the contributor run log) that ended with a verified pull request.'],
       ['fail', 'Fail', 'Share of recorded task runs that failed. With the default model-attributable view this counts only task failures the model earned; the toggle restores counting every failure. Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
       ['task_fail', 'Task fails', 'Failed runs the model earned on its merits (the relay declared the work was attempted and failed). These are the failures charged to the model in the default view.'],
@@ -72592,7 +72742,7 @@ function burnAreaChart() {
     function renderGovMeetings() {
       return '<div class="config-section" data-config-section="Meetings"><h3>Meetings ' + poweredByBadgeHtml('quorum') + '</h3>' +
         '<p class="text-muted fs-base">Send hive into Google Meet, Teams, Zoom or Discord meetings to take notes, ask clarifying questions and run research. ' +
-        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' Changes apply after a restart.</p>' +
+        yamlHint('meetings.enabled') + ' ' + yamlHint('meetings.vexa.url') + ' ' + yamlHint('meetings.vexa.api_key_file') + ' ' + yamlHint('meetings.discord.token_file') + ' ' + yamlHint('meetings.transcribe_url') + ' ' + yamlHint('meetings.transcribe_token_file') + ' ' + yamlHint('meetings.tts_url') + ' ' + yamlHint('meetings.tts_token_file') + ' ' + yamlHint('meetings.transcribe_model') + ' ' + yamlHint('meetings.tts_model') + ' Changes apply after a restart.</p>' +
         '<div id="meetings-settings-inline"><p class="muted-xs">Loading…</p></div></div>';
     }
 
@@ -72606,7 +72756,9 @@ function burnAreaChart() {
         '<label class="muted-note inbox-field">Vexa gateway URL<input class="kb-search-box mt-2" type="url" data-meetings-setting="vexa_url" placeholder="https://vexa.example.org" autocomplete="off" value="' + escapeHtml(s.vexa_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Vexa tenant key ' + (s.vexa_key_set ? '(set)' : '(not set)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="vexa_api_key" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription service URL' + (s.transcribe_url_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="transcribe_url" placeholder="http://vexa-transcription.meetings.svc.cluster.local:8000" autocomplete="off" value="' + escapeHtml(s.transcribe_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">Transcription model' + (s.transcribe_model_env_override ? ' (set by HIVE_MEETINGS_TRANSCRIBE_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="transcribe_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.transcribe_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">TTS service URL' + (s.tts_url_env_override ? ' (set by HIVE_MEETINGS_TTS_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="tts_url" placeholder="http://vexa-tts.meetings.svc.cluster.local:8880" autocomplete="off" value="' + escapeHtml(s.tts_url || '') + '"></label>' +
+        '<label class="muted-note inbox-field">TTS model' + (s.tts_model_env_override ? ' (set by HIVE_MEETINGS_TTS_MODEL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="text" data-meetings-setting="tts_model" placeholder="empty keeps the Quorum default" autocomplete="off" value="' + escapeHtml(s.tts_model || '') + '"></label>' +
         '<label class="muted-note inbox-field">Web search (SearXNG) URL' + (s.persona_searxng_url_env_override ? ' (set by HIVE_MEETINGS_PERSONA_SEARXNG_URL; env overrides this)' : '') + '<input class="kb-search-box mt-2" type="url" data-meetings-setting="persona_searxng_url" placeholder="http://searxng.meetings.svc.cluster.local:8080" autocomplete="off" value="' + escapeHtml(s.persona_searxng_url || '') + '"></label>' +
         '<label class="muted-note inbox-field">Discord bot token ' + (s.discord_token_set ? '(set)' : '(not set, optional)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="discord_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
         '<label class="muted-note inbox-field">Transcription token ' + (s.transcribe_token_set ? '(set)' : '(not set, needed for Discord)') + '<input class="kb-search-box mt-2" type="password" data-meetings-setting="transcribe_token" placeholder="leave blank to keep" autocomplete="new-password"></label>' +
@@ -72639,6 +72791,8 @@ function burnAreaChart() {
       const body = { enabled: !!(meetingsSetting('enabled') || {}).checked, vexa_url: ((meetingsSetting('vexa_url') || {}).value || '').trim(),
         transcribe_url: ((meetingsSetting('transcribe_url') || {}).value || '').trim(),
         tts_url: ((meetingsSetting('tts_url') || {}).value || '').trim(),
+        transcribe_model: ((meetingsSetting('transcribe_model') || {}).value || '').trim(),
+        tts_model: ((meetingsSetting('tts_model') || {}).value || '').trim(),
         persona_searxng_url: ((meetingsSetting('persona_searxng_url') || {}).value || '').trim() };
       const key = ((meetingsSetting('vexa_api_key') || {}).value || '').trim();
       const tok = ((meetingsSetting('discord_token') || {}).value || '').trim();
@@ -78513,7 +78667,7 @@ function burnAreaChart() {
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0, block: null, pin: typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -78577,7 +78731,10 @@ function burnAreaChart() {
       // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
       // one owner of the scroll position. It holds the row against its own
       // remembered target, so applying this anchor too would count the same
-      // shift twice.
+      // shift twice. It is told where the window was when this anchor was
+      // captured: the re-render in between can leave the window somewhere
+      // else (WebKit resets it to 0), and that is not the viewer scrolling.
+      if (typeof hamViewPinSince === 'function') hamViewPinSince(anchor);
       if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinApply(); return; }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
@@ -78839,13 +78996,15 @@ function burnAreaChart() {
               // Instant behavior (no animation on load), but still routed
               // through the settle loop: first-load layout shifts the most
               // (deferred sections, images, async fetches all land late).
-              ocScrollToAgentDetail('instant');
+              if (typeof hamReloadPlaceOwns !== 'function' || !hamReloadPlaceOwns()) ocScrollToAgentDetail('instant');
             }
           });
         } else {
           const savedSection = _ocSectionFromHash();
           if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection); });
+            // A reload that returns to a tracker row keeps that row
+            // (tracker-reload-place.js); the section is only made active.
+            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }
       } else if (_ocSelectedAgent) {
@@ -79494,18 +79653,22 @@ function burnAreaChart() {
     function hiveOnboardingGateOpen() {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = false;
-      window.hiveOnboardingGateOpen = true;
+      // The gate owns the first screen; the Getting Started dialog would
+      // duplicate the same steps on top of it. Close it only on the way in:
+      // every gated status frame lands here, and a guide opened from the Help
+      // menu after that must stay open.
+      if (!window.hiveOnboardingGateActive && typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
+      // Not named after this function: the script is one classic <script>, so
+      // window.hiveOnboardingGateOpen would overwrite it.
+      window.hiveOnboardingGateActive = true;
       document.body.classList.add('onboarding-gate-open');
       hiveOnboardingGateApplyFirstTimeSkin();
       hiveOnboardingGateStartReclaimTimer();
-      // The gate owns the first screen; the Getting Started dialog would
-      // duplicate the same steps on top of it.
-      if (typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
     }
     function hiveOnboardingGateClose(wasGated) {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = true;
-      window.hiveOnboardingGateOpen = false;
+      window.hiveOnboardingGateActive = false;
       document.body.classList.remove('onboarding-gate-open');
       hiveOnboardingGateStopReclaimTimer();
       hiveOnboardingGateRemoveFirstTimeSkin();
@@ -80209,6 +80372,14 @@ function burnAreaChart() {
     // target moves with every pixel the window scrolled since the capture.
     // Native scroll anchoring is turned off for the section in CSS
     // (overflow-anchor: none) so the two never double-count.
+    //
+    // Only the row with its open menu is HELD — followed wherever a refresh
+    // puts it, so the menu stays on its row. A row the viewer pressed,
+    // focused or left the pointer on is preferred but never held: the
+    // refresh that answers their own row action re-sorts that row (a decided
+    // row moves to another stage column, a held one to another attention
+    // tier), and chasing it dragged the page thousands of pixels away from
+    // where the reader was (hivecommons/hive#27307).
     const HAM_VIEW_PIN_MIN_DELTA_PX = 0.5;
     // Neighbours kept on each side of the visible rows: the rows that take
     // over as the anchor when every visible row has left the page.
@@ -80220,7 +80391,9 @@ function burnAreaChart() {
     const HAM_VIEW_PIN_FOLLOW_MS = 1200;
     // A row the viewer pressed stays the preferred anchor this long: its
     // action's confirm dialog takes the focus and the pointer elsewhere, and
-    // the refresh that shows the result lands a few seconds later.
+    // the refresh that shows the result lands a few seconds later. Preferred
+    // only, never held: that refresh re-sorts the pressed row, and the view
+    // does not chase it (hivecommons/hive#27307).
     const HAM_VIEW_PIN_TOUCHED_MS = 15000;
     let _hamViewPin = null;
     let _hamViewPinTouched = { key: '', at: 0 };
@@ -80236,7 +80409,9 @@ function burnAreaChart() {
     // the bottom of the viewport (viewBottom). A row that is collapsing out
     // is never an anchor: its own height is what is changing. Returns [] when
     // no row is visible, which hands the scroll back to the section anchors.
-    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours) {
+    // preferKey leads the list; heldKey (independent of it) marks the one
+    // row that is followed wherever a refresh puts it.
+    function hamViewPinPick(rows, viewTop, viewBottom, preferKey, neighbours, heldKey) {
       const live = (rows || []).filter(r => r && r.key && !r.leaving && r.bottom > r.top);
       const visible = live.filter(r => r.bottom > viewTop && r.top < viewBottom);
       if (!visible.length) return [];
@@ -80253,7 +80428,7 @@ function burnAreaChart() {
       for (const r of (prefer ? [prefer] : []).concat(order)) {
         if (seen[r.key]) continue;
         seen[r.key] = true;
-        out.push({ key: r.key, top: r.top, held: r === prefer });
+        out.push({ key: r.key, top: r.top, held: r.key === heldKey });
       }
       return out;
     }
@@ -80266,22 +80441,77 @@ function burnAreaChart() {
     // scroll position alone).
     // A data refresh can re-sort the list (a row was acted on and sorted to
     // the top, a sort key changed): following a row that changed order
-    // against most of its neighbours would drag the whole view after it, so
-    // such a row is skipped for the next candidate that stayed in place —
-    // unless it is the row the viewer is holding (open menu, focus, pointer),
-    // which is followed wherever the refresh put it. A row that only grew or
-    // shrank did not change order and is still followed.
-    function hamViewPinDelta(cands, topOf, scrolled) {
+    // against its neighbours would drag the whole view after it, so such a
+    // row is skipped for the candidate that stayed in place.
+    // That includes the row the viewer pressed, focused or left the pointer
+    // on: a row action changes the row's state, the refresh that follows the
+    // result toast re-sorts it (often to the head of the list), and following
+    // it there threw the reader thousands of pixels away from where they
+    // were (hivecommons/hive#27307). Only the row an open row menu hangs on
+    // (held) is followed wherever the refresh put it, so the menu stays on
+    // its row. A row that only grew or shrank did not change order and is
+    // still followed.
+    // Rows whose positions changed by the same amount, to within this many
+    // pixels, moved together (layout rounds each row to a fraction of one).
+    const HAM_VIEW_PIN_TOGETHER_PX = 2;
+    function hamViewPinDelta(cands, topOf, scrolled, view) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
         if (top != null) live.push({ c, top });
-        if (live.length >= 5) break;
       }
       if (!live.length) return null;
-      const jumped = a => live.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length * 2 > live.length - 1;
-      const hit = live[0].c.held ? live[0] : live.find(a => !jumped(a)) || live[0];
-      return { key: hit.c.key, delta: hit.top - (hit.c.top - (Number(scrolled) || 0)) };
+      // A row that was re-sorted crossed every candidate between its old
+      // place and its new one, and each of those changed order against it
+      // alone. So the candidate that changed order against the most others
+      // is set aside (the later one on a tie), again and again until the
+      // ones left are all in the order they were captured in: those stayed,
+      // and the first of them is the anchor. Every surviving candidate is
+      // compared, the neighbours beyond the viewport included: a pressed row
+      // re-sorted further down the page crosses none of the visible rows
+      // above it, and one that moved two places changed order against only
+      // two rows, so a count over the first five candidates took neither for
+      // re-sorted and the view followed it (hivecommons/hive#27342).
+      let stayed = live;
+      if (!live[0].c.held) {
+        stayed = live.slice();
+        for (;;) {
+          let worst = -1, most = 0;
+          for (let i = 0; i < stayed.length; i++) {
+            const a = stayed[i];
+            const n = stayed.filter(b => b !== a && (a.top < b.top) !== (a.c.top < b.c.top)).length;
+            if (n > 0 && n >= most) { most = n; worst = i; }
+          }
+          if (worst < 0) break;
+          stayed.splice(worst, 1);
+        }
+      }
+      const off = Number(scrolled) || 0;
+      // How far a row is from where it was, the viewer's own scrolling netted out.
+      const shift = a => a.top - (a.c.top - off);
+      let hit = stayed[0];
+      // A re-sort alone is not a reason to scroll. When rows sort from the
+      // screen to above its first rows, those first rows stayed in order and
+      // are pushed down by what landed above them: holding them scrolls the
+      // page by that much and moves everything below, which had not moved.
+      // Measured on a replay of a live hive with nobody touching the page:
+      // three rows sorted above the two at the head of the screen, the six
+      // rows under them stood still, and the page scrolled 261px down to
+      // hold the two (463px up before #27307, which followed one of the
+      // three). So after a re-sort, when more of the rows on screen have not
+      // moved at all than would be held by following the anchor, the page is
+      // left where it is and the first of those rows becomes the anchor
+      // (hivecommons/hive#27337). view is the part of the viewport the list
+      // shows in ({ top, bottom }); without it every candidate counts.
+      if (stayed.length < live.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX) {
+        const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
+        const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
+        const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
+        const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
+        if (still.length > held.length) hit = still[0];
+      }
+      return { key: hit.c.key, delta: shift(hit) };
     }
 
     function hamViewPinPanel() {
@@ -80309,14 +80539,24 @@ function burnAreaChart() {
       }
       return bottom;
     }
+    // The row the open row menu acts on: the ONE row followed wherever a
+    // refresh puts it, so the menu stays on its row. '' when no menu is open
+    // (or it acts on a selection). A pressed, focused or hovered row is not
+    // held: the refresh that answers the viewer's own action re-sorts it,
+    // and the view does not chase it (hivecommons/hive#27307).
+    function hamViewPinMenuKey() {
+      try {
+        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
+      } catch (e) { /* menu state is optional */ }
+      return '';
+    }
     // The row the viewer is acting on: the open row menu's, the focused
     // one, the one they last pressed, the one under the pointer, or one they
     // expanded. '' when none. A preferred row that is not on screen is
     // ignored by hamViewPinPick.
     function hamViewPinPreferKey(panel) {
-      try {
-        if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items && _stageTrackerMenu.items.length === 1 && typeof stageTrackerItemKey === 'function') return stageTrackerItemKey(_stageTrackerMenu.items[0]);
-      } catch (e) { /* menu state is optional */ }
+      const menu = hamViewPinMenuKey();
+      if (menu) return menu;
       const a = document.activeElement;
       const focused = a && a !== document.body && panel.contains(a) && a.closest ? a.closest('.ham-row[data-ham-key]') : null;
       if (focused) return focused.getAttribute('data-ham-key');
@@ -80339,15 +80579,41 @@ function burnAreaChart() {
 
     // Measure the rows and remember the candidates. Returns the pin, or null
     // when no tracker row is on screen.
-    // keepKey (with keepHeld) is the row the last correction anchored on: an
-    // automatic re-measure keeps it in the lead while it is still on screen.
-    // A different row takes the lead only on something the viewer did (a
+    // keepKey is the row the last correction anchored on: an automatic
+    // re-measure keeps it in the lead while it is still on screen. A
+    // different row takes the lead only on something the viewer did (a
     // press, focus, the pointer entering a row, a scroll), which measures
     // afresh. Otherwise a pressed row that comes back from a re-read one row
     // lower, while the row that stood in for it is still collapsing out,
     // would be adopted at that passing offset and the view dragged to keep
     // it there (measured: 84px, left in place after the list had settled).
-    function hamViewPinCapture(keepKey, keepHeld) {
+    // Held is read from the live menu state on every measure, so it ends the
+    // moment the menu closes — the refresh that answers the action the menu
+    // was used for does not chase the row (hivecommons/hive#27307).
+    function hamViewPinCapture(keepKey) {
+      const pin = hamViewPinMeasure(keepKey);
+      hamViewPinOwn();
+      return pin;
+    }
+    // While a tracker row is pinned the pin is the one owner of the scroll
+    // position for the whole page, so the browser's own scroll anchoring
+    // stands down everywhere (html.ham-view-pinned in css/tracker.css), not
+    // only inside the monitor. With the monitor alone excluded the browser
+    // still anchors on a node outside it, and the pin cannot tell that
+    // adjustment from the viewer scrolling. Measured in WebKit after a full
+    // re-render: the browser moved the window 995px with the list on screen
+    // and then one row's height on every arrival above, each time moving the
+    // rows the reader was on (hivecommons/hive#27337). The class is only
+    // written when the answer changes.
+    let _hamViewPinOwning = false;
+    function hamViewPinOwn() {
+      const on = !!_hamViewPin;
+      if (on === _hamViewPinOwning) return;
+      _hamViewPinOwning = on;
+      const root = typeof document !== 'undefined' ? document.documentElement : null;
+      if (root && root.classList) root.classList.toggle('ham-view-pinned', on);
+    }
+    function hamViewPinMeasure(keepKey) {
       const panel = hamViewPinPanel();
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
@@ -80360,14 +80626,37 @@ function burnAreaChart() {
       }
       const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
-      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS);
-      if (kept && cands.length) cands[0].held = !!keepHeld;
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
       _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
       return _hamViewPin;
     }
     // True while a tracker row is the viewer's anchor: the section anchors
     // (captureScrollAnchor, the scroll stabilizer) stand down for it.
     function hamViewPinActive() { return !!_hamViewPin; }
+    // The pin as it stands, for a caller that notes where the window is at
+    // the start of its own work (captureScrollAnchor) and hands that back in
+    // hamViewPinSince when the work is done.
+    function hamViewPinCurrent() { return _hamViewPin; }
+    // mark is { scrollY, pin } from the start of the caller's task. The
+    // viewer cannot scroll in the middle of a task, so if the window is
+    // somewhere else now the browser put it there, and that is a shift to
+    // correct like any other, not scrolling to be left alone. Measured in
+    // WebKit: while a full status frame re-renders the page the window is
+    // reset to 0 (Chromium keeps its offset), the pin read those 10,000px
+    // as the viewer's own scrolling, and the reader was left at the top of
+    // the dashboard (hivecommons/hive#27337). The pin's baseline is moved by
+    // what the browser did, so the next correction undoes it. Only while the
+    // pin is still the one the mark was taken with: a correction since then
+    // has measured afresh. Returns the pixels the browser moved the window.
+    function hamViewPinSince(mark) {
+      const pin = _hamViewPin;
+      if (!pin || !mark || mark.pin !== pin || !Number.isFinite(mark.scrollY)) return 0;
+      mark.pin = null;
+      const forced = window.scrollY - mark.scrollY;
+      if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
+      pin.scrollY += forced;
+      return forced;
+    }
     // True for the scroll event the pin's own correction produced. The row
     // menu closes on a window scroll; a correction keeps the row (and so the
     // menu on it) exactly where it was, so it is not a reason to close.
@@ -80391,8 +80680,8 @@ function burnAreaChart() {
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
-      if (!panel) { _hamViewPin = null; return 0; }
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY);
+      if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
       if (!hit) { hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
@@ -80407,8 +80696,7 @@ function burnAreaChart() {
       // the end of the document) stays owed instead of being forgotten, so
       // many small corrections never add up to a drift.
       const owed = hit.delta - moved;
-      const used = pin.cands.find(c => c.key === hit.key);
-      const next = hamViewPinCapture(hit.key, !!(used && used.held));
+      const next = hamViewPinCapture(hit.key);
       if (next && Math.abs(owed) >= 0.01 && Math.abs(owed) < window.innerHeight) {
         for (const c of next.cands) c.top -= owed;
       }
@@ -80500,6 +80788,161 @@ function burnAreaChart() {
     if (typeof document !== 'undefined') {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamViewPin);
       else queueMicrotask(initHamViewPin);
+    }
+    // ── Activity Monitor reload place ───────────────────────────────────
+    // A reload returns to the row the reader was on (hivecommons/hive#27352).
+    // Safari reloads a tab by itself when it uses a lot of memory, and the
+    // browser's own scroll restoration cannot help here: it runs while the
+    // list is still a skeleton, so WebKit lands at the top of the page and
+    // Chromium at the end of the short document.
+    //
+    // While a tracker row is on screen, the view pin's candidates (row key,
+    // owner/repo/kind#number, and offset from the top of the viewport, best
+    // first) are kept in sessionStorage. They are written while the page is
+    // open, not only when it closes, because a tab the browser kills gets no
+    // pagehide. After the reload the first of them the tracker draws is put
+    // back at its offset, and held there while the rest of the page loads;
+    // then the view pin has it. When none of them is drawn on the page the
+    // reload lands on, the page goes to the head of the monitor; other
+    // pages are not searched. The reader's first own input ends all of it.
+    const HAM_RELOAD_PLACE_KEY = 'hive.tracker.place';
+    const HAM_RELOAD_PLACE_SAVE_DELAY_MS = 250;
+    // The list also changes under a reader who does not scroll.
+    const HAM_RELOAD_PLACE_SAVE_EVERY_MS = 5000;
+    // How long the row is held after the first live payload is drawn: the
+    // sections above the monitor fill in over the first seconds.
+    const HAM_RELOAD_PLACE_SETTLE_MS = 3000;
+    // Give up when no live payload has arrived after this long.
+    const HAM_RELOAD_PLACE_WAIT_MS = 30000;
+    // Both are counted in drawn frames, each worth at most this much, so a
+    // tab that reloads in the background still restores when it is shown.
+    const HAM_RELOAD_PLACE_FRAME_MAX_MS = 100;
+    const HAM_RELOAD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    let _hamReloadPlace = null;
+    let _hamReloadPlacePending = false;
+    let _hamReloadPlaceClock = { last: 0, waited: 0, held: 0 };
+    let _hamReloadPlaceSaveTimer = 0;
+    let _hamReloadPlaceSaved = '';
+
+    // Pure: the stored place, or null when it is missing, malformed or was
+    // written for another address (a deep link opened in the same tab says
+    // where to go itself).
+    function hamReloadPlaceParse(text, url) {
+      let p = null;
+      try { p = JSON.parse(text || 'null'); } catch (e) { return null; }
+      if (!p || typeof p !== 'object' || p.url !== url || !Array.isArray(p.rows)) return null;
+      const rows = p.rows.filter(r => r && typeof r.key === 'string' && r.key && Number.isFinite(r.top)).map(r => ({ key: r.key, top: r.top }));
+      return rows.length ? { url, page: Math.max(1, Math.floor(Number(p.page)) || 1), rows } : null;
+    }
+    // Pure: what to store for a view pin, or '' when no tracker row is being
+    // read. Offsets are brought up to date with what the window scrolled
+    // since the pin was measured.
+    function hamReloadPlaceText(pin, scrollY, page, url) {
+      if (!pin || !pin.cands || !pin.cands.length || !(scrollY > 0)) return '';
+      const off = scrollY - pin.scrollY;
+      return JSON.stringify({ url, page: Number(page) || 1, rows: pin.cands.map(c => ({ key: c.key, top: Math.round((c.top - off) * 10) / 10 })) });
+    }
+
+    // Only while a place is stored is the browser's restoration switched off;
+    // the setting belongs to the history entry, so it is already in force
+    // when the reload starts. Everywhere else the browser keeps doing it.
+    function hamReloadPlaceBrowser(mode) {
+      try { if ('scrollRestoration' in history && history.scrollRestoration !== mode) history.scrollRestoration = mode; } catch (e) { /* not allowed here */ }
+    }
+    function hamReloadPlaceSave() {
+      if (_hamReloadPlaceSaveTimer) { clearTimeout(_hamReloadPlaceSaveTimer); _hamReloadPlaceSaveTimer = 0; }
+      // Still on the way back to the stored place: do not write over it.
+      if (_hamReloadPlacePending) return;
+      const text = hamReloadPlaceText(hamViewPinCurrent(), window.scrollY, _stageTrackerFilter.page, window.location.href);
+      if (text === _hamReloadPlaceSaved) return;
+      try {
+        if (text) sessionStorage.setItem(HAM_RELOAD_PLACE_KEY, text); else sessionStorage.removeItem(HAM_RELOAD_PLACE_KEY);
+        _hamReloadPlaceSaved = text;
+        hamReloadPlaceBrowser(text ? 'manual' : 'auto');
+      } catch (e) { /* private mode / quota */ }
+    }
+    function hamReloadPlaceQueueSave() {
+      if (!_hamReloadPlaceSaveTimer) _hamReloadPlaceSaveTimer = setTimeout(hamReloadPlaceSave, HAM_RELOAD_PLACE_SAVE_DELAY_MS);
+    }
+
+    // True when this load goes back to a row: the first status frame's
+    // scroll to the section or agent in the address (refresh.js) stands down.
+    function hamReloadPlaceOwns() { return !!_hamReloadPlace; }
+    // The page number is not part of the saved filter, so the row's page is
+    // put back here, once, after the first load read the filter.
+    function hamReloadPlacePage() {
+      if (_hamReloadPlacePending) _stageTrackerFilter.page = _hamReloadPlace.page;
+    }
+    // ... and again on every frame while the restore is pending: a render
+    // that runs before the stars or the viewer login arrived matches
+    // nothing and clamps the page number back to 1 (renderStageTracker
+    // writes the clamped filter back), which would lose the stored page.
+
+    // Put the first stored row that is drawn at its offset. False when none is.
+    function hamReloadPlaceApply() {
+      const panel = hamViewPinPanel();
+      const hit = panel ? hamViewPinDelta(_hamReloadPlace.rows, key => hamViewPinRowTop(panel, key), 0) : null;
+      if (!hit) return false;
+      if (Math.abs(hit.delta) >= 1) {
+        window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
+        // The pin measures afresh, or it would hold the rows where they were.
+        hamViewPinCapture();
+      }
+      return true;
+    }
+    function hamReloadPlaceEnd() {
+      if (!_hamReloadPlacePending) return;
+      _hamReloadPlacePending = false;
+      HAM_RELOAD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, hamReloadPlaceEnd, true));
+      hamReloadPlaceQueueSave();
+    }
+    function hamReloadPlaceFrame() {
+      if (!_hamReloadPlacePending) return;
+      if (_hamReloadPlace) _stageTrackerFilter.page = _hamReloadPlace.page;
+      const c = _hamReloadPlaceClock, now = performance.now();
+      const spent = c.last ? Math.min(HAM_RELOAD_PLACE_FRAME_MAX_MS, now - c.last) : 0;
+      c.last = now;
+      // Rows drawn from the cached payload count as soon as they are there;
+      // only a live payload with a row list can say that a row is gone: one
+      // that answers 'initializing', or without an items array, still draws
+      // the skeleton and proves nothing (renderStageTracker).
+      const payload = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
+      const live = !!_stageTrackerSig && !!payload && payload.status !== 'initializing' && Array.isArray(payload.items);
+      if (live) c.held += spent; else c.waited += spent;
+      const found = hamReloadPlaceApply();
+      // The first status frame's navigation still suspends the pin.
+      const navigating = typeof _hashScrollPending !== 'undefined' && _hashScrollPending;
+      if (c.held >= HAM_RELOAD_PLACE_SETTLE_MS && !navigating) {
+        hamReloadPlaceEnd();
+        if (!found) { _hamReloadPlace = null; ocScrollSectionIntoView('activity-monitor-section'); }
+        return;
+      }
+      if (c.waited >= HAM_RELOAD_PLACE_WAIT_MS) { hamReloadPlaceEnd(); return; }
+      requestAnimationFrame(hamReloadPlaceFrame);
+    }
+
+    function initHamReloadPlace() {
+      // A kiosk is a broadcast surface that nobody scrolls.
+      if (window.HIVE_KIOSK) return;
+      let text = '';
+      try { text = sessionStorage.getItem(HAM_RELOAD_PLACE_KEY) || ''; } catch (e) { /* storage denied */ }
+      _hamReloadPlace = hamReloadPlaceParse(text, window.location.href);
+      _hamReloadPlaceSaved = text;
+      hamReloadPlaceBrowser(_hamReloadPlace ? 'manual' : 'auto');
+      if (_hamReloadPlace) {
+        _hamReloadPlacePending = true;
+        HAM_RELOAD_PLACE_INPUTS.forEach(t => window.addEventListener(t, hamReloadPlaceEnd, { capture: true, passive: true }));
+        requestAnimationFrame(hamReloadPlaceFrame);
+      }
+      window.addEventListener('scroll', hamReloadPlaceQueueSave, { passive: true });
+      window.addEventListener('pagehide', hamReloadPlaceSave);
+      document.addEventListener('visibilitychange', function() { if (document.hidden) hamReloadPlaceSave(); });
+      dashboardSetInterval('tracker-reload-place', hamReloadPlaceSave, HAM_RELOAD_PLACE_SAVE_EVERY_MS);
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamReloadPlace);
+      else queueMicrotask(initHamReloadPlace);
     }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the
@@ -84212,7 +84655,7 @@ function burnAreaChart() {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;')
         .replace(/`/g, '&#96;')
-        .replace(/\n/g, ' ')
+        .replace(/\r\n/g, '\n')
         .replace(/\r/g, '');
     }
     function escBlock(s) {
@@ -90332,6 +90775,7 @@ function burnAreaChart() {
       { tab: 'Project Observability', section: 'Target platforms', label: 'Project observability targets', key: 'governor.project_observability.open_source[]', text: 'project observability telemetry operations open source kube native commercial references endpoint env credential secret' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Question auto-close', key: 'governor.question_autoclose.enabled', text: 'question auto close answered questions labels human objection window' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
+      { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: release after no work', key: 'governor.claims.no_evidence_release_s', text: 'issue claims release after no work idle quiet no sign of work evidence window relay contributor agent governor.claims.no_evidence_release_s' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: claim lifetimes', key: 'governor.claims.human_ttl_s', text: 'issue claims claim lifetime ttl expiry human agent contributor maximum governor.claims.human_ttl_s governor.claims.agent_ttl_s governor.claims.contributor_ttl_s governor.claims.max_ttl_s claim comments labels escalate stall needs-human governor.claims.comment governor.claims.label governor.claims.escalate_after_claims epic umbrella never claim governor.claims.never_claim_labels governor.claims.never_claim_labels[]' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Provider rotation thresholds', key: 'governor.rotation.threshold_pct', text: 'provider rotation threshold percent high volume cadence subscription exhausted governor.rotation.threshold_pct governor.rotation.high_volume_cadence_s headroom source ccleft builtin governor.rotation.headroom_source' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Trajectory review', key: 'governor.trajectory.enabled', text: 'trajectory review reviewer model interval endpoint transcript lines reasoning effort max tokens divergence pause alert governor.trajectory.enabled governor.trajectory.model governor.trajectory.interval_s governor.trajectory.endpoint governor.trajectory.transcript_lines governor.trajectory.reasoning_effort governor.trajectory.max_tokens governor.trajectory.on_divergence' },
@@ -99408,19 +99852,88 @@ function burnAreaChart() {
           </div>
         </div>
         <div class="config-field-row" style="margin-top:var(--sp-8)">
-          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="1" max="${maxValue}" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="1" max="${maxValue}" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="1" max="${maxValue}" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
 
-        </div>`;
+        </div>
+        <div class="field-error mb-4" id="thresh-input-error" role="alert">${esc(governorThresholdsSaveError())}</div>`;
     }
 
-    function setThreshFromInput(key, val) {
-      const track = document.getElementById('thresh-track');
-      const maxValue = track ? (parseInt(track.dataset.max, 10) || governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}))) : governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}));
-      const v = Math.max(1, Math.min(maxValue, parseInt(val) || 1));
-      markDirty('thresholds', key, v);
-      updateThreshBarGradient();
+    // The three threshold text boxes and the gauge handles edit the same values
+    // under the same rules: a whole number of at least GOVERNOR_THRESHOLD_MIN,
+    // and quiet < busy < surge. The gauge enforces them by clamping the drag;
+    // the text boxes report them in words and block the save.
+    const GOVERNOR_THRESHOLD_MIN = 1;
+    const GOVERNOR_THRESHOLD_KEYS = ['quiet', 'busy', 'surge'];
+    const GOVERNOR_THRESHOLD_NAMES = { quiet: 'Quiet', busy: 'Busy', surge: 'Surge' };
+    const GOVERNOR_THRESHOLD_DEFAULTS = { quiet: 2, busy: 10, surge: 20 };
+
+    // governorParseThresholdInput turns the text of one threshold box into
+    // { value } or { error }. It never clamps: a number the operator typed is
+    // either saved as typed or refused with a message naming it. badInput is
+    // the browser's flag for text a number field could not read at all.
+    function governorParseThresholdInput(key, raw, badInput) {
+      const name = GOVERNOR_THRESHOLD_NAMES[key] || String(key);
+      const text = String(raw === undefined || raw === null ? '' : raw).trim();
+      if (badInput) return { error: `${name} must be a whole number of issues, such as 40.` };
+      if (text === '') return { error: `${name} is empty. Enter a whole number of ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      if (!/^[+-]?\d+$/.test(text)) return { error: `${name} (${text}) must be a whole number, with no decimals, units or letters.` };
+      const value = Number(text);
+      if (!Number.isSafeInteger(value)) return { error: `${name} (${text}) is too large.` };
+      if (value < GOVERNOR_THRESHOLD_MIN) return { error: `${name} (${value}) must be ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      return { value };
+    }
+
+    // governorThresholdLadderError names the first pair that breaks
+    // quiet < busy < surge, with both numbers, or returns ''.
+    function governorThresholdLadderError(t) {
+      const quiet = Number(t.quiet), busy = Number(t.busy), surge = Number(t.surge);
+      if (!(busy > quiet)) return `Busy (${busy}) must be greater than Quiet (${quiet}).`;
+      if (!(surge > busy)) return `Surge (${surge}) must be greater than Busy (${busy}).`;
+      return '';
+    }
+
+    // governorPendingThresholds is the ladder a save would leave in place: the
+    // loaded thresholds with this visit's edits on top.
+    function governorPendingThresholds() {
+      const stored = (_configState.data && _configState.data.thresholds) || {};
+      const merged = Object.assign({}, stored, (_configState.dirty && _configState.dirty.thresholds) || {});
+      const out = {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) out[key] = merged[key] || GOVERNOR_THRESHOLD_DEFAULTS[key];
+      return out;
+    }
+
+    // governorThresholdsSaveError is the one check behind both the inline
+    // message and the Save button: '' when the thresholds can be saved. An
+    // untouched ladder is never judged, so a hive whose stored thresholds are
+    // already odd can still save its other settings.
+    function governorThresholdsSaveError() {
+      const inputErrors = _configState.thresholdInputErrors || {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) {
+        if (inputErrors[key]) return inputErrors[key];
+      }
+      const dirty = (_configState.dirty && _configState.dirty.thresholds) || {};
+      if (!GOVERNOR_THRESHOLD_KEYS.some(key => Object.prototype.hasOwnProperty.call(dirty, key))) return '';
+      return governorThresholdLadderError(governorPendingThresholds());
+    }
+
+    function governorShowThresholdInputError() {
+      const box = document.getElementById('thresh-input-error');
+      if (box) box.textContent = governorThresholdsSaveError();
+    }
+
+    function setThreshFromInput(key, val, el) {
+      const parsed = governorParseThresholdInput(key, val, !!(el && el.validity && el.validity.badInput));
+      if (!_configState.thresholdInputErrors) _configState.thresholdInputErrors = {};
+      if (parsed.error) {
+        _configState.thresholdInputErrors[key] = parsed.error;
+      } else {
+        delete _configState.thresholdInputErrors[key];
+        markDirty('thresholds', key, parsed.value);
+        updateThreshBarGradient();
+      }
+      governorShowThresholdInputError();
     }
 
     (function initThreshDrag() {
@@ -99448,8 +99961,10 @@ function burnAreaChart() {
         active.dataset.val = clamped;
         const inp = document.getElementById('thresh-in-' + key);
         if (inp) inp.value = clamped;
+        if (_configState.thresholdInputErrors) delete _configState.thresholdInputErrors[key];
         markDirty('thresholds', key, clamped);
         updateThreshBarGradient();
+        governorShowThresholdInputError();
       });
       document.addEventListener('pointerup', () => { active = null; trackRect = null; });
     })();
@@ -99905,9 +100420,9 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle"><div class="config-toggle-switch ${stageAdoptionOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_adoption_enabled"></div><span class="config-toggle-label">Adopt red contributor PRs after the grace ${yamlHint('governor.labels.stage.adoption.enabled')} ${settingHelpMark('settings', 'labels', 'Adopt red contributor PRs', `When a nudged contributor PR is still red after its grace (online 2h / offline 1h, below) the hive moves it to stage/074-adopted-by-hive: it pushes hive/adopt-N at the contributor's head (commits and sign-off preserved), opens a superseding App PR carrying the original Closes lines, comments once on the original, and the scanner's red-PR fix-first kick rebases and fixes CI on that branch. The original closes automatically when the superseding PR merges. Off: the PR stays in 072 and just stalls. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-field">
-          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive never adopts such a PR by itself; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
+          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive asks first; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. If nobody answers for as long as the author was given, the hive adopts the PR (hivecommons/hive#27329); Release to the fix queue, Reroute or a hold label stops that. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
           <select id="cfg-stage-adoption-maintainer-policy" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_adoption_maintainer_policy" data-arg-types="s,s,v">${stageAdoptionMaintainerOptions}</select>
-          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: park it for an owner decision with an Adopt now action. never: hands-off and release.</div>
+          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: ask the owner first with an Adopt now action, and adopt when the question goes unanswered. never: hands-off and release.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-grace-online">Online contributor grace ${yamlHint('governor.labels.stage.contributor_grace_online')}</label>
@@ -110475,7 +110990,7 @@ function burnAreaChart() {
           </div>
           <div class="config-toggle mt-4">
             <div data-ux-tier="advanced" class="config-toggle-switch ${am.ci_rerun_enabled === true ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="auto-merge" data-arg2="ci_rerun_enabled" data-prevent="1" data-section="auto-merge" data-key="ci_rerun_enabled" role="switch" tabindex="0" aria-label="Re-run red optional CI runs" aria-checked="${am.ci_rerun_enabled === true ? 'true' : 'false'}"></div>
-            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
+            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change, and on another bot's pull request (a dependency bot, a workflow's deploy PR), which nobody here pushes to. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
           </div>
           <div class="config-field">
             <label for="am-ci-rerun-max">Re-runs per workflow run ${yamlHint('auto_merge.ci_rerun.max_per_head')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-runs per workflow run', `How many times the hive re-runs one workflow run on a head before the pull request is parked for a person. GitHub counts a person&apos;s re-run too. Default 2; 0 uses that default.`)}</label>
@@ -111067,6 +111582,11 @@ function burnAreaChart() {
             <label>Never-claim labels ${yamlHint('governor.claims.never_claim_labels')} ${settingHelpMark('settings', 'features', 'Never-claim labels', `Issues wearing any of these labels (case-insensitive, comma-separated) are never claimed by agents or people and never derive a claimed or in-progress stage: umbrella issues such as epics stay at their tracking stage while their children carry the work. Blank uses the default; "none" turns the gate off.`)}</label>
             <input type="text" value="${esc(f.claimsNeverClaimLabels || '')}" placeholder="${esc(f.claimsNeverClaimDefault || 'epic')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNeverClaimLabels" data-arg-types="s,s,s">
             <div class="config-help">Blank uses the default (${esc(f.claimsNeverClaimDefault || 'epic')}); "none" turns the gate off. Applies immediately.</div>
+          </div>
+          <div class="config-field mt-3">
+            <label>Release after no work ${yamlHint('governor.claims.no_evidence_release_s')} ${settingHelpMark('settings', 'features', 'Release after no work', `How long a relay contributor or one of this hive's agents may hold an issue with no pull request, commit or comment on it. After that the claim is released and the task is taken back, so another worker can have the issue. Raise it when workers need longer before their first push.`)}</label>
+            <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceRelease || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceRelease" data-arg-types="s,s,s">
+            <div class="config-help">A duration such as 45m, from 5m to 24h. Blank uses the default (${esc(f.claimsNoEvidenceDefault || '30m0s')}); "off" turns the rule off. Applies immediately, also to claims already held.</div>
           </div>
         </div>
         <div class="settings-subsection">
@@ -116763,6 +117283,17 @@ function burnAreaChart() {
       // the single commit point now that "Save Template" is gone).
       capturePromptTemplate();
       const templateDirty = !!_configState.promptTemplateDirty;
+      // The threshold text boxes are checked before anything is sent, and
+      // before the "No changes" exit: a box left empty or unreadable stages
+      // no change, and closing on it would look like it had been accepted. A
+      // bad ladder is refused with the two numbers that were compared.
+      if (_configState.type === 'governor') {
+        const thresholdError = governorThresholdsSaveError();
+        if (thresholdError) {
+          showToast(`Thresholds not saved: ${thresholdError}`, 'error');
+          return;
+        }
+      }
       if (Object.keys(dirty).length === 0 && !templateDirty) {
         showToast('No changes to save', 'info');
         closeConfigDialog();
@@ -120015,7 +120546,7 @@ function burnAreaChart() {
       // Kiosk displays (#15594) are unattended: nothing can dismiss a dialog.
       // A pop-out (#15829) is the tracker alone; the welcome tour belongs to the main window.
       if (window.hivePopoutMode && window.hivePopoutMode()) return;
-      if (!_welcomeState.dismissed && !(window.hiveKioskMode && window.hiveKioskMode()) && !window.hiveOnboardingGateOpen) openWelcomeDialog();
+      if (!_welcomeState.dismissed && !(window.hiveKioskMode && window.hiveKioskMode()) && !window.hiveOnboardingGateActive) openWelcomeDialog();
     }
 
     /** Open the Getting Started guide; stepId (a WELCOME_STEPS id such as

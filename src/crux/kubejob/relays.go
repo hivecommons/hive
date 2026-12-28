@@ -107,6 +107,9 @@ type selfPod struct {
 	Metadata struct {
 		Annotations map[string]string `json:"annotations"`
 		Labels      map[string]string `json:"labels"`
+		// UID identifies the pod instance; the Quorum pod mode records it
+		// in its Job's manager annotation (#27251).
+		UID string `json:"uid"`
 	} `json:"metadata"`
 	Spec struct {
 		Containers []struct {
@@ -228,6 +231,11 @@ func (p selfPod) hiveImage() string {
 			return img
 		}
 	}
+	return p.specImage()
+}
+
+// specImage is the hive container's image as the pod spec writes it.
+func (p selfPod) specImage() string {
 	containers := p.Spec.Containers
 	for i := range containers {
 		if containers[i].Name == hiveContainerName {

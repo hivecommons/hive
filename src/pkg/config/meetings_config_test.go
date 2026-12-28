@@ -26,6 +26,8 @@ func TestMeetingsConfigDefaults(t *testing.T) {
 		{"discord file", m.DiscordTokenFile(), DefaultMeetingsDiscordTokenFile},
 		{"transcribe", m.TranscribeURLOrEmpty(), ""},
 		{"transcribe token file", m.TranscribeTokenFileOrDefault(), DefaultMeetingsTranscribeTokenFile},
+		{"transcribe model", m.TranscribeModelOrEmpty(), ""},
+		{"tts model", m.TTSModelOrEmpty(), ""},
 		{"delivery", m.DeliveryOrDefault(), MeetingsDeliveryChat},
 		{"voice", m.VoiceOnAddressEnabled(), true},
 		{"bot", m.BotNameOrDefault(), "Betty Bee from the hive"},
@@ -62,6 +64,8 @@ func TestMeetingsConfigYAMLValues(t *testing.T) {
 		Discord:             MeetingsDiscordConfig{TokenFile: "/data/secrets/dt"},
 		TranscribeURL:       "http://whisper.local/",
 		TranscribeTokenFile: "/data/secrets/tt",
+		TranscribeModel:     "whisper-large-v3",
+		TTSModel:            "kokoro-v1_0",
 		Delivery:            "CHAT",
 		VoiceOnAddress:      &voice,
 		BotName:             "notes bot",
@@ -83,6 +87,9 @@ func TestMeetingsConfigYAMLValues(t *testing.T) {
 	}
 	if m.TranscribeURLOrEmpty() != "http://whisper.local" || m.DeliveryOrDefault() != "chat" || m.VoiceOnAddressEnabled() {
 		t.Fatal("transcribe/delivery/voice not honoured")
+	}
+	if m.TranscribeModelOrEmpty() != "whisper-large-v3" || m.TTSModelOrEmpty() != "kokoro-v1_0" {
+		t.Fatal("service models not honoured")
 	}
 	if m.TranscribeTokenFileOrDefault() != "/data/secrets/tt" {
 		t.Fatalf("transcribe token file = %q, want /data/secrets/tt", m.TranscribeTokenFileOrDefault())
@@ -113,6 +120,8 @@ func TestMeetingsConfigEnvOverrides(t *testing.T) {
 		MeetingsDiscordTokenFileEnv:    "/env/dt",
 		MeetingsTranscribeURLEnv:       "https://env.whisper",
 		MeetingsTranscribeTokenFileEnv: "/env/tt",
+		MeetingsTranscribeModelEnv:     "env-whisper-model",
+		MeetingsTTSModelEnv:            "env-tts-model",
 		MeetingsDeliveryEnv:            "chat",
 		MeetingsVoiceOnAddressEnv:      "off",
 		MeetingsBotNameEnv:             "env bot",
@@ -132,7 +141,7 @@ func TestMeetingsConfigEnvOverrides(t *testing.T) {
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
-	m := MeetingsConfig{ResearchPoolSize: 9, BotName: "yaml bot", TranscribeTokenFile: "/yaml/tt", Budget: MeetingsBudgetConfig{MaxTokensPerDay: 99}}
+	m := MeetingsConfig{ResearchPoolSize: 9, BotName: "yaml bot", TranscribeTokenFile: "/yaml/tt", TranscribeModel: "yaml-whisper-model", TTSModel: "yaml-tts-model", Budget: MeetingsBudgetConfig{MaxTokensPerDay: 99}}
 	if got := m.TranscribeTokenFileOrDefault(); got != "/env/tt" {
 		t.Fatalf("transcribe token file env override = %q, want /env/tt", got)
 	}
@@ -141,6 +150,9 @@ func TestMeetingsConfigEnvOverrides(t *testing.T) {
 		m.TranscribeURLOrEmpty() != "https://env.whisper" || m.VoiceOnAddressEnabled() || m.BotNameOrDefault() != "env bot" ||
 		m.ConsentTextOrDefault() != "env consent" || m.DataDirOrDefault() != "/env/data" {
 		t.Fatal("string env overrides not honoured")
+	}
+	if m.TranscribeModelOrEmpty() != "env-whisper-model" || m.TTSModelOrEmpty() != "env-tts-model" {
+		t.Fatal("service model env overrides not honoured")
 	}
 	if m.ResearchPoolSizeOrDefault() != 4 || m.ResearchPerMeetingOrDefault() != 8 || m.ChatPostsPerMinuteOrDefault() != 3 ||
 		m.LobbyTimeoutSOrDefault() != 30 || m.RetentionDaysOrDefault() != 5 {
@@ -253,6 +265,8 @@ vexa: {url: "https://v", api_key_file: /data/secrets/k}
 discord: {token_file: /data/secrets/d}
 transcribe_url: https://w
 transcribe_token_file: /data/secrets/t
+transcribe_model: wm
+tts_model: tm
 delivery: chat
 voice_on_address: false
 bot_name: b
@@ -278,6 +292,9 @@ data_dir: /d
 	}
 	if m.CompanionConsent != MeetingsCompanionConsentRecordingFixture {
 		t.Fatalf("companion_consent = %q", m.CompanionConsent)
+	}
+	if m.TranscribeModel != "wm" || m.TTSModel != "tm" {
+		t.Fatalf("service model keys not decoded: %q %q", m.TranscribeModel, m.TTSModel)
 	}
 }
 

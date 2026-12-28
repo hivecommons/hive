@@ -67,9 +67,9 @@ func TestBenchmarksIngestStoresByMonthAndRejectsForeignHash(t *testing.T) {
 	s := npsTestHub("h1")
 	hash := benchmarks.HiveHash("h1")
 	payload := benchmarksIngestBody{HiveID: "h1", Records: []benchmarks.Record{
-		benchRecord(hash, "aaa", "2026-10-02T00:00:00Z"),
-		benchRecord(hash, "bbb", "2026-11-05T00:00:00Z"),
-		benchRecord(benchmarks.HiveHash("h2"), "ccc", "2026-11-05T00:00:00Z"),
+		benchRecord(hash, "aaaaaaaa", "2026-10-02T00:00:00Z"),
+		benchRecord(hash, "bbbbbbbb", "2026-11-05T00:00:00Z"),
+		benchRecord(benchmarks.HiveHash("h2"), "cccccccc", "2026-11-05T00:00:00Z"),
 	}}
 	body, _ := json.Marshal(payload)
 	rec := benchIngest(s, string(body), s.heartbeatKeyFor("h1"))
@@ -112,6 +112,44 @@ func TestBenchmarksIngestStoresByMonthAndRejectsForeignHash(t *testing.T) {
 	}
 }
 
+// TestBenchmarksIngestRejectsSchemaInvalidRecord is the done-when of
+// hivecommons/hive#27508: one invalid record is refused on its own and never
+// reaches the store the publisher commits from.
+func TestBenchmarksIngestRejectsSchemaInvalidRecord(t *testing.T) {
+	useTempBenchmarksStore(t)
+	s := npsTestHub("h1")
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	hash := benchmarks.HiveHash("h1")
+	bad := benchRecord(hash, "badbadbad", "2026-11-05T00:00:00Z")
+	bad.Task.Kind = "juggling"
+	body, _ := json.Marshal(benchmarksIngestBody{HiveID: "h1", Records: []benchmarks.Record{
+		bad, benchRecord(hash, "goodgood", "2026-11-05T00:00:00Z"),
+	}})
+	rec := benchIngest(s, string(body), s.heartbeatKeyFor("h1"))
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"accepted":1`) || !strings.Contains(rec.Body.String(), `"rejected":1`) {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	data, err := os.ReadFile(filepath.Join(benchmarksStoreDir, hash, "2026-11.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []benchmarks.Record
+	if err := json.Unmarshal(data, &recs); err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].ID != "goodgood" {
+		t.Fatalf("stored = %+v, want only the valid record", recs)
+	}
+	// benchRecord sets no cost basis, as older exporters do.
+	if recs[0].Cost.Basis != benchmarks.CostBasisUnknown {
+		t.Errorf("empty cost basis stored as %q, want unknown", recs[0].Cost.Basis)
+	}
+	if !strings.Contains(logs.String(), "badbadbad") || !strings.Contains(logs.String(), "/properties/task/properties/kind") {
+		t.Errorf("rejection log must name the record and field: %s", logs.String())
+	}
+}
+
 func TestBenchmarksIngestRecordsLastContact(t *testing.T) {
 	useTempBenchmarksStore(t)
 	s := npsTestHub("h1", "h2")
@@ -140,7 +178,7 @@ func TestBenchmarksIngestRecordsLastContact(t *testing.T) {
 
 	// A batch whose every record is refused is not contact.
 	body, _ := json.Marshal(benchmarksIngestBody{HiveID: "h2", Records: []benchmarks.Record{
-		benchRecord(benchmarks.HiveHash("h1"), "aaa", "2026-11-05T00:00:00Z"),
+		benchRecord(benchmarks.HiveHash("h1"), "aaaaaaaa", "2026-11-05T00:00:00Z"),
 	}})
 	benchIngest(s, string(body), s.heartbeatKeyFor("h2"))
 	if got, ok := readStatus().LastContact[benchmarks.HiveHash("h2")]; ok {
@@ -173,7 +211,7 @@ func TestBenchmarksIngestAuth(t *testing.T) {
 func TestPublishBenchmarksCommitsPendingFiles(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
-	changed, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")})
+	changed, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaaaaaaa", "2026-11-05T00:00:00Z")})
 	if err != nil || len(changed) != 1 {
 		t.Fatalf("store: %v %v", changed, err)
 	}
@@ -258,7 +296,7 @@ func TestBenchmarksIngestRejectsMalformedBodies(t *testing.T) {
 func TestBenchmarksStatePersistsAcrossLoad(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
-	changed, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")})
+	changed, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaaaaaaa", "2026-11-05T00:00:00Z")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +320,7 @@ func TestStoreBenchmarkRecordsDropsOldMonthCopyWhenRecordMoves(t *testing.T) {
 	// Opened (published) in November, not yet merged: filed under 2026-11.
 	if _, _, err := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{
 		benchRecord(hash, "19e5b53d05b0cab12707ffd7", ""),
-		benchRecord(hash, "keep", ""),
+		benchRecord(hash, "keepkeep", ""),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +344,7 @@ func TestStoreBenchmarkRecordsDropsOldMonthCopyWhenRecordMoves(t *testing.T) {
 		}
 		return recs
 	}
-	if nov := read("2026-11"); len(nov) != 1 || nov[0].ID != "keep" {
+	if nov := read("2026-11"); len(nov) != 1 || nov[0].ID != "keepkeep" {
 		t.Fatalf("November file should keep only the unmoved record, got %+v", nov)
 	}
 	if dec := read("2026-12"); len(dec) != 1 || dec[0].ID != "19e5b53d05b0cab12707ffd7" || !dec[0].Outcome.PRMerged {
@@ -325,7 +363,7 @@ func TestStoreBenchmarkRecordsDropsOldMonthCopyWhenRecordMoves(t *testing.T) {
 func TestPublishBenchmarksRecordsMissingIdentity(t *testing.T) {
 	useTempBenchmarksStore(t)
 	hash := benchmarks.HiveHash("h1")
-	changed, _, _ := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaa", "")})
+	changed, _, _ := storeBenchmarkRecords(slog.Default(), hash, []benchmarks.Record{benchRecord(hash, "aaaaaaaa", "")})
 	hubBenchmarks.mu.Lock()
 	hubBenchmarks.pending[changed[0]] = true
 	hubBenchmarks.mu.Unlock()
@@ -377,7 +415,7 @@ func TestStoreBenchmarkRecordsLogsUnreadableMonthFile(t *testing.T) {
 	const hash = "0123456789abcdef"
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	recs := []benchmarks.Record{benchRecord(hash, "aaa", "2026-11-05T00:00:00Z")}
+	recs := []benchmarks.Record{benchRecord(hash, "aaaaaaaa", "2026-11-05T00:00:00Z")}
 
 	if _, _, err := storeBenchmarkRecords(logger, hash, recs); err != nil {
 		t.Fatal(err)

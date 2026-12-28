@@ -28,6 +28,7 @@ type fakeQuorumServer struct {
 	events     map[string][]string
 	inits      int
 	afterSeq   string
+	onInit     func() // runs after an initialize is answered
 }
 
 func newFakeQuorumServer(t *testing.T) (*fakeQuorumServer, *httptest.Server) {
@@ -99,6 +100,9 @@ func (f *fakeQuorumServer) serveMCP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(mcpSessionHeader, "s1")
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26"}}`, req.ID)
+		if f.onInit != nil {
+			f.onInit()
+		}
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/call":
@@ -202,10 +206,10 @@ func TestClientToolErrors(t *testing.T) {
 	if IsCode(errors.New("x"), CodeNotLive) {
 		t.Fatal("plain errors carry no code")
 	}
-	if _, err := c.request(ctx, "rpc-error", nil, nil); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, err := c.request(ctx, c.current(), "rpc-error", nil, nil); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("rpc error = %v", err)
 	}
-	if _, err := c.request(ctx, "teapot", nil, nil); err == nil || !strings.Contains(err.Error(), "418") {
+	if _, err := c.request(ctx, c.current(), "teapot", nil, nil); err == nil || !strings.Contains(err.Error(), "418") {
 		t.Fatalf("http error = %v", err)
 	}
 	if err := decodeToolResult("x", json.RawMessage(`[`), nil); err == nil {
@@ -233,7 +237,7 @@ func TestClientRechecksJoinAfterSessionExpires(t *testing.T) {
 	f, srv := newFakeQuorumServer(t)
 	c := NewClient(srv.URL, "tok", nil)
 	ctx := context.Background()
-	if err := c.ensureInit(ctx); err != nil {
+	if _, err := c.ensureInit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	f.mu.Lock()
@@ -404,5 +408,233 @@ func TestClientChatPostConfirmed(t *testing.T) {
 	f.results["chat.post"] = `{"ok":false,"error":{"code":"platform_unavailable","message":"the chat line was not posted: no_composer"}}`
 	if _, err := c.ChatPostConfirmed(ctx, "q1", "notice"); !IsCode(err, CodePlatformUnavailable) {
 		t.Fatalf("failed send = %v", err)
+	}
+}
+
+// TestNewClientDefaultSkipsProxy pins that the default client never sends
+// Quorum calls through HTTP_PROXY. The token and meeting content travel in
+// clear text, and in pod mode Quorum is on a pod IP, which Go does not
+// exempt from the proxy the way it exempts loopback (#27251).
+func TestNewClientDefaultSkipsProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+	c := NewClient("http://10.0.0.5:8477", "tok", nil)
+	tr, ok := c.http.Transport.(*http.Transport)
+	if !ok || tr == nil {
+		t.Fatalf("default client transport = %T, want *http.Transport", c.http.Transport)
+	}
+	if tr.Proxy != nil {
+		req, _ := http.NewRequest(http.MethodPost, "http://10.0.0.5:8477/mcp", nil)
+		u, _ := tr.Proxy(req)
+		t.Fatalf("default client has a proxy func (resolves to %v); want none", u)
+	}
+
+	own := &http.Client{}
+	if got := NewClient("http://127.0.0.1:1", "tok", own); got.http != own {
+		t.Fatal("NewClient replaced a caller-supplied http.Client")
+	}
+}
+
+// movingQuorum is an endpoint source a test can point at another Quorum.
+type movingQuorum struct {
+	mu          sync.Mutex
+	base, token string
+	live        context.Context
+}
+
+func (q *movingQuorum) endpoint() (string, string, context.Context) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.base, q.token, q.live
+}
+
+func (q *movingQuorum) move(base, token string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.base, q.token = base, token
+}
+
+// TestClientFollowsMovedQuorum pins that every call goes to the current Quorum
+// with that Quorum's token, on a session opened there (#27251). The fakes
+// refuse a wrong token and a tools/call without a session.
+func TestClientFollowsMovedQuorum(t *testing.T) {
+	oldQ, oldSrv := newFakeQuorumServer(t)
+	newQ, newSrv := newFakeQuorumServer(t)
+	oldQ.token, newQ.token = "old-token", "new-token"
+	newQ.events["q1"] = nil
+
+	where := &movingQuorum{base: oldSrv.URL, token: "old-token"}
+	c := NewClientFunc(where.endpoint, nil)
+	ctx := context.Background()
+	if err := c.ChatPost(ctx, "q1", "a"); err != nil {
+		t.Fatal(err)
+	}
+
+	where.move(newSrv.URL+"/", "new-token")
+	if err := c.ChatPost(ctx, "q1", "b"); err != nil {
+		t.Fatalf("tool call after the move: %v", err)
+	}
+	if err := c.Events(ctx, "q1", 0, func(Event) bool { return true }); err == nil || !strings.Contains(err.Error(), "stream ended") {
+		t.Fatalf("Events after the move = %v, want the new Quorum's stream to end", err)
+	}
+	// The fake has no companion routes, so a 404 means the token was accepted.
+	if _, err := c.CompanionOutbox(ctx, "q1", 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("CompanionOutbox after the move = %v, want the new Quorum's 404", err)
+	}
+	if oldQ.inits != 1 || len(oldQ.calls) != 1 || newQ.inits != 1 || len(newQ.calls) != 1 {
+		t.Fatalf("old: %d inits, calls %v; new: %d inits, calls %v; want one of each",
+			oldQ.inits, oldQ.calls, newQ.inits, newQ.calls)
+	}
+}
+
+// TestClientMovedBeforeDispatch covers a move between opening the session and
+// sending the call: nothing goes to the old Quorum, and the call is retried once
+// on a session with the new one.
+func TestClientMovedBeforeDispatch(t *testing.T) {
+	oldQ, oldSrv := newFakeQuorumServer(t)
+	newQ, newSrv := newFakeQuorumServer(t)
+	where := &movingQuorum{base: oldSrv.URL, token: "tok"}
+	c := NewClientFunc(where.endpoint, nil)
+	ctx := context.Background()
+	ep, err := c.ensureInit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	where.move(newSrv.URL, "tok")
+	if _, err := c.request(ctx, ep, "tools/call", nil, nil); !errors.Is(err, errSessionExpired) {
+		t.Fatalf("request on the old session = %v, want errSessionExpired", err)
+	}
+	if err := c.ChatPost(ctx, "q1", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if len(oldQ.calls) != 0 || len(newQ.calls) != 1 {
+		t.Fatalf("old calls %v, new calls %v", oldQ.calls, newQ.calls)
+	}
+}
+
+// TestClientMovedDuringInitialize covers a move while the session is being
+// opened: the initialize reaches the old Quorum, which is replaced before the
+// initialized notification goes out. The call opens a session on the new
+// Quorum and goes there, instead of failing with errSessionExpired.
+func TestClientMovedDuringInitialize(t *testing.T) {
+	oldQ, oldSrv := newFakeQuorumServer(t)
+	newQ, newSrv := newFakeQuorumServer(t)
+	oldQ.token, newQ.token = "old-token", "new-token"
+	where := &movingQuorum{base: oldSrv.URL, token: "old-token"}
+	oldQ.onInit = func() { where.move(newSrv.URL, "new-token") }
+	c := NewClientFunc(where.endpoint, nil)
+	if err := c.ChatPost(context.Background(), "q1", "a"); err != nil {
+		t.Fatalf("ChatPost across a move during initialize: %v", err)
+	}
+	if oldQ.inits != 1 || len(oldQ.calls) != 0 || newQ.inits != 1 || len(newQ.calls) != 1 {
+		t.Fatalf("old: %d inits, calls %v; new: %d inits, calls %v",
+			oldQ.inits, oldQ.calls, newQ.inits, newQ.calls)
+	}
+}
+
+// TestClientDropsRequestsWhenQuorumStops covers requests that are already open
+// when Quorum stops: a pod that is gone never answers and its address can go to
+// another pod, so each fails at once with errQuorumGone, is not sent again, and
+// is not reported as the caller's own cancellation (#27251).
+func TestClientDropsRequestsWhenQuorumStops(t *testing.T) {
+	ctx := context.Background()
+	for name, call := range map[string]func(*Client) error{
+		"tool call": func(c *Client) error { return c.ChatPost(ctx, "q1", "a") },
+		"events":    func(c *Client) error { return c.Events(ctx, "q1", 0, func(Event) bool { return true }) },
+		"companion audio": func(c *Client) error {
+			_, err := c.CompanionAudio(ctx, "q1", "mic", 0, []byte("pcm"))
+			return err
+		},
+		"companion segment": func(c *Client) error {
+			_, err := c.CompanionSegment(ctx, "q1", "mic", 0, CompanionTextSegment{})
+			return err
+		},
+		"companion outbox": func(c *Client) error {
+			_, err := c.CompanionOutbox(ctx, "q1", 0)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeQuorumServer{t: t, token: "tok"}
+			reached := make(chan struct{}, 4)
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/mcp" {
+					body, _ := io.ReadAll(r.Body)
+					if !strings.Contains(string(body), "tools/call") {
+						r.Body = io.NopCloser(strings.NewReader(string(body)))
+						fake.ServeHTTP(w, r)
+						return
+					}
+				}
+				if r.URL.Path == "/events" {
+					// Open the stream, so the client is reading its body.
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+				}
+				reached <- struct{}{}
+				<-release
+			}))
+			defer srv.Close()
+			defer close(release)
+
+			live, end := context.WithCancel(ctx)
+			defer end()
+			where := &movingQuorum{base: srv.URL, token: "tok", live: live}
+			c := NewClientFunc(where.endpoint, nil)
+			got := make(chan error, 1)
+			go func() { got <- call(c) }()
+			<-reached
+			end()
+			if err := <-got; !errors.Is(err, errQuorumGone) || errors.Is(err, context.Canceled) {
+				t.Fatalf("open request when Quorum stopped = %v, want errQuorumGone", err)
+			}
+			// Until a replacement starts, nothing goes to the old address.
+			if err := call(c); !errors.Is(err, errQuorumGone) {
+				t.Fatalf("request to a stopped Quorum = %v, want errQuorumGone", err)
+			}
+			if n := len(reached); n != 0 {
+				t.Fatalf("%d more requests reached the stopped Quorum", n)
+			}
+		})
+	}
+}
+
+// TestClientCallerCancelIsNotQuorumGone pins that a caller's own cancellation
+// keeps its meaning.
+func TestClientCallerCancelIsNotQuorumGone(t *testing.T) {
+	_, srv := newFakeQuorumServer(t)
+	live, end := context.WithCancel(context.Background())
+	defer end()
+	where := &movingQuorum{base: srv.URL, token: "tok", live: live}
+	c := NewClientFunc(where.endpoint, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.ChatPost(ctx, "q1", "a"); !errors.Is(err, context.Canceled) || errors.Is(err, errQuorumGone) {
+		t.Fatalf("cancelled call = %v, want context.Canceled", err)
+	}
+}
+
+// TestClientReopensSessionAfterRestartInPlace covers a child process that
+// restarts at the same address with the same token: the ended context alone
+// tells the client that its session is gone.
+func TestClientReopensSessionAfterRestartInPlace(t *testing.T) {
+	f, srv := newFakeQuorumServer(t)
+	live, end := context.WithCancel(context.Background())
+	where := &movingQuorum{base: srv.URL, token: "tok", live: live}
+	c := NewClientFunc(where.endpoint, nil)
+	if err := c.ChatPost(context.Background(), "q1", "a"); err != nil {
+		t.Fatal(err)
+	}
+	end()
+	next, endNext := context.WithCancel(context.Background())
+	defer endNext()
+	where.mu.Lock()
+	where.live = next
+	where.mu.Unlock()
+	if err := c.ChatPost(context.Background(), "q1", "b"); err != nil {
+		t.Fatalf("call after a restart in place: %v", err)
+	}
+	if f.inits != 2 || len(f.calls) != 2 {
+		t.Fatalf("%d inits, calls %v; want a new session and both calls", f.inits, f.calls)
 	}
 }

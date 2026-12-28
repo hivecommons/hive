@@ -673,19 +673,88 @@
           </div>
         </div>
         <div class="config-field-row" style="margin-top:var(--sp-8)">
-          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="1" max="${maxValue}" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="1" max="${maxValue}" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
-          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="1" max="${maxValue}" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.quiet.threshold"><label title="Number of actionable issues at which the governor transitions from idle to quiet mode. Below this count, agents run at their idle cadence.">Quiet</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-quiet" value="${q}" data-input-action="setThreshFromInput" data-arg0="quiet" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.quiet ? `<span class="muted-xs" id="thresh-hint-quiet">${hints.quiet}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.busy.threshold"><label title="Number of actionable issues at which the governor transitions from quiet to busy mode. Agents increase their kick frequency to handle the growing workload.">Busy</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-busy" value="${b}" data-input-action="setThreshFromInput" data-arg0="busy" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.busy ? `<span class="muted-xs" id="thresh-hint-busy">${hints.busy}</span>` : ''}</div>
+          <div class="config-field" data-setting-key="governor.modes.surge.threshold"><label title="Number of actionable issues at which the governor transitions from busy to surge mode. Maximum agent activity — monitor your token budget closely at this level.">Surge</label><input type="number" min="${GOVERNOR_THRESHOLD_MIN}" step="1" inputmode="numeric" id="thresh-in-surge" value="${s}" data-input-action="setThreshFromInput" data-arg0="surge" data-arg-types="s,v,t" aria-describedby="thresh-input-error">${hints.surge ? `<span class="muted-xs" id="thresh-hint-surge">${hints.surge}</span>` : ''}</div>
 
-        </div>`;
+        </div>
+        <div class="field-error mb-4" id="thresh-input-error" role="alert">${esc(governorThresholdsSaveError())}</div>`;
     }
 
-    function setThreshFromInput(key, val) {
-      const track = document.getElementById('thresh-track');
-      const maxValue = track ? (parseInt(track.dataset.max, 10) || governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}))) : governorTrackMax(((_configState.data.effectiveThresholds || {}).surge || 20), governorPressureFromStatus(window._lastStatus || {}));
-      const v = Math.max(1, Math.min(maxValue, parseInt(val) || 1));
-      markDirty('thresholds', key, v);
-      updateThreshBarGradient();
+    // The three threshold text boxes and the gauge handles edit the same values
+    // under the same rules: a whole number of at least GOVERNOR_THRESHOLD_MIN,
+    // and quiet < busy < surge. The gauge enforces them by clamping the drag;
+    // the text boxes report them in words and block the save.
+    const GOVERNOR_THRESHOLD_MIN = 1;
+    const GOVERNOR_THRESHOLD_KEYS = ['quiet', 'busy', 'surge'];
+    const GOVERNOR_THRESHOLD_NAMES = { quiet: 'Quiet', busy: 'Busy', surge: 'Surge' };
+    const GOVERNOR_THRESHOLD_DEFAULTS = { quiet: 2, busy: 10, surge: 20 };
+
+    // governorParseThresholdInput turns the text of one threshold box into
+    // { value } or { error }. It never clamps: a number the operator typed is
+    // either saved as typed or refused with a message naming it. badInput is
+    // the browser's flag for text a number field could not read at all.
+    function governorParseThresholdInput(key, raw, badInput) {
+      const name = GOVERNOR_THRESHOLD_NAMES[key] || String(key);
+      const text = String(raw === undefined || raw === null ? '' : raw).trim();
+      if (badInput) return { error: `${name} must be a whole number of issues, such as 40.` };
+      if (text === '') return { error: `${name} is empty. Enter a whole number of ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      if (!/^[+-]?\d+$/.test(text)) return { error: `${name} (${text}) must be a whole number, with no decimals, units or letters.` };
+      const value = Number(text);
+      if (!Number.isSafeInteger(value)) return { error: `${name} (${text}) is too large.` };
+      if (value < GOVERNOR_THRESHOLD_MIN) return { error: `${name} (${value}) must be ${GOVERNOR_THRESHOLD_MIN} or more.` };
+      return { value };
+    }
+
+    // governorThresholdLadderError names the first pair that breaks
+    // quiet < busy < surge, with both numbers, or returns ''.
+    function governorThresholdLadderError(t) {
+      const quiet = Number(t.quiet), busy = Number(t.busy), surge = Number(t.surge);
+      if (!(busy > quiet)) return `Busy (${busy}) must be greater than Quiet (${quiet}).`;
+      if (!(surge > busy)) return `Surge (${surge}) must be greater than Busy (${busy}).`;
+      return '';
+    }
+
+    // governorPendingThresholds is the ladder a save would leave in place: the
+    // loaded thresholds with this visit's edits on top.
+    function governorPendingThresholds() {
+      const stored = (_configState.data && _configState.data.thresholds) || {};
+      const merged = Object.assign({}, stored, (_configState.dirty && _configState.dirty.thresholds) || {});
+      const out = {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) out[key] = merged[key] || GOVERNOR_THRESHOLD_DEFAULTS[key];
+      return out;
+    }
+
+    // governorThresholdsSaveError is the one check behind both the inline
+    // message and the Save button: '' when the thresholds can be saved. An
+    // untouched ladder is never judged, so a hive whose stored thresholds are
+    // already odd can still save its other settings.
+    function governorThresholdsSaveError() {
+      const inputErrors = _configState.thresholdInputErrors || {};
+      for (const key of GOVERNOR_THRESHOLD_KEYS) {
+        if (inputErrors[key]) return inputErrors[key];
+      }
+      const dirty = (_configState.dirty && _configState.dirty.thresholds) || {};
+      if (!GOVERNOR_THRESHOLD_KEYS.some(key => Object.prototype.hasOwnProperty.call(dirty, key))) return '';
+      return governorThresholdLadderError(governorPendingThresholds());
+    }
+
+    function governorShowThresholdInputError() {
+      const box = document.getElementById('thresh-input-error');
+      if (box) box.textContent = governorThresholdsSaveError();
+    }
+
+    function setThreshFromInput(key, val, el) {
+      const parsed = governorParseThresholdInput(key, val, !!(el && el.validity && el.validity.badInput));
+      if (!_configState.thresholdInputErrors) _configState.thresholdInputErrors = {};
+      if (parsed.error) {
+        _configState.thresholdInputErrors[key] = parsed.error;
+      } else {
+        delete _configState.thresholdInputErrors[key];
+        markDirty('thresholds', key, parsed.value);
+        updateThreshBarGradient();
+      }
+      governorShowThresholdInputError();
     }
 
     (function initThreshDrag() {
@@ -713,8 +782,10 @@
         active.dataset.val = clamped;
         const inp = document.getElementById('thresh-in-' + key);
         if (inp) inp.value = clamped;
+        if (_configState.thresholdInputErrors) delete _configState.thresholdInputErrors[key];
         markDirty('thresholds', key, clamped);
         updateThreshBarGradient();
+        governorShowThresholdInputError();
       });
       document.addEventListener('pointerup', () => { active = null; trackRect = null; });
     })();
@@ -1170,9 +1241,9 @@
         </div>
         <div class="config-toggle"><div class="config-toggle-switch ${stageAdoptionOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_adoption_enabled"></div><span class="config-toggle-label">Adopt red contributor PRs after the grace ${yamlHint('governor.labels.stage.adoption.enabled')} ${settingHelpMark('settings', 'labels', 'Adopt red contributor PRs', `When a nudged contributor PR is still red after its grace (online 2h / offline 1h, below) the hive moves it to stage/074-adopted-by-hive: it pushes hive/adopt-N at the contributor's head (commits and sign-off preserved), opens a superseding App PR carrying the original Closes lines, comments once on the original, and the scanner's red-PR fix-first kick rebases and fixes CI on that branch. The original closes automatically when the superseding PR merges. Off: the PR stays in 072 and just stalls. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-field">
-          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive never adopts such a PR by itself; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
+          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive asks first; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. If nobody answers for as long as the author was given, the hive adopts the PR (hivecommons/hive#27329); Release to the fix queue, Reroute or a hold label stops that. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
           <select id="cfg-stage-adoption-maintainer-policy" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_adoption_maintainer_policy" data-arg-types="s,s,v">${stageAdoptionMaintainerOptions}</select>
-          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: park it for an owner decision with an Adopt now action. never: hands-off and release.</div>
+          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: ask the owner first with an Adopt now action, and adopt when the question goes unanswered. never: hands-off and release.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-grace-online">Online contributor grace ${yamlHint('governor.labels.stage.contributor_grace_online')}</label>

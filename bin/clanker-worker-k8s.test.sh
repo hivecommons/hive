@@ -81,9 +81,10 @@ has "$lane" 'automountServiceAccountToken: false' "no service-account token in t
 has "$lane" 'enableServiceLinks: false' "no service environment variables in the lane pod"
 has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
 # A pod runs no relay beside the worker, so the scanner poll must take every
-# lane source: the worker's own default is lane-only (issue work stays with
-# a relay whose local mode sandboxes it), and this pod has no relay to leave
-# it to (hivecommons/hive#27099 review restored that default).
+# lane source. The container is the boundary (the contributor image's own
+# marker makes agent_turn_confined true), so the worker's default is every
+# source here too; the pin keeps that explicit for anyone reading the
+# manifest (hivecommons/hive#26319).
 has "$lane" 'HIVE_SCANNER_REST_SOURCES' "the scanner's REST sources are named"
 has "$lane" 'value: "\*"' "every lane source (no relay shares the lane)"
 has "$lane" 'emptyDir: \{\}' "worker state is pod-local"
@@ -99,6 +100,11 @@ has "$lane3" '^  name: clanker-architect$' "a second role names its own objects"
 # (every source: no websocket shares its lane), so the manifest must not pin
 # the scanner's allowlist on it.
 hasnt "$lane3" 'HIVE_SCANNER_REST_SOURCES' "a non-scanner role keeps the worker's own default"
+# The worker resolves the role's OWN policy from the image's policy directory
+# (architect-full.md here), so the manifest names the directory, never the
+# scanner's policy file (hivecommons/hive#26319).
+has "$lane3" 'HIVE_SCANNER_POLICY_DIR' "the worker is pointed at the image's policy directory"
+hasnt "$lane3" 'policies/scanner\.md' "a non-scanner role is not pinned to the scanner's policy"
 
 # ── 3. reviewer: the farm's own loop, the verdict path ──────────────────────
 farm="$(gen reviewer lane)"

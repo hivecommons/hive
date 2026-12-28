@@ -49,7 +49,7 @@
     // Query-string suffix for /api/governor/pr-models; empty when nothing is set.
     function governorPRModelsSampleQuery() {
       const s = govPRModelsSample;
-      return (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '')
+      return governorPRModelsSourceQuery() + (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '')
         + (s.rankBy !== 'success' ? `&rank_by=${s.rankBy}` : '')
         + (s.halfLife === 'off' ? '&half_life=0' : (s.halfLife ? `&half_life=${s.halfLife}` : ''));
     }
@@ -131,7 +131,7 @@
       const groupButtons = [['model', 'collapse', 'One row per model: every effort and run configuration rolled up'], ['model_effort_config', 'split', 'One row per model, reasoning effort and run configuration']].map(([v, label, help]) => `<button type="button" class="${s.group === v ? 'active' : ''}" aria-pressed="${s.group === v}" data-action="setGovernorPRModelsGroupBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
       const rankButtons = [['success', 'success', 'Rank by the composite success score'], ['quality', 'quality', 'Success times one minus the Wilson upper bounds of the maintainer-edit and 14-day revert rates'], ['cost', 'cost', 'Success divided by tokens per merged PR; rows with unknown usage stay unranked']].map(([v, label, help]) => `<button type="button" class="${s.rankBy === v ? 'active' : ''}" aria-pressed="${s.rankBy === v}" data-action="setGovernorPRModelsRankBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
       const halfLifeButtons = [['', 'default', 'Follow the hive\'s saved recency half-life default'], ['off', 'off', 'No recency weighting: every PR and run counts equally'], ...GOV_PR_MODELS_HALF_LIVES.map(v => [v, v, `Each PR and run contributes 0.5^(age/${v}) to the counts behind the score`])].map(([v, label, help]) => `<button type="button" class="${s.halfLife === v ? 'active' : ''}" aria-pressed="${s.halfLife === v}" data-action="setGovernorPRModelsHalfLife" data-arg0="${v}" title="${help}">${label === 'default' ? 'half-life default' : (label === 'off' ? 'half-life off' : `half-life ${label}`)}</button>`).join('');
-      return `<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Minimum sample and grouping">
+      return `${governorPRModelsSourceHtml()}<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Minimum sample and grouping">
         <label>min sample <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorPRModelsMinSample" data-arg-types="v" aria-label="Minimum sample">${opts}</select></label>${customInput}
         <span class="gov-pr-models-sample-group" role="group" aria-label="Sample basis">${basisButtons}</span>
         <span class="gov-pr-models-sample-group" role="group" aria-label="Rows">${groupButtons}</span>

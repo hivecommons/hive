@@ -406,7 +406,7 @@ func unfinishedOutranksPassed(prev, next CheckRun) bool {
 // branch_update site: an earlier attempt journaled Unknown (a timeout or 5xx
 // whose outcome GitHub never confirmed) is resolved from the PR's live head on
 // the next round instead of refusing every retry of the same pinned update
-// forever (hivecommons/hive#18726). A 422 or 409 is GitHub refusing the update
+// forever (hivecommons/hive#18726). A 4xx is GitHub refusing the update
 // outright, so it is journaled not-applied and never needs reconciling.
 func (g *RESTGitHub) UpdateBranch(ctx context.Context, repo string, number int, expectedHead string) error {
 	c, api, owner, name, err := g.rest(repo)
@@ -438,10 +438,7 @@ func (g *RESTGitHub) UpdateBranch(ctx context.Context, repo string, number int, 
 		if errors.As(apiErr, &accepted) {
 			apiErr = nil
 		}
-		if githubStatus(apiErr, http.StatusUnprocessableEntity, http.StatusConflict) {
-			return effects.Result{}, effects.NotApplied(apiErr)
-		}
-		return effects.Result{Provenance: provenance}, apiErr
+		return effects.Result{Provenance: provenance}, ghub.BranchUpdateAPIErrorNotApplied(apiErr)
 	})
 	if githubStatus(apiErr, http.StatusUnprocessableEntity, http.StatusConflict) {
 		return ErrHeadMoved

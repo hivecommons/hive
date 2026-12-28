@@ -109,6 +109,30 @@ func TestStageTrackerAdoptionAskOffersAdopt(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27329: an unanswered question ends in the adoption, and the
+// row says when. Once the owner answered, no countdown is promised.
+func TestStageTrackerAdoptionAskNamesItsDeadline(t *testing.T) {
+	now := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAsk, offlinePresence(now.Add(-26*time.Hour)))
+	key := stagelabels.Key("hivecommons/hive", 14524)
+	store.NoteAdoptionBlocked(key, "feed", stagelabels.AdoptBlockedAuthorMaintainer, now.Add(-5*time.Minute))
+	store.NoteAdoptionAsked(key, "feed", now.Add(-5*time.Minute))
+	const base = "waiting on @hanthor (maintainer, offline 26h) — adopt?"
+	const deadline = "With no answer, the hive adopts it in 10m"
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	if a := it.Adoption; a == nil || a.AutoAdoptAt == nil || !a.AutoAdoptAt.Equal(now.Add(10*time.Minute)) || a.AutoDue || a.Text != base+" "+deadline {
+		t.Fatalf("adoption = %+v", a)
+	}
+	if d := it.DecisionNeeded; d == nil || !strings.Contains(d.Blocker, deadline) {
+		t.Fatalf("decision = %+v, want the deadline named", d)
+	}
+	store.AnswerAdoptionAsk(key)
+	it = trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	if a := it.Adoption; a == nil || a.AutoAdoptAt != nil || a.Text != base {
+		t.Fatalf("answered: adoption = %+v", a)
+	}
+}
+
 func TestStageTrackerAdoptionNeverSaysSo(t *testing.T) {
 	now := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
 	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyNever, offlinePresence(time.Time{}))

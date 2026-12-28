@@ -3,11 +3,13 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -304,8 +306,14 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	reason := strings.TrimSpace(req.Reason)
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
-		// Off the request: it reads the forge several times.
-		go s.contributeHub.settleIssueFromVerdict(repo, req.Number, reason, time.Now(), login)
+		// reporterProven=true: the release endpoint resolved this login with
+		// resolveVerifiedContributorIdentity (a session the auth middleware
+		// validated, or a GitHub token checked against the API), so it is a
+		// server-verified identity, not the self-asserted WS registration
+		// login the close otherwise demands GitHubVerifiedAt for
+		// (verifiedCloseReporterTrusted). Off the request: it reads the forge
+		// several times.
+		go s.contributeHub.settleThenCloseVerified(repo, req.Number, reason, "", nil, time.Now(), login, true)
 	}
 	if outcome == completionVerdictBlocked {
 		if blocker := s.parkLaneIssueOnBlocker(repo, req.Number, reason); blocker != "" {
@@ -319,6 +327,19 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 // simplePRFinding is why no worker may be handed this head again, "" when one
 // may: a worker's own report, or the full number of turns that moved nothing.
 func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimStore) string {
+	finding := s.simplePRFindingText(it, claims)
+	if finding != "" && stageTrackerRedOnHead(it) {
+		// Asked only once the workers' turns on this head are spent or one of
+		// them reported it: the question, on the row and in the comment, says
+		// CI is red and which checks before anything else
+		// (hivecommons/hive#27321).
+		finding = simpleRedWhy(*it.CIActivity, finding)
+	}
+	return finding
+}
+
+// simplePRFindingText is simplePRFinding before the head's red checks are named.
+func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneClaimStore) string {
 	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
 		return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 	}
@@ -332,10 +353,23 @@ func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimSt
 
 // simpleSettlePRFinding keeps a head's finding in step with needs-human: it
 // notes that the label was seen, and lifts the finding once a person took the
-// label off again.
+// label off again. A spent-turns record whose head started to conflict after
+// the turns were spent is lifted here rather than in standingNoWork, because
+// only the row can say whether the conflict job is offered for it at all
+// (simpleParkedFix): a row that is never handed the rebase keeps its record,
+// so the CI lane's hold on it stands.
 func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now time.Time) (rec clankerLaneNoWork, standing bool) {
 	claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 	rec, standing = s.standingNoWork(claims, repo, it.Number, it.Head)
+	if standing && rec.Outcome == clankerLaneOutcomeUnmoved &&
+		(!simpleParked(it) || s.simpleParkedFix(it) == parkedFixRebase) &&
+		s.conflictSinceTurnsSpent(repo, it.Number, rec) {
+		// The turns were spent before there was a conflict to resolve.
+		if claims.liftNoWork(repo, it.Number, rec) {
+			slog.Info("lane: spent-turns record lifted", "repo", repo, "pr", it.Number, "head", rec.HeadSHA, "why", "the pull request now conflicts with its base")
+		}
+		return clankerLaneNoWork{}, false
+	}
 	switch {
 	case !standing:
 	case labelled && !rec.Asked:
@@ -410,10 +444,20 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if it.LiveHolder != nil {
 			continue
 		}
+		if it.Kind == "pr" && v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
+			// Red only because its base is: the row says what it waits for. A
+			// pull request parked on a person keeps its own question, and one
+			// a live holder works on reads as claimed until the holder is
+			// done (the base going red under a holder is the #27293
+			// scenario), so the wait is recorded only for a head nobody
+			// holds: a row both remediating and blocked would ask two things
+			// at once.
+			it.baseRedWait = v.detail
+		}
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) && !s.simpleAwaitsCIRerun(*it, now) {
 				finding = v.detail
 			}
 		case "issue":
@@ -424,7 +468,14 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
-			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) {
+			// A "blocked" report on an issue the board already shows waiting for
+			// an open issue or pull request asks nobody: the hive offers the
+			// issue again when that is done (hivecommons/hive#27312). The same
+			// goes for an outside event, which nobody in the project can bring
+			// about (hivecommons/hive#27483).
+			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) &&
+				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) &&
+				!(rec.Blocked && it.BlockedOutsideReason != "" && !stageTrackerOutsideWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}
@@ -435,6 +486,28 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		it.workerFinding = finding
 		it.Caption, it.Actor = finding, "maintainer"
 		it.DecisionNeeded = decisionForWorkerFinding(*it, finding, done)
+		s.greyUncarriedDirection(it)
+	}
+}
+
+// greyUncarriedDirection turns off Send back on a pull request the decision
+// endpoint refuses a direction for (delegatedecision.DirectionCarrier). The
+// row's own author kind does not decide it: a registered contributor's pull
+// request reads clanker without the label the endpoint asks for. Like the
+// endpoint, it counts every account of the hive's own as the hive.
+func (s *Server) greyUncarriedDirection(it *StageTrackerItem) {
+	if it.Kind != "pr" || it.DecisionNeeded == nil {
+		return
+	}
+	names := s.deps.Config.Governor.Labels.Author.Names()
+	own := it.hiveAuthored || s.deps.GHClient.IsOwnAccountLogin(it.Author)
+	if delegatedecision.DirectionCarrier(delegatedecision.Input{Labels: it.Labels, HiveAuthored: own}, names) {
+		return
+	}
+	for i := range it.DecisionNeeded.Options {
+		if o := &it.DecisionNeeded.Options[i]; o.Action == decisionActionDirection {
+			o.Enabled, o.ReasonIfDisabled, o.Consequence = false, decisionWhyNoDirectionCarrier, ""
+		}
 	}
 }
 

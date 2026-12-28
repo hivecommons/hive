@@ -116,6 +116,24 @@ func decisionForWaitingOnAuthor(it StageTrackerItem, held bool) *StageTrackerDec
 	return d
 }
 
+// decisionAuthorGone says why the author is not moving the PR. A draft's author
+// is not nudged (hivecommons/hive#27329), so no nudge is named without one.
+func decisionAuthorGone(a StageTrackerAdoption, now time.Time) string {
+	if a.AuthorOnline {
+		if a.Nudges == 0 {
+			return "is online but has not moved it"
+		}
+		return "is online but has not answered " + plural(a.Nudges, "nudge")
+	}
+	if off := strings.TrimSpace(stageTrackerAdoptionOfflineFor(a, now)); off != "" {
+		return "has been offline for " + off
+	}
+	if a.Nudges == 0 {
+		return "is offline"
+	}
+	return "has been offline since the nudge"
+}
+
 // decisionForWaitingOnContributor: a 072 clanker PR whose adoption came due
 // and is held (hivecommons/hive#15038). The options are the takeover's.
 func decisionForWaitingOnContributor(it StageTrackerItem, held bool, now time.Time) *StageTrackerDecision {
@@ -125,13 +143,7 @@ func decisionForWaitingOnContributor(it StageTrackerItem, held bool, now time.Ti
 		who = "@" + a.Author
 	}
 	d := &StageTrackerDecision{Since: a.Since, AskedBy: decisionAskedByLane, BlockerReason: "adoption:" + a.BlockerReason()}
-	gone := "has been offline since the nudge"
-	if off := strings.TrimSpace(stageTrackerAdoptionOfflineFor(*a, now)); off != "" {
-		gone = "has been offline for " + off
-	}
-	if a.AuthorOnline {
-		gone = "is online but has not answered " + plural(a.Nudges, "nudge")
-	}
+	gone := decisionAuthorGone(*a, now)
 	d.Question = who + " " + gone + " and the hive is not adopting on its own; take the PR over now, or reroute its follow-up work to another clanker?"
 	if pt := it.PersonTakeover; pt != nil && pt.Text != "" {
 		// An owner's agent PR in a repository with the takeover timer on
@@ -177,16 +189,13 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 		reason = adoptionReasonLaneOffline
 	}
 	d := &StageTrackerDecision{Since: a.Since, AskedBy: decisionAskedByLane, BlockerReason: "adoption:" + reason}
-	gone := "has been offline since the nudge"
-	if off := strings.TrimSpace(stageTrackerAdoptionOfflineFor(*a, now)); off != "" {
-		gone = "has been offline for " + off
-	}
-	if a.AuthorOnline {
-		gone = "is online but has not answered " + plural(a.Nudges, "nudge")
-	}
+	gone := decisionAuthorGone(*a, now)
 	if a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer {
 		d.Question = who + " maintains this repository and " + gone + "; adopt the PR? The hive would take it over as it does any contributor's (the author's commits and sign-off are kept)."
-		d.Blocker = "maintainer_policy is ask: the hive never adopts a maintainer's PR on its own; a person decides."
+		d.Blocker = "maintainer_policy is ask: the hive asks a person before it adopts a maintainer's PR."
+		if a.AutoAdoptAt != nil {
+			d.Blocker += " " + stageTrackerAskTakeoverText(*a.AutoAdoptAt, now) + "."
+		}
 	} else {
 		lane := who + " has no live lane, so nothing is moving this PR"
 		if off := strings.TrimSpace(stageTrackerAdoptionOfflineFor(*a, now)); off != "" {

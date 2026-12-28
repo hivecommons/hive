@@ -761,6 +761,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			scanned = err == nil
 			if scanned {
 				verdicts[i] = waitNo
+				c.noteBlockedScanned(t.repo, t.number)
 			}
 			if scan.ok {
 				prRepo, prNumber, onIssue, ok = scan.prRepo, scan.pr, scan.issue, scan.ok
@@ -1663,6 +1664,9 @@ func liftBlockedDeadline(ctx context.Context, client *Client, t blockedIssueTarg
 	if noted {
 		return
 	}
+	// A worker's "blocked" report from before the date is answered by it, as by
+	// a blocker that closed; a report written after the date still stands.
+	client.noteBlockerClosedAt(t.repo, t.number, t.recheckAfter)
 	if err := client.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -1760,9 +1764,11 @@ type blockedSweepScan struct {
 }
 
 // blockedSweepComments reads the issue's comments once: the newest
-// blocked-on marker of either form (the scanner's blocked note carries one)
-// and, when recheckAfter is set, whether the unblocked note for that
-// deadline or a soak-evidence comment is already there.
+// blocked-on marker of either form (the scanner's blocked note carries
+// one), though a relay's repeat of its worker's outside-event marker
+// does not count, nor does an outside-event marker of an untrusted author
+// (dropUntrustedOutsideEvents), and, when recheckAfter is set, whether the unblocked
+// note for that deadline or a soak-evidence comment is already there.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
 	owner, name := c.splitRepo(repo)
@@ -1770,13 +1776,14 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	if err != nil {
 		return scan, err
 	}
+	comments = c.dropUntrustedOutsideEvents(repo, number, comments)
 	var passed string
 	if !recheckAfter.IsZero() {
 		passed = "deadline " + recheckAfter.UTC().Format(time.RFC3339) + " passed"
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
 		body := comments[i].GetBody()
-		if !scan.ok && !scan.owner && !scan.outside {
+		if !scan.ok && !scan.owner && !scan.outside && !relayRepeatsOutsideEvent(comments, i) {
 			scan.prRepo, scan.pr, scan.ok = ParseBlockedOnMarker(body)
 			if !scan.ok {
 				scan.prRepo, scan.pr, scan.ok = parseBlockedOnIssueMarker(body)

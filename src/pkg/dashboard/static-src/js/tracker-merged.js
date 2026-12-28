@@ -179,6 +179,10 @@
       // PR read as "closed" before the merge fact landed — still flips
       // false → true and celebrates (hivecommons/hive#16658).
       closed.forEach(k => { _stageTrackerClosedNoted[k] = true; delete _stageTrackerPRLast[k]; });
+      // Only a close still to be explained reads the last item. Merged is
+      // final and a close is noted once, so drop those rows here: kept, they
+      // pile up one whole item per merge for the life of the tab (#27352).
+      for (const k of Object.keys(_stageTrackerPRLast)) if (next[k] === true || _stageTrackerClosedNoted[k]) delete _stageTrackerPRLast[k];
       _stageTrackerMergeState = next;
       // A merged PR is no longer in this payload, so its last host survives.
       if (typeof stageTrackerPRHosts === 'function') Object.assign(_stageTrackerPRHost, stageTrackerPRHosts(d));
@@ -224,8 +228,8 @@
     var _stageTrackerMergingHoldMs = STAGE_TRACKER_MERGING_HOLD_DEFAULT_MS;
     var _stageTrackerMergingHold = {};
     var _stageTrackerPRItems = {};
-    // PR key → the last item ever seen for it (survives the payload
-    // dropping it: the closed toast's reason, the hold's row).
+    // PR key → the last item seen for it (survives the payload dropping it,
+    // for the closed toast's reason) until the PR is merged or noted closed.
     var _stageTrackerPRLast = {};
     var _stageTrackerClosedNoted = {};
     var _stageTrackerMergingHoldTimer = 0;

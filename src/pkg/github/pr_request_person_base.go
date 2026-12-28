@@ -74,6 +74,11 @@ func (c *Client) SetRelayOpenedPRLookup(fn RelayOpenedPRLookup) {
 	c.relayOpenedPR.Store(&fn)
 }
 
+// HasRelayOpenedPRLookup reports whether a relay record is installed.
+func (c *Client) HasRelayOpenedPRLookup() bool {
+	return c != nil && c.relayOpenedPR.Load() != nil
+}
+
 // RelayOpenedPR reports whether the installed relay record says the relay
 // itself opened repo#number for a lane. With no lookup installed it is
 // false. Active stacking reads it to trust a relay-opened prerequisite PR

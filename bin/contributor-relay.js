@@ -51,8 +51,8 @@
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
 //                           (--effort low|medium|high), by muse and copilot
-//                           (--reasoning-effort) and by claude
-//                           (--effort low|medium|high|xhigh|max, #8377);
+//                           (--reasoning-effort), by omp (--thinking) and by
+//                           claude (--effort low|medium|high|xhigh|max, #8377);
 //                           ignored elsewhere. When unset, the relay
 //                           reports the effort the CLI records (omp's
 //                           `:level`, codex's turn_context effort or config.toml
@@ -1345,13 +1345,12 @@ function maybeAnnounceAllEmpty() {
 // instead of baking provider-specific quota facts into the relay admission path.
 const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').trim().toLowerCase();
 // What the guard does when there is no usable route to a quota reading
-// (`unprovisioned`): hold by default (hivecommons/hive#24538). `admit` is the
-// contributor's explicit opt-out and runs work without quota protection.
-const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
+// (`unprovisioned`): `admit` takes work without quota protection, `hold` does
+// not. Unset, QUOTA_UNPROVISIONED_ADMIT below decides by backend.
+const QUOTA_UNPROVISIONED_SETTING = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase();
 const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
 const RELAY_BUDGET = relayBudget.parseBudget(process.env);
 const LOCAL_MODEL_ENDPOINT = (process.env.HIVE_LOCAL_MODEL_ENDPOINT || '').trim();
-const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
 const QUOTA_GUARD_WEEKLY_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT');
@@ -1460,6 +1459,11 @@ function quotaPoolActive() { return quotaPool !== null; }
 // HOLD on, not the permanent `unprovisioned` admit an unsupported backend gets.
 // `gemini` fronts google and `copilot` fronts github in the default rotation set.
 const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro', 'copilot']);
+// With no reading and no explicit setting, a backend hive has a quota reader for
+// holds (hivecommons/hive#24538): its reading should be there. One hive has no
+// reader for, such as pi, takes work with a warning, or it would never start.
+const QUOTA_UNPROVISIONED_ADMIT = QUOTA_UNPROVISIONED_SETTING === 'admit'
+  || (QUOTA_UNPROVISIONED_SETTING !== 'hold' && !QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND));
 // The standalone publisher only writes Copilot readings with a positive
 // monthly allowance. Otherwise retain the unprovisioned budget/admit path.
 const copilotAllowance = (process.env.HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE || '').trim();
@@ -1483,8 +1487,8 @@ function quotaPublishedReadingFile() {
 // for the pool key. Both honour XDG_CONFIG_HOME first (Go's os.UserConfigDir
 // ignores it on darwin), then the platform user config dir, matching the
 // hivectl session-cache precedent in src/pkg/hivectl/session.go. An
-// unresolvable base returns '' so the relay stays on its unprovisioned/admit
-// default rather than holding with no route.
+// unresolvable base returns '' so the relay reports `unprovisioned` (no route)
+// rather than `unknown`.
 function defaultContributorPoolDir() {
   let base = (process.env.XDG_CONFIG_HOME || '').trim();
   if (!base) {
@@ -1524,7 +1528,7 @@ function quotaDefaultPublishedReadingFile() {
 // distinguisher the flip was gated on: with it, "reading missing but publisher
 // expected" can HOLD while "nothing will ever write here" (relay-only host,
 // dead publisher, uninstalled CLI — the publisher removes the marker on
-// not_installed) keeps the non-stranding unprovisioned admit. Matches
+// not_installed) stays `unprovisioned`. Matches
 // rotation.ContributorPublisherMarkerPath in Go.
 function quotaDefaultPublisherMarkerFile() {
   return QUOTA_DEFAULT_POOL_DIR
@@ -1534,8 +1538,8 @@ function quotaDefaultPublisherMarkerFile() {
 
 // Freshness is judged on the marker file's MTIME, never its contents: the
 // publisher rewrites it atomically each publish cycle, and an unparsable or
-// torn marker therefore cannot strand a host — a file nothing refreshes simply
-// goes stale and the guard falls back to the unprovisioned admit. Reuses the
+// torn marker therefore cannot pin a host on `unknown` — a file nothing refreshes
+// simply goes stale and the guard falls back to `unprovisioned`. Reuses the
 // reading TTL: both are "how long without a publisher write before we stop
 // believing one is alive".
 function quotaPublisherMarkerFresh(markerFile, nowMs = Date.now()) {
@@ -1834,14 +1838,14 @@ function readContributorQuotaReading({ quiet = false } = {}) {
   // presence marker (condition (b), kubestellar/hive#6987). A missing reading
   // with NO fresh marker means "no reading route on this host" — a relay-only
   // host, a dead publisher, or an uninstalled CLI — and must fall through to
-  // the `unprovisioned` admit, NOT a hold. This is exactly the fleet-wide stop
-  // #6951's ruling guards against: a default install with no route must never
-  // hold forever. A default file that DOES exist is read like any other: a torn
-  // or state:"unknown" reading still HOLDS (fail-closed), so the publisher
-  // writing a failed-probe `unknown` still guards, and only a genuinely absent
-  // route admits. The one exception is a `stale` default reading with no fresh
-  // marker: no live publisher will ever refresh it, so it is an absent route
-  // too (hivecommons/hive#22729).
+  // `unprovisioned`, NOT `unknown`: QUOTA_UNPROVISIONED_ADMIT then decides, and
+  // a backend with a quota reader holds unless its owner chose `admit`
+  // (hivecommons/hive#24538). A default file that DOES exist is read like any
+  // other: a torn or state:"unknown" reading still HOLDS (fail-closed), so the
+  // publisher writing a failed-probe `unknown` still guards, and only a
+  // genuinely absent route is `unprovisioned`. The one exception is a `stale`
+  // default reading with no fresh marker: no live publisher will ever refresh
+  // it, so it is an absent route too (hivecommons/hive#22729).
   if (QUOTA_POOL_DIR) {
     const publishedFile = quotaPublishedReadingFile();
     if (publishedFile && quotaBackendSupported) {
@@ -1854,8 +1858,8 @@ function readContributorQuotaReading({ quiet = false } = {}) {
       // A reading that aged past the TTL with no fresh marker beside it is a
       // dead publisher's leftover (hivecommons/hive#22729): an earlier
       // container run, say, whose publisher is gone. Nothing on this host will
-      // ever refresh it, so holding on `stale` here would strand the relay
-      // forever, the #6951 fleet-stop again. Treat it as no reading route. A
+      // ever refresh it, so a `stale` hold could never lift, even for an owner
+      // who set `admit`. Treat it as no reading route. A
       // stale reading with a fresh marker still holds (#7002: the publisher is
       // alive but not landing readings), and the explicit dir is unchanged.
       if (reading.state === 'stale' && !quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
@@ -1870,7 +1874,7 @@ function readContributorQuotaReading({ quiet = false } = {}) {
     // transient to HOLD on, exactly like the explicit-dir case above. Without
     // a fresh marker (relay-only host, dead publisher, CLI not installed —
     // the publisher removes the marker on not_installed) nothing will ever
-    // write here, and the non-stranding `unprovisioned` admit below stands.
+    // write here, and the `unprovisioned` state below stands.
     if (defaultFile && quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
       warnQuotaGuardAwaitingPublisherOnce();
       return { state: 'unknown', cause: 'awaiting_first_reading', limits: [] };
@@ -1880,8 +1884,8 @@ function readContributorQuotaReading({ quiet = false } = {}) {
   // cannot read", and #6951 turns on the difference. A configured-but-broken
   // source is `unknown` and holds. An unconfigured one means the guard was
   // never provisioned on this host: nothing populates a reading here (no pool
-  // directory, or a backend with no adapter), so holding would stop the relay
-  // from ever asking for work again. It stays inert and says so, once.
+  // directory, or a backend with no adapter). evaluateContributorQuota admits or
+  // holds by QUOTA_UNPROVISIONED_ADMIT, and says which, once.
   return { state: 'unprovisioned', limits: [] };
 }
 
@@ -1892,9 +1896,10 @@ function warnQuotaGuardUnprovisionedOnce() {
   warnedQuotaGuardUnprovisioned = true;
   if (BACKEND === 'pi') {
     console.warn(`Contributor quota guard: Pi provider ${PI_SELECTION.valid ? PI_SELECTION.provider : '(unselected)'} ` +
-      'has no Pi-compatible quota reader. Quota protection is unavailable; no unrelated Claude/Codex reading will be used. ' +
-      'Set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON to supply provider readings; ' +
-      'see src/docs/contributor-relay.md. Work may consume paid credits.');
+      'has no Pi-compatible quota reader; no unrelated Claude/Codex reading will be used. ' + (QUOTA_UNPROVISIONED_ADMIT
+      ? 'Tasks are not held back: they run without quota protection and may consume paid credits. Set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold to stop that. '
+      : 'Work is held (quota_unmeasurable) because HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold is set; unset it to take work. ') +
+      'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).');
     return;
   }
   if (BACKEND === 'copilot') {
@@ -1911,7 +1916,7 @@ function warnQuotaGuardUnprovisionedOnce() {
     return;
   }
   console.warn(QUOTA_UNPROVISIONED_ADMIT
-    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit). ' +
+    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked, and tasks are not held back and may consume paid credits. HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold holds them instead. ' +
       'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).'
     : 'Contributor quota guard: no usage reading source is set, so quota cannot be measured and work is held (quota_unmeasurable). ' +
       'Set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON to supply a reading, or set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit ' +
@@ -3724,8 +3729,8 @@ function relayQuotaStatus() {
 }
 
 // relayTaskTable lists every task this relay holds, keyed by task id (#24846
-// H13): the primary task and each parallel fix session, with whether it runs
-// or is frozen. current_task stays in the status file for older readers.
+// H13): the primary task or the relay's own review round, and each parallel fix
+// session, with whether it runs or is frozen. current_task stays the primary task.
 function statusTaskID(task) {
   return task && typeof task.task_id === 'string' && task.task_id.length <= 256 && !/\s/.test(task.task_id) ? task.task_id : null;
 }
@@ -3737,14 +3742,14 @@ function relayTaskTable() {
     role,
     hive: hub ? canonicalHiveID(hub.sourceURL) : null,
     repository: currentTaskRepository(task),
-    issue: Number.isSafeInteger(task.number) ? task.number : null,
+    issue: Number.isSafeInteger(task.number) && !task.synthetic ? task.number : null,
     started_at: startedAt,
     state: held ? 'paused' : 'running',
     paused_at: held ? held.paused_at : null,
     hold_deadline: held ? held.hold_deadline : null,
   });
-  if (currentTask && !currentTask.synthetic) {
-    rows.push(row(currentTask, currentTask._hub, 'primary', currentTaskStartedAt || new Date().toISOString(),
+  if (currentTask) {
+    rows.push(row(currentTask, currentTask._hub, currentTask.synthetic ? 'review_round' : 'primary', currentTaskStartedAt || new Date(taskAssignedAt || Date.now()).toISOString(),
       pausedTaskIsCurrent() ? heldPause() : null));
   }
   for (const entry of parallelFixes.values()) {
@@ -7047,7 +7052,7 @@ function modelRejectionLines(msg) {
     }
   }
   if (floor) {
-    lines.push(`Minimum reasoning effort: ${floor}. To set it: export AGENT_REASONING_EFFORT=<level>`);
+    lines.push(`Minimum reasoning effort: ${floor}. ` + (['agy', 'claude', 'cline', 'codex', 'copilot', 'muse', 'omp'].includes(BACKEND) ? 'To set it: export AGENT_REASONING_EFFORT=<level>' : `AGENT_REASONING_EFFORT does nothing for ${BACKEND}`));
   }
   if (models.length || guidance) {
     const link = sanitizeHubText(msg.model_request_url);
@@ -7423,16 +7428,16 @@ const COPILOT_LAUNCH_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhi
 function requestedReasoningEffort() {
   // agy and copilot are the only backends whose effort is conditional on the model.
   if (BACKEND === 'agy') return modelFlagFor() ? agyModelEffort() : '';
-  // muse applies effort with or without a model, but only for values it takes.
+  // cline, muse and claude apply effort with or without a model, but only for values they take.
+  if (BACKEND === 'cline') return ['none', 'low', 'medium', 'high', 'xhigh'].includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   if (BACKEND === 'muse') return MUSE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  // claude likewise: --effort with or without --model, only for its own levels.
   if (BACKEND === 'claude') return CLAUDE_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
   // copilot likewise takes only its own levels, and only with a concrete
   // model: auto picks a model per task, so the effort has nothing to attach to.
   if (BACKEND === 'copilot') return MODEL && !/^auto$/i.test(MODEL) && COPILOT_LAUNCH_EFFORTS.includes(REASONING_EFFORT) ? REASONING_EFFORT : '';
-  // omp takes its effort from its own config (the `:level` suffix on the model selection),
-  // read by detectOmpSelection; the env var still wins when set, as in effectiveModel() (#7760).
-  return REASONING_EFFORT || detectedEffort || '';
+  // omp takes the levels the hive's own omp agents take (ompThinkingLevels). Unset, its own config decides (#7760).
+  if (BACKEND === 'omp') return /^(off|minimal|low|medium|high|xhigh|max|auto)$/.test(REASONING_EFFORT) ? REASONING_EFFORT : '';
+  return BACKEND === 'codex' || BACKEND === 'cline' ? REASONING_EFFORT : ''; // every other backend, litellm and pi too, never gets it
 }
 
 // effortFlagFor is the effort flag the builder adds for this backend, or ''
@@ -7444,9 +7449,9 @@ function effortFlagFor() {
   // agy: paired with --model, never on its own — requestedReasoningEffort()
   // is '' without one. claude: only claude-valid levels (#8377). muse: only
   // values muse accepts, so the report never advertises an effort it rejected.
-  // agy also gets none for Orchestrator and suffixed ids (#23603).
-  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : '';
+  if (BACKEND === 'agy') return agyTakesEffortFlag() ? `--effort ${effort}` : ''; // none for Orchestrator and suffixed ids (#23603)
   if (BACKEND === 'claude') return `--effort ${effort}`;
+  if (BACKEND === 'omp') return `--thinking ${effort}`;
   if (BACKEND === 'muse' || BACKEND === 'copilot') return `--reasoning-effort ${effort}`;
   return '';
 }
@@ -7536,7 +7541,7 @@ function effectiveReasoningEffort() {
   // as observed (#22390). An entrypoint launch line without --model drops the
   // effort with it (#16222): agy never applied the pair.
   if (BACKEND === 'agy' && modelFlagFor() && !launchLineDropsModel()) return agyModelEffort();
-  if (!launchLineDropsEffort() && !REASONING_EFFORT && detectedEffort) return detectedEffort;
+  if (!launchLineDropsEffort() && !requestedReasoningEffort() && detectedEffort) return detectedEffort;
   return '';
 }
 
@@ -10293,7 +10298,7 @@ function buildHeadlessArgv(prompt) {
   if (!spec) return null;
   if (BACKEND === 'cline') {
     const args = ['cline-turn', '--model', MODEL];
-    if (REASONING_EFFORT) args.push('--thinking', REASONING_EFFORT);
+    if (requestedReasoningEffort()) args.push('--thinking', requestedReasoningEffort());
     return { bin: process.env.HIVE_CLINE_RUNNER || 'crux', args, input: prompt };
   }
   if (BACKEND === 'pi' && !PI_SELECTION.valid) throw new Error(PI_SELECTION.error);
@@ -10820,10 +10825,10 @@ function handleFixPRInterrupt(msg, hub) {
     console.log(`fix-pr ${fixPRLabel(msg)}: queued behind the fix already accepted for the same PR`);
     return;
   }
+  if (declineFixWhileHeld(msg, hub)) return;
   noteTaskAttemptStart(hub, msg);
   if (msg.github_token) {
-    // The fix works the same repos the primary task was authorized for; a
-    // fresh task-scoped credential supersedes the primary's for both.
+    // Same repos as the primary task: the fresh credential serves both.
     injectGhToken(msg.github_token);
     tokenExpiresAt = msg.token_expires_at ? new Date(msg.token_expires_at).getTime() : null;
     tokenRefreshFailedAt = null;
@@ -11063,7 +11068,7 @@ function settlePreemptingFix(ok, reason, revoked = false) {
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
     while (deferredFixes.length) {
       const next = deferredFixes.shift();
-      if (declineObsoleteFix(next.task, next.hub)) continue;
+      if (declineObsoleteFix(next.task, next.hub) || declineFixWhileHeld(next.task, next.hub)) continue;
       preemptInteractiveSession(next.task, next.hub);
       break;
     }
@@ -15311,7 +15316,7 @@ function alreadyDoneAwaitsNextRun(reason) {
 }
 
 function isAlreadyDoneNoWork(noWork) {
-  if (!noWork || noWork.verdict !== HIVE_VERDICT_NO_WORK) return false;
+  if (!noWork || noWork.verdict !== HIVE_VERDICT_NO_WORK || noWork.needsDecision) return false;
   return alreadyDoneVerdictFields(noWork.reason).verdict_reason_kind === ALREADY_DONE_REASON_KIND;
 }
 
@@ -15417,7 +15422,7 @@ function detectHiveVerdicts(lines, wanted) {
     const emphasis = m[1] || '';
     // #22046: a TUI may pad the line to the pane width and close it with a
     // border glyph; that chrome is not part of the reason.
-    let reason = (m[3] || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').trim();
+    let reason = require('./lib/verdict-reason.js').joinWrappedReason(lines, i, (m[3] || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').trim());
     // A matching Markdown delimiter at the far end closes the optional
     // leading emphasis; it is not part of the human-readable reason. Only
     // remove it when an opener was present, so an ordinary reason ending in
@@ -17614,7 +17619,15 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       reposShippedSinceReview.push(completedRepo);
     }
   }
-  const reviewPrompt = (tasksCompletedCount % PR_REVIEW_EVERY_N === 0 && prsShippedSinceReview > 0)
+  const reviewDue = tasksCompletedCount % PR_REVIEW_EVERY_N === 0 && prsShippedSinceReview > 0;
+  // The round is new work, so it starts only when this relay may ask for new
+  // work: the same holds as for a `ready` in sendTo(). An intake stop for one
+  // hive holds the whole round, because authorizedRepos does not say which hive
+  // a repository came from. The counters are kept, so the next round has these PRs.
+  const reviewHeld = reviewDue && (relayDrained || shuttingDown || hubs.some(hubIntakeStopped) ||
+    quotaHoldActive() || loginHoldActive() ||
+    !evaluateContributorQuota(null, readContributorQuotaReading(), { baseReserveOnly: true }).admit);
+  const reviewPrompt = reviewDue && !reviewHeld
     ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN)
     : '';
   if (reviewPrompt) {
@@ -17624,16 +17637,9 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       `checking open PRs in ${authorizedRepos.size} authorized repo(s): ${Array.from(authorizedRepos).join(', ')}`);
     prsShippedSinceReview = 0;
     reposShippedSinceReview = [];
-    // `synthetic: true` is the explicit half of isLocalOnlyTask() (#5715):
-    // this object is built HERE, by us, and no hub holds a lease for it. The
-    // `pr-review-` id prefix says the same thing and is what survives a
-    // round-trip through HIVE_TASK_FILE, but stating it on the object is what
-    // makes the property legible at the one place it becomes true.
-    //
-    // `repo` is the most recent repo we actually shipped to (#6664) rather
-    // than "whichever repo the fifth task happened to be in". It is local
-    // bookkeeping — taskKey() and the log line — and the review itself is not
-    // scoped to it.
+    // `synthetic: true` is the explicit half of isLocalOnlyTask() (#5715): no
+    // hub holds a lease for this task. `repo` is the repo we last shipped to
+    // (#6664), for taskKey() and the log; the review is not scoped to it.
     const reviewRepo = shippedRepos[shippedRepos.length - 1] || completedRepo;
     currentTask = { task_id: `${LOCAL_TASK_ID_PREFIX}${Date.now()}`, kind: 'review', repo: reviewRepo, number: 0, title: 'Review open PRs for comments', synthetic: true };
     writeRelayStatus();
@@ -17644,12 +17650,11 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
     console.log('Standby mode: task complete; remaining connected without requesting ordinary work');
   } else {
     if (tasksCompletedCount % PR_REVIEW_EVERY_N === 0) {
-      // Say why the cycle did not run. Silence here reads as "the review
-      // cadence is broken"; it is doing exactly what it should. Name the
-      // actual reason: "no PRs shipped" and "no repo authorized" are
-      // different states and an operator debugging a quiet cycle needs to
-      // know which one they are in.
-      const reason = prsShippedSinceReview > 0
+      // Say why the cycle did not run: an operator debugging a quiet cycle
+      // needs to know which of these states they are in.
+      const reason = reviewHeld
+        ? 'this relay takes no new work now (drain, intake stop, quota or login hold), so its PRs wait for the next cycle'
+        : prsShippedSinceReview > 0
         ? `no hub has assigned work for any repository in this session, so there is no authorized scope to review (#6908)`
         : `no PRs shipped since the last review, so there is nothing new to follow up on (#6664)`;
       console.log(`Skipping the PR review cycle at ${tasksCompletedCount} completions — ${reason}`);
@@ -18704,7 +18709,7 @@ function progressTick() {
     // see whether this is a question the agent was already told to answer
     // itself. At most once per task; everything below is unchanged and is what
     // runs on every later tick.
-    if (maybeSendAutonomyNudge(tmuxLines)) return;
+    if (maybeSendAutonomyNudge(tmuxLines) || resumeTaskOnRestagedLogin(tmuxLines)) return;
     // #7996: a login wall is blocked-on-human only while a human might turn
     // up. Unattended past the grace, it is an environment the CLI cannot work
     // in: hand the task back now (not at the 30-minute watchdog), keep the
@@ -19881,6 +19886,29 @@ const REFUSAL_SUBJECT = {
   revoked: 'account',
 };
 
+// declineFixWhileHeld hands a fix-pr back unstarted while this relay takes no
+// new work: at the quota reserve, out of provider quota, or with an expired
+// login (hivecommons/hive#27495). With no task running a fix-pr meets the
+// same three checks in the task_assign handler; one that runs beside a task, or
+// interrupts it, starts without passing there. The running task goes on.
+// Declined, not failed: nobody tried the fix.
+function declineFixWhileHeld(msg, hub) {
+  let why = quotaHoldActive() ? 'provider quota exhausted' : loginHoldActive() ? 'login expired' : '';
+  if (!why) {
+    const decision = evaluateContributorQuota(msg, undefined, { hub });
+    if (decision.admit) {
+      // As for any task: a continue-once override admits one, then it is spent.
+      if (decision.override === 'continue_once') consumeQuotaOverrideOnce();
+      return false;
+    }
+    logContributorQuotaDecision(msg, decision);
+    why = `quota guard: ${decision.reason}`;
+  }
+  console.log(`Declining fix-pr ${fixPRLabel(msg)}: this relay takes no new work now (${why}); the running task goes on`);
+  sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'local_capacity_guard' });
+  return true;
+}
+
 // refusalRemediation says how a contributor ends a lasting refusal.
 function refusalRemediation(kind) {
   if (kind === 'revoked') {
@@ -20216,6 +20244,53 @@ function probeLoginHoldOrRestagedLogin() {
   }
   if (relaunchOnRestagedLogin()) return true;
   return probeLoginHold();
+}
+
+// ── A re-staged Claude login resumes the running task ───────────────────────
+// The host's login refresh revokes the access token the container's CLI is
+// using. A CLI that is mid-turn then stops at "OAuth token revoked · Please
+// run /login", although the launcher re-stages a valid token within a minute
+// (#22412). relaunchOnRestagedLogin above repairs the relay only after the
+// task has been failed; this runs on the progress tick, before that, and keeps
+// the task.
+//
+// Claude Code reads its credentials file again when the file changes, so the
+// CLI needs a new message, not a restart, and the conversation is kept. Each
+// version of the file is tried once (remembered on the function, across
+// tasks). If the wall comes back on the same version, the grace ticks run out
+// and the task fails into the login hold as before. The version tried here is
+// deliberately not shared with relaunchOnRestagedLogin.tried, so the hold can
+// still restart the CLI on it.
+function resumeTaskOnRestagedLogin(tmuxLines) {
+  if (!currentTask || !stagedClaudeAccessTokenOnly()) return false;
+  if (!paneShowsLoginRequiredError(tmuxLines.join('\n'))) return false;
+  if (paneHasPresentHuman()) return false;
+  const version = require('./lib/staged-claude-login.js').restagedLoginToTry(
+    stagedClaudeCredentialsPath(), Date.now(), resumeTaskOnRestagedLogin.tried || '');
+  if (version === '') return false;
+  // Spend the version before typing: a send that throws has still disturbed
+  // the pane, and must not be repeated on every tick.
+  resumeTaskOnRestagedLogin.tried = version;
+  console.warn(`Task ${currentTask.task_id} stopped at a login wall, and a usable ${BACKEND} login is staged on disk; asking ${BACKEND} to continue the task on it`);
+  try {
+    tmuxSendNudge('the login was renewed, so continue the task from where it stopped');
+  } catch (e) {
+    console.error(`Failed to ask ${BACKEND} to continue on the re-staged login: ${e.message}`);
+    return false;
+  }
+  // A new login gets the full grace before the relay stands down.
+  loginWallTicks = 0;
+  send({
+    type: 'task_progress',
+    seq: nextSeq(),
+    task_id: currentTask.task_id,
+    task_gen: currentTask.task_gen,
+    status: 'working',
+    summary: 'The claude login was renewed on the host; asked the agent to continue the task',
+    tmux_output: tmuxLines,
+    ...progressModelFields(),
+  });
+  return true;
 }
 
 // refreshRelayQuotaStatus rewrites the status file when the quota in it is no

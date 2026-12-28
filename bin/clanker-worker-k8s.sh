@@ -102,8 +102,10 @@
 # identity the agent commits as, ...) without touching this generator. A
 # model API key is NOT a ConfigMap key: a ConfigMap value is plain text, so
 # give the container an env[].valueFrom.secretKeyRef (or an envFrom
-# secretRef) entry instead. A role-specific policy for an issue role can be
-# mounted over /usr/local/share/hive/policies/scanner.md.
+# secretRef) entry instead. An issue role's turn follows the role's own
+# policy from /usr/local/share/hive/policies (scanner.md for the scanner,
+# <role>.md or <role>-full.md for the others, all shipped in the image); a
+# customised one can be mounted over that file.
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -376,16 +378,19 @@ YAML
               value: /var/run/clanker-worker/state
             - name: HIVE_SCANNER_LEDGER
               value: /var/run/clanker-worker/ledger
-            - name: HIVE_SCANNER_POLICY
-              value: ${IMAGE_POLICY_DIR}/scanner.md
+            # The worker picks the role's own policy from this directory
+            # (scanner.md, else <role>.md, else <role>-full.md); a role with
+            # none takes no issue rows (hivecommons/hive#26319).
+            - name: HIVE_SCANNER_POLICY_DIR
+              value: ${IMAGE_POLICY_DIR}
 YAML
     if [[ "$ROLE" == "scanner" ]]; then
       cat <<YAML
             # A pod runs no relay beside this worker, so every lane source is
-            # served by this poll: the scanner worker's own default is
-            # lane-only (it leaves issue work to a relay whose local mode
-            # sandboxes it, because the lane worker does not yet), and this
-            # pod has no relay to leave it to.
+            # served by this poll. The container is the boundary (the
+            # contributor image's own marker), so the worker's default would
+            # be every source too; the pin keeps that explicit for anyone
+            # reading the manifest.
             - name: HIVE_SCANNER_REST_SOURCES
               value: "*"
 YAML

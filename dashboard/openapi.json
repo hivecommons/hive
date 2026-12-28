@@ -8722,6 +8722,29 @@
               ],
               "default": "7d"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "contributor",
+                "hive"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
           }
         ],
         "responses": {
@@ -16761,6 +16784,10 @@
                   "simple_parked_fix": {
                     "type": "boolean",
                     "description": "hub.simple_parked_fix: in the simple workflow, offer a pull request that waits on a person's decision to workers for its red checks alone and show its row as PR in progress with the decision deferred; the question and needs-human stay, and a security hand-off or owner-only park is never offered (default true, no effect in detailed mode)."
+                  },
+                  "close_on_verified_report": {
+                    "type": "boolean",
+                    "description": "hub.close_on_verified_report: when a worker the hive trusts (a hive identity, an owner's account, or a contributor at the trusted tier or above, whose login is a proven identity — resolved by the hive's own lanes or carrying GitHubVerifiedAt) reports that nothing is left on an issue, at least one pull request it cites mentions the issue, every pull request it cites is merged and in the same organization, the report does not say work is left, and no later run of a check the issue references still fails after the cited merges, close the issue as completed with a comment listing what was checked, provided it has no unticked task-list box, no open sub-issue and no label that asks for a person (default true)."
                   },
                   "priority_items_enabled": {
                     "type": "boolean",
@@ -25663,6 +25690,15 @@
             }
           },
           {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
+          },
+          {
             "name": "min_merged_prs",
             "in": "query",
             "required": false,
@@ -30055,7 +30091,7 @@
           "Contributors"
         ],
         "summary": "Assign a contributor's agent role",
-        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
+        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role, for all of the contributor's relays or, with relay_key or session, for one relay. A role for all relays removes the single-relay roles. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
         "parameters": [
           {
             "name": "id",
@@ -30080,6 +30116,14 @@
                   "role": {
                     "type": "string",
                     "description": "Fallback field name if agent_role is empty"
+                  },
+                  "relay_key": {
+                    "type": "string",
+                    "description": "Set the role only for the connected relay with this relay_key in GET /api/contribute/fleet"
+                  },
+                  "session": {
+                    "type": "string",
+                    "description": "Set the role only for the relay with this session name; it may be offline"
                   }
                 }
               }
@@ -30102,6 +30146,10 @@
                     },
                     "effective_role": {
                       "type": "string"
+                    },
+                    "session": {
+                      "type": "string",
+                      "description": "The relay the role was set for; empty for all relays"
                     },
                     "agent_role_grants": {
                       "type": "array",
@@ -30128,6 +30176,9 @@
           },
           "404": {
             "description": "Contributor not found"
+          },
+          "409": {
+            "description": "The relay with this relay_key is no longer connected"
           },
           "500": {
             "description": "Failed to save"
@@ -50399,7 +50450,7 @@
           "System"
         ],
         "summary": "Preview model ranking settings",
-        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Omitted parameters keep their saved values. The preview does not save changes.",
+        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Verdict changes caused by router_aliases are not projected; the effects say so. Omitted parameters keep their saved values. The preview does not save changes.",
         "parameters": [
           {
             "name": "min_merged_prs",
@@ -50429,6 +50480,14 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 365
+            }
+          },
+          {
+            "name": "router_aliases",
+            "in": "query",
+            "description": "JSON object of router alias to model. Replaces the whole list; an empty object clears it.",
+            "schema": {
+              "type": "string"
             }
           }
         ],

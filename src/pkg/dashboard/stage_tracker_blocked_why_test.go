@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -50,8 +51,13 @@ func TestStageTrackerBlockedWhyOnRows(t *testing.T) {
 
 // The hive's answer is the sentence the row already shows.
 func TestStageTrackerBlockedAnswerIsTheRowsSentence(t *testing.T) {
-	it := StageTrackerItem{Repo: "acme/api", Number: 7, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#42"}}
-	why := consistencyApply(it).Items[0].Simple.Why
+	// Past the age limit, so the row asks (stage_tracker_quiet_wait.go).
+	since := time.Now().Add(-2 * blockedWaitAskAfter)
+	it := StageTrackerItem{Repo: "acme/api", Number: 7, Kind: "issue", Stage: 5, StageSince: &since, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#42"}}
+	const why = "Waiting for #42 to be done."
+	if asked := consistencyApply(it).Items[0].Simple; !asked.NeedsDecision || !strings.HasPrefix(asked.Why, why) {
+		t.Fatalf("an overdue wait = %+v, want it asked", *asked)
+	}
 	it.LastOperatorAction = &StageTrackerOperatorAction{Action: operatorActionLetHiveDecide, Outcome: operatorActionOutcomeApplied, At: time.Now(),
 		Rule: "owner-must-choose-blocked", Detail: "the hive cannot decide this: " + nextStepBlockedAnswer(why)}
 	if s := consistencyApply(it).Items[0].Simple; s.Answer != why || s.Why != why {

@@ -506,9 +506,8 @@ func companionStatusError(route string, status int, body []byte) error {
 	}
 }
 
-// companionDo sends one companion request and reads a bounded body.
+// companionDo sends one authorized companion request and reads a bounded body.
 func (c *Client) companionDo(req *http.Request, route string) ([]byte, error) {
-	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("quorum %s: %w", route, err)
@@ -526,8 +525,11 @@ func (c *Client) companionDo(req *http.Request, route string) ([]byte, error) {
 
 // CompanionAudio posts one PCM chunk to Quorum's /companion/audio.
 func (c *Client) CompanionAudio(ctx context.Context, nativeID, channel string, seq int, pcm []byte) (CompanionChunk, error) {
+	ep := c.current()
+	ctx, done := ep.bind(ctx)
+	defer done()
 	q := url.Values{"meeting_id": {nativeID}, "channel": {channel}, "seq": {strconv.Itoa(seq)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/companion/audio?"+q.Encode(), bytes.NewReader(pcm))
+	req, err := ep.newRequest(ctx, http.MethodPost, "/companion/audio?"+q.Encode(), bytes.NewReader(pcm))
 	if err != nil {
 		return CompanionChunk{}, err
 	}
@@ -548,12 +550,15 @@ func (c *Client) CompanionAudio(ctx context.Context, nativeID, channel string, s
 // A Quorum with the feature off answers 404, which maps to ErrNotFound like
 // an unknown meeting, so the caller can treat both as "no text segments".
 func (c *Client) CompanionSegment(ctx context.Context, nativeID, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error) {
+	ep := c.current()
+	ctx, done := ep.bind(ctx)
+	defer done()
 	body, err := json.Marshal(seg)
 	if err != nil {
 		return CompanionChunk{}, err
 	}
 	q := url.Values{"meeting_id": {nativeID}, "channel": {channel}, "seq": {strconv.Itoa(seq)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/companion/segments?"+q.Encode(), bytes.NewReader(body))
+	req, err := ep.newRequest(ctx, http.MethodPost, "/companion/segments?"+q.Encode(), bytes.NewReader(body))
 	if err != nil {
 		return CompanionChunk{}, err
 	}
@@ -572,8 +577,11 @@ func (c *Client) CompanionSegment(ctx context.Context, nativeID, channel string,
 // CompanionOutbox reads Quorum's /companion/outbox after a cursor. An
 // older Quorum without the tone answers no "tone", which reads as false.
 func (c *Client) CompanionOutbox(ctx context.Context, nativeID string, after int64) (CompanionPage, error) {
+	ep := c.current()
+	ctx, done := ep.bind(ctx)
+	defer done()
 	q := url.Values{"meeting_id": {nativeID}, "after": {strconv.FormatInt(max(after, 0), 10)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/companion/outbox?"+q.Encode(), nil)
+	req, err := ep.newRequest(ctx, http.MethodGet, "/companion/outbox?"+q.Encode(), nil)
 	if err != nil {
 		return CompanionPage{}, err
 	}
