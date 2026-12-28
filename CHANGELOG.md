@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.452.2)
+
+### Fixed
+
+- A hive no longer files a fleet self-report when the Forgejo or GitLab close-on-merge sweep times out listing merged pull requests; the next sweep lists them again, while other list failures are still reported (#27609).
+
+## 2026-12-28 (v6.452.1)
+
+### Fixed
+
+- Discord issue intake now reconnects after a bot token rotation, and after a fatal gateway close it reports off with the reason until the token or a setting changes, instead of claiming to be on while messages go unfiled ([#27617](https://github.com/hivecommons/hive/issues/27617)).
+
+## 2026-12-28 (v6.452.0)
+
+### Added
+
+- The dashboard Meetings section now links to the Desktop companion token page for owner and read-write users while meetings are enabled, so Quorum Companion users can find where to create their pairing token ([#27612](https://github.com/hivecommons/hive/issues/27612)).
+
+## 2026-12-28 (v6.451.1)
+
+### Fixed
+
+- The stall fallback no longer parks a pull request for a person while a named required check still runs or waits for a runner. A check that has not moved for 2 hours still reaches a person ([#27601](https://github.com/hivecommons/hive/issues/27601)).
+
 ## 2026-12-28 (v6.451.0)
 
 ### Added
