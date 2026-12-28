@@ -20,6 +20,9 @@ import (
 func seedIssueEvents(api *stageAPI, n int, events ...map[string]any) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
+	if api.issueEvents == nil {
+		api.issueEvents = map[int][]map[string]any{}
+	}
 	api.issueEvents[n] = events
 }
 
@@ -55,9 +58,9 @@ func TestPersonAppliedParkLabelBlocksTimedAdoption(t *testing.T) {
 }
 
 // A park label the hive or a bot applied does not block: the hive parks
-// pull requests with `needs-human` itself, a person re-applying one after
-// the hive took it off is the hive's again, and the draft mirror is never
-// a person's park. Each case adopts on the owner's request, which must
+// pull requests with `needs-human` itself, a person's label the hive took
+// off and re-applied is the hive's, and the draft mirror is never a
+// person's park. Each case adopts on the owner's request, which must
 // keep working on a PR the hive itself parked.
 func TestHiveOrBotAppliedParkLabelDoesNotBlock(t *testing.T) {
 	for _, tc := range []struct {
