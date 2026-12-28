@@ -17,7 +17,9 @@ func TestHiveStepForReadsAWorkersRequest(t *testing.T) {
 		{"CI needs to be restarted", HiveStepRerunCI},
 		{"The live workflow failed once; someone has to re-trigger the workflow", HiveStepRerunCI},
 		{"the branch must be rebased and I may not push", HiveStepRebase},
-		{"update from base, then it is green", HiveStepRebase},
+		{"update from base", HiveStepRebase},
+		{"/retest", HiveStepRerunCI},
+		{"a maintainer must comment /retest", HiveStepRerunCI},
 		{"merge the base branch in", HiveStepRebase},
 		{"the branch is pushed but I could not open the pull request", HiveStepOpenPRFromBranch},
 		{"the hive claim is not live; open the pull request from the branch", HiveStepOpenPRFromBranch},
@@ -29,6 +31,15 @@ func TestHiveStepForReadsAWorkersRequest(t *testing.T) {
 		{"a maintainer must approve the workflow run for this fork, then re-run ci", ""},
 		{"set the API key, then rerun ci", ""},
 		{"a maintainer must allow the workflow run before the checks start", ""},
+		// A marker does not turn a person's action into a step.
+		{"a maintainer must add the NPM_TOKEN secret " + StepRequestMarker(HiveStepRerunCI), ""},
+		// A branch name in a marker is not an ask.
+		{StepRequestMarker(HiveStepOpenPRFromBranch, "branch", "fix/5-token"), HiveStepOpenPRFromBranch},
+		// A step that is only mentioned is not what the report asks for.
+		{"I rebased; a maintainer must decide on the OWNERS change", ""},
+		{"I rebased the branch; a maintainer must review the OWNERS change", ""},
+		{"re-run the failed job, then a maintainer must review the OWNERS change", ""},
+		{"CI was re-run twice and the job still fails on the base branch", ""},
 		// Nothing the hive does itself.
 		{"waiting for the next upstream release", ""},
 		{"grant the hub app contents:write on o/other", ""},

@@ -898,10 +898,12 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"steps — re-run a failed, cancelled or timed-out CI job; update the "+
 			"branch from its base; open the pull request for a branch you "+
 			"pushed; hand the issue to a worker that has the permission you "+
-			"lack — still print blocked with that reason, and put "+
+			"lack — still print blocked with that step as the whole reason, and put "+
 			"'<!-- hive:request step=<rerun-ci|rebase|open-pr-from-branch|"+
 			"redispatch> branch=<your pushed branch> -->' on the first line of "+
-			"the comment (branch= only for open-pr-from-branch): the hive has "+
+			"the comment (branch= only for open-pr-from-branch, and the branch "+
+			"must be one you pushed for this issue with the issue number in "+
+			"its name, like fix/123-short-name): the hive has "+
 			"the permission your session lacks, takes the step itself and "+
 			"lifts the block, so the issue never waits on a person for it. "+
 			"Never edit someone else's PR "+

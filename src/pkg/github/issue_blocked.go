@@ -758,15 +758,18 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// (hivecommons/hive#22011); landed once a later comment links it.
 		artifactName, artifact := ParseBlockedArtifactReason(t.reason)
 		artifactLanded := false
-		// scanBodies carries the comment bodies out of the comment read, so
-		// the owner-action step executor can read a worker's step-request
-		// marker from them (takeBlockedOwnerStep).
-		var scanBodies []string
+		// stepAsk is the step a worker asked for on this very block, and
+		// stepAllowed says the block's own marker may make the hive act
+		// (takeBlockedOwnerStep). A pass that did not read the comments
+		// cannot tell: the row's reason may be one an earlier pass read from
+		// a comment.
+		var stepAsk *blockedStepAsk
+		stepAllowed := false
 		if lookups < blockedSweepCommentLookups {
 			lookups++
 			scan, err := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
 			scanned = err == nil
-			scanBodies = scan.bodies
+			stepAsk, stepAllowed = scan.stepAsk, scanned && (!scan.owner || scan.ownerTrusted)
 			if scanned {
 				verdicts[i] = waitNo
 				c.noteBlockedScanned(t.repo, t.number)
@@ -835,7 +838,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// hive's own automatic steps, is not an owner action. The hive
 			// takes X itself, lifts the block and records what it did
 			// (hivecommons/hive#27719).
-			if c.takeBlockedOwnerStep(ctx, t, ownerReason, scanBodies, &res, logger) {
+			if stepAllowed && c.takeBlockedOwnerStep(ctx, t, ownerReason, stepAsk, &res, logger) {
 				verdicts[i] = waitNo
 				continue
 			}
@@ -1766,6 +1769,12 @@ type blockedSweepScan struct {
 	// false then, so no PR or issue path runs, and ownerReason carries why.
 	owner       bool
 	ownerReason string
+	// ownerTrusted says the block names a step of the hive's and that
+	// marker's author may make the hive act (stepRequestAuthorTrusted);
+	// stepAsk is the step request that belongs to the same block, nil when
+	// there is none.
+	ownerTrusted bool
+	stepAsk      *blockedStepAsk
 	// outside is set when the newest marker is an outside-event one
 	// (hivecommons/hive#26504); ok and owner stay false then, and
 	// outsideReason and outsideRecheck carry what it waits on and, when
@@ -1819,6 +1828,12 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 			}
 			if !scan.ok {
 				scan.ownerReason, scan.owner = ParseBlockedOwnerMarker(body)
+				if scan.owner {
+					scan.stepAsk = stepAskForBlock(comments, i)
+					if _, step := blockedOwnerStepFor(scan.ownerReason, scan.stepAsk); step {
+						scan.ownerTrusted = c.stepRequestAuthorTrusted(comments[i])
+					}
+				}
 			}
 			if !scan.ok && !scan.owner {
 				scan.outsideReason, scan.outsideRecheck, scan.outside = ParseBlockedOutsideEventMarker(body)
@@ -1839,7 +1854,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 		// The newest marker waits on an artifact: an older PR, issue,
 		// owner-action or outside-event marker no longer holds the block.
 		scan.prRepo, scan.pr, scan.issue, scan.ok = "", 0, false, false
-		scan.owner, scan.ownerReason = false, ""
+		scan.owner, scan.ownerReason, scan.ownerTrusted, scan.stepAsk = false, "", false, nil
 		scan.outside, scan.outsideReason, scan.outsideRecheck = false, "", time.Time{}
 		scan.artifact, scan.artifactLanded = name, landed
 	}

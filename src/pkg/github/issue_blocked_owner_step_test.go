@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
+
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -40,6 +42,13 @@ type ownerStepServer struct {
 	failUnblocks int
 	// noPR, when set, answers 404 on the covering PR read.
 	noPR bool
+	// prBody and prAuthor are the covering PR's; empty means "Closes #5" by
+	// a known contributor.
+	prBody, prAuthor string
+	// protected marks the pushed branch protected; pushes is its activity
+	// listing.
+	protected bool
+	pushes    string
 }
 
 func (s *ownerStepServer) start(t *testing.T) *httptest.Server {
@@ -84,9 +93,21 @@ func (s *ownerStepServer) start(t *testing.T) *httptest.Server {
 				_, _ = io.WriteString(w, `{"message":"Not Found"}`)
 				return
 			}
+			body, author := s.prBody, s.prAuthor
+			if body == "" {
+				body = "Closes #5"
+			}
+			if author == "" {
+				author = "contributor"
+			}
 			_, _ = io.WriteString(w, `{"number":9,"state":"open","merged":false,`+
 				`"head":{"sha":"aaaaaaaaaa","ref":"fix/thing"},"base":{"ref":"main"},`+
-				`"user":{"login":"contributor"}}`)
+				`"body":`+jsonString(body)+`,"user":{"login":`+jsonString(author)+`}}`)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/org/repo/branches/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": strings.TrimPrefix(r.URL.Path, "/repos/org/repo/branches/"), "protected": s.protected})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/activity":
+			_, _ = io.WriteString(w, s.pushes)
 		case r.Method == http.MethodPut && r.URL.Path == "/repos/org/repo/pulls/9/update-branch":
 			status := s.updateBranchStatus
 			if status == 0 {
@@ -138,6 +159,7 @@ func newOwnerStepClient(t *testing.T, srv *httptest.Server) *Client {
 	resetBlockedOwnerStepsForTest()
 	t.Cleanup(resetBlockedOwnerStepsForTest)
 	c := newTestClient(t, srv, "org", []string{"org/repo"})
+	c.SetParkTextContributor(func(login string) bool { return login == "contributor" || login == "renovate[bot]" })
 	c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
 	return c
 }
@@ -234,10 +256,10 @@ func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {
 	s := &ownerStepServer{}
 	c := newOwnerStepClient(t, s.start(t))
 	res := BlockedIssueResult{}
-	bodies := []string{"working\n" + itemblocker.StepRequestMarker(itemblocker.HiveStepRedispatch)}
+	ask := &blockedStepAsk{step: itemblocker.HiveStepRedispatch, login: "contributor"}
 	ok := c.takeBlockedOwnerStep(context.Background(),
 		blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
-		"the queue is empty", bodies, &res, nil)
+		"the queue is empty", ask, &res, nil)
 	if !ok || res.OwnerSteps != 1 {
 		t.Fatalf("took = %v, res = %+v", ok, res)
 	}
@@ -250,6 +272,12 @@ func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {
 	}
 	if len(s.notes) != 1 || !strings.Contains(s.notes[0], "back on offer to workers") {
 		t.Fatalf("note = %v", s.notes)
+	}
+	// A reworded reason does not lift the block a second time.
+	if c.takeBlockedOwnerStep(context.Background(),
+		blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
+		"the queue is still empty", ask, &res, nil) {
+		t.Fatal("a reworded reason was put back on offer again")
 	}
 }
 
@@ -285,7 +313,7 @@ func TestTakeBlockedOwnerStepRefusesDependencyBotRebase(t *testing.T) {
 				`"pull_request":{"url":"x"},"repository":{"full_name":"org/repo"}}}}]`)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/9":
 			_, _ = io.WriteString(w, `{"number":9,"state":"open","merged":false,`+
-				`"head":{"sha":"aaaaaaaaaa","ref":"renovate/config"},"base":{"ref":"main"},`+
+				`"head":{"sha":"aaaaaaaaaa","ref":"renovate/config"},"base":{"ref":"main"},"body":"Closes #5",`+
 				`"user":{"login":"renovate[bot]"}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -321,13 +349,13 @@ func TestTakeBlockedOwnerStepRerunBudgetSpent(t *testing.T) {
 // A worker that pushed a branch and could not open its pull request gets the
 // PR opened for it, from the branch its marker names.
 func TestTakeBlockedOwnerStepOpensPRFromBranch(t *testing.T) {
-	s := &ownerStepServer{timeline: `[]`, issue: `{"number":5,"title":"Fix the thing"}`}
+	s := &ownerStepServer{timeline: `[]`, issue: `{"number":5,"title":"Fix the thing"}`,
+		pushes: ownBranchPushes}
 	c := newOwnerStepClient(t, s.start(t))
 	res := BlockedIssueResult{}
-	bodies := []string{"pushed\n" + itemblocker.StepRequestMarker(itemblocker.HiveStepOpenPRFromBranch, "branch", "fix/thing")}
 	ok := c.takeBlockedOwnerStep(context.Background(),
 		blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
-		"the branch is pushed but I could not open the pull request", bodies, &res, nil)
+		"the branch is pushed but I could not open the pull request", openPRAsk("fix/5-thing"), &res, nil)
 	if !ok || res.OwnerSteps != 1 {
 		t.Fatalf("took = %v, res = %+v", ok, res)
 	}
@@ -338,8 +366,122 @@ func TestTakeBlockedOwnerStepOpensPRFromBranch(t *testing.T) {
 	if !strings.Contains(joined, "DELETE /repos/org/repo/issues/5/labels/blocked") {
 		t.Fatalf("the block was not lifted:\n%s", joined)
 	}
-	if len(s.notes) != 1 || !strings.Contains(s.notes[0], "opened #12 from branch `fix/thing`") {
+	if len(s.notes) != 1 || !strings.Contains(s.notes[0], "opened #12 from branch `fix/5-thing`") {
 		t.Fatalf("note = %v", s.notes)
+	}
+}
+
+// ownerStepAskedAt is when the worker asked for its pull request;
+// ownBranchPushes is its own push to fix/5-thing just before.
+var ownerStepAskedAt = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+const ownBranchPushes = `[{"ref":"refs/heads/fix/5-thing","timestamp":"2026-12-28T11:50:00Z","actor":{"login":"contributor"}}]`
+
+func openPRAsk(branch string) *blockedStepAsk {
+	return &blockedStepAsk{step: itemblocker.HiveStepOpenPRFromBranch,
+		args: map[string]string{"branch": branch}, login: "contributor", at: ownerStepAskedAt}
+}
+
+// The branch name comes from a comment, so the hive opens a pull request only
+// from a branch the asking worker pushed for this issue.
+func TestTakeBlockedOwnerStepRefusesABranchThatIsNotTheWorkers(t *testing.T) {
+	push := func(ref, login, at string) string {
+		return `{"ref":"refs/heads/` + ref + `","timestamp":"` + at + `","actor":{"login":"` + login + `"}}`
+	}
+	const recent, old = "2026-12-28T11:50:00Z", "2026-12-20T11:50:00Z"
+	for _, tc := range []struct {
+		name, branch, pushes string
+		protected            bool
+	}{
+		{"no issue number", "release-line", `[` + push("release-line", "contributor", recent) + `]`, false},
+		{"another issue's branch", "fix/6-thing", `[` + push("fix/6-thing", "contributor", recent) + `]`, false},
+		{"another account's branch", "fix/5-thing", `[` + push("fix/5-thing", "someone-else", recent) + `]`, false},
+		{"another account pushed first", "fix/5-thing", `[` + push("fix/5-thing", "contributor", recent) + `,` + push("fix/5-thing", "someone-else", old) + `]`, false},
+		{"an old branch", "fix/5-thing", `[` + push("fix/5-thing", "contributor", old) + `]`, false},
+		{"no recorded push", "fix/5-thing", `[]`, false},
+		{"a protected branch", "fix/5-thing", ownBranchPushes, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &ownerStepServer{timeline: `[]`, issue: `{"number":5,"title":"Fix the thing"}`, pushes: tc.pushes, protected: tc.protected}
+			c := newOwnerStepClient(t, s.start(t))
+			res := BlockedIssueResult{}
+			if c.takeBlockedOwnerStep(context.Background(),
+				blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
+				"the branch is pushed but I could not open the pull request", openPRAsk(tc.branch), &res, nil) {
+				t.Fatal("the step was taken")
+			}
+			if joined := s.joined(); strings.Contains(joined, "POST ") || strings.Contains(joined, "DELETE ") {
+				t.Fatalf("the hive wrote to GitHub:\n%s", joined)
+			}
+		})
+	}
+}
+
+// A pull request that only mentions the issue, or an unknown author's, is not
+// the one the step is taken on.
+func TestTakeBlockedOwnerStepNeedsACoveringPR(t *testing.T) {
+	for _, tc := range []struct{ name, body, author string }{
+		{"a mention", "see #5", "contributor"},
+		{"an unknown author", "Closes #5", "stranger"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &ownerStepServer{runs: failedRunListing, timeline: coveringPRTimeline, prBody: tc.body, prAuthor: tc.author}
+			c := newOwnerStepClient(t, s.start(t))
+			res := BlockedIssueResult{}
+			for _, reason := range []string{"a maintainer must rerun ci on GitHub", "the branch must be rebased and I may not push",
+				"the branch is pushed but I could not open the pull request"} {
+				if c.takeBlockedOwnerStep(context.Background(),
+					blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}}, reason, nil, &res, nil) {
+					t.Fatalf("a step was taken for %q", reason)
+				}
+			}
+			if joined := s.joined(); strings.Contains(joined, "POST ") || strings.Contains(joined, "PUT ") || strings.Contains(joined, "DELETE ") {
+				t.Fatalf("the hive wrote to GitHub:\n%s", joined)
+			}
+		})
+	}
+}
+
+// A step request answers only the block it was left for.
+func TestStepAskBelongsToTheCurrentBlock(t *testing.T) {
+	marker := itemblocker.StepRequestMarker(itemblocker.HiveStepRerunCI)
+	block := BlockedOwnerMarker("the vendor must reply")
+	relayBlock := block + "\n\n" + relayMarkerFooter
+	type entry struct {
+		minute int
+		body   string
+	}
+	for _, tc := range []struct {
+		name     string
+		comments []entry
+		owner    int
+		want     bool
+	}{
+		{"in the block's own comment", []entry{{0, block + "\n" + marker}}, 0, true},
+		{"after the block", []entry{{0, block}, {5, marker}}, 0, true},
+		{"the worker's comment just before its relay's block", []entry{{0, marker}, {5, relayBlock}}, 1, true},
+		{"long before the relay's block", []entry{{0, marker}, {60, relayBlock}}, 1, false},
+		{"before a block no relay posted", []entry{{0, marker}, {5, block}}, 1, false},
+		{"an earlier block's request", []entry{{0, marker}, {1, relayBlock}, {5, relayBlock}}, 2, false},
+		{"answered by an earlier unblock", []entry{{0, marker}, {1, blockedUnblockedMarker}, {5, relayBlock}}, 2, false},
+		{"answered since", []entry{{0, block}, {1, marker}, {5, blockedUnblockedMarker}}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var comments []*gh.IssueComment
+			for _, e := range tc.comments {
+				comments = append(comments, &gh.IssueComment{Body: gh.Ptr(e.body), User: &gh.User{Login: gh.Ptr("contributor")},
+					CreatedAt: &gh.Timestamp{Time: ownerStepAskedAt.Add(time.Duration(e.minute) * time.Minute)}})
+			}
+			ask := stepAskForBlock(comments, tc.owner)
+			if (ask != nil) != tc.want {
+				t.Fatalf("ask = %+v, want one: %v", ask, tc.want)
+			}
+		})
+	}
+	// Even the current block's own request does not turn a person's action
+	// into a step.
+	if step, ok := blockedOwnerStepFor("a maintainer must add the NPM_TOKEN secret", &blockedStepAsk{step: itemblocker.HiveStepRerunCI}); ok {
+		t.Fatalf("a person-only block was read as %q", step)
 	}
 }
 
@@ -395,10 +537,14 @@ func TestStepRequestCountsOnlyFromTrustedAuthors(t *testing.T) {
 		number   int
 		comments []comment
 		lifted   bool
+		unnamed  bool
 	}{
-		{"the hive's own account", 9611, []comment{by(testBot, "NONE", ownerMarker), by(testBot, "NONE", marker)}, true},
-		{"a known contributor", 9612, []comment{by(testBot, "NONE", ownerMarker), by("worker", "NONE", marker)}, true},
-		{"a stranger", 9613, []comment{by(testBot, "NONE", ownerMarker), by("stranger", "NONE", marker)}, false},
+		{"the hive's own account", 9611, []comment{by(testBot, "NONE", ownerMarker), by(testBot, "NONE", marker)}, true, false},
+		{"a known contributor", 9612, []comment{by(testBot, "NONE", ownerMarker), by("worker", "NONE", marker)}, true, false},
+		{"a stranger", 9613, []comment{by(testBot, "NONE", ownerMarker), by("stranger", "NONE", marker)}, false, false},
+		{"a stranger's own block", 9614, []comment{by("stranger", "NONE", BlockedOwnerMarker("needs a re-run")), by("worker", "NONE", marker)}, false, false},
+		{"a hive that cannot name its accounts", 9615, []comment{by("worker", "NONE", ownerMarker), by("stranger", "NONE", marker)}, false, true},
+		{"a known contributor on such a hive", 9616, []comment{by("worker", "NONE", ownerMarker), by("worker", "NONE", marker)}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -417,7 +563,9 @@ func TestStepRequestCountsOnlyFromTrustedAuthors(t *testing.T) {
 			}))
 			defer srv.Close()
 			c := testClient(t, srv.URL)
-			c.appBotLogin = testBot
+			if !tc.unnamed {
+				c.appBotLogin = testBot
+			}
 			c.SetParkTextContributor(func(login string) bool { return login == "worker" })
 			rows := []RepoWorkIssue{{Repo: "o/r", Number: tc.number, Labels: []string{BlockedLabel}, Bucket: workBucketFiltered, Reason: "blocked"}}
 			res := ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows}}}, nil)

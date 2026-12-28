@@ -22869,6 +22869,7 @@ test('#27719 isHiveStepBlockedReason keeps a step ask off the needs-human path',
       'a maintainer must rerun ci on GitHub',
       'the workflow failed once; someone has to re-trigger the workflow',
       'the branch must be rebased and I may not push',
+      '/retest',
       'the branch is pushed but I could not open the pull request',
       're-dispatch this to a worker that can push <!-- hive:request step=redispatch -->',
     ]) {
@@ -22886,6 +22887,10 @@ test('#27719 isHiveStepBlockedReason keeps a step ask off the needs-human path',
       PERSON_BLOCKED_REASON,
       'a maintainer must approve the workflow run for this fork, then re-run ci',
       'the owner must add the NPM_TOKEN secret',
+      'a maintainer must add the NPM_TOKEN secret <!-- hive:request step=rerun-ci -->',
+      'I rebased; a maintainer must decide on the OWNERS change',
+      'I rebased the branch; a maintainer must review the OWNERS change',
+      're-run the failed job, then a maintainer must review the OWNERS change',
       BLOCKED_REASON,
     ]) {
       assert.ok(!relay.isHiveStepBlockedReason(r), `not a step: ${r}`);

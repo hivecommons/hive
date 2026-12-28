@@ -96,34 +96,73 @@ func requestable(step HiveStep) bool {
 	return false
 }
 
-// The phrasings workers use for a step they may not take themselves.
-var (
-	rerunPhraseRe  = regexp.MustCompile(`(?i)\bre-?(?:run|start|trigger|kick)\w*\b[^.\n]{0,40}\b(?:ci|check|checks|job|jobs|workflow|workflows|pipeline|build)\b|\b(?:ci|check|checks|job|jobs|workflow|workflows|pipeline|build)\b[^.\n]{0,40}\bre-?(?:run|start|trigger)\w*\b|\bneeds? a re-?run\b|\b/retest\b`)
-	rebasePhraseRe = regexp.MustCompile(`(?i)\brebas(?:e|ed|ing)\b|\bupdate(?:d)? (?:the branch )?(?:from|with|onto) (?:its |the )?base\b|\bmerge (?:the )?base (?:branch )?in\b`)
-	openPRPhraseRe = regexp.MustCompile(`(?i)\b(?:open|create)\w* (?:the|a) pull request\b[^.\n]{0,40}\b(?:branch|pushed)\b|\bbranch (?:is )?pushed\b[^.\n]{0,60}\b(?:no|cannot open|could not open) (?:a |the )?pull request\b|\bclaim is not live\b`)
+// The phrasings workers use for a step they may not take themselves. Each is
+// matched against the whole text: the step must be all the report asks for. A
+// report that merely mentions one ("I rebased; a maintainer must decide on
+// the OWNERS change") asks for something else and stays a person's. Keep the
+// pieces in sync with HIVE_STEP_* in bin/contributor-relay.js.
+const (
+	stepWhoPart    = `(?:(?:(?:a|an|the|some) )?(?:maintainer|person|owner|human|hive|someone|somebody) (?:must|has to|needs to|should) |please )?`
+	stepRunPart    = `(?:(?:the|failed|failing|cancelled|canceled|timed-out|live) )*(?:ci|checks?|jobs?|workflows?(?: runs?)?|pipelines?|builds?)`
+	stepNeedsPart  = `(?:must|needs? to|has to|have to|should) be `
+	stepHeadPart   = `(?:the |this )?(?:branch|pull request|head)`
+	stepBasePart   = `(?:from|with|onto|on) (?:its |the )?base(?: branch)?`
+	stepBeforePart = `(?:` + stepRunPart + ` (?:failed|timed out|was cancelled|was canceled)(?: once)?[;:,.] (?:and )?|the hive claim is not live[;:,.] )?`
+	stepAfterPart  = `(?: on (?:github|the pull request|this pull request|#\d+))?` +
+		`(?:,? (?:and|but) (?:i|my session|this session) (?:may not|cannot|can't|could not|am not allowed to|is not allowed to) (?:push|do it|do that|re-?run it|re-?run them|rebase it))?[.!]?`
+
+	rerunAsk = stepWhoPart + `re-?(?:run|start|trigger|kick) ` + stepRunPart +
+		`|` + stepRunPart + ` ` + stepNeedsPart + `re-?(?:run|started|triggered|kicked)` +
+		`|(?:` + stepRunPart + ` )?needs? a re-?run` +
+		`|(?:` + stepWhoPart + `(?:post|comment) )?/retest`
+	rebaseAsk = stepWhoPart + `rebase ` + stepHeadPart + `(?: ` + stepBasePart + `)?` +
+		`|` + stepHeadPart + ` ` + stepNeedsPart + `(?:rebased(?: ` + stepBasePart + `)?|updated ` + stepBasePart + `)` +
+		`|` + stepWhoPart + `update (?:` + stepHeadPart + ` )?` + stepBasePart +
+		`|` + stepWhoPart + `merge (?:the )?base (?:branch )?in`
+	openPRAsk = stepWhoPart + `(?:open|create) (?:the|a) pull request (?:from|for) (?:the|my) (?:pushed )?branch` +
+		`|(?:the|my) branch (?:is|was) pushed,? (?:and|but) (?:i )?(?:cannot|could not|may not) open (?:the|a) pull request`
 )
 
-// personOnlyRe matches what only a person can physically do. A report that
-// mentions one of these is left a person's even when it also mentions a step.
-var personOnlyRe = regexp.MustCompile(`(?i)\bsecrets?\b|\bcertificates?\b|\bcredentials?\b|\btoken\b|\bapi key\b|\bpassword\b|\breal call\b|\bsign(?:ing)? in\b|\bsubmit\w* (?:it )?to\b|\bapprove the (?:workflow )?run\b|\ballow (?:the )?(?:workflow )?run\b`)
+func wholeAsk(ask string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^` + stepBeforePart + `(?:` + ask + `)` + stepAfterPart + `$`)
+}
+
+var (
+	rerunAskRe  = wholeAsk(rerunAsk)
+	rebaseAskRe = wholeAsk(rebaseAsk)
+	openPRAskRe = wholeAsk(openPRAsk)
+)
+
+// personOnlyRe matches what only a person can physically do or decide. A
+// report that mentions one of these is left a person's even when it also
+// mentions a step or carries a step request marker.
+var personOnlyRe = regexp.MustCompile(`(?i)\bsecrets?\b|\bcertificates?\b|\bcredentials?\b|\btoken\b|\bapi key\b|\bpassword\b|\breal call\b|\bsign(?:ing)? in\b|\bsubmit\w* (?:it )?to\b|\bapprove the (?:workflow )?run\b|\ballow (?:the )?(?:workflow )?run\b|\bdecid(?:e|es|ing)\b|\bdecisions?\b`)
+
+// NamesPersonOnly reports whether text asks for something only a person can
+// do. Step request markers in it are not read: a branch name is not an ask.
+func NamesPersonOnly(text string) bool {
+	return personOnlyRe.MatchString(StripStepRequests(text))
+}
 
 // HiveStepFor reads a worker's free-text block or owner-action reason
 // ("a maintainer must rerun ci on GitHub") into the automatic step it asks
-// for. ok is false when the text asks for nothing the hive does itself, or
-// names something only a person can physically do.
+// for. ok is false when the text asks for nothing the hive does itself, asks
+// for anything besides the step, or names something only a person can do; that
+// refusal also wins over a step request marker in the text.
 func HiveStepFor(text string) (HiveStep, bool) {
+	if NamesPersonOnly(text) {
+		return "", false
+	}
 	if step, _, ok := ParseStepRequest(text); ok {
 		return step, true
 	}
-	if strings.TrimSpace(text) == "" || personOnlyRe.MatchString(text) {
-		return "", false
-	}
+	text = strings.Join(strings.Fields(text), " ")
 	switch {
-	case rerunPhraseRe.MatchString(text):
+	case rerunAskRe.MatchString(text):
 		return HiveStepRerunCI, true
-	case rebasePhraseRe.MatchString(text):
+	case rebaseAskRe.MatchString(text):
 		return HiveStepRebase, true
-	case openPRPhraseRe.MatchString(text):
+	case openPRAskRe.MatchString(text):
 		return HiveStepOpenPRFromBranch, true
 	}
 	return "", false

@@ -15180,29 +15180,48 @@ function isPersonBlockedReason(reason) {
 // phrasings and the person-only refusals in sync with blocker.HiveStepFor in
 // src/pkg/blocker/step_request.go.
 const HIVE_STEP_REQUEST_RE = /<!--\s*hive:request\s+step=(?:rerun-ci|rebase|open-pr-from-branch|redispatch)\b/;
+const HIVE_STEP_ANY_REQUEST_RE = /<!--\s*hive:request\s+step=[a-z-]+[^>]*?-->/g;
 const HIVE_STEP_PERSON_ONLY_RE = new RegExp([
   String.raw`\bsecrets?\b`, String.raw`\bcertificates?\b`, String.raw`\bcredentials?\b`, String.raw`\btoken\b`,
   String.raw`\bapi key\b`, String.raw`\bpassword\b`, String.raw`\breal call\b`, String.raw`\bsign(?:ing)? in\b`,
   String.raw`\bsubmit\w* (?:it )?to\b`, String.raw`\bapprove the (?:workflow )?run\b`, String.raw`\ballow (?:the )?(?:workflow )?run\b`,
+  String.raw`\bdecid(?:e|es|ing)\b`, String.raw`\bdecisions?\b`,
 ].join('|'), 'i');
-const HIVE_STEP_RERUN_RE = new RegExp([
-  String.raw`\bre-?(?:run|start|trigger|kick)\w*\b[^.\n]{0,40}\b(?:ci|check|checks|job|jobs|workflow|workflows|pipeline|build)\b`,
-  String.raw`\b(?:ci|check|checks|job|jobs|workflow|workflows|pipeline|build)\b[^.\n]{0,40}\bre-?(?:run|start|trigger)\w*\b`,
-  String.raw`\bneeds? a re-?run\b`, String.raw`\b/retest\b`,
-].join('|'), 'i');
-const HIVE_STEP_REBASE_RE = /\brebas(?:e|ed|ing)\b|\bupdate(?:d)? (?:the branch )?(?:from|with|onto) (?:its |the )?base\b|\bmerge (?:the )?base (?:branch )?in\b/i;
-const HIVE_STEP_OPEN_PR_RE = /\b(?:open|create)\w* (?:the|a) pull request\b[^.\n]{0,40}\b(?:branch|pushed)\b|\bbranch (?:is )?pushed\b[^.\n]{0,60}\b(?:no|cannot open|could not open) (?:a |the )?pull request\b|\bclaim is not live\b/i;
+// The step must be the whole ask: a reason that only mentions one ("I rebased;
+// a maintainer must review the OWNERS change") is still a person's.
+const HIVE_STEP_WHO = String.raw`(?:(?:(?:a|an|the|some) )?(?:maintainer|person|owner|human|hive|someone|somebody) (?:must|has to|needs to|should) |please )?`;
+const HIVE_STEP_RUN = String.raw`(?:(?:the|failed|failing|cancelled|canceled|timed-out|live) )*(?:ci|checks?|jobs?|workflows?(?: runs?)?|pipelines?|builds?)`;
+const HIVE_STEP_NEEDS = String.raw`(?:must|needs? to|has to|have to|should) be `;
+const HIVE_STEP_HEAD = String.raw`(?:the |this )?(?:branch|pull request|head)`;
+const HIVE_STEP_BASE = String.raw`(?:from|with|onto|on) (?:its |the )?base(?: branch)?`;
+const HIVE_STEP_BEFORE = String.raw`(?:${HIVE_STEP_RUN} (?:failed|timed out|was cancelled|was canceled)(?: once)?[;:,.] (?:and )?|the hive claim is not live[;:,.] )?`;
+const HIVE_STEP_AFTER = String.raw`(?: on (?:github|the pull request|this pull request|#\d+))?` +
+  String.raw`(?:,? (?:and|but) (?:i|my session|this session) (?:may not|cannot|can't|could not|am not allowed to|is not allowed to) (?:push|do it|do that|re-?run it|re-?run them|rebase it))?[.!]?`;
+const HIVE_STEP_ASK_RE = new RegExp(`^${HIVE_STEP_BEFORE}(?:${[
+  // rerun-ci
+  String.raw`${HIVE_STEP_WHO}re-?(?:run|start|trigger|kick) ${HIVE_STEP_RUN}`,
+  String.raw`${HIVE_STEP_RUN} ${HIVE_STEP_NEEDS}re-?(?:run|started|triggered|kicked)`,
+  String.raw`(?:${HIVE_STEP_RUN} )?needs? a re-?run`,
+  String.raw`(?:${HIVE_STEP_WHO}(?:post|comment) )?/retest`,
+  // rebase
+  String.raw`${HIVE_STEP_WHO}rebase ${HIVE_STEP_HEAD}(?: ${HIVE_STEP_BASE})?`,
+  String.raw`${HIVE_STEP_HEAD} ${HIVE_STEP_NEEDS}(?:rebased(?: ${HIVE_STEP_BASE})?|updated ${HIVE_STEP_BASE})`,
+  String.raw`${HIVE_STEP_WHO}update (?:${HIVE_STEP_HEAD} )?${HIVE_STEP_BASE}`,
+  String.raw`${HIVE_STEP_WHO}merge (?:the )?base (?:branch )?in`,
+  // open-pr-from-branch
+  String.raw`${HIVE_STEP_WHO}(?:open|create) (?:the|a) pull request (?:from|for) (?:the|my) (?:pushed )?branch`,
+  String.raw`(?:the|my) branch (?:is|was) pushed,? (?:and|but) (?:i )?(?:cannot|could not|may not) open (?:the|a) pull request`,
+].join('|')})${HIVE_STEP_AFTER}$`, 'i');
 
 // isHiveStepBlockedReason says whether a blocked verdict's reason asks for one
-// of the hive's own automatic steps. A reason that names a person-only thing
-// (a secret, a certificate, a held first run's approval) is never a step,
-// whatever else it mentions.
+// of the hive's own automatic steps and nothing else. A reason that names a
+// person-only thing (a secret, a certificate, a decision, a held first run's
+// approval) is never a step, even with a hive:request marker in it.
 function isHiveStepBlockedReason(reason) {
   reason = String(reason || '').trim();
   if (!reason) return false;
-  if (HIVE_STEP_REQUEST_RE.test(reason)) return true;
-  if (HIVE_STEP_PERSON_ONLY_RE.test(reason)) return false;
-  return HIVE_STEP_RERUN_RE.test(reason) || HIVE_STEP_REBASE_RE.test(reason) || HIVE_STEP_OPEN_PR_RE.test(reason);
+  if (HIVE_STEP_PERSON_ONLY_RE.test(reason.replace(HIVE_STEP_ANY_REQUEST_RE, ' '))) return false;
+  return HIVE_STEP_REQUEST_RE.test(reason) || HIVE_STEP_ASK_RE.test(reason.split(/\s+/).join(' '));
 }
 
 // ENVIRONMENT_FAILURE_REASON_PATTERNS (hivecommons/hive#14832): a verdict whose
