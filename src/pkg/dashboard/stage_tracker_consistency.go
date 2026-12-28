@@ -71,6 +71,12 @@ const (
 	// flight.
 	simpleFactRerunning = "re-running a check"
 	simpleFactTrainSlot = "waits for merge train slot"
+	// simpleFactTestingInBatch is a pull request at the merge queue that is a
+	// member of the batch an open merge train pull request is testing now
+	// (StageTrackerItem.TrainBatch, stage_tracker_merge_train_mode.go).
+	simpleFactTestingInBatch = "testing in batch"
+	// simpleTestingInBatchWaits is what such a row waits on, for its work line.
+	simpleTestingInBatchWaits = "A merge train pull request is testing it in a batch"
 	// simpleFactDeferred follows "red" or "conflicts" on a pull request that
 	// waits on a decision while workers are offered that one job.
 	simpleFactDeferred = "decision deferred"
@@ -708,6 +714,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		switch {
 		case out.Marker != "":
 			out.Stage, out.Fact = simpleStageReview, simpleFactPassed
+		case it.TrainBatch != 0:
+			// Its turn has come: the train pull request carries it through
+			// the combined CI run, so it waits for no slot.
+			out.Fact = simpleFactTestingInBatch
 		case stageTrackerWaitsForTrainSlot(it):
 			out.Fact = simpleFactTrainSlot
 		}

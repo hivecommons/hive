@@ -426,9 +426,9 @@ test('the Detailed strip draws the short form beside the full text; the Simple r
 // the words are the chevron's whole text, in one plain span the styles keep on
 // one line, and nothing stands before them but what a screen reader hears.
 const SIMPLE_LABELS = {
-  Open: ['Open', 'Open · hold', 'Open · blocked'], Actionable: ['Actionable', 'Actionable · hold'], Claimed: ['Claimed · 7m'],
-  'PR in progress': ['PR in progress', 'PR waiting', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review', 'Review · passed', 'Review · changes requested', 'Review · not started', 'Review · blocked'],
-  'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Hive deciding…'],
+  Open: ['Open', 'Open · hold', 'Open · blocked'], Actionable: ['Actionable', 'Actionable · hold'], Claimed: ['Claimed · 7m', 'Claimed · starting', 'Claimed · working · updated 4m ago', 'Claimed · quiet for 25m'],
+  'PR in progress': ['PR in progress', 'PR waiting', 'PR waiting · worker takes it at 16:27', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review', 'Review · passed', 'Review · changes requested', 'Review · not started', 'Review · blocked'],
+  'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Merge queue · testing in batch', 'Hive deciding…'],
 };
 test('Simple: the lit chevron draws its full label and no icon, with and without a face', () => {
   const face = '<span class="ham-claim-who" data-claim-kind="clanker"><img class="ham-face" alt="sam (clanker)"></span>';
@@ -483,4 +483,80 @@ test('Simple: a superseded pull request left to the operator asks for a decision
   assert.match(html, /<button[^>]*data-ham-act="decide:close-superseded"[^>]*>Close as superseded by #26995<\/button>/);
   assert.ok(html.includes('merged and closed the issue this pull request was for'), html);
   assert.ok(!html.includes('Let hive decide') && !html.includes('>Approve<'), 'the close is the only button: ' + html);
+});
+
+// ---- facts other parts of the hive send, drawn when present ----
+// hivecommons/hive#27632: a waiting pull request says what it waits for and
+// until when, from the server's simple.wait (pr_wait). A payload without the
+// words (a hive that does not send them) keeps "PR waiting".
+test('Simple: a waiting pull request says what it waits for when the server says it, and reads "PR waiting" when it does not', () => {
+  const now = Date.parse('2026-12-28T15:00:00Z');
+  // The time is the reader's own: "16:27" today, with the date on another day.
+  const clock = iso => ctx.stageTrackerSimpleClock(iso, now);
+  assert.match(clock(new Date(now).toISOString()), /^\d\d:\d\d$/);
+  assert.match(clock('2026-12-31T15:10:00Z'), /^[A-Z][a-z]{2} \d{1,2} \d\d:\d\d$/);
+  assert.equal(clock(''), '');
+  const label = (simple, work) => ctx.stageTrackerSimpleLabel(Object.assign({ stage: 'PR in progress' }, simple), PR, 0, { work: work || 'waiting', now }).words;
+  const soon = '2026-12-28T15:10:00Z', past = '2026-12-28T14:50:00Z', far = '2026-12-31T15:10:00Z';
+  assert.equal(label({ wait: 'worker takes it', wait_until: soon }), 'PR waiting · worker takes it at ' + clock(soon));
+  assert.equal(label({ wait: 'offered to a worker' }), 'PR waiting · offered to a worker');
+  assert.equal(label({ wait: 'offered to a worker', wait_until: past, wait_overdue: true }), 'PR waiting · offered to a worker, overdue since ' + clock(past));
+  assert.equal(label({ wait: 'hive takes it over from sam', wait_until: soon, fact: 'fix owed' }), 'PR waiting · hive takes it over from sam at ' + clock(soon));
+  assert.equal(label({ wait: 'hive re-runs its CI', fact: 'red' }), 'PR waiting · hive re-runs its CI');
+  assert.equal(label({ wait: "dependabot's next run" }), "PR waiting · dependabot's next run");
+  assert.equal(label({ wait: 'hive closes it', wait_until: far }), 'PR waiting · hive closes it at ' + clock(far));
+  // No words from the server: the chevron is as it was, whatever else is set.
+  for (const simple of [{}, { wait: '' }, { wait: '   ' }, { wait_until: soon }, { wait_overdue: true }, { fact: 'red' }, { fact: 'draft' }]) {
+    assert.equal(label(simple), 'PR waiting', JSON.stringify(simple));
+  }
+  // Somebody is working: the stage keeps its name and says no wait. A row
+  // in a state the chevron names keeps that state.
+  assert.equal(label({ wait: 'offered to a worker' }, 'working'), 'PR in progress');
+  assert.equal(label({ wait: 'offered to a worker', fact: 'stuck: needs you' }), 'PR in progress · stuck: needs you');
+  assert.equal(label({ wait: 'offered to a worker', fact: 'changes requested' }), 'PR in progress · changes requested');
+  // The whole row draws the same words, the hover opens with them and still
+  // says the fact the chevron does not show.
+  const row = at('PR in progress', 30, { fact: 'red', wait: 'offered to a worker' }, { work: idle });
+  assert.equal(simpleWords(row), 'PR waiting · offered to a worker');
+  assert.deepEqual(hoverOf(lit(views.Simple(row))), ['PR waiting · offered to a worker', 'Waiting for a worker: no one is working on this.', 'A check is red.']);
+});
+// hivecommons/hive#27658: a claimed issue says what its holder has shown, from
+// the server's work.claim. A payload without it keeps the claim's age.
+test('Simple: a Claimed chevron says what the holder has shown when the server says it, and the claim\'s age when it does not', () => {
+  const mins = n => new Date(NOW - n * 60e3).toISOString();
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: mins(40) };
+  const words = claim => simpleWords(Object.assign({}, CLAIMED, { claimant, work: Object.assign({}, CLAIMED.work, claim === undefined ? {} : { claim }) }));
+  assert.equal(words(undefined), 'Claimed · 40m', 'no work.claim: the age, as before');
+  assert.equal(words({ state: 'starting', started: false }), 'Claimed · starting');
+  assert.equal(words({ state: 'working', started: true, last_sign: 'comment', last_sign_at: mins(4) }), 'Claimed · working · updated 4m ago');
+  assert.equal(words({ state: 'working', started: true, last_sign: 'commit', last_sign_at: mins(0) }), 'Claimed · working · updated just now');
+  assert.equal(words({ state: 'working', started: true }), 'Claimed · working', 'a branch or pull request is under way, with no sign timed');
+  assert.equal(words({ state: 'quiet', started: true, last_sign_at: mins(25) }), 'Claimed · quiet for 25m');
+  assert.equal(words({ state: 'quiet', started: false }), 'Claimed · quiet for 40m', 'nothing seen since the claim was taken');
+  // A state this page does not know, or none, keeps the age.
+  for (const claim of [{}, { state: '' }, { state: 'paused' }, null]) assert.equal(words(claim), 'Claimed · 40m', JSON.stringify(claim));
+  // A parked row says its park, not the claim.
+  const blocked = Object.assign({}, CLAIMED, { claimant, modifiers: ['blocked'], simple: { stage: 'Claimed', fact: 'blocked', blocked: true, why: 'Waiting for #4.' }, work: Object.assign({}, CLAIMED.work, { claim: { state: 'working', last_sign_at: mins(4) } }) });
+  assert.equal(simpleWords(blocked), 'Claimed · blocked');
+  // The hover opens with the chevron's words and keeps the claim line.
+  const hover = hoverOf(lit(views.Simple(Object.assign({}, CLAIMED, { claimant, work: Object.assign({}, CLAIMED.work, { claim: { state: 'starting' } }) }))));
+  assert.equal(hover[0], 'Claimed · starting');
+  assert.equal(hover[1], 'Claimed by sam (clanker) 40m ago. No pull request yet.');
+});
+// hivecommons/hive#27656: a member of the batch a merge train pull request is
+// testing says so on the Merge queue chevron (simple.fact, from train_batch).
+test('Simple: a member of the batch under test reads "Merge queue · testing in batch"', () => {
+  const member = at('Merge queue', 80, { fact: 'testing in batch' }, { train_batch: 91 });
+  const chevron = lit(views.Simple(member));
+  assert.equal(textOf(chevron), 'Merge queue · testing in batch');
+  assert.deepEqual(hoverOf(chevron), ['Merge queue · testing in batch', 'A merge train pull request is testing it together with other pull requests.']);
+  // Its seat does not replace the fact, and a merging or merged row says that.
+  ctx.stageTrackerRowTrain = () => ({ mt: { size: 3, position: 2, members: [5, 7, 9] } });
+  ctx.stageTrackerTrainKey = () => 't';
+  try {
+    assert.equal(simpleWords(member), 'Merge queue · testing in batch');
+  } finally { ctx.stageTrackerRowTrain = () => null; }
+  assert.equal(simpleWords(Object.assign({}, member, { stage: 100 })), 'Merging');
+  // Without the fact the chevron is as it was.
+  assert.equal(simpleWords(at('Merge queue', 80, {}, { train_batch: 91 })), 'Merge queue');
 });

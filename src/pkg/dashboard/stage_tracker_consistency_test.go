@@ -206,6 +206,24 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.Reason = baseRefreshSlotsInUse
 				return it
 			}(), stage: simpleStageMerge, fact: simpleFactTrainSlot},
+		{name: "a member of the batch a train pull request is testing says so",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.TrainBatch = 91
+				return it
+			}(), stage: simpleStageMerge, fact: simpleFactTestingInBatch},
+		{name: "the batch outranks a slot wait the lane recorded before it",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.TrainBatch, it.Reason = 91, baseRefreshSlotsInUse
+				return it
+			}(), stage: simpleStageMerge, fact: simpleFactTestingInBatch},
+		{name: "a batch member on hold is on hold",
+			item: func() StageTrackerItem {
+				it := consistencyPR(80, "passing", "approved")
+				it.TrainBatch, it.Modifiers = 91, []string{modHold}
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactHold, marker: simpleMarkerHold},
 		{name: "a slot wait recorded for an older head says nothing",
 			item: func() StageTrackerItem {
 				it := consistencyPR(80, "passing", "approved")
