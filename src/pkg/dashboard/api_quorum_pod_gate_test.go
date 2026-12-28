@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -121,6 +122,56 @@ func TestQuorumPodGateRefusesTurningMeetingsOn(t *testing.T) {
 	}
 	if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
 		t.Errorf("a refused change wrote the transcription token: %v", err)
+	}
+}
+
+// TestQuorumPodGateRefusesFeaturesSpektacularToggle covers the Features
+// page's two save branches: the write-back one persists through
+// SaveWritebackEdit and used to return without the cfgBefore rollback the
+// plain save has, so a Spektacular toggle that breaks the gate must be
+// refused before the live config changes (the inline review of #27688).
+func TestQuorumPodGateRefusesFeaturesSpektacularToggle(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*config.Config)
+		body  map[string]any
+	}{
+		// Spektacular is off with the executor's nil default counting as
+		// on, so enabling Spektacular alone breaks the gate.
+		{"plain save", nil, map[string]any{"spektacularEnabled": true}},
+		{"write-back save", nil, map[string]any{"spektacularEnabled": true, "writebackRequireLabels": true}},
+		// With Spektacular on and the executor explicitly off, only the
+		// hub-executor toggle breaks the gate.
+		{"hub executor with write-back", func(c *config.Config) {
+			no := false
+			c.Runs.Spektacular.Enabled = true
+			c.Runs.Spektacular.HubExecutor.Enabled = &no
+		}, map[string]any{"spektacularHubExecutor": true, "writebackRequireLabels": true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newQuorumPodServer(t)
+			cfg := srv.deps.Config
+			if tc.setup != nil {
+				tc.setup(cfg)
+			}
+			if err := cfg.ValidateQuorumPodGate(); err != nil {
+				t.Fatalf("fixture must meet the gate: %v", err)
+			}
+			before := cfg.Runs.Spektacular
+
+			rec := doPut(srv, "/api/config/governor/features", tc.body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "meetings.quorum.mode pod") {
+				t.Fatalf("PUT = %d %s, want 400 from the gate", rec.Code, rec.Body.String())
+			}
+			if cfg.Runs.Spektacular.Enabled != before.Enabled ||
+				!reflect.DeepEqual(cfg.Runs.Spektacular.HubExecutor.Enabled, before.HubExecutor.Enabled) {
+				t.Error("the refused change is live in the Spektacular config")
+			}
+			if err := cfg.ValidateQuorumPodGate(); err != nil {
+				t.Fatalf("the refused change is live: %v", err)
+			}
+		})
 	}
 }
 
