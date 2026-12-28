@@ -65,10 +65,10 @@ import (
 //
 // Deliberately out of scope: a paused or parked task (the pause and park
 // clocks hold those to the hive's maximum hold and release them there), a
-// PR-held claim (the PR sweep owns it), a human's claim (never overridden
-// behind their back; the row asks about it), and a holder whose connection is
+// PR-held claim (the PR sweep owns it), and a holder whose connection is
 // not working the item (the liveness reaper owns that case). A hive agent's
-// claim has the same window under a rule of its own (releaseQuietAgentClaim).
+// claim has the same window under a rule of its own (releaseQuietAgentClaim),
+// and so has a person's (releaseQuietPersonClaim, claims_person_quiet.go).
 
 // claimReleaseReasonNoEvidence is the ledger release reason recorded when the
 // no-evidence window runs out. It is not an expiry, so OnReleased posts the
@@ -209,15 +209,6 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 	}
 }
 
-// personClaimWindow is the same window for a person's claim, which this rule
-// never ends: past it the row asks (stage_tracker_next_step.go).
-func (s *Server) personClaimWindow() time.Duration {
-	if s == nil {
-		return 0
-	}
-	return s.contributeHub.claimNoEvidenceWindow()
-}
-
 // claimWorkEvidence reports whether the claim carries a sign of work on its
 // item that the hub can read without a forge call: pull-request evidence
 // recorded on the claim itself (an agent start marker naming a branch or pull
@@ -283,8 +274,8 @@ func (h *ContributeWSHub) connectionsWorkingClaimItem(c claims.Claim, now time.T
 
 // releaseEvidencelessClaims releases a contributor claim that its holder's
 // presence has kept alive past the no-evidence window with no sign of work on
-// the item, and a hive agent's claim past the same window
-// (releaseQuietAgentClaim), and returns how many it released. Safe to call every cleanup tick:
+// the item, and a hive agent's claim (releaseQuietAgentClaim) and a person's
+// (releaseQuietPersonClaim) past the same window, and returns how many it released. Safe to call every cleanup tick:
 // a claim inside the window, with evidence, paused or parked, or whose holder
 // is not working the item is skipped, and the release only ever drops the
 // exact claim revision that was observed.
@@ -306,6 +297,10 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 	h.pruneWorkQuestions(held, now)
 	for _, c := range held {
 		if c.Kind == claims.KindAgent && h.releaseQuietAgentClaim(ledger, c, window, now) {
+			released++
+			continue
+		}
+		if c.Kind == claims.KindHuman && h.releaseQuietPersonClaim(ledger, c, window, now) {
 			released++
 			continue
 		}

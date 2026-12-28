@@ -1819,6 +1819,9 @@ type ContributeWSHub struct {
 	workSeen     map[string]claimWorkSeen
 	workLooked   map[string]time.Time
 	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
+	// personClaimWithdraw overrides the forge half of a person's released
+	// claim (github.Client.WithdrawPersonClaim) in tests.
+	personClaimWithdraw func(ctx context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error
 	// workQuestions is what the hive asked quiet workers (work_question.go).
 	workQuestions workQuestionState
 

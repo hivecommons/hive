@@ -426,6 +426,22 @@ func handedBackForgeClaim(ledger *claims.Ledger, cfg *config.Config, repo string
 	})
 }
 
+// humanClaimWithdrawn is the claim ledger's side of
+// github.Client.SetHumanClaimWithdrawn: a person's forge claim signal (a
+// `/claim` comment, an assignment, a hand-applied hive/claimed-by-human) made
+// before the hive ended that person's claim on the issue is no claim any more,
+// for every reader of the forge signals and not only for the claim gate
+// (handedBackForgeClaim). The ledger is resolved per call because it is built
+// after the client is first configured.
+func humanClaimWithdrawn(ledger func() *claims.Ledger, cfg *config.Config) func(string, int, string, time.Time) bool {
+	return func(repo string, issue int, login string, at time.Time) bool {
+		l := ledger()
+		return l != nil && slices.ContainsFunc(claimRepoSpellings(cfg, repo), func(r string) bool {
+			return l.HandedBackSince(r, issue, login, at)
+		})
+	}
+}
+
 // claimRepoSpellings are the names the ledger's writers key one repository by:
 // repo as given, then its bare and its owner-qualified name.
 func claimRepoSpellings(cfg *config.Config, repo string) []string {
