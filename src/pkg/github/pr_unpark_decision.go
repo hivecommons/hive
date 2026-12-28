@@ -90,6 +90,14 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		cutoff = asked.at
 	}
 	answered := c.answeredUnparkCommentIDs(comments)
+	// `/hive hold` is the row action Hold (hivecommons/hive#27697): it stops
+	// the lanes rather than deciding anything, so it is answered whatever
+	// the newest command is, and before the merger-trust gate below — a
+	// person with write access is the same bar the dashboard's hold toggle
+	// sets.
+	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, false, result); acted || err != nil {
+		return acted, err
+	}
 	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, nil, false)
 	if err != nil {
 		return false, err
@@ -104,13 +112,6 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		return c.reconcileAnsweredPRDecision(ctx, displayRepo, owner, repo, number, comments, opts)
 	}
 	actor := safeGetLogin(candidate.GetUser())
-	// `/hive hold` is the row action Hold (hivecommons/hive#27697): it stops
-	// the lanes rather than deciding anything, so it is answered before the
-	// merger-trust gate below — the eligibility checks above (a person with
-	// write access) are the same bar the dashboard's hold toggle sets.
-	if command.Kind == unparkCommandHold {
-		return c.holdIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result)
-	}
 	if opts.TrustedMerger == nil || !opts.TrustedMerger(actor) {
 		return false, nil
 	}

@@ -23,19 +23,19 @@ import (
 // issue keeps its stage.
 
 // tryNotParkedIssueCommand answers the commands an issue that is not parked
-// still takes: `/hive wait-for-run` on a self-closing workflow issue
-// (hivecommons/hive#22381), `/hive hold` wherever the hive advertises it as
-// the owner's override (hivecommons/hive#27697), then, off label-driven
-// repos, `/hive decision` where the hive lifted the park and left its
-// notice. Any other command there is left alone, as before.
+// still takes: `/hive hold` first, wherever the hive advertises it as the
+// owner's override (hivecommons/hive#27697), `/hive wait-for-run` on a
+// self-closing workflow issue (hivecommons/hive#22381), then, off
+// label-driven repos, `/hive decision` where the hive lifted the park and
+// left its notice. Any other command there is left alone, as before.
 func (c *Client) tryNotParkedIssueCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, labelDriven bool, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+	if acted, err := c.tryHoldCommand(ctx, displayRepo, owner, repo, issue, cutoff, result); acted || err != nil {
+		return acted, err
+	}
 	if acted, err := c.tryWaitForRunCommand(ctx, displayRepo, owner, repo, issue, cutoff, result); acted || err != nil {
 		return acted, err
 	}
 	if acted, err := c.tryRFCApproval(ctx, displayRepo, owner, repo, issue, cutoff, result, audit); acted || err != nil {
-		return acted, err
-	}
-	if acted, err := c.tryHoldCommand(ctx, displayRepo, owner, repo, issue, cutoff, result); acted || err != nil {
 		return acted, err
 	}
 	if labelDriven {

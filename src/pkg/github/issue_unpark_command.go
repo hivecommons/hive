@@ -910,6 +910,14 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		}
 	}
 
+	answered := c.answeredUnparkCommentIDs(comments)
+	// `/hive hold` is the row action Hold (hivecommons/hive#27697). It goes
+	// on before anything below can release the issue to agents; the other
+	// commands are answered on the next pass.
+	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, labelDriven && la.enabled, result); acted || err != nil {
+		return acted, err
+	}
+
 	if la.enabled {
 		acted, err := c.tryLabelApproval(ctx, displayRepo, owner, repo, issue, comments, la, result)
 		if err != nil || acted {
@@ -920,7 +928,6 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		return false, nil
 	}
 
-	answered := c.answeredUnparkCommentIDs(comments)
 	verbs := issueModelReplyVerbs(profile, issue)
 	// A person's comment after the hive's not-agent-work verdict puts the
 	// issue back in the queue (hivecommons/hive#18675).
@@ -952,13 +959,6 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	// action.
 	if command.Kind == unparkCommandClose {
 		return c.closeParkedIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
-	}
-
-	// `/hive hold` is the row action Hold (hivecommons/hive#27697): the
-	// hive's own hold label goes on, everything else stays. It is handled
-	// before the label-driven branch for the same reason as the close.
-	if command.Kind == unparkCommandHold {
-		return c.holdIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result)
 	}
 
 	// `/hive approve` records what the menu says it accepts; when the park
@@ -1725,6 +1725,9 @@ const unparkCandidateLimit = 5
 // after the issue is parked again (hivecommons/hive#14344). Otherwise a
 // retracted older decision would be acted on once the newer one is answered.
 //
+// `/hive hold` is never returned: pendingHoldCommand finds it on its own, so
+// neither command hides the other.
+//
 // verbs are the bound workflow model's replies for the item's current state
 // (hivecommons/hive#17620); nil admits the built-in commands only.
 //
@@ -1755,6 +1758,9 @@ func (c *Client) eligibleUnparkCommand(ctx context.Context, owner, repo string, 
 		cmd, isCommand := parseUnparkCommandFor(cm.GetBody(), verbs)
 		if !isCommand && proseDecision {
 			cmd, isCommand = parseUnparkProseDecision(cm.GetBody())
+		}
+		if isCommand && cmd.Kind == unparkCommandHold {
+			continue
 		}
 		// The decision hint (a bare `B`, `option 1`, `decide ...`) and prose
 		// assent (`approved`, `lgtm`, ...) are only for the issue sweep, the
@@ -1850,6 +1856,8 @@ func hasPendingUnparkCommand(comments []*gh.IssueComment, answered map[int64]boo
 
 // isUnparkWatermarkCommand reports whether an answered comment carried a
 // command that acted on the park state, so nothing older may be replayed.
+// `/hive hold` is not one: it decides nothing, so a command posted before it
+// is still owed its answer.
 func isUnparkWatermarkCommand(body string) bool {
 	return isUnparkWatermarkCommandFor(body, nil)
 }
@@ -1862,7 +1870,7 @@ func isUnparkWatermarkCommandFor(body string, verbs []string) bool {
 		return false
 	}
 	switch cmd.Kind {
-	case unparkCommandApprove, unparkCommandDecision, unparkCommandFixed, unparkCommandClose, unparkCommandHold, unparkCommandModelReply:
+	case unparkCommandApprove, unparkCommandDecision, unparkCommandFixed, unparkCommandClose, unparkCommandModelReply:
 		return true
 	}
 	return false

@@ -91,23 +91,76 @@ func (c *Client) tryHoldCommand(ctx context.Context, displayRepo, owner, repo st
 	if err != nil {
 		return false, err
 	}
-	answered := c.answeredUnparkCommentIDs(comments)
-	isHold := func(cmd unparkCommand) bool { return cmd.Kind == unparkCommandHold }
-	if !hasPendingUnparkCommand(comments, answered, cutoff, isHold) {
-		return false, nil
+	acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, c.answeredUnparkCommentIDs(comments), cutoff, false, result)
+	if acted {
+		result.Seen++
 	}
-	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, nil, false)
+	return acted, err
+}
+
+// answerPendingHold applies the hold pendingHoldCommand finds, if any. Every
+// path of the sweep runs it before it reads the newest command.
+func (c *Client) answerPendingHold(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, answered map[int64]bool, cutoff time.Time, allowTriage bool, result *IssueUnparkSweepResult) (bool, error) {
+	candidate, command, err := c.pendingHoldCommand(ctx, owner, repo, comments, answered, cutoff, allowTriage)
 	if err != nil || candidate == nil {
 		return false, err
 	}
 	if command.Kind == unparkCommandRefusedAIAuthor {
 		return c.refuseUnparkAIAuthor(ctx, displayRepo, owner, repo, issue.GetNumber(), candidate, result)
 	}
-	if command.Kind != unparkCommandHold {
-		return false, nil
-	}
-	result.Seen++
 	return c.holdIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result)
+}
+
+// pendingHoldCommand returns the newest unanswered `/hive hold` from someone
+// allowed to give one, under eligibleUnparkCommand's checks but whatever
+// other commands surround it: a stop command must not be lost because a
+// newer command was read, or answered, first. Only a newer hold that was
+// applied supersedes it, so a hold a person has since released is not put
+// back by an older duplicate. Each commenter's permission is looked up once,
+// so repeated holds from someone without access cannot use up the limit.
+func (c *Client) pendingHoldCommand(ctx context.Context, owner, repo string, comments []*gh.IssueComment, answered map[int64]bool, cutoff time.Time, allowTriage bool) (*gh.IssueComment, unparkCommand, error) {
+	denied := map[string]bool{}
+	for i := len(comments) - 1; i >= 0 && len(denied) < unparkCandidateLimit; i-- {
+		cm := comments[i]
+		if cm == nil {
+			continue
+		}
+		cmd, ok := parseUnparkCommand(cm.GetBody())
+		if !ok || cmd.Kind != unparkCommandHold {
+			continue
+		}
+		human := c.isHumanAuthor(cm.GetUser())
+		if answered[cm.GetID()] {
+			if human {
+				break
+			}
+			continue
+		}
+		created := cm.GetCreatedAt().Time
+		if created.Before(cutoff) || cm.GetUpdatedAt().Time.After(created) {
+			continue
+		}
+		if !human {
+			if c.isAIAuthorUser(cm.GetUser()) {
+				return cm, unparkCommand{Kind: unparkCommandRefusedAIAuthor}, nil
+			}
+			continue
+		}
+		login := strings.ToLower(safeGetLogin(cm.GetUser()))
+		if isHiveSelfDecisionComment(cm.GetBody()) || denied[login] {
+			continue
+		}
+		allowed, err := c.commenterMayUnpark(ctx, owner, repo, login, allowTriage)
+		if err != nil {
+			return nil, unparkCommand{}, err
+		}
+		if !allowed {
+			denied[login] = true
+			continue
+		}
+		return cm, cmd, nil
+	}
+	return nil, unparkCommand{}, nil
 }
 
 // closePRByCommand answers `/hive close [note]` on a pull request the

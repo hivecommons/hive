@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -253,5 +254,130 @@ func TestSweepIssueUnparkCommandsPRClose(t *testing.T) {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("close reply missing %q:\n%s", want, reply)
 		}
+	}
+}
+
+// sweepTwice runs two passes over the same item, feeding the first pass's
+// replies back as comments the way GitHub would, and returns both recorders.
+func sweepTwice(t *testing.T, item unparkWireIssue, opts IssueUnparkSweepOptions) (first, second *unparkServer) {
+	t.Helper()
+	pass := func() *unparkServer {
+		permissions := map[string]string{"clubanderson": "admin", "drive-by": "read"}
+		var c *Client
+		var rec *unparkServer
+		if item.PullRequest != nil {
+			c, rec = newUnparkPRClient(t, []unparkWireIssue{item}, permissions)
+		} else {
+			server, issueRec := newUnparkServer(t, "org", "repo", []unparkWireIssue{item}, permissions)
+			c, rec = newTestClient(t, server, "org", []string{"repo"}), issueRec
+		}
+		if _, err := c.SweepIssueUnparkCommands(context.Background(), opts); err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+		return rec
+	}
+	first = pass()
+	for i, body := range first.posted[item.Number] {
+		reply := humanComment(int64(9100+i), "hive[bot]", body)
+		item.Comments = append(item.Comments, reply)
+	}
+	item.CommentCount = len(item.Comments)
+	return first, pass()
+}
+
+func postedReplyTo(rec *unparkServer, number int, id string) bool {
+	return strings.Contains(strings.Join(rec.posted[number], "\n"), unparkReplyMarkerPrefix+id+" -->")
+}
+
+// A newer command, waiting or already answered, does not hide a hold.
+func TestSweepIssueUnparkCommandsHoldNotShadowedByNewerCommand(t *testing.T) {
+	notParked := func(comments ...unparkWireComment) unparkWireIssue {
+		issue := parkedIssue(475, comments...)
+		issue.Labels = []wireLabel{{Name: "kind/bug"}, {Name: stagelabels.Actionable.Label()}}
+		return issue
+	}
+	parked := func(comments ...unparkWireComment) unparkWireIssue {
+		issue := parkedIssue(476, comments...)
+		issue.Labels = []wireLabel{{Name: "needs-human"}, {Name: NeedsDecisionStageLabel}}
+		return issue
+	}
+	hold := humanComment(61, "clubanderson", "/hive hold")
+	approve := humanComment(62, "clubanderson", "/hive approve")
+	answered := humanComment(63, "hive[bot]", unparkReplyMarkerPrefix+"62 -->\nAnswered.")
+	spam := []unparkWireComment{hold}
+	for id := int64(70); id < 70+unparkCandidateLimit+1; id++ {
+		spam = append(spam, humanComment(id, "drive-by", "/hive hold"))
+	}
+	for name, item := range map[string]unparkWireIssue{
+		"not parked, newer help":               notParked(hold, humanComment(62, "clubanderson", "/hive help")),
+		"not parked, newer approve":            notParked(hold, approve),
+		"not parked, holds without access":     notParked(spam...),
+		"parked, newer approve":                parked(hold, approve),
+		"parked, newer approve answered":       parked(hold, approve, answered),
+		"pull request, newer approve":          hiveParkedPR(hold, approve),
+		"pull request, newer approve answered": hiveParkedPR(hold, approve, answered),
+	} {
+		t.Run(name, func(t *testing.T) {
+			item.CommentCount = len(item.Comments)
+			first, second := sweepTwice(t, item, IssueUnparkSweepOptions{TrustedMerger: trustedMergerSet("clubanderson")})
+			if added := strings.Join(first.added[item.Number], ","); added != "hold" {
+				t.Fatalf("added = %q, want the older hold applied", added)
+			}
+			if !postedReplyTo(first, item.Number, "61") {
+				t.Fatalf("hold not answered: %v", first.posted[item.Number])
+			}
+			if postedReplyTo(second, item.Number, "61") {
+				t.Fatalf("hold answered twice: %v", second.posted[item.Number])
+			}
+		})
+	}
+}
+
+// A hold changes nothing else: the note posted before it is still recorded.
+func TestSweepIssueUnparkCommandsHoldKeepsOlderNote(t *testing.T) {
+	note := humanComment(81, "clubanderson", "/hive note use option B")
+	hold := humanComment(82, "clubanderson", "/hive hold")
+
+	t.Run("issue", func(t *testing.T) {
+		issue := parkedIssue(477, note, hold)
+		issue.Labels = []wireLabel{{Name: "needs-human"}, {Name: NeedsDecisionStageLabel}}
+		first, second := sweepTwice(t, issue, IssueUnparkSweepOptions{})
+		if !postedReplyTo(first, 477, "82") || postedReplyTo(first, 477, "81") {
+			t.Fatalf("first pass should answer the hold only: %v", first.posted[477])
+		}
+		if !postedReplyTo(second, 477, "81") || !strings.Contains(strings.Join(second.posted[477], "\n"), "use option B") {
+			t.Fatalf("note lost behind the hold: %v", second.posted[477])
+		}
+	})
+	t.Run("pull request", func(t *testing.T) {
+		store := review.NewHumanChangeRequests("")
+		first, second := sweepTwice(t, hiveParkedPR(note, hold), IssueUnparkSweepOptions{
+			TrustedMerger:       trustedMergerSet("clubanderson"),
+			HumanChangeRequests: store,
+		})
+		if !postedReplyTo(first, liveDecisionPR, "82") || !postedReplyTo(second, liveDecisionPR, "81") {
+			t.Fatalf("want the hold, then the note answered: first=%v second=%v", first.posted[liveDecisionPR], second.posted[liveDecisionPR])
+		}
+		req, ok := store.Lookup("org/repo", liveDecisionPR, review.HumanChangeRequestSourceDecision, 81)
+		if !ok || req.Body != "use option B" {
+			t.Fatalf("recorded request = %+v, %v, want the note", req, ok)
+		}
+	})
+}
+
+// Once a hold is applied an older duplicate is spent: it must not put the
+// label back after a person released it.
+func TestSweepIssueUnparkCommandsAnsweredHoldSupersedesOlderHold(t *testing.T) {
+	issue := parkedIssue(478,
+		humanComment(91, "clubanderson", "/hive hold"),
+		humanComment(92, "clubanderson", "/hive hold until Monday"))
+	issue.CommentCount = 2
+	issue.Labels = []wireLabel{{Name: "kind/bug"}, {Name: stagelabels.Actionable.Label()}}
+	first, second := sweepTwice(t, issue, IssueUnparkSweepOptions{})
+	if !postedReplyTo(first, 478, "92") {
+		t.Fatalf("newest hold not answered: %v", first.posted[478])
+	}
+	if len(second.added[478]) != 0 || len(second.posted[478]) != 0 {
+		t.Fatalf("released hold put back: added=%v posted=%v", second.added[478], second.posted[478])
 	}
 }
