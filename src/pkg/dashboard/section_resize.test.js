@@ -43,6 +43,8 @@ function makeEl(classes, children) {
     remove(c) { el._classes = el._classes.split(/\s+/).filter(x => x && x !== c).join(' '); },
     contains(c) { return el._classes.split(/\s+/).indexOf(c) >= 0; },
   };
+  // className and classList share one value, as in the DOM.
+  Object.defineProperty(el, 'className', { get: () => el._classes, set: (v) => { el._classes = String(v); } });
   el.getAttribute = (k) => (k in el._attrs ? el._attrs[k] : null);
   el.setAttribute = (k, v) => { el._attrs[k] = String(v); };
   el.removeAttribute = (k) => { delete el._attrs[k]; };
