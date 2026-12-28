@@ -121,6 +121,7 @@ function sizeEnv() {
   env.api = new Function(...names, `${PREFS_SRC}\n${BOOT_SRC}\n${SIZE_SRC}
     return { set: sectionSizeSet, key: sectionResizeKey, start: sectionResizeStart, move: sectionResizeMove, end: sectionResizeEnd, ensure: sectionResizeEnsure,
       readers: sectionScrollIsReaders, capture: sectionAnchorCapture, apply: sectionAnchorApply, scrolled: sectionScrolled, input: sectionInputNote, restore: sectionAnchorRestore, anchorOf: sectionAnchorOf,
+      gutter: sectionGutterWidth, gutterApply: sectionGutterApply, GUTTER_MAX: SECTION_GUTTER_MAX_PX,
       drawn: dashboardDrawnNow, populated: dashboardPopulatedNow, firstRound: sectionFirstRoundPending, sizes: () => _sectionSizes, KEY: SECTION_SIZE_KEY, STEP: SECTION_RESIZE_KEY_STEP_PX, BIG: SECTION_RESIZE_KEY_BIG_STEP_PX };`)(...names.map(n => env[n]));
   return env;
 }
@@ -142,6 +143,51 @@ function box(id, clientH, contentH) {
   };
   return sec;
 }
+
+test('the box\'s own scrollbar takes no width from the rows inside it', () => {
+  // Measured in CI (Chrome on Linux, 1110px wide): the box's stable scrollbar
+  // gutter made every Activity Monitor row narrower than the page column, and
+  // at the narrowest width of the lane layout a row's decision buttons were
+  // clipped. The box reaches into the page margin by the scrollbar's width.
+  const env = sizeEnv();
+  assert.strictEqual(env.api.gutter(100, 89), 11, 'a classic thin scrollbar');
+  assert.strictEqual(env.api.gutter(100, 100), 0, 'overlay scrollbars (a phone, a Mac trackpad) take nothing');
+  assert.strictEqual(env.api.gutter(100, 85.4), 15);
+  assert.strictEqual(env.api.gutter(100, 120), 0, 'never negative');
+  assert.strictEqual(env.api.gutter(undefined, 10), 0, 'not a number: nothing');
+  assert.strictEqual(env.api.gutter(400, 0), env.api.GUTTER_MAX, 'a broken measurement cannot push the box far out');
+
+  // The page measures a probe with the box's own scrollbar style, publishes
+  // the width once, and leaves nothing behind.
+  const props = {}, sets = [], live = [];
+  env.document.documentElement.style = { setProperty(k, v) { props[k] = v; sets.push(k); } };
+  let scrollbar = 11;
+  env.document.createElement = () => ({ className: '', get offsetWidth() { return 64; }, get clientWidth() { return 64 - scrollbar; } });
+  env.document.body.appendChild = el => { live.push(el); };
+  env.document.body.removeChild = el => { live.splice(live.indexOf(el), 1); };
+  assert.strictEqual(env.api.gutterApply(), 11);
+  assert.strictEqual(props['--sec-gutter-w'], '11px');
+  assert.strictEqual(live.length, 0, 'the probe is removed');
+  env.api.gutterApply();
+  assert.strictEqual(sets.length, 1, 'an unchanged width is not written again (a resize fires many times)');
+  scrollbar = 0;
+  env.api.gutterApply();
+  assert.strictEqual(props['--sec-gutter-w'], '0px', 'a change of scrollbar style is followed');
+
+  // The style sheet: the probe has the box's scrollbar style, the box moves
+  // its right edge out by the measured width, never by more than the page
+  // margin has, and a section that shares its row stays in its column.
+  const boxRule = between('html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden])', '}');
+  const thin = /scrollbar-width: (\w+)/.exec(boxRule);
+  assert.ok(thin && boxRule.includes('scrollbar-gutter: stable'), 'the box reserves its scrollbar');
+  const probe = between('.sec-gutter-probe {', '}');
+  assert.ok(probe.includes('overflow-y: scroll') && probe.includes('scrollbar-width: ' + thin[1]), 'the probe measures the same scrollbar the box draws');
+  assert.ok(probe.includes('visibility: hidden') && probe.includes('position: absolute'), 'and is never seen or laid out in the page');
+  assert.ok(html.includes('margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room)))'), 'the box gives the scrollbar width back to its content');
+  assert.ok(html.includes(':root { --sec-gutter-room: var(--sp-5); }'), 'no further than the page margin');
+  assert.ok(html.includes('html[data-ff="phone"] { --sec-gutter-room: 0px; }'), 'the phone page margin is too thin to reach into');
+  assert.ok(/\[data-dashboard-section\]:is\(\.span-half, \.span-third\),[^{]*\{ --sec-gutter-room: 0px; \}/.test(html), 'a section beside another keeps to its column');
+});
 
 test('the drag bar is a keyboard-operable separator: arrows resize, Home is the minimum, Enter returns to the recommended height', () => {
   const src = fnSrc('sectionResizeEnsure');

@@ -20,6 +20,23 @@
       overflow-anchor: none;
     }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
+    /* The box's own scrollbar takes no width from what is inside. Where
+       scrollbars have a width (a mouse on Windows or Linux, "always show
+       scroll bars" on a Mac) the stable gutter above is 8 to 17px that the
+       rows used to have: at the narrowest width of the Activity Monitor's
+       lane layout that clipped a row's decision buttons. The box therefore
+       reaches into the page's right margin by the measured scrollbar width
+       (--sec-gutter-w, js/section-size.js; 0 where scrollbars overlay), and
+       never by more than the margin has (--sec-gutter-room). A section that
+       shares its row with another keeps its box inside its own column. */
+    :root { --sec-gutter-room: var(--sp-5); }
+    html[data-ff="phone"] { --sec-gutter-room: 0px; }
+    #hive-dashboard-root > [data-dashboard-section]:is(.span-half, .span-third),
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > [data-dashboard-section]:not(#overview-section):not(#activity-monitor-section) { --sec-gutter-room: 0px; }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) { margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room))); }
+    /* Measures the width of the scrollbar a section box draws (same
+       scrollbar-width as the box); never seen. */
+    .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
     /* A touch scroll that reaches the end of a section carries on into the
        page, so a phone reader is never held inside one. */
     @media (pointer: coarse) {

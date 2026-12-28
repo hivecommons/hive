@@ -4,6 +4,10 @@
     // inside a section while its content changes, and remembers the boxes
     // for the next load (hivecommons/hive#27640).
     const SECTION_RESIZE_CLASS = 'sec-resize';
+    // The measured width of a section box's scrollbar, for the style sheet.
+    const SECTION_GUTTER_VAR = '--sec-gutter-w';
+    const SECTION_GUTTER_PROBE_CLASS = 'sec-gutter-probe';
+    const SECTION_GUTTER_MAX_PX = 24;
     const SECTION_RESIZE_KEY_STEP_PX = 24;
     const SECTION_RESIZE_KEY_BIG_STEP_PX = 120;
     const SECTION_BOX_SAVE_DELAY_MS = 400;
@@ -28,6 +32,7 @@
     let _sectionPopulated = false;
     let _sectionPopulatedQuietSince = 0;
     let _sectionResizeDrag = null;
+    let _sectionGutterPx = -1;
     const _sectionAnchors = new Map();
     const _sectionPopulatedWaiters = [];
 
@@ -59,6 +64,35 @@
       const y = window.scrollY;
       window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
       return window.scrollY - y;
+    }
+
+    // ---- the box's own scrollbar ---------------------------------------
+    // Pure: the width a section box gives back to its content, from the
+    // measured width of its scrollbar. 0 for overlay scrollbars (a phone, a
+    // Mac trackpad), for a measurement that is not a number, and never more
+    // than SECTION_GUTTER_MAX_PX (a scrollbar is not wider than that; a
+    // larger figure is a broken measurement).
+    function sectionGutterWidth(offsetWidth, clientWidth) {
+      const w = Math.round(Number(offsetWidth) - Number(clientWidth));
+      if (!isFinite(w) || w <= 0) return 0;
+      return Math.min(w, SECTION_GUTTER_MAX_PX);
+    }
+    // Measure the scrollbar a section box draws and publish it for
+    // css/section-size.css, which moves the box's right edge out by that
+    // much so the rows inside are as wide as the page column. Returns the
+    // pixels published.
+    function sectionGutterApply() {
+      if (!sectionSizeOn() || !document.body) return 0;
+      const probe = document.createElement('div');
+      probe.className = SECTION_GUTTER_PROBE_CLASS;
+      document.body.appendChild(probe);
+      const w = sectionGutterWidth(probe.offsetWidth, probe.clientWidth);
+      document.body.removeChild(probe);
+      if (w !== _sectionGutterPx) {
+        _sectionGutterPx = w;
+        document.documentElement.style.setProperty(SECTION_GUTTER_VAR, w + 'px');
+      }
+      return w;
     }
 
     // ---- sizes --------------------------------------------------------
@@ -411,6 +445,10 @@
       const stored = hivePrefs.get(SECTION_BOX_KEY, null);
       const order = stored && Array.isArray(stored.order) ? stored.order.filter(function(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(SECTION_SIZE_DEFAULT_PX, id); }) : [];
       if (order.length && typeof dashboardApplyLayout === 'function' && typeof dashboardLayoutNormalize === 'function' && !(typeof dashboardLayoutRead === 'function' && dashboardLayoutRead())) dashboardApplyLayout(dashboardLayoutNormalize({ main: order }));
+      // Before the sections are first drawn; again on a resize, which is
+      // also what a browser zoom or a change of scrollbar style arrives as.
+      sectionGutterApply();
+      window.addEventListener('resize', sectionGutterApply, { passive: true });
       const sections = sectionSizeIds().map(function(id) { return document.getElementById(id); }).filter(Boolean);
       sections.forEach(sectionResizeEnsure);
       if (typeof MutationObserver !== 'undefined') {
