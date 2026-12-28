@@ -1,0 +1,1 @@
+- A fix task for a failed check now keeps running when the reviewers approve the commit while other checks still run. The hive used to drop the task and hand the same commit to a second worker (hivecommons/hive#27794).

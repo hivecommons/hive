@@ -1,0 +1,67 @@
+package dashboard
+
+import (
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// runningFailedCheckFix is org/r#7 waiting on its other checks at
+// review-pending on head "abc", with a fix task running for a check that
+// already failed on that head.
+func runningFailedCheckFix(t *testing.T) (*lentPushHub, string) {
+	t.Helper()
+	lp := newLentPushHub(t, config.FixLentPushAlways)
+	lp.hub.fixQueue().Enqueue("", fixqueue.Item{
+		Repo: "org/r", Number: 7, HeadSHA: "abc", OpenedAt: time.Now().Add(-time.Hour),
+		Summary: "failing checks: test (rest 3/4)",
+	})
+	lp.hub.rememberFixOwner("alice", fixqueue.Key("org/r", 7))
+	msg := lp.hub.selectFixTask(lp.reader)
+	if msg == nil {
+		t.Fatal("setup: no fix task handed out")
+	}
+	lp.hub.deliverFixPushKey(lp.reader, msg.TaskID)
+	lp.leaveRework("abc", stagelabels.ReviewPending, "check-pending")
+	lp.store.NoteActivity(stagelabels.Key("org/r", 7), stagelabels.Activity{Head: "abc"})
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live || !lp.hub.fixTaskLent(msg.TaskID) {
+		t.Fatal("setup: the fix task is not running with its push key")
+	}
+	return lp, msg.TaskID
+}
+
+// The reviewers approve the head while a worker repairs its failed check and
+// other checks still run. Observed 2026-12-28 on hivecommons/hive#27766
+// (hive v6): the running task was dropped and a second worker got the same
+// head 9 seconds later.
+func TestFixTaskForAFailedCheckSurvivesTheApproval(t *testing.T) {
+	lp, task := runningFailedCheckFix(t)
+	lp.leaveRework("abc", stagelabels.Reviewed, "check-pending")
+	if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); !live {
+		t.Fatal("the approval dropped a fix task that works on a failed check")
+	}
+	if !lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 0 {
+		t.Fatal("the approval revoked the push key of a fix task that works on a failed check")
+	}
+}
+
+// A new head, or checks that finished, still end such a task.
+func TestFixTaskForAFailedCheckEndsWhenTheWaitIsOver(t *testing.T) {
+	for _, tc := range []struct{ name, head, reason string }{
+		{"new head", "def", "check-pending"},
+		{"checks finished", "abc", "contributor-lane:soaking"},
+	} {
+		lp, task := runningFailedCheckFix(t)
+		lp.store.NoteActivity(stagelabels.Key("org/r", 7), stagelabels.Activity{Head: tc.head})
+		lp.leaveRework(tc.head, stagelabels.Reviewed, tc.reason)
+		if _, live := lp.hub.liveFixDispatchFor("org/r", 7, time.Now()); live {
+			t.Errorf("%s: the fix task still runs", tc.name)
+		}
+		if lp.hub.fixTaskLent(task) || len(lp.revokedKeys()) != 1 {
+			t.Errorf("%s: the push key was not revoked", tc.name)
+		}
+	}
+}
