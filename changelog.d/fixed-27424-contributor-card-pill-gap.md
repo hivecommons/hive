@@ -1,0 +1,1 @@
+- On the contributor cards of the `/contribute` page, pills that wrap to a second line, such as "eligible for trusted", no longer touch the pills above them and line up with the name ([#27424](https://github.com/hivecommons/hive/issues/27424)).
