@@ -92,16 +92,16 @@ func reviewQueueStageOutOfReview(s stagelabels.Stage) bool {
 // ("072-returned-to-contributor"). A PR the engine has not staged yet
 // (Stage nil: the engine is off, or has not seen the PR) is still reviewable,
 // as is one whose recorded stage is not in the current stage table. So is one
-// parked only for whose name is on a commit (LaneReasonHiveSignoffAttribution,
-// alone or as the lane a stalled adoption stopped on): that asks nothing about
-// the change itself (hivecommons/hive#27633).
+// parked only because a hive bot signed off a commit
+// (LaneReasonHiveSignoffAttribution, alone or as the lane a stalled adoption
+// stopped on): that asks nothing about the change itself
+// (hivecommons/hive#27633).
 func (e ReviewQueueEntry) OutOfReviewStage() (string, bool) {
 	if e.Stage == nil {
 		return "", false
 	}
 	name := strings.TrimSpace(e.Stage.Stage)
-	reason := strings.TrimPrefix(strings.TrimSpace(e.Stage.Reason), stagelabels.LaneReasonAdoptionStalledPrefix)
-	signoffOnly := reason == stagelabels.LaneReasonHiveSignoffAttribution
+	signoffOnly := stagelabels.AbandonBlocker(e.Stage.Reason) == stagelabels.LaneReasonHiveSignoffAttribution
 	for _, d := range stagelabels.Table {
 		if d.Stage.String() == name {
 			return name, reviewQueueStageOutOfReview(d.Stage) && !signoffOnly
