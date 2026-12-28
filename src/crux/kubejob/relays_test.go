@@ -296,8 +296,8 @@ func TestRelayJobPodReadUsesNamespaceAndName(t *testing.T) {
 		_, _ = w.Write([]byte(vanillaSelfPod))
 	}))
 	defer srv.Close()
-	l := &Launcher{APIServer: srv.URL, HTTPClient: srv.Client(), PodName: "hive-0", TokenPath: "/nonexistent"}
-	plan, err := l.resolveRelays(context.Background(), "tenant")
+	l := &Launcher{APIServer: srv.URL, HTTPClient: srv.Client(), PodName: "hive-0", TokenPath: "/nonexistent", Namespace: "tenant"}
+	plan, err := l.resolveRelays(context.Background())
 	if err != nil || plan == nil {
 		t.Fatalf("resolveRelays = %v, %v", plan, err)
 	}
@@ -396,7 +396,7 @@ func TestCopyTransportImageIgnoresTheSmallRelayImage(t *testing.T) {
 	api.selfPod = labelledSelfPod
 	srv := httptest.NewServer(api.handler(t))
 	defer srv.Close()
-	plan, err := newLauncher(srv, Options{}).resolveHiveImagePlan(context.Background(), "hive")
+	plan, err := newLauncher(srv, Options{}).resolveHiveImagePlan(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

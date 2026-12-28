@@ -277,6 +277,71 @@ func TestCopyAdmissionPolicyCEL(t *testing.T) {
 		}
 	}
 
+	// A Jobs namespace of its own (#27248): the annotation names hive's
+	// namespace, hive's requests from there are the ones checked, and the
+	// bridge rule may name that namespace in a namespaceSelector - nothing
+	// else may carry one.
+	cross := &copyPlan{token: "t", hiveLabels: map[string]string{"app": "hive"}, hiveNS: "hive", jobNS: celTestNamespace}
+	crossPolicy := cross.ingressOnlyPolicy(celTestNamespace, celTestJob)
+	ownedBy(crossPolicy, celTestJob, "uid-1")
+	hiveElsewhere := "system:serviceaccount:hive:" + celTestSA
+	nsAnn := map[string]string{"hivecommons.dev/sandbox-job-hive-namespace": "hive"}
+	if !admittedIn(t, progs, nsAnn, hiveElsewhere, "CREATE", "networkpolicies", crossPolicy, nil) {
+		t.Error("cross-namespace bridge policy: denied, want admitted")
+	}
+	if admittedIn(t, progs, nil, hive, "CREATE", "networkpolicies", crossPolicy, nil) {
+		t.Error("cross-namespace bridge policy without the annotation: admitted, want denied")
+	}
+	for name, edit := range map[string]func(map[string]any){
+		"another namespace": func(f map[string]any) {
+			f["namespaceSelector"].(map[string]any)["matchLabels"].(map[string]any)["kubernetes.io/metadata.name"] = "other"
+		},
+		"an extra label": func(f map[string]any) {
+			f["namespaceSelector"].(map[string]any)["matchLabels"].(map[string]any)["team"] = "x"
+		},
+		"matchExpressions alongside the pinned label": func(f map[string]any) {
+			f["namespaceSelector"].(map[string]any)["matchExpressions"] = []any{map[string]any{
+				"key": "k", "operator": "In", "values": []any{"v"},
+			}}
+		},
+		"no matchLabels": func(f map[string]any) {
+			f["namespaceSelector"] = map[string]any{"matchExpressions": []any{}}
+		},
+	} {
+		policy := mutate(t, crossPolicy, func(m map[string]any) {
+			edit(specOf(m)["ingress"].([]any)[0].(map[string]any)["from"].([]any)[0].(map[string]any))
+		})
+		if admittedIn(t, progs, nsAnn, hiveElsewhere, "CREATE", "networkpolicies", policy, nil) {
+			t.Errorf("bridge rule with %s: admitted, want denied", name)
+		}
+	}
+	selfNS := mutate(t, ingressOnly, func(m map[string]any) {
+		f := specOf(m)["ingress"].([]any)[0].(map[string]any)["from"].([]any)[0].(map[string]any)
+		f["namespaceSelector"] = map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": celTestNamespace}}
+	})
+	if !admittedIn(t, progs, nil, hive, "CREATE", "networkpolicies", selfNS, nil) {
+		t.Error("a selector naming the policy's own namespace is a no-op and must stay admitted")
+	}
+	allowAllCross := mutate(t, crossPolicy, func(m map[string]any) { specOf(m)["podSelector"] = map[string]any{} })
+	if !admittedIn(t, progs, nsAnn, hive, "CREATE", "networkpolicies", allowAllCross, nil) {
+		t.Error("a request from the Jobs namespace's same-named service account must not be checked")
+	}
+
+	// An empty or blank annotation is treated as absent (#27641 review):
+	// hive is who it always was, and the bridge rule may not name another
+	// namespace — never system:serviceaccount::<sa>, which matches nothing
+	// while the namespace looks covered.
+	blankAnn := map[string]string{"hivecommons.dev/sandbox-job-hive-namespace": " "}
+	if !admittedIn(t, progs, blankAnn, hiveElsewhere, "CREATE", "networkpolicies", crossPolicy, nil) {
+		t.Error("with a blank hive-namespace annotation a request from another namespace's service account must not be checked")
+	}
+	if admittedIn(t, progs, blankAnn, hive, "CREATE", "networkpolicies", crossPolicy, nil) {
+		t.Error("cross-namespace bridge rule with a blank hive-namespace annotation: admitted, want denied")
+	}
+	if !admittedIn(t, progs, blankAnn, hive, "CREATE", "networkpolicies", ingressOnly, nil) {
+		t.Error("a same-namespace policy with a blank hive-namespace annotation: denied, want admitted")
+	}
+
 	// Only hive's own service account is checked: the same allow-all policy
 	// from another account (Argo CD, the hub, another namespace's hive) passes.
 	allowAll := mutate(t, ingressOnly, func(m map[string]any) { specOf(m)["podSelector"] = map[string]any{} })
