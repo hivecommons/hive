@@ -253,7 +253,8 @@ func TestGraphQLPRBatchReviewSignalsParity(t *testing.T) {
 				changesRequestedBy: changes, changesRequestedByWriters: changes,
 				humanChangeRequestHeads: []string{"sha-review"},
 				latestHumanState:        latestState, latestHumanBy: latestBy,
-				latestHumanAt: mustTime(latestAt), comments: 7, reviewThreads: 3,
+				latestHumanCommit: latestCommit,
+				latestHumanAt:     mustTime(latestAt), comments: 7, reviewThreads: 3,
 				linkedIssues: []PRLinkedIssue{{Number: 9, Title: "issue", Repo: "org/repo", State: "open", URL: "https://example.com/9"}},
 			}
 			if !reflect.DeepEqual(got, want) {
