@@ -319,6 +319,11 @@ for the full rules. In short:
 
 - Sign your own commits (`git commit -s`). A second human's commit on your PR
   stays signed by them; do not re-sign it as yourself.
+- A bot's commit you build on (a hive candidate branch, a closed hive PR) is
+  the exception: make it yours before you push. On that commit run
+  `git commit --amend --reset-author -s` and change the bot's
+  `Signed-off-by:` line to `Co-authored-by:`. Kept as it was, the squash would
+  put a bot's sign-off under your name.
 - A commit authored by an agent needs the Signed-off-by of the human who owns
   or dispatched it (the PR author or a listed co-author). An `Assisted-by:` or
   `Co-authored-by:` agent trailer is welcome and is never read as a sign-off.

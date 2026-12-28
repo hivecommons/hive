@@ -30,7 +30,7 @@ func externalVerdictSelfReview(author, login string) bool {
 }
 
 // externalVerdictRedHead is the red_ci rule: at least one completed gating
-// check failed (PullRequest.FailingGatingChecks). Checks that are still
+// check failed (PullRequest.ReviewBlockingChecks). Checks that are still
 // running, and failures the merge policy ignores, name nothing and so refuse
 // nothing: a pending head is reviewable.
 func externalVerdictRedHead(failingGating []string) bool {
@@ -91,15 +91,18 @@ func reviewQueueStageOutOfReview(s stagelabels.Stage) bool {
 // outside the review lane (reviewQueueStageOutOfReview), and names that stage
 // ("072-returned-to-contributor"). A PR the engine has not staged yet
 // (Stage nil: the engine is off, or has not seen the PR) is still reviewable,
-// as is one whose recorded stage is not in the current stage table.
+// as is one whose recorded stage is not in the current stage table. So is one
+// parked only for whose name is on a commit (LaneReasonHiveSignoffAttribution):
+// that asks nothing about the change itself (hivecommons/hive#27633).
 func (e ReviewQueueEntry) OutOfReviewStage() (string, bool) {
 	if e.Stage == nil {
 		return "", false
 	}
 	name := strings.TrimSpace(e.Stage.Stage)
+	signoffOnly := strings.TrimSpace(e.Stage.Reason) == stagelabels.LaneReasonHiveSignoffAttribution
 	for _, d := range stagelabels.Table {
 		if d.Stage.String() == name {
-			return name, reviewQueueStageOutOfReview(d.Stage)
+			return name, reviewQueueStageOutOfReview(d.Stage) && !signoffOnly
 		}
 	}
 	return "", false

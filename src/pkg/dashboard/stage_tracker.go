@@ -782,6 +782,9 @@ type StageTrackerItem struct {
 	// lastPushAt and lastProgressAt are the stage record's newest head change
 	// and newest activity; `work` is judged on them.
 	lastPushAt, lastProgressAt time.Time
+	// hiveSignedCommits are the commits on this head signed off by the hive
+	// rather than the author; the sign-off decision names them.
+	hiveSignedCommits []string
 	// What `work.review` is judged on besides the review track
 	// (stage_tracker_work_review.go): the red checks the review lane refuses
 	// this head for, a person's newest review of it, and whether this hive

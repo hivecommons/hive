@@ -260,6 +260,13 @@ type Record struct {
 	DCOSignoffHead       string `json:"dco_signoff_head,omitempty"`
 	DCOSquashUnsafeOther int    `json:"dco_squash_unsafe_other,omitempty"`
 	DCOMismatchedSignoff int    `json:"dco_mismatched_signoff,omitempty"`
+	// DCOHiveCommitsHead, DCOHiveCommits and DCOHiveCommitsFirst cache, for
+	// one head, the SHAs counted in DCOSquashUnsafeHive (oldest first) and
+	// whether every other commit comes after them (hivecommons/hive#27633).
+	// Set only when there are such commits; own head marker as above.
+	DCOHiveCommitsHead  string   `json:"dco_hive_commits_head,omitempty"`
+	DCOHiveCommits      []string `json:"dco_hive_commits,omitempty"`
+	DCOHiveCommitsFirst bool     `json:"dco_hive_commits_first,omitempty"`
 	// EntryCommented records that the stage's entry comment (085 "needs a
 	// decision", 090 "ready for a human merge") was posted for the current
 	// stage visit; reset on every stage change so each transition explains
@@ -869,6 +876,16 @@ func (r Record) DCOSignoffFor(head string) (squashUnsafeOther, mismatched int, o
 		return 0, 0, false
 	}
 	return r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff, true
+}
+
+// DCOHiveCommitsFor returns the cached SHAs of the commits on head signed off
+// by the hive rather than the PR author (oldest first), whether every other
+// commit comes after them, and whether the cache is for this head at all.
+func (r Record) DCOHiveCommitsFor(head string) (commits []string, first, ok bool) {
+	if head == "" || r.DCOHiveCommitsHead != head {
+		return nil, false, false
+	}
+	return slices.Clone(r.DCOHiveCommits), r.DCOHiveCommitsFirst, true
 }
 
 // DCOSplitKnown reports whether the cached commit check for head carries
@@ -4100,6 +4117,26 @@ func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched i
 		return
 	}
 	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteDCOHiveCommits caches the hive-signed commits of head on an existing
+// record (see Record.DCOHiveCommitsFor); a head with none clears them.
+func (s *Store) NoteDCOHiveCommits(key, head string, commits []string, first bool) {
+	if head == "" {
+		return
+	}
+	if len(commits) == 0 {
+		head, commits, first = "", nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || (r.DCOHiveCommitsHead == head && r.DCOHiveCommitsFirst == first && slices.Equal(r.DCOHiveCommits, commits)) {
+		return
+	}
+	r.DCOHiveCommitsHead, r.DCOHiveCommits, r.DCOHiveCommitsFirst = head, slices.Clone(commits), first
 	s.items[key] = r
 	s.dirty = true
 }

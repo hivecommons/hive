@@ -2006,6 +2006,22 @@ func (p PullRequest) FailingGatingChecks() []string {
 	return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(p.FailingChecks))
 }
 
+// SquashSignoffCheck is the check-run name of
+// .github/workflows/dco-squash-attribution.yml.
+const SquashSignoffCheck = "Sign-off survives the squash"
+
+// IsSquashSignoffCheck reports whether name is SquashSignoffCheck.
+func IsSquashSignoffCheck(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), SquashSignoffCheck)
+}
+
+// ReviewBlockingChecks is FailingGatingChecks without SquashSignoffCheck: that
+// check judges who signed the commits, not the change, so it still gates the
+// merge but never holds the review back (hivecommons/hive#27633).
+func (p PullRequest) ReviewBlockingChecks() []string {
+	return slices.DeleteFunc(slices.Clone(p.FailingGatingChecks()), IsSquashSignoffCheck)
+}
+
 // nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
 // and returns the rest. It returns nil (not an empty slice) when none remain,
 // so callers can use len() as the predicate.
