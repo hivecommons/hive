@@ -1734,7 +1734,9 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 		fmt.Fprintf(&b, "This PR has failed CI on **%d distinct fix attempts** (new commits, still red). ", attempts)
 	}
 	b.WriteString("The hive has stopped dispatching further automated fixes for it.\n\n")
-	if h != nil {
+	// A re-run refusal has nothing to repair in the code, so the reviewer
+	// "second failure" block (fix attempts that did not hold) does not apply.
+	if h != nil && !ev.RerunRefused {
 		b.WriteString("### A reviewer already adjudicated this PR — this is the second failure\n\n")
 		b.WriteString("The reviewer lane repaired or de-escalated this PR once and returned it to the\n")
 		b.WriteString("automated lane; that is what the `" + ReviewerPassedLabel + "` label records.\n\n")

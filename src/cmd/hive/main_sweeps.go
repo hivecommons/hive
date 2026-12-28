@@ -1139,7 +1139,7 @@ func runEscalationSweep(
 			if r.RerunRefused {
 				detail = fmt.Sprintf("%s#%d is red on an infrastructure failure and the hive may not re-run its checks — a person must re-run them (see PR comment)", o.Repo, o.Number)
 			}
-			if afterReviewerPass {
+			if afterReviewerPass && !r.RerunRefused {
 				// Materially more urgent than a first escalation: a reviewer
 				// has already had its one pass, so nothing automated remains
 				// behind this page.

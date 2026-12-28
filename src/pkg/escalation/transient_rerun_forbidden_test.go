@@ -2,7 +2,9 @@ package escalation
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // projectbluefin/ps-printer-app#403: an agent triaged the red head as
@@ -57,5 +59,21 @@ func TestSweepTransientRerunOtherOutcomesStayInTheFixLoop(t *testing.T) {
 				t.Fatalf("escalated: %+v", got)
 			}
 		})
+	}
+}
+
+// A PR that already had its reviewer pass and is then escalated because the
+// re-run was refused gets the re-run wording only: none of the reviewer
+// "second failure" text about fix attempts that did not hold.
+func TestRerunRefusedHandoffCommentSkipsTheSecondFailureBlock(t *testing.T) {
+	body := HandoffCommentBody(Evidence{Attempts: 2, RerunRefused: true},
+		ReviewerHandoff{SHA: "abc123", At: time.Unix(0, 0)})
+	if !strings.Contains(body, "re-run the failed checks") {
+		t.Fatalf("missing the re-run ask:\n%s", body)
+	}
+	for _, unwanted := range []string{"this is the second failure", "distinct fix attempts, all still red", "has not held"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("rerun-refused hand-off comment says %q:\n%s", unwanted, body)
+		}
 	}
 }
