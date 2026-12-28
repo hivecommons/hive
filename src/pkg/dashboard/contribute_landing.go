@@ -2557,8 +2557,8 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-halflife="30d" title="Each PR and run contributes 0.5^(age/30d) to the counts behind the score, so old records weigh less">30d half-life</button>
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-filter="all">All work</button>
-  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor">Contributor relays</button>
-  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive">Hive agents</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor" title="Only pull requests that came from a contributor relay's run">Contributor relays</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive" title="Only pull requests this hive's own agents opened">Hive agents</button>
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-sort="raw" title="Rank by the raw score">Raw</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-sort="adjusted" title="Rank by the score adjusted for how hard each model's tasks were">Difficulty-adjusted</button>
@@ -3735,7 +3735,7 @@ function renderEffectiveVerdicts(d){
 var effectiveVerdictSeq=0;
 function loadEffectiveVerdicts(){
   var seq=++effectiveVerdictSeq;
-  fetch('/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&view=summary').then(function(r){return r.json();}).then(function(d){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts(d||{});}).catch(function(){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts({});});
+  fetch('/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+'&view=summary').then(function(r){return r.json();}).then(function(d){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts(d||{});}).catch(function(){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts({});});
 }
 function loadEffectiveModels(){
   effectiveModelsRequested=true;

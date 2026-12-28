@@ -8722,6 +8722,29 @@
               ],
               "default": "7d"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "contributor",
+                "hive"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
           }
         ],
         "responses": {
@@ -25665,6 +25688,15 @@
               ],
               "default": "all"
             }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
           },
           {
             "name": "min_merged_prs",
