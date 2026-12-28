@@ -97,13 +97,20 @@ func (d prOverlapDashSource) ordinaryAfter() int {
 // SharedFiles implements dashboard.TrainSharedFilesSource: the paths more
 // than one of the given pull requests changes, from the file lists the lanes
 // already read (never a GitHub call), and how many of them have no list for
-// their current head yet.
-func (d prOverlapDashSource) SharedFiles(repo string, heads map[int]string) ([]proverlap.SharedFile, int, bool) {
+// their current head yet. The answer is converted to the dashboard's own
+// row type, so pkg/dashboard keeps clear of pkg/proverlap (the
+// HeadOverlapSource seam this rides on).
+func (d prOverlapDashSource) SharedFiles(repo string, heads map[int]string) ([]dashboard.StageTrackerSharedFile, int, bool) {
 	if d.store == nil || d.cfg == nil || !d.cfg().IsEnabled() {
 		return nil, 0, false
 	}
 	known, pending := d.store.Heads(repo, heads)
-	return proverlap.SharedFiles(known), pending, true
+	shared := proverlap.SharedFiles(known)
+	out := make([]dashboard.StageTrackerSharedFile, len(shared))
+	for i, f := range shared {
+		out[i] = dashboard.StageTrackerSharedFile{Path: f.Path, PRs: f.PRs}
+	}
+	return out, pending, true
 }
 
 // HeadOverlaps implements dashboard.HeadOverlapSource.

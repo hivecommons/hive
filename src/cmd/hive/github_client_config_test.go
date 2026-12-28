@@ -81,6 +81,9 @@ var clientSetterAllowlist = map[string]string{
 	"SetOpenTrain": "not a hook: the merge engine records the open train pull request here. The engine's " +
 		"own session lives on the same client (SharedState), so a rebuilt client starts without both " +
 		"and the next lane pass reads the open train pull request back from GitHub (#26761)",
+	"SetTrainServing": "not a hook, like SetOpenTrain: the merge engine records its answer for a base " +
+		"(served, why not, batch size) here on every lane pass (publishTrainServing), so a rebuilt client " +
+		"starts empty and the next lane pass republishes it (#27656)",
 	"SetSandboxSpoolRelays": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the sandbox spool's issue authorizer and topic handler on whichever " +
 		"client the review relay (which drains the spool) runs on, and every rebuilt client re-arms the " +

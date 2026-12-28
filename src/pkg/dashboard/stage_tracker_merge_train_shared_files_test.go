@@ -18,7 +18,7 @@ type fakeSharedFiles struct {
 	askedOf string
 }
 
-func (f *fakeSharedFiles) SharedFiles(repo string, heads map[int]string) ([]proverlap.SharedFile, int, bool) {
+func (f *fakeSharedFiles) SharedFiles(repo string, heads map[int]string) ([]StageTrackerSharedFile, int, bool) {
 	f.asked, f.askedOf = heads, repo
 	if f.off {
 		return nil, 0, false
@@ -37,7 +37,12 @@ func (f *fakeSharedFiles) SharedFiles(repo string, heads map[int]string) ([]prov
 		}
 		known = append(known, h)
 	}
-	return proverlap.SharedFiles(known), pending, true
+	shared := proverlap.SharedFiles(known)
+	out := make([]StageTrackerSharedFile, len(shared))
+	for i, s := range shared {
+		out[i] = StageTrackerSharedFile{Path: s.Path, PRs: s.PRs}
+	}
+	return out, pending, true
 }
 
 // The list is made from the members of the base's line only (the front and
@@ -67,7 +72,7 @@ func TestStageTrackerAttachTrainOverlapMembersOnly(t *testing.T) {
 		t.Fatalf("compared %v of %q, want only the line's members %v of the qualified repository", src.asked, src.askedOf, want)
 	}
 	got := modes[0].Overlap
-	want := &StageTrackerTrainOverlap{Members: 3, Pending: 1, Total: 2, Files: []proverlap.SharedFile{
+	want := &StageTrackerTrainOverlap{Members: 3, Pending: 1, Total: 2, Files: []StageTrackerSharedFile{
 		{Path: "src/b.go", PRs: []int{7, 8}}, {Path: "src/z.go", PRs: []int{7, 8}},
 	}}
 	if !reflect.DeepEqual(got, want) {
@@ -89,9 +94,9 @@ func TestStageTrackerAttachTrainOverlapMembersOnly(t *testing.T) {
 // empty list, not an absent one, so the page can say "none"; and the cap
 // bounds the bytes a base adds.
 func TestMergeTrainOverlapOfCap(t *testing.T) {
-	var files []proverlap.SharedFile
+	var files []StageTrackerSharedFile
 	for i := 0; i < mergeTrainOverlapFilesShown+7; i++ {
-		files = append(files, proverlap.SharedFile{Path: fmt.Sprintf("src/pkg/dashboard/some_long_file_name_for_the_test_%03d.go", i), PRs: []int{27606, 27637}})
+		files = append(files, StageTrackerSharedFile{Path: fmt.Sprintf("src/pkg/dashboard/some_long_file_name_for_the_test_%03d.go", i), PRs: []int{27606, 27637}})
 	}
 	o := mergeTrainOverlapOf(files, 8, 0)
 	if len(o.Files) != mergeTrainOverlapFilesShown || o.Total != mergeTrainOverlapFilesShown+7 || o.Files[0].Path != files[0].Path {
