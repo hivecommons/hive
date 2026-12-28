@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,13 +18,29 @@ func TestContributeHubLoopsStartAfterServerHoldsHub(t *testing.T) {
 	t.Cleanup(func() { cleanupTickOverride.Store(0) })
 
 	s := NewServer(0, slog.Default())
+	ticked := make(chan struct{})
+	var once sync.Once
+	hook := func(h *ContributeWSHub) {
+		// A hub another test left running may tick too; wait for this one's.
+		if h.server == s {
+			once.Do(func() { close(ticked) })
+		}
+	}
+	cleanupAfterLeaseTick.Store(&hook)
+	t.Cleanup(func() { cleanupAfterLeaseTick.Store(nil) })
+
 	s.RegisterAPI(&Dependencies{Config: &config.Config{}})
-	// Nothing here may synchronize with the hub while it ticks, or the
-	// detector would no longer see an unordered read.
-	time.Sleep(500 * time.Millisecond)
-	s.contributeHub.Close()
+	defer s.contributeHub.Close()
+	// The signal runs only from the hub to the test. Polling hub state here
+	// could order the assignment before the tick's read and hide the race
+	// from the detector.
+	select {
+	case <-ticked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the hub's cleanup loop never ticked")
+	}
 
 	if s.clankerLaneStore == nil || s.clankerLaneStore.holderLive == nil {
-		t.Fatal("no cleanup tick built the lane claim store with a presence check")
+		t.Fatal("the cleanup tick did not build the lane claim store with a presence check")
 	}
 }

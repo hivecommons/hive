@@ -11,6 +11,10 @@ import (
 // nanoseconds. Zero keeps the 30 s default.
 var cleanupTickOverride atomic.Int64
 
+// cleanupAfterLeaseTick, when set, runs in cleanupLoop right after the lease
+// half of each tick. Tests use it to wait for a tick; it is nil in production.
+var cleanupAfterLeaseTick atomic.Pointer[func(*ContributeWSHub)]
+
 func cleanupTickInterval() time.Duration {
 	if d := cleanupTickOverride.Load(); d > 0 {
 		return time.Duration(d)

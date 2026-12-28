@@ -7892,6 +7892,9 @@ func (h *ContributeWSHub) cleanupLoop() {
 			return
 		case <-ticker.C:
 			h.tickLeaseLifecycle(time.Now())
+			if hook := cleanupAfterLeaseTick.Load(); hook != nil {
+				(*hook)(h)
+			}
 
 			// #8380: lapse worker claims on the same cadence so their GitHub
 			// labels come off and the issue returns to the offer pool.
