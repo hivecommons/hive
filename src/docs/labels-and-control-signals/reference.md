@@ -126,6 +126,7 @@ Some hive-authored labels look like provenance but are read as signals, so they 
 | `epic` (any case; `governor.claims.never_claim_labels`) | Issues | Issue-claim admission, issue stage derivation | Umbrella issue is never a unit of agent work: every automated claim producer (relay `claim`, start signal, contributor lane) is refused with `never-claim label: <label>`, and a claim or start mark that exists on one never derives `stage/020`/`stage/030` — the epic stays `stage/010-actionable` ([#12999](https://github.com/hivecommons/hive/issues/12999)). | Hard for agent claims | Human | Claim admission, stage derivation | Remove label or set `never_claim_labels: []` | `src/pkg/github/issue_claim_gate.go`, `src/pkg/github/issue_stage_labels.go`, `src/pkg/claims/neverclaim.go` |
 | `hive-plan`, `hive-design` | Issues | Planning label sweep | `hive-plan` mints/decomposes an epic; `hive-design` asks architect for design first. Only works when planning-from-label is enabled and ACMM >= 5. | Gate when enabled | Human | Planning sweep | Remove label or process plan/design | `planning.plan_from_label`, `planning.plan_labels`, `planning.design_labels` (`src/pkg/config/planning_config.go:35-56`, `src/pkg/planning/issue.go:431-433`, `src/pkg/planning/issue.go:565-574`) |
 | `lgtm` | PRs | Queued auto-merge sweep | Queue label for human/owner merge action; the sweep also requires its normal authorization and skips held/exempt PRs. Adding by hand is not enough if the App approval/authorization is absent. | Permit | Dashboard/merger | Auto-merge sweep | Remove label; head changes can de-queue | `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:366-374`, `src/pkg/config/repo_policy.go:11-16`, `src/pkg/github/automerge/automerge_sweep.go:987-1057`) |
+| `lands-with-merge-train` | PRs | Prow Tide, when its query lists the label under `missingLabels`; the train label pass | A merge train will land this PR, so Tide must not merge it alone. It does not hold the PR in the hive ([#27720](https://github.com/hivecommons/hive/issues/27720)). | Hold for Tide only | Hive | Each merge lane pass, on a ready PR the hive may label | Hive removes it when the PR leaves the ready stages, when trains stop serving the base, when the repository's lanes stop, or on an approval that finds it on a base no train lands | Fixed label (`TrainTideHoldLabel` in `src/pkg/github/train_members.go`, `src/pkg/github/automerge/automerge_train_pull_request_hold.go`) |
 | `reviewer-passed` | PRs | Reviewer lane/escalation reconciliation, or a farm adjudicator's verdict ([Run an adjudicator](../clanker-hive-agent-roles.md#run-an-adjudicator)) | Marks one reviewer pass/de-escalation; with no `needs-human`, un-escalates. | Workflow | Reviewer lane/Hive | Reviewer/escalation pass | Remove only if intentionally re-reviewing | Fixed label (`src/pkg/escalation/escalation.go:1190-1210`) |
 | `reviewer-recommend-close` | PRs | Reviewer lane, or a farm adjudicator's verdict ([Run an adjudicator](../clanker-hive-agent-roles.md#run-an-adjudicator)) | Reviewer recommends closing rather than continuing automated repair. | Workflow | Reviewer lane | Reviewer pass | Human decides/clears | Fixed label (`src/pkg/scheduler/reviewer_lane.go:296-305`) |
 | `reviewer-handoff` | PRs | Reviewer lane, or a farm adjudicator's verdict ([Run an adjudicator](../clanker-hive-agent-roles.md#run-an-adjudicator)) | Reviewer handed the PR to a maintainer: the change is fine but only a maintainer can unblock it; the verdict comment's first line is the maintainer's next step. `needs-human` stays; the dashboard reason and the verdict comment both tell the maintainer to remove this label together with `needs-human`. | Workflow | Reviewer lane | Reviewer pass | Human does the step, then a trusted merger's `/hive approve` on a hive-authored PR removes it, lifts a Hive-added `needs-human` and adds `reviewer-passed` ([#13309](https://github.com/hivecommons/hive/issues/13309)); otherwise a person removes it and `needs-human` (left on, a later re-escalation repeats the hand-off reason and the reviewer lane skips the PR) | Fixed label (`src/pkg/scheduler/reviewer_lane.go:59-66`) |
@@ -1090,6 +1091,20 @@ Queue label for human/owner merge action; the sweep also requires its normal aut
 **Release or override.** Remove label; head changes can de-queue
 
 **Configuration and implementation.** `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:390-398`, where `LabelsConfig` appears; `src/pkg/config/dashboard_config.go:291`, where `DefaultAutoMergeLabel` appears; `src/pkg/github/automerge/automerge_sweep_loop.go:13-82`)
+
+#### `lands-with-merge-train`
+
+**Applies to:** PRs. **Kind:** Hold for Prow Tide only.
+
+A [merge train](../hive-merge.md#the-train-pull-request-one-pull-request-lands-a-train) will land this PR, so Tide must not merge it alone. The hive does not read it as a hold. It binds only when Tide's query lists it under `missingLabels`.
+
+**Who applies it:** Hive's merge lanes, on a ready PR the hive may label (the write-back gate's answer for a stage label) on a base the hive lands with merge trains. An approval never adds it; an approval of a PR that wears it does not write `approved`.
+
+**Checked by:** Prow Tide. **When:** Tide's merge query.
+
+**Release or override.** Hive removes it when the PR leaves the ready stages, when trains stop serving the base, when the repository's lanes stop, or on an approval that finds it on a base no train lands. Removing it never asks the write-back gate
+
+**Configuration and implementation.** Fixed label (`TrainTideHoldLabel` in `src/pkg/github/train_members.go`; `src/pkg/github/automerge/automerge_train_pull_request_hold.go`)
 
 #### `reviewer-passed`
 
