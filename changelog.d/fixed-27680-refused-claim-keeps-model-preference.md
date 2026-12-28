@@ -1,0 +1,1 @@
+- When a relay on a preferred model has a claim refused, the hive now keeps its place in line until it scans again, so the item kept for it no longer goes to a less preferred model in between. ([#27680](https://github.com/hivecommons/hive/issues/27680))
