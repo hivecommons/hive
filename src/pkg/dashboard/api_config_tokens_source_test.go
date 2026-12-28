@@ -291,7 +291,7 @@ func TestTokensSourceSettingsControl(t *testing.T) {
 		"yamlHint('tokens.source.ccusage.parallel_diff[]')",
 		"yamlHint('tokens.source.ccusage.timeout_seconds')",
 		"yamlHint('tokens.source.ccusage.max_output_mib')",
-		`data-arg0="tokens-source" data-arg1="mode"`,
+		`data-ux-tier="advanced" data-change-action="markDirty" data-arg0="tokens-source" data-arg1="mode"`,
 	} {
 		if !strings.Contains(section, want) {
 			t.Fatalf("Settings, Budget, Token usage source has no %q", want)
