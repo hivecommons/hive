@@ -946,14 +946,16 @@ func workerRouteTransientFailure(r slog.Record) bool {
 }
 
 // upstreamUnavailableError reports whether the record's error attribute is a
-// GitHub 502/503/504 (fleetreport.IsGitHubUpstreamUnavailable). Callers such
-// as the self-authored automerge sweep ("fetch-pr") log a per-site message and
-// retry on their next tick, so a GitHub-side blip is not a hive defect
-// (hivecommons/hive#15365). The WARN stays in local logs.
+// GitHub 502/503/504 (fleetreport.IsGitHubUpstreamUnavailable) or the same
+// answer from a Gitea, Forgejo or GitLab forge
+// (fleetreport.IsForgeUpstreamUnavailable, hivecommons/hive#27657). Callers
+// such as the self-authored automerge sweep ("fetch-pr") and forge enumeration
+// log a per-site message and retry on their next tick, so a forge-side blip is
+// not a hive defect (hivecommons/hive#15365). The record stays in local logs.
 func upstreamUnavailableError(r slog.Record) bool {
 	unavailable := false
 	r.Attrs(func(a slog.Attr) bool {
-		if a.Key == "error" && fleetreport.IsGitHubUpstreamUnavailable(a.Value.String()) {
+		if a.Key == "error" && (fleetreport.IsGitHubUpstreamUnavailable(a.Value.String()) || fleetreport.IsForgeUpstreamUnavailable(a.Value.String())) {
 			unavailable = true
 			return false
 		}
