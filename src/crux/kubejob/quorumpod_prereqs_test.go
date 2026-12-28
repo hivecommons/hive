@@ -71,6 +71,7 @@ func TestQuorumPodEnvPassesOnlyListedSettings(t *testing.T) {
 	}
 	got := asJSON((&quorumPodPlan{opts: opts}).env())
 	want := `[{"name":"QUORUM_CHAT_MAX_CHARS","value":"1500"},` +
+		`{"name":"QUORUM_JOIN_NOTICE","value":"off"},` +
 		`{"name":"QUORUM_LISTEN","value":"0.0.0.0:8477"},` +
 		`{"name":"QUORUM_TOKEN_FILE","value":"/etc/quorum/token"},` +
 		`{"name":"QUORUM_ZOOM_HOSTED_DOMAINS","value":""}]`

@@ -259,6 +259,7 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 			"QUORUM_TTS_TOKEN_FILE=/data/secret",
 			"QUORUM_DISCORD_TOKEN=literal-secret",
 			"QUORUM_LISTEN=127.0.0.1:9999",
+			"QUORUM_JOIN_NOTICE=An inherited notice.",
 			"TZ=UTC",
 		}
 	}
@@ -329,6 +330,7 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 		`"name":"QUORUM_DISCORD_TOKEN_FILE","value":"/etc/quorum/discord_token"`,
 		`"name":"QUORUM_VEXA_URL","value":"https://vexa.example"`,
 		`"name":"QUORUM_CHAT_MAX_CHARS","value":"3"`,
+		`"name":"QUORUM_JOIN_NOTICE","value":"off"`,
 		`"name":"TZ","value":"UTC"`,
 	} {
 		if !strings.Contains(env, want) {

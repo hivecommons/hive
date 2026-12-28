@@ -234,6 +234,10 @@ func (p *quorumPodPlan) env() []map[string]string {
 	// operator sets Quorum's proxy explicitly (#27251, "Environment").
 	env["QUORUM_LISTEN"] = "0.0.0.0:" + strconv.Itoa(QuorumPodPort)
 	env["QUORUM_TOKEN_FILE"] = quorumSecretMount + "/" + bridgeTokenKey
+	// Hive posts its own notice (meetings.consent_text), so Quorum's default
+	// join notice (v0.8.0 and later) stays off whatever hive's environment
+	// says: one notice, configured in one place (#27499).
+	env["QUORUM_JOIN_NOTICE"] = "off"
 	set := func(k, v string) {
 		if v != "" {
 			env[k] = v

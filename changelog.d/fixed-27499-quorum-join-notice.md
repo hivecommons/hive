@@ -1,0 +1,1 @@
+- Hive now always starts Quorum with `QUORUM_JOIN_NOTICE=off`, as a child process and as a pod, overriding any inherited value, so when hive moves to Quorum 0.8.0, which posts a join notice of its own by default, meeting participants still get only the notice configured in `meetings.consent_text` ([#27499](https://github.com/hivecommons/hive/issues/27499)).

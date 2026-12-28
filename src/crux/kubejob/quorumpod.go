@@ -91,7 +91,7 @@ const (
 // releases. It is a list of what may pass, because a Job spec is readable by
 // anyone who can read Jobs: a secret, or a setting not yet reviewed, stays
 // out. No *_FILE name belongs here (it names a file in the hive container),
-// nor QUORUM_LISTEN, which hive sets itself.
+// nor QUORUM_LISTEN or QUORUM_JOIN_NOTICE, which hive sets itself.
 var quorumPodEnvNames = []string{
 	"QUORUM_BARGE_IN", "QUORUM_CHAT_CONFIRM_POLL_MS", "QUORUM_CHAT_CONFIRM_TIMEOUT_MS", "QUORUM_CHAT_MAX_CHARS",
 	"QUORUM_COMPANION_CONNECTED_MS", "QUORUM_COMPANION_EARLY_MS", "QUORUM_COMPANION_MAX_CHUNK_BYTES",
