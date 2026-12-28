@@ -136,6 +136,7 @@ func JobOptionsFromConfig(job config.SandboxJobConfig) kubejob.Options {
 		StartGrace:          time.Duration(job.EffectiveStartGraceS(os.Getenv)) * time.Second,
 		RelayImage:          job.RelayImage,
 		RelayRunAsUser:      job.RelayRunAsUser,
+		AdmissionWarnOnly:   !job.RequiresAdmissionPolicy(),
 		Resources: kubejob.Resources{
 			Limits:   job.Resources.Limits,
 			Requests: job.Resources.Requests,

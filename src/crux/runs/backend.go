@@ -114,6 +114,7 @@ func jobOptions(job config.SandboxJobConfig) kubejob.Options {
 		SchedulerName:       job.SchedulerName,
 		EnvFromSecrets:      job.EnvFromSecrets,
 		TTLSeconds:          job.TTLSeconds,
+		AdmissionWarnOnly:   !job.RequiresAdmissionPolicy(),
 		Resources:           kubejob.Resources{Limits: job.Resources.Limits, Requests: job.Resources.Requests},
 	}
 	for _, t := range job.Tolerations {
