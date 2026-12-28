@@ -153,13 +153,12 @@ func (h *ContributeWSHub) withoutLaneHeldFixes(takeable map[string]fixTake, queu
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
 		}
-		if it.Cause.Signature == finishDraftReason {
-			// Its issue may be a relay's task already: one draft, one worker
-			// (draft_worker_exclusivity.go).
-			if _, worked := h.draftIssueWorker(it.Repo, it.Number); worked {
-				delete(takeable, it.Key())
-				continue
-			}
+		// Its issue may be a relay's task already: one draft, one worker,
+		// whoever's draft it is and whatever it was queued for
+		// (draft_worker_exclusivity.go).
+		if _, worked := h.draftIssueWorker(it.Repo, it.Number); worked {
+			delete(takeable, it.Key())
+			continue
 		}
 		if claim, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
 			delete(takeable, it.Key())
@@ -195,10 +194,8 @@ func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock fu
 		if _, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
 			return unlock, false
 		}
-		if it.Cause.Signature == finishDraftReason {
-			if _, worked := h.draftIssueWorker(it.Repo, it.Number); worked {
-				return unlock, false
-			}
+		if _, worked := h.draftIssueWorker(it.Repo, it.Number); worked {
+			return unlock, false
 		}
 		if _, pending := h.server.residentFixerOn(residentState, it.Repo, it.Number, it.HeadSHA, residentTTL, now); pending {
 			return unlock, false

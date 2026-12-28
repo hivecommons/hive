@@ -29,7 +29,8 @@ import (
 )
 
 // nonHiveBotAuthor returns the author login when obs is a PR another bot
-// opened: a dependency bot's branch (hgithub.DependencyBotBranch), a login
+// opened: a dependency bot (hgithub.IsDependencyBotAuthor), a "[bot]" login on
+// a dependency bot's branch (hgithub.DependencyBotBranch), a login
 // review.bot_authors names exactly, or an auto_merge.trusted_bot_authors
 // login. Pattern entries of review.bot_authors (the default "*[bot]") are
 // left out, as the CI-failure webhook does, so a contributor agent posting
@@ -53,7 +54,10 @@ func (c *Engine) nonHiveBotAuthor(obs stageObservation, pass *stageengine.PRPass
 	if login == "" || (app != "" && strings.EqualFold(normalizeBotLogin(login), normalizeBotLogin(app))) {
 		return ""
 	}
-	if hgithub.DependencyBotBranch(obs.HeadRef, login) || c.isTrustedBotLaneAuthor(login) {
+	// A `renovate/` head ref alone is not a bot: anybody can name a branch
+	// that. It counts only for a "[bot]" account, a self-hosted Renovate App.
+	renovateApp := hgithub.DependencyBotBranch(obs.HeadRef, login) && strings.HasSuffix(strings.ToLower(login), "[bot]")
+	if hgithub.IsDependencyBotAuthor(login) || renovateApp || c.isTrustedBotLaneAuthor(login) {
 		return login
 	}
 	if c.reviewBotAuthors != nil {

@@ -801,6 +801,16 @@ func deliverReEngagement(
 		}
 		return false
 	}
+	if store.TransientRerunRefused(o.Repo, o.Number, headSHA) {
+		// Same triage, but GitHub refused the re-run: a fixer can only repeat
+		// that nothing needs changing. The next escalation sweep asks a person
+		// to re-run the jobs.
+		if logger != nil {
+			logger.Debug("re-engagement held: failure triaged as transient, the hive may not re-run the failed jobs",
+				"repo", o.Repo, "pr", o.Number)
+		}
+		return false
+	}
 	fixer := resolveRedPRFixer(cfg, o.Agent, available)
 	if fixer == "" {
 		// Nobody can be asked right now. Charging budget here is what escalated
@@ -1082,6 +1092,7 @@ func runEscalationSweep(
 			Exhausted:     r.Exhausted,
 			ReEngagements: r.ReEngagements,
 			NoPusher:      r.NoPusher,
+			RerunRefused:  r.RerunRefused,
 			DraftFixes:    draftFixesFor(o.Repo, o.Number),
 			AgentNote:     agentNoteOn(o),
 		}
@@ -1117,14 +1128,18 @@ func runEscalationSweep(
 		logger.Info("fix loop escalated to human",
 			"repo", o.Repo, "pr", o.Number, "attempts", r.Attempts,
 			"failing_checks", strings.Join(meta[key].checks, ","),
-			"no_push_capable_fixer", r.NoPusher)
+			"no_push_capable_fixer", r.NoPusher,
+			"rerun_refused", r.RerunRefused)
 		if notifier != nil {
 			title := "Fix loop escalated"
 			detail := fmt.Sprintf("%s#%d red on %d fix attempts — needs a human (see PR comment for the raw error)", o.Repo, o.Number, r.Attempts)
 			if r.NoPusher {
 				detail = fmt.Sprintf("%s#%d is red and no agent of this hive can push its fix — needs a human (see PR comment)", o.Repo, o.Number)
 			}
-			if afterReviewerPass {
+			if r.RerunRefused {
+				detail = fmt.Sprintf("%s#%d is red on an infrastructure failure and the hive may not re-run its checks — a person must re-run them (see PR comment)", o.Repo, o.Number)
+			}
+			if afterReviewerPass && !r.RerunRefused {
 				// Materially more urgent than a first escalation: a reviewer
 				// has already had its one pass, so nothing automated remains
 				// behind this page.

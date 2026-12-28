@@ -371,9 +371,15 @@ func (s *Server) handleContributorAgentRoleGrants(w http.ResponseWriter, r *http
 		grants = append(grants, role)
 	}
 	grants = normalizeUniqueAgentRoles(grants)
-	assigned := effectiveAssignedAgentRole(p.AssignedAgentRole)
-	if roleClaimNeedsGrant[assigned] && !hasAgentRoleGrant(&ContributorProfile{AgentRoleGrants: grants}, assigned) {
-		grants = normalizeUniqueAgentRoles(append(grants, assigned))
+	inUse := []string{p.AssignedAgentRole}
+	for _, role := range p.RelayAgentRoles {
+		inUse = append(inUse, role)
+	}
+	for _, role := range inUse {
+		assigned := effectiveAssignedAgentRole(role)
+		if roleClaimNeedsGrant[assigned] && !hasAgentRoleGrant(&ContributorProfile{AgentRoleGrants: grants}, assigned) {
+			grants = normalizeUniqueAgentRoles(append(grants, assigned))
+		}
 	}
 	p.AgentRoleGrants = grants
 	if err := saveContributorProfile(p); err != nil {
@@ -427,22 +433,44 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 	var req struct {
 		AgentRole string `json:"agent_role"`
 		Role      string `json:"role"`
+		// RelayKey (from the fleet row) or Session names one relay. Without
+		// either, the role is for all of the contributor's relays.
+		RelayKey string `json:"relay_key"`
+		Session  string `json:"session"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "Invalid request", http.StatusBadRequest)
 		return
 	}
+	session := sanitizeSessionLabel(req.Session)
+	if req.Session != "" && session != req.Session {
+		jsonError(w, "Invalid relay session name", http.StatusBadRequest)
+		return
+	}
+	if req.RelayKey != "" {
+		found := false
+		if session, found = s.contributeHub.relaySessionByKey(p.ContributorID, req.RelayKey); !found {
+			jsonError(w, "That relay reconnected or left. Choose again on its current card.", http.StatusConflict)
+			return
+		}
+		if session == "" {
+			jsonError(w, "This relay has no name of its own (HIVE_SESSION), so it can only follow the role for all relays", http.StatusBadRequest)
+			return
+		}
+	}
 	role := normalizeAgentRole(req.AgentRole)
 	if role == "" {
 		role = normalizeAgentRole(req.Role)
 	}
+	// stored is what is saved: "" for "unassigned", "none", or a checked role.
+	stored := role
 	if role == "unassigned" {
 		// hivecommons/hive#26279: remove the owner assignment. With nothing
 		// assigned, each relay's own HIVE_AGENT_ROLE applies again at its
 		// next connect. "none" below still forces general work.
-		p.AssignedAgentRole = ""
+		stored = ""
 	} else if role == "" || role == "none" {
-		p.AssignedAgentRole = "none"
+		stored = "none"
 	} else {
 		// Server-side allowlist: only roles the hive actually exposes as
 		// assignable may be assigned (issue #3011 recommendation 3).
@@ -477,7 +505,7 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 			// #3011 bypass: it made the grant check below tautological.
 			probe := &ContributorConnection{profile: p}
 			if s.contributeHub == nil {
-				s.contributeHub = NewContributeWSHub(s.logger, s)
+				s.startContributeHub()
 			}
 			if ok, reason := s.contributeHub.roleClaimAllowed(probe, role); !ok {
 				jsonError(w, reason, http.StatusBadRequest)
@@ -492,24 +520,44 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 				return
 			}
 		}
-		p.AssignedAgentRole = role
+	}
+	if session == "" {
+		// All relays: the single-relay entries would hide this choice.
+		p.AssignedAgentRole = stored
+		p.RelayAgentRoles = nil
+	} else {
+		roles := map[string]string{session: stored}
+		if stored == "" {
+			roles[session] = "unassigned"
+		}
+		for name, existing := range p.RelayAgentRoles {
+			if name != session {
+				roles[name] = existing
+			}
+		}
+		p.RelayAgentRoles = roles
 	}
 	if err := saveContributorProfile(p); err != nil {
 		jsonError(w, "Failed to save", http.StatusInternalServerError)
 		return
 	}
 	if s.contributeHub != nil {
-		s.contributeHub.SetAssignedAgentRole(p.ContributorID, p.AssignedAgentRole, p.AgentRoleGrants)
+		if session == "" {
+			s.contributeHub.SetAssignedAgentRole(p.ContributorID, stored, p.AgentRoleGrants)
+		} else {
+			s.contributeHub.setRelayAssignedAgentRole(p.ContributorID, session, stored, p.RelayAgentRoles, p.AgentRoleGrants)
+		}
 	}
-	s.logger.Info("contributor assigned agent role changed", "username", p.GitHubUsername, "assigned_role", p.AssignedAgentRole)
+	s.logger.Info("contributor assigned agent role changed", "username", p.GitHubUsername, "assigned_role", stored, "session", session)
 	var cfg *config.Config
 	if s.deps != nil {
 		cfg = s.deps.Config
 	}
 	jsonResponse(w, map[string]any{
 		"ok":                  true,
-		"assigned_agent_role": p.AssignedAgentRole,
-		"effective_role":      effectiveAssignedAgentRole(p.AssignedAgentRole),
+		"assigned_agent_role": stored,
+		"effective_role":      effectiveAssignedAgentRole(stored),
+		"session":             session,
 		"agent_role_grants":   p.AgentRoleGrants,
 		"assignable_roles":    contributorAgentRoleAssignableRoles(cfg),
 	})

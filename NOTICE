@@ -925,9 +925,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/emersion/go-msgauth
-Version:  v0.7.1
+Version:  v0.7.2
 License:  MIT
-Source:   https://github.com/emersion/go-msgauth/blob/v0.7.1/LICENSE
+Source:   https://github.com/emersion/go-msgauth/blob/v0.7.2/LICENSE
 
 MIT License
 
@@ -2164,9 +2164,9 @@ Source:   https://github.com/hivecommons/colony/blob/v0.4.0/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/hivecommons/crux
-Version:  v0.6.1-0.20261227154900-08c9a8a25529
+Version:  v0.6.1-0.20261228180717-5b536e174a58
 License:  Apache-2.0
-Source:   https://github.com/hivecommons/crux/blob/08c9a8a25529/LICENSE
+Source:   https://github.com/hivecommons/crux/blob/5b536e174a58/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4044,9 +4044,9 @@ Source:   https://github.com/spf13/cobra/blob/v1.10.2/LICENSE.txt
 -----------------------------------------------------------------------------
 
 Package:  github.com/spf13/pflag
-Version:  v1.0.10
+Version:  v1.1.0
 License:  BSD-3-Clause
-Source:   https://github.com/spf13/pflag/blob/v1.0.10/LICENSE
+Source:   https://github.com/spf13/pflag/blob/v1.1.0/LICENSE
 
 Copyright (c) 2012 Alex Ogier. All rights reserved.
 Copyright (c) 2012 The Go Authors. All rights reserved.

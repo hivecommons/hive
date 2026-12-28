@@ -68,9 +68,44 @@ func TestNewcomerNeedsApprovedDirection(t *testing.T) {
 	mustAllow(t, p.Authorize(claim(TierContributor, "stage/010-actionable")))
 }
 
-func TestSensitiveIssuesNeedSponsoredTier(t *testing.T) {
+func TestNeedsHumanIsRefusedForEveryTier(t *testing.T) {
 	p := newTestPolicy()
-	for _, label := range []string{LabelNeedsHuman, "security", "kind/security"} {
+	for _, tier := range Tiers {
+		mustDeny(t, p.Authorize(claim(tier, LabelNeedsHuman, LabelApprovedDirection)), "reserved for people")
+	}
+}
+
+func TestRequiredTierMatchesAuthorize(t *testing.T) {
+	for _, labels := range [][]string{
+		nil, {LabelApprovedDirection}, {"security"}, {"Kind/Security", LabelApprovedDirection},
+		{"area/security"}, {LabelNeedsTriage}, {LabelNeedsTriage, LabelApprovedDirection},
+	} {
+		need := RequiredTier(labels)
+		for _, tier := range Tiers {
+			r := claim(tier, labels...)
+			r.Note = "ready to work"
+			if got := newTestPolicy().Authorize(r).Allowed; got != tier.AtLeast(need) {
+				t.Errorf("%v: Authorize(%s) = %v, RequiredTier = %s", labels, tier, got, need)
+			}
+		}
+	}
+}
+
+func TestRequestDryRun(t *testing.T) {
+	p := newTestPolicy()
+	r := claim(TierNewcomer, LabelApprovedDirection)
+	r.DryRun = true
+	if d := p.Authorize(r); !d.Allowed || !d.DryRun || d.Entry.Outcome != OutcomeDryRun {
+		t.Fatalf("rehearsed claim = %+v", d)
+	}
+	r = claim(TierNewcomer)
+	r.DryRun = true
+	mustDeny(t, p.Authorize(r), "may only claim issues labelled approved-direction")
+}
+
+func TestSecurityIssuesNeedSponsoredTier(t *testing.T) {
+	p := newTestPolicy()
+	for _, label := range []string{"security", "kind/security", "area/security"} {
 		mustDeny(t, p.Authorize(claim(TierContributor, label)), "need the maintainer-sponsored tier")
 		mustDeny(t, p.Authorize(claim(TierNewcomer, label, LabelApprovedDirection)), "need the maintainer-sponsored tier")
 		mustAllow(t, p.Authorize(claim(TierMaintainerSponsored, label)))
@@ -326,7 +361,7 @@ func TestStoppedAgentMayStillReleaseAndReportBlocked(t *testing.T) {
 
 func TestTierDerivedFromRecordOverridesAssertedTier(t *testing.T) {
 	p := newTestPolicy()
-	r := claim(TierMaintainerSponsored, LabelNeedsHuman)
+	r := claim(TierMaintainerSponsored, "security")
 	r.Record = &Record{} // brand-new agent: the asserted tier must not count
 	d := p.Authorize(r)
 	mustDeny(t, d, "need the maintainer-sponsored tier")

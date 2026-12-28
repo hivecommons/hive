@@ -10,8 +10,10 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // ciRerunFixture is one hive-authored pull request whose head carries one
@@ -30,6 +32,7 @@ type ciRerunFixture struct {
 	reruns     int
 	noChange   bool
 	author     string // "" is the hive's own App
+	branch     string // head ref
 	labels     []string
 	jobs       []map[string]any
 	annotation string
@@ -98,6 +101,7 @@ func (f *ciRerunFixture) pass(t *testing.T, reason string, verdict *ContributorL
 	t.Helper()
 	f.api.reset()
 	pr := stagePR(f.number, f.labels...)
+	pr.Head.Ref = gh.Ptr(f.branch)
 	pr.User = &gh.User{Login: gh.Ptr(nonEmpty(f.author, testHiveAppBotLogin))}
 	f.engine.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", pr, reason, false, nil)
 	if verdict != nil {
@@ -366,5 +370,69 @@ func TestAnotherBotsRedPullRequestIsRerun(t *testing.T) {
 	adopted.pass(t, "check-failure", nil)
 	if off.reruns != 0 || adopted.reruns != 0 {
 		t.Fatalf("re-runs: switched off %d, adopted %d, want none", off.reruns, adopted.reruns)
+	}
+}
+
+// hivecommons/hive#27407: a branch named `renovate/...` does not make a
+// person's pull request a bot's, and a "[bot]" login nobody listed is left to
+// whatever agent opened it.
+func TestBotRerunNeedsABotLogin(t *testing.T) {
+	for i, tc := range []struct {
+		name, author, branch string
+		reruns               int
+	}{
+		{"person", "zoe", "fix/widget", 0},
+		{"person on a renovate branch", "zoe", "renovate/go-deps", 0},
+		{"unlisted bot", "some-app[bot]", "fix/widget", 0},
+		{"self-hosted renovate app", "acme-renovate[bot]", "renovate/go-deps", 1},
+		{"dependency bot", "dependabot[bot]", "dependabot/go_modules/x", 1},
+	} {
+		f := newCIRerunFixture(t, 9160+i, "failure", 1)
+		f.author, f.branch, f.labels = tc.author, tc.branch, []string{"role/trusted"}
+		f.pass(t, "check-failure", nil)
+		if f.reruns != tc.reruns {
+			t.Fatalf("%s: %d re-runs, want %d", tc.name, f.reruns, tc.reruns)
+		}
+	}
+}
+
+// A held or parked bot pull request is a person's — the hold family and
+// needs-human alike, whoever applied the label (hivecommons/hive#27407) — a
+// closed write-back gate leaves the row red, and a refused re-run names the
+// missing permission.
+func TestBotRerunHoldsGateAndRefusal(t *testing.T) {
+	bot := func(number int, labels ...string) *ciRerunFixture {
+		f := newCIRerunFixture(t, number, "failure", 1)
+		f.author, f.labels = "dependabot[bot]", append([]string{"role/trusted"}, labels...)
+		return f
+	}
+	for name, f := range map[string]*ciRerunFixture{"held": bot(9170, "hold"), "needs-human": bot(9171, "needs-human"), "do-not-merge/hold": bot(9174, "do-not-merge/hold")} {
+		if f.pass(t, "check-failure", nil); f.reruns != 0 {
+			t.Fatalf("%s: %d re-runs, want none", name, f.reruns)
+		}
+	}
+
+	closed := bot(9172)
+	client, ok := closed.engine.transport.(*hgithub.Client)
+	if !ok {
+		t.Fatalf("transport is %T", closed.engine.transport)
+	}
+	client.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{
+		"acme/widget": {Mode: writeback.RepoModeOff},
+	}}, writeback.Deps{}, ""))
+	if rec := closed.pass(t, "check-failure", nil); closed.reruns != 0 || rec.Reason != "check-failure" || rec.Stage == stagelabels.NeedsDecision {
+		t.Fatalf("closed gate: %v %q, %d re-runs, want the row left red", rec.Stage, rec.Reason, closed.reruns)
+	}
+
+	refused := bot(9173)
+	refused.refuse = true
+	for i := 0; i < 2; i++ {
+		rec := refused.pass(t, "check-failure", nil)
+		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != unauthorizedReason(prstage.UnauthorizedStepRerunCI) {
+			t.Fatalf("refused pass %d: %v %q, want 085 %s", i, rec.Stage, rec.Reason, prstage.UnauthorizedStepRerunCI)
+		}
+	}
+	if refused.reruns != 1 {
+		t.Fatalf("refused: GitHub asked %d times, want once", refused.reruns)
 	}
 }

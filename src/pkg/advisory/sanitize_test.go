@@ -58,9 +58,34 @@ func TestNeutralizeMentions(t *testing.T) {
 			want: "see #123 and repo#456 for context",
 		},
 		{
-			name: "URL untouched",
-			in:   "see https://github.com/org/repo/issues/123 and https://example.com/@profile",
-			want: "see https://github.com/org/repo/issues/123 and https://example.com/@profile",
+			name: "URL without a mention untouched",
+			in:   "see https://github.com/org/repo/issues/123 and https://github.com/org/repo/tree/pkg@v1",
+			want: "see https://github.com/org/repo/issues/123 and https://github.com/org/repo/tree/pkg@v1",
+		},
+		{
+			name: "mention in a URL path is percent-encoded",
+			in:   "see https://example.com/@profile/x, `https://example.com/@@a@b` and x://@victim",
+			want: "see https://example.com/%40profile/x, `https://example.com/%40a@b` and x://%40victim",
+		},
+		{
+			name: "mention after a link in the same word",
+			in:   "[a](https://example.com/x)/@victim",
+			want: "[a](https://example.com/x)/%40victim",
+		},
+		{
+			name: "slash-prefixed mention",
+			in:   "/@alice and docs/@bob",
+			want: "/`alice` and docs/`bob`",
+		},
+		{
+			name: "mentions chained with slashes",
+			in:   "@a/@b/@@victim",
+			want: "`a`/`b`/`victim`",
+		},
+		{
+			name: "slash-prefixed mention in code",
+			in:   "`/@alice`\n```\n/@bob\n```",
+			want: "`/alice`\n```\n/bob\n```",
 		},
 		{
 			name: "mention after punctuation",
@@ -71,6 +96,36 @@ func TestNeutralizeMentions(t *testing.T) {
 			name: "mention inside fenced code block loses only the @",
 			in:   "```\nreviewers: @alice\n```",
 			want: "```\nreviewers: alice\n```",
+		},
+		{
+			name: "inline code span of three backticks is not a fence",
+			in:   "``` x ``` @org/team\ncc @alice",
+			want: "``` x ``` `org`/team\ncc `alice`",
+		},
+		{
+			name: "mention on an indented fence-like paragraph line",
+			in:   "note\n    ``` @org/team",
+			want: "note\n    ``` org/team",
+		},
+		{
+			name: "mention directly after a backtick in a fence",
+			in:   "```\n`x`@alice\n```",
+			want: "```\n`x`alice\n```",
+		},
+		{
+			name: "chained mentions",
+			in:   "ask @a@b@victim, @@alice or x@@bob",
+			want: "ask `a` `b` `victim`, `alice` or x`bob`",
+		},
+		{
+			name: "chained mentions inside an inline code span",
+			in:   "`@a@b` and `@@alice`",
+			want: "`a b` and `alice`",
+		},
+		{
+			name: "chained mentions on an indented fence-like paragraph line",
+			in:   "note\n    ``` @@alice @a@b",
+			want: "note\n    ``` alice a b",
 		},
 		{
 			name: "bare @ with no username untouched",

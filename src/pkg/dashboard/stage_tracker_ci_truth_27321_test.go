@@ -337,8 +337,8 @@ func TestGreenRowsKeepTheirReviewAnswer(t *testing.T) {
 	asks := consistencyPR(trackerNumberNeedsDecision, "passing", reviewStateHumanDecision)
 	asks.NeedsHuman, asks.WaitingOnYou, asks.WaitKind = true, true, waitKindOther
 	asks.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonDecision}}
-	if s := consistencyApply(asks).Items[0].Simple; s.Stage != simpleStageReview || s.Fact != simpleFactPassed || !s.NeedsDecision || strings.HasPrefix(s.Why, simpleRedLead) {
-		t.Fatalf("sign-off on a green head = %+v, want Review · passed asking, with no word about red CI", *s)
+	if s := consistencyApply(asks).Items[0].Simple; s.Stage != simpleStageReview || s.Fact != simpleFactAsksPerson || !s.NeedsDecision || strings.HasPrefix(s.Why, simpleRedLead) {
+		t.Fatalf("sign-off on a green head = %+v, want Review · asks a person, with no word about red CI", *s)
 	}
 }
 

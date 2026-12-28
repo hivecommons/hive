@@ -165,6 +165,7 @@ const labels = [
   ['PR · blocked', at('PR in progress', 30, { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #4.' }, { work: idle }), ['Waiting for #4.']],
   ['CI · 13/30', at('CI', 80, { fact: '13/30' }), []],
   ['CI', at('CI', 80, {}), []],
+  ['CI · re-running a check', at('CI', 80, { fact: 're-running a check' }), []],
   ['Review · 2/5', at('Review', 80, { fact: '2/5' }, reviewWork({ active: true, kind: 'clanker', login: 'sam' })), ['Reviewing it now: sam (clanker).']],
   ['Review · 2/5', at('Review', 80, { fact: '2/5' }), []],
   ['Review waiting', at('Review', 80, {}, reviewWork({ active: false, idle: 'no-reviewer' })), ['No reviewer is on this. Waiting for a free reviewer.']],
@@ -172,6 +173,7 @@ const labels = [
   ['Review waiting', at('Review', 80, { fact: 'hive is deciding' }, reviewWork({ active: false, idle: 'decision' })), ['No reviewer is on this. Waiting on your decision.', 'Hive is deciding.']],
   ['Review · passed', at('Review', 80, { fact: 'passed' }, reviewWork({ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 })), ['Review is finished (5/5).']],
   ['Review · passed', at('Review', 80, { fact: 'passed' }), []],
+  ['Review · asks a person', at('Review', 80, { needs_decision: true, fact: 'asks a person', why: 'Is it wanted?' }, reviewWork({ active: false, idle: 'decision', finished: true, done: 5, total: 5 })), ['Review is finished (5/5). Waiting on your decision.']],
   ['Review · 5/5', at('Review', 80, { fact: '5/5' }, reviewWork({ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 })), ['Review is finished (5/5).']],
   ['Review · blocked', at('Review', 80, { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #4.' }, reviewWork({ active: false, idle: 'no-reviewer' })), ['Waiting for #4.']],
   ['Review · hold', at('Review', 80, { marker: 'hold', fact: 'hold' }), ['On hold: a person parked this; the hive leaves it alone.']],
@@ -386,7 +388,7 @@ test('Release claim is in the menu of a Claimed row, for those the endpoint lets
 test('a chevron too narrow for its words has a short form that keeps the qualifier', () => {
   const short = (words, parked, live) => ctx.stageTrackerChevronShort(words, parked, live);
   for (const [words, want] of Object.entries({
-    'Open · blocked': 'Blocked', 'Open · hold': 'Hold', 'Actionable · hold': 'Hold', 'PR · hold': 'Hold', 'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting', 'Review · 3/5': '3/5', 'Review · passed': 'Passed', 'Review · blocked': 'Blocked',
+    'Open · blocked': 'Blocked', 'Open · hold': 'Hold', 'Actionable · hold': 'Hold', 'PR · hold': 'Hold', 'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting', 'Review · 3/5': '3/5', 'Review · passed': 'Passed', 'Review · asks a person': 'Asks', 'CI · re-running a check': 'Re-running', 'Review · blocked': 'Blocked',
     'CI · 85/86': '85/86', 'Merge queue · 2nd': '2nd', 'Claimed · 12m': '12m',
     'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · workflow files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', Actionable: '', Claimed: '', CI: '', Review: '', 'Merge queue': '',
   })) assert.equal(short(words), want, words);
@@ -457,11 +459,11 @@ test('Simple: the lit chevron\'s column is never narrower than its words, at any
 // (it now sends needs_decision with the question as `answer` and the close as
 // the only action; stage_tracker_waiting_for_27304_test.go fails without it).
 // This holds the rendering that payload relies on, which did not change.
-test('Simple: a superseded pull request left to the operator shows Needs decision and its close', () => {
+test('Simple: a superseded pull request left to the operator asks for a decision and shows its close', () => {
   const question = '#26995 merged and closed the issue this pull request was for. Close this one as replaced by #26995?';
   const state = { stage: 'Review', needs_decision: true, why: question, answer: question, actions: [{ id: 'decide:close-superseded', label: 'Close as superseded by #26995' }] };
   const html = ctx.stageTrackerSimpleMarkerHtml(Object.assign({}, PR, { number: 26881, url: 'https://github.com/acme/api/pull/26881' }), state);
-  assert.ok(html.includes('>Needs decision<'), html);
+  assert.ok(html.includes('>You: decide<'), html);
   assert.match(html, /<button[^>]*data-ham-act="decide:close-superseded"[^>]*>Close as superseded by #26995<\/button>/);
   assert.ok(html.includes('merged and closed the issue this pull request was for'), html);
   assert.ok(!html.includes('Let hive decide') && !html.includes('>Approve<'), 'the close is the only button: ' + html);

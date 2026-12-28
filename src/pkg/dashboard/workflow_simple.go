@@ -402,10 +402,13 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 }
 
 // simpleReworkUnheld reports that nobody works on the item now, neither a lane
-// worker nor a relay from the fix queue: a worker on its last allowed turn
-// finishes it first.
+// worker nor a relay from the fix queue, and that no relay is being handed it: a
+// worker on its last allowed turn finishes it first.
 func (s *Server) simpleReworkUnheld(it StageTrackerItem, now time.Time) bool {
 	repo := s.canonicalLaneRepo(it.Repo)
+	if s.contributeHub.fixHandoutOpen(repo, it.Number, now) {
+		return false
+	}
 	if _, working := s.contributeHub.liveFixDispatchFor(repo, it.Number, now); working {
 		return false
 	}

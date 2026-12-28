@@ -2329,6 +2329,7 @@ hivectl relay start acme-opus               # launch under a detached supervisor
 hivectl relay start acme-opus --quota-reserve 25   # this run's quota reserve, over the saved one
 hivectl relay start acme-opus --count 3     # keep 3 copies running: acme-opus, acme-opus.2, acme-opus.3
 hivectl relay start acme-opus --count 3 --memory 6g   # at most 6 GiB for each copy it starts; running copies keep theirs
+hivectl relay start acme-opus --quota-guard off   # take work even when quota is low or cannot be read
 hivectl relay status acme-opus              # one line: state, task, isolation, hive
 hivectl relay status acme-opus -o json      # the versioned status object
 hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
@@ -2422,6 +2423,10 @@ The tools are generated from the `relay`, `hives` and `backends` commands: `rela
 A tool that ends work, can cost money, registers or deletes needs two calls. The first call changes nothing and returns the exact command, a warning and a confirm code. The second call runs it. A code works once, for ten minutes, for the same inputs. The code makes the AI client show you what it is about to do, but it cannot prove that you agreed, so leave your AI client's own permission prompts on for these tools.
 
 `relay_start` waits 2 minutes for each relay unless you set `wait`. If it reports that a relay is still starting, ask again: relays that already run are left alone.
+
+The server has the environment your AI client gave it, which can lack variables that only your shell sets. For one start, give `relay_start` the `quota_guard` and `memory` inputs instead of setting `HIVE_CONTRIBUTOR_QUOTA_GUARD` and `HIVE_CONTAINER_MEMORY`.
+
+`relay_start` uses hivectl's built-in launcher, whatever folder your AI client is open in. To use a checkout's launcher (krun and native relays need one), set `HIVE_JUSTFILE` for the server: `claude mcp add hive-relays -e HIVE_JUSTFILE=/path/to/hive/Justfile -- hivectl mcp`.
 
 Commands that handle a registration token (`hives export`, `import` and `reissue`) and logs are not offered, and no tool returns a registration token. The server does not start inside a hive agent or a contributor relay's container. To run a hive from an AI client, use the [admin MCP](admin-mcp.md) instead.
 

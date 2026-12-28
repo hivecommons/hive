@@ -2193,7 +2193,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 					"repo", cand.repoFull, "number", cand.number, "pr", draft.Number)
 				continue
 			}
-			if draftErr == nil && draftVerdict != unfinishedDraftFresh && draftVerdict != unfinishedDraftHeld {
+			if draftErr == nil && draftVerdict != unfinishedDraftFresh && draftVerdict != unfinishedDraftHeld && draftVerdict != unfinishedDraftTakeover {
 				chosenIdx = i
 				chosenDraft = draft
 				break
@@ -2203,6 +2203,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				err = draftErr
 			case draftVerdict == unfinishedDraftHeld:
 				reason = unfinishedDraftHeldReason(*draft)
+			case draftVerdict == unfinishedDraftTakeover:
+				reason = unfinishedDraftTakeoverReason(*draft)
 			default:
 				reason = unfinishedDraftFreshReason(*draft)
 			}
@@ -2304,15 +2306,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		assignment.BundleKeys = bundleKeys
 	}
+	if chosenDraft != nil {
+		assignment.FinishPR = chosenDraft.Number
+	}
 	// One issue, one worker (#26157): the lane's claim endpoint decides under
 	// the same lock, so a lane claim and this assignment of one issue at the
 	// same instant cannot both be granted. A lane worker that claimed the
 	// issue since the candidate scan wins, and the scan runs again.
 	unlockIssue, laneHolder := h.lockIssueForRelay(chosen.repoFull, chosen.number)
-	if laneHolder == nil && chosenDraft != nil {
-		// The draft itself may have gone out as rework since the live check.
-		if fixer, held := h.draftFixHolder(chosen.repoFull, chosenDraft.Number, time.Now()); held {
-			laneHolder = &fixer
+	if laneHolder == nil {
+		// The draft that covers the issue, on a branch of the repository or
+		// of a fork, may have gone out as rework since the live check.
+		if claim, ok := h.neverMergePRClaim(chosen.repoFull, chosen.number); ok {
+			if fixer, held := h.draftFixHolder(chosen.repoFull, claim.PRNumber, time.Now()); held {
+				laneHolder = &fixer
+			}
 		}
 	}
 	if laneHolder != nil {
@@ -2383,6 +2391,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			"reason="+taskUnavailableLeasePersistFailed+": "+err.Error())
 		return h.taskUnavailable(taskUnavailableLeasePersistFailed)
 	}
+	h.setLeaseFinishPR(identityOf(c), taskID, assignment.FinishPR)
 	if chosen.bundle != nil {
 		h.logger.Info("[contribute-ws] bundle claim: root assigned with its work package",
 			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,
@@ -2645,6 +2654,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	if chosen.stack != nil {
 		prompt += relayStackPromptSection(*chosen.stack)
 	}
+	prompt += h.workNotePromptSection(c, chosen.ref.Key(), time.Now())
 	if requestedRole != "" {
 		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels, UnparkDecision: chosen.unparkDecision}
 		prompt = wrapRoleTaskPrompt(prompt, requestedRole, h.roleKickPrompt(requestedRole, task))

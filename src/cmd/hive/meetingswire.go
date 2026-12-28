@@ -30,7 +30,7 @@ import (
 type quorumSupervisor interface {
 	Start(ctx context.Context) error
 	Stop()
-	Endpoint() (baseURL, token string)
+	Endpoint() (baseURL, token string, live context.Context)
 }
 
 // newQuorumSupervisor is the constructor seam; tests replace it.

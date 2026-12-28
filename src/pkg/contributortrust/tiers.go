@@ -161,9 +161,9 @@ func (t Tier) HumanLGTMGatesMerge() bool { return !t.AtLeast(TierContributor) }
 // issue (with a note).
 func (t Tier) MayClaimNeedsTriage() bool { return t.AtLeast(TierMaintainerSponsored) }
 
-// MayClaimSensitive reports whether the tier may claim an issue labelled
-// needs-human or security.
-func (t Tier) MayClaimSensitive() bool { return t.AtLeast(TierMaintainerSponsored) }
+// MayClaimSecurity reports whether the tier may claim an issue carrying a
+// security marker.
+func (t Tier) MayClaimSecurity() bool { return t.AtLeast(TierMaintainerSponsored) }
 
 // Strike is one event that counts against an agent's standing.
 type Strike struct {

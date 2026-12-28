@@ -37,6 +37,9 @@ type AdoptionClock struct {
 	// AdoptOfflineGrace is the retry wait after an adoption attempt that
 	// opened nothing (hivecommons/hive#15307).
 	AdoptOfflineGrace time.Duration
+	// AskWait is how long the maintainer_policy: ask question stays open.
+	// Zero is the author's own wait; negative is no deadline.
+	AskWait time.Duration
 }
 
 // Defaults applied where the clock is zero (mirroring pkg/config).
@@ -86,6 +89,7 @@ func (p StageLabelPolicy) AdoptionClock() AdoptionClock {
 		AdoptAfterOffline:      p.AdoptAfterOffline,
 		AdoptAfterUnregistered: p.AdoptAfterUnregistered,
 		AdoptOfflineGrace:      p.AdoptOfflineGrace,
+		AskWait:                p.AdoptAskWait,
 	}
 }
 
@@ -169,13 +173,17 @@ func DraftAdoption(head string, movedAt time.Time, clock AdoptionClock, now time
 
 // AskTakeoverAt is when the hive takes a maintainer's pull request over under
 // maintainer_policy: ask because the owner did not answer: the question gets
-// the same wait the author got, counted from when it was put. ok is false when
-// no unanswered question stands on head (hivecommons/hive#27329). The sweep and
-// the tracker read this one function.
+// clock.AskWait, or when that is zero the same wait the author got, counted
+// from when it was put. ok is false when no unanswered question stands on head
+// or the question has no deadline (hivecommons/hive#27329, #27407). The sweep
+// and the tracker read this one function.
 func AskTakeoverAt(rec stagelabels.Record, head string, clock AdoptionClock, presence ContributorPresence, hasPresence bool) (at time.Time, ok bool) {
 	asked, ok := rec.AdoptionAskOpen(head)
-	if !ok {
+	if !ok || clock.AskWait < 0 {
 		return time.Time{}, false
+	}
+	if clock.AskWait > 0 {
+		return asked.Add(clock.AskWait), true
 	}
 	wait := clock.afterUnregistered()
 	switch {

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -613,14 +614,23 @@ func (s *Server) handleContributeEvents(w http.ResponseWriter, r *http.Request) 
 	// Server-side stream observability (hivecommons/hive#26075): until now a
 	// wedged or silently-dead stream was invisible to the operator — the only
 	// signal was the "gap" frame sent to the already-slow client (#6218 covered
-	// the client half). Every stream now leaves exactly one WARN log and one
+	// the client half). Every stream now leaves exactly one log line and one
 	// sseEnd* counter behind naming why it ended and how long it lived, so a
 	// fleet of dead streams is greppable and alertable instead of rendering
 	// stale queue data as current with no trace.
+	//
+	// The level follows the reason (#27563). A client going away (tab closed,
+	// reload, EventSource reconnect) is routine and logs at Info: at WARN the
+	// self-report feed filed ordinary browsing as unclassified_error_repeated.
+	// A failed write or a server-side teardown stays at WARN.
 	started := time.Now()
 	endReason := sseEndClientDisconnect
 	defer func() {
-		s.sseLogger().Warn("[contribute-sse] stream ended",
+		level := slog.LevelWarn
+		if endReason == sseEndClientDisconnect {
+			level = slog.LevelInfo
+		}
+		s.sseLogger().Log(context.Background(), level, "[contribute-sse] stream ended",
 			"reason", endReason,
 			"duration_ms", time.Since(started).Milliseconds())
 		s.contributeHub.sse.recordEnd(endReason)
