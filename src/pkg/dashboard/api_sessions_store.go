@@ -69,6 +69,14 @@ type sessionRecord struct {
 	// Shared opens the session to every read-write user (and the scrollback to
 	// every role). The default, false, is creator + owners only.
 	Shared bool `json:"shared"`
+	// NeverShared is true while the session is known to have been private since
+	// it was created. Sharing clears it for good: while shared, every read-write
+	// user could type into the session, so its branch is not the creator's
+	// alone. Only a publish from a never-shared session can get the Workflows
+	// token tier (hivecommons/hive#26983). It records the safe fact, not the
+	// unsafe one, so a record from before this field (sharing history unknown)
+	// reads false and stays off that tier. Internal: never sent to the browser.
+	NeverShared bool `json:"never_shared,omitempty"`
 	// WorkspaceRepo ("org/repo") and Workspace (its path) name the session's
 	// own worktree of the hive's shared clone it opened in (records from before
 	// per-session worktrees name the shared clone itself until resumed). Empty
@@ -120,6 +128,9 @@ type sessionStore struct {
 	// closing holds shutdown claims while a terminal is being killed or
 	// confirmed gone. Guarded by the server's sessionsMu.
 	closing map[string]bool
+	// clones is the ledger of which sessions ever used each shared clone
+	// (api_sessions_clones.go). It has its own lock and file.
+	clones *sessionCloneLedger
 }
 
 // claimDelete marks id as having a delete job; false when it already has one.
@@ -179,7 +190,7 @@ func sessionsDir() string {
 // openSessionStore loads the store at dir/sessions.json; a missing file is an
 // empty store.
 func openSessionStore(dir string) (*sessionStore, error) {
-	st := &sessionStore{path: filepath.Join(dir, sessionsStoreFileName), sessions: map[string]*sessionRecord{}}
+	st := &sessionStore{path: filepath.Join(dir, sessionsStoreFileName), sessions: map[string]*sessionRecord{}, clones: openSessionCloneLedger(dir)}
 	data, err := os.ReadFile(st.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return st, nil

@@ -77,16 +77,63 @@ test('a row that needs nothing has no pill, no button and one lit chevron', () =
 
 test('a pill that asks comes with something to press, or not at all', () => {
   const app = load();
-  const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'gate:confirm-sentinel', why: '@owner should confirm the choice' });
+  const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve', send_back: true, why: 'The reviewer wants your sign-off.', why_full: '@owner should confirm the choice' });
   assert.equal(pills(html).length, 1);
-  assert.match(html, /title="should confirm the choice">You: decide</);
-  assert.match(html, /<p class="ham-simple-why" title="@owner should confirm the choice">Why you: should confirm the choice<\/p>/);
-  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['gate:confirm-sentinel', 'Approve'], ['decide:delegate', 'Let hive decide']]);
+  assert.match(html, /title="@owner should confirm the choice">You: decide</);
+  assert.match(html, /<p class="ham-simple-why" title="@owner should confirm the choice">Why you: The reviewer wants your sign-off\.<\/p>/);
+  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['decide:approve', 'Approve and merge'], ['decide:delegate', 'Let hive decide']]);
   assert.deepEqual(lit(html), ['Review · passed']);
   for (const [marker, word] of [['hold', 'On hold'], ['blocked', 'Blocked']]) {
     const held = row(app, { stage: 'Review', needs_decision: false, marker });
     assert.equal(pills(held).length, 1);
     assert.ok(held.includes('>' + word + '<') && !held.includes('ham-lead-act'), marker);
+  }
+});
+
+// hivecommons/hive#27631: one pill, one lead button, no "Send back", and never a
+// decision with nothing to press, whichever approval the server put behind the
+// button and whatever else the state carries.
+test('every row that needs a decision draws "You: decide" and something to press', () => {
+  const app = load();
+  const acts = html => [...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[2]);
+  const pill = html => (/class="[^"]*\bham-simple-decision\b[^"]*"[^>]*>([^<]*)</.exec(html) || [])[1];
+  for (const approve of ['decide:approve', 'decide:queue-merge', 'decide:merge-now', 'gate:confirm-sentinel', '']) {
+    for (const send_back of [true, false]) {
+      for (const fact of ['passed', 'changes requested', 'not started', 'red', '']) {
+        for (const security of [true, false]) {
+          const html = row(app, { stage: 'Review', fact, needs_decision: true, approve, send_back, security, why: 'Is it wanted?' });
+          const what = JSON.stringify({ approve, send_back, fact, security });
+          assert.equal(pill(html), 'You: decide', what);
+          assert.deepEqual(acts(html), (approve ? ['Approve and merge'] : []).concat('Let hive decide'), what);
+        }
+      }
+    }
+  }
+  const issue = row(app, { stage: 'Actionable', needs_decision: true, approve: 'decide:approve', send_back: true, why: 'Which one?' }, { kind: 'issue' });
+  assert.equal(pill(issue), 'You: decide');
+  assert.deepEqual(acts(issue), ['Approve', 'Let hive decide'], 'an issue has nothing to merge');
+  const answered = row(app, { stage: 'Review', needs_decision: true, answer: 'It stays blocked.', actions: [{ id: 'decide:approve', label: 'Unblock' }] });
+  assert.equal(pill(answered), 'You: decide');
+  assert.deepEqual(acts(answered), ['Unblock']);
+});
+
+test('a security sign-off reads "Review · passed" with a security icon', () => {
+  const app = load({ stageIconHtml: (icon, cls, label) => '<svg data-icon="' + icon + '" class="' + cls + '" role="img" aria-label="' + esc(label) + '"></svg>' });
+  const icon = /<span class="ham-seg-t">Review · passed<\/span><\/span><span class="ham-simple-security" title="Security sign-off needed"><svg data-icon="shield-check" class="ham-ico ham-simple-security-ico" role="img" aria-label="Security sign-off needed"><\/svg><\/span>/;
+  // The security check flagged the head, the security perspective handed it
+  // to a person, and a hive-authored PR with the same verdict: one chevron.
+  for (const why of ['Sentinel flagged deploy/job.yaml', 'A reviewer handed this to a person: security requires human: no vulnerability found']) {
+    const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, security: true, approve: 'decide:approve', send_back: true, why });
+    assert.deepEqual(lit(html), ['Review · passed'], why);
+    assert.match(html, icon, why);
+    assert.match(html, /<li class="ham-seg active[^>]*title="[^"]*Security sign-off needed\./, 'the hover says it too');
+  }
+  for (const state of [
+    { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve' },
+    { stage: 'PR in progress', fact: 'red', needs_decision: true, security: true },
+    { stage: 'Merge queue', security: true },
+  ]) {
+    assert.ok(!row(app, state).includes('ham-simple-security'), JSON.stringify(state));
   }
 });
 
@@ -176,15 +223,15 @@ function refreshTrain(owner, waiting, stages) {
 test('train places are 1..N over the members it has now, and the front is the 1st', () => {
   const t = n => ({ number: n }), gone = n => ({ number: n, state: 'inactive' });
   const before = refreshTrain(t(14), [t(13), t(99), t(23)]);
-  assert.deepEqual(before.head, ['Merge train · 4 PRs · front #14']);
+  assert.deepEqual(before.head, ['Merge train · one at a time · 4 PRs · front #14']);
   assert.deepEqual(before.rows, [[14, 'Merge queue · 1st'], [13, 'Merge queue · 2nd'], [99, 'Merge queue · 3rd'], [23, 'Merge queue · 4th']]);
   // The front merges, and tickets of merged pull requests are still in the
   // line: everyone moves up. This is the live report: "3 PRs · front #26214"
   // over rows marked CI, 3rd and 4th.
   const after = refreshTrain(gone(14), [gone(1), t(13), gone(2), t(99), t(23), gone(3)], { 13: { stage: 'CI', fact: '85/86' } });
-  assert.deepEqual(after.head, ['Merge train · 3 PRs · front #13']);
+  assert.deepEqual(after.head, ['Merge train · one at a time · 3 PRs · front #13']);
   assert.deepEqual(after.rows, [[13, 'CI · 85/86'], [99, 'Merge queue · 2nd'], [23, 'Merge queue · 3rd']]);
-  assert.equal(after.detailed, 'Merge train · 3 PRs · front: #13');
+  assert.equal(after.detailed, 'Merge train · one at a time · 3 PRs · front: #13');
   // A new member joins at the back; no recorded front at all reads the same.
   assert.deepEqual(refreshTrain(null, [t(99), t(23), t(40)]).rows.map(r => r[1]), ['Merge queue · 1st', 'Merge queue · 2nd', 'Merge queue · 3rd']);
   // One member left is no train: no header and, off the queue, no place.

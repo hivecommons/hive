@@ -76,6 +76,9 @@ type StageTrackerWork struct {
 	// draft ready for review" (stage_tracker_waiting_for.go). Empty when
 	// nothing recorded names it.
 	WaitingFor string `json:"waiting_for,omitempty"`
+	// Claim is, on a claimed issue with no pull request, what the holder has
+	// shown since taking it (stage_tracker_claim_progress.go).
+	Claim *StageTrackerClaimProgress `json:"claim,omitempty"`
 }
 
 // stageTrackerHolder is one candidate for the item's worker.
@@ -243,6 +246,7 @@ func (s *Server) stageTrackerApplyWork(items []StageTrackerItem, status *StatusP
 		}
 		if it.Kind == "pr" || it.LiveHolder != nil || it.Claimant != nil || it.Stage == stagelabels.Claimed.Number() || it.Stage == stagelabels.PRInProgress.Number() || it.Stage == stagelabels.CoveredByPR.Number() {
 			it.Work = work(*it)
+			s.stageTrackerApplyClaimProgress(it, now)
 		}
 		for j := range it.LinkedPRs {
 			if lp := &it.LinkedPRs[j]; it.Kind == "issue" && stageTrackerHumanGateOpenLinkedPR(*lp) && !listed[key(it.Repo, lp.Number)] {

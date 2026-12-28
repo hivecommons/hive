@@ -40,9 +40,10 @@ function load(data, opts) {
     + ' setData: (d) => { _sessionsData = d; }, setRole: (r, u) => { _sessionsRole = r; _sessionsUser = u; } };';
   const win = { open: (url, target, features) => opened.push([url, target, features]) };
   const sleeps = [];
-  // A fixed attempt id (ATTEMPT) and an instant timer, so a resolve loop
+  // Deterministic attempt ids starting with ATTEMPT and an instant timer, so a resolve loop
   // runs without waiting and its waits are counted.
-  const fakeCrypto = { getRandomValues: (a) => { a.fill(0xab); return a; } };
+  let nextByte = 0xab;
+  const fakeCrypto = { getRandomValues: (a) => { a.fill(nextByte++); return a; } };
   const fakeTimeout = (cb, ms) => { sleeps.push(ms); cb(); };
   const fn = new Function('window', 'esc', 'showToast', 'hivePrompt', 'hiveConfirm', 'hiveAlert', 'sessionsRefreshQueueUI', 'sessionsApi', 'crypto', 'setTimeout', body);
   const h = fn(win, esc,
@@ -197,6 +198,58 @@ test('a feature session defaults the dialog to feature and posts the chosen kind
   await changed.h.sessionsPublish('abc123');
   assert.strictEqual(changed.prompts[0].select.value, 'rfc', 'the dialog opens on the session choice');
   assert.deepStrictEqual(changed.calls[1], ['/abc123/publish-request', 'POST', { name: 'my-spec', kind: 'feature', attempt: ATTEMPT }], 'the choice can change at publish time');
+});
+
+test('the owner must confirm the named workflow files before a new publish attempt', async () => {
+  const changes = { commit: 'a'.repeat(40), files: ['.github/workflows/ci.yml', '.github/workflows/release.yml'] };
+  for (const confirm of [false, true]) {
+    const env = load(D(true), {
+      role: 'owner', confirm, select: 'feature',
+      api: (_p, method, body) => {
+        if (method === 'GET') return Promise.resolve({ requests: ['my-spec'], previews: { 'my-spec': { children: 0, tasks: 2 } } });
+        if (body.confirm_workflows) return Promise.resolve({ publish: {} });
+        return Promise.reject(httpError(409, { error: 'confirmation required', workflow_confirmation: changes }));
+      }
+    });
+    await env.h.sessionsPublish('abc123');
+    assert.strictEqual(env.confirms.length, 1);
+    assert.match(env.confirms[0].message, /before review/);
+    for (const value of [changes.commit, ...changes.files]) assert.ok(env.confirms[0].message.includes(value));
+    const posts = env.calls.filter(([, method]) => method === 'POST').map(([, , body]) => body);
+    const first = { name: 'my-spec', kind: 'feature', immediate_issues: 3, attempt: ATTEMPT };
+    assert.deepStrictEqual(posts, confirm ? [first, { ...first, attempt: 'ac'.repeat(16), confirm_workflows: changes }] : [first]);
+    assert.deepStrictEqual(env.toasts.map(t => t.type), confirm ? ['success'] : []);
+  }
+});
+
+test('a lost refusal names the workflow files from the receipt and waits for approval', async () => {
+  const changes = { commit: 'b'.repeat(40), files: ['.github/workflows/ci.yml'] };
+  const env = load(D(true), {
+    role: 'owner', confirm: false,
+    api: (p, method) => {
+      if (method === 'POST') return Promise.reject(new TypeError('Failed to fetch'));
+      if (p.endsWith('/publish-requests')) return Promise.resolve({ requests: ['my-spec'] });
+      return Promise.resolve({ attempt: { state: 'failed', workflow_confirmation: changes } });
+    }
+  });
+  await env.h.sessionsPublish('abc123');
+  assert.strictEqual(env.confirms.length, 1);
+  assert.ok(env.confirms[0].message.includes(changes.files[0]));
+  assert.strictEqual(env.calls.filter(([, method]) => method === 'POST').length, 1);
+});
+
+test('a change during confirmation stops the publish without another retry', async () => {
+  const env = load(D(true), {
+    role: 'owner', confirm: true,
+    api: (_p, method, body) => method === 'GET' ? Promise.resolve({ requests: ['my-spec'] })
+      : Promise.reject(httpError(409, { error: 'confirmation required', workflow_confirmation: {
+        commit: (body.confirm_workflows ? 'b' : 'a').repeat(40), files: ['.github/workflows/ci.yml']
+      } }))
+  });
+  await env.h.sessionsPublish('abc123');
+  assert.strictEqual(env.confirms.length, 1);
+  assert.strictEqual(env.calls.filter(([, method]) => method === 'POST').length, 2);
+  assert.match(env.toasts[0].msg, /again to review/);
 });
 
 // #23691: the gateway answered "hive unavailable" while the hive kept filing

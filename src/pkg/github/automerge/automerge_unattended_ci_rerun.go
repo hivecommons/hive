@@ -24,7 +24,9 @@ package automerge
 //     that run, as before; it is not parked for a person here.
 //
 // All but the missing check are re-run at most auto_merge.ci_rerun.max_per_head
-// times, and only where auto_merge.ci_rerun.enabled is set: it is off by default. A
+// times. The first, a worker's own request, is on unless
+// auto_merge.ci_rerun.enabled is false (hivecommons/hive#27632); the others
+// only where it is set, and they are off by default. A
 // cancelled run is re-run only for an optional run GitHub says hit a job's time
 // limit, never for a no-change report or a bot's pull request; a head other cancelled runs hold back is
 // parked with them named.
@@ -51,7 +53,14 @@ import (
 // CIRerunPolicy is the live auto_merge.ci_rerun policy. The zero value is off:
 // an engine built without cmd/hive's wiring re-runs nothing.
 type CIRerunPolicy struct {
+	// Enabled turns every re-run here on.
 	Enabled bool
+	// NoChange turns on the one re-run a worker asked for: the red runs on a
+	// head it reported as needing no change. It is on where the operator did
+	// not switch the re-runs off (config.CIRerunConfig.NoChangeIsEnabled), so
+	// such a report is answered by the hive and not handed to a person
+	// (hivecommons/hive#27632). Enabled implies it.
+	NoChange bool
 	// MaxPerHead bounds the re-runs of one workflow run on a head.
 	MaxPerHead int
 	// RequiredCheckReportGrace is how long a required check may stay
@@ -97,7 +106,7 @@ func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
 // refused, its budget is spent, or only cancelled runs are left.
 func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, verdict stageVerdict) (running bool, parked string) {
 	policy := c.currentCIRerunPolicy()
-	if !policy.Enabled || obs == nil || c.transport == nil || verdict.Terminal || verdict.Human ||
+	if (!policy.Enabled && !policy.NoChange) || obs == nil || c.transport == nil || verdict.Terminal || verdict.Human ||
 		obs.Err || obs.Owner == "" || obs.Repo == "" || obs.Number <= 0 || obs.HeadSHA == "" {
 		return false, ""
 	}
@@ -111,6 +120,13 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 	failedRun := strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")
 	noChange := !isUnfinished && policy.NoChangeReported != nil && (red || failedRun) &&
 		policy.NoChangeReported(fullRepo, obs.Number, obs.HeadSHA)
+	if !policy.Enabled && !noChange {
+		// Only the re-run a worker asked for is on: every other cause below
+		// is the operator's to allow, and the head is left as it was. A
+		// refused re-run's mark goes once the report that asked for it lifts.
+		c.clearRerunUnauthorized(ctx, obs)
+		return false, ""
+	}
 	// An optional run that ended `failure` may have failed only because
 	// GitHub never gave its jobs a runner. Only the transport can tell, so it
 	// is asked for every failed-run hold (hivecommons/hive#26444).

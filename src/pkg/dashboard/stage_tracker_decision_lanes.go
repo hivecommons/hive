@@ -280,6 +280,31 @@ func decisionLaneRule(base string) bool {
 	return false
 }
 
+// hiveSignedCommitsAre opens a sentence about the commits on a PR that carry
+// the hive's sign-off: "Commit 0f3aa21 is", "Commits 0f3aa21 and 9bc1d04
+// are". Without SHAs (a record from before they were kept) it says "A commit
+// on this PR is".
+func hiveSignedCommitsAre(commits []string) string {
+	const named = 3
+	switch len(commits) {
+	case 0:
+		return "A commit on this PR is"
+	case 1:
+		return "Commit " + shortHead(commits[0]) + " is"
+	}
+	var names []string
+	for _, sha := range commits[:min(len(commits), named)] {
+		names = append(names, shortHead(sha))
+	}
+	last := names[len(names)-1]
+	if more := len(commits) - len(names); more > 0 {
+		last = strconv.Itoa(more) + " more"
+	} else {
+		names = names[:len(names)-1]
+	}
+	return "Commits " + strings.Join(names, ", ") + " and " + last + " are"
+}
+
 // decisionPlainReason renders a lane rule in plain words for the popover
 // (the owner's bar: no reason slugs, no stage codes, no hive jargon).
 func decisionPlainReason(base string) string {

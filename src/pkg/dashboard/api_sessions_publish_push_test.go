@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hivecommons/hive/crux"
 )
 
 // The publish action's "push" flag (#21732): the hive pushes the session's
@@ -17,24 +19,32 @@ const publishTestCommit = "0123456789abcdef0123456789abcdef01234567"
 // fakePushRuntime is the fake session runtime with the hive-side branch push.
 type fakePushRuntime struct {
 	*fakeSessionRuntime
-	mu     sync.Mutex
-	pushes [][2]string
-	err    error
+	mu        sync.Mutex
+	pushes    [][2]string
+	workflows []bool
+	err       error
 	// commit is the commit a push reports, publishTestCommit when empty.
 	commit string
 }
 
-func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string) (string, error) {
+func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows func() bool, _ *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, [2]string{id, repo})
+	used := workflows()
+	f.workflows = append(f.workflows, used)
 	if f.err != nil {
-		return "", f.err
+		return "", "", f.err
 	}
-	if f.commit != "" {
-		return f.commit, nil
+	commit := f.commit
+	if commit == "" {
+		commit = publishTestCommit
 	}
-	return publishTestCommit, nil
+	tier := crux.UserSessionPushTierContributor
+	if used {
+		tier = crux.UserSessionPushTierWorkflows
+	}
+	return commit, tier, nil
 }
 
 func (f *fakePushRuntime) pushCount() int {
@@ -157,10 +167,15 @@ func TestSessionPublishPushOnlyPushesTheSessionsOwnBranch(t *testing.T) {
 	if push["branch"] != "hive-session/"+id || push["commit"] != publishTestCommit {
 		t.Errorf("publish.push = %v", push)
 	}
+	if push["tier"] != crux.UserSessionPushTierContributor {
+		t.Errorf("publish.push tier = %v, want %q", push["tier"], crux.UserSessionPushTierContributor)
+	}
 	found := false
 	for _, a := range e.auditActions() {
 		if a.Action == auditSessionPublish && strings.Contains(a.Detail, "branch=hive-session/"+id) &&
-			strings.Contains(a.Detail, "commit="+publishTestCommit) && strings.Contains(a.Detail, "outcome="+sessionPublishOutcomePublished) {
+			strings.Contains(a.Detail, "commit="+publishTestCommit) &&
+			strings.Contains(a.Detail, "tier="+crux.UserSessionPushTierContributor) &&
+			strings.Contains(a.Detail, "outcome="+sessionPublishOutcomePublished) {
 			found = true
 		}
 	}

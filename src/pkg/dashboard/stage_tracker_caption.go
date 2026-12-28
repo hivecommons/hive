@@ -937,6 +937,14 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 	if kind == "issue" && mirrored {
 		return "Covered by PR" + prRef + " — " + strings.ToLower(stageTrackerShort(stage)) + " on the PR side", "its PR"
 	}
+	if (stage == stagelabels.NeedsAuthor || stage == stagelabels.ReturnedToContributor) && strings.TrimSpace(reason) == stagelabels.LaneReasonHiveSignoffAttribution {
+		commits, _, _ := rec.DCOHiveCommitsFor(head)
+		own := "it their own commit"
+		if len(commits) > 1 {
+			own = "them their own commits"
+		}
+		clause = hiveSignedCommitsAre(commits) + " signed by the hive's bot, not by " + who + "; make " + own + " and credit the bot as Co-authored-by"
+	}
 	switch stage {
 	case stagelabels.Excluded:
 		// An excluded issue is ordinary open work that is not on the ladder,
@@ -967,7 +975,7 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		}
 		return head, "anyone"
 	case stagelabels.Claimed:
-		return joinClause("Claimed; work is about to start", clause), "claimant"
+		return joinClause(stageTrackerClaimedCaption, clause), "claimant"
 	case stagelabels.PRInProgress:
 		return joinClause("An agent has a PR under way; not yet opened", clause), "hive"
 	case stagelabels.CoveredByPR:

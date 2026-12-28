@@ -59,3 +59,28 @@ func TestAutoMergeUpdateCIRerun(t *testing.T) {
 		t.Fatalf("preview on an older hive: err = %v, want it to say the setting is not reported", err)
 	}
 }
+
+// hivecommons/hive#27632: a hive that never set auto_merge.ci_rerun.enabled
+// reports it as false and still re-runs CI when a worker asks. Asking for
+// false there is the only way to stop that, so it is sent and not dropped as
+// "already as requested". Once the hive says the worker's re-run is off too,
+// the same request changes nothing.
+func TestAutoMergeUpdateCIRerunSwitchOffWhenUnset(t *testing.T) {
+	settings := autoMergeFixture()
+	settings["ci_rerun_enabled"] = false
+	settings["ci_rerun_worker_request_enabled"] = true
+	settings["ci_rerun_max_per_head"] = 2
+	settings["ci_rerun_required_check_report_grace"] = "1h0m0s"
+	p := &autoMergeProvider{settings: settings}
+	h := autoMergeHandler(p)
+	preview, _ := autoMergePreview(t, h, map[string]any{"ci_rerun_enabled": false})
+	if got, want := compactJSON(preview.Request.Body), `{"ci_rerun_enabled":false}`; got != want {
+		t.Fatalf("body = %s, want %s", got, want)
+	}
+
+	p.settings["ci_rerun_worker_request_enabled"] = false
+	_, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpAutoMergeUpdate, "args": map[string]any{"ci_rerun_enabled": false}})
+	if err == nil || !strings.Contains(err.Error(), "nothing would change") {
+		t.Fatalf("already switched off: err = %v, want nothing to change", err)
+	}
+}

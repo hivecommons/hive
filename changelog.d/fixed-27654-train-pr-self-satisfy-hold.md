@@ -1,0 +1,1 @@
+- While a train pull request is open on a base, the Prow self-satisfaction pass no longer applies `lgtm` and `approved` to pull requests on that base, so Tide does not merge a member or a waiting pull request and throw the merge train away before its checks finish ([#27654](https://github.com/hivecommons/hive/issues/27654)).
