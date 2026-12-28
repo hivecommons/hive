@@ -591,6 +591,9 @@ type BlockedIssueResult struct {
 	// AskedHuman counts marker-less hive-applied blocks turned into a
 	// needs-human ask (blockedMarkerlessAsk).
 	AskedHuman int
+	// OwnerSteps counts owner-action blocks the hive lifted by taking the
+	// step itself (takeBlockedOwnerStep, hivecommons/hive#27719).
+	OwnerSteps int
 	Errors     int
 }
 
@@ -755,10 +758,15 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// (hivecommons/hive#22011); landed once a later comment links it.
 		artifactName, artifact := ParseBlockedArtifactReason(t.reason)
 		artifactLanded := false
+		// scanBodies carries the comment bodies out of the comment read, so
+		// the owner-action step executor can read a worker's step-request
+		// marker from them (takeBlockedOwnerStep).
+		var scanBodies []string
 		if lookups < blockedSweepCommentLookups {
 			lookups++
 			scan, err := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
 			scanned = err == nil
+			scanBodies = scan.bodies
 			if scanned {
 				verdicts[i] = waitNo
 				c.noteBlockedScanned(t.repo, t.number)
@@ -822,6 +830,15 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			continue
 		}
 		if !ok && owner {
+			// Before the block stands: a report whose content is "X needs
+			// doing and I am not allowed to do it", where X is one of the
+			// hive's own automatic steps, is not an owner action. The hive
+			// takes X itself, lifts the block and records what it did
+			// (hivecommons/hive#27719).
+			if c.takeBlockedOwnerStep(ctx, t, ownerReason, scanBodies, &res, logger) {
+				verdicts[i] = waitNo
+				continue
+			}
 			// A person's action holds this block: no PR or issue closing
 			// lifts it, and the marker (not the label's actor, which is the
 			// hive bot for a relay too) says it was applied on purpose.
@@ -1784,6 +1801,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 		return scan, err
 	}
 	comments = c.dropUntrustedOutsideEvents(repo, number, comments)
+	comments = c.dropUntrustedStepRequests(repo, number, comments)
 	var passed string
 	if !recheckAfter.IsZero() {
 		passed = "deadline " + recheckAfter.UTC().Format(time.RFC3339) + " passed"

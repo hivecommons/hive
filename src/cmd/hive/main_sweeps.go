@@ -1944,8 +1944,8 @@ func runBlockedIssuesSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 	res, err := ghClient.SweepBlockedIssues(ctx, github.BlockedSweepOptions{Repos: repos})
 	if err != nil {
 		logger.Warn("blocked issues reconciliation sweep failed", "error", err)
-	} else if res.Unblocked+res.Retargeted+res.Stripped+res.Errors > 0 {
-		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "errors", res.Errors)
+	} else if res.Unblocked+res.Retargeted+res.Stripped+res.OwnerSteps+res.Errors > 0 {
+		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "owner_steps_taken", res.OwnerSteps, "errors", res.Errors)
 	}
 	// The same sweep holds PRs on the open pull requests their Depends-on
 	// lines name, and optionally waits for builds after they land.

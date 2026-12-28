@@ -15166,6 +15166,45 @@ function isPersonBlockedReason(reason) {
   return !!reason && BLOCKED_ON_PERSON_RE.test(reason) && !BLOCKED_ON_ITEM_RE.test(reason);
 }
 
+// HIVE_STEP_* (hivecommons/hive#27719): a blocked verdict whose content is
+// "X needs to be done and I am not allowed to do it", where X is one of the
+// hive's own automatic steps — re-running a failed, cancelled or timed-out CI
+// job, updating the branch from its base, opening the pull request for a
+// pushed branch, re-offering the issue to a worker that has the permission —
+// is not a person's to answer: the hive has the permission the worker's
+// session lacks, and its blocked sweep takes the step itself on the issue's
+// covering pull request and lifts the block with a note. Such a reason stays
+// on the `blocked` + owner-action-marker path (the sweep reads the step from
+// the reason, and from the `<!-- hive:request step=… -->` marker the prompt
+// asks the worker to leave) instead of the needs-human one. Keep the
+// phrasings and the person-only refusals in sync with blocker.HiveStepFor in
+// src/pkg/blocker/step_request.go.
+const HIVE_STEP_REQUEST_RE = /<!--\s*hive:request\s+step=(?:rerun-ci|rebase|open-pr-from-branch|redispatch)\b/;
+const HIVE_STEP_PERSON_ONLY_RE = new RegExp([
+  String.raw`\bsecrets?\b`, String.raw`\bcertificates?\b`, String.raw`\bcredentials?\b`, String.raw`\btoken\b`,
+  String.raw`\bapi key\b`, String.raw`\bpassword\b`, String.raw`\breal call\b`, String.raw`\bsign(?:ing)? in\b`,
+  String.raw`\bsubmit\w* (?:it )?to\b`, String.raw`\bapprove the (?:workflow )?run\b`, String.raw`\ballow (?:the )?(?:workflow )?run\b`,
+].join('|'), 'i');
+const HIVE_STEP_RERUN_RE = new RegExp([
+  String.raw`\bre-?(?:run|start|trigger|kick)\w*\b[^.\n]{0,40}\b(?:ci|check|checks|job|jobs|workflow|workflows|pipeline|build)\b`,
+  String.raw`\b(?:ci|check|checks|job|jobs|workflow|workflows|pipeline|build)\b[^.\n]{0,40}\bre-?(?:run|start|trigger)\w*\b`,
+  String.raw`\bneeds? a re-?run\b`, String.raw`\b/retest\b`,
+].join('|'), 'i');
+const HIVE_STEP_REBASE_RE = /\brebas(?:e|ed|ing)\b|\bupdate(?:d)? (?:the branch )?(?:from|with|onto) (?:its |the )?base\b|\bmerge (?:the )?base (?:branch )?in\b/i;
+const HIVE_STEP_OPEN_PR_RE = /\b(?:open|create)\w* (?:the|a) pull request\b[^.\n]{0,40}\b(?:branch|pushed)\b|\bbranch (?:is )?pushed\b[^.\n]{0,60}\b(?:no|cannot open|could not open) (?:a |the )?pull request\b|\bclaim is not live\b/i;
+
+// isHiveStepBlockedReason says whether a blocked verdict's reason asks for one
+// of the hive's own automatic steps. A reason that names a person-only thing
+// (a secret, a certificate, a held first run's approval) is never a step,
+// whatever else it mentions.
+function isHiveStepBlockedReason(reason) {
+  reason = String(reason || '').trim();
+  if (!reason) return false;
+  if (HIVE_STEP_REQUEST_RE.test(reason)) return true;
+  if (HIVE_STEP_PERSON_ONLY_RE.test(reason)) return false;
+  return HIVE_STEP_RERUN_RE.test(reason) || HIVE_STEP_REBASE_RE.test(reason) || HIVE_STEP_OPEN_PR_RE.test(reason);
+}
+
 // ENVIRONMENT_FAILURE_REASON_PATTERNS (hivecommons/hive#14832): a verdict whose
 // reason says the agent's OWN runtime cannot run commands at all. On Ubuntu's
 // AppArmor user-namespace restriction, Claude's native sandbox started, then
@@ -17305,7 +17344,7 @@ function markIssueBlocked(task, reason) {
     console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict describes this contributor's own tooling (${String(reason).trim().slice(0, 160)}) — not applying the '${BLOCKED_WORKFLOW_LABEL}' label; the hub re-offers the issue on the short cooldown (hivecommons/hive#11775)`);
     return;
   }
-  if (isPersonBlockedReason(reason)) {
+  if (isPersonBlockedReason(reason) && !isHiveStepBlockedReason(reason)) {
     if (task && task.kind === 'issue') {
       console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict waits on a person (${String(reason).trim().slice(0, 160)}) — applying '${NEEDS_HUMAN_LABEL}' instead of '${BLOCKED_WORKFLOW_LABEL}' so it is that person's turn (hivecommons/hive#12376)`);
       markIssueLabel(task, reason, NEEDS_HUMAN_LABEL, 'Waiting on a person (an admin, maintainer or operator) to act; not contributor work until a human clears the label', 'blocked');
@@ -20606,6 +20645,7 @@ if (CHECK_ADMISSION) {
     isAlreadyDoneNoWork,
     isToolingFailureBlockedReason,
     isPersonBlockedReason,
+    isHiveStepBlockedReason,
     NEEDS_HUMAN_LABEL,
     isEnvironmentFailureReason,
     ENVIRONMENT_FAILURE_REASON_PATTERNS,
