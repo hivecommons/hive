@@ -6894,22 +6894,12 @@
     .collapsed-with-headline .sec-headline,
     .collapsed-with-headline [data-collapsed-keep] { margin-top: var(--sp-0); margin-bottom: var(--sp-2); }
     .collapsed-with-headline .collapsed-control-hidden { display: none !important; }
-    /* Fixed-height sections and their resize bar (#27644): a section keeps a
-       stable body height — a recommended default, or the operator's saved
-       choice in --section-h — and scrolls inside it, so data arriving,
-       growing, shrinking or failing never changes the page layout. While a
-       self-rendering section is still empty the section itself holds the same
-       height behind a placeholder. */
     [data-dashboard-section][data-section-resizable] > .section-body,
     [data-dashboard-section][data-section-resizable] > .dash-card > .dash-card-body {
       height: var(--section-h, 420px);
       overflow-y: auto;
     }
-    /* The monitor body is its own scroll box here, so its sticky bars stick to
-       the box, not below the navbar; the id outranks the phone layout's
-       overflow: clip, which would cut off every row past the fixed height. */
     body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
-    /* Body height plus the card around it: padding, borders, header and bar. */
     [data-dashboard-section][data-section-resizable][data-section-loading] {
       height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
     }
