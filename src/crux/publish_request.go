@@ -54,6 +54,16 @@ const (
 	UserSessionPublishKindFeature = "feature"
 )
 
+// The token tiers a session branch push can use.
+const (
+	// UserSessionPushTierWorkflows and UserSessionPushTierContributor name
+	// the token tier a pushed session branch went out with. The push log and
+	// the publish audit carry one of them, so a push that changed workflow
+	// files can be found afterwards (#26983).
+	UserSessionPushTierWorkflows   = "workflows"
+	UserSessionPushTierContributor = "contributor"
+)
+
 // NormaliseUserSessionPublishKind validates a request's kind. An absent kind
 // is RFC, so every existing caller keeps working; any value other than rfc or
 // feature is refused. Both the session-side parser and the hive's publish
