@@ -627,31 +627,41 @@ else
   rc=0
   HIVE_CLANKER_ISSUE_ROLES=both "$LAUNCHER" --role scanner >/dev/null 2>&1 || rc=$?
   if [[ "$rc" == "2" ]]; then ok "an unknown HIVE_CLANKER_ISSUE_ROLES is refused"; else bad "unknown issue-roles value exited $rc, want 2"; fi
-  # A non-scanner issue role keeps the relay even when the worker would
-  # confine the turn: the worker's issue turn runs ONE policy
-  # (HIVE_SCANNER_POLICY, default the scanner's), so an unchanged
-  # `--role quality` must not silently run scanner behaviour on the quality
-  # lane — the relay's task payload carries the role's own prompt.
-  out13q="$(HIVE_URL="http://127.0.0.1:$(cat "$iss_dir/port")" HIVE_CLANKER_TOKEN=test-token \
-    HIVE_SCANNER_TOKEN=test-token HIVE_CLANKER_LANE_WORKER="$iss_worker" \
-    STUB_SERVES_ISSUES=0 "$LAUNCHER" --role quality --count 1 2>&1)"
+  # A non-scanner issue role takes the same path as the scanner: the worker
+  # answers `serves-issues` for that role (its turn confined AND a policy of
+  # the role's own), and the launcher follows the answer — a yes starts the
+  # lane worker with HIVE_SCANNER_ROLE=quality, a no keeps the relay.
+  start_q() {
+    env HIVE_URL="http://127.0.0.1:$(cat "$iss_dir/port")" HIVE_CLANKER_TOKEN=test-token \
+      HIVE_SCANNER_TOKEN=test-token HIVE_CLANKER_LANE_WORKER="$iss_worker" \
+      STUB_SERVES_ISSUES="$1" "$LAUNCHER" --role quality --count 1 2>&1
+  }
+  out13q="$(start_q 0)"
+  if wait_for "$(lane_record quality-1)" \
+    && grep -q '^mechanism=lane$' "$HIVE_CLANKER_STATE/instances/quality-1" 2>/dev/null; then
+    ok "a confined non-scanner issue-lane role (quality) starts the lane worker"
+    pids+=("$(cat "$(lane_record quality-1)")")
+  else
+    bad "a confined quality role did not start the lane worker: $out13q"
+  fi
+  if [[ -e "$HIVE_CLANKER_STATE/logs/quality-lane-check.log" ]]; then
+    ok "the launcher asks the worker whether it serves the quality role's issues"
+  else
+    bad "the launcher never asked the worker about the quality role"
+  fi
+  "$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
+  out13q="$(start_q 1)"
   if wait_for "$(relay_record quality-1)" \
     && grep -q '^mechanism=relay$' "$HIVE_CLANKER_STATE/instances/quality-1" 2>/dev/null; then
-    ok "a non-scanner issue-lane role (quality) keeps the relay"
+    ok "a non-scanner issue-lane role the worker refuses keeps the relay"
     pids+=("$(record_pid "$(relay_record quality-1)")")
   else
-    bad "a non-scanner issue-lane role moved off the relay: $out13q"
+    bad "a refused quality role did not keep the relay: $out13q"
   fi
-  if [[ ! -e "$(lane_record quality-1)" ]] \
-    && [[ ! -e "$HIVE_CLANKER_STATE/logs/quality-lane-check.log" ]]; then
-    ok "the launcher never asks the worker to serve a non-scanner issue role"
+  if [[ "$out13q" == *"quality: the lane worker cannot take this role's issue turns here"* ]]; then
+    ok "the start output names why the role keeps the relay"
   else
-    bad "the launcher preflew (or started) the lane worker for quality"
-  fi
-  if [[ "$out13q" == *"quality: the lane worker's issue turn runs the scanner's policy"* ]]; then
-    ok "the start output names the policy reason the role keeps the relay"
-  else
-    bad "the start output does not name the policy reason: $out13q"
+    bad "the start output does not name the reason: $out13q"
   fi
   "$LAUNCHER" --stop --role quality --count 1 >/dev/null 2>&1
 fi

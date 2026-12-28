@@ -758,6 +758,12 @@ COPY src/policies/reviewer-queue.md /usr/local/share/hive/policies/
 # image; hive-pr-cover-gh.sh is what it puts in front of gh outside broker mode.
 COPY bin/scanner-worker.sh bin/hive-pr-cover-gh.sh /usr/local/bin/
 COPY src/policies/scanner.md /usr/local/share/hive/policies/
+# Every other issue role's own policy, which the lane worker resolves by role
+# name (<role>.md, else <role>-full.md) so a quality or guide pod never runs
+# the scanner's policy under its name (hivecommons/hive#26319).
+COPY src/policies/quality.md src/policies/architect-full.md src/policies/outreach-full.md \
+     src/policies/guide.md src/policies/operations-full.md src/policies/telemetry-full.md \
+     src/policies/sec-check-full.md src/policies/experimenter.md /usr/local/share/hive/policies/
 # The one-shot producer turn (hivecommons/hive#26319 step 8): a scheduled
 # Clanker producer role runs bin/producer-entrypoint.sh as its pod command
 # (the CronJob bin/clanker-worker-k8s.sh emits). Nothing here runs unless a

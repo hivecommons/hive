@@ -612,6 +612,10 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .effective-verdict-group.verdict-good{border-left-color:var(--cc-green)}
 .effective-verdict-group.verdict-mixed{border-left-color:var(--cc-amber,var(--text-muted))}
 .effective-verdict-group.verdict-poor{border-left-color:var(--cc-red,var(--text-muted))}
+.effective-verdict-why{color:var(--text)}
+.verdict-good .effective-verdict-why{color:var(--cc-green)}
+.verdict-mixed .effective-verdict-why{color:var(--cc-amber,var(--text-muted))}
+.verdict-poor .effective-verdict-why{color:var(--cc-red,var(--text-muted))}
 .effective-verdict-head{color:var(--text-muted);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;padding:var(--sp-1) 0}
 .effective-verdict-row{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4);justify-content:space-between;padding:var(--sp-2) 0;border-top:1px solid var(--border)}
 .effective-verdict-nums{display:flex;gap:var(--sp-4);font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:var(--fs-xs)}
@@ -3717,7 +3721,13 @@ function renderEffectiveVerdicts(d){
       var heading=r.heading||((r.model||'unknown')+' ('+(r.effort_label||r.effort||'unknown')+')');
       var seen=(r.model_spellings&&r.model_spellings.length>1)?('seen as: '+r.model_spellings.join(', ')):'';
       var tip=(r.configuration||'configuration unknown')+(seen?'\n'+seen:'');
-      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div>'+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
+      // The short reason in the verdict color, the same line as Governor > PRs
+      // by model; the full sentence and its numbers stay in the hover text.
+      var why=r.verdict_why||{};
+      if(why.text)tip+='\n'+why.text+(why.data?'\n'+why.data:'');
+      var whyHtml=why.short?'<div class="effective-sub effective-verdict-why"><b>'+esc(v[1])+':</b> '+esc(why.short)+'</div>':'';
+      var numbers=why.short?(r.numbers||''):(r.reason||'');
+      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span>'+whyHtml+'<div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div>'+(numbers?'<div class="effective-sub">'+esc(numbers)+'</div>':'')+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
     }).join('')+'</div>';
   });
   mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a model under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
@@ -6353,6 +6363,9 @@ function renderClankers(list){
   // Summaries above stay live; only the cards wait until the last form closes, or
   // until the viewer lets go of text they selected in an agent pane.
   if(el.querySelector('.op-msg-form')||ccPaneSelectionActive(el)){ccDeferredClankers=list;return;}
+  // An open menu on a card is lost when the card is redrawn, so wait for it too.
+  // typeof: some node render tests run this function without the menu code.
+  if(typeof ccMenuActive==='function'&&ccMenuActive()){ccDeferredClankers=list;return;}
   ccDeferredClankers=null;
   if(!list.length){el.innerHTML='<div class="ops-empty">No contributor agents connected right now.</div>';return;}
   if(typeof clankerView==='function'){
@@ -6666,6 +6679,19 @@ function ccPaneSelectionActive(el){
     return !!(n&&n.closest&&n.closest('.clanker-pane')&&el.contains(n));
   });
 }
+// A menu (Tier, Acting as, + grant) on a contributor card closes when the fleet
+// poll redraws the card. The browser does not say when such a menu is open, so
+// the cards wait from the last click or key on it until a choice is made or the
+// menu loses focus, or for 30 seconds when it is closed but keeps focus. Leaving
+// the menu ends the wait so the fleet filters, search and sort draw at once.
+var ccMenuTouchedAt=0;
+function ccMenuTouch(e){if(e.target&&e.target.tagName==='SELECT')ccMenuTouchedAt=Date.now();}
+function ccMenuDone(){ccMenuTouchedAt=0;}
+function ccMenuActive(){return ccMenuTouchedAt>0&&Date.now()-ccMenuTouchedAt<30000;}
+onEl('clanker-list','pointerdown',ccMenuTouch);
+onEl('clanker-list','keydown',ccMenuTouch);
+onEl('clanker-list','change',ccMenuDone);
+onEl('clanker-list','focusout',function(e){if(e.target&&e.target.tagName==='SELECT')ccMenuDone();});
 // The scroll offset of each open pane's <pre>, read just before the re-render
 // and put back after it, so a reader scrolled inside the tail stays put.
 function ccPaneScrollsRead(el){
@@ -7493,6 +7519,7 @@ function ccLookupDecisions(user){
 }
 
 var adminTokenLastPoll=0;
+var opsPollTimer;
 async function opsPoll(){
   if(adminEnabled&&Date.now()-adminTokenLastPoll>60000){adminTokenLastPoll=Date.now();adminLoadTokens();}
   try{
@@ -7534,7 +7561,8 @@ async function opsPoll(){
   try{ccLoadMine();}catch(e){console.error('contribution stats poll failed',e);}
   try{ccLoadAssignments();}catch(e){console.error('assignments poll failed',e);}
   var tab=document.getElementById('tab-ops');
-  if(tab&&tab.classList.contains('active'))setTimeout(opsPoll,4000);
+  // One loop only: every admin action calls opsPoll once more.
+  if(tab&&tab.classList.contains('active')){clearTimeout(opsPollTimer);opsPollTimer=setTimeout(opsPoll,4000);}
 }
 
 // ── Operator messages addressed to the signed-in contributor ────────────────
