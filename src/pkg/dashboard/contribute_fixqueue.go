@@ -621,7 +621,7 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	if sched == nil || len(owners) == 0 {
 		return
 	}
-	if h.fixRunsWhileChecksPending(full, number, time.Now()) {
+	if now := time.Now(); h.fixRunsWhileChecksPending(full, number, now) || h.fixRunsForReviewAsk(full, number, now) {
 		return
 	}
 	// Global queue uses empty string as the scheduler's user key, but Nudge
@@ -687,6 +687,29 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 				head = hop.Head
 			}
 			return strings.EqualFold(it.HeadSHA, head)
+		}
+	}
+	return false
+}
+
+// fixRunsForReviewAsk reports that a live fix dispatch works on a change a
+// reviewer asked for on repo#number's own head, while the PR sits at
+// review-pending. The rework lane reads one blocking perspective before the
+// stage pass reads the review, so the pass can still say the head only waits
+// for a verdict. The lane would offer the same head again at once. A new head
+// or a move to another stage does not count, and the task ends.
+func (h *ContributeWSHub) fixRunsForReviewAsk(repo string, number int, now time.Time) bool {
+	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	if !ok || rec.Stage != stagelabels.ReviewPending || rec.ActivityHead == "" {
+		return false
+	}
+	d, live := h.liveFixDispatchFor(repo, number, now)
+	if !live {
+		return false
+	}
+	for _, it := range d.Items {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) {
+			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) && strings.Contains(it.Summary, laneReworkReviewLead)
 		}
 	}
 	return false

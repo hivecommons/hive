@@ -351,6 +351,16 @@
     .qe-gates { color: var(--blue); }
     .qe-paused, .qe-none { color: var(--muted); }
     .oc-runner-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.4; border: 1px solid currentColor; color: var(--blue); }
+    .oc-agent-section { display: flex; flex-direction: column; }
+    .oc-agent-section-header { display: flex; align-items: center; gap: var(--oc-nav-item-gap); width: calc(100% - 16px); margin: 1px 8px; padding: var(--sp-1) var(--oc-nav-item-pad-x) var(--sp-1) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset)); min-height: 24px; border: 0; border-radius: var(--r); background: transparent; font: inherit; font-size: var(--fs-xs); text-align: left; color: var(--muted); cursor: pointer; user-select: none; }
+    .oc-agent-section-header:hover { color: var(--text); background: var(--surface-2); }
+    .oc-agent-section-header:focus-visible, .oc-agent-user-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-agent-section-header.collapsed .oc-clanker-arrow, .oc-agent-user-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
+    .oc-agent-section-header .oc-tree-count, .oc-agent-user-header .oc-tree-count { flex-shrink: 0; margin-left: var(--sp-1); font-size: var(--fs-2xs); }
+    .oc-agent-section-body.collapsed, .oc-agent-user-body.collapsed { display: none; }
+    .oc-agent-user { display: flex; flex-direction: column; }
+    .oc-agent-user-header { width: 100%; text-align: left; background: transparent; border: 0; font: inherit; cursor: pointer; }
+    .oc-agent-user-body { display: flex; flex-direction: column; gap: var(--sp-1); padding-left: var(--sp-3); }
     .oc-clanker-agent-list { display: flex; flex-direction: column; gap: var(--sp-1); }
     .oc-clanker-agent { cursor: default; }
     .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
@@ -6924,59 +6934,6 @@
     .collapsed-with-headline .sec-headline,
     .collapsed-with-headline [data-collapsed-keep] { margin-top: var(--sp-0); margin-bottom: var(--sp-2); }
     .collapsed-with-headline .collapsed-control-hidden { display: none !important; }
-    [data-dashboard-section][data-section-resizable] > .section-body,
-    [data-dashboard-section][data-section-resizable] > .dash-card > .dash-card-body {
-      height: var(--section-h, 420px);
-      overflow-y: auto;
-    }
-    body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
-    @media (min-width: 641px) and (not (pointer: coarse)) {
-      body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable]:not(.collapsed) > .dash-card > .dash-card-body { scrollbar-gutter: stable; margin-inline-end: calc(-1 * var(--dash-card-padding)); }
-    }
-    #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
-    [data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
-    [data-dashboard-section][data-section-resizable][data-section-loading] {
-      height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
-    }
-    [data-dashboard-section][data-section-loading] > .section-resize { display: none; }
-    [data-dashboard-section][data-section-loading]::after {
-      content: 'Loading…';
-      display: flex; align-items: center; justify-content: center;
-      height: 100%;
-      color: var(--muted); font-size: var(--fs-sm);
-      border: 1px dashed var(--line-subtle); border-radius: var(--r-lg);
-    }
-    [data-dashboard-section].collapsed > .section-body,
-    [data-dashboard-section].collapsed > .dash-card > .dash-card-body,
-    [data-dashboard-section].collapsed[data-section-loading] { height: auto; }
-    body.kiosk-mode #activity-monitor-section > .section-body,
-    body.kiosk-mode #activity-monitor-section > .dash-card > .dash-card-body,
-    body.ham-chromeless #activity-monitor-section > .section-body,
-    body.ham-chromeless #activity-monitor-section > .dash-card > .dash-card-body { height: auto; }
-    .section-resize {
-      position: relative;
-      height: 12px;
-      margin-top: var(--sp-1);
-      cursor: ns-resize;
-      touch-action: none;
-      border-radius: var(--r-pill);
-    }
-    .section-resize::after {
-      content: '';
-      display: block;
-      width: 3.5rem; height: 4px;
-      margin: 2px auto 0;
-      border-radius: var(--r-pill);
-      background: color-mix(in srgb, var(--muted) 40%, transparent);
-    }
-    @media (pointer: coarse) {
-      .section-resize::before { content: ''; position: absolute; inset: -16px 0; }
-    }
-    .section-resize:hover::after, .section-resize:focus-visible::after { background: var(--accent); }
-    .section-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    [data-dashboard-section].collapsed > .section-resize { display: none; }
-    body.kiosk-mode .section-resize, body.ham-chromeless .section-resize { display: none; }
-    [data-dashboard-section].section-resizing { user-select: none; }
     #hive-dashboard-root > [data-dashboard-section] { margin-top: var(--sp-6) !important; margin-bottom: var(--sp-6) !important; }
     #hive-dashboard-root { --dash-card-padding: var(--sp-6); --dash-card-inner-padding: var(--sp-6); --dash-card-header-gap: var(--sp-4); --dash-section-header-gap: var(--sp-3); --dash-tile-gap: var(--sp-3); }
     .dash-card { background: var(--surface-1); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); padding: var(--dash-card-padding); box-shadow: var(--shadow-card); }
@@ -7255,6 +7212,48 @@
       padding-bottom: var(--sp-3);
     }
 
+    html.hive-sec-sized:not(.hive-sec-ready) :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) { visibility: hidden; animation: hive-sec-reveal 0s var(--hive-sec-reveal-after) forwards; }
+    :root { --hive-sec-reveal-after: 4s; }
+    @keyframes hive-sec-reveal { to { visibility: visible; } }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
+      display: flex; flex-direction: column; box-sizing: border-box;
+      height: var(--sec-h); overflow-x: auto; overflow-y: auto;
+      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      overflow-anchor: none;
+    }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
+    :root { --sec-gutter-room: var(--sp-5); }
+    html[data-ff="phone"] { --sec-gutter-room: 0px; }
+    #hive-dashboard-root > [data-dashboard-section]:is(.span-half, .span-third),
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > [data-dashboard-section]:not(#overview-section):not(#activity-monitor-section) { --sec-gutter-room: 0px; }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) { margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room))); }
+    .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
+    @media (pointer: coarse) {
+      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
+    }
+    html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
+
+    .sec-resize { display: none; }
+    html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize {
+      display: flex; align-items: center; justify-content: center;
+      position: sticky; bottom: 0; z-index: calc(var(--z-sticky) + 3); margin-top: auto;
+      min-height: var(--sp-5); cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none;
+      background: var(--bg); border-top: var(--line-width) solid var(--line-subtle);
+    }
+    html[data-ff="phone"].hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
+    @media (pointer: coarse) {
+      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
+    }
+    .sec-resize::before { content: ''; width: var(--sp-9); height: var(--sp-1); border-radius: var(--r-pill); background: var(--line); }
+    .sec-resize:hover::before, .sec-resize.dragging::before { background: var(--accent); }
+    .sec-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    body.dashboard-layout-locked .sec-resize { pointer-events: none; }
+    body.sec-resizing { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
+
+    html.hive-sec-booting :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) {
+      background-image: repeating-linear-gradient(180deg, var(--panel-strong) 0, var(--panel-strong) var(--sp-5), transparent var(--sp-5), transparent var(--sp-8));
+      background-origin: content-box; background-clip: content-box; border-radius: var(--r-sm);
+    }
     .agent-card .agent-card-details { transition: max-height 200ms ease, opacity 200ms ease; overflow-y: auto; overflow-x: hidden; resize: vertical; min-height: 12rem; max-height: 70vh; padding-right: var(--sp-2); }
     .agent-card.compact .agent-card-details { max-height: 0 !important; min-height: 0 !important; resize: none; opacity: 0; pointer-events: none; }
     .agent-card .compact-toggle {
@@ -10742,6 +10741,252 @@ html[data-ff="phone"] .hive-row-menu {
     document.head.appendChild(link);
     document.addEventListener('DOMContentLoaded', renderStyleState);
   }
+})();
+// ── Per-viewer dashboard preferences ────────────────────────────────
+// One small place for what the dashboard remembers on this device about
+// how a viewer left it: section heights, the boxes of the last visit, the
+// scroll place a reload returns to (hivecommons/hive#27640). Loaded before
+// the page is parsed, so a preference can shape the first paint.
+//
+//   hivePrefs.get(key, fallback)        the stored JSON value, or fallback
+//   hivePrefs.set(key, value)           store a JSON value; null removes it
+//   hivePrefs.text(key)                 the stored text as it is, '' if none
+//   hivePrefs.session.get / set / text  the same, for this tab only
+//
+// The first three keep across restarts, upgrades and browser reloads
+// (localStorage); session values last as long as the tab (sessionStorage),
+// which is right for "where was I" and wrong for a setting. Storage that is
+// denied or full (private mode, quota) never throws: get answers the
+// fallback and set answers false. Keys are the caller's; use a
+// 'hive.dashboard.' prefix and keep a version field inside the value.
+var hivePrefs = (function() {
+  function make(pick) {
+    function area() { try { return pick(); } catch (e) { return null; } }
+    function text(key) {
+      try { var a = area(); return a ? (a.getItem(key) || '') : ''; } catch (e) { return ''; }
+    }
+    function get(key, fallback) {
+      var t = text(key);
+      if (!t) return fallback;
+      try { var v = JSON.parse(t); return v === null || v === undefined ? fallback : v; } catch (e) { return fallback; }
+    }
+    function set(key, value) {
+      try {
+        var a = area();
+        if (!a) return false;
+        if (value === null || value === undefined) a.removeItem(key);
+        else a.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+        return true;
+      } catch (e) { return false; }
+    }
+    return { get: get, set: set, text: text };
+  }
+  var prefs = make(function() { return window.localStorage; });
+  prefs.session = make(function() { return window.sessionStorage; });
+  return prefs;
+})();
+// ── Fixed-size dashboard sections: boot ─────────────────────────────
+// Every dashboard section is a box of a fixed height whose content scrolls
+// inside it (hivecommons/hive#27640). Data arriving, growing, shrinking or
+// failing therefore never changes the height of the page, so nothing the
+// reader is looking at moves, and a reload can put the page back exactly
+// where it was. This part runs before the sections are parsed, so the first
+// paint already has every box at its final size:
+//   - the recommended height of each section (SECTION_SIZE_DEFAULT_PX) and
+//     the reader's own height where they dragged one (js/section-size.js);
+//   - the boxes as they were when the page was last seen: which sections
+//     were shown, and how tall a collapsed one was. A section that only
+//     appears once its data has loaded is held open as an empty placeholder
+//     until it does, instead of pushing everything below it down later.
+// Kiosk, pop-out, display and reader views show one section full screen and
+// keep their own layout.
+var SECTION_SIZE_KEY = 'hive.dashboard.sectionSizes';
+var SECTION_BOX_KEY = 'hive.dashboard.sectionBoxes';
+var SECTION_SIZE_VERSION = 1;
+var SECTION_SIZE_MIN_PX = 160;
+var SECTION_SIZE_MAX_PX = 6000;
+var SECTION_SIZE_FALLBACK_PX = 480;
+// What stays visible of the page around a default-sized section: the navbar
+// above it and a strip of its neighbours, so the page can always be scrolled
+// from outside the section.
+var SECTION_SIZE_VIEWPORT_MARGIN_PX = 128;
+// The activity monitor is the main working surface: by default it takes the
+// window, less the navbar and a strip of the page.
+var SECTION_SIZE_FILL = 'fill';
+var SECTION_SIZE_DEFAULT_PX = {
+  'overview-section': 620,
+  'governor': 640,
+  'runs-section': 360,
+  'pr-throughput-section': 640,
+  'repos-section': 640,
+  'activity-monitor-section': SECTION_SIZE_FILL,
+  'knowledge-section': 520,
+  'search-section': 420,
+  'inbox-section': 560,
+  'calendar-section': 520,
+  'meetings-section': 520,
+  'customers-section': 520,
+  'review-queue-section': 520,
+  'contributors-section': 480,
+  'advisory-section': 560,
+  'token-panel': 480,
+  'cost-panel': 560,
+  'sessions-section': 520,
+  'acmm-eval-section': 520,
+  'debug-section': 480,
+  'audit-section': 480,
+  'approvals-section': 420,
+  'nous-section': 480,
+  'logs-section': 520,
+  'agents-section': 560,
+  'agent-activity-section': 480,
+  'faq-section': 520
+};
+var SECTION_SIZE_STYLE_ID = 'hive-sec-size-style';
+var SECTION_BOX_STYLE_ID = 'hive-sec-box-style';
+// The notices slot sits above every section, so its height is remembered too.
+var SECTION_BOX_NOTICES_ID = 'dash-notices';
+var SECTION_SIZED_CLASS = 'hive-sec-sized';
+var SECTION_BOOTING_CLASS = 'hive-sec-booting';
+// Set once the sections are in the reader's order and the stored scroll
+// position is back; until then the sections are not drawn.
+var SECTION_READY_CLASS = 'hive-sec-ready';
+
+// Pure: a stored or dragged height as a whole number of pixels inside the
+// allowed range, or 0 when it is not a usable number.
+function sectionSizeClamp(px) {
+  var n = Math.round(Number(px));
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.max(SECTION_SIZE_MIN_PX, Math.min(SECTION_SIZE_MAX_PX, n));
+}
+// Pure: the reader's own heights out of the stored text: { id: px } for the
+// known sections only. Anything malformed is dropped.
+function sectionSizeParse(text) {
+  var out = {}, doc = null;
+  try { doc = JSON.parse(text || 'null'); } catch (e) { return out; }
+  var sizes = doc && typeof doc === 'object' && doc.sizes && typeof doc.sizes === 'object' ? doc.sizes : null;
+  if (!sizes) return out;
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    var px = sectionSizeClamp(sizes[id]);
+    if (px) out[id] = px;
+  });
+  return out;
+}
+// Pure: the CSS height of a section left at its recommended size. It never
+// exceeds the window, and it does not follow a phone's address bar (svh).
+function sectionSizeDefaultCSS(id) {
+  var d = Object.prototype.hasOwnProperty.call(SECTION_SIZE_DEFAULT_PX, id) ? SECTION_SIZE_DEFAULT_PX[id] : SECTION_SIZE_FALLBACK_PX;
+  var room = 'calc(100svh - ' + SECTION_SIZE_VIEWPORT_MARGIN_PX + 'px)';
+  if (d === SECTION_SIZE_FILL) return 'max(' + SECTION_SIZE_FALLBACK_PX + 'px, ' + room + ')';
+  return 'max(' + SECTION_SIZE_MIN_PX + 'px, min(' + d + 'px, ' + room + '))';
+}
+// Pure: the style sheet that gives every section its height.
+function sectionSizeCSS(sizes) {
+  var css = '';
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    var own = sizes && sizes[id] ? sectionSizeClamp(sizes[id]) : 0;
+    css += '#' + id + '{--sec-h:' + (own ? own + 'px' : sectionSizeDefaultCSS(id)) + ';}';
+  });
+  return css;
+}
+// Pure: the boxes as last seen, { id: { shown, collapsed, h } }.
+function sectionBoxParse(text) {
+  var out = {}, doc = null;
+  try { doc = JSON.parse(text || 'null'); } catch (e) { return out; }
+  var boxes = doc && typeof doc === 'object' && doc.boxes && typeof doc.boxes === 'object' ? doc.boxes : null;
+  if (!boxes) return out;
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    var b = boxes[id];
+    if (!b || typeof b !== 'object') return;
+    var h = Math.round(Number(b.h));
+    out[id] = { shown: !!b.shown, collapsed: !!b.collapsed, h: isFinite(h) && h > 0 ? h : 0 };
+  });
+  return out;
+}
+// Pure: the style sheet that holds the boxes as they were until the page
+// has its data. `released` lists the sections that no longer need it. A
+// section that was shown is held open at its size whatever hides it for now
+// (no data yet, a feature flag or an experience level not known yet); one
+// that was collapsed keeps its header-only height; one that was not shown
+// stays out. notices is the height of the notices slot above the sections.
+function sectionBoxCSS(boxes, released, notices) {
+  var css = '', root = 'html.' + SECTION_SIZED_CLASS + ' ';
+  Object.keys(boxes || {}).forEach(function(id) {
+    if (released && released[id]) return;
+    var b = boxes[id], sel = root + '#' + id;
+    if (!b.shown) { css += sel + '{display:none !important;}'; return; }
+    if (b.collapsed && b.h) css += sel + '{display:block !important;height:' + b.h + 'px !important;overflow:hidden !important;}';
+    else if (!b.collapsed) css += sel + '{display:flex !important;flex-direction:column;box-sizing:border-box;height:var(--sec-h);overflow:auto;}';
+  });
+  var n = Math.round(Number(notices));
+  if (isFinite(n) && n > 0 && !(released && released[SECTION_BOX_NOTICES_ID])) css += root + '#' + SECTION_BOX_NOTICES_ID + '{min-height:' + n + 'px;}';
+  return css;
+}
+// Pure: the remembered height of the notices slot, or 0.
+function sectionBoxNoticesParse(text) {
+  var doc = null;
+  try { doc = JSON.parse(text || 'null'); } catch (e) { return 0; }
+  var n = doc && typeof doc === 'object' ? Math.round(Number(doc.notices)) : 0;
+  return isFinite(n) && n > 0 ? n : 0;
+}
+function sectionSizeStyleEl(id) {
+  var el = document.getElementById(id);
+  if (!el) { el = document.createElement('style'); el.id = id; document.head.appendChild(el); }
+  return el;
+}
+function sectionSizeStored(key) {
+  return hivePrefs.text(key);
+}
+// Heights saved by the first fixed-height sections (hivecommons/hive#27668),
+// which sized the card body inside a section and kept { id: px } under this
+// key. That sizing code is gone (two scroll boxes, one inside the other, and
+// two drag bars were the result of having both); a reader who had dragged a
+// section then keeps the size. Read once, carried into the reader's own
+// sizes, never written.
+var SECTION_SIZE_LEGACY_KEY = 'hive.dashboard.section-heights';
+var SECTION_SIZE_MIGRATED_KEY = 'hive.dashboard.sectionSizesMigrated';
+// What a section has around its card body: the card's padding and borders,
+// its header and the gap under it, and the drag bar. An old height was the
+// body's; the box here is the whole section.
+var SECTION_SIZE_LEGACY_CHROME_PX = 94;
+// Pure: the reader's sizes with the old body heights added for the sections
+// that have no size of their own yet. moved is how many were added.
+function sectionSizeFromLegacy(sizes, legacyText) {
+  var out = {}, old = null, moved = 0;
+  Object.keys(sizes || {}).forEach(function(id) { out[id] = sizes[id]; });
+  try { old = JSON.parse(legacyText || 'null'); } catch (e) { old = null; }
+  if (!old || typeof old !== 'object') return { sizes: out, moved: 0 };
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    if (out[id]) return;
+    var body = Number(old[id]);
+    if (!isFinite(body) || body <= 0) return;
+    var px = sectionSizeClamp(body + SECTION_SIZE_LEGACY_CHROME_PX);
+    if (px) { out[id] = px; moved++; }
+  });
+  return { sizes: out, moved: moved };
+}
+// Carries the old heights over, once per browser: a marker is left so the
+// old key is not read again (a later "Reset layout" must not bring them back).
+function sectionSizeMigrateLegacy() {
+  if (hivePrefs.text(SECTION_SIZE_MIGRATED_KEY)) return 0;
+  var moved = 0, legacy = hivePrefs.text(SECTION_SIZE_LEGACY_KEY);
+  if (legacy) {
+    var carried = sectionSizeFromLegacy(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)), legacy);
+    moved = carried.moved;
+    if (moved) hivePrefs.set(SECTION_SIZE_KEY, { v: SECTION_SIZE_VERSION, sizes: carried.sizes });
+  }
+  hivePrefs.set(SECTION_SIZE_MIGRATED_KEY, '1');
+  return moved;
+}
+(function() {
+  // One section full screen: nothing to size.
+  if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
+  var root = document.documentElement;
+  root.classList.add(SECTION_SIZED_CLASS, SECTION_BOOTING_CLASS);
+  sectionSizeMigrateLegacy();
+  sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)));
+  var boxText = sectionSizeStored(SECTION_BOX_KEY);
+  sectionSizeStyleEl(SECTION_BOX_STYLE_ID).textContent = sectionBoxCSS(sectionBoxParse(boxText), null, sectionBoxNoticesParse(boxText));
 })();
 // Form-factor detection (RFC #22969 S-18): writes <html data-ff> before
 // first paint. Resolve order: ?ff=, the viewer pin (hive.skin.ff.<id>),
@@ -16538,13 +16783,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function collapseAllDashboardSections(){setAllDashboardSectionsCollapsed(true);}
     function exportDashboardLayoutJSON(){dashboardDownloadJSON('hive-dashboard-layout.json',dashboardLayoutSnapshot());showToast('Layout JSON ready to copy','success');}
     function importDashboardLayoutJSON(){var input=document.createElement('input');input.type='file';input.accept='application/json,.json';input.addEventListener('change',function(){var file=input.files&&input.files[0];if(!file)return;var reader=new FileReader();reader.onload=function(){try{var parsed=JSON.parse(String(reader.result||''));var state=dashboardNormalizeSnapshot(parsed);dashboardApplySnapshotState(state);dashboardMarkAppliedLayout('custom','', '', state);showToast('Layout imported','success');}catch(e){showToast('Layout import failed: invalid JSON','error');}};reader.readAsText(file);});input.click();}
-    async function resetDashboardLayout(){var before=dashboardLayoutSnapshot();if(!await hiveConfirm({title:'Reset layout to default?',message:'This clears your working dashboard section order, collapsed sections, hidden sections, sidebar group order and collapsed groups, and saved layout display tweaks on this device. You can undo for a few seconds after reset.',confirmLabel:'Reset layout',danger:true}))return;try{localStorage.removeItem(DASHBOARD_LAYOUT_KEY);localStorage.removeItem(DASHBOARD_HIDDEN_SECTIONS_KEY);dashboardLayoutAllIds().forEach(function(id){localStorage.removeItem(SECTION_LS_PREFIX+id);});dashboardLayoutExtraKeys().forEach(function(k){localStorage.removeItem(k);});}catch(e){}dashboardApplyLayout(dashboardLayoutNormalize(null));dashboardLayoutAllIds().forEach(applySectionCollapse);dashboardApplyHiddenSections();if(typeof navGroupsApplySnapshot==='function')navGroupsApplySnapshot(null,{});if(typeof repaintReposForWidth==='function')repaintReposForWidth();if(typeof renderAgents==='function')renderAgents(((window._lastStatus||{}).agents)||window._lastAgents||[]);if(typeof ocUpdateSidebarAgents==='function')ocUpdateSidebarAgents();dashboardMarkAppliedLayout('default','', '', dashboardLayoutDefaultSnapshot());dashboardLayoutAnnounce('Dashboard layout reset to the default.');showToast('Dashboard layout reset to default','info',{actionLabel:'Undo',autoDismissMs:10000,onAction:function(){dashboardApplySnapshotState(before);dashboardMarkAppliedLayout('custom','', '', before);dashboardLayoutAnnounce('Dashboard layout reset undone.');}});}
+    async function resetDashboardLayout(){var before=dashboardLayoutSnapshot();if(!await hiveConfirm({title:'Reset layout to default?',message:'This clears your working dashboard section order, collapsed sections, hidden sections, sidebar group order and collapsed groups, and saved layout display tweaks on this device. You can undo for a few seconds after reset.',confirmLabel:'Reset layout',danger:true}))return;try{localStorage.removeItem(DASHBOARD_LAYOUT_KEY);localStorage.removeItem(DASHBOARD_HIDDEN_SECTIONS_KEY);dashboardLayoutAllIds().forEach(function(id){localStorage.removeItem(SECTION_LS_PREFIX+id);});dashboardLayoutExtraKeys().forEach(function(k){localStorage.removeItem(k);});}catch(e){}if(typeof sectionSizeResetAll==='function')sectionSizeResetAll();dashboardApplyLayout(dashboardLayoutNormalize(null));dashboardLayoutAllIds().forEach(applySectionCollapse);dashboardApplyHiddenSections();if(typeof navGroupsApplySnapshot==='function')navGroupsApplySnapshot(null,{});if(typeof repaintReposForWidth==='function')repaintReposForWidth();if(typeof renderAgents==='function')renderAgents(((window._lastStatus||{}).agents)||window._lastAgents||[]);if(typeof ocUpdateSidebarAgents==='function')ocUpdateSidebarAgents();dashboardMarkAppliedLayout('default','', '', dashboardLayoutDefaultSnapshot());dashboardLayoutAnnounce('Dashboard layout reset to the default.');showToast('Dashboard layout reset to default','info',{actionLabel:'Undo',autoDismissMs:10000,onAction:function(){dashboardApplySnapshotState(before);dashboardMarkAppliedLayout('custom','', '', before);dashboardLayoutAnnounce('Dashboard layout reset undone.');}});}
     function dashboardIsSectionNode(node){return !!(node&&node.getAttribute&&node.getAttribute('data-dashboard-section'));}
     function dashboardTopAnchor(region){var anchor=document.getElementById(DASHBOARD_LAYOUT_ANCHOR_ID);if(!region||!anchor)return null;if(anchor.parentElement!==region||region.firstElementChild!==anchor)region.insertBefore(anchor,region.firstElementChild||null);return anchor;}
     function dashboardPinNoticeAnchor(region){var anchor=dashboardTopAnchor(region);if(!region||!anchor||!region.children)return;var children=Array.prototype.slice.call(region.children),moved=[];for(var i=0;i<children.length&&children[i]!==anchor;i++){if(dashboardIsSectionNode(children[i]))moved.push(children[i]);}if(!moved.length)return;var ref=anchor.nextElementSibling||null;moved.forEach(function(card){region.insertBefore(card,ref);});dashboardTopAnchor(region);}
     function dashboardFirstSection(region){if(!region)return null;dashboardPinNoticeAnchor(region);var anchor=dashboardTopAnchor(region);if(anchor&&region.children){var after=false,children=Array.prototype.slice.call(region.children);for(var i=0;i<children.length;i++){if(children[i]===anchor){after=true;continue;}if(after&&dashboardIsSectionNode(children[i]))return children[i];}}return region.querySelector(':scope > '+DASHBOARD_LAYOUT_CARD_SELECTOR);}
     function dashboardInsertSection(region,card,before){if(!region||!card)return;dashboardPinNoticeAnchor(region);if(before){var anchor=dashboardTopAnchor(region);if(anchor&&region.children){var children=Array.prototype.slice.call(region.children),anchorIdx=children.indexOf(anchor),beforeIdx=children.indexOf(before);if(anchorIdx>=0&&beforeIdx>=0&&beforeIdx<=anchorIdx)before=dashboardFirstSection(region);}region.insertBefore(card,before);dashboardPinNoticeAnchor(region);return;}var sections=region.querySelectorAll(':scope > '+DASHBOARD_LAYOUT_CARD_SELECTOR);var last=sections.length?sections[sections.length-1]:null;if(last&&last!==card){var siblings=Array.prototype.slice.call(region.children),next=siblings[siblings.indexOf(last)+1]||null;region.insertBefore(card,next);}else region.appendChild(card);dashboardPinNoticeAnchor(region);}
-    function dashboardApplyLayout(layout){var region=dashboardRegionEl('main');if(!region)return;dashboardPinNoticeAnchor(region);var ids=(layout&&layout.main)||[];for(var i=ids.length-1;i>=0;i--){if(dashboardFeatureSectionHidden(ids[i]))continue;var card=dashboardCardEl(ids[i]);if(card)dashboardInsertSection(region,card,dashboardFirstSection(region));}dashboardApplyHiddenSections();dashboardUpdateResetButton();dashboardSortSidebar();}
+    // Every status frame applies the layout again, and re-inserting a section
+    // that is already in place is not free: moving a node resets the scroll
+    // position inside it, so a reader inside a fixed-size section was thrown
+    // back to its top on each refresh (hivecommons/hive#27640). The sections
+    // are only moved when the wanted ones are not already in the wanted
+    // order under the root (a section that is not part of the layout, its
+    // feature off, may sit between them).
+    function dashboardApplyLayout(layout){var region=dashboardRegionEl('main');if(!region)return;dashboardPinNoticeAnchor(region);var ids=(layout&&layout.main)||[];var want=ids.filter(function(id){return !dashboardFeatureSectionHidden(id)&&!!dashboardCardEl(id);});var have=Array.prototype.map.call(region.querySelectorAll(':scope > '+DASHBOARD_LAYOUT_CARD_SELECTOR),function(c){return c.getAttribute('data-dashboard-section');}).filter(function(id){return want.indexOf(id)>=0;});var inPlace=want.length===have.length&&want.every(function(id,i){return id===have[i];});if(!inPlace){for(var i=ids.length-1;i>=0;i--){if(dashboardFeatureSectionHidden(ids[i]))continue;var card=dashboardCardEl(ids[i]);if(card)dashboardInsertSection(region,card,dashboardFirstSection(region));}}dashboardApplyHiddenSections();dashboardUpdateResetButton();dashboardSortSidebar();}
     // Sidebar nav links for layout sections. A link authored inside a named
     // sidebar group other than the Dashboard group (Collaborate, Resources,
     // Intelligence, Admin, Help) belongs to that group: it keeps its place and
@@ -16568,258 +16820,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function dashboardEndDrag(save){if(!dashboardDragState)return;var st=dashboardDragState;dashboardClearIndicator();if(st.ghost&&st.ghost.parentElement)st.ghost.parentElement.removeChild(st.ghost);st.card.classList.remove('dashboard-drag-source');st.grip.setAttribute('aria-pressed','false');if(save&&st.slot&&st.slot.region){dashboardInsertSection(st.slot.region,st.card,st.slot.before);dashboardLayoutWrite();dashboardLayoutAnnounce(dashboardLayoutCardName(st.card)+' moved.');}else{dashboardLayoutAnnounce('Move cancelled.');}dashboardDragState=null;}
     function dashboardRestoreSnapshot(){if(!dashboardKeyboardSnapshot)return;dashboardApplyLayout(dashboardKeyboardSnapshot);dashboardLayoutWrite();dashboardKeyboardSnapshot=dashboardLayoutCurrent();dashboardLayoutAnnounce('Keyboard reorder cancelled.');}
     function dashboardMoveCardByKeyboard(card,key){var current=card.parentElement;if(key==='ArrowUp'){var prev=card.previousElementSibling;while(prev&&!prev.matches(DASHBOARD_LAYOUT_CARD_SELECTOR))prev=prev.previousElementSibling;if(prev)dashboardInsertSection(current,card,prev);}else if(key==='ArrowDown'){var next=card.nextElementSibling;while(next&&!next.matches(DASHBOARD_LAYOUT_CARD_SELECTOR))next=next.nextElementSibling;if(next)dashboardInsertSection(current,next,card);}dashboardLayoutWrite();dashboardLayoutAnnounce(dashboardLayoutCardName(card)+' moved.');}
-    // ── Fixed-height sections with a persisted drag-to-resize bar (#27644) ──
-    // Sections grow and shrink as their data arrives, which moves everything
-    // below them (Safari has no scroll anchoring). Every dashboard section
-    // therefore gets a recommended default height and scrolls inside it, so
-    // data arriving, growing, shrinking or failing never changes the layout
-    // of the page; while a self-rendering section is still empty, a
-    // placeholder of the same size shows in its place. A drag bar on the
-    // bottom edge resizes the section with mouse, touch and keyboard, and
-    // the chosen height is kept per section in localStorage, so it survives
-    // reloads, restarts and upgrades. Section ids an upgrade removes simply
-    // fall back to their recommended default.
-    const SECTION_HEIGHT_LS_KEY = 'hive.dashboard.section-heights';
-    const SECTION_HEIGHT_MIN = 160;
-    const SECTION_HEIGHT_MAX = 2400;
-    const SECTION_HEIGHT_STEP = 40;
-    const SECTION_HEIGHT_DEFAULT = 420;
-    // Recommended default height per section, in px. A section without an
-    // entry uses SECTION_HEIGHT_DEFAULT. The height shapes only the scroll
-    // box, never the data, so it is safe to tune per section.
-    const SECTION_RECOMMENDED_HEIGHTS = {
-      'overview-section': 460,
-      'governor': 440,
-      'runs-section': 380,
-      'pr-throughput-section': 520,
-      'repos-section': 560,
-      'activity-monitor-section': 560,
-      'knowledge-section': 460,
-      'search-section': 420,
-      'inbox-section': 420,
-      'review-queue-section': 480,
-      'advisory-section': 560,
-      'token-panel': 440,
-      'cost-panel': 440,
-      'agents-section': 520,
-      'agent-activity-section': 480,
-      'logs-section': 520,
-    };
-    // The audit log's table is already a fixed-height, resizable scroll box with
-    // its own saved height (hive.audit.panel.height). A second box around it
-    // would nest two scroll areas and two saved heights.
-    const SECTION_HEIGHT_OWN = new Set(['audit-section']);
-    /** Saved section heights: { sectionId: px }, or {} when none are saved. */
-    function sectionHeightsRead() {
-      try {
-        const raw = JSON.parse(localStorage.getItem(SECTION_HEIGHT_LS_KEY) || '{}');
-        return raw && typeof raw === 'object' ? raw : {};
-      } catch (e) { return {}; }
-    }
-    function sectionHeightsWrite(map) {
-      try {
-        if (map && Object.keys(map).length) localStorage.setItem(SECTION_HEIGHT_LS_KEY, JSON.stringify(map));
-        else localStorage.removeItem(SECTION_HEIGHT_LS_KEY);
-      } catch (e) { /* storage unavailable: resizing works, it just won't persist */ }
-    }
-    /** The operator's saved height for a section, or null when absent or invalid. */
-    function sectionHeightSaved(sectionId) {
-      const h = Number(sectionHeightsRead()[sectionId]);
-      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? sectionHeightClamp(h) : null;
-    }
-    /** Recommended default height for a section. */
-    function sectionHeightRecommended(sectionId) {
-      const h = Number(SECTION_RECOMMENDED_HEIGHTS[sectionId]);
-      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? h : SECTION_HEIGHT_DEFAULT;
-    }
-    /** The height a section renders with: the saved choice, else the default. */
-    function sectionHeightFor(sectionId) {
-      const saved = sectionHeightSaved(sectionId);
-      return saved === null ? sectionHeightRecommended(sectionId) : saved;
-    }
-    function sectionHeightClamp(h) {
-      return Math.round(Math.max(SECTION_HEIGHT_MIN, Math.min(SECTION_HEIGHT_MAX, h)));
-    }
-    /** Remember (a height) or forget (null) a section's height. */
-    function sectionHeightSave(sectionId, h) {
-      const map = sectionHeightsRead();
-      if (h === null || h === undefined) delete map[sectionId];
-      else map[sectionId] = sectionHeightClamp(h);
-      sectionHeightsWrite(map);
-    }
-    /** The element that scrolls inside a resizable section: its direct
-     *  .section-body / .dash-card-body, or null when it has none yet
-     *  (governor, token and cost panels render one later). */
-    function sectionScrollBody(section) {
-      const children = Array.from((section && section.children) || []);
-      for (const child of children) {
-        if (!child.classList) continue;
-        if (child.classList.contains('section-body') || child.classList.contains('dash-card-body')) return child;
-        if (child.classList.contains('dash-card')) {
-          for (const inner of Array.from(child.children || [])) {
-            if (inner.classList && inner.classList.contains('dash-card-body')) return inner;
-          }
-        }
-      }
-      return null;
-    }
-    /** Find the section's drag bar, creating it on first use. A renderer that
-     *  re-writes the section detaches the bar, so the same bar is put back and a
-     *  drag in progress takes its pointer again. */
-    function sectionResizeBar(section) {
-      if (!section) return null;
-      for (const child of Array.from(section.children || [])) {
-        if (child.classList && child.classList.contains('section-resize')) return child;
-      }
-      const detached = section._sectionResizeBar;
-      if (detached) {
-        section.appendChild(detached);
-        if (detached._dragPointerId !== undefined) {
-          try {
-            detached.setPointerCapture(detached._dragPointerId);
-            detached.focus({ preventScroll: true });
-          } catch (e) { /* the pointer is already gone */ }
-        }
-        return detached;
-      }
-      if (!document.createElement) return null;
-      const bar = document.createElement('div');
-      section._sectionResizeBar = bar;
-      bar.className = 'section-resize';
-      bar.setAttribute('role', 'separator');
-      bar.setAttribute('aria-orientation', 'horizontal');
-      bar.setAttribute('aria-label', 'Resize ' + section.getAttribute('data-dashboard-section') + ' section height');
-      bar.setAttribute('tabindex', '0');
-      bar.title = 'Drag, or press ↑ / ↓, to resize this section. Double-click to reset.';
-      section.appendChild(bar);
-      return bar;
-    }
-    /** Apply a section's height (saved choice or default) and mirror it on the bar. */
-    function sectionHeightApply(section) {
-      if (!section) return null;
-      const sectionId = section.getAttribute('data-dashboard-section');
-      const h = sectionHeightFor(sectionId);
-      section.style.setProperty('--section-h', h + 'px');
-      const bar = sectionResizeBar(section);
-      if (bar) {
-        bar.setAttribute('aria-valuemin', String(SECTION_HEIGHT_MIN));
-        bar.setAttribute('aria-valuemax', String(SECTION_HEIGHT_MAX));
-        bar.setAttribute('aria-valuenow', String(h));
-      }
-      return h;
-    }
-    /** Drop the saved height and go back to the recommended default. */
-    function sectionHeightReset(section) {
-      if (!section) return;
-      sectionHeightSave(section.getAttribute('data-dashboard-section'), null);
-      sectionHeightApply(section);
-    }
-    /** True when the section holds rendered content; the bar itself does not count. */
-    function sectionHasContent(section) {
-      for (const child of Array.from((section && section.children) || [])) {
-        if (!child.classList || !child.classList.contains('section-resize')) return true;
-      }
-      return false;
-    }
-    /** While a self-rendering section is still empty, hold its height behind
-     *  a placeholder of the same size; drop the placeholder once content arrives. */
-    function sectionLoadingUpdate(section) {
-      if (!section) return;
-      if (sectionScrollBody(section) || sectionHasContent(section)) {
-        section.removeAttribute('data-section-loading');
-        return;
-      }
-      section.setAttribute('data-section-loading', '1');
-    }
-    /** Sections that render their own markup (governor, token and cost
-     *  panels) are re-written by their renderers, which drops the bar and
-     *  replaces the scroll box. A childList observer puts the bar back, scrolls
-     *  the new box to where the reader was, and clears the loading placeholder
-     *  when the first content lands. */
-    function sectionResizeObserve(section) {
-      if (!section || section._sectionResizeObserver || typeof MutationObserver !== 'function') return;
-      let scrollBody = sectionScrollBody(section);
-      let scrollTop = 0;
-      // A detached box reads scrollTop 0, so the position is kept as the reader
-      // scrolls. Scroll events do not bubble, hence the capture listener.
-      section.addEventListener('scroll', function (ev) {
-        if (ev.target === scrollBody) scrollTop = scrollBody.scrollTop;
-      }, true);
-      section._sectionResizeObserver = new MutationObserver(function () {
-        const body = sectionScrollBody(section);
-        if (body !== scrollBody) {
-          scrollBody = body;
-          if (body && scrollTop) body.scrollTop = scrollTop;
-        }
-        sectionResizeWire(section);
-        sectionLoadingUpdate(section);
-      });
-      section._sectionResizeObserver.observe(section, { childList: true });
-    }
-    /** Wire one section's drag bar: mouse, touch and keyboard resizing. */
-    function sectionResizeWire(section) {
-      const bar = sectionResizeBar(section);
-      if (!bar || bar.getAttribute('data-section-resize-wired') === '1') return;
-      bar.setAttribute('data-section-resize-wired', '1');
-      const sectionId = section.getAttribute('data-dashboard-section');
-      let drag = null;
-      const end = (save) => {
-        if (!drag) return;
-        const d = drag;
-        drag = null;
-        bar._dragPointerId = undefined;
-        section.classList.remove('section-resizing');
-        if (save && d.height !== null) sectionHeightSave(sectionId, d.height);
-        else sectionHeightApply(section);
-      };
-      bar.addEventListener('pointerdown', (ev) => {
-        if (ev.button) return;
-        ev.preventDefault();
-        try { bar.focus(); } catch (e) { /* not focusable in every host */ }
-        const body = sectionScrollBody(section) || section;
-        const rect = body.getBoundingClientRect ? body.getBoundingClientRect() : null;
-        drag = { y: ev.clientY, start: rect && rect.height >= SECTION_HEIGHT_MIN ? rect.height : sectionHeightFor(sectionId), height: null };
-        section.classList.add('section-resizing');
-        bar._dragPointerId = ev.pointerId;
-        try { bar.setPointerCapture(ev.pointerId); } catch (e) { /* pointer capture unsupported */ }
-      });
-      bar.addEventListener('pointermove', (ev) => {
-        if (!drag) return;
-        drag.height = sectionHeightClamp(drag.start + (ev.clientY - drag.y));
-        section.style.setProperty('--section-h', drag.height + 'px');
-        bar.setAttribute('aria-valuenow', String(drag.height));
-      });
-      bar.addEventListener('pointerup', () => end(true));
-      bar.addEventListener('pointercancel', () => end(false));
-      bar.addEventListener('dblclick', (ev) => { ev.preventDefault(); sectionHeightReset(section); });
-      bar.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') { end(false); return; }
-        if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
-        ev.preventDefault();
-        const next = sectionHeightClamp(sectionHeightFor(sectionId) + (ev.key === 'ArrowUp' ? SECTION_HEIGHT_STEP : -SECTION_HEIGHT_STEP));
-        sectionHeightSave(sectionId, next);
-        sectionHeightApply(section);
-        if (typeof dashboardLayoutAnnounce === 'function') dashboardLayoutAnnounce(sectionId + ' section height ' + next + ' pixels.');
-      });
-    }
-    /** Make every dashboard section fixed-height and resizable (#27644), except
-     *  the ones that manage their own height. */
-    function initSectionResize() {
-      const sections = document.querySelectorAll('[data-dashboard-section]');
-      Array.prototype.forEach.call(sections, function (section) {
-        if (!section.getAttribute || SECTION_HEIGHT_OWN.has(section.getAttribute('data-dashboard-section'))) return;
-        if (section.getAttribute('data-section-resizable') !== '1') {
-          section.setAttribute('data-section-resizable', '1');
-          sectionHeightApply(section);
-          sectionLoadingUpdate(section);
-          // A section without a body yet renders itself later; keep its bar
-          // alive across the re-writes its renderer does.
-          if (!sectionScrollBody(section)) sectionResizeObserve(section);
-        }
-        sectionResizeWire(section);
-      });
-    }
-    function initDashboardSectionLayout(){dashboardEnsureSections();initializeDashboardSectionCards();initSectionResize();dashboardApplyLayout(dashboardLayoutNormalize(dashboardLayoutRead()));var root=dashboardRegionEl('main');if(!root)return;root.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){ev.preventDefault();ev.stopPropagation();}},true);root.addEventListener('pointerdown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardStartDrag(ev,grip);});root.addEventListener('pointermove',function(ev){if(dashboardDragState){ev.preventDefault();dashboardDragMove(ev);}});root.addEventListener('pointerup',function(ev){if(dashboardDragState){ev.preventDefault();dashboardEndDrag(true);}});root.addEventListener('pointercancel',function(){dashboardEndDrag(false);});root.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(!grip)return;var key=ev.key,card=grip.closest(DASHBOARD_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','false');dashboardLayoutAnnounce('Dropped '+dashboardLayoutCardName(card)+'.');}else{dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardLayoutAnnounce('Picked up '+dashboardLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();dashboardRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'){ev.preventDefault();if(!dashboardKeyboardSnapshot)dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardMoveCardByKeyboard(card,key);}});root.addEventListener('focusin',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardKeyboardSnapshot=dashboardLayoutCurrent();});root.addEventListener('focusout',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){dashboardKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');}});dashboardUpdateResetButton();initDashboardSidebarLayoutControls();}
+    function initDashboardSectionLayout(){dashboardEnsureSections();initializeDashboardSectionCards();dashboardApplyLayout(dashboardLayoutNormalize(dashboardLayoutRead()));var root=dashboardRegionEl('main');if(!root)return;root.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){ev.preventDefault();ev.stopPropagation();}},true);root.addEventListener('pointerdown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardStartDrag(ev,grip);});root.addEventListener('pointermove',function(ev){if(dashboardDragState){ev.preventDefault();dashboardDragMove(ev);}});root.addEventListener('pointerup',function(ev){if(dashboardDragState){ev.preventDefault();dashboardEndDrag(true);}});root.addEventListener('pointercancel',function(){dashboardEndDrag(false);});root.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(!grip)return;var key=ev.key,card=grip.closest(DASHBOARD_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','false');dashboardLayoutAnnounce('Dropped '+dashboardLayoutCardName(card)+'.');}else{dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardLayoutAnnounce('Picked up '+dashboardLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();dashboardRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'){ev.preventDefault();if(!dashboardKeyboardSnapshot)dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardMoveCardByKeyboard(card,key);}});root.addEventListener('focusin',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardKeyboardSnapshot=dashboardLayoutCurrent();});root.addEventListener('focusout',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){dashboardKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');}});dashboardUpdateResetButton();initDashboardSidebarLayoutControls();}
     function initDashboardSidebarLayoutControls(){var group=document.getElementById(DASHBOARD_SIDEBAR_HOME_ID);if(!group||group.dataset.dashboardNavLayoutControls==='1')return;group.dataset.dashboardNavLayoutControls='1';var dragged=null;function clear(){group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});group.querySelectorAll('.oc-nav-item.dragging').forEach(function(el){el.classList.remove('dragging');});group.querySelectorAll('.oc-nav-drag-handle[aria-pressed="true"]').forEach(function(el){el.setAttribute('aria-pressed','false');});dragged=null;}function targetFor(y){var items=dashboardSidebarNavItems().filter(function(item){return item!==dragged;});var best=null,dist=Infinity;items.forEach(function(item){var rect=item.getBoundingClientRect(),mid=rect.top+rect.height/2,d=Math.abs(y-mid);if(d<dist){dist=d;best={item:item,after:y>mid};}});return best;}group.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(grip){ev.preventDefault();ev.stopPropagation();}},true);group.addEventListener('dragstart',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip)return;dragged=grip.closest('.oc-nav-item[data-section]');if(!dragged)return;dragged.classList.add('dragging');grip.setAttribute('aria-pressed','true');ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged.getAttribute('data-section')||'');});group.addEventListener('dragover',function(ev){if(!dragged)return;ev.preventDefault();ev.dataTransfer.dropEffect='move';group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});var t=targetFor(ev.clientY),indicator=document.createElement('div');indicator.className='oc-drop-indicator';if(t){if(t.after)t.item.after(indicator);else t.item.before(indicator);}else group.appendChild(indicator);});group.addEventListener('drop',function(ev){if(!dragged)return;ev.preventDefault();var t=targetFor(ev.clientY);if(t){if(t.after)t.item.after(dragged);else t.item.before(dragged);}else group.appendChild(dragged);dashboardApplyOrderFromSidebar();clear();});group.addEventListener('dragend',clear);group.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip||!ev.altKey||(ev.key!=='ArrowUp'&&ev.key!=='ArrowDown'))return;var item=grip.closest('.oc-nav-item[data-section]');if(!item)return;ev.preventDefault();if(ev.key==='ArrowUp'){var prev=item.previousElementSibling;while(prev&&!(prev.matches&&prev.matches('.oc-nav-item[data-section]')))prev=prev.previousElementSibling;if(prev)group.insertBefore(item,prev);}else{var next=item.nextElementSibling;while(next&&!(next.matches&&next.matches('.oc-nav-item[data-section]')))next=next.nextElementSibling;if(next)group.insertBefore(next,item);}dashboardApplyOrderFromSidebar();var nextGrip=item.querySelector('[data-nav-order-grip="dashboard"]');if(nextGrip)nextGrip.focus();});}
     document.addEventListener('DOMContentLoaded', initDashboardSectionLayout);
 
@@ -20312,6 +20313,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return shown;
     }
 
+    // The chip that is on, '' when none: the All agents tree applies it to
+    // its ClankeR rows too (hivecommons/hive#27652).
+    function agentQueueEffectActiveFilter() {
+      return _agentQueueEffectFilter;
+    }
+
     function agentQueueEffectRenderChips(agents, clankerAgents) {
       const row = document.getElementById('oc-agent-qe-chips');
       if (row) row.innerHTML = agentQueueEffectChipsHTML(agents, clankerAgents);
@@ -20843,6 +20850,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return closest;
       };
 
+      // The tree element outlives its rows (they are redrawn on every roster
+      // poll), so its own two listeners are added once: adding them on every
+      // redraw left two more on the tree each time, for the life of the tab
+      // (measured: about 24 a minute, hivecommons/hive#27640).
+      if (tree.dataset.dragListeners === '1') return;
+      tree.dataset.dragListeners = '1';
       tree.addEventListener('dragover', e => {
         if (!_sidebarDragAgent && !_sidebarDragGroup) return;
         e.preventDefault();
@@ -21030,6 +21043,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // interval, while a status payload is only as new as the last status
     // answer this tab received (hivecommons/hive#26140). A hub without the
     // roster route leaves the two older channels in charge.
+    // The task-driven sessions (connections that declared no role) travel the
+    // same three channels as the role rows, in the same order of trust: the
+    // live roster once it has answered WITH the list, then the explicit
+    // assignment from a status render or the fast frame, then the snapshot.
+    // A hub whose roster answer has no task list (an older hub) leaves the
+    // status channels in charge (hivecommons/hive#27652).
+    function _sidebarClankerTaskAgents() {
+      const live = typeof clankerRosterTaskAgents === 'function' ? clankerRosterTaskAgents(_clankerRoster) : null;
+      if (live) return live;
+      if (Array.isArray(window._lastClankerTaskAgents)) return window._lastClankerTaskAgents;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerTaskAgents) ? status.clankerTaskAgents : [];
+    }
+
     function _sidebarClankerAgents() {
       const live = typeof clankerRosterAgents === 'function' ? clankerRosterAgents(_clankerRoster) : null;
       if (live) return live;
@@ -21077,7 +21104,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // agents is null until the first answer. receivedAtMs and failedAtMs are
     // this tab's clock; generatedAtMs is the hub's, and only ever compared
     // with the hub's own row times.
-    const _clankerRoster = { agents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
+    const _clankerRoster = { agents: null, taskAgents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
 
     // The roster's rows, or null while the status channels are still the
     // source (no answer yet, or a hub that does not serve the route).
@@ -21086,8 +21113,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return state.agents;
     }
 
+    // The roster's task-driven rows, or null when the roster is not their
+    // source: no answer yet, or a hub whose answer does not carry the list.
+    function clankerRosterTaskAgents(state) {
+      if (!state || state.unsupported || !Array.isArray(state.agents) || !Array.isArray(state.taskAgents)) return null;
+      return state.taskAgents;
+    }
+
     function clankerRosterNoteSuccess(state, payload, nowMs) {
       state.agents = Array.isArray(payload && payload.agents) ? payload.agents : [];
+      state.taskAgents = Array.isArray(payload && payload.task_agents) ? payload.task_agents : null;
       const generated = Date.parse(String((payload && payload.generated_at) || ''));
       state.generatedAtMs = isNaN(generated) ? nowMs : generated;
       state.receivedAtMs = nowMs;
@@ -21315,6 +21350,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
       const since = String((instance && instance.since) || '');
       const transport = String((instance && instance.transport) || 'relay');
+      // The client behind a task-driven session, when the hub named it: the
+      // CLI the relay drives and the relay's own release.
+      const cliBackend = String((instance && instance.cliBackend) || '');
+      const relayVersion = String((instance && instance.relayVersion) || '');
+      const client = (cliBackend ? ' · ' + cliBackend : '') + (relayVersion ? ' · relay ' + relayVersion : '');
       const rawItems = Array.isArray(instance && instance.items) ? instance.items : [];
       // The hub's one word for the instance (reviewing, delivering, claiming,
       // connecting, ...) is what the row prints. With a single item it
@@ -21345,7 +21385,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return (rowState
         ? '<div class="oc-clanker-instance" data-clanker-state="' + esc(rowState) + '">'
         : '<div class="oc-clanker-instance">') +
-        '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
+        '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '') + client) + '">' + esc(id) + '</span>' +
         transportBadge +
         unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
@@ -21409,6 +21449,498 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function ocClankerBlock(el) { return ocClankerRunnerAuthAction(el, 'block'); }
 
+    // agent tree helpers begin
+    // ── "All agents" as a tree (hivecommons/hive#27652) ────────────────────
+    // All agents (total)
+    //   Hive agents (n)          the hive's own agents, rows as before
+    //   ClankeRs as agents (n)   instances that declared a role
+    //     <face> login (n)       one heading per person, rows as before
+    //   ClankeRs with tasks (n)  sessions that declared no role
+    //     <face> login (n)       one heading per person, the same row
+    //
+    // Every heading is a disclosure button (aria-expanded, aria-controls),
+    // like the person+role rows it now sits above. What is folded is saved
+    // through agentTreeFoldsRead / agentTreeFoldSave below. A
+    // folded person contributes no row markup, so a person running dozens of
+    // instances costs one heading until somebody opens it. Under an open
+    // person the rows are exactly the rows the flat list had.
+    const AGENT_TREE_SECTION_HIVE = 'hive';
+    const AGENT_TREE_SECTION_ROLE = 'role';
+    const AGENT_TREE_SECTION_TASK = 'task';
+    const AGENT_TREE_SECTION_LABELS = { hive: 'Hive agents', role: 'ClankeRs as agents', task: 'ClankeRs with tasks' };
+    // A person with more live instances than this starts folded.
+    const AGENT_TREE_USER_FOLD_OVER = 12;
+    const AGENT_TREE_PERSIST_PREFIX = 'agent-tree:';
+    // What a task-driven session shows where a role row shows its role.
+    const CLANKER_TASK_ROLE = 'task';
+    // A task-driven session takes queued work and finishes it, so the
+    // Drainers chip keeps it and the Producers and Checkers chips hide it.
+    // Drain mode holds producers only, so the Paused chip never lists one.
+    const CLANKER_TASK_QUEUE_EFFECT = 'resolves';
+    // The patch path of the hive rows, whose elements carry drag handlers.
+    const AGENT_TREE_HIVE_ROWS_PATH = 's:hive/body/rows';
+    const AGENT_TREE_HEADER_SELECTOR = '.oc-agent-section-header, .oc-agent-user-header, .oc-clanker-group-header';
+    const AGENT_TREE_FOCUS_ATTRS = ['data-agent-tree-node', 'data-clanker-group'];
+
+    // A task-driven row's own keys. CLANKER_TASK_ROLE is only the word shown
+    // where a role row shows its role: a hive may well have a real role
+    // named "task", and "task:<login>" would then name both that person's
+    // role row and their task sessions (one saved fold, one element id and
+    // one data key for two rows). So a task row is never keyed by that word:
+    // its saved fold, its element id and its data attribute each have a
+    // name of their own that no (role, login) pair can produce, whatever the
+    // role is called.
+    const CLANKER_TASK_PERSIST_PREFIX = 'clanker-task:';
+    const CLANKER_TASK_DOM_PREFIX = 'oc-clanker-task-instances-';
+    const CLANKER_TASK_DATA_ATTR = 'data-clanker-task';
+    function clankerTaskPersistKey(login) {
+      return CLANKER_TASK_PERSIST_PREFIX + String(login || '');
+    }
+    function clankerTaskDomKey(login) {
+      return CLANKER_TASK_DOM_PREFIX + String(login || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    // Task-driven sessions as the role row reads them: the hub sends an empty
+    // role, the row shows CLANKER_TASK_ROLE in that slot.
+    function agentTreeTaskRows(list) {
+      return (Array.isArray(list) ? list : []).map(function(a) {
+        return Object.assign({}, a, { role: CLANKER_TASK_ROLE, taskDriven: true, effect: CLANKER_TASK_QUEUE_EFFECT });
+      });
+    }
+
+    // One entry per person: the hive owner first, then the most instances,
+    // then the login. Logins differing only in case are one person.
+    function agentTreeUsers(rows, ownerLogin) {
+      const byKey = {};
+      const order = [];
+      (Array.isArray(rows) ? rows : []).forEach(function(a) {
+        const login = String((a && a.login) || '');
+        const key = login.toLowerCase();
+        if (!byKey[key]) { byKey[key] = { login: login, key: key, count: 0, rows: [] }; order.push(key); }
+        byKey[key].rows.push(a);
+        byKey[key].count++;
+      });
+      const owner = String(ownerLogin || '').toLowerCase();
+      return order.map(function(key) { return byKey[key]; }).sort(function(x, y) {
+        const xo = owner && x.key === owner ? 0 : 1;
+        const yo = owner && y.key === owner ? 0 : 1;
+        if (xo !== yo) return xo - yo;
+        if (x.count !== y.count) return y.count - x.count;
+        return x.key < y.key ? -1 : (x.key > y.key ? 1 : 0);
+      });
+    }
+
+    function agentTreeSectionKey(section) {
+      return AGENT_TREE_PERSIST_PREFIX + 'section:' + String(section || '');
+    }
+
+    function agentTreeUserKey(section, login) {
+      return AGENT_TREE_PERSIST_PREFIX + 'user:' + String(section || '') + ':' + String(login || '').toLowerCase();
+    }
+
+    // ── Fold persistence: the ONE place the tree's folded state is stored ──
+    // Two functions and one key. The state is a dashboard preference of this
+    // browser, kept through hivePrefs (js/dashboard-prefs.js) beside the
+    // section sizes, so it survives reloads and hive restarts on this browser
+    // profile and storage that is denied or full never throws. To keep it
+    // somewhere else (a per-user store on the hive), replace the bodies of
+    // these two functions and nothing else.
+    const AGENT_TREE_FOLDS_STORAGE_KEY = 'hive.dashboard.agentTreeFolds';
+    const AGENT_TREE_FOLDS_VERSION = 1;
+    // Where the first build of the tree kept its folds: inside the object the
+    // menu's other folds use. Read for one release so nobody's tree springs
+    // back open on the upgrade, never written; the first fold saved after the
+    // upgrade carries the old choices into the new key.
+    const AGENT_TREE_FOLDS_LEGACY_KEY = 'hive-sidebar-collapsed';
+
+    // Every saved fold: { "<node key>": true when folded, false when open }.
+    // A choice in the new key wins over the same heading in the old one.
+    function agentTreeFoldsRead() {
+      const folds = {};
+      const take = from => {
+        if (!from || typeof from !== 'object') return;
+        Object.keys(from).forEach(key => {
+          if (key.indexOf(AGENT_TREE_PERSIST_PREFIX) === 0) folds[key] = from[key] === true;
+        });
+      };
+      take(hivePrefs.get(AGENT_TREE_FOLDS_LEGACY_KEY, null));
+      const stored = hivePrefs.get(AGENT_TREE_FOLDS_STORAGE_KEY, null);
+      if (stored && typeof stored === 'object' && stored.v === AGENT_TREE_FOLDS_VERSION) take(stored.folds);
+      return folds;
+    }
+
+    // Saves one heading's state and returns every saved fold.
+    function agentTreeFoldSave(key, collapsed) {
+      const folds = agentTreeFoldsRead();
+      folds[String(key)] = !!collapsed;
+      hivePrefs.set(AGENT_TREE_FOLDS_STORAGE_KEY, { v: AGENT_TREE_FOLDS_VERSION, folds: folds });
+      return folds;
+    }
+
+    // A saved choice wins; without one the heading takes its default.
+    function agentTreeNodeCollapsed(saved, key, byDefault) {
+      if (saved && typeof saved === 'object' && key in saved) return saved[key] === true;
+      return !!byDefault;
+    }
+
+    // The tree as data: counts, order and what is folded. input.matches is
+    // the active chip filter as a predicate (null when no chip is on); a
+    // heading then reports how many of its rows the chip keeps, and a person
+    // with none is left out. Counts are instances, never people.
+    function agentTreeModel(input) {
+      const saved = (input && input.saved) || {};
+      const matches = input && typeof input.matches === 'function' ? input.matches : null;
+      const agents = Array.isArray(input && input.agents) ? input.agents : [];
+      const hiveKey = agentTreeSectionKey(AGENT_TREE_SECTION_HIVE);
+      const sections = [{
+        id: AGENT_TREE_SECTION_HIVE, label: AGENT_TREE_SECTION_LABELS.hive,
+        count: agents.length, shown: matches ? agents.filter(matches).length : agents.length,
+        filtered: !!matches, people: 0, persistKey: hiveKey,
+        collapsed: agentTreeNodeCollapsed(saved, hiveKey, false), users: [],
+      }];
+      let total = agents.length;
+      [[AGENT_TREE_SECTION_ROLE, input && input.roleRows], [AGENT_TREE_SECTION_TASK, input && input.taskRows]].forEach(function(pair) {
+        const id = pair[0];
+        const rows = Array.isArray(pair[1]) ? pair[1] : [];
+        const everyone = agentTreeUsers(rows, input && input.ownerLogin);
+        let shown = 0;
+        const users = [];
+        everyone.forEach(function(u) {
+          const kept = matches ? u.rows.filter(matches) : u.rows;
+          if (matches && !kept.length) return;
+          shown += kept.length;
+          const persistKey = agentTreeUserKey(id, u.login);
+          users.push({
+            login: u.login, key: u.key, count: u.count, shown: kept.length, filtered: !!matches, rows: kept,
+            persistKey: persistKey,
+            collapsed: agentTreeNodeCollapsed(saved, persistKey, u.count > AGENT_TREE_USER_FOLD_OVER),
+          });
+        });
+        const sectionKey = agentTreeSectionKey(id);
+        sections.push({
+          id: id, label: AGENT_TREE_SECTION_LABELS[id], count: rows.length, shown: shown, filtered: !!matches,
+          people: everyone.length, persistKey: sectionKey,
+          collapsed: agentTreeNodeCollapsed(saved, sectionKey, false), users: users,
+        });
+        total += rows.length;
+      });
+      return { total: total, sections: sections };
+    }
+
+    // "51", or "30 of 51" while a chip is hiding some of the rows.
+    function agentTreeCountText(node) {
+      const count = Number((node && node.count) || 0);
+      const shown = Number((node && node.shown) || 0);
+      return node && node.filtered && shown !== count ? shown + ' of ' + count : String(count);
+    }
+
+    // What each section's number counts, said on its hover, with the pool's
+    // own figure beside it where the two are counted differently.
+    function agentTreeSectionTip(section, pool) {
+      const n = Number((section && section.count) || 0);
+      const people = Number((section && section.people) || 0);
+      const from = ' from ' + people + (people === 1 ? ' person' : ' people');
+      if (!section || section.id === AGENT_TREE_SECTION_HIVE) {
+        return n + (n === 1 ? ' agent' : ' agents') + ' the hive runs itself, including configured agents that are turned off.';
+      }
+      if (section.id === AGENT_TREE_SECTION_ROLE) {
+        return n + ' live ' + (n === 1 ? 'instance' : 'instances') + from + ' that connected with a role.' +
+          '\nLive means a relay whose heartbeat is current, or an external worker whose presence heartbeat has not lapsed.' +
+          '\nThe contributor pool counts relay connections only, and keeps counting one after its heartbeat stops, so its per-role figures can differ.';
+      }
+      const byRole = (pool && pool.by_role) || {};
+      const poolCount = byRole['task-driven'];
+      return n + ' live ' + (n === 1 ? 'session' : 'sessions') + from + ' that connected without a role and take whatever task the hive offers.' +
+        '\nLive means a signed-in relay whose heartbeat is current.' +
+        (typeof poolCount === 'number'
+          ? '\nThe contributor pool counts ' + poolCount + ' task-driven ' + (poolCount === 1 ? 'connection' : 'connections') +
+            ': every connection with no role, including one whose heartbeat has stopped or that has not signed in.'
+          : '');
+    }
+
+    // The total's hover: the three parts, and how it differs from the
+    // "contributors active" figure, which counts people.
+    function agentTreeTotalTip(hive, role, task, pool) {
+      const active = pool && typeof pool.active === 'number' ? pool.active : null;
+      const window_ = pool && pool.presence_window ? String(pool.presence_window) : '';
+      return hive + ' hive agents + ' + role + ' ClankeR role instances + ' + task + ' ClankeR task sessions.' +
+        '\nThese are instances, not people.' +
+        (active === null ? '' : ' "Contributors active" (' + active + ') counts people seen' + (window_ ? ' in the last ' + window_ : ' recently') + '.');
+    }
+
+    function _agentTreeDisclosure(cls, persistKey, collapsed, bodyId, tip, tier, inner) {
+      return '<button type="button" class="' + cls + (collapsed ? ' collapsed' : '') + '"' +
+        ' data-action="ocToggleAgentTreeNode"' +
+        ' data-agent-tree-node="' + esc(persistKey) + '"' +
+        ' data-ux-tier="' + esc(tier) + '"' +
+        ' aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
+        ' aria-controls="' + esc(bodyId) + '"' +
+        ' title="' + esc(tip) + '">' +
+        '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' + inner + '</button>';
+    }
+
+    // One section as patch nodes: its heading and its body. A folded section
+    // builds no body rows unless keepBuilt says its rows must stay in the
+    // DOM (the hive rows: drag ordering and the agent selection read them).
+    function agentTreeSectionNode(section, bodyNodes, tip, keepBuilt) {
+      const bodyId = 'oc-agent-section-' + section.id;
+      const collapsed = !!section.collapsed;
+      return {
+        key: 's:' + section.id,
+        open: '<div class="oc-agent-section" data-agent-section="' + esc(section.id) + '">',
+        close: '</div>',
+        children: [
+          {
+            key: 'head',
+            html: _agentTreeDisclosure('oc-agent-section-header', section.persistKey, collapsed, bodyId, tip, 'beginner',
+              '<span class="oc-nav-text">' + esc(section.label) + '</span>' +
+              '<span class="oc-tree-count">(' + esc(agentTreeCountText(section)) + ')</span>'),
+          },
+          {
+            key: 'body',
+            open: '<div class="oc-agent-section-body' + (collapsed ? ' collapsed' : '') + '" id="' + esc(bodyId) + '"' +
+              ' role="group" aria-label="' + esc(section.label) + '">',
+            close: '</div>',
+            children: collapsed && !keepBuilt ? [] : (bodyNodes || []),
+          },
+        ],
+      };
+    }
+
+    // What a folded person heading says on hover, so the fold loses nothing
+    // an operator needs at a glance: the roles and how many of each, or how
+    // many of the sessions hold an item.
+    function agentTreeUserTip(section, user) {
+      const n = Number(user.count || 0);
+      const login = user.login || 'unknown';
+      if (section.id === AGENT_TREE_SECTION_TASK) {
+        const busy = (user.rows || []).filter(function(a) { return a && Array.isArray(a.items) && a.items.length > 0; }).length;
+        return login + ': ' + n + ' live ' + (n === 1 ? 'session' : 'sessions') + ' with no role, ' + busy + ' holding an item now.';
+      }
+      const byRole = {};
+      const order = [];
+      (user.rows || []).forEach(function(a) {
+        const role = String((a && a.role) || '');
+        if (!byRole[role]) { byRole[role] = 0; order.push(role); }
+        byRole[role]++;
+      });
+      order.sort(function(x, y) { return byRole[y] - byRole[x] || (x < y ? -1 : (x > y ? 1 : 0)); });
+      return login + ': ' + n + ' live ' + (n === 1 ? 'instance' : 'instances') + '.' +
+        (order.length ? '\n' + order.map(function(role) { return role + (byRole[role] > 1 ? ' ×' + byRole[role] : ''); }).join(', ') : '');
+    }
+
+    // One person as patch nodes: the heading (face, login, count) and the
+    // rows under it. rowNodes is empty for a folded person.
+    function agentTreeUserNode(section, user, rowNodes) {
+      const login = String(user.login || '');
+      const bodyId = ('oc-agent-user-' + section.id + '-' + user.key).replace(/[^A-Za-z0-9_-]/g, '_');
+      const collapsed = !!user.collapsed;
+      // The same face the rows use: the GitHub avatar of the login through
+      // the shared helpers, the robot glyph when there is no login.
+      const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+        ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
+        : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+      return {
+        key: 'u:' + user.key,
+        open: '<div class="oc-agent-user" data-agent-user="' + esc(login) + '">',
+        close: '</div>',
+        children: [
+          {
+            key: 'head',
+            html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
+              agentTreeUserTip(section, user), 'intermediate',
+              face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
+              '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
+          },
+          {
+            key: 'body',
+            open: '<div class="oc-agent-user-body' + (collapsed ? ' collapsed' : '') + '" id="' + esc(bodyId) + '"' +
+              ' role="group" aria-label="' + esc((login || 'unknown') + ', ' + section.label) + '">',
+            close: '</div>',
+            children: collapsed ? [] : (rowNodes || []),
+          },
+        ],
+      };
+    }
+
+    // ── Applying the tree without rebuilding it ────────────────────────────
+    // A patch node is a leaf { key, html } (one whole element) or a branch
+    // { key, open, close, children }. Each poll the menu is described again
+    // as such nodes and laid over the elements already there: an element
+    // whose markup did not change is left alone, so a row keeps its hover,
+    // its focus and its place, and the menu's scroll position is never
+    // reset. Only what changed is replaced, added or removed.
+    function agentTreeNodeHTML(node) {
+      if (!node) return '';
+      return Array.isArray(node.children)
+        ? node.open + node.children.map(agentTreeNodeHTML).join('') + node.close
+        : String(node.html || '');
+    }
+
+    function _agentTreeElement(html) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      return tpl.content.firstElementChild;
+    }
+
+    function _agentTreePatch(parent, nodes, path, stats) {
+      const have = {};
+      Array.prototype.slice.call(parent.children).forEach(function(el) {
+        // Anything the tree did not put there (or a duplicate) goes.
+        if (typeof el._ocKey === 'string' && !have[el._ocKey]) have[el._ocKey] = el;
+        else parent.removeChild(el);
+      });
+      let cursor = parent.firstElementChild;
+      (nodes || []).forEach(function(node) {
+        if (!node) return;
+        const branch = Array.isArray(node.children);
+        const src = branch ? node.open + node.close : String(node.html || '');
+        const at = path ? path + '/' + node.key : String(node.key);
+        let el = have[node.key];
+        delete have[node.key];
+        if (!el) {
+          el = _agentTreeElement(src);
+          if (!el) return;
+          stats.created++;
+          stats.touched.push(at);
+        } else if (el._ocSrc !== src) {
+          const next = _agentTreeElement(src);
+          if (!next) return;
+          // A branch whose own tag changed keeps its children: they are
+          // patched below, not rebuilt.
+          if (branch && el._ocBranch) { while (el.firstChild) next.appendChild(el.firstChild); }
+          else stats.touched.push(at);
+          if (el === cursor) cursor = next;
+          parent.replaceChild(next, el);
+          el = next;
+          stats.replaced++;
+        } else {
+          stats.kept++;
+        }
+        el._ocKey = String(node.key);
+        el._ocSrc = src;
+        el._ocBranch = branch;
+        if (el !== cursor) parent.insertBefore(el, cursor || null);
+        else cursor = cursor.nextElementSibling;
+        if (branch) _agentTreePatch(el, node.children, at, stats);
+      });
+      Object.keys(have).forEach(function(key) {
+        parent.removeChild(have[key]);
+        stats.removed++;
+      });
+    }
+
+    // The heading that has the keyboard focus, named by the attribute that
+    // survives a replaced element.
+    function _agentTreeFocusKey(tree) {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (!active || typeof active.getAttribute !== 'function' || typeof tree.contains !== 'function' || !tree.contains(active)) return null;
+      for (const attr of AGENT_TREE_FOCUS_ATTRS) {
+        const value = active.getAttribute(attr);
+        if (value) return { attr: attr, value: value };
+      }
+      return null;
+    }
+
+    function _agentTreeRestoreFocus(tree, focusKey) {
+      const active = document.activeElement;
+      if (active && active !== document.body && tree.contains(active)) return;
+      const candidates = tree.querySelectorAll('[' + focusKey.attr + ']');
+      for (const el of candidates) {
+        if (el.getAttribute(focusKey.attr) !== focusKey.value) continue;
+        // preventScroll: giving the focus back must never move the page.
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+        return;
+      }
+    }
+
+    // Lays nodes over the tree's current elements. Returns what it did:
+    // touched lists the patch paths of leaves that were built or rebuilt.
+    // Without a DOM to patch (no template element) the markup is written
+    // whole, which is also what a first paint amounts to.
+    function agentTreeApply(tree, nodes) {
+      const stats = { whole: false, created: 0, replaced: 0, kept: 0, removed: 0, touched: [] };
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function' || typeof tree.insertBefore !== 'function') {
+        tree.innerHTML = (nodes || []).map(agentTreeNodeHTML).join('');
+        stats.whole = true;
+        return stats;
+      }
+      const focusKey = _agentTreeFocusKey(tree);
+      _agentTreePatch(tree, nodes, '', stats);
+      if (focusKey) _agentTreeRestoreFocus(tree, focusKey);
+      return stats;
+    }
+
+    // Fold or open one heading of the tree and remember the choice. The new
+    // state is the opposite of what the heading shows, whatever its default
+    // was, so the saved value is always explicit.
+    function ocToggleAgentTreeNode(el) {
+      if (!el) return;
+      const key = String((el.dataset && el.dataset.agentTreeNode) || '');
+      if (!key) return;
+      agentTreeFoldSave(key, el.getAttribute('aria-expanded') === 'true');
+      if (typeof ocUpdateSidebarAgents === 'function') ocUpdateSidebarAgents();
+    }
+
+    // The heading one level up: a person for a role row, a section for a
+    // person.
+    function _agentTreeParentHeader(el) {
+      if (!el || typeof el.closest !== 'function') return null;
+      if (el.matches('.oc-clanker-group-header')) {
+        const user = el.closest('.oc-agent-user');
+        return user ? user.querySelector('.oc-agent-user-header') : null;
+      }
+      if (el.matches('.oc-agent-user-header')) {
+        const section = el.closest('.oc-agent-section');
+        return section ? section.querySelector('.oc-agent-section-header') : null;
+      }
+      return null;
+    }
+
+    // Arrow keys on a heading: up and down move between the visible
+    // headings, right opens (or steps in), left folds (or steps out), Home
+    // and End go to the first and last. Enter and Space already toggle,
+    // because every heading is a button.
+    function agentTreeKeydown(tree, e) {
+      const target = e && e.target;
+      if (!target || typeof target.matches !== 'function' || !target.matches(AGENT_TREE_HEADER_SELECTOR)) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const headers = Array.prototype.filter.call(tree.querySelectorAll(AGENT_TREE_HEADER_SELECTOR), function(el) {
+        return el.offsetParent !== null;
+      });
+      const at = headers.indexOf(target);
+      const open = target.getAttribute('aria-expanded') === 'true';
+      let to = null;
+      if (e.key === 'ArrowDown') to = headers[at + 1] || null;
+      else if (e.key === 'ArrowUp') to = at > 0 ? headers[at - 1] : null;
+      else if (e.key === 'Home') to = headers[0] || null;
+      else if (e.key === 'End') to = headers[headers.length - 1] || null;
+      else if (e.key === 'ArrowRight') { if (open) to = headers[at + 1] || null; else target.click(); }
+      else if (e.key === 'ArrowLeft') { if (open) target.click(); else to = _agentTreeParentHeader(target); }
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (to && to !== target) to.focus();
+    }
+
+    // Bound once per tree element: the listeners sit on the tree, not on
+    // rows, so rows can come and go without leaving handlers behind.
+    function agentTreeBindKeys(tree) {
+      if (!tree || tree._ocTreeKeysBound || typeof tree.addEventListener !== 'function') return;
+      tree._ocTreeKeysBound = true;
+      tree.addEventListener('keydown', function(e) { agentTreeKeydown(tree, e); });
+      // A drag moves hive rows by hand. If the saved layout then turns out
+      // unchanged the markup is unchanged too, so mark the rows for a
+      // rebuild; the next render puts them back where the layout says.
+      const rebuildHiveRows = function() {
+        const rows = tree.querySelector('.oc-agent-hive-rows');
+        if (rows) rows._ocSrc = null;
+      };
+      tree.addEventListener('drop', rebuildHiveRows);
+      tree.addEventListener('dragend', rebuildHiveRows);
+    }
+    // agent tree helpers end
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -21419,8 +21951,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const doctorKeys = new Set(_sidebarDoctors().map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
       const clankerAgents = _sidebarClankerAgents()
         .filter(function(a) { return !doctorKeys.has(String((a && a.role) || '') + ':' + String((a && a.login) || '')); });
+      // Task-driven sessions declared no role, so they are never doctors. Each
+      // is drawn with the role row, with CLANKER_TASK_ROLE where the role goes.
+      const taskAgents = agentTreeTaskRows(_sidebarClankerTaskAgents());
       const count = document.getElementById('oc-agent-tree-count');
-      if (count) count.textContent = '(' + (agents.length + clankerAgents.length) + ')';
+      if (count) {
+        count.textContent = '(' + (agents.length + clankerAgents.length + taskAgents.length) + ')';
+        count.title = agentTreeTotalTip(agents.length, clankerAgents.length, taskAgents.length, (window._lastStatus || {}).contributorPool);
+      }
       const agentMap = {};
       agents.forEach(a => { agentMap[a.name] = a; });
       const groups = _sidebarBuildGroups(agents);
@@ -21475,19 +22013,30 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
         : null;
       if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
-      if (rosterFresh && rosterFresh.show && (clankerAgents.length || rosterFresh.stale)) {
-        html += '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
+      let freshnessHtml = '';
+      if (rosterFresh && rosterFresh.show && (clankerAgents.length || taskAgents.length || rosterFresh.stale)) {
+        freshnessHtml = '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
           ' title="' + esc(rosterFresh.stale
             ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
             : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
           esc(rosterFresh.text) + '</div>';
       }
-      if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list' + (rosterFresh && rosterFresh.show && rosterFresh.stale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="Hive agents a ClankeR runs">' +
-          _clankerRowGroups(clankerAgents).map(function(group) {
+      const clankerListStale = !!(rosterFresh && rosterFresh.show && rosterFresh.stale);
+      // A task-driven row is open by default: its person heading is already
+      // the fold, and the row under it is the only one that person has. A
+      // saved choice still wins.
+      agentTreeUsers(taskAgents, '').forEach(function(u) {
+        const key = clankerTaskPersistKey(u.login);
+        if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, key)) clankerCollapsed[key] = false;
+      });
+      const clankerGroupHTML = function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
             const role = String((first && first.role) || '');
+            // A task-driven group: sessions that declared no role. It is the
+            // same row; only the sentences that speak of a role claim, a
+            // grant or a role cadence do not apply to it.
+            const isTask = !!(first && first.taskDriven);
             // The count is the number of live instances in the group, relay
             // sockets and presence heartbeats together.
             const n = group.length;
@@ -21524,7 +22073,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const drainHeld = group.filter(agentDrainPaused)[0] || null;
             // The governor's cadence for the role (hivecommons/hive#26195).
             // Drain mode's answer wins, so a drained row shows only that.
-            const roleCadence = drainHeld ? null : roleCadenceFor(roleCadences, role);
+            const roleCadence = drainHeld || isTask ? null : roleCadenceFor(roleCadences, role);
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
@@ -21534,8 +22083,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // builder never sets it), and it is display only, not a relay role
             // claim, so it must not flip a mixed group's admitted status.
             const unadmitted = group.filter(function(m) { return m && m.transport !== 'external' && m.admitted === false; }).length;
-            const admitted = unadmitted === 0;
-            const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
+            const admitted = isTask || unadmitted === 0;
+            const cardActor = !isTask && typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
               ? actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))
               : null;
             const cardText = cardActor ? actorCardText(cardActor) : '';
@@ -21553,6 +22102,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                   ' - presence heartbeat only, display only'
                 : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
                   (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (isTask) {
+              tip = login + "'s ClankeR, connected without a role: it takes whatever task the hive offers" + (cid ? ' (' + cid + ')' : '');
+            }
             if (!external && externalCount > 0) {
               tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
             }
@@ -21605,15 +22157,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               : '';
             // One DOM/persistence key per person+role: a group is the group,
             // whatever mix of transports its instances arrived by.
-            const domKey = _clankerDomKey(role, login);
-            const persistKey = _clankerPersistKey(role, login);
+            // A task-driven row has keys of its own (clankerTaskPersistKey).
+            const domKey = isTask ? clankerTaskDomKey(login) : _clankerDomKey(role, login);
+            const persistKey = isTask ? clankerTaskPersistKey(login) : _clankerPersistKey(role, login);
             // Absent means collapsed: an expanded row is an explicit choice.
             const isCollapsed = clankerCollapsed[persistKey] !== false;
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
-              ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              (isTask ? ' ' + CLANKER_TASK_DATA_ATTR + '="' + esc(login) + '"' : ' data-clanker-agent="' + esc(role + ':' + login) + '"') +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
@@ -21635,16 +22188,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
               ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
               '</div>';
-          }).join('') + '</div>';
-      }
+      };
 
       // Granted Clanker roles nobody is running: the invariant the operator
       // asked for is that nothing a Clanker may run is silently invisible.
       // These rows are WARNINGS, not agents: they carry no login, no count,
       // and never add to "All agents (n)".
       const unregistered = _sidebarUnregisteredClankerRoles();
+      let unregisteredHtml = '';
       if (unregistered.length) {
-        html += '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
+        unregisteredHtml = '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
           unregistered.map(function(u) {
             const role = String((u && u.role) || '');
             const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
@@ -21667,7 +22220,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               roleCadenceMarkerHTML(roleCadence) + '</div>';
           }).join('') + '</div>';
       }
-      tree.innerHTML = html;
+      // The tree: three folding sections, a heading per person under the two
+      // ClankeR sections, and the rows above under each heading
+      // (hivecommons/hive#27652). The model decides counts, order and what is
+      // folded; a folded person contributes no row markup at all.
+      const treeSaved = agentTreeFoldsRead();
+      const filter = typeof agentQueueEffectActiveFilter === 'function' ? agentQueueEffectActiveFilter() : '';
+      const model = agentTreeModel({
+        agents: agents, roleRows: clankerAgents, taskRows: taskAgents, saved: treeSaved,
+        ownerLogin: window._hiveRole === 'owner' ? String(window._hiveUser || '') : '',
+        matches: filter ? function(a) { return agentQueueEffectMatches(a, filter); } : null,
+      });
+      const pool = (window._lastStatus || {}).contributorPool;
+      const nodes = [];
+      model.sections.forEach(function(section) {
+        if (section.id === AGENT_TREE_SECTION_HIVE) {
+          nodes.push(agentTreeSectionNode(section, [{ key: 'rows', html: '<div class="oc-agent-hive-rows">' + html + '</div>' }], agentTreeSectionTip(section, pool), true));
+          if (freshnessHtml) nodes.push({ key: 'freshness', html: freshnessHtml });
+          return;
+        }
+        const users = section.users.map(function(user) {
+          const rowNodes = user.collapsed ? [] : _clankerRowGroups(user.rows).map(function(group) {
+            const first = group[0] || {};
+            return { key: 'g:' + _clankerGroupKey(first), html: clankerGroupHTML(group) };
+          });
+          return agentTreeUserNode(section, user, rowNodes);
+        });
+        const body = [];
+        if (users.length) {
+          body.push({
+            key: 'list',
+            open: '<div class="oc-clanker-agent-list' + (clankerListStale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="' +
+              esc(section.id === AGENT_TREE_SECTION_TASK ? 'ClankeR sessions that take tasks' : 'Hive agents a ClankeR runs') + '">',
+            close: '</div>',
+            children: users,
+          });
+        }
+        if (section.id === AGENT_TREE_SECTION_ROLE && unregisteredHtml) body.push({ key: 'unregistered', html: unregisteredHtml });
+        nodes.push(agentTreeSectionNode(section, body, agentTreeSectionTip(section, pool), false));
+      });
+      const applied = agentTreeApply(tree, nodes);
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
       agentQueueEffectRenderChips(agents, clankerAgents);
@@ -21682,7 +22274,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (children) children.classList.add('collapsed');
         }
       });
-      _sidebarAttachDragHandlers();
+      // Drag handlers belong to the hive rows' own elements: attach them only
+      // when those rows were (re)built, never again to elements that stayed.
+      if (applied.whole || applied.touched.indexOf(AGENT_TREE_HIVE_ROWS_PATH) !== -1) _sidebarAttachDragHandlers();
+      agentTreeBindKeys(tree);
       // Refresh Drain mode state (throttled) so an automatic expiry release is
       // reflected here without its own poller. When the rows' own drain marks
       // appear or disappear (engaged elsewhere, released, or the timer ran
@@ -35450,7 +36045,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const pager = anchor.host.querySelector('.ham-pager');
       if (!pager) return;
       const delta = pager.getBoundingClientRect().top - anchor.top;
-      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+      // In its own fixed-size box the monitor scrolls inside the box
+      // (js/section-size.js); otherwise with the page.
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(pager, delta); else window.scrollBy(0, delta); }
     }
 
     function hamFilter(key, value) {
@@ -36515,6 +37112,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       p.onAway = e => {
         if (e.target && e.target.nodeType === 1 && el.contains(e.target)) return; // its own list scrolls inside it
         if (e.type === 'pointerdown' && e.target.closest && e.target.closest('.ham-train-pop-trigger') === stageTrackerTrainPopTrigger(key)) return;
+        // The view pin's own correction inside the monitor's box keeps the
+        // rows, and the header this pill is on, where they were.
+        if (e.type === 'scroll' && typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
         stageTrackerTrainPopClose(false);
       };
       p.onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stageTrackerTrainPopClose(true); } };
@@ -37493,6 +38093,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // stageTrackerLoadFilter starts at page 1 and would take the viewer off
     // the page they were on (hivecommons/hive#27000).
     var _stageTrackerFilterLoaded = false;
+    // A hive that has just restarted answers 'initializing', then with the
+    // part of its list it has read so far. Below this share of the rows on
+    // screen, an answer given while the hive is still starting is not drawn.
+    const STAGE_TRACKER_WARMING_KEEP_RATIO = 0.5;
+    // Pure: true when `next` must not replace `prev` on screen. prev is the
+    // payload drawn now, next the one just read, warming whether the hive
+    // says it is still starting (refresh.js hiveWarmingUp). With no rows on
+    // screen there is nothing to keep. Outside the starting window a short or
+    // empty list is the truth and is drawn.
+    function stageTrackerKeepLastGood(prev, next, warming) {
+      const have = prev && Array.isArray(prev.items) ? prev.items.length : 0;
+      if (!have) return false;
+      if (!next || next.status === 'initializing' || !Array.isArray(next.items)) return true;
+      return !!warming && next.items.length < have * STAGE_TRACKER_WARMING_KEEP_RATIO;
+    }
     async function fetchStageTracker() {
       try {
         const firstLoad = !_stageTrackerFilterLoaded;
@@ -37501,6 +38116,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (firstLoad) stageTrackerApplyUrlFilter();
         if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
+        if (firstLoad && typeof dashboardPlacePage === 'function') dashboardPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -37516,13 +38132,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return;
         }
         if (!r.ok) { stageTrackerPollFailed('HTTP ' + r.status); return; }
-        _stageTrackerEtag = r.headers.get('ETag') || '';
+        const etag = r.headers.get('ETag') || '';
         const text = await r.text();
+        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerPollOk(); stageTrackerTickClock(); return; }
+        const next = JSON.parse(text);
+        // The hive restarted and has not caught up: keep the rows on screen
+        // (and the cached payload a reload draws from) and ask again, without
+        // the etag, so the full list is read as soon as it is there.
+        // Right after a reload nothing is drawn yet: what the tab cached counts.
+        const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
+        if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
+          _stageTrackerEtag = '';
+          if (shown !== _stageTracker) renderStageTracker(shown);
+          stageTrackerPollFailed('starting');
+          return;
+        }
+        _stageTrackerEtag = etag;
         stageTrackerPollOk();
-        if (text === _stageTrackerSig) { stageTrackerTickClock(); return; }
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);
-        renderStageTracker(JSON.parse(text));
+        renderStageTracker(next);
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
         dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
       } catch (e) {
@@ -47611,7 +48240,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const card = (snap.key && grid) ? grid.querySelector(`.agent-card[data-agent="${agentCssEscape(snap.key)}"]`) : null;
       if (card && card.getClientRects().length) {
         const delta = card.getBoundingClientRect().top - snap.top;
-        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) window.scrollBy(0, delta);
+        // In a fixed-size section the cards scroll inside the section's box,
+        // not with the page (js/section-size.js).
+        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(card, delta); else window.scrollBy(0, delta); }
       } else if (window.scrollY !== snap.scrollY) {
         window.scrollTo(snap.scrollX, snap.scrollY);
       }
@@ -47690,9 +48321,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       morphDomAttributes(from, to);
-      // A section's resize bar is not part of the rendered markup: patching by
-      // position would turn it into the card, or remove it on the next render.
-      const isResizeBar = (k) => k.nodeType === 1 && k.getAttribute('class') === 'section-resize';
+      // A section's resize bar (js/section-size.js) is not part of the rendered
+      // markup: patching by position would turn it into the card, or remove it
+      // on the next render. Its class list also carries "dragging" mid-drag.
+      const isResizeBar = (k) => k.nodeType === 1 && (' ' + (k.getAttribute('class') || '') + ' ').indexOf(' sec-resize ') !== -1;
       const bar = Array.from(from.childNodes).find(isResizeBar);
       const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);
@@ -60077,11 +60709,24 @@ function burnAreaChart() {
       } catch (e) { /* transient — keep the last good attribution */ }
     }
 
+    // Pure: how much a cost answer carries: its model, agent and gateway
+    // rows. 0 exactly when renderCost would draw the empty panel.
+    function costAnswerSize(cost) {
+      if (!cost) return 0;
+      const gateways = Array.isArray(cost.gateways) ? cost.gateways.length : 0;
+      if (!cost.estimated && !gateways) return 0;
+      const est = cost.estimated || {};
+      const len = v => (Array.isArray(v) ? v.length : 0);
+      return Math.max(1, len(est.by_model) + len(est.by_agent) + gateways);
+    }
     async function fetchCost() {
       try {
         const [resp] = await Promise.all([fetch('/api/cost'), fetchCostHistory(), fetchRepoCost(), fetchAdvisorSpend(), fetchLaunchCost(), fetchCostAgentWindow()]);
         if (!resp.ok) return;
         const cost = await resp.json();
+        // A hive that is still starting has no spend read yet, or part: the
+        // panel on screen stays (refresh.js dashboardWarmupHoldPoll).
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('cost', costAnswerSize(cost))) return;
         renderCost(cost);
       } catch (e) { /* transient — leave last render in place */ }
     }
@@ -61516,6 +62161,12 @@ function burnAreaChart() {
       if (prtLast) renderPRThroughput(prtLast);
     }
 
+    // Pure: how much a throughput answer carries: the pull requests it
+    // counted in the window. 0 for an answer with none.
+    function prtAnswerSize(dto) {
+      const n = v => Math.max(0, Number(v) || 0);
+      return dto ? n(dto.opened) + n(dto.merged) + n(dto.closed) : 0;
+    }
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
       fetchBuzzsawPanel();
@@ -61529,6 +62180,9 @@ function burnAreaChart() {
         if (!r.ok) return;
         const dto = await r.json();
         if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
+        // A hive that is still starting has counted nothing, or part: the
+        // cards on screen stay (refresh.js dashboardWarmupHoldPoll).
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return;
         prtLast = dto;
         renderPRThroughput(dto);
       } catch (e) { /* transient — leave last render in place */ }
@@ -76411,13 +77065,16 @@ function burnAreaChart() {
       const row = customersRowEl(host, id);
       if (!row) return;
       const delta = row.getBoundingClientRect().top - top;
-      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      // In a fixed-size section the list scrolls inside the section's box
+      // (js/section-size.js); otherwise with the page.
+      const scrollList = function(by) { if (typeof sectionScrollBy === 'function') sectionScrollBy(row, by); else window.scrollBy(0, by); };
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) scrollList(delta);
       const profile = row.querySelector('.customers-profile');
       if (!profile) return;
       const view = window.innerHeight || document.documentElement.clientHeight || 0;
       const rowTop = row.getBoundingClientRect().top;
       const r = profile.getBoundingClientRect();
-      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) scrollList(r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
     }
 
     // customersRevealRow brings a customer's row (not its whole profile) into
@@ -77617,7 +78274,11 @@ function burnAreaChart() {
           return;
         }
         var data = await Promise.race([resp.json(), deadline]);
-        if (_reviewQueueRequest === request) renderReviewQueue(data);
+        if (_reviewQueueRequest !== request) return;
+        // A hive that is still starting has ranked nothing, or part: the
+        // page of the queue on screen stays (refresh.js dashboardWarmupHoldPoll).
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('review-queue:' + offset, (data && Array.isArray(data.items)) ? data.items.length : 0)) return;
+        renderReviewQueue(data);
       } catch (e) {
       } finally {
         clearTimeout(timer);
@@ -79215,6 +79876,36 @@ function burnAreaChart() {
       if (!dashboardFrameStillStarting(data)) { _warmupSectionHadContent[key] = false; return false; }
       return _warmupSectionHadContent[key] === true;
     }
+    // The same for the sections that read their own endpoint instead of the
+    // status frame (Throughput, Cost, the review queue): a hive that has just
+    // restarted answers their polls with nothing, then with the part it has
+    // read so far. Drawing that emptied the section's box, which threw away
+    // the reader's place inside it, and filled it again a poll later
+    // (hivecommons/hive#27640, up to 1,430px inside a box). While the hive
+    // says it is still starting, an answer that carries nothing, or less
+    // than this share of what the section shows, is not drawn.
+    const DASHBOARD_WARMUP_POLL_KEEP_RATIO = 0.5;
+    const _warmupPollHad = {};
+    // Pure: true when an answer of `size` must not replace what `had` drew.
+    // size and had count what the answer carries (rows, cards, events); 0 is
+    // an empty answer. With nothing on screen there is nothing to keep, and
+    // outside the starting window a short or empty answer is the truth.
+    function dashboardWarmupKeepPoll(had, size, warming) {
+      const have = Math.max(0, Number(had) || 0), next = Math.max(0, Number(size) || 0);
+      if (!warming || !have) return false;
+      return next < have * DASHBOARD_WARMUP_POLL_KEEP_RATIO;
+    }
+    // True when the poller named `key` must leave its section as it is.
+    // key names what is being shown, the reader's own selection included (a
+    // window of hours, a page of the queue): another selection is another
+    // list and is always drawn. An answer that is drawn is remembered as
+    // what the section shows.
+    function dashboardWarmupHoldPoll(key, size) {
+      const warming = typeof hiveWarmingUp === 'function' && hiveWarmingUp();
+      if (dashboardWarmupKeepPoll(_warmupPollHad[key], size, warming)) return true;
+      _warmupPollHad[key] = Math.max(0, Number(size) || 0);
+      return false;
+    }
     var SCROLL_SETTLE_DELAY_MS = 500;
     var _deferredLoadPromise = null;
     function _afterPaint(callback) {
@@ -79518,10 +80209,14 @@ function burnAreaChart() {
     // How far below the navbar to look for the block, nearest first.
     const DASHBOARD_BLOCK_PROBE_PX = [28, 120, 240];
     const DASHBOARD_BLOCK_PROBE_X_PX = 400;
-    function dashboardBlockAnchor(section) {
+    // fromY (optional) is the viewport y to look down from; the default is
+    // the bottom of the navbar. A fixed-size section passes the top of its
+    // own box (js/section-size.js).
+    function dashboardBlockAnchor(section, fromY) {
       if (!section || typeof document.elementFromPoint !== 'function') return null;
       const bar = document.getElementById('oc-topbar');
-      const from = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const navBottom = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const from = Number.isFinite(fromY) ? Math.max(fromY, navBottom) : navBottom;
       const sr = section.getBoundingClientRect();
       const x = sr.left + Math.min(sr.width / 2, DASHBOARD_BLOCK_PROBE_X_PX);
       for (let p = 0; p < DASHBOARD_BLOCK_PROBE_PX.length; p++) {
@@ -79621,6 +80316,24 @@ function burnAreaChart() {
       // Row anchoring (#24050) is unaffected: an in-section refresh never holds
       // a navigation, so it still restores against the keyed row below.
       if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
+      // A reload is still on its way back to the stored place (js/page-place.js).
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return;
+      // Fixed-size sections (js/section-size.js): what moves inside a section
+      // is put back by scrolling that section (the view pin for the tracker,
+      // the section's own block anchor for the rest), and the window is only
+      // scrolled when the section's box itself moved, which is all that can
+      // still move it: a notice appearing above the sections.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) {
+        if (typeof hamViewPinActive === 'function' && hamViewPinActive()) hamViewPinApply();
+        if (anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length) {
+          if (typeof sectionAnchorApply === 'function') sectionAnchorApply(anchor.el);
+          const delta = anchor.el.getBoundingClientRect().top - anchor.top;
+          if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+        } else if (Math.abs(window.scrollY - anchor.scrollY) >= 1) {
+          window.scrollTo(0, anchor.scrollY);
+        }
+        return;
+      }
       // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
       // one owner of the scroll position. It holds the row against its own
       // remembered target, so applying this anchor too would count the same
@@ -79728,8 +80441,55 @@ function burnAreaChart() {
       updateACMMChecklist(acmmChecklistLevel);
     });
 
+    // ── Hive restarting or still starting ─────────────────────────────
+    // The frame says when the hive is still starting
+    // (dashboardFrameStillStarting above, #27643): /api/status answers
+    // {"status":"initializing"} until its first evaluation, and then carries
+    // restartRefresh for as long as it serves the snapshot it restored from
+    // disk. That is remembered here between frames, with a dropped event
+    // stream, for what is not drawn from a status frame: the tracker's own
+    // poll (tracker-filter-fetch.js), the reload place (page-place.js) and
+    // the connection chip (hivecommons/hive#27640).
+    let _hiveInitializing = false;
+    let _hiveStreamDown = false;
+    // Pure: true while the hive is restarting or has not caught up yet.
+    function hiveWarmingState(initializing, streamDown, status) {
+      return !!initializing || !!streamDown || dashboardFrameStillStarting(status);
+    }
+    // Pure: a status frame carries its timestamp and sequence; anything
+    // without either, and without the lists every frame has, is not one.
+    function dashboardLooksLikeStatus(data) {
+      return !!data && typeof data === 'object' && (data.timestamp != null || data.statusSeq != null || Array.isArray(data.agents) || Array.isArray(data.repos));
+    }
+    function hiveWarmingUp() { return hiveWarmingState(_hiveInitializing, _hiveStreamDown, window._lastStatus); }
+    function hiveNoteStream(down) {
+      if (_hiveStreamDown === !!down) return;
+      _hiveStreamDown = !!down;
+      // A stream that dropped may be a hive going down: what state it comes
+      // back in is not known until it sends a status frame (render clears it).
+      if (down) _hiveInitializing = true;
+      hiveWarmingPaint();
+    }
+    // The connection chip says what the reader is looking at.
+    function hiveWarmingPaint() {
+      const conn = document.getElementById('conn');
+      if (!conn || _hiveStreamDown) return;
+      const starting = hiveWarmingUp();
+      const want = starting ? 'hive is starting' : 'live';
+      if (conn.getAttribute('data-conn-state') === want) return;
+      conn.setAttribute('data-conn-state', want);
+      conn.className = 'connection live';
+      conn.innerHTML = '<span class="dot-live">●</span> ' + want;
+      conn.title = starting ? 'The hive restarted and is still loading its data. The dashboard keeps showing what it had until the hive has caught up.' : '';
+    }
+
     function render(data) {
+      if (data && data.status === 'initializing') { _hiveInitializing = true; hiveWarmingPaint(); }
       if (!data || data.error || data.status === 'initializing') return;
+      // Not a status frame at all (an empty body from a gateway or a hive
+      // that is half up): drawing it would empty every section.
+      if (!dashboardLooksLikeStatus(data)) return;
+      _hiveInitializing = false;
       // ── Stale-snapshot guard (#4348) ──────────────────────────────────
       // Status payloads arrive from several racing sources (SSE pushes,
       // periodic refetches, post-action refreshStatus calls). Two drops:
@@ -79772,6 +80532,7 @@ function burnAreaChart() {
       // does not send them must clear stale rows, not keep them.
       window._lastDoctors = data.doctors || [];
       window._lastClankerAgents = data.clankerAgents || [];
+      window._lastClankerTaskAgents = data.clankerTaskAgents || [];
       window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
       window._lastClankerRoleCadences = data.clankerRoleCadences || [];
       window._configuredAgents = data.configuredAgents || [];
@@ -79779,6 +80540,7 @@ function burnAreaChart() {
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
       window._lastStatus = data;
       applyDashboardFeatureVisibility();
+      hiveWarmingPaint();
       // Getting-started gate and experience layer ride every status frame, so
       // a step finishing opens the dashboard without a reload and an ACMM
       // change re-resolves sections on the same tick.
@@ -79860,9 +80622,6 @@ function burnAreaChart() {
       dashboardRenderSection('faq', ['faq-section'], () => renderFAQ(), data);
       dashboardRenderSection('inbox', ['inbox-section'], () => renderInbox(), data);
       initializeDashboardSectionCards();
-      // Self-rendering sections (governor, token and cost panels) re-wrote
-      // their markup above and dropped their resize bar; re-wire them (#27644).
-      initSectionResize();
       // Restore persisted collapsed state for all collapsible sections
       const COLLAPSIBLE_SECTION_IDS = [
         'advisory-section', 'hive-advice-section', 'acmm-reco-section', 'lifecycle-section', 'pr-throughput-section',
@@ -79892,16 +80651,24 @@ function burnAreaChart() {
               // Instant behavior (no animation on load), but still routed
               // through the settle loop: first-load layout shifts the most
               // (deferred sections, images, async fetches all land late).
+              // With fixed-size sections page-place.js keeps the place.
+              if (typeof dashboardPlaceOwns === 'function' && dashboardPlaceOwns()) return;
               if (typeof hamReloadPlaceOwns !== 'function' || !hamReloadPlaceOwns()) ocScrollToAgentDetail('instant');
             }
           });
         } else {
           // A reload that returns to the reader's place keeps that place
-          // (tracker-reload-place.js): the section they were in is only made
+          // (page-place.js with fixed-size sections, tracker-reload-place.js
+          // without): the section they were in is only made
           // active, and it wins over the section in the address, which is
           // the last section clicked in the sidebar, not where they were.
           const savedSection = (typeof hamReloadPlaceSection === 'function' && hamReloadPlaceSection()) || _ocSectionFromHash();
-          if (savedSection) {
+          if (typeof dashboardPlaceOwns === 'function' && dashboardPlaceOwns()) {
+            // Fixed-size sections: page-place.js holds the place, and the
+            // section it is anchored on is the one to make active.
+            const placedSection = dashboardPlaceSection() || savedSection;
+            if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
+          } else if (savedSection) {
             _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }
@@ -81262,8 +82029,8 @@ function burnAreaChart() {
     //
     // This keeps ONE owner of the scroll position while a tracker row is on
     // screen. It remembers where a short list of rows sits (the row under
-    // the pointer, focus or open menu first, then the visible rows top to
-    // bottom, then their nearest neighbours), and after anything changes it
+    // the pointer, focus or open menu first, then the visible rows from the
+    // middle of the view outward, then their nearest neighbours), and after anything changes it
     // puts the first of them that still exists back at the same viewport
     // offset. Positions are compared net of the viewer's own scrolling, so
     // wheel, touch momentum and keyboard scrolling are never fought: a row's
@@ -81300,6 +82067,8 @@ function burnAreaChart() {
     let _hamViewPinFollowing = false;
     let _hamViewPinLookQueued = false;
     let _hamViewPinObserver = null;
+    // The pin whose rows all left the list at once (boxed list only).
+    let _hamViewPinLost = null;
 
     // Pure: the anchor candidates, best first. rows is the panel's keyed
     // rows in document order as { key, top, bottom, leaving }; a row is
@@ -81316,7 +82085,16 @@ function burnAreaChart() {
       const n = Number(neighbours) >= 0 ? Number(neighbours) : 0;
       // A row cut by the sticky chrome is still a better anchor than none,
       // but a fully shown row below it is what the viewer is reading.
-      const whole = visible.filter(r => r.top >= viewTop);
+      // Of those, the row nearest the middle of the view leads: it is the
+      // one the reader's eyes are on, and rows arriving anywhere above it
+      // (between it and the head of the screen too) then leave it where it
+      // is. With the head row leading, rows that arrived under the head row
+      // pushed the middle of the screen down by their height (measured: 45
+      // to 541px after a reconnect, hivecommons/hive#27640). Rows equally
+      // near keep their order on the page.
+      const mid = (viewTop + viewBottom) / 2;
+      const away = r => (r.top <= mid && r.bottom >= mid ? 0 : Math.min(Math.abs(r.top - mid), Math.abs(r.bottom - mid)));
+      const whole = visible.filter(r => r.top >= viewTop).map((r, i) => ({ r, i, d: away(r) })).sort((a, b) => (a.d - b.d) || (a.i - b.i)).map(x => x.r);
       const cut = visible.filter(r => r.top < viewTop);
       const below = live.filter(r => r.top >= viewBottom).slice(0, n);
       const above = live.filter(r => r.bottom <= viewTop).slice(-n).reverse();
@@ -81415,6 +82193,37 @@ function burnAreaChart() {
     function hamViewPinPanel() {
       return typeof document !== 'undefined' ? document.getElementById('activity-monitor-panel') : null;
     }
+    // What the list scrolls in: the monitor's own fixed-size box
+    // (js/section-size.js), or null when it scrolls with the window. In its
+    // box, every position the pin works with is measured from the top of
+    // the box, and only scrolling inside the box counts: the box moving on
+    // the page (the reader scrolling the page, a notice above the sections)
+    // is not the pin's to correct.
+    function hamViewPinScroller() {
+      const panel = hamViewPinPanel();
+      return panel && typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
+    }
+    // The viewport y that row positions are measured from.
+    function hamViewPinOrigin() {
+      const s = hamViewPinScroller();
+      return s ? s.getBoundingClientRect().top : 0;
+    }
+    function hamViewPinScrollPos() {
+      const s = hamViewPinScroller();
+      return s ? s.scrollTop : window.scrollY;
+    }
+    // Scroll the list by delta pixels. Returns the pixels moved.
+    function hamViewPinScrollBy(delta) {
+      const s = hamViewPinScroller();
+      if (s) {
+        const before = s.scrollTop;
+        s.scrollTop = before + delta;
+        return s.scrollTop - before;
+      }
+      const before = window.scrollY;
+      window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      return window.scrollY - before;
+    }
     // The top edge of whatever is fixed over the bottom of the list (the
     // phone's bottom bar), or the viewport's own bottom.
     function hamViewPinChromeTop() {
@@ -81423,16 +82232,33 @@ function burnAreaChart() {
       const r = bar.getBoundingClientRect();
       return r.height > 0 && r.top > window.innerHeight / 2 ? r.top : window.innerHeight;
     }
+    // The part of the viewport the list shows in, as { top, bottom } measured
+    // from hamViewPinOrigin(): between the bars stuck over the list and the
+    // bottom of the viewport, and inside the monitor's box when it has one.
+    function hamViewPinView() {
+      let top = hamViewPinChromeBottom(), bottom = hamViewPinChromeTop();
+      const s = hamViewPinScroller();
+      if (!s) return { top, bottom };
+      const r = s.getBoundingClientRect();
+      const bar = s.querySelector(':scope > .sec-resize');
+      const edge = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : r.bottom;
+      top = Math.max(top, r.top);
+      bottom = Math.min(bottom, edge);
+      return { top: top - r.top, bottom: bottom - r.top };
+    }
     // The bottom edge of whatever is stuck over the top of the list: the
     // navbar, the monitor's sticky bar, the column header.
     function hamViewPinChromeBottom() {
       let bottom = 0;
       const half = window.innerHeight / 2;
+      const box = hamViewPinScroller();
+      const boxed = !!box, boxTop = box ? box.getBoundingClientRect().top : 0;
       const nodes = document.querySelectorAll('#oc-topbar, #activity-monitor-sticky, #activity-monitor-attn-line, #activity-monitor-panel > .ham-cols');
       for (let i = 0; i < nodes.length; i++) {
         const pos = getComputedStyle(nodes[i]).position;
         if (pos !== 'sticky' && pos !== 'fixed') continue;
         const r = nodes[i].getBoundingClientRect();
+        if (boxed && nodes[i].id !== 'oc-topbar') { if (r.height > 0 && r.bottom > bottom && r.top - boxTop < half) bottom = r.bottom; continue; }
         if (r.height > 0 && r.top < half && r.bottom < half && r.bottom > bottom) bottom = r.bottom;
       }
       return bottom;
@@ -81472,7 +82298,7 @@ function burnAreaChart() {
       const row = panel.querySelector(`.ham-row[data-ham-key="${safe}"]:not(.ham-leaving)`);
       if (!row) return null;
       const r = row.getBoundingClientRect();
-      return r.height > 0 ? r.top : null;
+      return r.height > 0 ? r.top - hamViewPinOrigin() : null;
     }
 
     // Measure the rows and remember the candidates. Returns the pin, or null
@@ -81513,19 +82339,29 @@ function burnAreaChart() {
     }
     function hamViewPinMeasure(keepKey) {
       const panel = hamViewPinPanel();
+      // A list pinned in its own box that is not drawn for a moment (its
+      // section hidden and shown again) keeps its pin: the box comes back at
+      // its top and the rows are put back where they were.
+      if (panel && !panel.getClientRects().length && _hamViewPin && _hamViewPin.boxed) return _hamViewPin;
       if (!panel || !panel.getClientRects().length) { _hamViewPin = null; return null; }
       const pr = panel.getBoundingClientRect();
       if (pr.bottom <= 0 || pr.top >= window.innerHeight) { _hamViewPin = null; return null; }
       const nodes = panel.querySelectorAll('.ham-row[data-ham-key]');
-      const rows = [];
+      const rows = [], origin = hamViewPinOrigin();
       for (let i = 0; i < nodes.length; i++) {
         const r = nodes[i].getBoundingClientRect();
-        rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top, bottom: r.bottom, leaving: nodes[i].classList.contains('ham-leaving') });
+        rows.push({ key: nodes[i].getAttribute('data-ham-key'), top: r.top - origin, bottom: r.bottom - origin, leaving: nodes[i].classList.contains('ham-leaving') });
       }
-      const viewTop = hamViewPinChromeBottom(), viewBottom = hamViewPinChromeTop();
+      const view = hamViewPinView();
+      const viewTop = view.top, viewBottom = view.bottom;
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
       const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
-      _hamViewPin = cands.length ? { cands, scrollY: window.scrollY } : null;
+      // In its own box, a list with no rows at all (the skeleton of a
+      // re-read, a hive that is starting) keeps the pin it had: when the rows
+      // are drawn again they go back where they were, instead of the list
+      // being left at the top of its box.
+      if (!cands.length && !nodes.length && _hamViewPin && hamViewPinScroller()) return _hamViewPin;
+      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller() } : null;
       return _hamViewPin;
     }
     // True while a tracker row is the viewer's anchor: the section anchors
@@ -81550,10 +82386,21 @@ function burnAreaChart() {
       const pin = _hamViewPin;
       if (!pin || !mark || mark.pin !== pin || !Number.isFinite(mark.scrollY)) return 0;
       mark.pin = null;
+      // In its own box the list does not move when the window does.
+      if (hamViewPinScroller()) return 0;
       const forced = window.scrollY - mark.scrollY;
       if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
       pin.scrollY += forced;
       return forced;
+    }
+    // The list's box was scrolled by the browser, not the reader (its content
+    // got shorter and the position was pulled back): the pin's baseline moves
+    // with it, so the next correction puts the rows back.
+    function hamViewPinForced() {
+      const pin = _hamViewPin;
+      if (!pin) return 0;
+      pin.scrollY = hamViewPinScrollPos();
+      return hamViewPinApply();
     }
     // True for the scroll event the pin's own correction produced. The row
     // menu closes on a window scroll; a correction keeps the row (and so the
@@ -81564,7 +82411,7 @@ function burnAreaChart() {
     }
     // A view change the viewer asked for (filter, sort, page, grouping): the
     // rows are a different list, so nothing is carried over.
-    function hamViewPinDrop() { _hamViewPin = null; }
+    function hamViewPinDrop() { _hamViewPin = null; _hamViewPinLost = null; }
     function hamViewPinHeld() {
       // A sidebar or hash navigation owns the scroll until it settles.
       if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
@@ -81574,19 +82421,37 @@ function burnAreaChart() {
     // Put the anchor row back where it was. Returns the pixels scrolled.
     // light (the per-frame follow) skips the re-measure when nothing moved.
     function hamViewPinApply(light) {
+      if (_hamViewPinLost && hamViewPinScroller() && !hamViewPinHeld()) {
+        const lostPanel = hamViewPinPanel();
+        const back = lostPanel ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null) : null;
+        if (back) {
+          _hamViewPinLost = null;
+          const went = Math.abs(back.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX ? hamViewPinScrollBy(back.delta) : 0;
+          if (went) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          hamViewPinCapture(back.key);
+          return went;
+        }
+      }
       const pin = _hamViewPin;
       if (!pin) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
       if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), window.scrollY - pin.scrollY, { top: hamViewPinChromeBottom(), bottom: hamViewPinChromeTop() });
-      if (!hit) { hamViewPinCapture(); return 0; }
+      // In its own box the reader's scrolling always measures afresh (the
+      // scroll listener), so a position that differs with no input from them
+      // was moved by the browser (the list got shorter for a moment, the box
+      // was hidden and shown): nothing of it is netted out, it is undone.
+      const boxed = !!hamViewPinScroller();
+      const readerScrolled = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling() ? 0 : hamViewPinScrollPos() - pin.scrollY;
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView());
+      // In its own box, rows that all left at once (a list that came back
+      // short for one poll) are remembered: if they are drawn again before the
+      // reader scrolls, the list goes back to them.
+      if (!hit) { if (pin.boxed) _hamViewPinLost = pin; hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
       if (Math.abs(hit.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX) {
-        const before = window.scrollY;
-        window.scrollBy({ top: hit.delta, left: 0, behavior: 'instant' });
-        moved = window.scrollY - before;
+        moved = hamViewPinScrollBy(hit.delta);
         if (moved) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       }
       // Re-measure the candidates (rows came and went), but keep the anchor's
@@ -81650,10 +82515,19 @@ function burnAreaChart() {
       _hamViewPinObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
       // The viewer's own scrolling picks new rows to hold; a correction's
       // scroll event re-measures too, which is harmless.
-      window.addEventListener('scroll', function() {
+      // Caught on the way down: the window's scroll and the scroll of the
+      // monitor's own box (an element's scroll event does not bubble).
+      document.addEventListener('scroll', function(e) {
+        const t = e.target;
+        if (t !== document && t !== hamViewPinScroller()) return;
         if (hamViewPinSelfScrolling() && _hamViewPin) return;
+        // The box scrolled with no input from the reader: the browser pulled
+        // it back because the list got shorter for a moment. Not theirs, so
+        // it is undone like any other shift.
+        if (t !== document && _hamViewPin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
+        if (t !== document) _hamViewPinLost = null;
         hamViewPinCapture();
-      }, { passive: true });
+      }, { capture: true, passive: true });
       // A viewport resize (rotation, a window drag, a phone's address bar
       // sliding) re-flows what is above the list: sections sized in viewport
       // units grow and shrink with it. The anchor row's target is its offset
@@ -81876,6 +82750,9 @@ function burnAreaChart() {
     function initHamReloadPlace() {
       // A kiosk is a broadcast surface that nobody scrolls.
       if (window.HIVE_KIOSK) return;
+      // Fixed-size sections: the page has its height from the first paint and
+      // the monitor scrolls in its own box; page-place.js owns the place.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) return;
       let text = '';
       try { text = sessionStorage.getItem(HAM_RELOAD_PLACE_KEY) || ''; } catch (e) { /* storage denied */ }
       _hamReloadPlace = hamReloadPlaceParse(text, window.location.href);
@@ -81906,6 +82783,785 @@ function burnAreaChart() {
     if (typeof document !== 'undefined') {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initHamReloadPlace);
       else queueMicrotask(initHamReloadPlace);
+    }
+    // ── Fixed-size dashboard sections ───────────────────────────────────
+    // The sizes themselves are set before the first paint (js/section-boot.js).
+    // This part gives each section its drag bar, keeps the reader's place
+    // inside a section while its content changes, and remembers the boxes
+    // for the next load (hivecommons/hive#27640).
+    const SECTION_RESIZE_CLASS = 'sec-resize';
+    // The measured width of a section box's scrollbar, for the style sheet.
+    const SECTION_GUTTER_VAR = '--sec-gutter-w';
+    const SECTION_GUTTER_PROBE_CLASS = 'sec-gutter-probe';
+    const SECTION_GUTTER_MAX_PX = 24;
+    const SECTION_RESIZE_KEY_STEP_PX = 24;
+    const SECTION_RESIZE_KEY_BIG_STEP_PX = 120;
+    const SECTION_BOX_SAVE_DELAY_MS = 400;
+    const SECTION_POPULATED_CHECK_MS = 250;
+    // The page counts as populated once nothing has been waiting to load or
+    // draw for this long.
+    const SECTION_POPULATED_QUIET_MS = 1500;
+    const SECTION_ANCHOR_MIN_DELTA_PX = 1;
+    // How long after a wheel turn or a key press a section's scrolling is
+    // still the reader's (smooth scrolling runs on after the input), and how
+    // long after a touch (momentum runs on after the finger lifts).
+    const SECTION_INPUT_SCROLL_MS = 1500;
+    const SECTION_TOUCH_MOMENTUM_MS = 4000;
+    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
+    let _sectionInput = { at: -Infinity, touch: false, down: false };
+    let _sectionSizes = {};
+    let _sectionBoxes = {};
+    let _sectionBoxReleased = {};
+    let _sectionBoxNotices = 0;
+    const _sectionBoxSeenCollapsed = {};
+    let _sectionBoxSaveTimer = 0;
+    let _sectionPopulated = false;
+    let _sectionPopulatedQuietSince = 0;
+    let _sectionResizeDrag = null;
+    let _sectionGutterPx = -1;
+    const _sectionAnchors = new Map();
+    const _sectionPopulatedWaiters = [];
+
+    // False too when the boot part has not run (the main script evaluated by
+    // itself): everything here then stands down.
+    function sectionSizeOn() {
+      return typeof document !== 'undefined' && typeof SECTION_SIZED_CLASS !== 'undefined' && document.documentElement.classList.contains(SECTION_SIZED_CLASS);
+    }
+    function sectionSizeIds() { return Object.keys(SECTION_SIZE_DEFAULT_PX); }
+    // The fixed-size section an element scrolls in, or null when it scrolls
+    // with the page (sizing is off, the section is collapsed, or the element
+    // is outside every section).
+    function sectionScrollerOf(el) {
+      if (!sectionSizeOn() || !el || !el.closest) return null;
+      const sec = el.closest('[data-dashboard-section]');
+      if (!sec || !sec.parentElement || sec.parentElement.id !== 'hive-dashboard-root') return null;
+      if (sec.classList.contains('collapsed') || !sec.getClientRects().length) return null;
+      return sec;
+    }
+    // Scroll whatever holds `el` by delta pixels: its section when the section
+    // is a fixed-size box, the window otherwise. Returns the pixels moved.
+    function sectionScrollBy(el, delta) {
+      const sec = sectionScrollerOf(el);
+      if (sec) {
+        const before = sec.scrollTop;
+        sec.scrollTop = before + delta;
+        return sec.scrollTop - before;
+      }
+      const y = window.scrollY;
+      window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      return window.scrollY - y;
+    }
+
+    // ---- the box's own scrollbar ---------------------------------------
+    // Pure: the width a section box gives back to its content, from the
+    // measured width of its scrollbar. 0 for overlay scrollbars (a phone, a
+    // Mac trackpad), for a measurement that is not a number, and never more
+    // than SECTION_GUTTER_MAX_PX (a scrollbar is not wider than that; a
+    // larger figure is a broken measurement).
+    function sectionGutterWidth(offsetWidth, clientWidth) {
+      const w = Math.round(Number(offsetWidth) - Number(clientWidth));
+      if (!isFinite(w) || w <= 0) return 0;
+      return Math.min(w, SECTION_GUTTER_MAX_PX);
+    }
+    // Measure the scrollbar a section box draws and publish it for
+    // css/section-size.css, which moves the box's right edge out by that
+    // much so the rows inside are as wide as the page column. Returns the
+    // pixels published.
+    function sectionGutterApply() {
+      if (!sectionSizeOn() || !document.body) return 0;
+      const probe = document.createElement('div');
+      probe.className = SECTION_GUTTER_PROBE_CLASS;
+      document.body.appendChild(probe);
+      const w = sectionGutterWidth(probe.offsetWidth, probe.clientWidth);
+      document.body.removeChild(probe);
+      if (w !== _sectionGutterPx) {
+        _sectionGutterPx = w;
+        document.documentElement.style.setProperty(SECTION_GUTTER_VAR, w + 'px');
+      }
+      return w;
+    }
+
+    // ---- sizes --------------------------------------------------------
+    function sectionSizeSave() {
+      hivePrefs.set(SECTION_SIZE_KEY, Object.keys(_sectionSizes).length ? { v: SECTION_SIZE_VERSION, sizes: _sectionSizes } : null);
+    }
+    function sectionSizeRepaint() {
+      sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(_sectionSizes);
+      sectionSizeIds().forEach(sectionResizeDescribe);
+    }
+    // px sets the reader's own height for a section; 0 returns it to the
+    // recommended one.
+    function sectionSizeSet(id, px) {
+      const own = sectionSizeClamp(px);
+      if (own) _sectionSizes[id] = own; else delete _sectionSizes[id];
+      sectionSizeSave();
+      sectionSizeRepaint();
+      sectionBoxQueueSave();
+    }
+    function sectionSizeResetAll() {
+      _sectionSizes = {};
+      sectionSizeSave();
+      sectionSizeRepaint();
+    }
+    function sectionSizeNow(sec) { return Math.round(sec.getBoundingClientRect().height); }
+
+    // ---- the drag bar ---------------------------------------------------
+    function sectionResizeName(sec) {
+      return typeof dashboardLayoutCardName === 'function' ? dashboardLayoutCardName(sec) : sec.id;
+    }
+    function sectionResizeDescribe(id) {
+      const sec = document.getElementById(id);
+      const bar = sec && sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
+      if (!bar) return;
+      const name = sectionResizeName(sec);
+      bar.setAttribute('aria-label', 'Resize the ' + name + ' section');
+      bar.setAttribute('aria-valuemin', String(SECTION_SIZE_MIN_PX));
+      bar.setAttribute('aria-valuemax', String(SECTION_SIZE_MAX_PX));
+      if (sec.getClientRects().length) bar.setAttribute('aria-valuenow', String(sectionSizeNow(sec)));
+      bar.title = 'Drag to resize this section. Arrow keys resize it too; double-click or Enter returns it to the recommended height.';
+    }
+    // The bar is the section's last child. A section that redraws itself
+    // whole (innerHTML) drops it, so it is put back on every child change.
+    function sectionResizeEnsure(sec) {
+      if (!sec) return;
+      let bar = sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
+      if (bar && sec.lastElementChild === bar) return;
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = SECTION_RESIZE_CLASS;
+        bar.setAttribute('role', 'separator');
+        bar.setAttribute('aria-orientation', 'horizontal');
+        bar.setAttribute('tabindex', '0');
+        bar.setAttribute('data-sec-resize', sec.id);
+        bar.setAttribute('data-stop', '1');
+      }
+      sec.appendChild(bar);
+      sectionResizeDescribe(sec.id);
+    }
+    function sectionResizeBar(target) {
+      return target && target.closest ? target.closest('.' + SECTION_RESIZE_CLASS) : null;
+    }
+    function sectionResizeStart(ev, bar) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const sec = bar.parentElement;
+      if (!sec) return;
+      ev.preventDefault();
+      _sectionResizeDrag = { sec, bar, startY: ev.clientY, startH: sectionSizeNow(sec), h: 0 };
+      try { bar.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic event */ }
+      bar.classList.add('dragging');
+      document.body.classList.add('sec-resizing');
+    }
+    function sectionResizeMove(ev) {
+      const d = _sectionResizeDrag;
+      if (!d) return;
+      ev.preventDefault();
+      d.h = sectionSizeClamp(d.startH + (ev.clientY - d.startY));
+      d.sec.style.setProperty('--sec-h', d.h + 'px');
+      d.bar.setAttribute('aria-valuenow', String(d.h));
+    }
+    function sectionResizeEnd(save) {
+      const d = _sectionResizeDrag;
+      if (!d) return;
+      _sectionResizeDrag = null;
+      d.bar.classList.remove('dragging');
+      document.body.classList.remove('sec-resizing');
+      d.sec.style.removeProperty('--sec-h');
+      if (save && d.h) sectionSizeSet(d.sec.id, d.h);
+      else sectionResizeDescribe(d.sec.id);
+    }
+    function sectionResizeKey(ev, bar) {
+      const sec = bar.parentElement;
+      if (!sec) return;
+      const step = ev.shiftKey ? SECTION_RESIZE_KEY_BIG_STEP_PX : SECTION_RESIZE_KEY_STEP_PX;
+      let px = 0;
+      if (ev.key === 'ArrowDown') px = sectionSizeNow(sec) + step;
+      else if (ev.key === 'ArrowUp') px = sectionSizeNow(sec) - step;
+      else if (ev.key === 'PageDown') px = sectionSizeNow(sec) + SECTION_RESIZE_KEY_BIG_STEP_PX;
+      else if (ev.key === 'PageUp') px = sectionSizeNow(sec) - SECTION_RESIZE_KEY_BIG_STEP_PX;
+      else if (ev.key === 'Home') px = SECTION_SIZE_MIN_PX;
+      else if (ev.key === 'Enter') { ev.preventDefault(); sectionSizeSet(sec.id, 0); return; }
+      else return;
+      ev.preventDefault();
+      sectionSizeSet(sec.id, Math.max(SECTION_SIZE_MIN_PX, px));
+    }
+
+    // ---- the reader's place inside a section -----------------------------
+    // A section's content is redrawn as its data changes. Two things are
+    // remembered for a section the reader has scrolled into:
+    //   - the block at the top of what they see (the same fingerprint the
+    //     page anchor uses, refresh.js), put back when content above it
+    //     changed size;
+    //   - where they scrolled to. A redraw that empties the section for a
+    //     moment (innerHTML), or data that is short for one poll, makes the
+    //     browser pull the scroll position back to the end of the shorter
+    //     content, and a section that is hidden and shown again comes back
+    //     at its top. That is not the reader scrolling: the position is
+    //     kept and returned to as soon as the content is long enough again.
+    // Pure: true when a scroll event on a section is the reader's own. Only
+    // input scrolls for a reader: a wheel or key just now, a finger or the
+    // pointer still down, or the momentum that follows a touch. Everything
+    // else moved the section without them: the browser pulling the position
+    // back to the end of content that got shorter, or resetting it to the
+    // top when a hidden section is shown again.
+    function sectionScrollIsReaders(input, nowMs) {
+      if (!input) return false;
+      if (input.down) return true;
+      const since = nowMs - input.at;
+      return since >= 0 && since <= (input.touch ? SECTION_TOUCH_MOMENTUM_MS : SECTION_INPUT_SCROLL_MS);
+    }
+    function sectionInputNote(ev) {
+      const t = ev.type;
+      const touch = t.indexOf('touch') === 0;
+      let down = _sectionInput.down;
+      if (t === 'pointerdown' || t === 'touchstart') down = true;
+      else if (t === 'pointerup' || t === 'pointercancel' || t === 'touchend' || t === 'touchcancel') down = false;
+      _sectionInput = { at: performance.now(), touch: touch || (down && _sectionInput.touch), down };
+    }
+    function sectionAnchorCapture(sec) {
+      if (!sec || !sec.isConnected) return;
+      const top = sec.scrollTop;
+      if (top <= 0) { _sectionAnchors.delete(sec.id); return; }
+      const sr = sec.getBoundingClientRect();
+      const block = typeof dashboardBlockAnchor === 'function' ? dashboardBlockAnchor(sec, Math.max(0, sr.top)) : null;
+      _sectionAnchors.set(sec.id, { top, block, off: block ? block.top - sr.top : 0 });
+    }
+    // A scroll the page itself asks for on the reader's behalf (a deep link to
+    // a row, "show me this card") counts like their input for as long as a
+    // smooth scroll runs. Every scrollIntoView goes through here (see
+    // initSectionSize); code that sets scrollTop on a section itself calls
+    // this first.
+    function sectionScrollIntended() {
+      _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
+      // It is also where the reader is going: a reload place still being
+      // held (js/page-place.js) lets go, as it does for their own input.
+      if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
+    }
+    // True while a section's scrolling is the reader's own (see above).
+    function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
+    // A section scrolled: follow the reader, undo anything else.
+    function sectionScrolled(sec) {
+      if (sectionReaderScrolling()) sectionAnchorCapture(sec);
+      else sectionAnchorApply(sec);
+    }
+    // The place a section is held at, for the reload place (js/page-place.js)
+    // to store: { top, block, off }, or null when it is at its top.
+    function sectionAnchorOf(sec) {
+      const a = sec && _sectionAnchors.get(sec.id);
+      return a ? { top: Math.round(a.top), block: a.block ? { sel: a.block.sel, idx: a.block.idx, print: a.block.print } : null, off: Math.round(a.off * 10) / 10 } : null;
+    }
+    // Set by the reload place: the section is where the reader left it,
+    // whatever its content is for now. Returns true when it is in place: on
+    // the stored block when that is drawn, else at the stored position.
+    function sectionAnchorRestore(sec, stored) {
+      if (!sec || !stored || !(stored.top > 0)) return true;
+      const a = { top: stored.top, block: stored.block || null, off: Number(stored.off) || 0 };
+      _sectionAnchors.set(sec.id, a);
+      const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
+      const before = sec.scrollTop;
+      const want = el ? before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off) : a.top;
+      if (Math.abs(want - before) >= SECTION_ANCHOR_MIN_DELTA_PX) sec.scrollTop = want;
+      return Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX;
+    }
+    function sectionAnchorApply(sec) {
+      const a = sec && _sectionAnchors.get(sec.id);
+      if (!a || !sec.isConnected || !sec.getClientRects().length) return 0;
+      // A tracker row on screen: the view pin holds the monitor.
+      if (sec.id === 'activity-monitor-section' && typeof hamViewPinActive === 'function' && hamViewPinActive()) return 0;
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return 0;
+      const before = sec.scrollTop;
+      const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
+      let want = a.top;
+      if (el) want = before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off);
+      if (Math.abs(want - before) < SECTION_ANCHOR_MIN_DELTA_PX) return 0;
+      sec.scrollTop = want;
+      // Where the block is now is where the reader is.
+      if (el && Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX) a.top = sec.scrollTop;
+      return sec.scrollTop - before;
+    }
+
+    // ---- the boxes, remembered for the next load -------------------------
+    function sectionBoxMeasure() {
+      const boxes = {};
+      sectionSizeIds().forEach(function(id) {
+        const sec = document.getElementById(id);
+        if (!sec) return;
+        const shown = sec.getClientRects().length > 0;
+        boxes[id] = { shown, collapsed: shown && sec.classList.contains('collapsed'), h: shown ? sectionSizeNow(sec) : 0 };
+      });
+      return boxes;
+    }
+    function sectionBoxSave() {
+      _sectionBoxSaveTimer = 0;
+      // Before the page has its data the boxes are still the remembered ones.
+      if (!_sectionPopulated || !sectionSizeOn()) return;
+      // A hive that is restarting hides sections it will show again: not a
+      // layout to come back to.
+      if (typeof hiveWarmingUp === 'function' && hiveWarmingUp()) return;
+      _sectionBoxes = sectionBoxMeasure();
+      const order = typeof dashboardLayoutCurrent === 'function' ? dashboardLayoutCurrent().main : [];
+      const notices = document.getElementById(SECTION_BOX_NOTICES_ID);
+      const noticesH = notices && notices.getClientRects().length ? Math.round(notices.getBoundingClientRect().height) : 0;
+      hivePrefs.set(SECTION_BOX_KEY, { v: SECTION_SIZE_VERSION, boxes: _sectionBoxes, notices: noticesH, order: order });
+    }
+    function sectionBoxQueueSave() {
+      if (!_sectionBoxSaveTimer) _sectionBoxSaveTimer = setTimeout(sectionBoxSave, SECTION_BOX_SAVE_DELAY_MS);
+    }
+    // True when the section shows without the remembered box holding it open.
+    function sectionBoxNatural(sec) {
+      if (!sec || sec.hidden) return false;
+      const inline = sec.style && sec.style.display === 'none';
+      return !inline && !sec.classList.contains('dashboard-section-hidden') && !sec.classList.contains('hive-skin-hidden') && !sec.classList.contains('xp-section-hidden');
+    }
+    // Let go of the remembered box of every section that now stands on its
+    // own; `all` lets go of the rest too (the page has its data).
+    function sectionBoxRelease(all) {
+      let changed = false;
+      const drawn = !!window._lastStatus && !(typeof hiveWarmingUp === 'function' && hiveWarmingUp());
+      Object.keys(_sectionBoxes).forEach(function(id) {
+        if (_sectionBoxReleased[id]) return;
+        const b = _sectionBoxes[id];
+        const sec = document.getElementById(id);
+        // A shown box is held until the section shows by itself; a collapsed
+        // one until the section has been drawn collapsed.
+        // A section the reader, the skin or the experience level hides is
+        // hidden for good once the first status frame has been drawn; only one
+        // waiting for its own data (hidden attribute, inline display) is not.
+        const hiddenByChoice = !!sec && (sec.classList.contains('dashboard-section-hidden') || sec.classList.contains('hive-skin-hidden') || sec.classList.contains('xp-section-hidden'));
+        // The reader (or the page, from their stored choice) collapsed a
+        // section remembered open, or expanded one remembered collapsed: the
+        // remembered box must not hold it at the other size.
+        const isCollapsed = !!sec && sec.classList.contains('collapsed');
+        if (isCollapsed) _sectionBoxSeenCollapsed[id] = true;
+        const toggled = !!sec && b.shown && (b.collapsed ? (!isCollapsed && _sectionBoxSeenCollapsed[id] === true) : isCollapsed);
+        if (toggled) { _sectionBoxReleased[id] = true; changed = true; return; }
+        const ready = all || !sec || (drawn && (hiddenByChoice || (b.shown && sectionBoxNatural(sec) && b.collapsed === sec.classList.contains('collapsed'))));
+        if (!ready) return;
+        _sectionBoxReleased[id] = true;
+        changed = true;
+      });
+      if (all && !_sectionBoxReleased[SECTION_BOX_NOTICES_ID]) { _sectionBoxReleased[SECTION_BOX_NOTICES_ID] = true; changed = true; }
+      if (changed) sectionSizeStyleEl(SECTION_BOX_STYLE_ID).textContent = sectionBoxCSS(_sectionBoxes, _sectionBoxReleased, _sectionBoxNotices);
+    }
+
+    // ---- "the page has its data" ----------------------------------------
+    // Pure: everything has been loaded and drawn once: the first status
+    // frame, the deferred loaders, the tracker (when it is shown), and every
+    // loader and draw that was waiting (loading counts those still on their
+    // first round).
+    function dashboardDrawnNow(st) {
+      return !!st && !!st.status && !!st.deferredDone && !st.loading && !st.drawing && (!!st.tracker || !st.trackerShown);
+    }
+    // Pure: drawn, from a hive that is not restarting or still starting.
+    function dashboardPopulatedNow(st) {
+      return dashboardDrawnNow(st) && !st.warming;
+    }
+    let _sectionDeferredDone = false;
+    let _sectionDrawn = false;
+    // The loaders and draws seen waiting since the page started, and whether
+    // each has finished once. The page polls for ever, so "nothing is
+    // waiting" may never hold for long; "everything that was waiting has
+    // been done once" does.
+    const _sectionFirstRound = new Map();
+    // Pure: note the keys waiting now in `seen` (key -> finished once) and
+    // return how many of the keys seen so far have not finished once.
+    function sectionFirstRoundPending(seen, waiting) {
+      const now = new Set(waiting || []);
+      now.forEach(function(k) { if (!seen.has(k)) seen.set(k, false); });
+      let pending = 0;
+      seen.forEach(function(done, k) {
+        if (!done && !now.has(k)) { seen.set(k, true); return; }
+        if (!done) pending++;
+      });
+      return pending;
+    }
+    function sectionPopulatedState() {
+      const monitor = document.getElementById('activity-monitor-section');
+      const loading = typeof _dashboardBackgroundJobs !== 'undefined' ? Array.from(_dashboardBackgroundJobs.keys()).map(function(k) { return 'load:' + k; }) : [];
+      const drawing = typeof _dashboardRenderJobs !== 'undefined' ? Array.from(_dashboardRenderJobs.keys()).map(function(k) { return 'draw:' + k; }) : [];
+      const pending = sectionFirstRoundPending(_sectionFirstRound, loading.concat(drawing));
+      return {
+        status: !!window._lastStatus,
+        deferredDone: _sectionDeferredDone,
+        loading: pending,
+        drawing: 0,
+        tracker: typeof _stageTrackerSig !== 'undefined' && !!_stageTrackerSig && typeof _stageTracker !== 'undefined' && !!_stageTracker && Array.isArray(_stageTracker.items),
+        trackerShown: !!monitor && monitor.getClientRects().length > 0 && !monitor.classList.contains('collapsed'),
+        warming: typeof hiveWarmingUp === 'function' && hiveWarmingUp(),
+      };
+    }
+    function dashboardPopulated() { return _sectionPopulated; }
+    // Runs fn once the page has its data (at once when it already has).
+    function dashboardWhenPopulated(fn) {
+      if (_sectionPopulated) fn(); else _sectionPopulatedWaiters.push(fn);
+    }
+    function sectionPopulatedTick() {
+      if (_sectionPopulated) return;
+      sectionBoxRelease(false);
+      if (!_sectionDeferredDone && typeof _deferredLoadPromise !== 'undefined' && _deferredLoadPromise && !_deferredLoadPromise._secWatched) {
+        _deferredLoadPromise._secWatched = true;
+        const done = function() { _sectionDeferredDone = true; };
+        _deferredLoadPromise.then(done, done);
+      }
+      const now = performance.now();
+      const st = sectionPopulatedState();
+      // Drawn: the placeholders have their content, whatever state the hive is in.
+      if (!_sectionDrawn && dashboardDrawnNow(st)) { _sectionDrawn = true; document.documentElement.classList.remove(SECTION_BOOTING_CLASS); }
+      if (!dashboardPopulatedNow(st)) { _sectionPopulatedQuietSince = 0; return; }
+      if (!_sectionPopulatedQuietSince) { _sectionPopulatedQuietSince = now; return; }
+      if (now - _sectionPopulatedQuietSince < SECTION_POPULATED_QUIET_MS) return;
+      _sectionPopulated = true;
+      dashboardClearInterval('section-populated');
+      document.documentElement.classList.remove(SECTION_BOOTING_CLASS);
+      sectionBoxRelease(true);
+      sectionBoxQueueSave();
+      _sectionPopulatedWaiters.splice(0).forEach(function(fn) { try { fn(); } catch (e) { console.error(e); } });
+    }
+
+    function initSectionSize() {
+      if (!sectionSizeOn()) return;
+      _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
+      _sectionBoxes = sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
+      _sectionBoxNotices = sectionBoxNoticesParse(sectionSizeStored(SECTION_BOX_KEY));
+      const root = document.getElementById('hive-dashboard-root');
+      if (!root) return;
+      // The order the sections stood in when the page was last seen. A skin
+      // sets its order only once the hive has answered; until then the page
+      // would stand in the default order and re-arrange under the reader.
+      // Applied, never saved: the viewer's own layout is not touched.
+      const stored = hivePrefs.get(SECTION_BOX_KEY, null);
+      const order = stored && Array.isArray(stored.order) ? stored.order.filter(function(id) { return typeof id === 'string' && Object.prototype.hasOwnProperty.call(SECTION_SIZE_DEFAULT_PX, id); }) : [];
+      if (order.length && typeof dashboardApplyLayout === 'function' && typeof dashboardLayoutNormalize === 'function' && !(typeof dashboardLayoutRead === 'function' && dashboardLayoutRead())) dashboardApplyLayout(dashboardLayoutNormalize({ main: order }));
+      // Before the sections are first drawn; again on a resize, which is
+      // also what a browser zoom or a change of scrollbar style arrives as.
+      sectionGutterApply();
+      window.addEventListener('resize', sectionGutterApply, { passive: true });
+      const sections = sectionSizeIds().map(function(id) { return document.getElementById(id); }).filter(Boolean);
+      sections.forEach(sectionResizeEnsure);
+      if (typeof MutationObserver !== 'undefined') {
+        const kids = new MutationObserver(function(records) {
+          const seen = new Set();
+          records.forEach(function(r) { if (r.target && r.target.nodeType === 1) seen.add(r.target); });
+          seen.forEach(sectionResizeEnsure);
+        });
+        sections.forEach(function(sec) { kids.observe(sec, { childList: true }); });
+        // Shown, hidden or collapsed: remember the boxes.
+        const attrs = new MutationObserver(function(records) { sectionBoxQueueSave(); if (!_sectionPopulated) sectionBoxRelease(false); records.forEach(function(r) { sectionAnchorApply(r.target); }); });
+        sections.forEach(function(sec) { attrs.observe(sec, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); });
+      }
+      // Content that changes size inside a section: put the reader's block
+      // back before the frame is painted.
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(function(entries) {
+          const seen = new Set();
+          entries.forEach(function(e) { const sec = e.target.parentElement; if (sec) seen.add(sec); });
+          seen.forEach(sectionAnchorApply);
+        });
+        const watch = function(sec) { Array.prototype.forEach.call(sec.children, function(c) { if (!c.classList.contains(SECTION_RESIZE_CLASS)) ro.observe(c); }); };
+        sections.forEach(watch);
+        if (typeof MutationObserver !== 'undefined') {
+          const added = new MutationObserver(function(records) { records.forEach(function(r) { if (r.target && r.target.nodeType === 1) { watch(r.target); sectionAnchorApply(r.target); } }); });
+          sections.forEach(function(sec) { added.observe(sec, { childList: true }); });
+        }
+      }
+      // The reader's own scrolling inside a section moves its anchor. Scroll
+      // events do not bubble, so they are caught on the way down.
+      document.addEventListener('scroll', function(ev) {
+        const t = ev.target;
+        if (t && t.nodeType === 1 && t.parentElement === root && t.hasAttribute('data-dashboard-section')) sectionScrolled(t);
+      }, { capture: true, passive: true });
+      SECTION_INPUT_EVENTS.forEach(function(type) { window.addEventListener(type, sectionInputNote, { capture: true, passive: true }); });
+      // scrollIntoView scrolls every box between the element and the window,
+      // which is how a row inside a fixed-size section is brought into view.
+      if (typeof Element !== 'undefined' && Element.prototype.scrollIntoView && !Element.prototype.scrollIntoView._hiveSection) {
+        const nativeScrollIntoView = Element.prototype.scrollIntoView;
+        const wrapped = function() { sectionScrollIntended(); return nativeScrollIntoView.apply(this, arguments); };
+        wrapped._hiveSection = true;
+        Element.prototype.scrollIntoView = wrapped;
+      }
+      root.addEventListener('pointerdown', function(ev) { const bar = sectionResizeBar(ev.target); if (bar) sectionResizeStart(ev, bar); });
+      root.addEventListener('pointermove', sectionResizeMove);
+      root.addEventListener('pointerup', function() { sectionResizeEnd(true); });
+      root.addEventListener('pointercancel', function() { sectionResizeEnd(false); });
+      root.addEventListener('dblclick', function(ev) { const bar = sectionResizeBar(ev.target); if (bar && bar.parentElement) sectionSizeSet(bar.parentElement.id, 0); });
+      root.addEventListener('keydown', function(ev) { const bar = sectionResizeBar(ev.target); if (bar && ev.target === bar) sectionResizeKey(ev, bar); });
+      dashboardSetInterval('section-populated', sectionPopulatedTick, SECTION_POPULATED_CHECK_MS);
+      // The reload place (js/page-place.js) starts after this, in the same
+      // turn; the sections are shown once it has put the scroll back.
+      queueMicrotask(function() { document.documentElement.classList.add(SECTION_READY_CLASS); });
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initSectionSize);
+      else queueMicrotask(initSectionSize);
+    }
+    // ── Dashboard place: fixed-size sections ────────────────────────────
+    // A reload for any reason (the browser's own when a tab uses a lot of
+    // memory, a hive restart, a new version) comes back to where the reader
+    // was (hivecommons/hive#27640; the Activity Monitor row part is #27352,
+    // the place away from the monitor #27645). This is the place for a page
+    // of fixed-size sections; tracker-reload-place.js keeps the pop-out and
+    // display views, where the page still has no height before its data.
+    //
+    // The sections are boxes of a fixed height (js/section-boot.js), so the
+    // page has its full height at the first paint and the stored position can
+    // be put back at once, before any data has loaded. What is stored, in
+    // sessionStorage, while the page is open (a tab the browser kills gets no
+    // pagehide):
+    //   - the window's scroll position, and which section is under the centre
+    //     of the screen with where its top edge is: the notices above the
+    //     sections differ from one load to the next (an upgrade banner, an
+    //     error banner), so the section is what the window is put back on;
+    //   - the scroll position inside every section, with the block at the
+    //     top of what the reader saw there (its fingerprint, refresh.js);
+    //   - the Activity Monitor rows on screen, best first, by item key with
+    //     their offset from the top of the monitor, and the list page.
+    // After the reload the place is HELD: it is applied again on every frame
+    // while the page fills in (a hive that has just restarted serves nothing,
+    // then part of its data, then all of it), and the monitor is aligned on
+    // the stored row as soon as the tracker has drawn it. Only two things end
+    // the hold: the reader's own input, or the page having all its data
+    // (which a hive that is still starting does not report). A timer does
+    // not.
+    const DASHBOARD_PLACE_KEY = 'hive.dashboard.place';
+    const DASHBOARD_PLACE_VERSION = 1;
+    const DASHBOARD_PLACE_SAVE_DELAY_MS = 250;
+    // The page also changes under a reader who does not scroll.
+    const DASHBOARD_PLACE_SAVE_EVERY_MS = 5000;
+    const DASHBOARD_PLACE_MIN_DELTA_PX = 1;
+    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    const DASHBOARD_PLACE_MONITOR_ID = 'activity-monitor-section';
+    let _dashboardPlace = null;
+    let _dashboardPlaceHolding = false;
+    let _dashboardPlaceSaveTimer = 0;
+    let _dashboardPlaceSaved = '';
+    // The hold ends by itself only when the page has all its data: until
+    // then a section whose content is still short, or a page that is still
+    // short, keeps being returned to its place as the content arrives. With
+    // all the data in, what still cannot be reached is as far as it goes.
+    let _dashboardPlacePopulated = false;
+
+    // Pure: the address a place belongs to. A deep link opened in the same
+    // tab is another address and says where to go itself.
+    function dashboardPlaceAddress(loc) {
+      return String(loc.pathname || '') + String(loc.search || '') + String(loc.hash || '');
+    }
+    // Pure: the stored place, or null when it is missing, malformed or was
+    // written for another address.
+    function dashboardPlaceParse(text, address) {
+      let p = null;
+      try { p = JSON.parse(text || 'null'); } catch (e) { return null; }
+      if (!p || typeof p !== 'object' || p.v !== DASHBOARD_PLACE_VERSION || p.at !== address) return null;
+      const y = Number(p.y);
+      if (!Number.isFinite(y) || y < 0) return null;
+      const sections = {};
+      if (p.sections && typeof p.sections === 'object') {
+        Object.keys(p.sections).forEach(function(id) {
+          const v = p.sections[id], top = Number(v && v.top);
+          if (!Number.isFinite(top) || !(top > 0)) return;
+          const b = v.block;
+          const block = b && typeof b.sel === 'string' && Number.isInteger(b.idx) && typeof b.print === 'string' ? { sel: b.sel, idx: b.idx, print: b.print } : null;
+          sections[id] = { top, block, off: block && Number.isFinite(v.off) ? v.off : 0 };
+        });
+      }
+      const rows = Array.isArray(p.rows) ? p.rows.filter(r => r && typeof r.key === 'string' && r.key && Number.isFinite(r.off)).map(r => ({ key: r.key, off: r.off })) : [];
+      const anchor = p.anchor && typeof p.anchor.id === 'string' && p.anchor.id && Number.isFinite(p.anchor.top) ? { id: p.anchor.id, top: p.anchor.top } : null;
+      return { at: address, y, anchor, sections, rows, page: Math.max(1, Math.floor(Number(p.page)) || 1) };
+    }
+    // Pure: what to store. rows are the view pin's candidates with their
+    // offsets from the top of the monitor.
+    // anchor is { id, top }: a section and the viewport y of its top edge.
+    function dashboardPlaceText(address, y, sections, rows, page, anchor) {
+      return JSON.stringify({ v: DASHBOARD_PLACE_VERSION, at: address, y: Math.round(Number(y) || 0), anchor: anchor || null, sections: sections || {}, rows: rows || [], page: Number(page) || 1 });
+    }
+    // Pure: the section a place is anchored on: the one under the centre of
+    // the viewport, else the first one still on screen. boxes is the shown
+    // sections in document order as { id, top, bottom } in viewport pixels.
+    function dashboardPlaceAnchor(boxes, viewH) {
+      const list = boxes || [], mid = viewH / 2;
+      const hit = list.find(b => b.top <= mid && b.bottom > mid) || list.find(b => b.bottom > 0 && b.top < viewH);
+      return hit ? { id: hit.id, top: Math.round(hit.top * 10) / 10 } : null;
+    }
+    // Pure: how far the monitor has to scroll to put the first stored row
+    // that is drawn back at its offset, or null when none of them is drawn.
+    // offOf(key) is the row's offset from the top of the monitor now.
+    function dashboardPlaceRowDelta(rows, offOf) {
+      for (const r of (rows || [])) {
+        const off = offOf(r.key);
+        if (off != null) return off - r.off;
+      }
+      return null;
+    }
+
+    function dashboardPlaceMonitor() {
+      const sec = document.getElementById(DASHBOARD_PLACE_MONITOR_ID);
+      return sec && typeof sectionScrollerOf === 'function' && sectionScrollerOf(sec) === sec ? sec : null;
+    }
+    function dashboardPlaceRows() {
+      const sec = dashboardPlaceMonitor();
+      const pin = typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null;
+      if (!sec || !pin || !pin.cands || !pin.cands.length) return [];
+      // In its own box the pin measures rows from the top of the box.
+      const moved = hamViewPinScrollPos() - pin.scrollY;
+      return pin.cands.map(c => ({ key: c.key, off: Math.round((c.top - moved) * 10) / 10 }));
+    }
+    function dashboardPlaceNow() {
+      const sections = {};
+      if (typeof sectionSizeIds === 'function') {
+        sectionSizeIds().forEach(function(id) {
+          const sec = document.getElementById(id);
+          if (!sec || !(sec.scrollTop > 0) || sectionScrollerOf(sec) !== sec) return;
+          // where the section is held (its block, when it has one), else where it is
+          const held = typeof sectionAnchorOf === 'function' ? sectionAnchorOf(sec) : null;
+          sections[id] = held && Math.abs(held.top - sec.scrollTop) < DASHBOARD_PLACE_MIN_DELTA_PX ? held : { top: Math.round(sec.scrollTop), block: null, off: 0 };
+        });
+      }
+      const page = typeof _stageTrackerFilter !== 'undefined' && _stageTrackerFilter ? _stageTrackerFilter.page : 1;
+      const boxes = [];
+      if (typeof sectionSizeIds === 'function') {
+        sectionSizeIds().forEach(function(id) {
+          const sec = document.getElementById(id);
+          if (!sec || !sec.getClientRects().length) return;
+          const r = sec.getBoundingClientRect();
+          boxes.push({ id, top: r.top, bottom: r.bottom });
+        });
+        // document order, not the order of the size table
+        boxes.sort(function(a, b) { return a.top - b.top; });
+      }
+      return dashboardPlaceText(dashboardPlaceAddress(window.location), window.scrollY, sections, dashboardPlaceRows(), page, dashboardPlaceAnchor(boxes, window.innerHeight));
+    }
+    function dashboardPlaceSave() {
+      if (_dashboardPlaceSaveTimer) { clearTimeout(_dashboardPlaceSaveTimer); _dashboardPlaceSaveTimer = 0; }
+      // Still on the way back to the stored place: do not write over it.
+      if (_dashboardPlaceHolding) return;
+      const text = dashboardPlaceNow();
+      if (text === _dashboardPlaceSaved) return;
+      if (hivePrefs.session.set(DASHBOARD_PLACE_KEY, text)) _dashboardPlaceSaved = text;
+    }
+    function dashboardPlaceQueueSave() {
+      if (!_dashboardPlaceSaveTimer) _dashboardPlaceSaveTimer = setTimeout(dashboardPlaceSave, DASHBOARD_PLACE_SAVE_DELAY_MS);
+    }
+
+    // True when this load goes back to a stored place: the first status
+    // frame's scroll to the section or agent in the address stands down.
+    function dashboardPlaceOwns() { return !!_dashboardPlace; }
+    // The section the reader was in, when a stored place owns this reload: it
+    // is made the active one instead of the section in the address, which is
+    // the last one clicked in the sidebar (#27645).
+    function dashboardPlaceSection() { return _dashboardPlace && _dashboardPlace.anchor ? _dashboardPlace.anchor.id : ''; }
+    // True while the place is still being held: the other anchors stand down.
+    function dashboardPlaceHolding() { return _dashboardPlaceHolding; }
+    // The page number is not part of the saved filter, so the row's page is
+    // put back before the tracker's first render and on every frame of the
+    // hold: a render that runs before the stars or the viewer login arrived
+    // matches nothing and clamps the page number back to 1.
+    function dashboardPlacePage() {
+      if (_dashboardPlaceHolding && _dashboardPlace && _dashboardPlace.rows.length && typeof _stageTrackerFilter !== 'undefined' && _stageTrackerFilter) _stageTrackerFilter.page = _dashboardPlace.page;
+    }
+
+    // Put everything back where it was. Idempotent: it only writes a scroll
+    // position that differs from the stored one. Returns true when all of it
+    // is in place: the window, every section, and the monitor on its row
+    // (or, when none of the stored rows is drawn, at its stored position).
+    function dashboardPlaceApply() {
+      const p = _dashboardPlace;
+      if (!p) return true;
+      dashboardPlacePage();
+      let placed = true;
+      const monitor = dashboardPlaceMonitor();
+      let rowDelta = null;
+      if (monitor && p.rows.length && typeof hamViewPinPanel === 'function') {
+        const panel = hamViewPinPanel();
+        // The pin's own choice of row: a stored row that was re-sorted
+        // while the page was away is set aside for one that stayed in order.
+        const offOf = function(key) { return hamViewPinRowTop(panel, key); };
+        const hit = panel && typeof hamViewPinDelta === 'function' ? hamViewPinDelta(p.rows.map(r => ({ key: r.key, top: r.off })), offOf, 0) : null;
+        if (hit) rowDelta = hit.delta;
+        else if (panel && typeof hamViewPinDelta !== 'function') rowDelta = dashboardPlaceRowDelta(p.rows, offOf);
+      }
+      Object.keys(p.sections).forEach(function(id) {
+        // The stored row, once drawn, says where the monitor is.
+        if (id === DASHBOARD_PLACE_MONITOR_ID && rowDelta != null) return;
+        const sec = document.getElementById(id);
+        if (!sec || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(sec) !== sec) { placed = false; return; }
+        // On the stored block when it is drawn, else at the stored position;
+        // the section keeps it through its own redraws from here.
+        const there = typeof sectionAnchorRestore === 'function' ? sectionAnchorRestore(sec, p.sections[id]) : true;
+        // Short of it with all the data in: the content is shorter than it
+        // was, this is as far as it goes.
+        const atEnd = _dashboardPlacePopulated && sec.scrollTop >= sec.scrollHeight - sec.clientHeight - DASHBOARD_PLACE_MIN_DELTA_PX;
+        if (!there && !atEnd) placed = false;
+      });
+      // The window: on the anchor section when it is drawn, else at the
+      // stored position.
+      const owed = function() {
+        const a = p.anchor ? document.getElementById(p.anchor.id) : null;
+        return a && a.getClientRects().length ? a.getBoundingClientRect().top - p.anchor.top : p.y - window.scrollY;
+      };
+      let delta = owed();
+      if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
+      if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
+        const before = monitor.scrollTop;
+        monitor.scrollTop = before + rowDelta;
+        if (Math.abs(monitor.scrollTop - before - rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
+        // The pin measures afresh, or it would hold the rows where they were.
+        if (typeof hamViewPinCapture === 'function') hamViewPinCapture();
+      }
+      return placed;
+    }
+    function dashboardPlaceEnd() {
+      if (!_dashboardPlaceHolding) return;
+      _dashboardPlaceHolding = false;
+      DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      dashboardPlaceQueueSave();
+    }
+    function dashboardPlaceFrame() {
+      if (!_dashboardPlaceHolding) return;
+      const placed = dashboardPlaceApply();
+      if (placed && _dashboardPlacePopulated) { dashboardPlaceEnd(); return; }
+      requestAnimationFrame(dashboardPlaceFrame);
+    }
+
+    function initDashboardPlace() {
+      // A kiosk is a broadcast surface that nobody scrolls; without fixed-size
+      // sections the page has no height to return to before its data.
+      if (window.HIVE_KIOSK || typeof sectionSizeOn !== 'function' || !sectionSizeOn()) return;
+      const text = hivePrefs.session.text(DASHBOARD_PLACE_KEY);
+      _dashboardPlace = dashboardPlaceParse(text, dashboardPlaceAddress(window.location));
+      _dashboardPlaceSaved = text;
+      // The browser's own restoration runs against whatever height the page
+      // has at that moment, and competes with this one.
+      try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* not allowed here */ }
+      if (_dashboardPlace) {
+        _dashboardPlaceHolding = true;
+        DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        dashboardPlaceApply();
+        requestAnimationFrame(dashboardPlaceFrame);
+        // Everything is loaded and drawn: one last time, then the reader's
+        // place is theirs again (unless something is still not in place; the
+        // frames go on then). Runs without a frame, so a tab that reloaded
+        // in the background is in place when it is shown.
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+      }
+      window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
+      document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });
+      window.addEventListener('pagehide', dashboardPlaceSave);
+      // Back to a page the browser kept frozen: its own restoration is off, so
+      // the place is put back by hand (#27645).
+      window.addEventListener('pageshow', function(e) {
+        if (!e.persisted || _dashboardPlaceHolding) return;
+        const kept = dashboardPlaceParse(hivePrefs.session.text(DASHBOARD_PLACE_KEY), dashboardPlaceAddress(window.location));
+        if (!kept) return;
+        _dashboardPlace = kept;
+        dashboardPlaceApply();
+      });
+      document.addEventListener('visibilitychange', function() { if (document.hidden) dashboardPlaceSave(); });
+      dashboardSetInterval('dashboard-place', dashboardPlaceSave, DASHBOARD_PLACE_SAVE_EVERY_MS);
+    }
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initDashboardPlace);
+      else queueMicrotask(initDashboardPlace);
     }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the
@@ -81949,10 +83605,17 @@ function burnAreaChart() {
       return false;
     }
 
+    // The window scrolls in whole pixels and a shift is a fraction: what a
+    // correction could not reach is owed to the next one instead of being
+    // forgotten. Measured in WebKit: a 44.4px banner appearing and going
+    // again was corrected by +44 and -45, one pixel of creep per banner,
+    // always the same way (hivecommons/hive#27640).
+    let _ssOwedPx = 0;
     function _ssCapture() {
       _ssCaptureQueued = false;
       if (typeof captureScrollAnchor !== 'function') return;
       _ssAnchor = window.scrollY > 0 ? captureScrollAnchor() : null;
+      if (_ssAnchor && _ssOwedPx && _ssAnchor.el) _ssAnchor.top -= _ssOwedPx;
     }
 
     function _ssQueueCapture() {
@@ -81964,6 +83627,11 @@ function burnAreaChart() {
     // Returns the vertical delta the anchor has drifted by, or 0.
     function _ssDrift(anchor) {
       if (!anchor) return 0;
+      // Fixed-size sections (js/section-size.js): rows, cards and blocks are
+      // held inside their own section; only the section's box moves the page.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) {
+        return anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length ? anchor.el.getBoundingClientRect().top - anchor.top : 0;
+      }
       if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
         const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
@@ -81991,7 +83659,25 @@ function burnAreaChart() {
       // pin's targets survive a viewport resize, and this callback is the
       // last one before the paint, so it is what catches a section sized in
       // viewport units re-flowing in the frame of the resize.
-      if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
+      // With fixed-size sections the pin holds the rows inside the monitor's
+      // own box and this callback still looks after the page (a notice above
+      // the sections moving every box).
+      const sized = typeof sectionSizeOn === 'function' && sectionSizeOn();
+      if (!sized) {
+        if (typeof hamViewPinActive === 'function' && hamViewPinActive()) { hamViewPinKick(); _ssQueueCapture(); return; }
+      } else if (typeof hamViewPinActive === 'function' && hamViewPinActive()) hamViewPinKick();
+      // A reload is still on its way back to its stored place (js/page-place.js).
+      // The hold puts the place back once per frame, from an animation frame,
+      // which runs BEFORE that frame's layout: a banner that appears in the
+      // notices slot after it was drawn 44px (114px for a release banner)
+      // off, and put right in the next frame. This callback runs after the
+      // layout and before the paint, so the place is put back here, in the
+      // frame the shift happened in.
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) {
+        if (typeof dashboardPlaceApply === 'function') dashboardPlaceApply();
+        _ssQueueCapture();
+        return;
+      }
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
@@ -82001,12 +83687,21 @@ function burnAreaChart() {
         window.scrollBy(0, delta);
         // Clamped at an edge: no scroll event will follow, so clear the flag.
         if (window.scrollY === before) _ssSelfScroll = false;
+        // delta is measured against an anchor that already carries what was
+        // owed, so what is left of it now is the whole of what is owed.
+        const left = delta - (window.scrollY - before);
+        _ssOwedPx = sized && Math.abs(left) < SCROLL_STABILIZER_MIN_DELTA_PX ? left : 0;
       }
       // Content may have changed which section is topmost; refresh the
       // anchor so the next shift is measured from where the reader is now.
       _ssQueueCapture();
     }
 
+    // Fixed-size sections do not follow the viewport height (svh), so the
+    // section the reader is in is a sound anchor across a resize: the resize
+    // listener keeps it, and the ResizeObserver callback of the same frame
+    // puts the section back. A narrower window re-flows the sections above
+    // by as much as a thousand pixels (measured: 1,311).
     function _ssObserveSections() {
       if (!_ssObserver) return;
       const sections = document.querySelectorAll('[data-dashboard-section]');
@@ -82018,6 +83713,11 @@ function burnAreaChart() {
       _ssObserver = new ResizeObserver(_ssCorrect);
       _ssObserver.observe(document.documentElement);
       if (document.body) _ssObserver.observe(document.body);
+      // The notices slot sits above every section: a banner appearing in it
+      // moves all of them, and it is watched by itself so that is corrected in
+      // the frame it happens in.
+      const notices = document.getElementById('dash-notices');
+      if (notices) _ssObserver.observe(notices);
       _ssObserveSections();
       // Sections that are rendered later (lazy panels) must be observed too;
       // observe() is idempotent so re-walking on any subtree change is safe.
@@ -82033,12 +83733,15 @@ function burnAreaChart() {
       // The reader's own scrolling moves the anchor; our corrections do not.
       window.addEventListener('scroll', function() {
         if (_ssSelfScroll) { _ssSelfScroll = false; return; }
+        _ssOwedPx = 0;
         _ssQueueCapture();
       }, { passive: true });
       // A viewport resize changes every rect; re-measure instead of correcting.
       // The quiet window also absorbs the address bar's slide, which fires a
       // rapid series of resizes on a real phone.
       window.addEventListener('resize', function() {
+        // Fixed-size sections keep their anchor (see above _ssObserveSections).
+        if (typeof sectionSizeOn === 'function' && sectionSizeOn()) return;
         _ssAnchor = null;
         _ssResizeQuietUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + SCROLL_STABILIZER_RESIZE_QUIET_MS;
         _ssQueueCapture();
@@ -85941,7 +87644,12 @@ function burnAreaChart() {
     document.addEventListener('focusin', (e) => configTooltipFocusIn(e.target));
     document.addEventListener('focusout', (e) => configTooltipFocusOut(e.target, e.relatedTarget));
     document.addEventListener('click', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target)) hideConfigTooltip(); });
-    window.addEventListener('scroll', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target)) hideConfigTooltip(); }, true);
+    // The Activity Monitor's view pin scrolls its box to keep the rows where
+    // they are when the list changes (tracker-view-pin.js): the row, and a
+    // tooltip or history list open on it, did not move, so that scroll is
+    // not a reason to close.
+    const configTooltipPinScroll = () => typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling();
+    window.addEventListener('scroll', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target) && !configTooltipPinScroll()) hideConfigTooltip(); }, true);
     window.addEventListener('resize', () => { if (configTooltipIsOpen()) hideConfigTooltip(); });
 
     // ── Event delegation for actions with user-controlled data ──
@@ -86029,6 +87737,7 @@ function burnAreaChart() {
         case 'ocRemoveSidebarGroup': ocRemoveSidebarGroup(el.dataset.group); break;
         case 'ocToggleSidebarGroup': ocToggleSidebarGroup(el); break;
         case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;
+        case 'ocToggleAgentTreeNode': ocToggleAgentTreeNode(el); break;
         case 'ocClankerAuthorize': ocClankerAuthorize(el); break;
         case 'ocClankerBlock': ocClankerBlock(el); break;
         case 'switchConfigTab': switchConfigTab(el.dataset.tab || el.dataset.arg0); break;
@@ -90993,6 +92702,7 @@ function burnAreaChart() {
     var _sseEverFrameAtMs = 0;
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
+      if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
     }
     // sseWatchdogTick recycles a silent stream (see sseStreamIdle). `force`
@@ -91033,8 +92743,9 @@ function burnAreaChart() {
           // hook drops it.
           if (typeof window.hiveTVTickerFrame === 'function') window.hiveTVTickerFrame(data);
           if (conn) {
-            conn.className = 'connection live';
-            conn.innerHTML = '<span class="dot-live">●</span> live';
+            // "live", or "hive is starting" while it has not caught up (refresh.js).
+            conn.removeAttribute('data-conn-state');
+            hiveWarmingPaint();
           }
           // Append to local history for instant sparkline updates
           const snap = {
@@ -91120,6 +92831,7 @@ function burnAreaChart() {
           window._lastAgents = payload.agents || [];
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
+          window._lastClankerTaskAgents = payload.clankerTaskAgents || [];
           window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
           window._lastClankerRoleCadences = payload.clankerRoleCadences || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
@@ -91165,6 +92877,7 @@ function burnAreaChart() {
       });
 
       source.onerror = () => {
+        if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;
           const rolling = roll && roll.source === 'roll' && !roll.completedAt;

@@ -58,6 +58,9 @@
       p.onAway = e => {
         if (e.target && e.target.nodeType === 1 && el.contains(e.target)) return; // its own list scrolls inside it
         if (e.type === 'pointerdown' && e.target.closest && e.target.closest('.ham-train-pop-trigger') === stageTrackerTrainPopTrigger(key)) return;
+        // The view pin's own correction inside the monitor's box keeps the
+        // rows, and the header this pill is on, where they were.
+        if (e.type === 'scroll' && typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
         stageTrackerTrainPopClose(false);
       };
       p.onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stageTrackerTrainPopClose(true); } };

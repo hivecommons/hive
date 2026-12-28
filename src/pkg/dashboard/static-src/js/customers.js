@@ -905,13 +905,16 @@
       const row = customersRowEl(host, id);
       if (!row) return;
       const delta = row.getBoundingClientRect().top - top;
-      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      // In a fixed-size section the list scrolls inside the section's box
+      // (js/section-size.js); otherwise with the page.
+      const scrollList = function(by) { if (typeof sectionScrollBy === 'function') sectionScrollBy(row, by); else window.scrollBy(0, by); };
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) scrollList(delta);
       const profile = row.querySelector('.customers-profile');
       if (!profile) return;
       const view = window.innerHeight || document.documentElement.clientHeight || 0;
       const rowTop = row.getBoundingClientRect().top;
       const r = profile.getBoundingClientRect();
-      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) scrollList(r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
     }
 
     // customersRevealRow brings a customer's row (not its whole profile) into
