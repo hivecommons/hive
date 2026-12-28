@@ -1960,8 +1960,8 @@ func (p PullRequest) OnlyNonRequiredChecksFailing() bool {
 
 // HasFailingGatingCheck reports that the head is DEFINITELY red: at least one
 // check has completed in failure/action_required and that check is one the
-// merge policy actually gates on. It is the predicate the review lane uses to
-// send a head to rework instead of spending a reviewer on it.
+// merge policy actually gates on. The dashboard's blocked band uses it; the
+// review lane sends a head to rework on ReviewBlockingChecks instead.
 //
 // It differs from HasFailingRequiredCheck in two ways, both deliberate:
 //
@@ -1985,10 +1985,10 @@ func (p PullRequest) HasFailingGatingCheck() bool {
 
 // FailingGatingChecks names the completed failing checks that make the head
 // definitely red (HasFailingGatingCheck). Empty means the head is not red for
-// review purposes, whether because nothing failed, because every failure is a
+// merge purposes, whether because nothing failed, because every failure is a
 // non-required or ignorable check, or because the checks are still running.
-// The names are what the review queue and the dispatch log show beside
-// "rework-required".
+// The review queue and the dispatch log show the ReviewBlockingChecks subset
+// beside "rework-required".
 func (p PullRequest) FailingGatingChecks() []string {
 	if !p.HasFailingCheck() {
 		return nil
@@ -2004,6 +2004,22 @@ func (p PullRequest) FailingGatingChecks() []string {
 		return nil
 	}
 	return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(p.FailingChecks))
+}
+
+// SquashSignoffCheck is the check-run name of
+// .github/workflows/dco-squash-attribution.yml.
+const SquashSignoffCheck = "Sign-off survives the squash"
+
+// IsSquashSignoffCheck reports whether name is SquashSignoffCheck.
+func IsSquashSignoffCheck(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), SquashSignoffCheck)
+}
+
+// ReviewBlockingChecks is FailingGatingChecks without SquashSignoffCheck: that
+// check judges who signed the commits, not the change, so it still gates the
+// merge but never holds the review back (hivecommons/hive#27633).
+func (p PullRequest) ReviewBlockingChecks() []string {
+	return slices.DeleteFunc(slices.Clone(p.FailingGatingChecks()), IsSquashSignoffCheck)
 }
 
 // nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory

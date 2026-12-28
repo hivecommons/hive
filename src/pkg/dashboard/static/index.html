@@ -6921,6 +6921,59 @@
     .collapsed-with-headline .sec-headline,
     .collapsed-with-headline [data-collapsed-keep] { margin-top: var(--sp-0); margin-bottom: var(--sp-2); }
     .collapsed-with-headline .collapsed-control-hidden { display: none !important; }
+    [data-dashboard-section][data-section-resizable] > .section-body,
+    [data-dashboard-section][data-section-resizable] > .dash-card > .dash-card-body {
+      height: var(--section-h, 420px);
+      overflow-y: auto;
+    }
+    body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
+    @media (min-width: 641px) and (not (pointer: coarse)) {
+      body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable]:not(.collapsed) > .dash-card > .dash-card-body { scrollbar-gutter: stable; margin-inline-end: calc(-1 * var(--dash-card-padding)); }
+    }
+    #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
+    [data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
+    [data-dashboard-section][data-section-resizable][data-section-loading] {
+      height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
+    }
+    [data-dashboard-section][data-section-loading] > .section-resize { display: none; }
+    [data-dashboard-section][data-section-loading]::after {
+      content: 'Loading…';
+      display: flex; align-items: center; justify-content: center;
+      height: 100%;
+      color: var(--muted); font-size: var(--fs-sm);
+      border: 1px dashed var(--line-subtle); border-radius: var(--r-lg);
+    }
+    [data-dashboard-section].collapsed > .section-body,
+    [data-dashboard-section].collapsed > .dash-card > .dash-card-body,
+    [data-dashboard-section].collapsed[data-section-loading] { height: auto; }
+    body.kiosk-mode #activity-monitor-section > .section-body,
+    body.kiosk-mode #activity-monitor-section > .dash-card > .dash-card-body,
+    body.ham-chromeless #activity-monitor-section > .section-body,
+    body.ham-chromeless #activity-monitor-section > .dash-card > .dash-card-body { height: auto; }
+    .section-resize {
+      position: relative;
+      height: 12px;
+      margin-top: var(--sp-1);
+      cursor: ns-resize;
+      touch-action: none;
+      border-radius: var(--r-pill);
+    }
+    .section-resize::after {
+      content: '';
+      display: block;
+      width: 3.5rem; height: 4px;
+      margin: 2px auto 0;
+      border-radius: var(--r-pill);
+      background: color-mix(in srgb, var(--muted) 40%, transparent);
+    }
+    @media (pointer: coarse) {
+      .section-resize::before { content: ''; position: absolute; inset: -16px 0; }
+    }
+    .section-resize:hover::after, .section-resize:focus-visible::after { background: var(--accent); }
+    .section-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    [data-dashboard-section].collapsed > .section-resize { display: none; }
+    body.kiosk-mode .section-resize, body.ham-chromeless .section-resize { display: none; }
+    [data-dashboard-section].section-resizing { user-select: none; }
     #hive-dashboard-root > [data-dashboard-section] { margin-top: var(--sp-6) !important; margin-bottom: var(--sp-6) !important; }
     #hive-dashboard-root { --dash-card-padding: var(--sp-6); --dash-card-inner-padding: var(--sp-6); --dash-card-header-gap: var(--sp-4); --dash-section-header-gap: var(--sp-3); --dash-tile-gap: var(--sp-3); }
     .dash-card { background: var(--surface-1); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); padding: var(--dash-card-padding); box-shadow: var(--shadow-card); }
@@ -16512,7 +16565,258 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function dashboardEndDrag(save){if(!dashboardDragState)return;var st=dashboardDragState;dashboardClearIndicator();if(st.ghost&&st.ghost.parentElement)st.ghost.parentElement.removeChild(st.ghost);st.card.classList.remove('dashboard-drag-source');st.grip.setAttribute('aria-pressed','false');if(save&&st.slot&&st.slot.region){dashboardInsertSection(st.slot.region,st.card,st.slot.before);dashboardLayoutWrite();dashboardLayoutAnnounce(dashboardLayoutCardName(st.card)+' moved.');}else{dashboardLayoutAnnounce('Move cancelled.');}dashboardDragState=null;}
     function dashboardRestoreSnapshot(){if(!dashboardKeyboardSnapshot)return;dashboardApplyLayout(dashboardKeyboardSnapshot);dashboardLayoutWrite();dashboardKeyboardSnapshot=dashboardLayoutCurrent();dashboardLayoutAnnounce('Keyboard reorder cancelled.');}
     function dashboardMoveCardByKeyboard(card,key){var current=card.parentElement;if(key==='ArrowUp'){var prev=card.previousElementSibling;while(prev&&!prev.matches(DASHBOARD_LAYOUT_CARD_SELECTOR))prev=prev.previousElementSibling;if(prev)dashboardInsertSection(current,card,prev);}else if(key==='ArrowDown'){var next=card.nextElementSibling;while(next&&!next.matches(DASHBOARD_LAYOUT_CARD_SELECTOR))next=next.nextElementSibling;if(next)dashboardInsertSection(current,next,card);}dashboardLayoutWrite();dashboardLayoutAnnounce(dashboardLayoutCardName(card)+' moved.');}
-    function initDashboardSectionLayout(){dashboardEnsureSections();initializeDashboardSectionCards();dashboardApplyLayout(dashboardLayoutNormalize(dashboardLayoutRead()));var root=dashboardRegionEl('main');if(!root)return;root.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){ev.preventDefault();ev.stopPropagation();}},true);root.addEventListener('pointerdown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardStartDrag(ev,grip);});root.addEventListener('pointermove',function(ev){if(dashboardDragState){ev.preventDefault();dashboardDragMove(ev);}});root.addEventListener('pointerup',function(ev){if(dashboardDragState){ev.preventDefault();dashboardEndDrag(true);}});root.addEventListener('pointercancel',function(){dashboardEndDrag(false);});root.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(!grip)return;var key=ev.key,card=grip.closest(DASHBOARD_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','false');dashboardLayoutAnnounce('Dropped '+dashboardLayoutCardName(card)+'.');}else{dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardLayoutAnnounce('Picked up '+dashboardLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();dashboardRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'){ev.preventDefault();if(!dashboardKeyboardSnapshot)dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardMoveCardByKeyboard(card,key);}});root.addEventListener('focusin',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardKeyboardSnapshot=dashboardLayoutCurrent();});root.addEventListener('focusout',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){dashboardKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');}});dashboardUpdateResetButton();initDashboardSidebarLayoutControls();}
+    // ── Fixed-height sections with a persisted drag-to-resize bar (#27644) ──
+    // Sections grow and shrink as their data arrives, which moves everything
+    // below them (Safari has no scroll anchoring). Every dashboard section
+    // therefore gets a recommended default height and scrolls inside it, so
+    // data arriving, growing, shrinking or failing never changes the layout
+    // of the page; while a self-rendering section is still empty, a
+    // placeholder of the same size shows in its place. A drag bar on the
+    // bottom edge resizes the section with mouse, touch and keyboard, and
+    // the chosen height is kept per section in localStorage, so it survives
+    // reloads, restarts and upgrades. Section ids an upgrade removes simply
+    // fall back to their recommended default.
+    const SECTION_HEIGHT_LS_KEY = 'hive.dashboard.section-heights';
+    const SECTION_HEIGHT_MIN = 160;
+    const SECTION_HEIGHT_MAX = 2400;
+    const SECTION_HEIGHT_STEP = 40;
+    const SECTION_HEIGHT_DEFAULT = 420;
+    // Recommended default height per section, in px. A section without an
+    // entry uses SECTION_HEIGHT_DEFAULT. The height shapes only the scroll
+    // box, never the data, so it is safe to tune per section.
+    const SECTION_RECOMMENDED_HEIGHTS = {
+      'overview-section': 460,
+      'governor': 440,
+      'runs-section': 380,
+      'pr-throughput-section': 520,
+      'repos-section': 560,
+      'activity-monitor-section': 560,
+      'knowledge-section': 460,
+      'search-section': 420,
+      'inbox-section': 420,
+      'review-queue-section': 480,
+      'advisory-section': 560,
+      'token-panel': 440,
+      'cost-panel': 440,
+      'agents-section': 520,
+      'agent-activity-section': 480,
+      'logs-section': 520,
+    };
+    // The audit log's table is already a fixed-height, resizable scroll box with
+    // its own saved height (hive.audit.panel.height). A second box around it
+    // would nest two scroll areas and two saved heights.
+    const SECTION_HEIGHT_OWN = new Set(['audit-section']);
+    /** Saved section heights: { sectionId: px }, or {} when none are saved. */
+    function sectionHeightsRead() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(SECTION_HEIGHT_LS_KEY) || '{}');
+        return raw && typeof raw === 'object' ? raw : {};
+      } catch (e) { return {}; }
+    }
+    function sectionHeightsWrite(map) {
+      try {
+        if (map && Object.keys(map).length) localStorage.setItem(SECTION_HEIGHT_LS_KEY, JSON.stringify(map));
+        else localStorage.removeItem(SECTION_HEIGHT_LS_KEY);
+      } catch (e) { /* storage unavailable: resizing works, it just won't persist */ }
+    }
+    /** The operator's saved height for a section, or null when absent or invalid. */
+    function sectionHeightSaved(sectionId) {
+      const h = Number(sectionHeightsRead()[sectionId]);
+      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? sectionHeightClamp(h) : null;
+    }
+    /** Recommended default height for a section. */
+    function sectionHeightRecommended(sectionId) {
+      const h = Number(SECTION_RECOMMENDED_HEIGHTS[sectionId]);
+      return Number.isFinite(h) && h >= SECTION_HEIGHT_MIN ? h : SECTION_HEIGHT_DEFAULT;
+    }
+    /** The height a section renders with: the saved choice, else the default. */
+    function sectionHeightFor(sectionId) {
+      const saved = sectionHeightSaved(sectionId);
+      return saved === null ? sectionHeightRecommended(sectionId) : saved;
+    }
+    function sectionHeightClamp(h) {
+      return Math.round(Math.max(SECTION_HEIGHT_MIN, Math.min(SECTION_HEIGHT_MAX, h)));
+    }
+    /** Remember (a height) or forget (null) a section's height. */
+    function sectionHeightSave(sectionId, h) {
+      const map = sectionHeightsRead();
+      if (h === null || h === undefined) delete map[sectionId];
+      else map[sectionId] = sectionHeightClamp(h);
+      sectionHeightsWrite(map);
+    }
+    /** The element that scrolls inside a resizable section: its direct
+     *  .section-body / .dash-card-body, or null when it has none yet
+     *  (governor, token and cost panels render one later). */
+    function sectionScrollBody(section) {
+      const children = Array.from((section && section.children) || []);
+      for (const child of children) {
+        if (!child.classList) continue;
+        if (child.classList.contains('section-body') || child.classList.contains('dash-card-body')) return child;
+        if (child.classList.contains('dash-card')) {
+          for (const inner of Array.from(child.children || [])) {
+            if (inner.classList && inner.classList.contains('dash-card-body')) return inner;
+          }
+        }
+      }
+      return null;
+    }
+    /** Find the section's drag bar, creating it on first use. A renderer that
+     *  re-writes the section detaches the bar, so the same bar is put back and a
+     *  drag in progress takes its pointer again. */
+    function sectionResizeBar(section) {
+      if (!section) return null;
+      for (const child of Array.from(section.children || [])) {
+        if (child.classList && child.classList.contains('section-resize')) return child;
+      }
+      const detached = section._sectionResizeBar;
+      if (detached) {
+        section.appendChild(detached);
+        if (detached._dragPointerId !== undefined) {
+          try {
+            detached.setPointerCapture(detached._dragPointerId);
+            detached.focus({ preventScroll: true });
+          } catch (e) { /* the pointer is already gone */ }
+        }
+        return detached;
+      }
+      if (!document.createElement) return null;
+      const bar = document.createElement('div');
+      section._sectionResizeBar = bar;
+      bar.className = 'section-resize';
+      bar.setAttribute('role', 'separator');
+      bar.setAttribute('aria-orientation', 'horizontal');
+      bar.setAttribute('aria-label', 'Resize ' + section.getAttribute('data-dashboard-section') + ' section height');
+      bar.setAttribute('tabindex', '0');
+      bar.title = 'Drag, or press ↑ / ↓, to resize this section. Double-click to reset.';
+      section.appendChild(bar);
+      return bar;
+    }
+    /** Apply a section's height (saved choice or default) and mirror it on the bar. */
+    function sectionHeightApply(section) {
+      if (!section) return null;
+      const sectionId = section.getAttribute('data-dashboard-section');
+      const h = sectionHeightFor(sectionId);
+      section.style.setProperty('--section-h', h + 'px');
+      const bar = sectionResizeBar(section);
+      if (bar) {
+        bar.setAttribute('aria-valuemin', String(SECTION_HEIGHT_MIN));
+        bar.setAttribute('aria-valuemax', String(SECTION_HEIGHT_MAX));
+        bar.setAttribute('aria-valuenow', String(h));
+      }
+      return h;
+    }
+    /** Drop the saved height and go back to the recommended default. */
+    function sectionHeightReset(section) {
+      if (!section) return;
+      sectionHeightSave(section.getAttribute('data-dashboard-section'), null);
+      sectionHeightApply(section);
+    }
+    /** True when the section holds rendered content; the bar itself does not count. */
+    function sectionHasContent(section) {
+      for (const child of Array.from((section && section.children) || [])) {
+        if (!child.classList || !child.classList.contains('section-resize')) return true;
+      }
+      return false;
+    }
+    /** While a self-rendering section is still empty, hold its height behind
+     *  a placeholder of the same size; drop the placeholder once content arrives. */
+    function sectionLoadingUpdate(section) {
+      if (!section) return;
+      if (sectionScrollBody(section) || sectionHasContent(section)) {
+        section.removeAttribute('data-section-loading');
+        return;
+      }
+      section.setAttribute('data-section-loading', '1');
+    }
+    /** Sections that render their own markup (governor, token and cost
+     *  panels) are re-written by their renderers, which drops the bar and
+     *  replaces the scroll box. A childList observer puts the bar back, scrolls
+     *  the new box to where the reader was, and clears the loading placeholder
+     *  when the first content lands. */
+    function sectionResizeObserve(section) {
+      if (!section || section._sectionResizeObserver || typeof MutationObserver !== 'function') return;
+      let scrollBody = sectionScrollBody(section);
+      let scrollTop = 0;
+      // A detached box reads scrollTop 0, so the position is kept as the reader
+      // scrolls. Scroll events do not bubble, hence the capture listener.
+      section.addEventListener('scroll', function (ev) {
+        if (ev.target === scrollBody) scrollTop = scrollBody.scrollTop;
+      }, true);
+      section._sectionResizeObserver = new MutationObserver(function () {
+        const body = sectionScrollBody(section);
+        if (body !== scrollBody) {
+          scrollBody = body;
+          if (body && scrollTop) body.scrollTop = scrollTop;
+        }
+        sectionResizeWire(section);
+        sectionLoadingUpdate(section);
+      });
+      section._sectionResizeObserver.observe(section, { childList: true });
+    }
+    /** Wire one section's drag bar: mouse, touch and keyboard resizing. */
+    function sectionResizeWire(section) {
+      const bar = sectionResizeBar(section);
+      if (!bar || bar.getAttribute('data-section-resize-wired') === '1') return;
+      bar.setAttribute('data-section-resize-wired', '1');
+      const sectionId = section.getAttribute('data-dashboard-section');
+      let drag = null;
+      const end = (save) => {
+        if (!drag) return;
+        const d = drag;
+        drag = null;
+        bar._dragPointerId = undefined;
+        section.classList.remove('section-resizing');
+        if (save && d.height !== null) sectionHeightSave(sectionId, d.height);
+        else sectionHeightApply(section);
+      };
+      bar.addEventListener('pointerdown', (ev) => {
+        if (ev.button) return;
+        ev.preventDefault();
+        try { bar.focus(); } catch (e) { /* not focusable in every host */ }
+        const body = sectionScrollBody(section) || section;
+        const rect = body.getBoundingClientRect ? body.getBoundingClientRect() : null;
+        drag = { y: ev.clientY, start: rect && rect.height >= SECTION_HEIGHT_MIN ? rect.height : sectionHeightFor(sectionId), height: null };
+        section.classList.add('section-resizing');
+        bar._dragPointerId = ev.pointerId;
+        try { bar.setPointerCapture(ev.pointerId); } catch (e) { /* pointer capture unsupported */ }
+      });
+      bar.addEventListener('pointermove', (ev) => {
+        if (!drag) return;
+        drag.height = sectionHeightClamp(drag.start + (ev.clientY - drag.y));
+        section.style.setProperty('--section-h', drag.height + 'px');
+        bar.setAttribute('aria-valuenow', String(drag.height));
+      });
+      bar.addEventListener('pointerup', () => end(true));
+      bar.addEventListener('pointercancel', () => end(false));
+      bar.addEventListener('dblclick', (ev) => { ev.preventDefault(); sectionHeightReset(section); });
+      bar.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') { end(false); return; }
+        if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+        ev.preventDefault();
+        const next = sectionHeightClamp(sectionHeightFor(sectionId) + (ev.key === 'ArrowUp' ? SECTION_HEIGHT_STEP : -SECTION_HEIGHT_STEP));
+        sectionHeightSave(sectionId, next);
+        sectionHeightApply(section);
+        if (typeof dashboardLayoutAnnounce === 'function') dashboardLayoutAnnounce(sectionId + ' section height ' + next + ' pixels.');
+      });
+    }
+    /** Make every dashboard section fixed-height and resizable (#27644), except
+     *  the ones that manage their own height. */
+    function initSectionResize() {
+      const sections = document.querySelectorAll('[data-dashboard-section]');
+      Array.prototype.forEach.call(sections, function (section) {
+        if (!section.getAttribute || SECTION_HEIGHT_OWN.has(section.getAttribute('data-dashboard-section'))) return;
+        if (section.getAttribute('data-section-resizable') !== '1') {
+          section.setAttribute('data-section-resizable', '1');
+          sectionHeightApply(section);
+          sectionLoadingUpdate(section);
+          // A section without a body yet renders itself later; keep its bar
+          // alive across the re-writes its renderer does.
+          if (!sectionScrollBody(section)) sectionResizeObserve(section);
+        }
+        sectionResizeWire(section);
+      });
+    }
+    function initDashboardSectionLayout(){dashboardEnsureSections();initializeDashboardSectionCards();initSectionResize();dashboardApplyLayout(dashboardLayoutNormalize(dashboardLayoutRead()));var root=dashboardRegionEl('main');if(!root)return;root.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){ev.preventDefault();ev.stopPropagation();}},true);root.addEventListener('pointerdown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardStartDrag(ev,grip);});root.addEventListener('pointermove',function(ev){if(dashboardDragState){ev.preventDefault();dashboardDragMove(ev);}});root.addEventListener('pointerup',function(ev){if(dashboardDragState){ev.preventDefault();dashboardEndDrag(true);}});root.addEventListener('pointercancel',function(){dashboardEndDrag(false);});root.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(!grip)return;var key=ev.key,card=grip.closest(DASHBOARD_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','false');dashboardLayoutAnnounce('Dropped '+dashboardLayoutCardName(card)+'.');}else{dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardLayoutAnnounce('Picked up '+dashboardLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();dashboardRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'){ev.preventDefault();if(!dashboardKeyboardSnapshot)dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardMoveCardByKeyboard(card,key);}});root.addEventListener('focusin',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardKeyboardSnapshot=dashboardLayoutCurrent();});root.addEventListener('focusout',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){dashboardKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');}});dashboardUpdateResetButton();initDashboardSidebarLayoutControls();}
     function initDashboardSidebarLayoutControls(){var group=document.getElementById(DASHBOARD_SIDEBAR_HOME_ID);if(!group||group.dataset.dashboardNavLayoutControls==='1')return;group.dataset.dashboardNavLayoutControls='1';var dragged=null;function clear(){group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});group.querySelectorAll('.oc-nav-item.dragging').forEach(function(el){el.classList.remove('dragging');});group.querySelectorAll('.oc-nav-drag-handle[aria-pressed="true"]').forEach(function(el){el.setAttribute('aria-pressed','false');});dragged=null;}function targetFor(y){var items=dashboardSidebarNavItems().filter(function(item){return item!==dragged;});var best=null,dist=Infinity;items.forEach(function(item){var rect=item.getBoundingClientRect(),mid=rect.top+rect.height/2,d=Math.abs(y-mid);if(d<dist){dist=d;best={item:item,after:y>mid};}});return best;}group.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(grip){ev.preventDefault();ev.stopPropagation();}},true);group.addEventListener('dragstart',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip)return;dragged=grip.closest('.oc-nav-item[data-section]');if(!dragged)return;dragged.classList.add('dragging');grip.setAttribute('aria-pressed','true');ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged.getAttribute('data-section')||'');});group.addEventListener('dragover',function(ev){if(!dragged)return;ev.preventDefault();ev.dataTransfer.dropEffect='move';group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});var t=targetFor(ev.clientY),indicator=document.createElement('div');indicator.className='oc-drop-indicator';if(t){if(t.after)t.item.after(indicator);else t.item.before(indicator);}else group.appendChild(indicator);});group.addEventListener('drop',function(ev){if(!dragged)return;ev.preventDefault();var t=targetFor(ev.clientY);if(t){if(t.after)t.item.after(dragged);else t.item.before(dragged);}else group.appendChild(dragged);dashboardApplyOrderFromSidebar();clear();});group.addEventListener('dragend',clear);group.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip||!ev.altKey||(ev.key!=='ArrowUp'&&ev.key!=='ArrowDown'))return;var item=grip.closest('.oc-nav-item[data-section]');if(!item)return;ev.preventDefault();if(ev.key==='ArrowUp'){var prev=item.previousElementSibling;while(prev&&!(prev.matches&&prev.matches('.oc-nav-item[data-section]')))prev=prev.previousElementSibling;if(prev)group.insertBefore(item,prev);}else{var next=item.nextElementSibling;while(next&&!(next.matches&&next.matches('.oc-nav-item[data-section]')))next=next.nextElementSibling;if(next)group.insertBefore(next,item);}dashboardApplyOrderFromSidebar();var nextGrip=item.querySelector('[data-nav-order-grip="dashboard"]');if(nextGrip)nextGrip.focus();});}
     document.addEventListener('DOMContentLoaded', initDashboardSectionLayout);
 
@@ -25509,7 +25813,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // a small map of known reasons; else that clause's first sentence.
     const STAGE_TRACKER_NEEDS_HUMAN_SHORT = {
       'workflow path': 'edits CI workflows',
-      'hive signoff attribution': 'hive signoff attribution',
+      'hive signoff attribution': 'a commit is signed by the hive bot',
       'high-risk review': 'high-risk review',
       'optional check failing': 'optional check failing',
       'capability:workflows-permission': 'Workflow push permission blocked',
@@ -37363,6 +37667,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "return-to-contributor": {"kind": "rule", "plain": "the author's clanker or hive is connected; returned to them with the fix list", "detail": "The author's clanker or hive is connected (or has picked the rework up), so the hive hands the PR back to them with the exact fix list instead of adopting it."},
       "review-backlog": {"kind": "rule", "plain": "the PR closed without merging, so the issue stays open", "detail": "The fixing PR closed unmerged; the issue stays open and is re-triaged rather than auto-closed."},
       "reviewer-verdict:request_changes": {"kind": "reason", "plain": "a reviewer asked for changes; a new commit is needed", "detail": "A reviewer asked for changes on this branch. Approving cannot override that: only a new commit, or a maintainer merging by hand, moves it."},
+      "security-read-only-scopes": {"kind": "rule", "plain": "the security hold was only an added read-only workflow permission; proved from the diff and released", "detail": "The security review handed this PR to a person only because the workflow newly grants a permission at read level. The hive proved from the diff that read-level permission lines are the entire change — never write, never id-token, no triggers, no new actions — that every other perspective approved, and that checks are green, so it released the hold itself. The decision text and the audit row name the exact permission lines. Off unless the operator turns on decisions.delegate.requires_human_default_approve.read_only_scopes."},
       "self-decision-read-as-changes": {"kind": "reason", "plain": "hive's own decision comment was read as a reviewer asking for changes", "detail": "The merge queue read the hive's own `/hive decision` comment as a reviewer asking for changes, so the decision blocked the PR it meant to advance (hivecommons/hive#14822). A new commit or a maintainer merge clears it."},
       "selfreport-operator-action": {"kind": "rule", "plain": "a spoke self-report only its operator can fix; not code work", "detail": "The issue is a fleet self-report (expired login, credentials, disk, network, App setup) whose remedy is on the reporting spoke. The hive tells that spoke's owner what to do and keeps it out of the actionable set; no agent is sent to code."},
       "sentinel": {"kind": "reason", "plain": "security-sensitive files changed; a maintainer must approve", "detail": "Security-sensitive files changed. The hive never merges until a maintainer reviews and removes the sentinel label."},
@@ -47382,13 +47687,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       morphDomAttributes(from, to);
-      const fromKids = Array.from(from.childNodes);
+      // A section's resize bar is not part of the rendered markup: patching by
+      // position would turn it into the card, or remove it on the next render.
+      const isResizeBar = (k) => k.nodeType === 1 && k.getAttribute('class') === 'section-resize';
+      const bar = Array.from(from.childNodes).find(isResizeBar);
+      const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);
       const n = Math.max(fromKids.length, toKids.length);
       for (let i = 0; i < n; i++) {
         const f = fromKids[i], t = toKids[i];
         if (!t) { f.remove(); continue; }
-        if (!f) { from.appendChild(t); continue; }
+        if (!f) { if (bar) from.insertBefore(t, bar); else from.appendChild(t); continue; }
         morphDomNode(f, t);
       }
     }
@@ -79548,6 +79857,9 @@ function burnAreaChart() {
       dashboardRenderSection('faq', ['faq-section'], () => renderFAQ(), data);
       dashboardRenderSection('inbox', ['inbox-section'], () => renderInbox(), data);
       initializeDashboardSectionCards();
+      // Self-rendering sections (governor, token and cost panels) re-wrote
+      // their markup above and dropped their resize bar; re-wire them (#27644).
+      initSectionResize();
       // Restore persisted collapsed state for all collapsible sections
       const COLLAPSIBLE_SECTION_IDS = [
         'advisory-section', 'hive-advice-section', 'acmm-reco-section', 'lifecycle-section', 'pr-throughput-section',
@@ -84369,28 +84681,55 @@ function burnAreaChart() {
         // becomes readable between listing and the write.
         immediate = 0;
       }
+      const body = { name: String(name).trim(), kind: kind };
+      if (immediate !== undefined) body.immediate_issues = immediate;
+      await sessionsPostPublish(s, body);
+    }
+    async function sessionsPostPublish(s, body) {
+      const id = s.id;
+      const kind = body.kind;
       const attempt = sessionsPublishAttemptId();
       try {
-        const body = { name: String(name).trim(), kind: kind, attempt: attempt };
-        if (immediate !== undefined) body.immediate_issues = immediate;
-        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', body);
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { ...body, attempt });
         sessionsPublishShow({ state: 'published', publish: data.publish || {} }, kind, '');
       } catch (e) {
+        let outcome;
         if (sessionsPublishDefinitive(e)) {
-          sessionsPublishShow({ state: e.data && e.data.publish ? sessionsPublishFailedState(e.data.publish) : 'failed', publish: e.data && e.data.publish, error: e.message }, kind, e.message);
+          const publish = e.data && e.data.publish;
+          outcome = { state: sessionsPublishFailedState(publish), publish, error: e.message };
+          if (e.status === 409) outcome.workflow_confirmation = e.data && e.data.workflow_confirmation;
+        } else {
+          outcome = await sessionsPublishResolve(id, attempt, s);
+          // With no HTTP status the POST may never have reached the hive's
+          // attempt record, so "unknown" proves nothing: say to check the repo.
+          if (outcome.state === 'unknown' && !(Number(e && e.status) > 0)) outcome = { state: 'pending' };
+        }
+        const changes = outcome.workflow_confirmation;
+        if (outcome.state === 'failed' && changes && Array.isArray(changes.files) && changes.files.length && changes.commit) {
+          if (body.confirm_workflows) {
+            showToast('The branch changed while you were reviewing it. Open Publish spec… again to review the changes.', 'error');
+            return;
+          }
+          const approved = await hiveConfirm({
+            title: 'Push workflow changes?',
+            message: 'Publishing to ' + s.workspace_repo + ' can start a workflow run on hive-session/' + id
+              + ' before review. Confirm the changes in commit ' + changes.commit + '.\n\n' + changes.files.join('\n'),
+            confirmLabel: 'Push and publish', cancelLabel: 'Cancel', danger: true, scrollBody: true
+          });
+          // The refusal pushed and filed nothing. Only an explicit approval
+          // starts another attempt, with the same spec, kind and issue count.
+          if (approved) await sessionsPostPublish(s, { ...body, confirm_workflows: changes });
           return;
         }
-        const outcome = await sessionsPublishResolve(id, attempt, s);
-        // With no HTTP status the POST may never have reached the hive's
-        // attempt record, so "unknown" proves nothing: say to check the repo.
-        sessionsPublishShow(outcome.state === 'unknown' && !(Number(e && e.status) > 0) ? { state: 'pending' } : outcome, kind, e.message, s);
+        sessionsPublishShow(outcome, kind, e.message, s);
       }
     }
     // A publish keeps running on the hive after its response is lost (a
     // gateway timeout, a dropped connection), so a failed POST is not a
     // failed publish (#23691). Each click sends a fresh attempt id; on a lost
     // response the dashboard reads that attempt's outcome from
-    // GET .../publish-attempts/{attempt} and never posts again.
+    // GET .../publish-attempts/{attempt}. Only a new, explicit confirmation
+    // after a definite refusal can start a second attempt.
     const SESSIONS_PUBLISH_RESOLVE_INTERVAL_MS = 5000;
     // Long enough to outlast the hive's own push-and-file bound (10 minutes).
     const SESSIONS_PUBLISH_RESOLVE_TRIES = 132;
@@ -92993,7 +93332,7 @@ function burnAreaChart() {
         case 'Labels': return renderGovLabels(d.labels || [], d.holdLabels || [], d.requireLabels || []);
         case 'Repos': return renderGovRepos(d.repos || []);
         case 'Workflows': return renderGovWorkflows();
-        case 'Budget': return renderGovBudget(d.budget || {}, d.health || {});
+        case 'Budget': return renderGovBudget(d.budget || {}, d.health || {}) + renderGovTokenSourceSection(d.tokens_source || {});
         case 'Notifications': return renderGovNotifications(d.notifications || {});
         case 'Channels': return renderGovChannels(d.channels);
         case 'Health': return renderGovHealth(d.health || {});
@@ -102470,6 +102809,72 @@ function burnAreaChart() {
       payload[repo] = null;
       markDirty('repos', 'repoSelfAuthorizationHold', payload);
       renderConfigTab('Repos');
+    }
+
+    // renderGovTokenSourceSection renders the token-metering source settings
+    // (tokens.source, #26111) at the end of the Budget tab: the mode, the
+    // backends ccusage covers, the backends run side by side with Hive's own
+    // scanners, and the bounds of one ccusage scan. Values are marked dirty
+    // under 'tokens-source', which saveConfig PUTs to
+    // /api/config/tokens/source (owner only). The binary path and version are
+    // shown read-only: the endpoint fills in the bundled binary and accepts
+    // no other.
+    function renderGovTokenSourceSection(ts) {
+      ts = ts || {};
+      const cc = ts.ccusage || {};
+      const staged = (_configState.dirty || {})['tokens-source'] || {};
+      const mode = staged.mode !== undefined ? staged.mode : (ts.mode || 'current');
+      const modes = Array.isArray(ts.modes) && ts.modes.length ? ts.modes : ['current', 'ccusage', 'hybrid'];
+      const listText = (key, saved) => staged[key] !== undefined ? String(staged[key]) : (Array.isArray(saved) ? saved.join(', ') : '');
+      const numText = (key, saved) => staged[key] !== undefined ? String(staged[key]) : (saved ? String(saved) : '');
+      const covered = Array.isArray(ts.covered_backends) ? ts.covered_backends.join(', ') : '';
+      const binary = cc.path
+        ? `${esc(cc.path)}, version ${esc(cc.version || 'not set')}`
+        : `not set yet; switching the mode on fills in the bundled binary (${esc(ts.bundled_path || '')}, version ${esc(ts.bundled_version || '')})`;
+      const activeNote = ts.parallel_run_active
+        ? 'The side-by-side comparison is running now. Its report is at /api/cost/source-diff.'
+        : 'The side-by-side comparison is not running.';
+      return `
+        <div class="settings-subsection">
+          <div class="settings-subsection-title">Token usage source ${settingHelpMark('settings', 'budget', 'Token usage source', `Where token usage is read from. Today every mode reports the same totals: the ccusage side only produces a side-by-side comparison report, and changes no total and no budget input.`)}</div>
+          <div class="config-field">
+            <label for="gov-token-source-mode">Mode ${yamlHint('tokens.source.mode')} ${settingHelpMark('settings', 'budget', 'Token source mode', `current (the default) reads usage with the hive's own scanners only. ccusage and hybrid also run the pinned, bundled ccusage tool, offline, for the backends listed under Compare side by side, and report the differences. Applies without a restart.`)}</label>
+            <select id="gov-token-source-mode" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="tokens-source" data-arg1="mode" data-arg-types="s,s,v">${modes.map(m => `<option value="${esc(m)}" ${mode === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+          </div>
+          <div class="config-field">
+            <label for="gov-token-source-backends">Backends ccusage covers ${yamlHint('tokens.source.ccusage.backends[]')} ${settingHelpMark('settings', 'budget', 'Backends ccusage covers', `Comma-separated backend names. Each must be one the bundled ccusage can read: ${covered || 'see the documentation'}.`)}</label>
+            <input id="gov-token-source-backends" type="text" value="${esc(listText('backends', cc.backends))}" placeholder="claude, copilot" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="tokens-source" data-arg1="backends" data-arg-types="s,s,w">
+          </div>
+          <div class="config-field">
+            <label for="gov-token-source-parallel-diff">Compare side by side ${yamlHint('tokens.source.ccusage.parallel_diff[]')} ${settingHelpMark('settings', 'budget', 'Compare side by side', `Comma-separated backend names, each also listed under Backends ccusage covers. These are read by both ccusage and the hive's scanners, at most every five minutes, and the differences are reported. A scan re-reads every transcript of the last 30 days, so expect extra disk reads on a busy hive.`)}</label>
+            <input id="gov-token-source-parallel-diff" type="text" value="${esc(listText('parallel_diff', cc.parallel_diff))}" placeholder="claude, copilot" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="tokens-source" data-arg1="parallel_diff" data-arg-types="s,s,w">
+          </div>
+          <div class="config-field-row">
+            <div class="config-field"><label for="gov-token-source-timeout">Scan timeout (seconds) ${yamlHint('tokens.source.ccusage.timeout_seconds')} ${settingHelpMark('settings', 'budget', 'Scan timeout (seconds)', `How long one ccusage scan of one backend may run. Empty uses the default. A scan that runs longer is reported as a failure, never as partial usage.`)}</label><input id="gov-token-source-timeout" type="number" min="0" value="${esc(numText('timeout_seconds', cc.timeout_seconds))}" placeholder="${esc(String(cc.timeout_seconds_effective || ''))}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="tokens-source" data-arg1="timeout_seconds" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label for="gov-token-source-max-output">Largest report (MiB) ${yamlHint('tokens.source.ccusage.max_output_mib')} ${settingHelpMark('settings', 'budget', 'Largest report (MiB)', `The most output one ccusage scan may print. Empty uses the default. A larger report is a failure, never partial usage.`)}</label><input id="gov-token-source-max-output" type="number" min="0" value="${esc(numText('max_output_mib', cc.max_output_mib))}" placeholder="${esc(String(cc.max_output_mib_effective || ''))}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="tokens-source" data-arg1="max_output_mib" data-arg-types="s,s,w"></div>
+          </div>
+          <div class="config-help">ccusage binary ${yamlHint('tokens.source.ccusage.path')} ${yamlHint('tokens.source.ccusage.version')}: ${binary}. It is not editable here.</div>
+          <div class="config-help">${activeNote}</div>
+        </div>`;
+    }
+
+    // tokensSourceSaveBody turns the staged 'tokens-source' values into the
+    // PUT /api/config/tokens/source body: only what was edited is sent, lists
+    // are split on commas, and an emptied number means the default (0).
+    function tokensSourceSaveBody(values) {
+      values = values || {};
+      const body = {};
+      const list = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
+      const num = v => {
+        const n = parseInt(String(v || '').trim(), 10);
+        return Number.isFinite(n) ? n : 0;
+      };
+      if (values.mode !== undefined) body.mode = String(values.mode);
+      if (values.backends !== undefined) body.backends = list(values.backends);
+      if (values.parallel_diff !== undefined) body.parallel_diff = list(values.parallel_diff);
+      if (values.timeout_seconds !== undefined) body.timeout_seconds = num(values.timeout_seconds);
+      if (values.max_output_mib !== undefined) body.max_output_mib = num(values.max_output_mib);
+      return body;
     }
 
     function renderGovBudget(b, h) {
@@ -118088,6 +118493,17 @@ function burnAreaChart() {
             });
             if (!ioRes.ok) throw new Error(await saveErrorMessage(ioRes));
             _configState.data.integration_orchestration = await ioRes.json();
+          } else if (_configState.type === 'governor' && section === 'tokens-source') {
+            // tokens.source is a TOP-LEVEL config block; it saves through its
+            // own owner-only /api/config/tokens/source endpoint, which applies
+            // the change to the running token collector without a restart.
+            const tsRes = await fetch('/api/config/tokens/source', {
+              method: 'PUT',
+              headers: _inceptionAuthHeaders(),
+              body: JSON.stringify(tokensSourceSaveBody(values))
+            });
+            if (!tsRes.ok) throw new Error(await saveErrorMessage(tsRes));
+            _configState.data.tokens_source = await tsRes.json().catch(() => _configState.data.tokens_source);
           } else if (_configState.type === 'governor' && section === 'decisions-delegate') {
             // decisions.delegate is a TOP-LEVEL config block; it saves through
             // its own owner-only /api/config/decisions/delegate endpoint.

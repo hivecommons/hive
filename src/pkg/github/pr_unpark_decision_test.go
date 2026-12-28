@@ -501,7 +501,7 @@ func TestSweepIssueUnparkCommandsPRApproveAndHelpPointAtReviews(t *testing.T) {
 		{
 			name:  "help on a hive PR lists both levers",
 			issue: hiveParkedPR(humanComment(1, "clubanderson", "/hive help")),
-			want:  []string{PRNeedsDecisionStageLabel, "**Approve** head `e653b6d`", "reply `/hive approve` after the swarm's `requires_human` verdict", "`/hive decision <what to change>`", "the hive pushes the fix"},
+			want:  []string{PRNeedsDecisionStageLabel, "**Approve** head `e653b6d`", "reply `/hive approve` after the swarm's `requires_human` verdict", "`/hive note <what to change>`", "the hive pushes the fix"},
 		},
 		{
 			name:    "help on a human PR does not promise a push",

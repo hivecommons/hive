@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -38,6 +39,64 @@ func TestSessionPublishPushesWorkflowsOnlyForOwner(t *testing.T) {
 		if !slices.Equal(rt.workflows, tc.want) {
 			t.Errorf("/publish-request by %s: workflows = %v, want %v", tc.caller.user, rt.workflows, tc.want)
 		}
+	}
+}
+
+// Both routes must refuse the push itself, before filing a single issue.
+func TestSessionPublishConfirmsWorkflowChanges(t *testing.T) {
+	for _, route := range []string{"/publish", "/publish-request"} {
+		t.Run(route, func(t *testing.T) {
+			e, gh, rt := newPublishRequestEnv(t, publishOn())
+			id := e.create(t, callerOwner, "spec")
+			rt.workflowFiles = []string{".github/workflows/ci.yml", ".github/workflows/release.yml"}
+			post := func(confirmed *crux.UserSessionWorkflowConfirmation) *httptest.ResponseRecorder {
+				body := publishBody()
+				body["push"] = true
+				if route == "/publish-request" {
+					body = map[string]any{"name": "plan"}
+				}
+				if confirmed != nil {
+					body["confirm_workflows"] = confirmed
+				}
+				if route == "/publish" {
+					return e.publishReq(t, callerOwner, id, body, nil)
+				}
+				raw, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return e.publishRequestReq(t, callerOwner, id, string(raw))
+			}
+
+			refusal := post(nil)
+			var response struct {
+				Changes *crux.UserSessionWorkflowConfirmation `json:"workflow_confirmation"`
+			}
+			if err := json.Unmarshal(refusal.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if refusal.Code != http.StatusConflict || response.Changes == nil ||
+				response.Changes.Commit != publishTestCommit || !slices.Equal(response.Changes.Files, rt.workflowFiles) {
+				t.Fatalf("unconfirmed publish = %d %s", refusal.Code, refusal.Body.String())
+			}
+			if rt.pushCount() != 0 || gh.writes() != 0 {
+				t.Fatal("unconfirmed publish pushed or filed issues")
+			}
+			if rec := post(response.Changes); rec.Code != http.StatusCreated || rt.pushCount() != 1 || gh.writes() == 0 {
+				t.Fatalf("confirmed publish = %d %s, pushes=%d, writes=%d", rec.Code, rec.Body.String(), rt.pushCount(), gh.writes())
+			}
+		})
+	}
+}
+
+func TestSessionPublishRequestFileCannotConfirmWorkflows(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerOwner, "spec")
+	rt.workflowFiles = []string{".github/workflows/ci.yml"}
+	rt.files["plan"] = []byte(`{"rfc":{"title":"T","body":"B"},"confirm_workflows":{"commit":"` + publishTestCommit + `","files":[".github/workflows/ci.yml"]}}`)
+	rec := e.publishRequestReq(t, callerOwner, id, `{"name":"plan"}`)
+	if rec.Code != http.StatusBadRequest || rt.pushCount() != 0 || gh.writes() != 0 {
+		t.Fatalf("confirmation from hand-over file = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -163,9 +222,9 @@ type midPushRuntime struct {
 	during func()
 }
 
-func (m *midPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, string, error) {
+func (m *midPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	m.during()
-	return m.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows)
+	return m.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows, confirmed)
 }
 
 // A session shared while its publish is under way may already hold another

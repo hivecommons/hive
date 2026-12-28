@@ -820,9 +820,9 @@ func parkRecheckNote(label string, start time.Time, changes []parkChange) string
 	b.WriteString("\nThe park reason was written before these changes. Re-read it against the current state before deciding. This note does not un-park the issue: it stays with a maintainer, and Hive updates this note if more of the referenced work moves.")
 	switch {
 	case landedBy != "":
-		fmt.Fprintf(&b, "\n\n**The change this issue asks for has landed in %s.** If that settles it, a maintainer can reply `/fixed` to close this issue as completed, or `/hive decision <your instructions>` to un-park it.\n%s%s -->", landedBy, parkRecheckLandedPrefix, landedBy)
+		fmt.Fprintf(&b, "\n\n**The change this issue asks for has landed in %s.** If that settles it, a maintainer can reply `/hive close` to close this issue as completed, or `/hive note <your instructions>` to un-park it.\n%s%s -->", landedBy, parkRecheckLandedPrefix, landedBy)
 	case noted:
-		b.WriteString("\n\nIf the closing note quoted above settles the question, a maintainer can reply `/fixed` to close this issue as completed, or `/hive decision <your instructions>` to un-park it.")
+		b.WriteString("\n\nIf the closing note quoted above settles the question, a maintainer can reply `/hive close` to close this issue as completed, or `/hive note <your instructions>` to un-park it.")
 	}
 	return b.String()
 }

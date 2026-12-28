@@ -31,7 +31,7 @@ const (
 var jobAdmissionVerified sync.Map
 
 // VerifyJobAdmission probes that the Job admission policy is enforced in
-// hive's namespace. Hive calls it at boot when an agent uses the Job runtime;
+// the namespace the Jobs run in. Hive calls it at boot when an agent uses the Job runtime;
 // every kick runs the same check before it creates anything.
 func (l *Launcher) VerifyJobAdmission(ctx context.Context) error {
 	ns, err := l.namespace()
@@ -95,6 +95,14 @@ func (l *Launcher) probeJobAdmission(ctx context.Context, ns string) error {
 	}
 	_, err = l.do(ctx, http.MethodPost, fmt.Sprintf("/apis/batch/v1/namespaces/%s/jobs?dryRun=All", ns), probe)
 	fix := fmt.Sprintf("annotate namespace %s with what its Jobs may use, label it hivecommons.dev/service-account=<hive's service account> and apply deploy/k8s/sandbox-job-admission.yaml (its header has the commands)", ns)
+	// When the Jobs run in a namespace of their own (#27248) the operator
+	// has usually done all of that already: what the policies need there is
+	// the annotation that names hive's own namespace (an empty or blank
+	// value counts as absent, and the CEL treats it so), so say so instead
+	// of repeating steps that are done.
+	if own, err := l.hiveNamespace(); err == nil && own != ns {
+		fix = fmt.Sprintf("annotate namespace %s with what its Jobs may use and with hivecommons.dev/sandbox-job-hive-namespace=%s (an empty or blank value counts as absent), label it hivecommons.dev/service-account=<hive's service account> and apply deploy/k8s/sandbox-job-admission.yaml (its header has the commands)", ns, own)
+	}
 	if err == nil {
 		return fmt.Errorf("a server-side dry run of a Job the admission policy %s must deny was admitted in namespace %s, so nothing limits the pods hive's service account can start; %s", JobAdmissionPolicyName, ns, fix)
 	}

@@ -202,7 +202,7 @@ func (l *Launcher) StartQuorumPod(ctx context.Context, opts QuorumPodOptions) (*
 	if err != nil {
 		return nil, err
 	}
-	plan, err := l.resolveQuorumPod(ctx, ns, opts)
+	plan, err := l.resolveQuorumPod(ctx, opts)
 	if err != nil {
 		return nil, err
 	}

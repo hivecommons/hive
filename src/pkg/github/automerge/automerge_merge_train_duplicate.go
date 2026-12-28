@@ -360,15 +360,23 @@ func (c *Engine) claimantsForConflicts(ctx context.Context, owner, repo string, 
 // listed state stands, so the hold fails safe — and an engine without a
 // client (a bare Engine in tests) trusts the list as before.
 func (c *Engine) claimConflictOtherOpen(ctx context.Context, owner, repo, displayRepo string, number int) bool {
+	open, _ := c.claimConflictOther(ctx, owner, repo, displayRepo, number)
+	return open
+}
+
+// claimConflictOther is the read behind claimConflictOtherOpen, and also says
+// whether the other PR is a draft now. A read that fails answers open and not
+// a draft, so the hold stands (hivecommons/hive#27607).
+func (c *Engine) claimConflictOther(ctx context.Context, owner, repo, displayRepo string, number int) (open, draft bool) {
 	if c == nil || c.gh == nil {
-		return true
+		return true, false
 	}
 	live, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_merge_train"), owner, repo, number)
 	if err != nil {
 		c.debug("merge train: could not re-read the other claimant; its listed state stands", "repo", displayRepo, "pr", number, "error", err)
-		return true
+		return true, false
 	}
-	return strings.EqualFold(live.GetState(), "open")
+	return strings.EqualFold(live.GetState(), "open"), live.GetDraft()
 }
 
 // duplicateFixSettlement reads, through the optional transport hook, the
@@ -416,7 +424,10 @@ func (c *Engine) duplicateFixSettlement(ctx context.Context, owner, repo, displa
 // saw only its own (hivecommons/hive#15810). The other PR's open state is
 // confirmed with a fresh single-PR read before the hold, so a claimants
 // list that lags a close does not park the candidate past its cause
-// (hivecommons/hive#26261). A pair the duplicate-fix sweep already settled
+// (hivecommons/hive#26261). The same read says whether the other PR is a
+// draft; a draft cannot merge and the duplicate-fix sweep never settles a
+// pair with one, so it is not counted until it is marked ready
+// (hivecommons/hive#27607). A pair the duplicate-fix sweep already settled
 // is not parked for a person to decide again (hivecommons/hive#26367): a
 // candidate whose rival carries the sweep's superseded notice is the
 // settled keeper and is admitted — the survivor used to sit behind its own
@@ -470,7 +481,8 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 					c.info("merge train: same-issue claim conflict decided; admitting", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
 					continue
 				}
-				if !c.claimConflictOtherOpen(ctx, owner, repo, displayRepo, o) {
+				otherOpen, otherDraft := c.claimConflictOther(ctx, owner, repo, displayRepo, o)
+				if !otherOpen {
 					c.info("merge train: same-issue claim conflict ended; the other PR is no longer open", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
 					continue
 				}
@@ -484,6 +496,14 @@ func (c *Engine) planClaimConflicts(ctx context.Context, plan *mergeTrainPlan, l
 					superseded[n] = mergeTrainDuplicateHold{Number: n, Winner: keeper, Issue: issue}
 					c.info("merge train: same-issue claim conflict settled by the duplicate-fix sweep; holding this PR as its superseded duplicate", "repo", displayRepo, "pr", n, "other", o, "keeper", keeper, "issue", issue, "lane", plan.lane)
 					break
+				}
+				if otherDraft {
+					// A draft cannot merge, and the duplicate-fix sweep
+					// never settles a pair with one, so nobody but a person
+					// would end this hold (hivecommons/hive#27607). Once
+					// it is marked ready the pair is a conflict again.
+					c.info("merge train: same-issue claim conflict skipped; the other PR is a draft", "repo", displayRepo, "pr", n, "other", o, "issue", issue, "lane", plan.lane)
+					continue
 				}
 				if settlementFor(o) > 0 {
 					// The rival is the sweep's settled loser: whoever the

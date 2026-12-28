@@ -16,10 +16,17 @@ func TestContributorDockerfileInstallsPiWithoutCurlPipeShell(t *testing.T) {
 	if strings.Contains(dockerfile, "https://pi.dev/install.sh | sh") {
 		t.Fatal("Dockerfile.contributor must not execute the mutable pi.dev installer with curl|sh")
 	}
+	// #27712: pi installs from the committed lockfile (src/deploy/pi) with
+	// `npm ci`. A fresh `npm install pi@X` resolves pi's whole dependency
+	// tree on every build, so a dependency that is mid-publish fails every
+	// image build until the registry catches up.
+	if strings.Contains(dockerfile, "@earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION}") {
+		t.Fatal("Dockerfile.contributor must not install pi with a fresh npm resolution; install from src/deploy/pi with npm ci")
+	}
 	for _, want := range []string{
 		"ARG PI_CODING_AGENT_VERSION=1.12.0",
-		"@earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION}",
-		"npm install -g --ignore-scripts",
+		"COPY src/deploy/pi/package.json src/deploy/pi/package-lock.json /opt/hive/pi/",
+		"npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi",
 		"which pi",
 	} {
 		if !strings.Contains(dockerfile, want) {
