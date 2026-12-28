@@ -403,6 +403,23 @@ func trainPROpenReason(number, position, size int) string {
 	return fmt.Sprintf("%s:open#%d:%d/%d", prstage.AutoMergeReasonTrainPRPrefix, number, position, size)
 }
 
+// trainPRBaseHoldReason is the reason every pull request on a base waits
+// while that base's train pull request is open, `train-pr:open#<n>`, and ""
+// when none is. It is the base-wide form of trainPRHoldReason, for a pass
+// whose write would make another merger move the base: the Prow
+// self-satisfaction pass, whose labels Tide merges on within the minute
+// (hivecommons/hive#27654).
+func (c *Engine) trainPRBaseHoldReason(owner, repo, base string) string {
+	if c == nil || strings.TrimSpace(base) == "" {
+		return ""
+	}
+	s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, strings.TrimSpace(base)))
+	if s == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:open#%d", prstage.AutoMergeReasonTrainPRPrefix, s.Number)
+}
+
 // trainPRMergedReason is the one-pass reason after the train pull
 // request merged its members.
 func trainPRMergedReason(number int) string {

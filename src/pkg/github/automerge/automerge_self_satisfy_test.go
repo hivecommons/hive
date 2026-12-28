@@ -916,3 +916,54 @@ func TestSelfSatisfyPassStage050OptIn(t *testing.T) {
 		})
 	}
 }
+
+// While a train pull request is open on a base, a label from this pass would
+// have Tide merge a pull request on that base and void the train
+// (hivecommons/hive#27654). The pass labels nothing there: not a member, not
+// a pull request waiting behind the train, not the train pull request itself.
+// Once the train is gone it labels as before.
+func TestSelfSatisfyPassWaitsForOpenTrainPullRequest(t *testing.T) {
+	const (
+		base        = "v5"
+		member      = 7
+		bystander   = 8
+		trainNumber = 90
+	)
+	specs := []selfSatisfyPRSpec{
+		{Number: member, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base},
+		{Number: bystander, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base},
+		{Number: trainNumber, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base},
+	}
+	engine, transport, _, _ := newSelfSatisfyEngine(t, specs, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: len(specs)})
+	key := trainPRSessionKey("acme", "widget", base)
+	engine.trainPRSetSession(key, &trainPRSession{Number: trainNumber, Base: base, Members: []trainPRMemberRef{{PR: member, Head: "head7"}}})
+
+	if got, want := engine.trainPRBaseHoldReason("acme", "widget", base), "train-pr:open#90"; got != want {
+		t.Fatalf("hold reason = %q, want %q", got, want)
+	}
+	if got := engine.trainPRBaseHoldReason("acme", "widget", "other"); got != "" {
+		t.Fatalf("hold reason on a base with no train = %q, want none", got)
+	}
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if result.Applied != 0 || result.Skipped != len(specs) {
+		t.Fatalf("applied = %d, skipped = %d while the train is open, want 0 and %d", result.Applied, result.Skipped, len(specs))
+	}
+	transport.mu.Lock()
+	writes := len(transport.calls)
+	transport.mu.Unlock()
+	if writes != 0 {
+		t.Fatalf("label writes while the train is open = %d, want none", writes)
+	}
+
+	engine.trainPRClearSession(key)
+	result, err = engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error after the train = %v", err)
+	}
+	if result.Applied != len(specs) {
+		t.Fatalf("applied after the train = %d, want %d", result.Applied, len(specs))
+	}
+}
