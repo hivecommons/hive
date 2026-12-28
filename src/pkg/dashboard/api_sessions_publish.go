@@ -145,7 +145,7 @@ type sessionPublishClient interface {
 type sessionBranchPusher interface {
 	// workflows is asked once the hive holds the commit it will push, so a
 	// share that lands while the push is under way still counts.
-	PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (commit, tier string, err error)
+	PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (commit, tier string, err error)
 }
 
 // sessionMayPushWorkflows reports whether a publish may push changes under
@@ -185,13 +185,14 @@ type sessionPublishIssue struct {
 // branch too; the request cannot name the branch. Labels go on every issue
 // filed.
 type sessionPublishBody struct {
-	Repo     string                            `json:"repo"`
-	Push     bool                              `json:"push"`
-	Kind     string                            `json:"kind"`
-	RFC      sessionPublishIssue               `json:"rfc"`
-	Children []sessionPublishIssue             `json:"children"`
-	Plan     []crux.UserSessionPublishPlanTask `json:"plan"`
-	Labels   []string                          `json:"labels,omitempty"`
+	ConfirmWorkflows *crux.UserSessionWorkflowConfirmation `json:"confirm_workflows,omitempty"`
+	Repo             string                                `json:"repo"`
+	Push             bool                                  `json:"push"`
+	Kind             string                                `json:"kind"`
+	RFC              sessionPublishIssue                   `json:"rfc"`
+	Children         []sessionPublishIssue                 `json:"children"`
+	Plan             []crux.UserSessionPublishPlanTask     `json:"plan"`
+	Labels           []string                              `json:"labels,omitempty"`
 }
 
 // sessionPublishPlan is a validated request: the chosen kind, the RFC, either
@@ -390,7 +391,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	if body.Push {
 		branch := sessionBranch(rec.ID)
 		var commit, tier string
-		if commit, tier, err = pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) }); err == nil {
+		if commit, tier, err = pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) }, body.ConfirmWorkflows); err == nil {
 			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit, Tier: tier}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)
@@ -413,17 +414,25 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeSessionPublishError(w http.ResponseWriter, res sessionPublishResult, err error) {
-	status, msg := sessionPublishErrorStatus(err)
-	jsonStatusResponse(w, status, map[string]any{"ok": false, "error": msg, "publish": res})
+	status, msg, changes := sessionPublishErrorStatus(err)
+	response := map[string]any{"ok": false, "error": msg, "publish": res}
+	if changes != nil {
+		response["workflow_confirmation"] = changes
+	}
+	jsonStatusResponse(w, status, response)
 }
 
-// sessionPublishErrorStatus is the HTTP status and redacted message a failed
-// publish answers with.
-func sessionPublishErrorStatus(err error) (int, string) {
-	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
-		return http.StatusConflict, redactTokens(err.Error())
+// sessionPublishErrorStatus supplies the same message and optional approval
+// request in the POST response and the attempt receipt.
+func sessionPublishErrorStatus(err error) (int, string, *crux.UserSessionWorkflowConfirmation) {
+	var changes *crux.UserSessionWorkflowConfirmation
+	if errors.As(err, &changes) {
+		return http.StatusConflict, changes.Error(), changes
 	}
-	return http.StatusBadGateway, "publishing failed: " + redactTokens(err.Error())
+	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
+		return http.StatusConflict, redactTokens(err.Error()), nil
+	}
+	return http.StatusBadGateway, "publishing failed: " + redactTokens(err.Error()), nil
 }
 
 // sessionPublishOutcome classifies a finished publish: published, partial
