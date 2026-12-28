@@ -53,8 +53,15 @@ exceptions, all deliberate:
 
 ### Still parked
 
-The stage engine and the merge lanes do not read this rule yet. Where the rule
-says nobody is asked and GitHub still parks the item (it wears a park label or
+Under `enforce` the stage engine reads this rule for the lane reasons it
+derives a decision stage from: a merge queue that keeps rejecting the head no
+longer parks the pull request, and a pull request whose issue waits on a
+person is not parked itself (the ask is on the issue's row, and the pull
+request reads "Waiting: it waits on its issue #N" while the merge lane keeps
+refusing the merge). A pull request whose issue is on hold is held with it. A
+head that owes a review verdict is an unfinished review, the hive's own work.
+The merge lanes and the other derivations of the decision stage do not read
+the rule yet. Where the rule says nobody is asked and GitHub still parks the item (it wears a park label or
 stands at a decision stage), no lane will move it, so the row does not pretend
 the hive is: it keeps its ask, its outcome reads `parked`, and the hover says
 "Still parked on GitHub (<reason>). Once the park is lifted: <the next step>".

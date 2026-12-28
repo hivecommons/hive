@@ -78,3 +78,26 @@ func TestStageParkReasonFollowsTheRuleWhenEnforced(t *testing.T) {
 		}
 	}
 }
+
+// A pull request whose issue waits on a person is not parked itself once the
+// rule is enforced: the ask is the issue's. One whose issue is on hold is
+// held with it.
+func TestLinkedIssueReasonFollowsTheRuleWhenEnforced(t *testing.T) {
+	defer SetOneRuleEnforced(OneRuleEnforced())
+	const hold, decision = "linked-issue:hold:#12:hold", "linked-issue:needs-decision:#12:needs-human"
+
+	SetOneRuleEnforced(false)
+	if !linkedIssueParks(hold) || !linkedIssueParks(decision) {
+		t.Fatal("with the rule not enforced a linked issue's reason derives the decision stage as before")
+	}
+	SetOneRuleEnforced(true)
+	if !linkedIssueParks(hold) {
+		t.Fatal("an issue on hold holds its pull request")
+	}
+	if linkedIssueParks(decision) {
+		t.Fatal("an issue that waits on a person asks on its own row: its pull request is not parked")
+	}
+	if !linkedIssueParks("a reason the rule never heard of") {
+		t.Fatal("an unknown reason fails towards the stage it had")
+	}
+}

@@ -34,3 +34,14 @@ func stageParkReason(reason string) bool {
 	}
 	return !oneRuleEnforced.Load() || askpolicy.ReasonParksPR(reason)
 }
+
+// linkedIssueParks reports whether the reason a pull request carries for the
+// open issue it closes derives the decision stage. Before the rule is
+// enforced it always does. Enforced, it does where the rule holds the pull
+// request with its issue (the issue is on hold); where the issue waits on a
+// person the ask is the issue's, and the pull request falls through to the
+// stage its own progress gives it while the merge lane keeps refusing the
+// merge (hivecommons/hive#27747).
+func linkedIssueParks(reason string) bool {
+	return !oneRuleEnforced.Load() || !askpolicy.ReasonKnown(reason) || askpolicy.ReasonParksPR(reason)
+}

@@ -828,7 +828,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	emptyDiffNotOurs := reason == "empty-diff" && o.Lane != stageLaneSelf
 	_, reReview := prstage.ParseReReviewRequested(reason)
 	_, checkRefused := prstage.ParseMergeRefusedRequiredCheck(reason)
-	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked || reReview || checkRefused ||
+	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); (linked && linkedIssueParks(reason)) || reReview || checkRefused ||
 		strings.HasPrefix(reason, "excluded-label:") || strings.HasPrefix(reason, prstage.MergeHoldReasonPrefix) || stageParkReason(reason) || emptyDiffNotOurs {
 		if HasLabelFold(o.Labels, "needs-rebase") {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned}

@@ -305,6 +305,10 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		return obstacle{why: whyCIRunning, steps: []StepKind{StepWait}}
 	case !f.ReviewFinished:
 		return obstacle{why: whyReviewRunning, steps: []StepKind{StepWait}}
+	case strings.TrimSpace(f.BlockedOn) != "":
+		// Everything on the head is done; the merge waits for the issue the
+		// pull request closes, whose own row says what that issue needs.
+		return obstacle{why: whyBlocked + strings.TrimSpace(f.BlockedOn), steps: []StepKind{StepWait}}
 	}
 	return obstacle{why: whyReady, steps: []StepKind{StepMerge}}
 }
