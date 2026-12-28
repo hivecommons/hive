@@ -49,7 +49,7 @@ const (
 	// Secret owner denial (sandbox-job-copy-admission.yaml) the probe
 	// requires: an outdated copy of that policy denies a hive-quorum-*
 	// Secret with its name rule instead.
-	quorumSecretOwnerRuleMessage = "owned by the Job of the same name"
+	quorumSecretOwnerRuleMessage = "owned by the Job of the same name" // #nosec G101 -- denial-message fragment the probe matches on, not a credential
 )
 
 // quorumAdmissionVerified is copyAdmissionVerified for the Quorum pod,
