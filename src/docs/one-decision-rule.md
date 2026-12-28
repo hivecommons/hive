@@ -46,10 +46,19 @@ exceptions, all deliberate:
   allow CI to run on this pull request?"; approving allows the run only, and
   the row asks again as the ordinary `pr-untrusted-author` case when the head
   is ready. This is the one case that asks twice.
-- **A trusted author's push after a maintainer's change request (temporary).**
-  The row reads "Review, fix pushed" and asks the person who requested the
-  changes. It stays until the hive can check each requested point itself
-  (hivecommons/hive#27694); the ask is marked `temporary` in the payload.
+- **A push after a maintainer's change request.** The reviewer checks the
+  standing review's points against the new head and records each point,
+  whether it is done, and the evidence in the review verdict. The row shows
+  the count, for example "2 of 2 requested changes done". An outstanding
+  point goes back to the author through the normal fix path. A ready outside
+  contributor's PR still asks for the ordinary outside-contributor decision.
+
+  For the hive's own PRs and maintainers with the merger role and repository
+  write access, the default is "Review, fix pushed" and the original reviewer
+  is asked to look again. With dismissal enabled, the hive can clear the stale
+  reviews after every point is done. It rereads the standing reviews, checks
+  the current head and author, and records the reason on GitHub and in the
+  audit log. GitHub's merge rules still apply.
 
 ### Still parked
 
@@ -221,7 +230,7 @@ All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
 | `mode` | `report` | `report`: nothing is refused or rewritten; every park the rule would refuse is audited (`one_rule_park_would_refuse`), every row that asks against the rule is counted, and each row carries the rule's answer. `enforce`: the rule decides. `off`: the rule is not consulted. The default is `report` so a first deploy shows what would change before anything does. |
 | `security_review_asks` | `true` | The security review perspective's "requires a person" is a security flag. Off, it is sent back like any other perspective's. |
 | `send_back_non_security_verdict` | `true` | A perspective other than security asking for a person is sent back as changes requested. |
-| `dismiss_stale_change_request` | `false` | Reserved for hivecommons/hive#27694. It has no effect yet: nothing dismisses a person's review. |
+| `dismiss_stale_change_request` | `false` | In `enforce` mode, allow dismissal of a stale maintainer review on a trusted author's PR after a complete, evidenced check. The review label and writeback gates also apply. |
 | `upgrade_sweep` | `dry-run` | `dry-run`, `on` or `off`. See below. |
 | `limits.rerun_ci` | `3` | Re-runs of failed checks per head. |
 | `limits.rebase` | `2` | Branch updates per head. |

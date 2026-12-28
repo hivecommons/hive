@@ -54,10 +54,8 @@ func (c *Client) ReviewRepoWriter(ctx context.Context, repo, login string) (bool
 		return false, false
 	}
 	key := strings.ToLower(owner+"/"+name) + "\x00" + strings.ToLower(login)
-	if v, ok := c.reviewWriters.m.Load(key); ok {
-		if e := v.(reviewWriterEntry); time.Since(e.at) < reviewWriterTTL {
-			return e.writer, true
-		}
+	if writer, known := c.reviewWriters.lookup(key); known {
+		return writer, true
 	}
 	perm, _, err := c.client.Repositories.GetPermissionLevel(WithRESTCaller(ctx, "hive:review_decider_permission"), owner, name, login)
 	if err != nil || perm == nil {
@@ -66,4 +64,22 @@ func (c *Client) ReviewRepoWriter(ctx context.Context, repo, login string) (bool
 	writer := repoPermissionCanWrite(perm.GetPermission()) || repoPermissionCanWrite(perm.GetRoleName())
 	c.reviewWriters.m.Store(key, reviewWriterEntry{writer: writer, at: time.Now()})
 	return writer, true
+}
+
+// KnownReviewRepoWriter reads the planner's permission cache without
+// making a GitHub call from the activity monitor.
+func (c *Client) KnownReviewRepoWriter(repo, login string) bool {
+	owner, name := c.splitRepo(strings.TrimSpace(repo))
+	key := strings.ToLower(owner+"/"+name) + "\x00" + strings.ToLower(strings.TrimSpace(login))
+	writer, known := c.reviewWriters.lookup(key)
+	return known && writer
+}
+
+func (cache *reviewWriterCache) lookup(key string) (bool, bool) {
+	if v, ok := cache.m.Load(key); ok {
+		if e := v.(reviewWriterEntry); time.Since(e.at) < reviewWriterTTL {
+			return e.writer, true
+		}
+	}
+	return false, false
 }

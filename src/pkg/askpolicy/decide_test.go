@@ -147,9 +147,7 @@ func TestRunApprovalAsksEarlyAndAgain(t *testing.T) {
 	}
 }
 
-// TestTemporaryFixPushedAsk: until the per-point check exists, a trusted
-// author's push after a person's change request asks that person, and the ask
-// says it is temporary. With the dismissal setting on it does not ask.
+// A push alone never clears the re-review ask.
 func TestTemporaryFixPushedAsk(t *testing.T) {
 	f := with(readyPR(TrustHive), func(f *Facts) { f.PersonChangeRequest, f.PushedSinceChangeRequest = true, true })
 	got := Decide(f)
@@ -158,8 +156,23 @@ func TestTemporaryFixPushedAsk(t *testing.T) {
 	}
 	on := DefaultSettings()
 	on.DismissStaleChangeRequest = true
+	if got := on.Decide(f); got == nil || !got.Temporary {
+		t.Fatalf("a push without a complete check must keep the re-review ask: %+v", got)
+	}
+	f.RequestedChangesChecked = true
 	if got := on.Decide(f); got != nil {
 		t.Fatalf("dismissal on: got %+v, want nobody asked", got)
+	}
+	if result := on.Resolve(f, nil); result.Step == nil || result.Step.Kind != StepDismissStaleReview {
+		t.Fatalf("checked trusted head: %+v", result)
+	}
+	f.Author = TrustUntrusted
+	if got := on.Decide(f); got == nil || got.Kind != AskPRUntrustedAuthor {
+		t.Fatalf("outside author: %+v", got)
+	}
+	f.ChangesRequested = true
+	if got := on.Decide(f); got != nil {
+		t.Fatalf("an outstanding change must go back to the author: %+v", got)
 	}
 	if DefaultSettings().DismissStaleChangeRequest {
 		t.Fatal("dismissing a person's review must be off by default")

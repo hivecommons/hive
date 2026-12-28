@@ -50,6 +50,7 @@ type prReviewState struct {
 	// changesRequestedByWriters is changesRequestedBy cut to reviewers whose
 	// association with the repository is OWNER, MEMBER or COLLABORATOR.
 	changesRequestedByWriters []string
+	humanChangeRequestHeads   []string
 	approvals                 int
 	latestHumanState          ReviewDecision
 	latestHumanBy             string
@@ -93,6 +94,7 @@ func (pc *protectionCollector) attach(ctx context.Context, pr *PullRequest, repo
 		f.ReviewDecision = rs.decision
 		f.ChangesRequestedBy = rs.changesRequestedBy
 		f.ChangesRequestedByWriters = rs.changesRequestedByWriters
+		f.HumanChangeRequestHeads = rs.humanChangeRequestHeads
 		f.ApprovalsGiven = rs.approvals
 		f.LatestHumanReviewState = rs.latestHumanState
 		f.LatestHumanReviewBy = rs.latestHumanBy
@@ -516,6 +518,13 @@ func (c *Client) reviewStateFromNode(n reviewDecisionNode) prReviewState {
 					st.changesRequestedByWriters = append(st.changesRequestedByWriters, login)
 				}
 			}
+		}
+		if state == ReviewDecisionChangesRequested && c.isTrustedHumanReviewAuthor(login, typename, r.AuthorAssociation) {
+			head := ""
+			if r.Commit != nil {
+				head = strings.TrimSpace(r.Commit.Oid)
+			}
+			st.humanChangeRequestHeads = append(st.humanChangeRequestHeads, head)
 		}
 		if c.isTrustedHumanReviewAuthor(login, typename, r.AuthorAssociation) && (state == ReviewDecisionApproved || state == ReviewDecisionChangesRequested) && r.SubmittedAt.After(st.latestHumanAt) {
 			st.latestHumanState = state

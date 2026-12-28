@@ -69,8 +69,7 @@ type Ask struct {
 	// RunApproval is true on the early AskPRUntrustedAuthor: approving allows
 	// the workflow run only, and the row asks again when the head is ready.
 	RunApproval bool `json:"run_approval,omitempty"`
-	// Temporary is true on the one extra ask kept until the per-point check of
-	// requested changes exists (hivecommons/hive#27694): a trusted author
+	// Temporary is true when a trusted author
 	// pushed after a person's change request and that person is asked to look
 	// again. It is reported as AskPRHiveMayNotMerge with MergeKindChangeRequest.
 	Temporary bool `json:"temporary,omitempty"`
@@ -213,6 +212,8 @@ type Facts struct {
 	PersonChangeRequest bool
 	// PushedSinceChangeRequest: the author pushed after that request.
 	PushedSinceChangeRequest bool
+	// RequestedChangesChecked means every point has evidence on this head.
+	RequestedChangesChecked bool
 	// SentinelFlag: the security check's flag, or the sensitive-path decision
 	// gate, stands on the pull request. It asks for the owner's security
 	// sign-off as soon as it stands, whatever else the head still needs.
@@ -330,8 +331,7 @@ type Settings struct {
 	// DismissStaleChangeRequest: after the per-point check finds every
 	// requested change done on a trusted author's pull request, the hive
 	// dismisses the stale review (decisions.one_rule.dismiss_stale_change_request).
-	// Default false, and it stays false until that check exists
-	// (hivecommons/hive#27694): nothing dismisses a person's review without it.
+	// Default false. Dismissal also requires enforce mode and a fresh GitHub read.
 	DismissStaleChangeRequest bool
 	Limits                    Limits
 }

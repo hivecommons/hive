@@ -63,6 +63,15 @@ const row = (app, simple, extra) => app.stageTrackerSimpleRowHtml(Object.assign(
 const pills = html => (html.match(/class="[^"]*\bham-badge\b[^"]*"/g) || []);
 const lit = html => [...html.matchAll(/<li class="ham-seg active[^>]*>(.*?)<\/li>/g)].map(m => m[1].replace(/<[^>]+>/g, ''));
 
+test('requested changes show on the row even when no decision is owed', () => {
+  const app = load();
+  const html = row(app, { stage: 'Review', requested_changes: '2 of 2 requested changes done' },
+    { requested_changes: [{ done: true, point: 'Check <input>', evidence: 'reader.go:9' }] });
+  assert.match(html, /Check &lt;input&gt; — reader.go:9/);
+  assert.match(html, /2 of 2 requested changes done/);
+  assert.deepEqual(pills(html), []);
+});
+
 test('a row that needs nothing has no pill, no button and one lit chevron', () => {
   const app = load();
   for (const stage of ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue']) {

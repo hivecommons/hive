@@ -118,9 +118,8 @@ func (s Settings) decidePR(f Facts) *Ask {
 		return &Ask{Kind: AskIssueChoice, Reason: question}
 	case f.Untrusted():
 		return &Ask{Kind: AskPRUntrustedAuthor, Reason: reasonUntrusted}
-	case fixPushed && !s.DismissStaleChangeRequest:
-		// Temporary, until the per-point check exists (hivecommons/hive#27694):
-		// the person who asked for the changes looks again.
+	case fixPushed && (!s.DismissStaleChangeRequest || !f.RequestedChangesChecked):
+		// The reviewer looks again unless the hive can clear the request.
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonFixPushed, MergeKind: MergeKindChangeRequest, Temporary: true}
 	case f.MergeKind != "" && KnownMergeKind(f.MergeKind):
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonMayNotMergeLead + string(f.MergeKind) + reasonMayNotMergeTail, MergeKind: f.MergeKind}
