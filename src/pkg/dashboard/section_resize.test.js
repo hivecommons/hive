@@ -216,6 +216,29 @@ test('a re-render in the middle of a drag keeps the bar and the drag', () => {
   assert.deepEqual(captured, [7, 7], 'a finished drag takes no pointer');
 });
 
+test('a re-render keeps the scroll position inside the section', () => {
+  const governor = makeSection('governor', { classes: 'governor', children: [] });
+  page({ sections: [governor] });
+  const render = () => {
+    const body = makeEl('dash-card-body');
+    body.scrollTop = 0;
+    governor.children = [makeEl('dash-card', [body])];
+    FakeMutationObserver.all.forEach((o) => o.callback());
+    return body;
+  };
+  const first = render();
+  first.scrollTop = 250;
+  governor.listeners.scroll({ target: first });
+  // A list nested in the section scrolls on its own and must not count.
+  governor.listeners.scroll({ target: Object.assign(makeEl('list'), { scrollTop: 30 }) });
+  assert.equal(render().scrollTop, 250, 'the reader keeps their place when the renderer replaces the scroll box');
+  const third = render();
+  assert.equal(third.scrollTop, 250);
+  third.scrollTop = 0;
+  governor.listeners.scroll({ target: third });
+  assert.equal(render().scrollTop, 0, 'a reader back at the top stays there');
+});
+
 test('a section with a static body is never marked loading and gets no observer', () => {
   const p = page();
   assert.equal(p.section.getAttribute('data-section-loading'), null);

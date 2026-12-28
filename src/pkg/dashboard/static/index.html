@@ -16690,12 +16690,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       section.setAttribute('data-section-loading', '1');
     }
     /** Sections that render their own markup (governor, token and cost
-     *  panels) are re-written by their renderers, which drops the bar. A
-     *  childList observer puts it back and clears the loading placeholder
+     *  panels) are re-written by their renderers, which drops the bar and
+     *  replaces the scroll box. A childList observer puts the bar back, scrolls
+     *  the new box to where the reader was, and clears the loading placeholder
      *  when the first content lands. */
     function sectionResizeObserve(section) {
       if (!section || section._sectionResizeObserver || typeof MutationObserver !== 'function') return;
+      let scrollBody = sectionScrollBody(section);
+      let scrollTop = 0;
+      // A detached box reads scrollTop 0, so the position is kept as the reader
+      // scrolls. Scroll events do not bubble, hence the capture listener.
+      section.addEventListener('scroll', function (ev) {
+        if (ev.target === scrollBody) scrollTop = scrollBody.scrollTop;
+      }, true);
       section._sectionResizeObserver = new MutationObserver(function () {
+        const body = sectionScrollBody(section);
+        if (body !== scrollBody) {
+          scrollBody = body;
+          if (body && scrollTop) body.scrollTop = scrollTop;
+        }
         sectionResizeWire(section);
         sectionLoadingUpdate(section);
       });
