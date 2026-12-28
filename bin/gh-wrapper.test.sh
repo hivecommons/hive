@@ -1068,7 +1068,7 @@ printf '%s\n' '{"kind":"fix-pr","repo":"test/repo","number":9,"fix_prs":[{"repo"
 _ready_run "$READY_TASK" .
 _expect_refused "a fix-pr task for another reason does not mark the draft ready" pr_ready_not_owned pr ready
 
-for held_label in sentinel-alert needs-human hold on-hold hold/review hive-pause/some-hive do-not-merge do-not-merge/hold Do-Not-Merge/Needs-Rebase; do
+for held_label in sentinel-alert needs-human ready-for-review decision-needed hold on-hold hold/review hive-pause/some-hive do-not-merge do-not-merge/hold Do-Not-Merge/Needs-Rebase; do
   _ready_run "$READY_NO_TASK" "$READY_OWN"' | .labels += [{name: "'"$held_label"'"}]'
   _expect_refused "an own draft labelled ${held_label} stays a draft" pr_ready_held pr ready
 done
@@ -1079,8 +1079,12 @@ _expect_refused "a fact-checked draft stays a draft" pr_ready_held pr ready
 _ready_run "$READY_NO_TASK" "$READY_OWN"' | .comments = [{body: "<!-- hive:factcheck-needs-human -->"}]'
 _expect_refused "a draft the fact-check handed to a person stays a draft" pr_ready_held pr ready
 
+_ready_run "$READY_NO_TASK" '.isDraft = false' pr ready 9 --repo test/repo --undo
+_expect_refused "pr ready --undo leaves another author's pull request alone" pr_ready_not_owned pr ready
+_ready_run "$READY_NO_TASK" "$READY_OWN"' | .isDraft = false | .labels += [{name: "hold"}]' pr ready 9 --repo test/repo --undo
+_expect_readied "pr ready --undo goes through for an own pull request on hold"
 _ready_run "$READY_NO_TASK" . pr ready 9 --repo test/repo --undo
-_expect_readied "pr ready --undo is not checked"
+_expect_readied "pr ready --undo on a draft is left to gh"
 _ready_run "$READY_NO_TASK" '.isDraft = false'
 _expect_readied "pr ready on a pull request that is no draft is left to gh"
 _capture_run /dev/null pr ready 9 --repo test/repo

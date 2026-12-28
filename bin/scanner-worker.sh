@@ -1275,8 +1275,9 @@ Hard rules:
     its description and do not mark it ready. Its author decides when it is
     ready. Report not_writable and name what is still owed.
   - Leave the draft as it is, whoever opened it, when it carries sentinel-alert,
-    needs-human, a hold label or a do-not-merge label (do-not-merge/work-in-progress
-    is on every draft and does not count), when its body has the
+    needs-human, ready-for-review, decision-needed, a hold label or a
+    do-not-merge label (do-not-merge/work-in-progress is on every draft and does
+    not count), when its body has the
     <!-- hive:draft-first --> marker, or when it is an analysis or report that
     the hive fact-checks (a review or comment has a hive:factcheck marker, or the
     repository asks for that check). A person or the hive marks those ready.

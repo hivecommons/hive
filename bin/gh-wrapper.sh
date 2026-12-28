@@ -2474,7 +2474,9 @@ esac
 # may do it only for:
 #   - a draft this gh identity opened;
 #   - a draft an App opened on a branch of the repository itself, with a hive
-#     mark in its body: the hive's own;
+#     mark in its body: the hive's own. Any App can write that mark, so it
+#     counts only where the hive's own login is not known; where BOT_LOGIN_FILE
+#     names it, the author has to be that login, which the first rule checks;
 #   - a draft on such a branch that the hive's assignment names as this
 #     relay's job (`finish_pr`, or a `fix_prs` entry the hive queued as its own
 #     idle draft).
@@ -2484,9 +2486,13 @@ esac
 # says who marks it ready). prow puts do-not-merge/work-in-progress on every
 # draft, so that one label holds nothing. A draft whose fact-check has not
 # written anything yet cannot be told from here; the worker's policy covers it.
+# `--undo` changes another author's pull request just as much, so the ownership
+# rule covers it; the holds do not, because back to draft is the safe direction.
 # A pull request that cannot be read is refused: unlike the cover check, the
-# safe answer here is to leave the draft as it is.
+# safe answer here is to leave the pull request as it is.
 _PR_READY_FIELDS='number,url,state,isDraft,isCrossRepository,author,labels,body,comments,reviews'
+# The facts are joined with 0x1f because `read` merges neighbouring tabs, which
+# would drop an empty field and shift the ones after it.
 _PR_READY_FACTS='
   def held: ascii_downcase | gsub("^\\s+|\\s+$"; "")
     | . != "do-not-merge/work-in-progress"
@@ -2526,6 +2532,12 @@ raise SystemExit(0 if any((str(r or "").lower(), n) == want for r, n in named) e
 PY
 }
 
+# _hive_login_known: BOT_LOGIN_FILE names the hive App's login, so
+# _resolve_self_login answers with it.
+_hive_login_known() {
+  ! _contributor_mode && [[ -r "$BOT_LOGIN_FILE" ]] && grep -q '[^[:space:]]' "$BOT_LOGIN_FILE" 2>/dev/null
+}
+
 _pr_ready_check() {
   local i arg selector="" repo="" pos=0 undo=false
   for ((i=0; i<${#args[@]}; i++)); do
@@ -2544,9 +2556,6 @@ _pr_ready_check() {
     esac
   done
 
-  # Back to draft is the safe direction.
-  if $undo; then return 0; fi
-
   local view=(pr view) facts=""
   if [[ -n "$selector" ]]; then view+=("$selector"); fi
   if [[ -n "$repo" ]]; then view+=(--repo "$repo"); fi
@@ -2554,18 +2563,18 @@ _pr_ready_check() {
   local state draft fork number full author marked draft_first factcheck held
   IFS=$'\x1f' read -r state draft fork number full author marked draft_first factcheck held <<<"$facts" || true
   if [[ -z "$state" || -z "$author" || ! "$number" =~ ^[0-9]+$ ]]; then
-    _deny pr_ready_unverified "could not read the pull request to check whose draft it is, so it stays a draft; name it as 'gh pr ready <number> --repo <owner/repo>' and try once more."
+    _deny pr_ready_unverified "could not read the pull request to check whose it is, so it stays as it is; name it as 'gh pr ready <number> --repo <owner/repo>' and try once more."
   fi
   # Nothing to change: gh says so itself.
-  if [[ "$state" != "OPEN" || "$draft" != "true" ]]; then return 0; fi
+  if [[ "$state" != "OPEN" || "$draft" = "$undo" ]]; then return 0; fi
 
-  if [[ -n "$held" ]]; then
+  if ! $undo && [[ -n "$held" ]]; then
     _deny pr_ready_held "${full}#${number} is held for a person (label: ${held}); leave it a draft and do not remove the label."
   fi
-  if [[ "$draft_first" = "true" ]]; then
+  if ! $undo && [[ "$draft_first" = "true" ]]; then
     _deny pr_ready_held "${full}#${number} is a draft-first pull request; the hive marks it ready itself, leave it a draft."
   fi
-  if [[ "$factcheck" = "true" ]]; then
+  if ! $undo && [[ "$factcheck" = "true" ]]; then
     _deny pr_ready_held "${full}#${number} is under the analysis fact-check, whose ready_policy says who marks it ready; leave it a draft."
   fi
 
@@ -2573,10 +2582,10 @@ _pr_ready_check() {
   self="$(_resolve_self_login 2>/dev/null || true)"
   if [[ -n "$self" && "$(_lower "$author")" = "$(_lower "$self")" ]]; then return 0; fi
   if [[ "$fork" = "false" ]]; then
-    if [[ "$author" = *"[bot]" && "$marked" = "true" ]]; then return 0; fi
+    if [[ "$author" = *"[bot]" && "$marked" = "true" ]] && ! _hive_login_known; then return 0; fi
     if _task_names_draft "$full" "$number"; then return 0; fi
   fi
-  _deny pr_ready_not_owned "${full}#${number} is @${author}'s draft, not the hive's or yours; its author decides when it is ready. Leave the draft and its description alone and report what is still owed."
+  _deny pr_ready_not_owned "${full}#${number} is @${author}'s pull request, not the hive's or yours; its author decides when it is ready. Leave its draft state and its description alone and report what is still owed."
 }
 
 if [[ "$subcmd/$action" = "pr/ready" ]]; then

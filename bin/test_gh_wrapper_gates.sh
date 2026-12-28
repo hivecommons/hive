@@ -837,6 +837,36 @@ assert_author "#6908 an authorless search is still allowed" \
   "$(run_author_wrapper "$USER_STUB" "${WORK}/no-such-login-file" -- search prs --state open)" \
   "exit=0 last=search prs --state open*"
 
+# ── #27622: where the hive's login is on file, only it owns an App draft ─────
+#
+# Any App can write a `-- hive:` mark, so with the trusted file present the
+# mark proves nothing: `gh pr ready` needs the author to be that login. The
+# marked body still counts where no login is on file.
+echo "-- pr ready compares an App draft with the login on file (#27622) --"
+READY_STUB="${WORK}/gh-stub-ready"
+cat >"$READY_STUB" <<'STUBEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$1 $2" >> "${STUB_LOG}"
+case "$1 $2" in
+  "api user") exit 1 ;;
+  "pr view")
+    while [ $# -gt 0 ] && [ "$1" != "--jq" ]; do shift; done
+    jq -nr --arg login "$READY_AUTHOR" '{number: 9, url: "https://github.com/owner/repo/pull/9",
+      state: "OPEN", isDraft: true, isCrossRepository: false, author: {login: $login, is_bot: true},
+      labels: [], body: "x\n-- hive: backend=claude", comments: [], reviews: []} | '"$2" ;;
+esac
+STUBEOF
+chmod +x "$READY_STUB"
+assert_author "pr ready goes through for the App login on file" \
+  "$(run_author_wrapper "$READY_STUB" "$TRUSTED_LOGIN_FILE" READY_AUTHOR=app/test-app -- pr ready 9 --repo owner/repo)" \
+  "exit=0 last=pr ready ::: *"
+assert_author "pr ready refuses another App's draft, hive mark or not" \
+  "$(run_author_wrapper "$READY_STUB" "$TRUSTED_LOGIN_FILE" READY_AUTHOR=app/other-app -- pr ready 9 --repo owner/repo)" \
+  "exit=1 last=pr view ::: *reason=pr_ready_not_owned*"
+assert_author "pr ready accepts a marked App draft where no login is on file" \
+  "$(run_author_wrapper "$READY_STUB" "${WORK}/no-such-login-file" READY_AUTHOR=app/test-app -- pr ready 9 --repo owner/repo)" \
+  "exit=0 last=pr ready ::: *"
+
 # ── #12545: routing/provenance labels only on the hive's OWN PRs ─────────────
 #
 # `agent/<lane>` routes work (prOwningLane, classifier); the `hive/<id>`
