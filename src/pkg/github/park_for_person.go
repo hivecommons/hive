@@ -110,10 +110,19 @@ type ParkIntent = askpolicy.Intent
 // and the stuck state, which keeps the producer's label as the signal every
 // lane already honours and adds askpolicy.LabelStuck so the row reads it as
 // the hive's failure and not as a question. Not admitted: everything the
-// hive does itself.
+// hive does itself, and an issue the hive's own open pull request already
+// closes (hivecommons/hive#27696): the item moves on that pull request.
 func (c *Client) ParkForPerson(ctx context.Context, repo string, number int, intent ParkIntent) (granted context.Context, outcome askpolicy.Outcome, admitted bool) {
 	mode := c.OneRuleMode()
-	outcome = c.OneRuleSettings().Resolve(intent.Facts, intent.Tried)
+	settings := c.OneRuleSettings()
+	outcome = settings.Resolve(intent.Facts, intent.Tried)
+	if mode != config.OneRuleModeOff && ownOpenPRAnswers(intent.Facts, outcome) {
+		if pr := c.ownOpenPRClosing(ctx, repo, number); pr > 0 {
+			facts := intent.Facts
+			facts.OwnOpenPR = pr
+			outcome = settings.Resolve(facts, intent.Tried)
+		}
+	}
 	grant := askpolicy.Grant{Ask: outcome.Ask, Source: askpolicy.GrantSourceRule}
 	if mode == config.OneRuleModeOff {
 		return askpolicy.WithGrant(ctx, grant), outcome, true
@@ -148,6 +157,58 @@ func (c *Client) ParkForPerson(ctx context.Context, repo string, number int, int
 	}
 	c.parkAudit(AuditParkRefused, repo, number, intent.Producer, detail)
 	return ctx, outcome, false
+}
+
+// ownOpenPRAnswers reports whether the hive's own open pull request on the
+// same issue would take the place of this park: a choice, the hand-off to the
+// adjudicator, or the stuck state of an issue. Triage, a plain wait for the
+// owner and every ask on a pull request stand whatever else is open.
+func ownOpenPRAnswers(f askpolicy.Facts, o askpolicy.Outcome) bool {
+	if f.Kind != askpolicy.KindIssue {
+		return false
+	}
+	switch o.State {
+	case askpolicy.StateAsks:
+		return o.Ask != nil && o.Ask.Kind == askpolicy.AskIssueChoice
+	case askpolicy.StateStuck:
+		return true
+	case askpolicy.StateMoving:
+		return o.Step != nil && o.Step.Kind == askpolicy.StepEscalate
+	}
+	return false
+}
+
+// ownOpenPRClosing returns the hive's own open pull request that closes
+// repo#number and can still be continued, the lowest number first, or 0. A
+// draft counts: the hive opens its pull requests as drafts on a draft-first
+// repository. A `Refs` mention does not, since such a pull request leaves part
+// of the issue open. A listing that fails answers 0, so the park goes ahead.
+func (c *Client) ownOpenPRClosing(ctx context.Context, repo string, number int) int {
+	if c == nil || c.client == nil || number <= 0 {
+		return 0
+	}
+	hiveBots := c.hiveBotLogins()
+	if len(hiveBots) == 0 {
+		return 0
+	}
+	idx, err := c.openPRIndexFor(ctx, repo)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Info("one rule: could not look for the hive's own open pull request; the park is not held back", "repo", repo, "number", number, "error", err)
+		}
+		return 0
+	}
+	owner, name := c.splitRepo(repo)
+	found := 0
+	for _, pr := range idx.prs {
+		if pr == nil || !isHiveBotLogin(hiveBots, pr.GetUser().GetLogin()) || c.ownPRStopLabel(pr) != "" {
+			continue
+		}
+		if closingIssueRefs(pr.GetBody(), owner, name)[number] && (found == 0 || pr.GetNumber() < found) {
+			found = pr.GetNumber()
+		}
+	}
+	return found
 }
 
 // WithParkIntent states a producer's facts in the context of a label write
