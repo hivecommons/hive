@@ -31,8 +31,9 @@ package automerge
 // All but the missing check are re-run at most auto_merge.ci_rerun.max_per_head
 // times. The first, a worker's own request, is on unless
 // auto_merge.ci_rerun.enabled is false (hivecommons/hive#27632), and so is the
-// last unless auto_merge.ci_rerun.before_asking is false too; the others
-// only where enabled is set, and they are off by default. A
+// last, and the optional check that timed out, unless
+// auto_merge.ci_rerun.before_asking is false too; the others only where enabled
+// is set, and they are off by default. A
 // cancelled run is re-run for an optional run GitHub says hit a job's time
 // limit, and, for a no-change report and a cut-off head, when a job of it ran
 // and no annotation names who cancelled it; never for a bot's pull request.

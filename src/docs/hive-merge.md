@@ -3619,11 +3619,18 @@ only runs for PRs that passed every other gate of their lane.
 **An unfinished optional run blocks the merge, and the hive can re-run it.** A
 run that ended `cancelled` or `timed_out` never said the head is good, so with
 `block_on_failed_runs` on it holds the merge even when every required check is
-green. By default a person re-runs it. With `auto_merge.ci_rerun.enabled: true`
-the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
-through the Actions API, at most
+green. By default the stage pass re-runs a `timed_out` run, and any `stale` run
+on the same head, through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
-attempt, so a restart does not reset it). Turn it on under
+attempt, so a restart does not reset it). Nobody asked for that re-run, so on a
+pull request the hive did not open the write-back gate wants the review opt-in
+label. A person re-runs it instead where
+`auto_merge.ci_rerun.enabled` is `false`, or where it is not set and
+`auto_merge.ci_rerun.before_asking` is `false`.
+
+`auto_merge.ci_rerun.enabled: true` turns on the other re-runs described below
+(a run that never got a runner, another bot's red pull request) and parks a pull
+request whose re-run was refused or did not help. Turn it on under
 **Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
@@ -3697,9 +3704,9 @@ MCP's `auto_merge.update`); `auto_merge.ci_rerun.enabled: false` also stops
 step 1.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
-that timed out or never got a runner (not on the `no_work_needed` path, which
-leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
-but only when GitHub's annotation on every cancelled job says the job exceeded
+that timed out or never got a runner (not on the `no_work_needed` path or a head
+whose every red run was cut off, which go by the cut-off rule above), the hive
+re-runs it like a `timed_out` one, but only when GitHub's annotation on every cancelled job says the job exceeded
 its maximum execution time *and* the job ran at least the `timeout-minutes` its
 workflow gives it. A person's cancel or a concurrency group leaves no such
 annotation, and a job's own code can print one with the same words, but it
@@ -3710,14 +3717,17 @@ through GitHub's cancellation grace period (about five minutes), which the
 recorded span includes. A forged annotation therefore passes only when a
 person's cancel lands inside that window of the limit, and the re-run budget
 caps what even that can cost. So that a person's cancel stands, every other
-cancelled run is left alone, and once only those hold the head back the pull
-request is parked at 085 as
+cancelled run is left alone, and with `auto_merge.ci_rerun.enabled: true`, once
+only those hold the head back, the pull request is parked at 085 as
 `ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
 *required* check on an approved head (`check-cancelled:rerun`) is not governed
 by this switch.
 
 While a re-run is going the row reads *CI · re-running a check* in the Activity
-Monitor (`ci-rerun:running`). If the
+Monitor (`ci-rerun:running`). What follows applies with
+`auto_merge.ci_rerun.enabled: true` and to a head a worker called "nothing to
+change"; after a re-run only `before_asking` allows, the row stays the red head
+or unfinished run it was. If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most

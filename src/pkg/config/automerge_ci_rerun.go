@@ -10,20 +10,22 @@ import (
 // CI needs a person to press a button (hivecommons/hive#26368,
 // hivecommons/hive#26370, hivecommons/hive#26444).
 //
-// One re-run is on unless switched off: the red runs on a head a worker
+// Two re-runs are on unless switched off. One is the re-run before_asking
+// allows, described below. The other is the red runs on a head a worker
 // reported as needing no change. The worker asked for that re-run and may not
 // press the button itself, so with it off the report could only end in a
-// question to a person (hivecommons/hive#27632). `enabled: false` turns it off.
+// question to a person (hivecommons/hive#27632). `enabled: false` turns both
+// off.
 //
 // The other re-runs are an opt-in. On, the hive also re-runs, through the Actions API and
 // a bounded number of times per head, the runs of an optional check that timed out (and
-// any stale run beside it), and the failed jobs of an optional run that ended
-// `failure` only because GitHub never gave its jobs a runner (and any timed-out
+// any stale run beside it; before_asking allows this one too), and the failed
+// jobs of an optional run that ended `failure` only because GitHub never gave its jobs a runner (and any timed-out
 // or stale run beside it), and the red runs of another bot's pull request
 // (hivecommons/hive#27329). A run that concluded cancelled is
-// re-run only when it is optional and GitHub says its jobs hit their time limit
-// and ran at least the timeout-minutes their workflow gives them (never on the
-// no-change path), so that a person's cancel stands. It never
+// re-run by these only when it is optional and GitHub says its jobs hit their
+// time limit and ran at least the timeout-minutes their workflow gives them, so
+// that a person's cancel stands. It never
 // pushes. Where the re-run cannot
 // happen, or did not help, the pull request is parked for a person with the
 // reason on its row; another bot's waits for the bot's next run instead.
@@ -36,15 +38,14 @@ import (
 // that answer is one of a closed list of steps that approve nothing and can be
 // undone, it takes the step and does not ask: re-run red runs that ended
 // without a verdict (timed out, stale, or cancelled with nobody having chosen
-// to cancel them), send the pull request back to be rebased, send it back to
+// to cancel them; an optional run that timed out is one), send the pull request back to be rebased, send it back to
 // get CI green, or hand the hive's own pull request back to its fix lane. It
 // does so at most max_per_head times per head; after that the owner is asked,
 // as before. On unless set to false.
 type CIRerunConfig struct {
-	// Enabled turns the re-runs on when explicitly true. nil means the
-	// re-runs nobody asked for are off (a write to GitHub Actions nobody
-	// asked for is the operator's to allow) and the one a worker asked for
-	// is on (NoChangeIsEnabled). false turns every one of them off.
+	// Enabled turns the re-runs on when explicitly true. nil leaves
+	// on the one a worker asked for (NoChangeIsEnabled) and the one
+	// before_asking allows (CutOffIsEnabled); the others are off. false turns every one of them off.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxPerHead bounds the re-runs of one workflow run, counted by GitHub's
 	// run attempt, so a restart does not reset it. 0/unset means

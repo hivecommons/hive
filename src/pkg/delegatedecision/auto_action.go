@@ -42,9 +42,6 @@ const (
 // AutoActionKinds is the closed list, in a fixed order.
 var AutoActionKinds = []AutoActionKind{AutoActionRebase, AutoActionCIGreen, AutoActionFixLane}
 
-// ruleFixThenMerge is fixThenMerge's rule name.
-const ruleFixThenMerge = "fix-then-merge"
-
 // autoActionRules are the rules whose direction only hands a fix list to the
 // author, a worker or the hive's fixer.
 var autoActionRules = []string{ruleFixThenMerge, RuleReturnToAuthor, RuleReturnToContributor, RuleAdoptedFixer}
