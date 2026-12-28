@@ -820,6 +820,13 @@ type Client struct {
 	// the PR-request watcher goroutine may already be reading them.
 	attribMu    sync.RWMutex
 	attribution AttributionHooks
+	// oneRule holds the park gate's hooks (park_for_person.go): the one rule
+	// that says when the hive asks a person (hivecommons/hive#27691).
+	// oneRuleSeen dedupes its audit lines and stuck notices. Guarded by
+	// oneRuleMu.
+	oneRuleMu   sync.Mutex
+	oneRule     OneRuleHooks
+	oneRuleSeen map[string]time.Time
 	// advisoryDigestPosts counts how many times the advisory digest has been
 	// (re)posted per "owner/repo#issue" since this process started. The digest
 	// is refreshed ~once a minute, so PostAdvisoryDigest audits only the 1st
@@ -4961,6 +4968,11 @@ func (c *Client) addLabelsObserved(ctx context.Context, repo string, number int,
 	if len(labels) == 0 {
 		return nil
 	}
+	// A label that parks the item on a person is written only when the write
+	// came through the park gate (ParkForPerson, hivecommons/hive#27691).
+	if labels = c.admitParkLabels(ctx, repo, number, labels); len(labels) == 0 {
+		return nil
+	}
 	owner, repoName := c.splitRepo(repo)
 	// `lgtm` / `approved` (or the configured auto-merge label) approves a
 	// PR for merging: a sentinel alert or an open change request refuses
@@ -4993,7 +5005,11 @@ func (c *Client) addLabelsObserved(ctx context.Context, repo string, number int,
 // RemoveLabel removes one label from an issue or PR. A label that is not
 // present (404) is not an error — the desired end state already holds.
 func (c *Client) RemoveLabel(ctx context.Context, repo string, number int, label string) error {
-	return c.removeLabelObserved(ctx, repo, number, label, "")
+	err := c.removeLabelObserved(ctx, repo, number, label, "")
+	if err == nil {
+		c.liftStuckWith(ctx, repo, number, label)
+	}
+	return err
 }
 
 // RemoveLabelRetrying is RemoveLabel with bounded retries on a transient
@@ -5001,7 +5017,11 @@ func (c *Client) RemoveLabel(ctx context.Context, repo string, number int, label
 // Dashboard actions use it where one ephemeral 5xx must not surface as a
 // failed click (hivecommons/hive#22785).
 func (c *Client) RemoveLabelRetrying(ctx context.Context, repo string, number int, label string) error {
-	return c.removeLabelObservedWithAttempts(ctx, repo, number, label, "", labelRemoveRetryAttempts)
+	err := c.removeLabelObservedWithAttempts(ctx, repo, number, label, "", labelRemoveRetryAttempts)
+	if err == nil {
+		c.liftStuckWith(ctx, repo, number, label)
+	}
+	return err
 }
 
 // removeLabelObserved is RemoveLabel keyed to observed item state; see

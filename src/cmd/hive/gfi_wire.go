@@ -90,7 +90,7 @@ func gfiPublicOrigin(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	for _, u := range []string{cfg.Dashboard.PublicURL, cfg.Hub.DashboardURL} {
+	for _, u := range []string{cfg.Dashboard.PublicURL, cfg.HubView().DashboardURL} {
 		if u = strings.TrimRight(strings.TrimSpace(u), "/"); u != "" {
 			return u
 		}
@@ -115,7 +115,7 @@ func gfiSweepOptions(cfg *config.Config, dashSrv *dashboard.Server, logger *slog
 	gc := cfg.GoodFirstIssue
 	policy := gc.Policy(github.HardSuppressIssueLabels())
 	// Never advertise what the contributor relay refuses to hand out.
-	policy.RelaySkip = cfg.Hub.MatchContributeSkipLabelFor
+	policy.RelaySkip = cfg.HubView().MatchContributeSkipLabelFor
 	opts := gfi.SweepOptions{
 		Policy:   policy,
 		Links:    gfi.Links{Origin: gfiPublicOrigin(cfg), HiveID: cfg.HiveID, DocsBase: gc.DocsURL},
@@ -128,7 +128,7 @@ func gfiSweepOptions(cfg *config.Config, dashSrv *dashboard.Server, logger *slog
 	// hivecommons/hive#19078: umbrella and owner-only issues are never
 	// advertised and lose `help wanted` / `good first issue`, per the hive's
 	// hub.contribute_umbrella block and its per-repo overrides.
-	opts.Policy.UmbrellaFor = func(repo string) gfi.UmbrellaPolicy { return cfg.Hub.UmbrellaPolicyFor(repo) }
+	opts.Policy.UmbrellaFor = func(repo string) gfi.UmbrellaPolicy { return cfg.HubView().UmbrellaPolicyFor(repo) }
 	if dashSrv != nil {
 		opts.Audit = func(e gfi.Event) {
 			detail := fmt.Sprintf("repo=%s, issue=%d", e.Repo, e.Number)

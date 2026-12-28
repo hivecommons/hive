@@ -273,7 +273,7 @@ func (s *Server) StartBenchmarksPublisher(ctx context.Context) {
 		return
 	}
 	cfg := s.deps.Config
-	hubURL := strings.TrimRight(strings.TrimSpace(cfg.Hub.URL), "/")
+	hubURL := strings.TrimRight(strings.TrimSpace(cfg.HubView().URL), "/")
 	if hubURL == "" || strings.TrimSpace(cfg.HiveID) == "" {
 		return
 	}

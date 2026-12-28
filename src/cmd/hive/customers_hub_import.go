@@ -97,7 +97,7 @@ func customersHubClient() *http.Client {
 // customersHubLinked reports whether this hive is registered with a hub it
 // can ask: hub reporting on, a hub URL and a hive id.
 func customersHubLinked(cfg *config.Config) bool {
-	return cfg != nil && cfg.Hub.Enabled && strings.TrimSpace(cfg.Hub.URL) != "" && strings.TrimSpace(cfg.HiveID) != ""
+	return cfg != nil && cfg.HubView().Enabled && strings.TrimSpace(cfg.HubView().URL) != "" && strings.TrimSpace(cfg.HiveID) != ""
 }
 
 // newCustomersHubImport builds one import over the current config. Enabled
@@ -107,7 +107,7 @@ func newCustomersHubImport(store *customers.Store, cfg *config.Config, logger *s
 	hubURL := ""
 	if cfg != nil {
 		hiveID = strings.TrimSpace(cfg.HiveID)
-		hubURL = cfg.Hub.URL
+		hubURL = cfg.HubView().URL
 	}
 	return &customers.HubImport{
 		Store:   store,

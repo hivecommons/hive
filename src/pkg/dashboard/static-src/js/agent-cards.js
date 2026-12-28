@@ -1370,7 +1370,9 @@
       const card = (snap.key && grid) ? grid.querySelector(`.agent-card[data-agent="${agentCssEscape(snap.key)}"]`) : null;
       if (card && card.getClientRects().length) {
         const delta = card.getBoundingClientRect().top - snap.top;
-        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) window.scrollBy(0, delta);
+        // In a fixed-size section the cards scroll inside the section's box,
+        // not with the page (js/section-size.js).
+        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(card, delta); else window.scrollBy(0, delta); }
       } else if (window.scrollY !== snap.scrollY) {
         window.scrollTo(snap.scrollX, snap.scrollY);
       }
@@ -1449,9 +1451,10 @@
         return;
       }
       morphDomAttributes(from, to);
-      // A section's resize bar is not part of the rendered markup: patching by
-      // position would turn it into the card, or remove it on the next render.
-      const isResizeBar = (k) => k.nodeType === 1 && k.getAttribute('class') === 'section-resize';
+      // A section's resize bar (js/section-size.js) is not part of the rendered
+      // markup: patching by position would turn it into the card, or remove it
+      // on the next render. Its class list also carries "dragging" mid-drag.
+      const isResizeBar = (k) => k.nodeType === 1 && (' ' + (k.getAttribute('class') || '') + ' ').indexOf(' sec-resize ') !== -1;
       const bar = Array.from(from.childNodes).find(isResizeBar);
       const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);

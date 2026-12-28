@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 )
 
 const levelHoldNoticePrefix = "<!-- hive:level-hold "
@@ -231,8 +232,16 @@ func (c *Client) levelHoldReleaseBlockedByOtherPolicy(ctx context.Context, owner
 	if c.reporterTrustHoldActive(repoRef) {
 		reporter := c.EvaluateReporterTrust(ctx, repoRef, pr.GetTitle(), pr.GetBody(), nil, pr.GetUser().GetLogin())
 		if reporter.Held {
-			if err := c.AddLabels(ctx, repoRef, number, []string{issueNeedsHumanLabel}); err != nil {
-				return true, fmt.Errorf("applying needs-human for reporter-trust hold on %s#%d: %w", repoRef, number, err)
+			// A reporter-trust hold is the outside-contributor ask
+			// (hivecommons/hive#27691): the owner admits the person behind
+			// the work before anything merges.
+			if parkCtx, _, asks := c.ParkForPerson(ctx, repoRef, number, ParkIntent{
+				Producer: "reporter-trust-pr",
+				Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, AuthorHold: true},
+			}); asks {
+				if err := c.AddLabels(parkCtx, repoRef, number, []string{issueNeedsHumanLabel}); err != nil {
+					return true, fmt.Errorf("applying needs-human for reporter-trust hold on %s#%d: %w", repoRef, number, err)
+				}
 			}
 			if _, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(reporterTrustNotice(reporter))}); err != nil {
 				return true, fmt.Errorf("commenting on reporter-trust hold for %s#%d: %w", repoRef, number, err)

@@ -188,7 +188,7 @@ func (h *ContributeWSHub) RoleBreakdown() map[string]int {
 		role := c.role
 		c.mu.Unlock()
 		if role == "" {
-			role = "task-driven"
+			role = ClankerTaskDrivenRole
 		}
 		breakdown[role]++
 	}
@@ -704,7 +704,7 @@ func (h *ContributeWSHub) HeldCount() int {
 	}
 	var hold map[string]struct{}
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		hold = queueHoldSet(h.server.deps.Config.Hub.ContributeQueueHold)
+		hold = queueHoldSet(h.server.deps.Config.HubView().ContributeQueueHold)
 	}
 	if len(hold) == 0 {
 		return 0

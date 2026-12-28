@@ -45,9 +45,9 @@ package dashboard
 //     never run again, so the claim parked it until the agent TTL). With no
 //     agent liveness source wired the claim is left alone — unknown is not a
 //     verdict.
-//   - a human's claim (KindHuman) is theirs until they release it or its TTL
-//     lapses. That is deliberate, not a gap: a person's claim is not
-//     connection-backed and the hive never overrides it behind their back.
+//   - a human's claim (KindHuman) is not connection-backed, so this reaper
+//     never judges it. It is bounded by the no-evidence window instead, like
+//     every other claimant (claims_person_quiet.go), and by its TTL.
 //   - a claim held for a covering PR (PRNumber > 0) is the PR-held sweep's
 //     (sweepPRHeldClaims): it is supposed to outlive the holder's connection,
 //     so the reaper never touches it.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/classify"
@@ -1005,6 +1006,14 @@ func runEscalationSweep(
 	if cfg.Escalation.Disabled || writer == nil || actionable == nil {
 		return escalated
 	}
+	// The fix attempts on a red head are spent: under the one rule
+	// (hivecommons/hive#27691) that is the stuck state, not a question. The
+	// label still takes the pull request out of the fix lanes.
+	ctx = github.WithParkIntent(ctx, github.ParkIntent{
+		Producer: "escalation-sweep",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIRed, WorkerFailed: true},
+		Tried:    askpolicy.StepsSpent(),
+	})
 	getEscalationStore()
 
 	type prMeta struct{ checks []string }
@@ -1944,8 +1953,8 @@ func runBlockedIssuesSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 	res, err := ghClient.SweepBlockedIssues(ctx, github.BlockedSweepOptions{Repos: repos})
 	if err != nil {
 		logger.Warn("blocked issues reconciliation sweep failed", "error", err)
-	} else if res.Unblocked+res.Retargeted+res.Stripped+res.Errors > 0 {
-		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "errors", res.Errors)
+	} else if res.Unblocked+res.Retargeted+res.Stripped+res.OwnerSteps+res.Errors > 0 {
+		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "owner_steps_taken", res.OwnerSteps, "errors", res.Errors)
 	}
 	// The same sweep holds PRs on the open pull requests their Depends-on
 	// lines name, and optionally waits for builds after they land.
@@ -2498,10 +2507,10 @@ const issueStageSyncTimeout = 2 * time.Minute
 // recheckSoakHubURL is the hub the soak triage probes, "" when this hive has
 // no hub (the probe then reads the spoke's own /api/version).
 func recheckSoakHubURL(cfg *config.Config) string {
-	if cfg == nil || !cfg.Hub.Enabled {
+	if cfg == nil || !cfg.HubView().Enabled {
 		return ""
 	}
-	return cfg.Hub.URL
+	return cfg.HubView().URL
 }
 
 // reconcileLedgerCoverRecords runs github.BackfillCoveredByLedger with the
@@ -4087,6 +4096,9 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		CombinedPerspectives:       cfg.Review.CombinedPerspectives,
 		Asked:                      review.AskedFromState(state),
 		SelfAuthoredDecisionPolicy: cfg.Review.EffectiveSelfAuthoredDecisionPolicy(),
+		// The one rule for asking a person (hivecommons/hive#27691): only the
+		// security perspective's "requires a person" parks a head.
+		SendBackNonSecurityPersonVerdict: cfg.Decisions.OneRuleSendBackNonSecurityVerdict(),
 		// Owner rule: the hive's superseding copies auto-merge; their
 		// reviewer findings go to the fixer, not to a person.
 		HiveSupersedingAutoMergeOff: !cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled(),

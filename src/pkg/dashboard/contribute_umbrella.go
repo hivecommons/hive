@@ -38,7 +38,7 @@ import (
 func (h *ContributeWSHub) contributorExclusion(repoFull string, issue map[string]any) (reason, why string) {
 	var pol gfi.UmbrellaPolicy
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		pol = h.server.deps.Config.Hub.UmbrellaPolicyFor(repoFull)
+		pol = h.server.deps.Config.HubView().UmbrellaPolicyFor(repoFull)
 	}
 	title, _ := issue["title"].(string)
 	body, _ := issue["body"].(string)
@@ -92,7 +92,7 @@ func governorSecurityFollowUp(labels []string, body string) bool {
 func issueHumanOnlyAsk(cfg *config.Config, repo string, labels []string, body string) string {
 	var pol gfi.UmbrellaPolicy
 	if cfg != nil {
-		pol = cfg.Hub.UmbrellaPolicyFor(repo)
+		pol = cfg.HubView().UmbrellaPolicyFor(repo)
 	}
 	kept := make([]string, 0, len(labels))
 	for _, l := range labels {
@@ -152,7 +152,7 @@ func (h *ContributeWSHub) ExcludedCounts() (umbrella, humanOnly int) {
 func stageTrackerOwnerFlags(cfg *config.Config, repo string, issue github.Issue) (umbrella, ownerOnly string) {
 	var pol gfi.UmbrellaPolicy
 	if cfg != nil {
-		pol = cfg.Hub.UmbrellaPolicyFor(repo)
+		pol = cfg.HubView().UmbrellaPolicyFor(repo)
 	}
 	// Open children only, matching the contributor path: a parent whose
 	// sub-issues are all closed is ordinary work again.

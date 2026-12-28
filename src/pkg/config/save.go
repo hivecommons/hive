@@ -55,6 +55,14 @@ func (c *Config) validateSaveGuard() error {
 		log.Printf("WARNING: config.Save() blocked — %v", err)
 		return err
 	}
+	// The Quorum pod mode's gate (#27251): while the mode is on, a write that
+	// would put anything that can run a model CLI back into the hive pod is
+	// refused here, with the setting at fault named in the error, instead of
+	// being persisted as a config the next boot would reject.
+	if err := c.ValidateQuorumPodGate(); err != nil {
+		log.Printf("WARNING: config.Save() blocked — %v", err)
+		return err
+	}
 	return nil
 }
 
@@ -680,7 +688,9 @@ func (c *Config) dashboardOverlayBytes() ([]byte, error) {
 	// Shallow copy: top-level fields are struct values, so mutating the
 	// copy's GitHub/Dashboard sections leaves the live config untouched
 	// (the shared Agents map is not modified).
+	hubMu.RLock()
 	cp := *c
+	hubMu.RUnlock()
 	if tok := os.Getenv("HIVE_GITHUB_TOKEN"); tok != "" && cp.GitHub.Token == tok {
 		cp.GitHub.Token = "${HIVE_GITHUB_TOKEN}"
 	}
@@ -717,7 +727,11 @@ func (c *Config) redactedForPersist() *Config {
 	if c == nil {
 		return nil
 	}
+	// The copy reads the hub block, so it is taken under the hub lock like
+	// any other read (hub_lock.go).
+	hubMu.RLock()
 	cp := *c
+	hubMu.RUnlock()
 	cp.OTel.Headers = envRedactedHeaders(cp.OTel.Headers)
 	cp.Tracing.Headers = envRedactedHeaders(cp.Tracing.Headers)
 	// Work-source credentials are persisted verbatim. The dashboard PUT stores

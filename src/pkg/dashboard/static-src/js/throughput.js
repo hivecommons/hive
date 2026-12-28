@@ -175,6 +175,12 @@
       if (prtLast) renderPRThroughput(prtLast);
     }
 
+    // Pure: how much a throughput answer carries: the pull requests it
+    // counted in the window. 0 for an answer with none.
+    function prtAnswerSize(dto) {
+      const n = v => Math.max(0, Number(v) || 0);
+      return dto ? n(dto.opened) + n(dto.merged) + n(dto.closed) : 0;
+    }
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
       fetchBuzzsawPanel();
@@ -188,6 +194,9 @@
         if (!r.ok) return;
         const dto = await r.json();
         if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
+        // A hive that is still starting has counted nothing, or part: the
+        // cards on screen stay (refresh.js dashboardWarmupHoldPoll).
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return;
         prtLast = dto;
         renderPRThroughput(dto);
       } catch (e) { /* transient — leave last render in place */ }

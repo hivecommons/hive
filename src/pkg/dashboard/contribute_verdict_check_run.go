@@ -14,7 +14,7 @@ import (
 
 func (h *ContributeWSHub) configuredAlreadyDoneLabel() string {
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		return h.server.deps.Config.Hub.ContributeAlreadyDoneLabelOrDefault()
+		return h.server.deps.Config.HubView().ContributeAlreadyDoneLabelOrDefault()
 	}
 	return config.HubConfig{}.ContributeAlreadyDoneLabelOrDefault()
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/forge"
@@ -587,6 +588,14 @@ func applyDepBotConflictLabel(ctx context.Context, store *depBotConflictStore, w
 	if !depBotWritebackAllowed(ctx, reader, repo, number, writeback.KindStageLabel, escalation.NeedsHumanLabel, logger) {
 		return
 	}
+	// The bot was asked to rebase and its wait ran out: under the one rule
+	// (hivecommons/hive#27691) a failing bot pull request is the hive's to
+	// move, so this is the stuck state, not a question.
+	ctx = github.WithParkIntent(ctx, github.ParkIntent{
+		Producer: "dependency-bot-handoff",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustTrusted, BotAuthor: true, Conflicting: true},
+		Tried:    askpolicy.StepsSpent(),
+	})
 	if err := writer.AddLabels(ctx, repo, number, []string{escalation.NeedsHumanLabel}); err != nil { // writeback:gated
 		logger.Warn("dependency-bot conflict label failed; will retry next pass",
 			"repo", repo, "pr", number, "error", err)

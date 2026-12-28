@@ -240,6 +240,22 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	// The Quorum pod mode's gate (#27251): a failed save below is only logged,
+	// so a sandbox change that breaks the gate must be refused here.
+	if body.AgentSandboxEnabled != nil || body.SandboxRuntime != nil {
+		next := *s.deps.Config
+		if body.AgentSandboxEnabled != nil {
+			next.AgentSandbox.Enabled = *body.AgentSandboxEnabled
+		}
+		if body.SandboxRuntime != nil {
+			next.AgentSandbox.Runtime = strings.TrimSpace(*body.SandboxRuntime)
+		}
+		if err := next.ValidateQuorumPodGate(); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
 	cfg := s.deps.Config
 	// Per-repository Sentinel lists go first: they are the only write here
 	// that can still be refused, and a refusal must leave every setting as

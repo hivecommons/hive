@@ -328,9 +328,16 @@ type PerspectiveReport struct {
 }
 
 type AggregateOptions struct {
-	HumanThreshold outputschema.Severity
-	FixAttempts    int
-	MaxFixAttempts int
+	// SendBackNonSecurityPersonVerdict applies the one rule for asking a
+	// person (hivecommons/hive#27691, decisions.one_rule): a "requires a
+	// person" verdict that no security perspective and no security finding
+	// stands behind is routed as changes requested, with the perspective's
+	// reason, instead of parking the head on a person
+	// (sendBackNonSecurityPersonVerdict).
+	SendBackNonSecurityPersonVerdict bool
+	HumanThreshold                   outputschema.Severity
+	FixAttempts                      int
+	MaxFixAttempts                   int
 	// FixAttemptsFor is the fix attempts spent on one PR, asked per
 	// aggregate with the head its reports judge (FixAttemptsFromState reads
 	// the dispatcher's own count). AggregateReports uses the larger of it
@@ -678,7 +685,7 @@ func (o AggregateOptions) withPRFixAttempts(reports []PerspectiveReport) Aggrega
 // aggregatePlainReports is the aggregate of reports that need no
 // reconciliation: one judgement per perspective.
 func aggregatePlainReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
-	agg := aggregateReports(reports, opts)
+	agg := sendBackNonSecurityPersonVerdict(aggregateReports(reports, opts), reports, opts)
 	if agg.PermissionsTighteningOnly && agg.Verdict != VerdictRequiresHuman {
 		// The suppression removed a human hold; say so where the verdict is
 		// read (review-verdicts.json, stage comments) so it is auditable.

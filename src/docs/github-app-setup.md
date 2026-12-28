@@ -220,16 +220,16 @@ files the fleet report above.
 
 ### Optional shared-CI recovery
 
-The bounded re-run of `auto_merge.ci_rerun` (off by default; optional runs that
-timed out, red runs on a head a worker found nothing to change on, red runs on
-another bot's pull request, an optional
-run that ended `failure` only because GitHub never gave its jobs a runner, and
-an optional run GitHub cancelled at a job's own time limit once every cancelled
-job carries GitHub's time-limit annotation and ran the `timeout-minutes` its
-workflow gives it — never any other run that ended `cancelled`, which a person
-may have cancelled) needs the same permission.
-Without it the pull request is parked as `unauthorized:rerun-ci` with one note,
-and a person re-runs the jobs. The never-got-a-runner case is the exception:
+The bounded re-run of `auto_merge.ci_rerun` (on by default: optional runs
+that timed out, heads whose every red run was cut off, and red runs on a head a
+worker found nothing to change on; only with `enabled: true`: red runs on
+another bot's pull request and an optional run that ended `failure` only because
+GitHub never gave its jobs a runner; never a run that somebody cancelled, see
+[hive-merge](hive-merge.md)) needs the same permission.
+Without it a person re-runs the jobs, and the pull request is parked as
+`unauthorized:rerun-ci` with one note where `enabled` is `true` or a worker
+asked for the re-run; a head re-run only because every red run was cut off stays
+the red head it was. The never-got-a-runner case is the exception:
 a refusal can be answered before the hive has read the run's jobs, so it cannot
 tell that run from a real failure, and the row stays the failed optional run
 (`ci-failed-run:`) for a person, with no `unauthorized:rerun-ci` park or note.

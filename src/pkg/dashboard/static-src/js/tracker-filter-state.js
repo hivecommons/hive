@@ -237,7 +237,9 @@
       const pager = anchor.host.querySelector('.ham-pager');
       if (!pager) return;
       const delta = pager.getBoundingClientRect().top - anchor.top;
-      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+      // In its own fixed-size box the monitor scrolls inside the box
+      // (js/section-size.js); otherwise with the page.
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(pager, delta); else window.scrollBy(0, delta); }
     }
 
     function hamFilter(key, value) {
@@ -280,6 +282,9 @@
         case 'stage': f.stages = f.stages.indexOf(value) >= 0 ? f.stages.filter(s => s !== value) : f.stages.concat(value); break;
         case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
+        // One of the four health counts (tracker-health.js); pressing the
+        // count that is on turns it off.
+        case 'health': f.health = f.health === String(value || '') ? '' : String(value || ''); break;
         // The dialog's Clear button counts the Your turn and stage chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.

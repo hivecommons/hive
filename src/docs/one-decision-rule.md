@@ -1,0 +1,272 @@
+# When the hive asks a person
+
+The hive takes an issue from filing to merge by itself. It asks a person for a
+decision in five cases and no other, shows three more things as a plain
+"Waiting for you" line, and does everything else itself. This page is the rule,
+where it lives in the code, its settings, and what changed for the dashboard
+and the comment commands.
+
+The rule is one package, `pkg/askpolicy`. Nothing else in the hive may conclude
+that a person is asked.
+
+## The five decisions
+
+| kind | when |
+|---|---|
+| `pr-security` | A security flag stands on a pull request: the Sentinel flag or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
+| `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. |
+| `issue-triage` | The issue's triage has not been accepted. |
+| `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
+| `pr-hive-may-not-merge` | The pull request is ready and is of a kind the hive may not merge by itself. The row reads "Ready: the hive may not merge this kind" and offers the merge. |
+
+The kinds the hive may not merge by itself are a fixed list: `workflow-files`,
+`tests-removed`, `manual-merge-policy`, `branch-protection`, `merge-method`,
+`auto-merge-off`, `breaking-change`, `policy`, `human-merge-path`,
+`forward-merge`, `adopters-file`, `level-gate`. The last three are named and
+not yet set by any lane (hivecommons/hive#27747).
+
+A review that ends on a question for the owner (a policy call the author
+cannot answer: the reviewer's decision question) is the choice case on a pull
+request. The row's reason is the question itself, with logins written without
+an at sign. It is never turned into a change request, and "Let hive decide"
+never relays it to the author.
+
+A pull request asks only when nothing mechanical is left on it, with these
+exceptions, all deliberate:
+
+- **A security flag.** It asks for the owner's sign-off as soon as it stands;
+  until the head is ready the row says what is owed and its buttons follow
+  when CI and review finish.
+- **A trust hold on the person behind the work.** Nothing is worked on until
+  the owner admits them.
+
+- **An outside contributor's CI that cannot start.** GitHub holds the workflow
+  run until a maintainer allows it. The hive never allows it itself, because
+  the run executes the contributor's code. The row asks "Outside contributor:
+  allow CI to run on this pull request?"; approving allows the run only, and
+  the row asks again as the ordinary `pr-untrusted-author` case when the head
+  is ready. This is the one case that asks twice.
+- **A trusted author's push after a maintainer's change request (temporary).**
+  The row reads "Review, fix pushed" and asks the person who requested the
+  changes. It stays until the hive can check each requested point itself
+  (hivecommons/hive#27694); the ask is marked `temporary` in the payload.
+
+### Still parked
+
+The stage engine and the merge lanes do not read this rule yet. Where the rule
+says nobody is asked and GitHub still parks the item (it wears a park label or
+stands at a decision stage), no lane will move it, so the row does not pretend
+the hive is: it keeps its ask, its outcome reads `parked`, and the hover says
+"Still parked on GitHub (<reason>). Once the park is lifted: <the next step>".
+Such rows are counted in "Waiting for you" as "still parked N" and under the
+consistency rule `ask-outside-the-rule`. A reason the rule does not know lands
+here, so an unknown reason fails towards asking. Lifting these parks at their
+source is hivecommons/hive#27747.
+
+## Waiting for you
+
+Shown as "Waiting for you: <what>", with no decide pill and no "Let hive
+decide":
+
+- a contributor asked the owner a direct question;
+- a security finding is held for private reporting that the hive cannot file;
+- something only a person can physically do: a secret, a certificate, a real
+  call, a submission to an outside service that forbids automation.
+
+## Never an ask
+
+For each of these the hive takes the next automatic step. The steps are a
+closed set: `rerun-ci`, `rebase`, `ask-author`, `send-to-fix-lane`, `adopt`,
+`redispatch`, `release-claim`, `extend-claim`, `open-pr-from-branch`,
+`recheck-dependency`, `check-requested-changes`, `propose-choice`,
+`close-superseded`, `retry-read`, `merge`, `dispatch`, `wait`,
+`escalate-to-adjudicator`.
+
+| situation | what the hive does |
+|---|---|
+| Red, cancelled or flaky CI; a worker reporting that the head needs no change | Re-runs the checks, then sends the pull request to its fix lane (its own) or tells the author and takes it over on the normal clock (anybody else's). |
+| A merge conflict or a stale base | Updates the branch, then the same fix order. |
+| A sign-off the author can fix | The fix order. |
+| A maintainer's change request | Waits for the author under the takeover clock. |
+| A review perspective other than security asking for a person, with no question for the owner | Treated as changes requested and sent back with that perspective's reason. |
+| A lapsed or silent claim | Released at its limit; kept while its holder shows signs of work. |
+| A worker's branch with no pull request | Finished work: the hive opens the pull request. Never an offer to close. |
+| A blocked dependency | Waits, naming what it waits for. Past 14 days on a blocker, or 60 on an outside event, the hive re-checks the dependency. |
+| An idle or superseded draft, a failing bot pull request | The fix order, or closed as superseded. |
+
+### One CI failure on several pull requests
+
+When the same check is red on several open pull requests of a repository at
+once (three by default, `limits.shared_ci_failure_min_prs`), that is one
+problem, not one stuck row each. A pull request whose every red check is such
+a check waits: "waiting for the CI fix", naming the check. It is not sent to a
+fix lane, it never counts as stuck and it never asks. A pull request that also
+has a red check of its own is still its own to fix. The window is the open
+pull requests as they stand: a head that goes green or is pushed leaves the
+count at once. The signature of a failure is the check's name.
+
+Opening exactly one fix task for the shared failure, and re-running the check
+on every waiting pull request when the fix merges, is tracked in
+hivecommons/hive#27711.
+
+### Stuck
+
+When every step that applies has reached its bound, the item is handed to the
+hive's adjudicator, and after that it is **stuck**. Stuck is the hive's own
+failure, not a question:
+
+- the chevron reads "<stage> · stuck" in the attention colour; the hover says
+  "Stuck: <what stood in the way> (tried re-ran CI 3 times, sent it to be
+  fixed, handed it to the adjudicator)"; there is no decide pill, no lead
+  button and no "Let hive decide", since the hive has no further step;
+- it is counted apart, on the health line and beside the "Your turn" count;
+- the owner is told once per item (a dashboard alert and the configured
+  notification), so it is never silent;
+- the row's menu still lets the owner open it and act.
+
+## On GitHub
+
+| label | meaning |
+|---|---|
+| `stage/085-needs-decision` | The record that a pull request asks. |
+| `stage/045-needs-decision` | The record that an issue asks. |
+| `sentinel-alert` | The security check's flag. |
+| `needs-human` | No longer written by the hive as a question. A person may add it: it is that person's hold. The hive writes it only together with `hive/stuck`, as the signal that takes a stuck item out of the lanes. |
+| `hive/stuck` | The stuck state. Lifted together with the label that parks the item (an approval, a decision, the row's menu). |
+
+A label that parks an item on a person is written only through the park gate
+(`github.Client.ParkForPerson`). A write that did not go through it is dropped
+and audited (`one_rule_park_label_dropped`).
+
+## The health line
+
+At the top of the activity monitor:
+
+`Moving 71 · Waiting for you 4 (security 1, outside contributor 1, triage 1, choice 1) · Waiting on something else 9 · Stuck 2`
+
+Each count filters the table. The counts come from the same answer each row is
+drawn from, so the line and the rows cannot disagree. Only a non-zero "Stuck"
+is coloured.
+
+## What a row says
+
+A row that needs nothing from the owner gives him nothing to read.
+
+| chevron | when |
+|---|---|
+| `Open`, `Actionable`, `Claimed`, `PR in progress`, `CI`, `Review`, `Merge queue` | The stage alone, for anything moving normally. A pull request not yet in CI or review is "PR in progress"; there is no "PR waiting" or "Review waiting". |
+| `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
+| `· hold`, `· blocked` | Held by a person; waiting on something named. |
+| `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
+| `· stuck` | The stuck state, in the attention colour. |
+
+No clock time, no name and no reason is printed on the chevron. What the row
+waits for, or who has it, is one sentence on the chevron's hover, from the same
+answer the row is drawn from. The second line under the title ("Why you: ...",
+"Waiting for you: ...") appears only on a row that asks one of the five
+decisions or shows a plain wait.
+
+A time the hive names is a promise it keeps or restates in the pass in which
+the time passes. A row that would show a time already past is counted
+(`wait-deadline-in-the-past`, expected to be zero) and the page says "overdue
+by Nm" instead of the time. A draft whose idle limit ran out and that the lane
+still does not offer now says what holds it and when the hive looks again.
+
+Only a draft the hive's own App opened is offered to a worker once it rests. A
+draft under a person's login (an owner's account, a maintainer's relay) is its
+author's: it waits for the author and follows the takeover clock every
+contributor's pull request does.
+
+Freshness limits per fact, a "checking" state for a row whose facts are too
+old to act on, and dropping closed items at the first state check after a
+restart are tracked in hivecommons/hive#27710.
+
+## What a person can do to a row
+
+| row | buttons (only on a row that asks) | menu (every row) |
+|---|---|---|
+| Pull request | Approve and merge, Let hive decide | Send back with a note, Close, Hold |
+| Issue | Approve, Let hive decide | Send back with a note, Close, Hold |
+
+### Deprecated row actions
+
+The dashboard no longer offers these. The API and the admin tools accept them
+for one more release.
+
+| action | use instead |
+|---|---|
+| `decide:delegate-all`, `decide:delegate:rerun` | Let hive decide |
+| `gate:confirm-sentinel`, `decide:queue-merge` and `decide:merge-now` as separate choices | Approve and merge |
+| `gate:request-changes`, `gate:decide` | Send back with a note; the chooser on Approve |
+| `decide:close-read`, `decide:close-deferred`, `blocker:close-partial` | Close |
+| `decide:adopt`, `decide:adopt-now`, `decide:reroute`, `decide:release-queue`, `decide:release-filed-for-help`, `decide:give-back-to-agents`, `wf-dispatch`, `blocker:handoff`, `blocker:patch`, `blocker:wait`, `blocker:recheck`, `retry` | Nothing: the hive chooses who works on an item and when |
+| `claim:release` | Nothing: a quiet claim is released at its limit |
+| `needs-human`, `sha-waive`, `sha-restore` | Hold; Approve |
+| `open:filed-for-help-setting` | The setting itself |
+
+### Comment commands
+
+The hive's help notices list `/hive approve`, `/hive decision <option>` (where
+options exist), `/hive note <text>`, `/hive close` and `/hive hold`. The
+parsers for the last three are tracked in hivecommons/hive#27697; until they
+land the older commands (`/hive decision <text>`, `/hive done`, `/fixed`,
+`/close`) keep working and are deprecated.
+
+## Settings
+
+All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
+
+| setting | default | meaning |
+|---|---|---|
+| `mode` | `report` | `report`: nothing is refused or rewritten; every park the rule would refuse is audited (`one_rule_park_would_refuse`), every row that asks against the rule is counted, and each row carries the rule's answer. `enforce`: the rule decides. `off`: the rule is not consulted. The default is `report` so a first deploy shows what would change before anything does. |
+| `security_review_asks` | `true` | The security review perspective's "requires a person" is a security flag. Off, it is sent back like any other perspective's. |
+| `send_back_non_security_verdict` | `true` | A perspective other than security asking for a person is sent back as changes requested. |
+| `dismiss_stale_change_request` | `false` | Reserved for hivecommons/hive#27694. It has no effect yet: nothing dismisses a person's review. |
+| `upgrade_sweep` | `dry-run` | `dry-run`, `on` or `off`. See below. |
+| `limits.rerun_ci` | `3` | Re-runs of failed checks per head. |
+| `limits.rebase` | `2` | Branch updates per head. |
+| `limits.fix_rounds` | `3` | Times one pull request is sent to the fix lane. |
+| `limits.redispatch` | `2` | Times one issue is offered to a worker again. |
+| `limits.shared_ci_failure_min_prs` | `3` | Open pull requests that must fail the same check before it is one shared failure the hive waits on. |
+| `limits.blocker_wait` | `336h` | How long an item waits on a blocker before the dependency is re-checked. |
+| `limits.outside_event_wait` | `1440h` | The same for an event outside the tracker. |
+
+## The upgrade sweep
+
+Before this rule the hive wrote `needs-human` for dozens of reasons. At start
+the sweep lists every open item that still wears it and decides (once per data
+directory when it runs for real):
+
+- **kept** when a person applied the label (read from the label's own event;
+  an item whose events cannot be read is kept), when the item asks one of the
+  five decisions or waits for something only the owner can do, or when the
+  label is what keeps a pull request out of the merge lanes (a security flag,
+  an unsettled supersession, the stuck record);
+- **kept** when the item is a pull request: a listing does not show its CI,
+  its review or its author's trust, so pull requests are left to the lanes;
+- **kept** when a person steered the issue with a `/hive` command: a park the
+  hive's account made on a person's command is that person's;
+- **released** otherwise: the hive's own label is lifted and the lanes take
+  the item up again. An item that really cannot be moved comes back as stuck.
+
+Every item is written to `one-rule-upgrade-sweep.json` in the data directory
+with its verdict, who applied the label, and what the rule says the item is
+doing instead; each release is also one audit line
+(`one_rule_upgrade_sweep`).
+
+The default is `upgrade_sweep: dry-run`: the sweep writes the same report and
+audit lines with the verdict `would-release` and changes nothing on GitHub. It
+leaves no marker, so setting `upgrade_sweep: on` after reading the report runs
+the sweep for real at the next start. With `mode: report` the sweep is a dry
+run whatever this setting says.
+
+## For contributors: adding something that waits on a person
+
+Do not add a label. State what you know as `askpolicy.Facts`, call
+`github.Client.ParkForPerson` (or `github.WithParkIntent` when the write goes
+through a forge wrapper), and write only when it admits. If the rule does not
+admit it, the item is the hive's to move: take the step the returned outcome
+names. Two tests hold this: `TestOnlyTheParkGateWritesParkLabels` fails on a
+park label written without the gate, and
+`TestPersonStageReasonsAreKnownToTheOneRule` fails on a lane reason the rule
+has no meaning for.

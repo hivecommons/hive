@@ -201,11 +201,15 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// auto_merge.dependency_bot_red_issue.enabled; flat for the same
 		// reason.
 		DependencyBotRedIssueEnabled *bool `json:"dependency_bot_red_issue_enabled"`
-		// The three keys of the auto_merge.ci_rerun block; flat for the same
+		// The keys of the auto_merge.ci_rerun block; flat for the same
 		// reason. An empty grace string goes back to the default.
 		CIRerunEnabled                  *bool   `json:"ci_rerun_enabled"`
 		CIRerunMaxPerHead               *int    `json:"ci_rerun_max_per_head"`
 		CIRerunRequiredCheckReportGrace *string `json:"ci_rerun_required_check_report_grace"`
+		// CIRerunBeforeAsking is the block's before_asking key: the hive
+		// takes a step it may take without a person instead of asking the
+		// owner for it (simple_auto_action.go).
+		CIRerunBeforeAsking *bool `json:"ci_rerun_before_asking"`
 		// RequireCurrentBaseDefault is auto_merge.require_current_base_default,
 		// the Features toggle "Merge only on current base" (#15335). Per-repo
 		// overrides travel on PUT /api/config/governor/repos.
@@ -277,7 +281,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace)
+	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace, body.CIRerunBeforeAsking)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -611,20 +615,18 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after auto-merge update", "error", err)
-		// A pin-only exception lets PRs past a human-merge path, so one that
-		// cannot be saved is not left running until the next restart drops it.
-		// A per-repository fence scope can let workflow edits past the fence,
-		// so it is rolled back the same way, and so is a promotion rule, which
-		// lets the promotion lane merge pull requests with no person.
-		if len(ciRerunKeys) > 0 || body.NativeMergeQueue != nil || body.TrainPullRequest != nil || body.MergeTrain != nil || body.HumanMergePinOnly != nil || body.Promotions != nil || body.RepoRequiredChecks != nil || len(fenceScopeChanges) > 0 {
-			cfg.AutoMerge = previousAutoMerge
-			if len(fenceScopeChanges) > 0 {
-				cfg.Project.RepoPolicies = previousRepoPolicies
-			}
-			syncAutoMergePolicyToGitHubClient(cfg, s.deps.GHClient)
-			jsonError(w, "failed to persist auto-merge settings", http.StatusInternalServerError)
-			return
+		// Nothing in this section is left running from memory when it could
+		// not be saved: the next restart would drop it, and until then the
+		// page would show a value that is not stored (hivecommons/hive#27678).
+		// That holds for every field, not only the ones that can let a pull
+		// request past a gate.
+		cfg.AutoMerge = previousAutoMerge
+		if len(fenceScopeChanges) > 0 {
+			cfg.Project.RepoPolicies = previousRepoPolicies
 		}
+		syncAutoMergePolicyToGitHubClient(cfg, s.deps.GHClient)
+		jsonError(w, "failed to persist auto-merge settings", http.StatusInternalServerError)
+		return
 	}
 
 	auditKV := []string{"section", "auto_merge"}
@@ -842,6 +844,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 		"ci_rerun_worker_request_enabled":      am.CIRerun.NoChangeIsEnabled(),
 		"ci_rerun_max_per_head":                am.CIRerun.EffectiveMaxPerHead(),
 		"ci_rerun_required_check_report_grace": am.CIRerun.EffectiveRequiredCheckReportGrace().String(),
+		"ci_rerun_before_asking":               am.CIRerun.ActsBeforeAsking(),
 		"merge_train": map[string]interface{}{
 			"enabled":             am.MergeTrain.IsEnabled(),
 			"max_rebase_attempts": am.MergeTrain.EffectiveMaxRebaseAttempts(),

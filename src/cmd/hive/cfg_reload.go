@@ -117,6 +117,16 @@ func (b *boot) applyPendingReloadLocked() {
 			b.logger.Info("dashboard settings were saved while a config reload was pending; keeping them")
 		}
 	}
+	// The load judged newCfg before the live dashboard section replaced its
+	// own, and that save was judged against the running config, so the pair
+	// can break the Quorum pod gate although each half passed (#27251). The
+	// running config stays, and so does whatever is on disk.
+	if err := newCfg.ValidateQuorumPodGate(); err != nil {
+		if b.logger != nil {
+			b.logger.Error("config reload refused; keeping the running config. Correct the setting named in the error and make the config edit again", "error", err)
+		}
+		return
+	}
 	prev, next := b.reloadApply(newCfg)
 	if prev != next {
 		b.pendingACMM = append(b.pendingACMM, [2]int{prev, next})

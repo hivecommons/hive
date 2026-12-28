@@ -103,15 +103,28 @@ func (n *Notifier) Send(title, message string, priority Priority) {
 	}
 	// Fan-out ignores each channel's outcome: Send reports nothing and keeps
 	// its fire-and-forget behaviour. A targeted caller uses SendTo.
-	if n.cfg.Ntfy != nil {
+	// A destination whose block exists and is empty (a topic or webhook
+	// cleared in Settings) is not configured: nothing is sent and no failed
+	// delivery is recorded for it (hivecommons/hive#27678).
+	if ntfyConfigured(n.cfg) {
 		go func() { _ = recordOutcome("ntfy", n.sendNtfy(title, message, priority)) }()
 	}
-	if n.cfg.Slack != nil {
+	if slackWebhookConfigured(n.cfg) {
 		go func() { _ = recordOutcome("slack", n.sendSlack(title, message)) }()
 	}
 	if n.cfg.Discord != nil && n.cfg.Discord.Webhook != "" {
 		go func() { _ = recordOutcome("discord", n.sendDiscordWebhook(title, message)) }()
 	}
+}
+
+// ntfyConfigured reports whether Send has an ntfy topic to post to.
+func ntfyConfigured(cfg config.NotificationsConfig) bool {
+	return cfg.Ntfy != nil && strings.TrimSpace(cfg.Ntfy.Topic) != ""
+}
+
+// slackWebhookConfigured reports whether Send has a Slack webhook to post to.
+func slackWebhookConfigured(cfg config.NotificationsConfig) bool {
+	return cfg.Slack != nil && strings.TrimSpace(cfg.Slack.Webhook) != ""
 }
 
 // recordOutcome counts one delivery in the process-wide delivery health

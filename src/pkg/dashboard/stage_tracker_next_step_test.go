@@ -241,6 +241,7 @@ func TestNextStepDecideOutcomes(t *testing.T) {
 				mock = &repoItemDecisionMock{}
 			}
 			srv := newDelegatedServer(t, mock)
+			upstreamOfTheOneRule(srv)
 			if tc.claim != "" {
 				l, err := claims.New("", claims.Policy{}, claims.Hooks{})
 				if err != nil {

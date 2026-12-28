@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/blocker"
 )
 
@@ -1210,6 +1211,9 @@ const (
 	RuleAdoptedPushRefused = "adopted-push-refused"
 )
 
+// ruleFixThenMerge is fixThenMerge's rule name.
+const ruleFixThenMerge = "fix-then-merge"
+
 // decideAdoptedByHive is the adopted-in-place branch of decidePR. The hive
 // owns the branch, so "send it back to its author" is wrong — the hive is
 // the author now. A reviewer requires_human or a head blocker becomes a
@@ -1443,6 +1447,18 @@ const RuleReturnToAuthor = "return-to-author"
 // is not mergeable, or a reviewer question still open, goes back to the
 // author by name. A green, mergeable head with no open question falls
 // through to the ordinary approve rules.
+// RuleOwnerQuestion: the review ended on a question for the owner. The hive
+// decides nothing and relays nothing: the owner answers it.
+const RuleOwnerQuestion = "owner-question"
+
+// ownerQuestionDecision keeps the park and states the reviewer's question as
+// the thing the owner answers, with every login written without its at sign.
+func ownerQuestionDecision(ref, question string) Decision {
+	return recommendOnly(RuleOwnerQuestion,
+		"the hive's review asked the owner a question on "+ref+" that its author cannot answer, so the hive does not send it back",
+		"answer the reviewer's question on "+ref+": "+askpolicy.PlainLogins(question))
+}
+
 // ReturnToAuthor is decideReturnToAuthor for callers outside the policy
 // (the 090 human-merge decider): the person's PR goes back to them with
 // the fix list and the reviewer's question; ok=false when nothing is owed.
@@ -1455,6 +1471,16 @@ func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
 	question := strings.TrimSpace(in.Question)
 	if len(fix) == 0 && question == "" {
 		return Decision{}, false
+	}
+	if in.ReviewerRequiresHuman && question != "" && !in.SecurityFinding {
+		// The reviewer put this question to a maintainer: a policy call the
+		// author cannot answer. It is the owner's choice and is never relayed
+		// to the author (hivecommons/hive#27691). What the head itself needs
+		// still goes back to its author, without the question.
+		if len(fix) == 0 {
+			return ownerQuestionDecision(ref, question), true
+		}
+		question = ""
 	}
 	who := "the author"
 	if a := strings.TrimSpace(in.Author); a != "" {
@@ -1490,7 +1516,7 @@ func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
 func fixThenMerge(in Input, fix []string) Decision {
 	text := strings.Join(fix, ", ") + "; keep the smallest reversible change, " + in.thenMerges()
 	return Decision{
-		Verdict: VerdictDirection, Rule: "fix-then-merge", Text: text,
+		Verdict: VerdictDirection, Rule: ruleFixThenMerge, Text: text,
 		Rationale: "the head is not mergeable yet; the direction names the fix and nothing else",
 		Actions:   []Action{decisionComment(text)},
 	}

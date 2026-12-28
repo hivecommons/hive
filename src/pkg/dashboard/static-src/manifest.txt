@@ -43,6 +43,7 @@ css/customers.css
 css/graphcanvas.css
 css/email-in.css
 css/sections-collapse.css
+css/section-size.css
 css/design-system.css
 css/responsive.css
 css/recipes-utilities.css
@@ -62,6 +63,8 @@ js/skin-boot.js
 js/auth-headers.js
 js/reader.js
 js/boot.js
+js/dashboard-prefs.js
+js/section-boot.js
 js/form-factors.js
 js/skin-engine.js
 glue/boot-script-close.html
@@ -152,6 +155,7 @@ js/tracker-merged.js
 js/tracker-queue.js
 js/tracker-sound.js
 js/tracker-waiting.js
+js/tracker-health.js
 js/tracker-popout.js
 js/tracker-display.js
 js/agent-cards.js
@@ -206,6 +210,8 @@ js/onboarding-gate.js
 js/skin-coach.js
 js/tracker-view-pin.js
 js/tracker-reload-place.js
+js/section-size.js
+js/page-place.js
 js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js
@@ -253,6 +259,7 @@ js/config-event-triggers.js
 js/config-sentinel.js
 js/compliance.js
 js/config-helpers.js
+js/config-save.js
 js/linear-repos-save.js
 js/chat.js
 js/gh-auth.js

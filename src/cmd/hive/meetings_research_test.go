@@ -100,6 +100,31 @@ func TestWireMeetingsResearch(t *testing.T) {
 	}
 }
 
+// The pool's agents are not in cfg.Agents, so the pod mode's gate cannot see
+// them: wiring them would start unsandboxed model CLIs in the hive pod (#27251).
+func TestWireMeetingsResearchOffInQuorumPodMode(t *testing.T) {
+	t.Setenv(config.MeetingsEnabledEnv, "")
+	t.Setenv(config.MeetingsQuorumModeEnv, "")
+	researchAgents.Store(nil)
+	t.Cleanup(func() { researchAgents.Store(nil) })
+	cfg := &config.Config{Meetings: config.MeetingsConfig{Enabled: true, ResearchPoolSize: 2,
+		Quorum: config.MeetingsQuorumConfig{Mode: config.MeetingsQuorumModePod}}}
+	rt := &fakeResearchRuntime{added: map[string]config.AgentConfig{}}
+	if d := wireMeetingsResearch(cfg, rt, discardLogger()); d != nil {
+		t.Fatalf("pod mode must leave research unwired, got %v", d)
+	}
+	if len(rt.added) != 0 {
+		t.Fatalf("pod mode registered research agents: %v", rt.added)
+	}
+	if got := withResearchAgents(nil); len(got) != 0 {
+		t.Fatalf("a reconcile would add research agents in pod mode: %v", got)
+	}
+	cfg.Meetings.Quorum.Mode = config.MeetingsQuorumModeChild
+	if d := wireMeetingsResearch(cfg, rt, discardLogger()); d == nil || len(rt.added) != 2 {
+		t.Fatalf("child mode must still wire research: %v, agents %v", d, rt.added)
+	}
+}
+
 func TestResearchSignalMapping(t *testing.T) {
 	cases := map[string]string{research.EventFinding: live.SignalFinding, research.EventDone: live.SignalComplete, research.EventFailed: live.SignalError,
 		research.EventRunning: live.SignalRunning}

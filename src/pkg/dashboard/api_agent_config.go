@@ -197,7 +197,7 @@ func (s *Server) handleAgentConfigGet(w http.ResponseWriter, r *http.Request) {
 			// on at all, so the panel can disable it and name the fix.
 			"contributorFirst":            agentCfg.ContributorFirst,
 			"contributorFirstGrace":       int64(agentCfg.ContributorFirstGrace.Seconds()),
-			"contributorFirstDelegatable": config.ContributorFirstDelegatable(name, s.deps.Config.Hub),
+			"contributorFirstDelegatable": config.ContributorFirstDelegatable(name, s.deps.Config.HubView()),
 			// The agent's repository scope (#6204), plus the hive's own repo
 			// list so the dialog can offer real choices instead of a free-text
 			// field the operator has to spell from memory.
@@ -468,6 +468,14 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 		viaProposal, viaClaimed = &apply.p, true
 	}
 
+	// The body is a free-form map, so a key this handler never reads would be
+	// dropped without a word and the save answered as done. Refuse it by name,
+	// after a chat card Apply has been checked against its proposal,
+	// instead (agent_general_keys.go, hivecommons/hive#27678).
+	if unknown := unknownAgentGeneralKeys(body); len(unknown) > 0 {
+		jsonError(w, "unknown agent setting "+strings.Join(unknown, ", ")+": nothing was saved", http.StatusBadRequest)
+		return
+	}
 	if err := validateAgentGeneralInput(body); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -534,7 +542,7 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if cfSet || cfGraceSet {
-		if err := config.ValidateContributorFirstAgent(name, agentCfg, s.deps.Config.Hub); err != nil {
+		if err := config.ValidateContributorFirstAgent(name, agentCfg, s.deps.Config.HubView()); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -544,13 +552,16 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 			agentCfg.Continuous = b
 		}
 	}
+	// The page's number boxes for these two send their value as text. Only
+	// a JSON number was read, so the save answered 200 and changed nothing
+	// (hivecommons/hive#27678). Both forms are read now.
 	if v, ok := body["continuousCooldown"]; ok {
-		if f, ok := v.(float64); ok {
+		if f, ok := bodyNumber(v); ok {
 			agentCfg.ContinuousCooldown = time.Duration(int64(f)) * time.Second
 		}
 	}
 	if v, ok := body["continuousBudgetPct"]; ok {
-		if f, ok := v.(float64); ok {
+		if f, ok := bodyNumber(v); ok {
 			agentCfg.ContinuousBudgetPct = int(f)
 		}
 	}
@@ -1014,6 +1025,15 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 		agentCfg.LaunchCmd = ""
 	}
 	if err := s.deps.Config.Governor.ValidateLaunchCmdBackend(agentCfg.Backend, agentCfg.LaunchCmd); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// The Quorum pod mode's gate (#27251): while it is on, an agent that
+	// would run in the hive pod may not be saved — every process there can
+	// read the token that creates the Quorum Job. Checked after every field
+	// edit above, like the launch_cmd check, so the save is judged on the
+	// final combination.
+	if err := s.deps.Config.ValidateQuorumPodAgent(name, agentCfg); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}

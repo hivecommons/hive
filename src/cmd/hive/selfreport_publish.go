@@ -212,8 +212,8 @@ func newSelfReportPublishDeps(cfg *config.Config, ghClient *github.Client, dashS
 	if cfg != nil {
 		d.repo = cfg.Governor.FleetReport.EffectiveRepo()
 		d.limits = d.limits.WithMaxPerDay(cfg.Governor.FleetReport.EffectiveMaxPerDay())
-		if d.hubLinked && strings.TrimSpace(cfg.Hub.URL) != "" {
-			d.relay = hubSelfReportRelay(strings.TrimRight(strings.TrimSpace(cfg.Hub.URL), "/"), spoke.SpokeHeartbeatKey)
+		if d.hubLinked && strings.TrimSpace(cfg.HubView().URL) != "" {
+			d.relay = hubSelfReportRelay(strings.TrimRight(strings.TrimSpace(cfg.HubView().URL), "/"), spoke.SpokeHeartbeatKey)
 		}
 	}
 	return d
