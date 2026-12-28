@@ -293,15 +293,33 @@ write_report() {
   echo ''
   echo '```'
   cat <<'RECIPE'
-# 1. Port the delta to hivecommons/crux, from a hive checkout of origin/v6
-#    (copy of src/crux + module-path rewrite, the crux-publish.sh shape):
-git fetch origin v6 && git checkout origin/v6
+# 1. Port to hivecommons/crux one v6 commit at a time, oldest first, from a
+#    hive checkout: the commits listed above as needing a hand port or, with
+#    no such list, each listed commit that is not on crux main yet. Do not
+#    run crux-publish.sh: it replaces the whole tree, overwriting crux-only
+#    fixes and reshaped ports.
+git fetch origin v6
 git clone https://github.com/hivecommons/crux /tmp/crux
-bash src/scripts/crux-publish.sh "$PWD" /tmp/crux
-# review /tmp/crux, commit with the v6 subjects (authorship preserved) and
-# one `Hive-Commit: <full v6 sha>` line per v6 commit ported (also for a
-# squashed or reshaped port, so the sync stops retrying it), push to a
-# branch, open a PR against hivecommons/crux, and merge it
+git -C /tmp/crux switch -c v6-hand-port
+# repeat from here through the commit for each v6 commit
+c="$(git rev-parse <v6-sha>)"
+git show --format= --no-renames --binary "$c" -- src/crux \
+  | sed -e 's#a/src/crux/README\.md#a/docs/MODULE.md#g' \
+        -e 's#b/src/crux/README\.md#b/docs/MODULE.md#g' \
+        -e 's#a/src/crux/#a/#g' \
+        -e 's#b/src/crux/#b/#g' \
+        -e 's#github.com/hivecommons/hive/crux#github.com/hivecommons/crux#g' \
+  > /tmp/crux-port.patch
+git -C /tmp/crux apply --index /tmp/crux-port.patch \
+  || git -C /tmp/crux apply --reject /tmp/crux-port.patch
+# if git apply reported failures, port those by hand (rejected hunks are in
+# *.rej files; delete them when done)
+git -C /tmp/crux add -A
+git -C /tmp/crux commit -s --author="$(git log -1 --format='%an <%ae>' "$c")" \
+  -m "$(git log -1 --format=%s "$c")" -m "Hive-Commit: $c"
+# a squashed or reshaped port carries one `Hive-Commit: <full v6 sha>` line
+# per v6 commit, so the sync stops retrying them; then push the branch, open
+# a PR against hivecommons/crux, and merge it
 # 2. Bump the v7 pin to the ported commit, from a checkout of v7:
 cd src && GOWORK=off go get github.com/hivecommons/crux@<ported-commit-sha> && go mod tidy
 # 3. Regenerate NOTICE (the module graph changed), from the repository root:

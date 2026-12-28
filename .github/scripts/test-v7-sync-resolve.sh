@@ -486,7 +486,7 @@ EOF
     || { echo "v6 src/crux delta missing from the report"; return 1; }
   grep -q 'v0.4.1-0.20261212080639-08aaf1b8a6a4' "$WORK/pin-report.md" \
     || { echo "pinned version missing from the report"; return 1; }
-  grep -q 'crux-publish.sh' "$WORK/pin-report.md" \
+  grep -q 'apply --index /tmp/crux-port.patch' "$WORK/pin-report.md" \
     || { echo "port recipe missing from the report"; return 1; }
   grep -q 'generate-notice.sh NOTICE' "$WORK/pin-report.md" \
     || { echo "NOTICE regen missing from the report"; return 1; }
@@ -872,6 +872,23 @@ case_stale_pin_names_failed_commits() {
     || { echo "the commit that applies was not pushed as a partial port"; return 1; }
   ! git diff --cached --name-only | grep -qx 'src/go.mod' \
     || { echo "the pin was bumped although the port is partial"; return 1; }
+
+  # Step 1 of the printed recipe, run for one commit, must add that commit on
+  # top of crux main and leave the reshaped hand port alone.
+  sed -n '/^# 1\. Port/,/^# 2\. Bump/p' "$WORK/named-report.md" \
+    | sed -e "s#https://github.com/hivecommons/crux /tmp/crux#$d.crux /tmp/crux#" \
+      -e "s#/tmp/crux#$d.recipe#g" -e "s#<v6-sha>#${third}#" > "$WORK/named-recipe.sh"
+  git remote add origin "$PWD"
+  GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com \
+    bash -euo pipefail "$WORK/named-recipe.sh" \
+    || { echo "the recipe's port step failed"; return 1; }
+  [ "$(git -C "$d.recipe" diff --name-only HEAD^ HEAD)" = agent/third.go ] \
+    || { echo "the recipe changed more than the ported commit"; return 1; }
+  grep -q '"2nd"' "$d.recipe/agent/second.go" \
+    || { echo "the recipe overwrote the reshaped hand port"; return 1; }
+  git -C "$d.recipe" log -1 --format=%B | grep -qx "Hive-Commit: ${third}" \
+    || { echo "the recipe's commit does not carry the Hive-Commit trailer"; return 1; }
 
   # Merge the partial port (rebase-merge: the port commit becomes main's tip)
   # and run again with the pin mapped from that tip. The mapping must not move
