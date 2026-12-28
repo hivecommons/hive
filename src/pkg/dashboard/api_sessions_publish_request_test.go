@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agent"
 )
 
 // Session publish request (hivecommons/hive#21786): the dashboard files the
@@ -61,9 +60,9 @@ func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo st
 	if p.pushErr != nil {
 		return "", "", p.pushErr
 	}
-	tier := agent.UserSessionPushTierContributor
+	tier := crux.UserSessionPushTierContributor
 	if used {
-		tier = agent.UserSessionPushTierWorkflows
+		tier = crux.UserSessionPushTierWorkflows
 	}
 	return publishTestCommit, tier, nil
 }

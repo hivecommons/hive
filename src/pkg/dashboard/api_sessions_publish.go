@@ -139,8 +139,8 @@ type sessionPublishClient interface {
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
 // its workspace clone to repo with a short-lived hive token that never
 // reaches the session, and returns the commit pushed and the token tier the
-// push used (agent.UserSessionPushTierWorkflows or
-// agent.UserSessionPushTierContributor). The SessionRuntime implements it
+// push used (crux.UserSessionPushTierWorkflows or
+// crux.UserSessionPushTierContributor). The SessionRuntime implements it
 // when the hive can push (crux/agent.UserSessionRuntime).
 type sessionBranchPusher interface {
 	// workflows is asked once the hive holds the commit it will push, so a
@@ -162,7 +162,7 @@ func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord, clones *sess
 }
 
 // sessionPushedBranch is the branch a publish pushed. Tier names the token
-// the push went out with (agent.UserSessionPushTierWorkflows or
+// the push went out with (crux.UserSessionPushTierWorkflows or
 // ...Contributor), so a push that changed workflow files can be found
 // afterwards (#26983); it is empty for a pusher that does not say.
 type sessionPushedBranch struct {

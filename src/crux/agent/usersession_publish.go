@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/agentmode"
 	"github.com/hivecommons/hive/crux/pushbroker"
 )
@@ -66,21 +67,14 @@ const (
 	// under the workspace root. Its leading dot keeps it apart from every
 	// <org> (userSessionRepoPartPattern never starts with one).
 	userSessionPushDirPrefix = ".hive-push-"
-
-	// UserSessionPushTierWorkflows and UserSessionPushTierContributor name
-	// the token tier a pushed session branch went out with. The push log and
-	// the publish audit carry one of them, so a push that changed workflow
-	// files can be found afterwards (#26983).
-	UserSessionPushTierWorkflows   = "workflows"
-	UserSessionPushTierContributor = "contributor"
 )
 
 // userSessionPushTierName maps the tier decision to its audit name.
 func userSessionPushTierName(workflows bool) string {
 	if workflows {
-		return UserSessionPushTierWorkflows
+		return crux.UserSessionPushTierWorkflows
 	}
-	return UserSessionPushTierContributor
+	return crux.UserSessionPushTierContributor
 }
 
 // userSessionWorkflowRefusalPattern matches GitHub's refusal of an App-token
@@ -270,9 +264,9 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 // PushSessionBranch pushes session id's own hive-session/<id> branch of the
 // shared clone of repo to repo on its forge, hive-side (see the top of this
 // file), and returns the commit it pushed and the token tier the push used
-// (UserSessionPushTierWorkflows or UserSessionPushTierContributor). It never
-// force-pushes and pushes no other ref; the target is always repo's own forge
-// URL. Authorization (the opt-in, who may ask, that repo is the session's
+// (crux.UserSessionPushTierWorkflows or crux.UserSessionPushTierContributor).
+// It never force-pushes and pushes no other ref; the target is always repo's
+// own forge URL. Authorization (the opt-in, who may ask, that repo is the session's
 // own) is the caller's: the dashboard's authorizeSessionPublish. Without a
 // token minter it fails before anything runs.
 //

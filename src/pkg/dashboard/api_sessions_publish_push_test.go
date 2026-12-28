@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/agent"
+	"github.com/hivecommons/hive/crux"
 )
 
 // The publish action's "push" flag (#21732): the hive pushes the session's
@@ -40,9 +40,9 @@ func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string, 
 	if commit == "" {
 		commit = publishTestCommit
 	}
-	tier := agent.UserSessionPushTierContributor
+	tier := crux.UserSessionPushTierContributor
 	if used {
-		tier = agent.UserSessionPushTierWorkflows
+		tier = crux.UserSessionPushTierWorkflows
 	}
 	return commit, tier, nil
 }
@@ -167,14 +167,14 @@ func TestSessionPublishPushOnlyPushesTheSessionsOwnBranch(t *testing.T) {
 	if push["branch"] != "hive-session/"+id || push["commit"] != publishTestCommit {
 		t.Errorf("publish.push = %v", push)
 	}
-	if push["tier"] != agent.UserSessionPushTierContributor {
-		t.Errorf("publish.push tier = %v, want %q", push["tier"], agent.UserSessionPushTierContributor)
+	if push["tier"] != crux.UserSessionPushTierContributor {
+		t.Errorf("publish.push tier = %v, want %q", push["tier"], crux.UserSessionPushTierContributor)
 	}
 	found := false
 	for _, a := range e.auditActions() {
 		if a.Action == auditSessionPublish && strings.Contains(a.Detail, "branch=hive-session/"+id) &&
 			strings.Contains(a.Detail, "commit="+publishTestCommit) &&
-			strings.Contains(a.Detail, "tier="+agent.UserSessionPushTierContributor) &&
+			strings.Contains(a.Detail, "tier="+crux.UserSessionPushTierContributor) &&
 			strings.Contains(a.Detail, "outcome="+sessionPublishOutcomePublished) {
 			found = true
 		}

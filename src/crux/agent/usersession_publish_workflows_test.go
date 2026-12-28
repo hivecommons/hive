@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/agentmode"
 	"github.com/hivecommons/hive/crux/pushbroker"
 )
@@ -56,8 +57,8 @@ func TestUserSessionPushSessionBranchWorkflowsTier(t *testing.T) {
 		want      agentmode.TokenTier
 		wantTier  string
 	}{
-		{true, agentmode.TokenTierTrusted, UserSessionPushTierWorkflows},
-		{false, agentmode.TokenTierContributor, UserSessionPushTierContributor},
+		{true, agentmode.TokenTierTrusted, crux.UserSessionPushTierWorkflows},
+		{false, agentmode.TokenTierContributor, crux.UserSessionPushTierContributor},
 	} {
 		f := newPushFixture(t)
 		scoper := &workflowTierScoper{}
