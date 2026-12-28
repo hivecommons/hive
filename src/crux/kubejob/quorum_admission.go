@@ -80,7 +80,8 @@ func (l *Launcher) verifyQuorumAdmission(ctx context.Context, ns string, plan *q
 
 // quorumAdmissionProbeJob is the Job the Jobs-policy probe sends: the
 // manifest this plan would create, under the probe's name, with the pinned
-// command replaced. Everything else is what the real create sends, so a
+// command replaced (its Secret volume follows the rename, as the real Job's
+// names the real Job). Everything else is what the real create sends, so a
 // denial by any rule other than the pinned-command one names a setting the
 // real create would fail on too.
 func quorumAdmissionProbeJob(ns string, plan *quorumPodPlan) map[string]any {
@@ -94,6 +95,14 @@ func quorumAdmissionProbeJob(ns string, plan *quorumPodPlan) map[string]any {
 	spec := probe["spec"].(map[string]any)
 	template := spec["template"].(map[string]any)
 	podSpec := template["spec"].(map[string]any)
+	// The Secret volume names the Job's own Secret, so it follows the rename
+	// too: left on the real Job's name it would break the volume rule, and
+	// a live policy would deny the probe by that rule, not the command one.
+	for _, v := range podSpec["volumes"].([]map[string]any) {
+		if secret, ok := v["secret"].(map[string]any); ok {
+			secret["secretName"] = quorumAdmissionProbeName
+		}
+	}
 	containers := podSpec["containers"].([]map[string]any)
 	containers[0]["command"] = []string{"node", quorumBundle, "admission-probe"}
 	return probe

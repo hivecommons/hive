@@ -190,6 +190,18 @@ func TestQuorumJobAdmissionPolicyCEL(t *testing.T) {
 			t.Errorf("the Quorum admission probe was admitted in namespace %v", ns)
 		}
 	}
+	// With the pinned command put back the probe is admitted: the
+	// pinned-command rule is the only one it breaks, so a live policy's
+	// denial is that rule's and not, say, the volume rule's.
+	pinned := mutate(t, probe, func(m map[string]any) {
+		tmpl, _ := specOf(m)["template"].(map[string]any)
+		podSpec, _ := tmpl["spec"].(map[string]any)
+		containers, _ := podSpec["containers"].([]any)
+		containers[0].(map[string]any)["command"] = []any{"node", quorumBundle, "serve"}
+	})
+	if !admittedIn(t, progs, quorumNS, hive, "CREATE", "jobs", pinned, nil) {
+		t.Error("the Quorum admission probe with the pinned command: denied, want admitted (it breaks a rule besides the pinned-command one)")
+	}
 }
 
 // TestQuorumCopyAdmissionPolicyCEL: the copy policy admits the Quorum pod's
