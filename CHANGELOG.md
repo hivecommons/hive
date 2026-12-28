@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.457.0)
+
+### Added
+
+- **Quorum can now run in its own pod ([#27251](https://github.com/hivecommons/hive/issues/27251)).** On a Kubernetes spoke whose agents all run as sandbox Jobs, `meetings.quorum.mode: pod` starts Quorum as its own long-lived Job (`hive-quorum-<hive id>`, from hive's own image) instead of a child process in the hive container, so Quorum no longer shares hive's uid, its files under `/data` or its network namespace; hive talks to it over the copy-bridge transport (a per-Job bearer token, a per-Job Secret holding Quorum's credentials, an ingress-only NetworkPolicy on port 8477) and supervises it with the existing health checks and backoff. Before enabling pod mode, cluster administrators must re-apply both sandbox admission policies from `src/deploy/k8s/sandbox-job-admission.yaml` and `src/deploy/k8s/sandbox-job-copy-admission.yaml`. The mode is opt-in and gated: it is refused, naming the setting at fault, while any enabled agent (paused agents count; an agent is checked again when it is enabled), `dashboard.sessions.enabled` or `runs.spektacular.hub_executor.enabled` would run a model CLI in the hive pod — because every process there can read the token that creates the Quorum Job — and also when `meetings.quorum.listen` or a non-default `meetings.quorum.binary` is set, or hive is not running on Kubernetes. The gate is enforced at boot, on every config reload, on every settings save and on the dashboard's agent writes; meeting research is off in pod mode, because its agents would run in the hive pod; the mode never falls back to the child process (a failure leaves meetings unavailable with the reason in the log), and the boot cleanup of leftover `hive-quorum-*` Jobs stands down in pod mode because the pod start's takeover owns them. Scheduling is the operator's (`meetings.quorum.pod.resources`, `node_selector`, `tolerations`); the resource defaults are not measured. The remaining risks — plain HTTP between hive and the pod, the credentials readable in the per-Job Secret while it exists, and the tool-less CLI turns (reviewer, advisor, meetings model, classifier) that stay in the hive pod — are decided and documented in `src/docs/meetings.md`, "Quorum in its own pod".
+
+### Fixed
+
+- The `reviewer-queue.md` policy now tells an in-hive reviewer to read a pull request with `hive-gh` when `hive-pr-read.sh` is not installed, which is always the case in the main image. It used to name the script as the required path, so the agent searched for it and for a token, and trajectory review paused the reviewer lane ([#27717](https://github.com/hivecommons/hive/issues/27717)).
+- A task handed out while the hive restarts is kept: the new process now takes over the leases the old one issued after it booted, instead of telling the relay to stop and giving the issue to another one ([#27725](https://github.com/hivecommons/hive/issues/27725)).
+
 ## 2026-12-28 (v6.456.0)
 
 ### Added
