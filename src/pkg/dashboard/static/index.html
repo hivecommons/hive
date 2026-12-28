@@ -32162,6 +32162,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // pull request is testing now (simpleFactTestingInBatch,
     // stage_tracker_consistency.go), and the words that outrank it.
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
+    // The fact of a pull request that waits for one of its base's refresh
+    // slots (simpleFactTrainSlot), what the chevron says for it when the row
+    // has no place in a train, and how the fact of the one that holds a slot
+    // opens (simpleFactRefreshing: "refreshing onto v6").
+    const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
+    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting for a refresh slot';
+    const STAGE_TRACKER_SIMPLE_REFRESHING = 'refreshing onto ';
+    // Pure: where a row that waits for a refresh slot stands among the pull
+    // requests waiting for one on its base, and for how long it has waited:
+    // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
+    // (preparation: role, position, since); '' when the row carries none.
+    function stageTrackerSimpleSlotHint(subject, state, nowMs) {
+      const p = subject && subject.preparation;
+      const position = Number(p && p.position) || 0;
+      if (!p || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT || p.role !== 'waiting' || position <= 0) return '';
+      const since = Date.parse(p.since || '');
+      const waited = since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '';
+      const base = String(subject.base_ref || '').trim();
+      return stageTrackerOrdinal(position) + ' for the refresh slot' + (base ? ' on ' + base : '') + (waited && waited !== 'now' ? ' · waiting ' + waited : '') + '.';
+    }
+    // Pure: how many rows outside any train wait for a refresh slot on the
+    // train header's repository and base, so the header's count and the rows
+    // under it agree with the rows that wait beside them.
+    function stageTrackerSimpleSlotWaiters(entries, trains, head) {
+      return (entries || []).filter((e, i) => {
+        const it = e && e.group ? e.item : e;
+        if (!it || !head || trains[i]) return false;
+        const state = stageTrackerSimpleState(it);
+        return state.stage === STAGE_TRACKER_SIMPLE_MERGE && String(state.fact || '') === STAGE_TRACKER_SIMPLE_SLOT && String(it.repo || '') === String(head.repo || '')
+          && (!it.base_ref || !head.base_ref || it.base_ref === head.base_ref);
+      }).length;
+    }
     const STAGE_TRACKER_SIMPLE_BATCH_OVER = ['Merging', 'Merged'];
     const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
     const STAGE_TRACKER_SIMPLE_RELEASE = 'claim:release';
@@ -32271,7 +32303,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // until it is merging or merged (simple.fact, from items[].train_batch).
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
       const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
-      const fact = soak || (place && !word ? stageTrackerOrdinal(place) : '');
+      // A row at the merge queue says what stands between it and its merge:
+      // the soak left, that it holds the base's refresh slot, its place in its
+      // train, or that it waits for a refresh slot (hivecommons/hive#27656).
+      const said = String(state.fact || '');
+      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) === 0 ? said
+        : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
+      const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
     }
     // ---- the lit chevron's label ----
@@ -32388,8 +32426,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
+    //   Merge queue · refreshing onto v6  it holds the base's refresh slot
+    //   Merge queue · waiting for a refresh slot  every slot of the base is in
+    //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
-    // age), parked ('hold' / 'blocked' from the row's marker), work ('working'
+    // age), slot (the hover's line for a row waiting for a refresh slot), parked ('hold' / 'blocked' from the row's marker), work ('working'
     // / 'waiting' / ''), finished (the review is), now (ms, for the day a
     // wait's time is on). parked is
     // the word the chevron ends with, '' on a row that is not parked. reasons
@@ -32405,7 +32446,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const dropped = said => (fact && fact !== said ? [count ? stage + ' ' + count + '.' : stageTrackerSimpleFactLine(fact), why] : []).filter(Boolean);
       if (stage === STAGE_TRACKER_SIMPLE_MERGE && !parked) {
         const words = stageTrackerSimpleWords(state, subject, place);
-        return { words, parked: '', reasons: dropped('') };
+        return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : []) };
       }
       const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
@@ -32580,7 +32621,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || claimed) && typeof stageTrackerWorkLine === 'function';
       const parkedLine = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
       const answer = worked ? stageTrackerWorkAnswer(item, review) : null;
-      const label = stageTrackerSimpleLabel(state, subject, seated ? train.place : 0, {
+      // A train of one has no place worth a word: a row that waits for a
+      // refresh slot says that instead of "1st".
+      const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
+      const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
+        slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
@@ -32649,7 +32694,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // The header always names how the train merges
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
-          const rest = t.size + ' PRs · front #' + t.front;
+          const more = stageTrackerSimpleSlotWaiters(entries, trains, it);
+          const rest = t.size + ' PRs · front #' + t.front + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
           const icon = stageTrackerTrainIconHtml('ham-train-icon');
           const pill = typeof stageTrackerMergeTrainHead === 'function'
             ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest), icon)

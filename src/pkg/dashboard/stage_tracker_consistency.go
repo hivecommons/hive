@@ -75,6 +75,10 @@ const (
 	// member of the batch an open merge train pull request is testing now
 	// (StageTrackerItem.TrainBatch, stage_tracker_merge_train_mode.go).
 	simpleFactTestingInBatch = "testing in batch"
+	// simpleFactRefreshing opens the fact of a pull request at the merge queue
+	// that holds its base's refresh slot: "refreshing onto v6"
+	// (StageTrackerItem.Preparation, role owner).
+	simpleFactRefreshing = "refreshing onto "
 	// simpleTestingInBatchWaits is what such a row waits on, for its work line.
 	simpleTestingInBatchWaits = "A merge train pull request is testing it in a batch"
 	// simpleFactDeferred follows "red" or "conflicts" on a pull request that
@@ -125,6 +129,9 @@ const (
 	conflictRuleEndpointRefuses = "offered-action-endpoint-would-refuse"
 	// A chevron word outside the fixed vocabulary.
 	conflictRuleChevronVocabulary = "chevron-text-not-in-vocabulary"
+	// A row that reads "Merge queue" with no fact after it, so it does not
+	// say when it merges (stageTrackerMergeQueueBare). Counted to be seen.
+	conflictRuleMergeQueueBare = "merge-queue-without-fact"
 	// A pull request the hive has no move left on asks at "PR in progress ·
 	// stuck: needs you". Not a contradiction: counted so the number is seen.
 	conflictRuleStuckNeedsYou = "stuck-needs-you"
@@ -355,6 +362,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	stageTrackerShortWhys(resp.Items)
 	for i := range resp.Items {
 		conflicts[i] = append(conflicts[i], stageTrackerAskOffGrammar(resp.Items[i])...)
+		if stageTrackerMergeQueueBare(resp.Items[i]) {
+			conflicts[i] = append(conflicts[i], conflictRuleMergeQueueBare)
+		}
 	}
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
@@ -720,6 +730,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Fact = simpleFactTestingInBatch
 		case stageTrackerWaitsForTrainSlot(it):
 			out.Fact = simpleFactTrainSlot
+		case stageTrackerHoldsRefreshSlot(it):
+			out.Fact = simpleFactRefreshing + strings.TrimSpace(it.BaseRef)
 		}
 	}
 
@@ -899,6 +911,41 @@ const (
 	baseRefreshSlotsInUse    = "base-refresh:refresh-slots-in-use"
 	baseRefreshGitHubCurrent = "base-refresh:github-requires-current-branch"
 )
+
+// stageTrackerHoldsRefreshSlot reports a pull request whose ticket holds its
+// base's refresh slot on the current head: the lane is bringing it up to date
+// with the base, and it merges once its checks pass on the refreshed head.
+func stageTrackerHoldsRefreshSlot(it StageTrackerItem) bool {
+	p := it.Preparation
+	return p != nil && p.Role == preparationRoleOwner && p.State == preparationStateCurrent && strings.TrimSpace(it.BaseRef) != ""
+}
+
+// simpleTrainMin is how many pull requests make a train whose members show
+// their place on the chevron ("Merge queue · 2nd"); the page's
+// STAGE_TRACKER_SIMPLE_TRAIN_MIN.
+const simpleTrainMin = 2
+
+// stageTrackerMergeQueueBare reports a row that reads "Merge queue" and
+// nothing else: at the merge queue, not merging, soaking or merged, with no
+// fact and no place in a train of two or more. Such a row does not say when
+// it merges (conflictRuleMergeQueueBare). Only a pull request's own row is
+// counted (an issue's row speaks for one), and never a row on hold or one
+// that asks.
+func stageTrackerMergeQueueBare(it StageTrackerItem) bool {
+	s := it.Simple
+	if s == nil || it.Kind != "pr" || s.Stage != simpleStageMerge || s.Fact != "" || s.Marker != "" || s.NeedsDecision {
+		return false
+	}
+	switch stageByNumber(it.Stage) {
+	case stagelabels.PreMergeSoak, stagelabels.MergeQueue:
+		return false // the chevron reads "Soaking · 4m left" or "Merging"
+	}
+	if it.Stage >= stageTrackerHumanGateTerminal {
+		return false
+	}
+	mt := it.MergeTrain
+	return mt == nil || mt.Size < simpleTrainMin || mt.Position <= 0
+}
 
 // stageTrackerWaitsForTrainSlot reports whether the lane left this head
 // waiting for a base-refresh slot.
