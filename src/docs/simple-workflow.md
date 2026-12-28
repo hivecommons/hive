@@ -61,7 +61,7 @@ The adjudicator is not needed when the question answers itself. The hive takes i
 
 Your review is an answer too. When you leave a *changes requested* review on the current head after the hive parked the pull request for `no_work_needed` or the loop guard, the hive takes its own `needs-human` off and the pull request goes back on offer, for up to 5 more turns. The review must come from an owner, member or collaborator of the repository. A `needs-human` somebody added again, a hold, a security alert or another open question still keeps it on, and a review does not answer `superseded` or `not_writable`.
 
-With `auto_merge.ci_rerun` on, a `no_work_needed` report on a red head does not ask you at once. The hive re-runs the red runs first and asks an hour after the report if the head is still red or the re-run has not finished.
+Unless `auto_merge.ci_rerun.enabled` is `false`, a `no_work_needed` report on a red head does not ask you at once. The hive re-runs the red runs first and asks if the head is still red afterwards: the re-run has an hour to start, and once CI ran again each re-run the head may get has an hour more.
 
 On a pull request you can answer that comment with `/hive decision approve`, whatever its stage label says. The hive records your approval for the current head and takes `needs-human` off. You must be a trusted merger, and only a comment posted after the question counts. A `needs-human` that a person added is not this question.
 

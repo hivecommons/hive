@@ -787,9 +787,12 @@ On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is. In the
 [simple workflow](simple-workflow.md) any of these reports also asks the owner,
 and no clock puts the item back on offer. A pull request report asks at once,
-unless `auto_merge.ci_rerun` is on: a `no_work_needed` report on a red head then
-waits up to an hour for the hive's own re-run
-([simple-workflow.md](simple-workflow.md)). An
+except a `no_work_needed` report on a red head: unless
+`auto_merge.ci_rerun.enabled` is `false` (it is on by default for this re-run),
+the hive re-runs the red runs itself first and asks only if the head is still
+red afterwards. The re-run has an hour to start, and once CI ran again each
+re-run the head may get (`auto_merge.ci_rerun.max_per_head`, default 2) has an
+hour more ([simple-workflow.md](simple-workflow.md)). An
 issue report asks after the 90-second settle window, so the hive can verify and
 close a `no_work_needed` issue itself first. A `blocked` report that starts with
 an open issue or pull request of a repository this hive manages
@@ -813,8 +816,8 @@ is not new. CI that finishes red after a record written while it still ran lifts
 it too. While the pull request still conflicts, is red or has changes requested,
 the record ends after `governor.labels.stage.contributor_grace_online` (default
 2h) in any case; each further report on the same head doubles that, up to 24
-hours. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
-on re-runs the red runs itself, except cancelled ones (see
+hours. While it stands and CI is red, the hive re-runs the red runs itself,
+except cancelled ones, unless `auto_merge.ci_rerun.enabled` is `false` (see
 [hive-merge](hive-merge.md)); otherwise a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
 `withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
