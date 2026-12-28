@@ -1,1 +1,0 @@
-- A pull request whose agent filed its issue for help is no longer held for an owner because of the claim the hive keeps for that same pull request, and the Activity Monitor now says that approving such a pull request releases it ([#27273](https://github.com/hivecommons/hive/issues/27273)).

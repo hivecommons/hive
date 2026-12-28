@@ -1,1 +1,0 @@
-- Substrate kicks now log a warning when suspending or deleting an actor fails, so a snapshot store that never works or an actor left on the cluster is visible to the operator ([#26977](https://github.com/hivecommons/hive/issues/26977)).

@@ -1,1 +1,0 @@
-- Model rankings now show how often each model passed on the first try for easy, medium and hard changes, no longer count every pull request over 100 lines as hard, and tell apart issues that already contained the code (#27444).

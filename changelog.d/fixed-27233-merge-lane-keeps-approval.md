@@ -1,1 +1,0 @@
-- An approved pull request keeps its approval when the serialized merge lane brings it up to date with its base and the merge was clean, so the front of the lane no longer waits for a second review of an unchanged patch ([#27233](https://github.com/hivecommons/hive/issues/27233)).

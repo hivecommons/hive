@@ -1,1 +1,0 @@
-- The Activity Monitor stays on the page you were viewing after a row action (release hold, approve, let hive decide and the rest) instead of jumping back to page 1; a page that no longer exists shows the last page, and changing a filter, sort, search, grouping or view still starts at page 1 ([#27000](https://github.com/hivecommons/hive/issues/27000)).

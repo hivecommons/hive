@@ -1,1 +1,0 @@
-- An issue a relay reports as waiting on an open issue or pull request of a managed repository waits for that item, as a lane worker's report already does, instead of asking the owner what to do next; "Let hive decide" no longer unblocks it while the item is open ([#27028](https://github.com/hivecommons/hive/issues/27028)).

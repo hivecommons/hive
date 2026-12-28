@@ -1,1 +1,0 @@
-- The admin MCP's `stage_tracker_read` takes `starred`, the Activity Monitor's Starred filter, and goes by the stars of the person asking ([#27194](https://github.com/hivecommons/hive/issues/27194)).

@@ -1,1 +1,0 @@
-- A `litellm` relay can now use a model server that takes its key only as a bearer token, such as vLLM started with `--api-key`: set `ANTHROPIC_AUTH_TOKEN`, which the container, local and Kubernetes launchers now pass on for this backend only, and which the contribute page now gives for vLLM ([#27236](https://github.com/hivecommons/hive/issues/27236)).

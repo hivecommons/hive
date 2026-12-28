@@ -1,1 +1,0 @@
-- `hivectl backends check litellm` and `hivectl backends list` now look for `claude`, the program the `litellm` backend runs, so a machine without a hive checkout can use that backend for its relays ([#27237](https://github.com/hivecommons/hive/issues/27237)).

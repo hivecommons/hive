@@ -1,1 +1,0 @@
-- An approval now survives the hive's own merge of the base branch when the base touched none of the pull request's files; before, the check failed on every real merge because GitHub's comparison also lists the base's commits, so reviewers read an unchanged pull request again ([#27234](https://github.com/hivecommons/hive/issues/27234)).

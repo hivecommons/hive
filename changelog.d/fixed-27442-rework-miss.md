@@ -1,1 +1,0 @@
-- Model rankings no longer count a rework run against its model when there was nothing to fix; only a run whose pull request was fixed by the next rework run within a day is charged (#27442).

@@ -1,1 +1,0 @@
-- `hivectl relay stop <name> --only` stops the relay itself and leaves its copies `<name>.2`, `<name>.3` running, and `hivectl capabilities` lists `relay.copies`, so an app can tell that this hivectl has both `relay start --count` and `relay stop --only` before it offers copies ([#27046](https://github.com/hivecommons/hive/issues/27046)).

@@ -1,1 +1,0 @@
-- On an issue done in parts, the hive now counts worker turns from the latest merged part, not the oldest, so it no longer asks a person "2 workers in a row left this without a pull request" after workers shipped parts of it. ([#27290](https://github.com/hivecommons/hive/issues/27290))

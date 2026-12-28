@@ -1,1 +1,0 @@
-- A Goose contributor in a container now runs the model in `AGENT_MODEL`, the one the hub is told; until now Goose kept the model of its own setup, or `phi4` without one ([#27229](https://github.com/hivecommons/hive/issues/27229)).
