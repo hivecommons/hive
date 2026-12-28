@@ -95,9 +95,15 @@ var ErrPushedBranchNotOpened = errors.New("the pushed branch gets no pull reques
 // no error means there is nothing to open: no such branch, or an open pull
 // request already covers the issue. login must be a known contributor, and the
 // branch must pass the rule for every branch the hive opens for a worker
-// (blockedOwnerBranchRefusal). base picks the base branch from the issue; ""
+// (blockedOwnerBranchRefusal).
+//
+// ownTask says that since is when the hive gave login this issue and that no
+// other worker got it later. Every relay pushes under the hive App's one login,
+// so such a push names no worker: it counts as login's only with ownTask, and
+// only when every push to the branch came after since. Without ownTask only
+// pushes under login's own account count. base picks the base branch from the issue; ""
 // is the repository's default branch.
-func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number int, login string, since time.Time, base func(title, body string, labels []string) string) (CreatePRResult, string, error) {
+func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number int, login string, since time.Time, ownTask bool, base func(title, body string, labels []string) string) (CreatePRResult, string, error) {
 	if c == nil || c.client == nil {
 		return CreatePRResult{}, "", ErrNoGitHubClient
 	}
@@ -106,7 +112,7 @@ func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number 
 	if number <= 0 || login == "" || !c.isManagedRepo(repo) || !c.isParkTextContributor(login) {
 		return CreatePRResult{}, "", nil
 	}
-	push, err := c.NewestIssueBranchPush(ctx, repo, number, login, true, since)
+	push, err := c.NewestIssueBranchPush(ctx, repo, number, login, ownTask, since)
 	if err != nil || push.Branch == "" {
 		return CreatePRResult{}, "", err
 	}
@@ -136,7 +142,11 @@ func (c *Client) OpenPRForPushedBranch(ctx context.Context, repo string, number 
 	if len(prior) > 0 {
 		return declined("the branch already had pull request #" + strconv.Itoa(prior[0].GetNumber()))
 	}
-	if refusal := c.blockedOwnerBranchRefusal(ctx, target, push.Branch, &blockedStepAsk{login: push.Pusher, at: time.Now()}); refusal != "" {
+	ask := &blockedStepAsk{login: push.Pusher, at: time.Now()}
+	if !strings.EqualFold(push.Pusher, login) {
+		ask.since = since
+	}
+	if refusal := c.blockedOwnerBranchRefusal(ctx, target, push.Branch, ask); refusal != "" {
 		return declined(refusal)
 	}
 	labels := make([]string, 0, len(issue.Labels))

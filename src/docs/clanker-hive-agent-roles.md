@@ -788,7 +788,7 @@ booked exactly as a relay's completion verdict is.
 
 A `no_work_needed` on an issue whose `reason` is the worker's own failure (its
 claim is not live, its push was rejected, its pull request could not be opened)
-is not a finding about the issue, from a lane worker or a relay
+is not a finding about the issue, whether it comes from a lane worker or a relay
 ([#27695](https://github.com/hivecommons/hive/issues/27695)). It is booked as an
 idle turn that left no pull request, and the release answers
 `{"outcome":"idle"}` under `no_work`, without `withheld`. That report does not

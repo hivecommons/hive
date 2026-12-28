@@ -228,7 +228,7 @@ func (s *wsSession) handlePROpenAsk(msg WSMessage) {
 		// The worker lost its task and stops here, so nobody else opens the
 		// pull request for what it pushed (hivecommons/hive#27695).
 		if released && s.contributor.profile != nil {
-			go s.h.openPushedBranchPR(strings.TrimSpace(msg.Repo), msg.Number, s.contributor.profile.GitHubUsername, time.Time{})
+			go s.h.openPushedBranchPRAfterRefusal(s.contributor, strings.TrimSpace(msg.Repo), msg.Number)
 		}
 	}
 	_ = s.contributor.send(WSMessage{

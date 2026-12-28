@@ -1879,6 +1879,11 @@ type ContributeWSHub struct {
 	// while holding another hub lock, and no other hub lock is taken under it.
 	prOpenGrantMu sync.Mutex
 	prOpenGrants  map[string]prOpenGrant
+	// issueAssignments is the session each issue was last given to within
+	// pushedBranchLookback (contribute_failure_report.go), keyed like
+	// prOpenGrants. issueAssignmentMu is a leaf lock too.
+	issueAssignmentMu sync.Mutex
+	issueAssignments  map[string]issueAssignment
 	// fixSched is the red-PR fix scheduler behind stage 072 — per-contributor
 	// FIFO, per-relay-connection slot budget (hivecommons/hive#12436,
 	// hivecommons/hive#25905; contribute_fixqueue.go). fixOwners maps a
@@ -5708,6 +5713,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		h.auditRelay(s.contributor, agentaudit.AuditRelayTaskAssigned,
 			&WSTaskAssign{TaskID: task.TaskID, Repo: task.Repo, Number: task.Number},
 			"generation", task.TaskGen, "kind", task.Kind, "mcp", false)
+		h.noteIssueAssigned(s.contributor, &WSTaskAssign{Kind: task.Kind, Repo: task.Repo, Number: task.Number}, time.Now())
 		// The grab that starts the clanker's MTTR clock (hivecommons/hive#20604).
 		h.noteClankerGrab(s.contributor.profile.GitHubUsername,
 			&WSTaskAssign{Kind: task.Kind, Repo: task.Repo, Number: task.Number}, time.Now())
@@ -7038,7 +7044,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// is finished work: the hive opens the pull request.
 				if verdict == completionVerdictIdle && verifiedPR == "" && strings.TrimSpace(msg.PRURL) == "" {
 					taskCopy := *completedTask
-					go h.openPushedBranchPRForTask(&taskCopy, s.contributor.profile.GitHubUsername, taskIssuedAt)
+					go h.openPushedBranchPRForTask(&taskCopy, s.contributor.profile.GitHubUsername,
+						h.issueTaskStart(s.contributor, taskCopy.Repo, taskCopy.Number, taskIssuedAt))
 				}
 				// A verified pull request proves this contributor can push
 				// to their fork of the repository: forget the repository-wide

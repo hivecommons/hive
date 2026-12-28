@@ -257,10 +257,15 @@ func (rec noWorkVerdictRecord) issueFinding() string {
 	note := workerFindingText(rec.Reason)
 	switch {
 	case rec.Blocked:
-		if note == "" {
-			return "A worker says this issue is blocked. Say what to do next."
+		// A worker's own failure is no reason to close the issue.
+		ask := ". Say what to do next, or close it?"
+		if isWorkerFailureReport(rec.Reason) {
+			ask = ". Say what to do next."
 		}
-		return "A worker says this issue is blocked: " + note + ". Say what to do next."
+		if note == "" {
+			return "A worker says this issue is blocked" + ask
+		}
+		return "A worker says this issue is blocked: " + note + ask
 	case rec.NeedsDecision:
 		if note == "" {
 			return "A worker says a person has to decide the next step."

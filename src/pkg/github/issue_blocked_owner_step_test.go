@@ -586,10 +586,13 @@ func TestOpenPRForPushedBranch(t *testing.T) {
 	const open = `{"number":5,"title":"Fix the thing","state":"open"}`
 	for _, tc := range []struct {
 		name, login, pushes, issue, timeline string
-		protected, opens                     bool
+		protected, taskUnknown, opens        bool
 	}{
 		{name: "the worker's own branch", pushes: push("fix/5-thing", "contributor", at(time.Minute)), opens: true},
 		{name: "pushed with the hive's token", pushes: push("fix/5-thing", "hive-test[bot]", at(time.Minute)), opens: true},
+		{name: "pushed with the hive's token, for a worker without this task", taskUnknown: true, pushes: push("fix/5-thing", "hive-test[bot]", at(time.Minute))},
+		{name: "the worker's own branch, without this task", taskUnknown: true, pushes: push("fix/5-thing", "contributor", at(time.Minute)), opens: true},
+		{name: "a branch another turn began with the hive's token", pushes: push("fix/5-thing", "hive-test[bot]", at(time.Minute)) + "," + push("fix/5-thing", "hive-test[bot]", at(3*time.Hour))},
 		{name: "another account's branch", pushes: push("fix/5-thing", "someone-else", at(time.Minute))},
 		{name: "another account pushed to it too", pushes: push("fix/5-thing", "contributor", at(time.Minute)) + "," + push("fix/5-thing", "someone-else", at(2*time.Minute))},
 		{name: "another issue's branch", pushes: push("fix/6-thing", "contributor", at(time.Minute))},
@@ -613,7 +616,7 @@ func TestOpenPRForPushedBranch(t *testing.T) {
 			}
 			c := newOwnerStepClient(t, s.start(t))
 			c.SetAppBotLogin("hive-test[bot]")
-			res, branch, err := c.OpenPRForPushedBranch(context.Background(), "org/repo", 5, login, time.Now().Add(-time.Hour), nil)
+			res, branch, err := c.OpenPRForPushedBranch(context.Background(), "org/repo", 5, login, time.Now().Add(-time.Hour), !tc.taskUnknown, nil)
 			opened := strings.Contains(s.joined(), "POST /repos/org/repo/pulls")
 			if opened != tc.opens {
 				t.Fatalf("opened = %v, want %v (err %v):\n%s", opened, tc.opens, err, s.joined())

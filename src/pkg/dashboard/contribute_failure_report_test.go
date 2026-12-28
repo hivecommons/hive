@@ -1,8 +1,16 @@
 package dashboard
 
 import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // refusedOpenReport is what bin/gh-wrapper.sh tells a worker to print when the
@@ -69,5 +77,78 @@ func TestLaneFailureReportIsNotANoWorkVerdict(t *testing.T) {
 	}
 	if rec, ok := s.contributeHub.simpleIssueFinding("acme/repo#1", time.Now()); ok {
 		t.Fatalf("the row carries a finding: %+v", rec)
+	}
+}
+
+// hivecommons/hive#27695: every relay pushes under the hive App's one login, so
+// a branch pushed that way is taken up only for the session the hub last gave
+// the issue to, whatever issue a refused worker names.
+func TestRefusedWorkerGetsNoPullRequestForAnotherWorkersBranch(t *testing.T) {
+	const repo, number = "myorg/repo1", 7
+	owner := prAskWorker("w1", "s1", "ct-1", repo, number)
+	other := prAskWorker("w2", "s2", "ct-2", repo, number)
+	start := time.Now().Add(-time.Hour)
+	for _, tc := range []struct {
+		name    string
+		given   []*ContributorConnection
+		takenUp bool
+	}{
+		{name: "the worker the issue was given to", given: []*ContributorConnection{owner}, takenUp: true},
+		{name: "a worker that never had the issue", given: []*ContributorConnection{other}},
+		{name: "a worker whose issue went to another one later", given: []*ContributorConnection{owner, other}},
+		{name: "no record of who had the issue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, s := covK2Hub(t)
+			var pushRead, issueRead atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/repos/myorg/repo1/activity":
+					pushRead.Store(true)
+					_, _ = io.WriteString(w, `[{"ref":"refs/heads/fix/7-thing","activity_type":"push","timestamp":"`+
+						time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)+`","actor":{"login":"hive-test[bot]"}}]`)
+				case r.URL.Path == "/repos/myorg/repo1/issues/7":
+					// Read only once a branch was found. Closed ends it here.
+					issueRead.Store(true)
+					_, _ = io.WriteString(w, `{"number":7,"title":"Fix the thing","state":"closed"}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, `{"message":"Not Found"}`)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			gh := ghpkg.NewClientForTest(srv.URL, "myorg", []string{"repo1"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			gh.SetAppBotLogin("hive-test[bot]")
+			gh.SetParkTextContributor(func(string) bool { return true })
+			s.deps.GHClient = gh
+			for i, c := range tc.given {
+				hub.noteIssueAssigned(c, c.currentTask, start.Add(time.Duration(i)*time.Minute))
+			}
+
+			hub.openPushedBranchPRAfterRefusal(owner, repo, number)
+
+			if !pushRead.Load() {
+				t.Fatal("the pushes were never read")
+			}
+			if issueRead.Load() != tc.takenUp {
+				t.Fatalf("branch taken up = %v, want %v", issueRead.Load(), tc.takenUp)
+			}
+		})
+	}
+}
+
+// A real blocker may still be answered by closing the issue; a worker's own
+// failure may not (hivecommons/hive#27695).
+func TestBlockedFindingOffersCloseUnlessTheWorkerFailed(t *testing.T) {
+	for reason, offers := range map[string]bool{
+		"":                                    true,
+		"the vendor has to publish the key":   true,
+		"git push was rejected by the remote": false,
+	} {
+		got := noWorkVerdictRecord{Blocked: true, Reason: reason}.issueFinding()
+		if strings.Contains(got, "or close it?") != offers {
+			t.Errorf("reason %q: finding = %q, want a close offer: %v", reason, got, offers)
+		}
 	}
 }

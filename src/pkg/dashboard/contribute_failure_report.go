@@ -50,12 +50,14 @@ func isWorkerFailureReport(reason string) bool {
 // pushedBranchPRTimeout bounds the forge calls of one openPushedBranchPR.
 const pushedBranchPRTimeout = 60 * time.Second
 
-// pushedBranchLookback is how far back a push is looked for when the start of
-// the worker's task is not known.
+// pushedBranchLookback is how far back a push under the worker's own account is
+// looked for when the hive does not know when it gave the worker the issue.
 const pushedBranchLookback = 24 * time.Hour
 
 // openPushedBranchPR opens the pull request for a branch login pushed for
-// repo#number since then and left without one. It does nothing while another
+// repo#number since then and left without one. since is when the hive gave
+// login the issue (issueTaskStart); zero means it is not known to have, and
+// then only pushes under login's own account count. It does nothing while another
 // holder has the issue: that claim is theirs to finish. Call it with go; it
 // asks the forge.
 func (h *ContributeWSHub) openPushedBranchPR(repo string, number int, login string, since time.Time) {
@@ -72,12 +74,13 @@ func (h *ContributeWSHub) openPushedBranchPR(repo string, number int, login stri
 			}
 		}
 	}
-	if since.IsZero() {
+	ownTask := !since.IsZero()
+	if !ownTask {
 		since = time.Now().Add(-pushedBranchLookback)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pushedBranchPRTimeout)
 	defer cancel()
-	res, branch, err := h.server.deps.GHClient.OpenPRForPushedBranch(ctx, repo, number, login, since,
+	res, branch, err := h.server.deps.GHClient.OpenPRForPushedBranch(ctx, repo, number, login, since, ownTask,
 		func(title, body string, labels []string) string {
 			return taskBaseBranchForIssue(title, body, "", repo, upstreamBranch(), labels)
 		})
@@ -89,6 +92,59 @@ func (h *ContributeWSHub) openPushedBranchPR(repo string, number int, login stri
 	case branch != "":
 		h.logger.Info("[contribute-ws] opened the pull request for a pushed branch", "repo", repo, "number", number, "username", login, "branch", branch, "pr", res.URL)
 	}
+}
+
+// issueAssignment is the relay session the hub last gave an issue to, and when.
+type issueAssignment struct {
+	HolderID string
+	At       time.Time
+}
+
+// noteIssueAssigned records that c was just given task's issue. The record
+// outlives the task, so a worker that lost it can still be told from one that
+// never had it (issueTaskStart). It is kept in memory only: after a restart a
+// worker counts as not having had the issue.
+func (h *ContributeWSHub) noteIssueAssigned(c *ContributorConnection, task *WSTaskAssign, now time.Time) {
+	holder := identityOf(c)
+	if task == nil || task.Kind != "issue" || task.Number <= 0 || holder == "" {
+		return
+	}
+	key := claims.Key(h.canonicalRepoKey(task.Repo), task.Number)
+	h.issueAssignmentMu.Lock()
+	defer h.issueAssignmentMu.Unlock()
+	if h.issueAssignments == nil {
+		h.issueAssignments = make(map[string]issueAssignment)
+	}
+	for k, a := range h.issueAssignments {
+		if now.Sub(a.At) > pushedBranchLookback {
+			delete(h.issueAssignments, k)
+		}
+	}
+	h.issueAssignments[key] = issueAssignment{HolderID: holder, At: now}
+}
+
+// issueTaskStart is when the hub gave c the issue, or the zero time when it did
+// not or when another session got the issue later. known is the start the
+// caller has from the task itself; it is used when the hub has no record.
+func (h *ContributeWSHub) issueTaskStart(c *ContributorConnection, repo string, number int, known time.Time) time.Time {
+	key := claims.Key(h.canonicalRepoKey(repo), number)
+	h.issueAssignmentMu.Lock()
+	defer h.issueAssignmentMu.Unlock()
+	a, ok := h.issueAssignments[key]
+	switch {
+	case !ok:
+		return known
+	case a.HolderID != identityOf(c):
+		return time.Time{}
+	}
+	return a.At
+}
+
+// openPushedBranchPRAfterRefusal is openPushedBranchPR for a worker without a
+// task that was refused a pull request. The issue is the one the worker named,
+// so what counts is what the hub gave it, not what it says.
+func (h *ContributeWSHub) openPushedBranchPRAfterRefusal(c *ContributorConnection, repo string, number int) {
+	h.openPushedBranchPR(repo, number, contributorUsername(c), h.issueTaskStart(c, repo, number, time.Time{}))
 }
 
 // openPushedBranchPRForTask is openPushedBranchPR for a finished relay task,
