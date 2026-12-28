@@ -2193,14 +2193,17 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 					"repo", cand.repoFull, "number", cand.number, "pr", draft.Number)
 				continue
 			}
-			if draftErr == nil && draftVerdict != unfinishedDraftFresh {
+			if draftErr == nil && draftVerdict != unfinishedDraftFresh && draftVerdict != unfinishedDraftHeld {
 				chosenIdx = i
 				chosenDraft = draft
 				break
 			}
-			if draftErr != nil {
+			switch {
+			case draftErr != nil:
 				err = draftErr
-			} else {
+			case draftVerdict == unfinishedDraftHeld:
+				reason = unfinishedDraftHeldReason(*draft)
+			default:
 				reason = unfinishedDraftFreshReason(*draft)
 			}
 		}
@@ -2211,6 +2214,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			continue
 		}
 		filtered[filterLiveGate]++
+		// Nobody can be handed it now, so no preferred model left it untaken.
+		h.rotationUnkeep(cand.ref.Key())
 		if err != nil {
 			gateReason := "live issue read failed: " + truncateFailureReason(err.Error())
 			h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateErrorTTL, gateReason)
@@ -2299,11 +2304,20 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		assignment.BundleKeys = bundleKeys
 	}
+	if chosenDraft != nil {
+		assignment.FinishPR = chosenDraft.Number
+	}
 	// One issue, one worker (#26157): the lane's claim endpoint decides under
 	// the same lock, so a lane claim and this assignment of one issue at the
 	// same instant cannot both be granted. A lane worker that claimed the
 	// issue since the candidate scan wins, and the scan runs again.
 	unlockIssue, laneHolder := h.lockIssueForRelay(chosen.repoFull, chosen.number)
+	if laneHolder == nil && chosenDraft != nil {
+		// The draft itself may have gone out as rework since the live check.
+		if fixer, held := h.draftFixHolder(chosen.repoFull, chosenDraft.Number, time.Now()); held {
+			laneHolder = &fixer
+		}
+	}
 	if laneHolder != nil {
 		unlockIssue()
 		return h.issueLaneHeldAtCommit(c, pass, chosen.repoFull, chosen.number, chosen.ref.Key(), *laneHolder)
@@ -2372,6 +2386,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			"reason="+taskUnavailableLeasePersistFailed+": "+err.Error())
 		return h.taskUnavailable(taskUnavailableLeasePersistFailed)
 	}
+	h.setLeaseFinishPR(identityOf(c), taskID, assignment.FinishPR)
 	if chosen.bundle != nil {
 		h.logger.Info("[contribute-ws] bundle claim: root assigned with its work package",
 			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,

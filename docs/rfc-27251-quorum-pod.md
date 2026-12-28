@@ -341,9 +341,12 @@ on the decisions below.
    surfaced `errSessionExpired` for that one call. It now opens a session on
    the current Quorum when `ensureInit` reports the move, before any
    `tools/call` is sent (`TestClientMovedDuringInitialize`). The second is
-   still open: a request already in flight when Quorum moves still goes to
-   the old address (with that Quorum's own token, so the pairing invariant
-   holds), which matters once a pod IP is recycled.
+   done too: a request already in flight when Quorum moved used to stay on the
+   old address, which matters once a pod IP is recycled. `Endpoint()` now also
+   returns a context that ends just before hive stops a Quorum, or when it
+   exits. Open requests and event streams then fail at once, and nothing more
+   is sent to that address. A call cut this way is not retried, because it may
+   have taken effect (`TestClientDropsRequestsWhenQuorumStops`).
 5. **Config, gate and documentation.** `meetings.quorum.mode`, the gate at boot
    and on every write, and the operator guide. The mode becomes reachable only
    here.

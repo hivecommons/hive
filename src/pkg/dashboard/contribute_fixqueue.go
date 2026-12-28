@@ -1909,7 +1909,8 @@ func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string)
 // with, counts: a stale, unknown, or unversioned decline releases nothing and
 // leaves every other task on the connection alone. The dispatch leaves the
 // connection and the scheduler's in-flight set without counting a failed
-// attempt. Out-of-scope work is not requeued. A queued-fix preflight decline
+// attempt. Out-of-scope work is not requeued; a fix pushed to a relay that is
+// out of quota or logged out is. A queued-fix preflight decline
 // names the PR it checked; other PRs in the batch and newer nudges survive.
 func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage) bool {
 	if c == nil || msg.TaskID == "" || msg.TaskGen == 0 {
@@ -1934,6 +1935,19 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 		return true
 	}
 	user := c.profile.GitHubUsername
+	if msg.Reason == taskDeclinedLocalCapacity && assign.Mode != string(fixqueue.ModeBoundary) {
+		// hivecommons/hive#27495: the relay has no quota to spare or no
+		// login. That says nothing about the PR, so it keeps its place in the
+		// queue for a relay that can take it. A fix handed out at a task
+		// boundary is dropped below as before: the boundary serves queued fixes
+		// first and at once, so it would only get this one again.
+		for _, it := range h.fixQueue().Return(user, msg.TaskID, fixTaskRetryBackoff) {
+			h.logger.Info("[contribute-ws] fix-pr task declined by relay; requeued without counting an attempt",
+				"username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "retry_after", it.NotBefore, "reason", reason)
+		}
+		h.pulseFixFailed(msg.TaskID, reason)
+		return true
+	}
 	var target *fixqueue.Item
 	switch msg.Reason {
 	case "fix_pr_closed", "fix_pr_head_moved", "fix_pr_no_failing_checks", "fix_pr_state_unverified":

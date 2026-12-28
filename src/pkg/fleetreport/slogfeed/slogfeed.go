@@ -144,6 +144,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if !ownedByClass && githubInstallationSuspended(r, h.attrs) {
+		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubInstallationSuspendedKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	if stageLabelGitHubDNSFailure(r, h.attrs) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"stage labels github dns", r.Message, diagnostics(r, h.attrs))
 		return
@@ -259,6 +263,36 @@ func githubBadCredentials(r slog.Record, bound []slog.Attr) bool {
 			return false
 		}
 		return true
+	}
+	for _, a := range bound {
+		if !check(a) {
+			return true
+		}
+	}
+	r.Attrs(check)
+	return match
+}
+
+// githubInstallationSuspendedKey is the condition key suffix for every record
+// GitHub refused because the App installation is suspended.
+const githubInstallationSuspendedKey = "github app installation suspended"
+
+// githubInstallationSuspended reports whether the record carries GitHub's
+// "403 This installation has been suspended" refusal to mint an installation
+// token. Every GitHub call then fails under its own call site's message
+// ("failed to fetch check runs", ...), so one suspension would otherwise file
+// an unclassified_error_repeated issue per caller (hivecommons/hive#27498).
+// Only the installation's owner can lift it, so it is reported under the
+// local-only ClassGitHubCredentialsRejected. Some callers log the cause as err
+// or detail rather than error.
+func githubInstallationSuspended(r slog.Record, bound []slog.Attr) bool {
+	match := false
+	check := func(a slog.Attr) bool {
+		switch a.Key {
+		case "error", "err", "detail":
+			match = strings.Contains(strings.ToLower(a.Value.String()), "this installation has been suspended")
+		}
+		return !match
 	}
 	for _, a := range bound {
 		if !check(a) {

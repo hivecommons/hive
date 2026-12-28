@@ -80,8 +80,9 @@ func TestSSEBroadcastCountsServerWideDroppedEvents(t *testing.T) {
 }
 
 // A stream that ends because the browser went away (the routine case) leaves
-// one WARN log naming the reason and duration, and one client_disconnect count
-// behind — the operator-visible record of a stream lifetime.
+// one Info log naming the reason and duration, and one client_disconnect count
+// behind — the operator-visible record of a stream lifetime. It must not be a
+// WARN, which the self-report feed counts as a fault (#27563).
 func TestSSEStreamEndLoggedAndCountedOnClientDisconnect(t *testing.T) {
 	setupContributeEnv(t)
 	logBuf, logger := newCapturingLogger()
@@ -116,6 +117,7 @@ func TestSSEStreamEndLoggedAndCountedOnClientDisconnect(t *testing.T) {
 		"[contribute-sse] stream ended",
 		"reason=client_disconnect",
 		"duration_ms=",
+		`level=INFO msg="[contribute-sse] stream ended"`,
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("stream termination log missing %q; log:\n%s", want, log)
@@ -156,6 +158,9 @@ func TestSSEStreamEndCountedAsWriteError(t *testing.T) {
 		t.Errorf("endCount(client_disconnect) = %d, want 0 (the client was still there; the WRITE failed)", got)
 	}
 	log := logBuf.String()
+	if !strings.Contains(log, `level=WARN msg="[contribute-sse] stream ended"`) {
+		t.Errorf("a write failure must stay at WARN; log:\n%s", log)
+	}
 	if !strings.Contains(log, "reason=write_error") {
 		t.Errorf("stream termination log missing reason=write_error; log:\n%s", log)
 	}

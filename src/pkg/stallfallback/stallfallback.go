@@ -186,14 +186,21 @@ var waitReasons = []string{
 	// trains (automerge_merge_train_front.go, basePreparationSlotsInUse);
 	// the reason ends when a slot frees.
 	"base-refresh:refresh-slots-in-use",
+	// The PR waits out its pre-merge soak, which ends on a clock.
+	// projectbluefin/utah-packages#1647 was parked on it while approved.
+	prstage.ContributorLaneReasonSoaking,
+	// The PR waits its turn behind another PR in the merge train; the reason
+	// ends when the train moves.
+	prstage.MergeTrainReasonPrefix + prstage.MergeTrainStateQueuedBehind,
 }
 
 // isWaitReason reports whether class is one of waitReasons, alone or with
-// detail after a colon (`ci-in-flight:Agent tooling`).
+// detail after a colon (`ci-in-flight:Agent tooling`) or a hash
+// (`merge-train:queued-behind#12:2/3`).
 func isWaitReason(class string) bool {
 	class = strings.TrimSpace(class)
 	for _, r := range waitReasons {
-		if class == r || strings.HasPrefix(class, r+":") {
+		if class == r || strings.HasPrefix(class, r+":") || strings.HasPrefix(class, r+"#") {
 			return true
 		}
 	}

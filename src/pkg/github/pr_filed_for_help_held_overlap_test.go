@@ -123,3 +123,38 @@ func TestPRFiledForHelpHeldOverlap_FailedReadLetsThePROpen(t *testing.T) {
 		t.Fatalf("target=%q filer=%q file=%q, want no refusal when GitHub cannot be read", target, filer, file)
 	}
 }
+
+// projectbluefin/utah-packages#1512: the scanner filed an issue for outside
+// help that cites a shared list of download sources, and a contributor took it.
+// The scanner's finished work on other issues was then refused for days because
+// it changed the same list. A request that says which issue it is for goes
+// through; one that names no issue is still refused.
+func TestPRRequestHeldOverlap_OnlyRefusesARequestThatNamesNoIssue(t *testing.T) {
+	held := []heldOverlapIssue{{number: 9, body: heldOverlapFinding + "\n\n" + FiledForHelpMarker("scanner")}}
+	for _, tt := range []struct {
+		name   string
+		body   string
+		issues []int
+		want   string
+	}{
+		{name: "closes an issue in another repository", body: "Closes o/other#1853", want: ""},
+		{name: "closes another issue in this repository", body: "Fixes #12", want: ""},
+		{name: "declares the issue it is for", body: "Refs #12", issues: []int{12}, want: ""},
+		{name: "only refers to something", body: "Refs #1675", want: "o/r#9"},
+		{name: "names nothing", body: "Catch the timeout.", want: "o/r#9"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotLabels string
+			api := heldOverlapServer(t, held, []string{"tests/shared/screenshot.py"}, &gotLabels)
+			defer api.Close()
+			c := claimValidationClient(t, api)
+			target, _, _ := c.prRequestHeldOverlap(context.Background(), "o", "r", PRRequest{
+				Repo: "o/r", Base: "main", Head: "scanner/fix-other", Agent: "scanner",
+				Title: "fix: something", Body: tt.body, IssueN: tt.issues,
+			}, nil)
+			if target != tt.want {
+				t.Fatalf("held issue = %q, want %q", target, tt.want)
+			}
+		})
+	}
+}

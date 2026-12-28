@@ -1351,6 +1351,10 @@ type WSTaskAssign struct {
 	// and these children are held by it exactly as the root is, so no other
 	// selection offers them while the package is in flight.
 	BundleKeys []string `json:"bundle_keys,omitempty"`
+	// FinishPR is the draft pull request in Repo this assignment told the
+	// worker to finish (unfinishedDraftPromptSection), 0 for fresh work. The
+	// completion is credited with it (acceptFinishedDraftPR).
+	FinishPR int `json:"finish_pr,omitempty"`
 	// EvalID, BaseSHA and ConfigurationHint are set on Kind "eval" tasks
 	// (hivecommons/hive#22336, part of the #22316 family). EvalID identifies
 	// the evaluation entry (one issue sample shared by every configuration
@@ -3632,7 +3636,36 @@ func isRelayLocalTaskID(taskID string) bool {
 	return strings.HasPrefix(taskID, relayLocalTaskIDPrefix)
 }
 
+// relaySessionByKey returns the session label of the contributor's connected
+// relay whose fleet row has this relay_key.
+func (h *ContributeWSHub) relaySessionByKey(contributorID, relayKey string) (string, bool) {
+	if h == nil || contributorID == "" || relayKey == "" {
+		return "", false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.connections {
+		c.mu.Lock()
+		match := c.profile != nil && c.profile.ContributorID == contributorID && fleetRelayKey(c.connID) == relayKey
+		session := c.session
+		c.mu.Unlock()
+		if match {
+			return session, true
+		}
+	}
+	return "", false
+}
+
+// SetAssignedAgentRole applies an assignment for all of a contributor's relays.
 func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole string, grants []string) {
+	h.setRelayAssignedAgentRole(contributorID, "", assignedRole, nil, grants)
+}
+
+// setRelayAssignedAgentRole applies an assignment to the live relays with this
+// session label, or to all of the contributor's relays when session is "".
+// Every live copy of the profile takes relayRoles, so a later save from
+// another relay does not write the old map back.
+func (h *ContributeWSHub) setRelayAssignedAgentRole(contributorID, session, assignedRole string, relayRoles map[string]string, grants []string) {
 	if h == nil || contributorID == "" {
 		return
 	}
@@ -3652,8 +3685,15 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 	for _, c := range targets {
 		c.mu.Lock()
 		if c.profile != nil {
-			c.profile.AssignedAgentRole = assignedRole
+			if session == "" {
+				c.profile.AssignedAgentRole = assignedRole
+			}
+			c.profile.RelayAgentRoles = relayRoles
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
+		}
+		if session != "" && c.session != session {
+			c.mu.Unlock()
+			continue
 		}
 		if assignedRole == "" {
 			// hivecommons/hive#26279: the owner removed the assignment. This relay
@@ -4477,9 +4517,9 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	}
 
 	clientRole := normalizeAgentRole(msg.Role)
-	assignedRole := normalizeAgentRole(profile.AssignedAgentRole)
+	assignedRole := assignedAgentRoleFor(profile, sanitizeSessionLabel(msg.Session))
 	requestedRole := clientRole
-	if hasOwnerAgentRoleAssignment(profile) {
+	if assignedRole != "" {
 		requestedRole = effectiveAssignedAgentRole(assignedRole)
 	}
 	// clankerAgent is the relay's request to run this role as a hive agent in
@@ -4490,7 +4530,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// hivecommons/hive#25133: an owner-assigned ClankeR role puts this
 	// connection on the ClankeR path without the relay asking for it.
 	clankerAgentByOwner := false
-	if !clankerAgent && hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+	if !clankerAgent && assignedRole != "" && ownerAssignableClankerRoles[requestedRole] {
 		probe := &ContributorConnection{profile: profile}
 		if ok, reason := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
 			clankerAgent = true
@@ -4514,7 +4554,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// assignments keep their own paths (#25133), and a hub with no config
 	// keeps the historical display-label admission below, which no grant
 	// exists to prove either way.
-	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && requestedRole != "" && h.hasLiveRoleConfig() {
+	if !clankerAgent && assignedRole == "" && requestedRole != "" && h.hasLiveRoleConfig() {
 		probe := &ContributorConnection{profile: profile}
 		if ok, reason := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
 			clankerAgent = true
@@ -6119,6 +6159,8 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				Title:      msg.Title,
 				// A resumed bundle claim keeps holding its children (#22408).
 				BundleKeys: append([]string(nil), lease.bundleKeys...),
+				// A resumed task is still credited with the draft it finishes.
+				FinishPR: lease.finishPR,
 			}
 			if lease.number == 0 {
 				if ref, ok := worksource.ParseKey(lease.key); ok {
@@ -6692,6 +6734,10 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// #19985: an older PR of the contributor's that the relay
 				// scraped from the agent's output is not this task's work.
 				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)
+				// A task told to finish an earlier task's draft is credited
+				// with that pull request, whoever opened it.
+				prDetail, msg.PRURL = h.acceptFinishedDraftPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername,
+					normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, ""))
 				// #17300: the scan ledger has usually not seen a PR the relay
 				// just opened with its own token, so record the verified PR
 				// before the revoke below decides whether the claim is kept.
