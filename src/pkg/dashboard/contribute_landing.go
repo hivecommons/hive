@@ -470,7 +470,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .clanker-row>.admin-actions,.clanker-row>.feed-time{grid-column:1/-1}
 .clanker-av{width:28px;height:28px;border-radius:50%%;flex-shrink:0;background:var(--line-strong)}
 .clanker-main{min-width:0}
-.clanker-user{font-size:.88rem;color:var(--text);font-weight:500}
+.clanker-user{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);font-size:.88rem;color:var(--text);font-weight:500}
 .clanker-sub{font-size:.74rem;color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;word-break:break-word}
 /* #7317 item 3: per-clanker diagnostics. The last failure reads in the same
    mono sub-line voice as the rest of the row, tinted so a run of them stands
@@ -701,7 +701,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .custom-css-example{box-sizing:border-box;width:100%%;margin:var(--sp-3) var(--sp-0) var(--sp-2);background:var(--surface-2);border:1px solid var(--line-strong);border-radius:var(--r);color:var(--text);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:var(--sp-3)}
 /* Compact tier badge inline next to a connected clanker's identity. */
 /* Same metrics as .clanker-status so the status and tier pills on a clanker row sit at one height. */
-.tier-badge.tier-inline{padding:3px 7px 3px 5px;font-size:var(--fs-xs);margin-left:var(--sp-3);vertical-align:middle}
+.tier-badge.tier-inline{padding:3px 7px 3px 5px;font-size:var(--fs-xs)}
 .tier-badge.tier-inline::before{width:6px;height:6px}
 /* Larger tier-badge variant used as the hero medallion on the personal Me-card
    (see below) — same canonical tier colors/dot, just sized up for a hero slot. */
@@ -1081,7 +1081,7 @@ select.admin-act{min-width:0;max-width:100%%}
 /* A clanker actively receiving a travelling task pulses its border briefly */
 @keyframes cc-landing{0%%{box-shadow:0 0 0 0 rgba(88,166,255,.5)}100%%{box-shadow:0 0 0 6px rgba(88,166,255,0)}}
 .clanker-row.cc-landing{animation:cc-landing .8s ease}
-.clanker-status{display:inline-flex;align-items:center;font-size:var(--fs-xs);font-weight:600;line-height:1;padding:3px 7px;border-radius:var(--r-pill);margin-left:var(--sp-3);border:1px solid transparent;vertical-align:middle}
+.clanker-status{display:inline-flex;align-items:center;font-size:var(--fs-xs);font-weight:600;line-height:1;padding:3px 7px;border-radius:var(--r-pill);border:1px solid transparent}
 .clanker-status.working{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .clanker-status.reviewing{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
 .clanker-status.idle{background:rgba(139,148,158,.12);color:var(--text-muted);border-color:rgba(139,148,158,.3)}
@@ -2557,8 +2557,8 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-halflife="30d" title="Each PR and run contributes 0.5^(age/30d) to the counts behind the score, so old records weigh less">30d half-life</button>
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-filter="all">All work</button>
-  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor">Contributor relays</button>
-  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive">Hive agents</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor" title="Only pull requests that came from a contributor relay's run">Contributor relays</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive" title="Only pull requests this hive's own agents opened">Hive agents</button>
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-sort="raw" title="Rank by the raw score">Raw</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-sort="adjusted" title="Rank by the score adjusted for how hard each model's tasks were">Difficulty-adjusted</button>
@@ -3735,7 +3735,7 @@ function renderEffectiveVerdicts(d){
 var effectiveVerdictSeq=0;
 function loadEffectiveVerdicts(){
   var seq=++effectiveVerdictSeq;
-  fetch('/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&view=summary').then(function(r){return r.json();}).then(function(d){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts(d||{});}).catch(function(){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts({});});
+  fetch('/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+'&view=summary').then(function(r){return r.json();}).then(function(d){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts(d||{});}).catch(function(){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts({});});
 }
 function loadEffectiveModels(){
   effectiveModelsRequested=true;
@@ -6037,10 +6037,11 @@ onEl('clanker-list','change',function(e){
     return;
   }
   if(controlRole==='agent-role'){
-    var cidRole=sel.getAttribute('data-cid'),acting=sel.value||'none';
-    fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_role:acting})})
+    var cidRole=sel.getAttribute('data-cid'),picked=clankerRoleChoice(sel.value,sel.getAttribute('data-relay-key')),acting=picked.agent_role;
+    var onWhich=' - '+sel.options[sel.selectedIndex].parentNode.label;
+    fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(picked)})
       .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
-      .then(function(x){if(x.ok){toast(acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting),true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
+      .then(function(x){if(x.ok){toast((acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting))+onWhich,true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
       .catch(function(){toast('Failed to set acting role',false);opsPoll();});
     return;
   }
@@ -6300,6 +6301,13 @@ function syncAssignableAgentRoles(policy){
   });
   adminAssignableAgentRoles=out.sort();
 }
+// clankerRoleChoice turns an "Acting as" option into the request body: a
+// "relay:" option is for the relay on this card, any other for all relays.
+function clankerRoleChoice(value,relayKey){
+  var v=value||'none';
+  if(v.indexOf('relay:')!==0)return {agent_role:v};
+  return {agent_role:v.slice(6),relay_key:relayKey};
+}
 function clankerActingAsControl(c,cid){
   var current=String(c.role||'').trim().toLowerCase();
   var assigned=String(c.assigned_agent_role||'').trim().toLowerCase();
@@ -6307,11 +6315,23 @@ function clankerActingAsControl(c,cid){
   if(current&&roles.indexOf(current)<0)roles.push(current);
   if(assigned&&assigned!=='none'&&roles.indexOf(assigned)<0)roles.push(assigned);
   roles.sort();
-  var opts='<option value="unassigned"'+(!assigned?' selected':'')+'>relay decides</option>'+
-    '<option value="none"'+(assigned==='none'?' selected':'')+'>none (general work)</option>'+
-    roles.map(function(r){return '<option value="'+esc(r)+'"'+(r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  var own=!!c.relay_role_assigned,same=c.same_name_relays|0;
+  var all='<option value="unassigned"'+(!own&&!assigned?' selected':'')+'>relay decides</option>'+
+    '<option value="none"'+(!own&&assigned==='none'?' selected':'')+'>none (general work)</option>'+
+    roles.map(function(r){return '<option value="'+esc(r)+'"'+(!own&&r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  // A role for one relay is stored under the relay's name, so a relay without
+  // a name gets only the choices for all relays.
+  var one='';
+  if(c.relay_key&&same>0){
+    one='<optgroup label="'+(same>1?'These '+same+' relays (same name)':'This relay only')+'">'+
+      [['unassigned','relay decides'],['none','none (general work)']].concat(roles.map(function(r){return [r,r];})).map(function(o){
+        return '<option value="relay:'+esc(o[0])+'"'+(own&&o[0]===(assigned||'unassigned')?' selected':'')+'>'+esc(o[1])+'</option>';
+      }).join('')+'</optgroup>';
+  }
+  var opts=one+'<optgroup label="All relays of '+esc(c.github_username||'this contributor')+'">'+all+'</optgroup>';
   var tip=c.role_mismatch||'Owner assignment takes effect on the next task request and never rewrites the current in-flight task.';
-  return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-role="agent-role">'+opts+'</select>';
+  return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-relay-key="'+esc(c.relay_key||'')+'" data-role="agent-role">'+opts+'</select>'+
+    '<span class="clanker-sub">'+(!own?'all relays':(same>1?'these '+same+' relays':'this relay only'))+'</span>';
 }
 function clankerAgentRoleGrantControl(c,cid){
   var grants=(c.agent_role_grants||[]).map(function(r){return String(r||'').trim().toLowerCase();}).filter(Boolean);

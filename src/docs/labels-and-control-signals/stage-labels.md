@@ -1314,11 +1314,15 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    offers **Adopt now**, which sets `adoption/supersede` (the owner-delegate's
    own request label) so the next sweep adopts as `contributor-offline`.
    The question has a deadline: unanswered for the same wait the author had
-   (`adoption.after_offline`, `adoption.after_unregistered` or
-   `contributor_grace_online`, counted from when it was asked), the hive
-   adopts the PR (hivecommons/hive#27329). One comment per head
+   (`adoption.after_offline`, `adoption.after_unregistered`,
+   `contributor_grace_online` or, with no presence reported,
+   `contributor_grace_offline`, counted from when it was asked), the hive
+   adopts the PR (hivecommons/hive#27329).
+   `governor.labels.stage.adoption.ask_wait` gives the question its own
+   deadline instead (for example `24h`); `"0"` removes the deadline, so the
+   hive waits until somebody answers (hivecommons/hive#27407). One comment per head
    (`<!-- hive:adoption-ask head=<sha> -->`) tells the author the takeover
-   time and how to answer; the clock starts only once that comment is posted.
+   time, if there is one, and how to answer; the clock starts only once that comment is posted.
    Releasing it to the fix queue or rerouting it answers the question for
    that head. A `hold` label stops the adoption only while it is on: it does
    not answer the question or stop the clock, so if the hold comes off after

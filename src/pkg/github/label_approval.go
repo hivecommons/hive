@@ -134,6 +134,11 @@ func (c *Client) isHiveAccount(user *gh.User) bool {
 	return c.getHiveIdentity().Matches(login)
 }
 
+// IsOwnAccountLogin is isHiveAccount for a caller that holds only the login.
+func (c *Client) IsOwnAccountLogin(login string) bool {
+	return c.isHiveAccount(&gh.User{Login: gh.Ptr(login)})
+}
+
 // knowsOwnAccounts reports whether the client can name at least one of its
 // own accounts, either from configuration or from its own login resolved via
 // GET /user when none is configured. Checks that require hive authorship fall

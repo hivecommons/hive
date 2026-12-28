@@ -104,7 +104,7 @@ LOG_DIR="$STATE/logs"
 # is refused these lanes outright, so the lane worker is the entry point. The
 # cadence lane joins them: its one item is the role's due turn, which a lane
 # worker claims (the relay is handed no turn), so a producer role with no
-# item lane (strategist, redteam) starts the lane worker too.
+# item lane (strategist, redteam) starts the lane worker too, as does dedupe.
 LANE_WORKER_KINDS="ci_queue adjudication_queue cadence"
 # role_lane's per-run cache, one "role:lane" line per role asked (the lane is
 # empty on the line once asked and unanswered). bash 3.2 — what macOS still

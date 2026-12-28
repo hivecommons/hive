@@ -1449,7 +1449,7 @@ governor:
     - produces
 ```
 
-A configured list replaces the default, and `clanker_cadence_classes: []` turns the gate off. Drainers and checkers (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`, `reviewer`) are not held to a cadence by default, because their work is bounded by the queue and not by a timer. Adding `resolves` to the list holds them to it with no other change; before doing that, read what it means for relay selection and lane claims in [Producer turns and the governor's cadence](clanker-hive-agent-roles.md#producer-turns-and-the-governors-cadence). The list is edited in `hive.yaml`.
+A configured list replaces the default, and `clanker_cadence_classes: []` turns the gate off. Drainers and checkers (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`, `reviewer`) are not held to a cadence by default, because their work is bounded by the queue and not by a timer. The exception is `dedupe` on its cadence lane, where the unit of work is the turn itself: a lane worker follows its cadence whatever this list says ([the cadence lane](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item)). Adding `resolves` to the list holds them to it with no other change; before doing that, read what it means for relay selection and lane claims in [Producer turns and the governor's cadence](clanker-hive-agent-roles.md#producer-turns-and-the-governors-cadence). The list is edited in `hive.yaml`.
 
 **The cadence is per role, for the whole hive.** The hive keeps one turn record per role, so two contributors scheduling the same role share one cadence, and a relay and a scheduled job of the same role do too. That is what the governor's cadence means for the hive agent: one turn of that role per interval.
 

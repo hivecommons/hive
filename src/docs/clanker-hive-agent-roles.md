@@ -57,13 +57,13 @@ one claim protocol holds it (`role-work` claim, renew, release), one presence
 call reports it (`POST /api/contribute/worker-presence`), one scaling signal
 sizes it (the lane's `offerable_total`), and one authorisation model admits
 it (`hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry with
-`max_runners`). Two kinds of work run outside that claim protocol: an issue
+`max_runners`). Two kinds of work run outside that claim endpoint: an issue
 role the launcher starts as a websocket relay — because the lane worker cannot
 confine its turn there or the role has no policy of its own (the paragraph
-below the table) — which the selector hands work to instead of the claim
-endpoint,
-and the scheduled producer turns (`dedupe`'s repository-wide turn) run per
-schedule with no item to claim. The table below is the whole difference
+below the table) — which the selector hands work to from the same lane, one
+holder per item across both paths ([One issue, one
+worker](#one-issue-one-worker)), and a turn run by a scheduler through
+`bin/producer-entrypoint.sh` instead of the lane worker. The table below is the whole difference
 between the roles: the lane each one reads, the turn adapter one claimed
 item runs, and the role-specific extras. Nothing else differs.
 
@@ -75,7 +75,7 @@ item runs, and the role-specific extras. Nothing else differs.
 | `scanner` | `issue_lane` (the board's actionable band, the fixing rows, rework and stale-claim takeovers) | **scanner turn** — one item, one pull request with the login's own credentials | — |
 | `quality`, `architect`, `outreach`, `guide`, `operations`, `telemetry`, `sec-check`, `experimenter` | `issue_lane` (actionable issues in the role's own lane) | **scanner turn** — the same one-item turn against the role's own policy: `HIVE_SCANNER_POLICY` when set, else `<role>.md`, else `<role>-full.md` from `HIVE_SCANNER_POLICY_DIR` (default `src/policies`; the contributor image ships them under `/usr/local/share/hive/policies`). A role with neither file takes no `issue_lane` row by default rather than run the scanner's policy | — |
 | `strategist`, `redteam` | `cadence` (one "turn due" item while the governor's cadence allows it) | **produce** — one bounded turn filing issues from the role's prompt template | — |
-| `dedupe` | none (a scheduled repository-wide turn, not a per-item stream) | **produce** — the one-shot producer entry point run by a scheduler | its class is `resolves`, so Drain mode holds it like a drainer once the class is listed |
+| `dedupe` | `cadence` (its repository-wide consolidation turn) | **produce** — the same bounded turn, from its own prompt template | its class is `resolves`, so Drain mode never holds it; its lane follows its own governor cadence without the class being listed |
 | `brainstorm` | none (advisory, cadence-kicked) | — | no Clanker work stream |
 | `supervisor` | none | — | never runnable by a Clanker (`hub.clanker_agent_roles_never_runnable`) |
 | `hive-doctor` | none (a diagnostic wrapper) | — | files through its own bounded filer, `hive-doctor-file` |
@@ -287,13 +287,17 @@ The `reviewer` grant can be written in three ways, all with the same result:
 **2. Set "Acting as" to "relay decides".** On the contributor's card on the
 contribute page, the **Acting as** control has three kinds of choice:
 
-| Choice | What every relay of that login gets |
+| Choice under **All relays of `<login>`** | What every relay of that login gets |
 | --- | --- |
 | **relay decides** | The role that relay asked for with `HIVE_AGENT_ROLE`. This is the one to pick. |
 | **none (general work)** | General work, whatever the relay asked for. |
 | a role name | That role, whatever the relay asked for. |
 
-A role name or **none** here overrides `HIVE_AGENT_ROLE` on all of the
+The same choices under **This relay only** change just the relay on that card.
+To give two relays different roles without `HIVE_AGENT_ROLE`, pick a role under
+**This relay only** on each card.
+
+A role name or **none** for all relays overrides `HIVE_AGENT_ROLE` on all of the
 contributor's relays without refusing any of them, which is how two relays end
 up with the same role. The API form of **relay decides** is
 `PUT /api/contributors/{id}/agent-role` with `{"agent_role": "unassigned"}`.
@@ -840,7 +844,7 @@ the grant check above still applies.
 | `experimenter` | issue lane | actionable issues in the experimenter lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `supervisor` | none | the supervisor manages the fleet and is never runnable by a Clanker |
 | `strategist` | cadence | the role's due turns: the lane offers ONE turn item while the governor's cadence for the role allows a turn to start and nothing while it holds the role (see [Producer turns and the governor's cadence](#producer-turns-and-the-governors-cadence)) |
-| `dedupe` | none | a scheduled repository-wide duplicate consolidation, not a per-item stream |
+| `dedupe` | cadence | the role's due turns, each one repository-wide duplicate consolidation; the lane follows the role's own governor cadence although its class is `resolves` (see [The cadence lane](#the-cadence-lane-a-producer-turn-as-one-lane-item)) |
 | `redteam` | cadence | the role's due turns: the lane offers ONE turn item while the governor's cadence for the role allows a turn to start and nothing while it holds the role (see [Producer turns and the governor's cadence](#producer-turns-and-the-governors-cadence)) |
 | `brainstorm` | none | advisory and cadence-kicked, with no separable work stream |
 | `hive-doctor` | none | a diagnostic wrapper, not an agent role with queued work |
@@ -3001,10 +3005,20 @@ A role the governor does not hold to a cadence
 (`governor.clanker_cadence_classes` without its class) is always due, so its
 cadence lane paces it with its own one-hour minimum instead of offering the
 turn on every poll — set a governor cadence for the role to pace it
-differently. `brainstorm` (no queue-effect class) and `dedupe` (`resolves`)
-keep their `none` lane for a different reason: their scheduled turns are not
-governor-paced Clanker work, so there is no due-turn item for a cadence lane
-to serve.
+differently. `brainstorm` (no queue-effect class) keeps its `none` lane: its
+turns are not governor-paced Clanker work, so there is no due-turn item for a
+cadence lane to serve.
+
+`dedupe` has the cadence lane too, although its class is `resolves`: its one
+unit of work is a repository-wide consolidation turn. On this lane it is held
+to its own governor cadence (`24h` in the packs) even when `resolves` is not in
+`governor.clanker_cadence_classes`, because nothing else bounds a turn; with no
+cadence set it gets the one-hour minimum. A paused cadence or a paused `dedupe`
+agent pauses the lane, and Drain mode does not. The scheduled entry point is
+unchanged: `producer-allowed` holds a `dedupe` job to the cadence only when
+`resolves` is listed, so either run one of the two forms or list the class. The
+dashboard shows the lane's decision for `dedupe`: waiting or paused while the
+lane holds it, even though a scheduled job would still be allowed.
 
 ### Relays
 
@@ -3045,7 +3059,8 @@ the start of every turn of a worker that asks.
 
 The gate is written by role, not for producers. Every role's cadence is
 resolved, its turns are recorded and its row shows them; only the classes in
-`governor.clanker_cadence_classes` are refused. To hold drainers
+`governor.clanker_cadence_classes` are refused, except that the cadence lane
+always holds `dedupe` to its own cadence. To hold drainers
 (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`) to their cadence, add
 `resolves` to that list. Know what that does before enabling it:
 
@@ -3062,7 +3077,7 @@ resolved, its turns are recorded and its row shows them; only the classes in
   drainers to a cadence would need a decision about what a turn is for a lane
   worker (one claim, or one polling pass) before the lane can refuse on it.
   The one exception is the cadence lane: for a producer role with no item
-  lane there is no item to claim but the turn itself, so the claim IS the
+  lane, and for `dedupe`, there is no item to claim but the turn itself, so the claim IS the
   turn (it starts the role's turn record and restarts the cadence clock) and
   the release ends it — see the cadence lane above.
 - **Scheduled turns.** A scheduled drainer turn (`dedupe`, through the same

@@ -124,7 +124,7 @@ func (h *Handler) feed(r slog.Record) {
 	if classifierBudgetExhausted(r) {
 		return
 	}
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || forgePRStateReadTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) || selfReportClearedSuspended(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -454,6 +454,34 @@ func selfReportUpstreamUnavailable(r slog.Record) bool {
 	return transient
 }
 
+// selfReportClearedFailedPrefix starts the WARNs cmd/hive's self-report
+// publisher logs when it cannot post a "cleared" comment; the terminal one
+// appends "; giving up" (src/cmd/hive/selfreport_publish.go). Keep the two
+// strings in sync.
+const selfReportClearedFailedPrefix = "fleet report: cleared comment failed"
+
+// selfReportClearedSuspended is the self-report publisher failing to post a
+// "cleared" comment because GitHub will not mint a token for a suspended App
+// installation. Only the installation's owner can lift the suspension, so it is
+// not a hive defect. The publisher gives up once per fingerprint, but several
+// conditions clearing together share the one message and crossed the repeat
+// threshold (hivecommons/hive#27489). The WARN stays in local logs; any other
+// refusal is still reported under ClassSelfReportClearedFailed.
+func selfReportClearedSuspended(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || !strings.HasPrefix(strings.TrimSpace(r.Message), selfReportClearedFailedPrefix) {
+		return false
+	}
+	suspended := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		suspended = strings.Contains(strings.ToLower(a.Value.String()), "this installation has been suspended")
+		return false
+	})
+	return suspended
+}
+
 // unidentifiedWriterMessagePrefix is the start of the WARN crux/proxy logs
 // when it blocks a write from a caller it could not attribute to an agent
 // (src/crux/proxy/github_proxy_mitm.go); its "reason" attribute carries one
@@ -746,6 +774,31 @@ func isTimeoutText(text string) bool {
 // read failures (4xx, 5xx bodies, auth) stay reportable.
 func prGateRereadTimeout(r slog.Record) bool {
 	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != prGateRereadFailedMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
+			return true
+		}
+		timedOut = isTimeoutText(a.Value.String())
+		return false
+	})
+	return timedOut
+}
+
+// forgePRStateReadFailedMessage is the WARN forge enumeration logs when a pull
+// request's CI or mergeability read fails (src/cmd/hive/forge_enumerate.go).
+// Keep the two strings in sync.
+const forgePRStateReadFailedMessage = "forge enumeration: could not read pull request CI or mergeability; leaving it unknown"
+
+// forgePRStateReadTimeout reports whether r is that WARN caused by the forge
+// read timing out. The PR stays "CI unknown", which the merge classifier fails
+// closed on, and the next enumeration pass reads it again; a slow forge is
+// transient, not a hive defect (hivecommons/hive#27593). The WARN stays in
+// local logs; other read failures (HTTP status, auth, decode) stay reportable.
+func forgePRStateReadTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != forgePRStateReadFailedMessage {
 		return false
 	}
 	timedOut := false

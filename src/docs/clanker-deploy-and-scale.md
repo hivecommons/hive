@@ -168,7 +168,7 @@ One login can run several relays at once, each in its own role, for example a
   (no `--model` for `bob`, which picks its own),
   or a different `HIVE_SESSION` label per relay.
 - On the hive, the owner sets **Acting as** on the contributor's card to
-  **relay decides**. A role chosen there applies to every relay of that login
+  **relay decides**. A role chosen for all relays applies to every relay of that login
   and overrides `HIVE_AGENT_ROLE`.
 
 ```bash
@@ -316,8 +316,8 @@ repositories setting is required — the comma-separated `owner/name` list, one
 of which is the focus of each run — and the governor's cadence, not the
 schedule, decides how often a turn really runs.
 
-A producer role with no item lane (`strategist`, `redteam`) can also run as a
-lane worker: its cadence lane offers exactly one turn item while the
+A producer role with no item lane (`strategist`, `redteam`), or `dedupe`, can
+also run as a lane worker: its cadence lane offers exactly one turn item while the
 governor's cadence allows a turn to start and nothing while it holds the role
 ([details](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item)),
 so `bin/clanker-worker-k8s.sh <role>` without the producer kind emits a

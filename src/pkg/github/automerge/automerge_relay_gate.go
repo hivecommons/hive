@@ -51,9 +51,10 @@ const (
 // the gate otherwise, and an error when the evidence could not be read (the
 // relay fails closed on it through its bounded retry path).
 //
-// The merge may proceed when the PR author is the App itself or an
-// operator-listed trusted bot (hive-authored work keeps today's relay
-// behaviour), or holds the trusted-author role in the dashboard allowlist.
+// When the PR author is the App itself, an operator-listed trusted bot, or
+// holds the trusted-author role in the dashboard allowlist, the merge may
+// proceed once the head satisfies auto_merge.require_current_base
+// (relayCurrentBaseRefusal); the relay's own checks cover the rest.
 // Any other author is a contributor, and the request is allowed only when
 // evaluateContributorLanePR — tier admission, author association, diff
 // fences, labels, review verdict, CI with min_head_age, soak, human-merge
@@ -92,7 +93,7 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 		return relayMergeRefusal(author, "", c.currentContributorLanePolicy(), reason, 0, ""), nil
 	}
 	if _, hiveAuthored := c.sweepLaneForAuthor(author); hiveAuthored {
-		return "", nil
+		return c.relayCurrentBaseRefusal(ctx, displayRepo, owner, repo, author, pr, stageLaneSelf, c.selfAuthoredLaneRunning())
 	}
 	if c.promotionLaneOwns(ctx, owner, repo, pr) {
 		// The promotion lane merges it, through its own checks; the relay
@@ -102,7 +103,7 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 	trusted := c.currentTrustedAuthorPolicy()
 	if decision := c.trustedAuthorDecision(author, trusted.RequireRole); decision.Allowed {
 		c.info("merge relay lane gate: trusted-author role admits PR", "repo", displayRepo, "pr", number, "author", author, "role", decision.Role)
-		return "", nil
+		return c.relayCurrentBaseRefusal(ctx, displayRepo, owner, repo, author, pr, stageLaneTrusted, c.trustedSweepTakes(trusted, owner, repo))
 	}
 	policy := c.currentContributorLanePolicy()
 	switch {

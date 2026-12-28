@@ -228,6 +228,34 @@ test('gate stays closed until required steps finish, then opens without a reload
   assert.ok(h.toasts.some(([kind]) => kind === 'success'));
 });
 
+test('a hive that goes gated, open, gated shows the gate again', () => {
+  const h = harness();
+  // In a browser window is the global object, so a window.X assignment can
+  // overwrite a top-level function X. Alias them and reload the gate that way.
+  vm.runInContext('Object.assign(globalThis, window); window = globalThis;', h.ctx);
+  vm.runInContext(source('onboarding-gate'), h.ctx);
+  let guideCloses = 0;
+  h.ctx.closeWelcomeDialog = () => { guideCloses += 1; };
+  const gated = { done: false, steps: [{ id: 'github-app', done: false, reason: 'x' }] };
+  // What welcome.js reads before any status has arrived.
+  assert.ok(!h.ctx.hiveOnboardingGateActive);
+
+  assert.equal(h.ctx.hiveApplyOnboardingGate(gated), 'gated');
+  assert.equal(h.ctx.hiveApplyOnboardingGate(gated), 'gated');
+  assert.equal(h.ctx.hiveOnboardingGateActive, true);
+  assert.equal(guideCloses, 1, 'a repeat gated frame must not close a guide the user reopened');
+
+  assert.equal(h.ctx.hiveApplyOnboardingGate({ done: true, steps: [] }), 'open');
+  assert.equal(h.ctx.hiveOnboardingGateActive, false);
+  assert.equal(h.elements['onboarding-gate'].hidden, true);
+
+  assert.equal(h.ctx.hiveApplyOnboardingGate(gated), 'gated');
+  assert.equal(h.ctx.hiveOnboardingGateActive, true);
+  assert.equal(h.elements['onboarding-gate'].hidden, false);
+  assert.equal(h.body.classList.contains('onboarding-gate-open'), true);
+  assert.equal(guideCloses, 2);
+});
+
 test('layer resolution follows the ACMM level and viewer tier', () => {
   const h = harness();
   h.ctx.hiveSetExperienceMatrix(matrixFixture());

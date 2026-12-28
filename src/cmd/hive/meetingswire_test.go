@@ -29,7 +29,9 @@ func (f *fakeQuorumSup) Start(context.Context) error {
 
 func (f *fakeQuorumSup) Stop() { f.stopped = true }
 
-func (f *fakeQuorumSup) Endpoint() (baseURL, token string) { return "http://127.0.0.1:1", "t" }
+func (f *fakeQuorumSup) Endpoint() (baseURL, token string, live context.Context) {
+	return "http://127.0.0.1:1", "t", nil
+}
 
 func withQuorumSupervisor(t *testing.T, fn func(quorumproc.Options) (quorumSupervisor, error)) {
 	t.Helper()
