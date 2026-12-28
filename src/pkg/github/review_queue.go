@@ -268,7 +268,9 @@ type ReviewQueueEntry struct {
 
 // ReviewQueueStage is ReviewQueueEntry.Stage.
 type ReviewQueueStage struct {
-	Stage          string    `json:"stage"`
+	Stage string `json:"stage"`
+	// Reason is the lane reason the engine recorded for the stage.
+	Reason         string    `json:"reason,omitempty"`
 	EnteredAt      time.Time `json:"entered_at,omitzero"`
 	LastActivityAt time.Time `json:"last_activity_at,omitzero"`
 	// QuietFor is how long nobody but the hive has touched the PR (Go
@@ -310,6 +312,7 @@ func reviewQueueStage(store *stagelabels.Store, full string, number int, opts Re
 	}
 	out := &ReviewQueueStage{
 		Stage:          rec.Stage.String(),
+		Reason:         rec.Reason,
 		EnteredAt:      rec.EnteredAt,
 		LastActivityAt: rec.LastActivityAt,
 		WaitingOnHive:  rec.WaitingOnHive,
@@ -494,7 +497,7 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 	}
 	// A definitely red head is not waiting on a reviewer: it is waiting on
 	// the rework lane. Say which checks put it there.
-	if gating := pr.FailingGatingChecks(); externalVerdictRedHead(gating) {
+	if gating := pr.ReviewBlockingChecks(); externalVerdictRedHead(gating) {
 		e.ReviewState = ReviewQueueStateReworkRequired
 		e.Reasons = append(e.Reasons, reviewQueueReworkReason(gating))
 	}

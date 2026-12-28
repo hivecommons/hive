@@ -49,7 +49,8 @@ func TestDockerfileInstallsPiCLI(t *testing.T) {
 	}
 	text := string(body)
 	for _, want := range []string{
-		"ARG PI_VERSION=", "@earendil-works/pi-coding-agent@${PI_VERSION}",
+		// pi installs from the committed lockfile, not a fresh resolution.
+		"ARG PI_VERSION=", "npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi",
 		// The Kiro API-key provider ships pinned and loads via piLaunchCmd.
 		"ARG PI_KIRO_API_VERSION=", "\"pi-kiro-api@${PI_KIRO_API_VERSION}\"",
 	} {

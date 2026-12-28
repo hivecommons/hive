@@ -144,17 +144,27 @@ func TestCopyAdmissionPolicyEnforcesForAnyHiveServiceAccount(t *testing.T) {
 		t.Errorf("binding namespaceSelector = %+v, want %s Exists", sel, hiveSALabel)
 	}
 
-	// The service account is derived from the namespace and its label, and
-	// every validation applies only to requests from it.
-	var user string
+	// The service account is derived from the namespace hive runs in (the
+	// annotated namespace when the kick Jobs run elsewhere, #27248, this
+	// namespace otherwise) and the namespace label, and every validation
+	// applies only to requests from it.
+	var user, hiveNS string
 	for _, v := range policy.Spec.Variables {
-		if v.Name == "hiveUser" {
+		switch v.Name {
+		case "hiveUser":
 			user = v.Expression
+		case "hiveNamespace":
+			hiveNS = v.Expression
 		}
 	}
-	for _, want := range []string{"namespaceObject.metadata.name", "namespaceObject.metadata.labels['" + hiveSALabel + "']"} {
+	for _, want := range []string{"variables.hiveNamespace", "namespaceObject.metadata.labels['" + hiveSALabel + "']"} {
 		if !strings.Contains(user, want) {
 			t.Errorf("hiveUser = %q, want it built from %s", user, want)
+		}
+	}
+	for _, want := range []string{"variables.annotatedHiveNamespace", "namespaceObject.metadata.name"} {
+		if !strings.Contains(hiveNS, want) {
+			t.Errorf("hiveNamespace = %q, want the annotated hive namespace with a fallback to %s", hiveNS, want)
 		}
 	}
 	if len(policy.Spec.Validations) == 0 {

@@ -133,17 +133,17 @@ type selfPod struct {
 // resolveRelays builds the relay plan, or nil when relays are switched off.
 // Hive's own pod is read only when the image or the uid is not configured.
 // With no relay_image the small relay image is used when it is known.
-func (l *Launcher) resolveRelays(ctx context.Context, ns string) (*relayPlan, error) {
-	return l.resolveImagePlan(ctx, ns, true)
+func (l *Launcher) resolveRelays(ctx context.Context) (*relayPlan, error) {
+	return l.resolveImagePlan(ctx, true)
 }
 
 // resolveHiveImagePlan is resolveRelays for an init container that needs the
 // full hive image (the copy transport's crux), never the small relay image.
-func (l *Launcher) resolveHiveImagePlan(ctx context.Context, ns string) (*relayPlan, error) {
-	return l.resolveImagePlan(ctx, ns, false)
+func (l *Launcher) resolveHiveImagePlan(ctx context.Context) (*relayPlan, error) {
+	return l.resolveImagePlan(ctx, false)
 }
 
-func (l *Launcher) resolveImagePlan(ctx context.Context, ns string, relaysOnly bool) (*relayPlan, error) {
+func (l *Launcher) resolveImagePlan(ctx context.Context, relaysOnly bool) (*relayPlan, error) {
 	image := strings.TrimSpace(l.Options.RelayImage)
 	if image == RelayImageNone {
 		return nil, nil
@@ -155,7 +155,7 @@ func (l *Launcher) resolveImagePlan(ctx context.Context, ns string, relaysOnly b
 	if image != "" && plan.runAsUser != nil {
 		return plan, nil
 	}
-	pod, err := l.selfPod(ctx, ns)
+	pod, err := l.selfPod(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("kubejob: reading hive's own pod to supply the sandbox relays (%s): %w; set job.relay_image and job.relay_run_as_user, or job.relay_image: %s to skip the relays", strings.Join(sandbox.RelayNames, ", "), err, RelayImageNone)
 	}
@@ -182,9 +182,13 @@ func (l *Launcher) resolveImagePlan(ctx context.Context, ns string, relaysOnly b
 	return plan, nil
 }
 
-func (l *Launcher) selfPod(ctx context.Context, ns string) (selfPod, error) {
+func (l *Launcher) selfPod(ctx context.Context) (selfPod, error) {
 	var pod selfPod
 	name, err := l.podName()
+	if err != nil {
+		return pod, err
+	}
+	ns, err := l.hiveNamespace()
 	if err != nil {
 		return pod, err
 	}

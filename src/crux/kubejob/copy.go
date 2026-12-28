@@ -152,6 +152,12 @@ type copyPlan struct {
 	token              string
 	hiveLabels         map[string]string
 	workspaceSizeLimit string
+	// hiveNS is hive's own namespace and jobNS the one the Job runs in
+	// (#27248). They differ when the operator points Jobs at a namespace of
+	// their own; the bridge ingress rule then also names hive's namespace,
+	// because a podSelector selects pods in the policy's namespace only.
+	hiveNS string
+	jobNS  string
 }
 
 // resolveCopy builds the copy plan: the image that supplies crux, a fresh
@@ -160,7 +166,7 @@ func (l *Launcher) resolveCopy(ctx context.Context, ns string, spec sandbox.Laun
 	if len(spec.Command) == 0 {
 		return nil, errors.New("kubejob: workspace_transport: copy needs an explicit command to run behind the job bridge; this launch has none")
 	}
-	image, err := l.resolveHiveImagePlan(ctx, ns)
+	image, err := l.resolveHiveImagePlan(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +186,7 @@ func (l *Launcher) resolveCopy(ctx context.Context, ns string, spec sandbox.Laun
 	}
 	// Hive's own pod labels select the only ingress the bridge port admits,
 	// whatever the network mode: the token alone must not be the only gate.
-	pod, err := l.selfPod(ctx, ns)
+	pod, err := l.selfPod(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("kubejob: workspace_transport: copy reads hive's own pod labels to admit it to the job bridge: %w", err)
 	}
@@ -191,6 +197,10 @@ func (l *Launcher) resolveCopy(ctx context.Context, ns string, spec sandbox.Laun
 		return nil, err
 	}
 	plan.hiveLabels = pod.Metadata.Labels
+	plan.jobNS = ns
+	if hiveNS, err := l.hiveNamespace(); err == nil {
+		plan.hiveNS = hiveNS
+	}
 	return plan, nil
 }
 
@@ -274,14 +284,22 @@ func (p *copyPlan) initContainer() map[string]any {
 }
 
 // allowBridgeIngress admits hive's own pod to the bridge port through the
-// deny-all policy; egress stays denied.
+// deny-all policy; egress stays denied. A podSelector selects pods in the
+// policy's own namespace, so when the Job runs in another namespace than
+// hive's pod (#27248) the rule also names hive's namespace.
 func (p *copyPlan) allowBridgeIngress(policy map[string]any) {
 	spec, _ := policy["spec"].(map[string]any)
 	if spec == nil || len(p.hiveLabels) == 0 {
 		return
 	}
+	from := map[string]any{"podSelector": map[string]any{"matchLabels": p.hiveLabels}}
+	if p.hiveNS != "" && p.hiveNS != p.jobNS {
+		from["namespaceSelector"] = map[string]any{
+			"matchLabels": map[string]string{"kubernetes.io/metadata.name": p.hiveNS},
+		}
+	}
 	spec["ingress"] = []map[string]any{{
-		"from":  []map[string]any{{"podSelector": map[string]any{"matchLabels": p.hiveLabels}}},
+		"from":  []map[string]any{from},
 		"ports": []map[string]any{{"protocol": "TCP", "port": substratebridge.DefaultPort}},
 	}}
 }

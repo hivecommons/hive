@@ -856,7 +856,7 @@ func (c *Engine) nudgeParkedIssueReason(ctx context.Context, obs stageObservatio
 	if len(issues) == 0 {
 		return "", nil
 	}
-	return c.referencedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, issues, closing, sync.OnceValues(func() (string, bool) {
+	return c.referencedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, issues, closing, map[int]bool{}, sync.OnceValues(func() (string, bool) {
 		return c.humanDecisionForHead(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
 	}))
 }

@@ -2,6 +2,7 @@ package crux
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -53,6 +54,33 @@ const (
 	// between it and the hive.
 	UserSessionPublishKindFeature = "feature"
 )
+
+// UserSessionWorkflowConfirmation is the set of changes the owner must
+// approve in the HTTP request, never in the session's hand-over file. The
+// hive recomputes it from the private bundle on every attempt (#27675).
+type UserSessionWorkflowConfirmation struct {
+	Commit string   `json:"commit"`
+	Files  []string `json:"files"`
+}
+
+func (c *UserSessionWorkflowConfirmation) Error() string {
+	if len(c.Files) == 0 {
+		return "the branch changed while you were reviewing it, so open Publish spec again"
+	}
+	return "confirm the workflow files before publishing, since this push can start a workflow run before review"
+}
+
+// RequireConfirmation refuses an absent or stale approval, including when
+// the head or the set of outgoing files changed while the owner was deciding.
+func (c *UserSessionWorkflowConfirmation) RequireConfirmation(confirmed *UserSessionWorkflowConfirmation) error {
+	if confirmed == nil && len(c.Files) == 0 {
+		return nil
+	}
+	if confirmed == nil || confirmed.Commit != c.Commit || !slices.Equal(confirmed.Files, c.Files) {
+		return c
+	}
+	return nil
+}
 
 // The token tiers a session branch push can use.
 const (

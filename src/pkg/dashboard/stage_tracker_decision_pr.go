@@ -94,6 +94,10 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	personPRBase := lower == "person-pr-base"
 	emptyDiff := lower == "empty-diff"
 
+	// The hive signed a commit on someone else's PR, and could not hand the
+	// fix to its author or clear it by adopting (hivecommons/hive#27633).
+	hiveSignoff := lower == stagelabels.LaneReasonHiveSignoffAttribution || (adoptionStalled && strings.EqualFold(adoptionLane, stagelabels.LaneReasonHiveSignoffAttribution))
+
 	// WHAT it is waiting on: the question, most specific source first. A
 	// reviewer's own question is quoted verbatim — it is the text the
 	// hive's "Needs a decision" comment on the PR prints after "reviewer
@@ -209,6 +213,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		// row must not ask a person to do what the hive now does.
 		d.AskedBy = decisionAskedByLane
 		d.Question = "The hive could not finish this fork PR on the branch its author pushed, so it is taking the work over: a hive PR on a base branch carries the author's commits and the fix, and this one closes as superseded. Give direction for that work, or close it?"
+	case hiveSignoff:
+		d.Question = hiveSignedCommitsAre(it.hiveSignedCommits) + " signed by the hive's bot, so squashing this PR would put the bot's sign-off under the author's name. Approve this head so the hive can land it with a merge commit, merge it yourself with a merge commit (not squash), or close it? If this repo only allows squash merges, someone first has to re-sign that work as their own; the hive's note on the PR has the steps."
 	case adoptionStalled:
 		d.Question = "The hive took this PR over but could not move it (" + decisionPlainReason(adoptionLane) + "). Give direction, or close it?"
 		if adoptionLane == stagelabels.AdoptBlockedForkRehomeRefused {
@@ -300,6 +306,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	case reviewRefused:
 		d.Blocker = "Branch protection refused the hive's merge until someone with write access approves this head on GitHub (or the reviewer who requested changes clears that review). Once GitHub's rule is met the hive merges or queues it on its next pass; it also tries again every " +
 			strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes."
+	case hiveSignoff:
+		d.Blocker = "The hive will not squash-merge a commit that carries its own sign-off under another person's name. Nothing is wrong with the change itself, and its review continues."
 	case laneRule:
 		d.Blocker = "The hive never merges this by itself. After approval, a maintainer merges."
 	case forkGuarded:

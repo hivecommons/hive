@@ -100,6 +100,15 @@ type SandboxJobConfig struct {
 	// installs the cluster-scoped policy for the operator, so requiring it
 	// would refuse every Job kick of an existing hive after an upgrade.
 	AdmissionPolicy string `yaml:"admission_policy,omitempty" json:"admission_policy,omitempty"`
+	// Namespace is where kick Jobs run (#27248): their pods, the copy
+	// transport's Secret and NetworkPolicy, the boot sweep and the admission
+	// probes all land there, so it can hold only kick pods and enforce a
+	// stricter Pod Security level than the spoke namespace. Empty runs them
+	// in hive's own namespace, as before. Read from agent_sandbox.job only,
+	// like the Job listeners: the Role, the admission-policy annotations and
+	// the claims a Jobs namespace needs are cluster setup, not a per-agent
+	// choice, so a per-agent block cannot set it.
+	Namespace string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
 }
 
 // Values of SandboxJobConfig.AdmissionPolicy.
@@ -150,6 +159,25 @@ var runtimeClassName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 // maxRuntimeClassNameLen is the DNS-1123 subdomain length limit.
 const maxRuntimeClassNameLen = 253
 
+// namespaceName is a Kubernetes namespace name (a DNS-1123 label).
+var namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+// maxNamespaceNameLen is the DNS-1123 label length limit.
+const maxNamespaceNameLen = 63
+
+// ValidateSandboxJobNamespace rejects a job.namespace that is not a
+// Kubernetes namespace name; empty is valid and means hive's own namespace.
+func ValidateSandboxJobNamespace(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	if len(name) > maxNamespaceNameLen || !namespaceName.MatchString(name) {
+		return fmt.Errorf("job.namespace must be a Kubernetes namespace name such as hive-jobs, got %q", name)
+	}
+	return nil
+}
+
 // EffectiveRuntimeClassName is SandboxJobRuntimeClassEnv when getenv returns
 // a non-empty value for it, else RuntimeClassName; both trimmed.
 func (j SandboxJobConfig) EffectiveRuntimeClassName(getenv func(string) string) string {
@@ -185,8 +213,9 @@ var sizeQuantity = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|
 // ValidateSandboxJobTransport rejects a workspace_transport other than
 // "claim" or "copy" (a typo such as "Copy" would otherwise read as the claim
 // transport and fail only when a kick runs), a workspace_size_limit that is
-// not a quantity, an admission_policy other than "require" or "warn" and a
-// runtime_class_name that is not an object name.
+// not a quantity, an admission_policy other than "require" or "warn", a
+// runtime_class_name that is not an object name and a namespace that is not
+// a namespace name.
 func ValidateSandboxJobTransport(job *SandboxJobConfig) error {
 	if job == nil {
 		return nil
@@ -203,6 +232,9 @@ func ValidateSandboxJobTransport(job *SandboxJobConfig) error {
 	case "", SandboxJobAdmissionRequire, SandboxJobAdmissionWarn:
 	default:
 		return fmt.Errorf("job.admission_policy must be %q or %q, got %q", SandboxJobAdmissionRequire, SandboxJobAdmissionWarn, job.AdmissionPolicy)
+	}
+	if err := ValidateSandboxJobNamespace(job.Namespace); err != nil {
+		return err
 	}
 	return ValidateRuntimeClassName(job.RuntimeClassName)
 }
@@ -246,6 +278,10 @@ func (a *AgentConfig) SandboxJob(global AgentSandboxConfig) SandboxJobConfig {
 	out.PodAnnotations = mergeSandboxPodMetadata(g.PodAnnotations, out.PodAnnotations)
 	// The Job listeners are hive-wide: a per-agent block cannot enable them.
 	out.GitHubReadProxy, out.InferenceProxy = g.GitHubReadProxy, g.InferenceProxy
+	// So is the Jobs' namespace (#27248): the Role, the admission-policy
+	// annotations and the claims a namespace needs are cluster setup, not a
+	// per-agent choice.
+	out.Namespace = g.Namespace
 	if strings.TrimSpace(out.WorkspaceClaim) == "" {
 		out.WorkspaceClaim = g.WorkspaceClaim
 	}

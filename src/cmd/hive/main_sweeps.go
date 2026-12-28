@@ -3460,11 +3460,11 @@ func reviewMergeReady(pr github.PullRequest) bool {
 
 // reviewCIFailing reports a PR head whose gating CI is definitely red, with
 // the failing check names for the rework reason. It uses the same predicate
-// the dashboard band and the review queue payload use
-// (github.PullRequest.HasFailingGatingCheck), so a non-required,
+// the review queue payload uses
+// (github.PullRequest.ReviewBlockingChecks), so a non-required,
 // continue-on-error or "(report only)" check never sends a head to rework.
 func reviewCIFailing(pr github.PullRequest) (bool, []string) {
-	checks := pr.FailingGatingChecks()
+	checks := pr.ReviewBlockingChecks()
 	return len(checks) > 0, checks
 }
 

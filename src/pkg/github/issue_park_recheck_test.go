@@ -414,7 +414,7 @@ func prAdoptedCopyIssue(closedBy string) *parkFake {
 	return f
 }
 
-const parkCopyHint = "If the closing note quoted above settles the question, a maintainer can reply `/fixed` to close this issue as completed, or `/hive decision <your instructions>` to un-park it."
+const parkCopyHint = "If the closing note quoted above settles the question, a maintainer can reply `/hive close` to close this issue as completed, or `/hive note <your instructions>` to un-park it."
 
 func TestParkRecheckFollowsAdoptedCopyClosingNote(t *testing.T) {
 	f := prAdoptedCopyIssue("hanthor")
