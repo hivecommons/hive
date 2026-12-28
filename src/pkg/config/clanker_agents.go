@@ -297,7 +297,7 @@ func (c *Config) ClankerAgentOrphans() ClankerAgentOrphans {
 		return out
 	}
 	seen := map[string]bool{}
-	for _, raw := range c.Hub.ClankerAgentRoles {
+	for _, raw := range c.HubView().ClankerAgentRoles {
 		role := normalizeClankerRole(raw)
 		if seen[role] || !c.clankerRoleOrphaned(role) {
 			continue
@@ -306,7 +306,7 @@ func (c *Config) ClankerAgentOrphans() ClankerAgentOrphans {
 		out.Roles = append(out.Roles, role)
 	}
 	sort.Strings(out.Roles)
-	for _, grant := range c.Hub.ClankerAgentGrants {
+	for _, grant := range c.HubView().ClankerAgentGrants {
 		if !c.clankerRoleOrphaned(grant.Role) {
 			continue
 		}
@@ -337,7 +337,7 @@ func (c *Config) ClankerAgentAllowedOnHive(login, role string) (bool, string) {
 	if role != "" && !ClankerRoleNeverRunnable(role) && c.clankerRoleOrphaned(role) {
 		return false, fmt.Sprintf("agent role %q is not configured on this hive (its agent was removed or never added); a Clanker cannot run it until an agent of that name or role exists", role)
 	}
-	return c.Hub.ClankerAgentAllowed(login, role)
+	return c.HubView().ClankerAgentAllowed(login, role)
 }
 
 // NormalizeClankerAgentSettings trims and lower-cases the two persisted lists
@@ -369,7 +369,7 @@ func (c *Config) ValidateClankerAgentSettings(roles []string, grants []ClankerAg
 // on load the values are normalized first, so the same input a PUT refuses
 // still loads.
 func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAgentGrant, strict bool) error {
-	stored := c.Hub.ClankerAgentRoleSet()
+	stored := c.HubView().ClankerAgentRoleSet()
 	for _, raw := range roles {
 		role := normalizeClankerRole(raw)
 		if role == "" {
@@ -409,7 +409,7 @@ func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAg
 		}
 		// A NEW grant for a role whose agent is gone could never take effect;
 		// one that is already stored is an orphan and is carried, as above.
-		if strict && c.clankerRoleOrphaned(role) && !c.Hub.HasClankerAgentGrant(grant.Login, role) {
+		if strict && c.clankerRoleOrphaned(role) && !c.HubView().HasClankerAgentGrant(grant.Login, role) {
 			return fmt.Errorf("hub.clanker_agent_grants: %q grants role %q, which is not a configured agent role", grant.Login, role)
 		}
 		// 0 is the documented "no cap" value, so only a negative is invalid.
@@ -431,6 +431,6 @@ func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAg
 // admits nobody, and failing the load over it would take the whole hive down
 // because one agent was deleted.
 func (c *Config) validateClankerAgents() error {
-	c.Hub.NormalizeClankerAgentSettings()
-	return c.validateClankerAgentSettings(c.Hub.ClankerAgentRoles, c.Hub.ClankerAgentGrants, false)
+	c.UpdateHub(func(h *HubConfig) { h.NormalizeClankerAgentSettings() })
+	return c.validateClankerAgentSettings(c.HubView().ClankerAgentRoles, c.HubView().ClankerAgentGrants, false)
 }

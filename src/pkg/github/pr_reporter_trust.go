@@ -10,6 +10,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -438,8 +439,15 @@ func (c *Client) reconcileReporterTrustSignal(ctx context.Context, repo string, 
 						return labels, reason
 					}
 				}
-				if err := c.AddLabels(ctx, repo, pr.GetNumber(), []string{issueNeedsHumanLabel}); err == nil { // writeback:gated
-					labels = append(labels, issueNeedsHumanLabel)
+				// A reporter-trust hold is the outside-contributor ask
+				// (hivecommons/hive#27691).
+				if parkCtx, _, asks := c.ParkForPerson(ctx, repo, pr.GetNumber(), ParkIntent{
+					Producer: "reporter-trust-pr",
+					Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, AuthorHold: true},
+				}); asks {
+					if err := c.AddLabels(parkCtx, repo, pr.GetNumber(), []string{issueNeedsHumanLabel}); err == nil { // writeback:gated
+						labels = append(labels, issueNeedsHumanLabel)
+					}
 				}
 			}
 			return labels, reason

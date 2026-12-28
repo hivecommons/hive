@@ -1461,6 +1461,8 @@ func (c *Client) removeIssueLabel(ctx context.Context, owner, repo string, numbe
 		}
 		return fmt.Errorf("removing %s from %s/%s#%d: %w", label, owner, repo, number, err)
 	}
+	// A person's answer lifts the park; the stuck record goes with it.
+	c.liftStuckWith(ctx, owner+"/"+repo, number, label)
 	return nil
 }
 
@@ -2581,6 +2583,9 @@ func (c *Client) recordNoAgentWorkDecision(ctx context.Context, displayRepo, own
 		}
 	}
 	if !hasIssueNeedsHumanLabel(labels) {
+		// A maintainer's own command: their hold, not the hive's question
+		// (PersonParkContext, hivecommons/hive#27691).
+		ctx = PersonParkContext(ctx)
 		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{issueNeedsHumanLabel}); err != nil { // writeback:solicited follows a maintainer's `/hive decision` command
 			return false, fmt.Errorf("adding %s to %s/%s#%d: %w", issueNeedsHumanLabel, owner, repo, number, err)
 		}

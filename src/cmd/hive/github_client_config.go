@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/crux"
 	cruxconfig "github.com/hivecommons/hive/crux/config"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/attention"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/beads"
@@ -22,6 +24,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/mergelane"
+	"github.com/hivecommons/hive/pkg/notify"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -163,6 +166,15 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// one process-wide write-back gate (pkg/writeback); a rebuilt client
 	// must inherit it or the sweeps regress to ungated.
 	client.SetWritebackGate(b.writebackGate())
+	// The one rule for asking a person (hivecommons/hive#27691): a label that
+	// parks an item on a person is written only through the park gate. The
+	// closures read b.cfg at call time so a config reload takes effect.
+	client.SetOneRule(github.OneRuleHooks{
+		Mode:     func() string { return b.cfg.Decisions.OneRuleMode() },
+		Settings: func() askpolicy.Settings { return b.cfg.Decisions.OneRuleSettings() },
+		Audit:    b.recordWriteAudit,
+		Stuck:    b.notifyStuck,
+	})
 	client.SetAttention(b.cfg.HiveID, func() attention.Config { return b.cfg.GitHub.Attention })
 	client.SetSentinelAlertLabel(b.cfg.Sentinel.LabelOrDefault())
 	// Evaluated heads persist so a restart or rebuild neither re-diffs every
@@ -276,7 +288,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Un-parking removes the configured already-done label; read live so a
 	// dashboard edit applies without a rebuild.
 	client.SetAlreadyDoneLabelFunc(func() string {
-		return b.cfg.Hub.ContributeAlreadyDoneLabelOrDefault()
+		return b.cfg.HubView().ContributeAlreadyDoneLabelOrDefault()
 	})
 	// Hive-authored superseded PR auto-close (hivecommons/hive#14965):
 	// governor.auto_close_superseded gates it, the repo's ACMM level must
@@ -321,6 +333,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 		releaseLabelClaim = nil
 	}
 	client.SetHumanClaimLabelHooks(recordLabelClaim, releaseLabelClaim)
+	client.SetHumanClaimWithdrawn(humanClaimWithdrawn(func() *claims.Ledger { return b.issueClaims }, b.cfg))
 	// The ledger is the atomic guard for a `claim` request: two autoscaled
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).
@@ -887,6 +900,24 @@ func recordPRTerminalObservedAudit(audit prTerminalAuditRecorder, org string, ob
 // write: the GitHub client's attribution trail and the forge push relay
 // (#19960) both record here, so repo and target land as first-class audit
 // fields and the same entries feed the lifecycle timeline and the agent card.
+// stuckAlertSeverity is the severity of the alert raised when an item enters
+// the stuck state: the hive's own failure, so it is shown, not paged.
+const stuckAlertSeverity = "warning"
+
+// notifyStuck tells the owner once that an item entered the stuck state
+// (hivecommons/hive#27691): a dashboard alert and the configured
+// notification. The park gate calls it once per item, not once per pass.
+func (b *boot) notifyStuck(repo string, number int, stuck askpolicy.Stuck) {
+	ref := repo + "#" + strconv.Itoa(number)
+	message := ref + " is stuck: the hive ran out of automatic steps. " + stuck.Line()
+	if b.dashSrv != nil {
+		b.dashSrv.AddSystemAlert("one-rule-stuck:"+strings.ToLower(ref), stuckAlertSeverity, message)
+	}
+	if b.notifier != nil {
+		b.notifier.Send("Hive: an item is stuck", message, notify.PriorityDefault)
+	}
+}
+
 func (b *boot) recordWriteAudit(rec github.AuditRecord) {
 	if b.dashSrv == nil || b.cfg == nil {
 		return

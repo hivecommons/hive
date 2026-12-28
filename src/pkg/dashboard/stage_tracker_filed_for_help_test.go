@@ -92,6 +92,8 @@ func scannerOnlyHiveConfig(releaseAfter string) *config.Config {
 // (filed-for-help) and reaches Waiting on you.
 func TestStageTrackerFiledForHelpUnclaimableOnScannerOnlyHive(t *testing.T) {
 	cfg := scannerOnlyHiveConfig("")
+	// Covers the derivation upstream of the one rule (upstreamOfTheOneRule).
+	cfg.Decisions.OneRule = &config.OneRuleConfig{Mode: config.OneRuleModeOff}
 	status := &StatusPayload{
 		HiveID:          "wild-mole",
 		ContributorPool: &ContributorPoolStatus{},
@@ -228,6 +230,8 @@ func TestStageTrackerFiledForHelpClaimableVariantsStayActionable(t *testing.T) {
 
 func TestStageTrackerFiledForHelpSuspendedContributorsStillNeedsHuman(t *testing.T) {
 	cfg := scannerOnlyHiveConfig("")
+	// Covers the derivation upstream of the one rule (upstreamOfTheOneRule).
+	cfg.Decisions.OneRule = &config.OneRuleConfig{Mode: config.OneRuleModeOff}
 	cfg.Hub.ContributeSuspended = true
 	status := &StatusPayload{
 		ContributorPool: &ContributorPoolStatus{Registered: 3, Online: 1},

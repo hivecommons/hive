@@ -64,10 +64,10 @@ type clankerLaneNoProgress struct {
 // hub.clanker_lane_no_progress_cap, default
 // config.DefaultClankerLaneNoProgressCap when unset or not positive.
 func clankerLaneNoProgressCapFromConfig(cfg *config.Config) int {
-	if cfg == nil || cfg.Hub.ClankerLaneNoProgressCap <= 0 {
+	if cfg == nil || cfg.HubView().ClankerLaneNoProgressCap <= 0 {
 		return config.DefaultClankerLaneNoProgressCap
 	}
-	return cfg.Hub.ClankerLaneNoProgressCap
+	return cfg.HubView().ClankerLaneNoProgressCap
 }
 
 // noProgressCapValue is the cap applied now: the live source when the server

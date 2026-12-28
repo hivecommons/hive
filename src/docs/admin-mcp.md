@@ -1739,7 +1739,8 @@ refuses any other role.
   (`governor.claims.no_evidence_release_s`, Settings → Features → Work intake &
   issue lifecycle → Release after no work): a duration from `5m` to `24h`, blank
   for the default (30m), or `off`. A saved change applies at once, also to
-  claims already held.
+  claims already held. The one limit bounds every claimant: a relay
+  contributor, a hive agent and a person.
 - `governor.feature_settings` also takes Ask Hive's `askEnabled` (`ask.enabled`)
   and `askMode` (`ask.mode`: `off`, `hub` or `direct`), the controls on
   Settings → Features → Ask Hive. Its preview names turning Ask on (`askEnabled: true`, or `askMode` `hub` or
@@ -1833,6 +1834,10 @@ only.
   `ci_rerun_required_check_report_grace` is a duration (`"0s"` turns the
   missing-check rule off). Turning the re-runs on, or allowing more of them, is
   named as widening. It also covers red runs on another bot's pull request.
+  `{"ci_rerun_before_asking": false}` makes the hive ask the owner again for
+  the steps it otherwise takes itself (re-running cut-off CI, sending a pull
+  request back to be rebased or to get CI green); turning it back on is named
+  as widening.
   The preview does not check that the GitHub App has Actions
   write, which the re-runs need.
 - **Entries you do not name are kept.** The endpoint replaces each list and

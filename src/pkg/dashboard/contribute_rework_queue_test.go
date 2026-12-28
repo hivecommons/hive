@@ -562,6 +562,7 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 func TestContributeReworkTrackerBlockedAdoptionEndToEnd(t *testing.T) {
 	now := time.Date(2026, 12, 14, 16, 45, 0, 0, time.UTC)
 	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, offlinePresence(now.Add(-29*24*time.Hour)))
+	upstreamOfTheOneRule(s)
 	s.rerouteCandidates = func(string) []RerouteCandidate {
 		return []RerouteCandidate{{Login: "other-clanker", Capable: true}}
 	}

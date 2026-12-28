@@ -18,7 +18,9 @@ import (
 // the difference, and this file puts it on the row: the holder's newest
 // comment, commit or pull request the hive has seen, when the holder's relay
 // last reported, and when the hive takes the claim back without a sign of
-// work. Evidence for the board only; it grants and releases nothing.
+// work. A person's claim carries the same structure, because the same rule
+// bounds it (claims_person_quiet.go). Evidence for the board only; it grants
+// and releases nothing.
 
 // stageTrackerClaimedCaption is the caption of a claimed issue before the
 // tracker knows what its holder has shown.
@@ -97,6 +99,9 @@ type claimProgressFacts struct {
 	hasPR bool
 	// window is the no-evidence window, zero when the rule is off.
 	window time.Duration
+	// person: a person holds the claim, not a session. Nobody is asked before
+	// the release.
+	person bool
 }
 
 // claimProgressOf words the facts. Pure.
@@ -134,6 +139,8 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 		if limit != "" {
 			out.Text += "; the hive takes the claim back after " + limit + " without one"
 		}
+	case f.person:
+		out.State, out.Text = claimProgressQuiet, "no comment, commit or pull request from the holder for "+ago(last)+"; the hive is taking the claim back"
 	default:
 		out.State, out.Text = claimProgressQuiet, "no comment, commit or pull request from the holder for "+ago(last)+"; the hive is asking the worker or taking the claim back"
 	}
@@ -165,7 +172,8 @@ func (h *ContributeWSHub) rememberWorkSeen(key string, at time.Time, kind string
 }
 
 // claimSignLookEvery is how often the hive reads a held issue for its
-// holder's newest comment or commit while the holder's session is on it, so
+// holder's newest comment or commit while the holder's session is on it (for a
+// person's claim: while the claim stands), so
 // the row can say "working" before the no-evidence window asks. One timeline
 // read per held issue per interval.
 const claimSignLookEvery = 5 * time.Minute
@@ -193,8 +201,12 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 		since = seen
 	}
 	h.workSignsMu.Unlock()
-	if targets, parked := h.connectionsWorkingClaimItem(c, now); parked || len(targets) == 0 {
-		return
+	// A session's claim is read only while the session is on the item. A
+	// person has no session: their claim is read for as long as it stands.
+	if c.Kind != claims.KindHuman {
+		if targets, parked := h.connectionsWorkingClaimItem(c, now); parked || len(targets) == 0 {
+			return
+		}
 	}
 	h.workSignsMu.Lock()
 	if h.workLooked == nil {
@@ -216,10 +228,21 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 	}
 }
 
-// claimProgressFor gathers what the hub knows about a contributor's claim
-// without a forge call.
+// claimProgressFor gathers what the hub knows about a contributor's or a
+// person's claim without a forge call.
 func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimProgressFacts {
-	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: h.claimNoEvidenceWindow(), hasPR: h.claimWorkEvidence(c)}
+	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: h.claimNoEvidenceWindow(), hasPR: h.claimWorkEvidence(c), person: c.Kind == claims.KindHuman}
+	if f.person {
+		if !h.personClaimRuleApplies(c) {
+			f.window = 0 // the rule leaves this claim alone, so no release time is promised
+		}
+		// The window counts from when the rule first applied, where the claim
+		// is older, and an open pull request of the claimant's keeps the claim.
+		if since := h.claimsLedger().PersonRuleStarted(); !since.IsZero() {
+			f.claimedAt = personClaimClock(c, since)
+		}
+		f.hasPR = f.hasPR || h.personPRBehind(c, now)
+	}
 	h.workSignsMu.Lock()
 	seen := h.workSeen[workSignKey(c)]
 	f.sign, f.signKind = seen.at, seen.kind
@@ -236,14 +259,14 @@ func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimP
 }
 
 // stageTrackerApplyClaimProgress sets `work.claim` on an issue a contributor's
-// session holds with no pull request, and makes the caption and the stage
-// actor say what the holder has shown instead of "work is about to start".
+// session or a person holds with no pull request, and makes the caption and the
+// stage actor say what the holder has shown instead of "work is about to start".
 func (s *Server) stageTrackerApplyClaimProgress(it *StageTrackerItem, now time.Time) {
 	if s == nil || s.contributeHub == nil || it == nil || it.Work == nil || it.Kind != "issue" || it.Stage != stagelabels.Claimed.Number() {
 		return
 	}
 	c := s.stageTrackerLedgerClaim(it.Repo, it.Number)
-	if c == nil || c.Kind != claims.KindContributor || c.HolderID == "" {
+	if c == nil || !(c.Kind == claims.KindContributor && c.HolderID != "" || c.Kind == claims.KindHuman && c.Holder != "") {
 		return
 	}
 	stageTrackerSetClaimProgress(it, claimProgressOf(s.contributeHub.claimProgressFor(*c, now), now))

@@ -106,6 +106,12 @@ func (c *Client) rollbackOperatorDecision(ctx context.Context, repo string, numb
 		}
 	}
 	if len(restore) > 0 {
+		// The park stood before this attempt: putting it back re-spells it and
+		// is not a new park, so the one rule's gate must let `needs-human`
+		// through (MigrationParkContext, hivecommons/hive#27691). Without the
+		// grant the label is dropped and a failed decision leaves the issue
+		// un-parked.
+		ctx = MigrationParkContext(ctx)
 		if err := c.AddLabels(ctx, repo, number, restore); err != nil { // writeback:solicited rollback of the operator's decision
 			cause = fmt.Errorf("%w; restoring parking labels: %v", cause, err)
 		}

@@ -248,7 +248,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 	}
 	scope := acknowledgedRepoScope(c)
-	held := queueHoldSet(cfg.Hub.ContributeQueueHold)
+	held := queueHoldSet(cfg.HubView().ContributeQueueHold)
 	takeover := s.laneConfig().Contribute.ReworkTakeoverEnabled()
 	store := h.stageStoreOrShared()
 	accessReads, handouts := 0, 0
@@ -280,7 +280,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[filterReworkClaimed]++
 			continue
 		}
-		if config.RepoMatchesAny(repo, row.Repo, cfg.Hub.DisabledRepos) {
+		if config.RepoMatchesAny(repo, row.Repo, cfg.HubView().DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++
 			continue
 		}

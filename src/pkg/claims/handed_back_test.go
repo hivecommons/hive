@@ -27,3 +27,59 @@ func TestHandedBackSurvivesARestartAndYieldsToANewSignal(t *testing.T) {
 		t.Fatal("a newer signal, another person or a worker's claim was treated as released")
 	}
 }
+
+// A release decided on what the issue showed at a given moment withdraws only
+// the signals made before it: a `/claim` posted while the release was under
+// way is a new claim.
+func TestHandedBackAtLeavesALaterSignalStanding(t *testing.T) {
+	l, err := New(filepath.Join(t.TempDir(), "claims.json"), DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided := time.Now().Add(-time.Minute)
+	l.NoteHandedBackAt(Claim{Repo: "acme/repo", Issue: 3, Holder: "alice", Kind: KindHuman}, decided)
+	if !l.HandedBackSince("acme/repo", 3, "alice", decided.Add(-time.Hour)) {
+		t.Fatal("the signal the release was decided on still claims the issue")
+	}
+	if l.HandedBackSince("acme/repo", 3, "alice", decided.Add(10*time.Second)) {
+		t.Fatal("a /claim posted after the release was decided was withdrawn with the old one")
+	}
+	// A moment that has not come yet is read as now.
+	l.NoteHandedBackAt(Claim{Repo: "acme/repo", Issue: 5, Holder: "alice", Kind: KindHuman}, time.Now().Add(time.Hour))
+	if l.HandedBackSince("acme/repo", 5, "alice", time.Now().Add(time.Minute)) {
+		t.Fatal("a release dated in the future withdraws signals that are not made yet")
+	}
+}
+
+// When the no-evidence rule first judged a person's claim is recorded once,
+// survives a restart, and is forgotten while the rule is off.
+func TestPersonRuleStartIsRecordedOnceAndSurvivesARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claims.json")
+	l, err := New(path, DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.PersonRuleStarted().IsZero() {
+		t.Fatal("a new ledger already has a rule start")
+	}
+	first := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if got := l.PersonRuleStart(first); !got.Equal(first) {
+		t.Fatalf("first start = %v, want %v", got, first)
+	}
+	if got := l.PersonRuleStart(first.Add(time.Hour)); !got.Equal(first) {
+		t.Fatalf("a later pass moved the start to %v", got)
+	}
+	if l, err = New(path, DefaultPolicy(), Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.PersonRuleStarted(); !got.Equal(first) {
+		t.Fatalf("after a restart the start = %v, want %v", got, first)
+	}
+	l.ClearPersonRuleStart()
+	if l, err = New(path, DefaultPolicy(), Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	if !l.PersonRuleStarted().IsZero() {
+		t.Fatal("the start was not forgotten")
+	}
+}
