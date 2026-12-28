@@ -1357,8 +1357,10 @@ the worker may not make, and on an issue `no_work_needed <why>`,
 `blocked <owner/repo>#<n> <why>` when it waits for that open item, or
 `blocked <why>` — the same words `bin/scanner-worker.sh` reports), and the hub
 release carries that
-outcome. The hive verifies a superseded report against the forge and
-withholds the head from the fix lanes, so the row is not re-offered — to
+outcome. A turn that finishes a complete draft without a push (it adds the
+missing description and marks the draft ready) writes nothing to that file: the
+ready pull request is its result. The hive verifies a superseded report against
+the forge and withholds the head from the fix lanes, so the row is not re-offered — to
 another worker, or back to the same one on its next poll — for another full
 turn over work already judged done.
 

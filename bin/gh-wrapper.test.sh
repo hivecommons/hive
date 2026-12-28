@@ -57,6 +57,17 @@ fi
 # `gh pr view … --json author|body`: the PR's author login and current body,
 # for the own-PR checks on the edit path.
 if [[ "${1:-}" = "pr" && "${2:-}" = "view" ]]; then
+  # The `gh pr ready` check: run its real --jq program over the fixture.
+  if [[ "$*" == *isDraft* ]]; then
+    [[ -n "${MOCK_GH_PR_JSON:-}" ]] || exit 1
+    _jq=""
+    while [[ $# -gt 0 ]]; do
+      [[ "$1" = "--jq" ]] && _jq="$2"
+      shift
+    done
+    printf '%s' "$MOCK_GH_PR_JSON" | jq -r "$_jq"
+    exit
+  fi
   for _a in "$@"; do
     case "$_a" in
       author) echo "${MOCK_GH_PR_AUTHOR:-}"; exit 0 ;;
@@ -990,6 +1001,86 @@ else
   _body_fail "pr create --fill with no body flag is not refused" "rc=${CAPTURE_RC} stderr: $(cat "${CAPTURE_DIR}/stderr")"
 fi
 CAPTURE_EXTRA_ENV=()
+
+# ── `gh pr ready` only on a draft that is the hive's to finish (#27622) ──
+# Marking a draft ready puts it on the merge path. A worker may do that to its
+# own login's draft and to nobody else's; a held, draft-first or fact-checked
+# draft stays a draft.
+_draft_json() { # [jq edit]
+  jq -nc '{number: 9, url: "https://github.com/test/repo/pull/9", state: "OPEN",
+    isDraft: true, author: {login: "someone", is_bot: false},
+    labels: [{name: "do-not-merge/work-in-progress"}, {name: "size/S"}],
+    body: "Fixes #7\n\n-- hive: backend=claude model=m", comments: [], reviews: []}
+    | '"${1:-.}"
+}
+READY_NO_TASK="${WORK_DIR}/no-such-task.json"
+_ready_run() { # <task file> <jq edit> [gh args...]
+  local task="$1" edit="$2"
+  shift 2
+  [[ $# -gt 0 ]] || set -- pr ready 9 --repo test/repo
+  CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${task}" "MOCK_GH_PR_JSON=$(_draft_json "$edit")")
+  _capture_run /dev/null "$@"
+  CAPTURE_EXTRA_ENV=()
+}
+_expect_readied() {
+  local desc="$1"
+  if [[ "$CAPTURE_RC" -eq 0 ]] && _capture_invocation pr ready >/dev/null; then
+    echo "PASS: $desc"
+    PASSED=$((PASSED + 1))
+  else
+    _body_fail "$desc" "rc=${CAPTURE_RC} stderr: $(cat "${CAPTURE_DIR}/stderr")"
+  fi
+}
+# The mock's own login is test-bot[bot]; gh names an App "app/<slug>".
+READY_OWN='.author = {login: "app/test-bot", is_bot: true}'
+READY_APP='.author = {login: "app/some-hive", is_bot: true}'
+
+_ready_run "$READY_NO_TASK" .
+_expect_refused "pr ready leaves another author's draft alone, hive trailer or not" pr_ready_not_owned pr ready
+_ready_run "$READY_NO_TASK" . pr ready -Rtest/repo -- 9
+_expect_refused "pr ready with other argument forms is checked too" pr_ready_not_owned pr ready
+_ready_run "$READY_NO_TASK" . pr --repo test/repo ready 9 --undo --undo=false
+_expect_refused "pr ready --undo=false is checked like pr ready" pr_ready_not_owned pr ready
+_ready_run "$READY_NO_TASK" '.author.login = "test-bot"'
+_expect_refused "a user named like the App's slug is not the App" pr_ready_not_owned pr ready
+_ready_run "$READY_NO_TASK" "$READY_OWN"
+_expect_readied "pr ready goes through for the identity's own draft"
+_ready_run "$READY_NO_TASK" "$READY_APP"
+_expect_refused "another App's draft stays a draft in a contributor image, hive mark or not" pr_ready_not_owned pr ready
+
+# The caller sets HIVE_TASK_FILE and can write the file, so a task that names
+# the draft proves nothing.
+READY_TASK="${WORK_DIR}/ready-task.json"
+printf '%s\n' '{"kind":"issue","repo":"test/repo","number":7,"finish_pr":9}' >"$READY_TASK"
+_ready_run "$READY_TASK" .
+_expect_refused "a task file naming another author's draft does not open it" pr_ready_not_owned pr ready
+_ready_run "$READY_TASK" "$READY_OWN"
+_expect_readied "pr ready goes through for an own draft the task names"
+printf '%s\n' '{"kind":"fix-pr","repo":"test/repo","number":9,"fix_prs":[{"repo":"test/repo","number":9,"reason":"own-draft-idle"}]}' >"$READY_TASK"
+_ready_run "$READY_TASK" .
+_expect_refused "a fix-pr task file does not open another author's draft" pr_ready_not_owned pr ready
+
+for held_label in sentinel-alert needs-human ready-for-review decision-needed hold on-hold hold/review hive-pause/some-hive do-not-merge do-not-merge/hold Do-Not-Merge/Needs-Rebase; do
+  _ready_run "$READY_NO_TASK" "$READY_OWN"' | .labels += [{name: "'"$held_label"'"}]'
+  _expect_refused "an own draft labelled ${held_label} stays a draft" pr_ready_held pr ready
+done
+_ready_run "$READY_NO_TASK" "$READY_OWN"' | .body += "\n\n<!-- hive:draft-first -->"'
+_expect_refused "a draft-first draft stays a draft" pr_ready_held pr ready
+_ready_run "$READY_NO_TASK" "$READY_OWN"' | .reviews = [{body: "ok\n<!-- hive:factcheck round=1 verdict=pass head=0123456 -->"}]'
+_expect_refused "a fact-checked draft stays a draft" pr_ready_held pr ready
+_ready_run "$READY_NO_TASK" "$READY_OWN"' | .comments = [{body: "<!-- hive:factcheck-needs-human -->"}]'
+_expect_refused "a draft the fact-check handed to a person stays a draft" pr_ready_held pr ready
+
+_ready_run "$READY_NO_TASK" '.isDraft = false' pr ready 9 --repo test/repo --undo
+_expect_refused "pr ready --undo leaves another author's pull request alone" pr_ready_not_owned pr ready
+_ready_run "$READY_NO_TASK" "$READY_OWN"' | .isDraft = false | .labels += [{name: "hold"}]' pr ready 9 --repo test/repo --undo
+_expect_readied "pr ready --undo goes through for an own pull request on hold"
+_ready_run "$READY_NO_TASK" . pr ready 9 --repo test/repo --undo
+_expect_readied "pr ready --undo on a draft is left to gh"
+_ready_run "$READY_NO_TASK" '.isDraft = false'
+_expect_readied "pr ready on a pull request that is no draft is left to gh"
+_capture_run /dev/null pr ready 9 --repo test/repo
+_expect_refused "a pull request that cannot be read stays a draft" pr_ready_unverified pr ready
 
 # ── One issue, one pull request: the pre-create cover check (#26157) ──
 # The same issue was worked twice and ended with two open pull requests. A
