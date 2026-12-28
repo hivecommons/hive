@@ -50,8 +50,12 @@ func TestStageTrackerSecuritySignOff(t *testing.T) {
 		if s.Stage != tc.stage || s.Fact != tc.fact || s.SecuritySignOff != tc.security {
 			t.Errorf("%s: %q %q security=%v, want %q %q security=%v", tc.name, s.Stage, s.Fact, s.SecuritySignOff, tc.stage, tc.fact, tc.security)
 		}
-		if s.NeedsDecision && s.Approve != decisionActionApprove {
-			t.Errorf("%s: approve = %q, want %q", tc.name, s.Approve, decisionActionApprove)
+		want := decisionActionApprove
+		if tc.fact == simpleFactRed {
+			want = "" // the approval would clear the flag on a red head
+		}
+		if s.NeedsDecision && s.Approve != want {
+			t.Errorf("%s: approve = %q, want %q", tc.name, s.Approve, want)
 		}
 	}
 }

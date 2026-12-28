@@ -646,6 +646,11 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		}
 	case ready && stageTrackerRowAsks(it, reasons, question, blocked):
 		out.NeedsDecision, out.Why, out.Approve = true, stageTrackerRowWhy(it, question), simpleApproveAction(it, reasons)
+		if stageTrackerSentinelHeld(it) && stageTrackerCIGateBlocksVerb(it, out.Approve) {
+			// The approval would clear the security flag and admit a head with
+			// no green CI. The decision card offers none there either.
+			out.Approve = ""
+		}
 		switch {
 		case pr:
 			out.Stage = simpleStageReview
@@ -706,6 +711,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Fact = simpleFactAsksPerson
 		}
 	}
+	// The review passed, and the row asks only because the security review or
+	// the security check hands the head to a person.
 	out.SecuritySignOff = pr && !terminal && out.NeedsDecision && out.Stage == simpleStageReview && out.Fact == simpleFactPassed &&
 		it.workerFinding == "" && out.Answer == "" && (review.securitySignOff && question != "" || stageTrackerSentinelHeld(it))
 

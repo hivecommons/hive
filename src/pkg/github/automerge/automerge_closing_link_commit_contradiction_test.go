@@ -75,6 +75,31 @@ func TestCommitClosingKeywordContradictsBodyThatLeavesIssueOpen(t *testing.T) {
 	}
 }
 
+// The body only refers to #195, a commit message closes it: the merge would
+// close the issue, so a hold on it stops the merge (hivecommons/hive#27631).
+// Without the commit scan the hold is not this PR's.
+func TestCommitClosingKeywordCountsTheHoldOfAReferencedIssue(t *testing.T) {
+	for _, tc := range []struct {
+		label, want string
+		scan        bool
+	}{
+		{label: "hold", scan: true, want: "linked-issue:hold:#195:hold"},
+		{label: "blocked", scan: true, want: "linked-issue:hold:#195:blocked"},
+		{label: "bug", scan: true},
+		{label: "hold", scan: false},
+	} {
+		front, tick, merges := newCommitContradictionLane(t, "Refs #195\n", tc.scan)
+		front.issues["acme/widget#195"] = linkedIssue{state: "open", labels: []string{tc.label}}
+		wantMerges := 0
+		if tc.want == "" {
+			wantMerges = 1
+		}
+		if reason, err := tick(); err != nil || reason != tc.want || *merges != wantMerges {
+			t.Errorf("%s, scan %v: reason = %q, err = %v, merges = %d; want %q and %d merges", tc.label, tc.scan, reason, err, *merges, tc.want, wantMerges)
+		}
+	}
+}
+
 // A closing keyword in a commit message is the author's own and is kept when
 // the body does not say that issue stays open, and the commits are not
 // compared at all when the commit scan is off.

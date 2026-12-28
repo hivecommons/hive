@@ -197,7 +197,8 @@ func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *g
 			return prstage.FiledForHelpReasonPrefix + mark.Target + ":" + mark.Filer, nil
 		}
 		// Nobody took the target, so the park stands down for it — but the
-		// target's own hold or blocked label still stops the merge. This
+		// target's own hold still stops the merge, and so does its blocked
+		// label unless it waits only on a pull request (labelsHoldingPR). This
 		// gate resolves targets the linked-issue gate never reads (a title
 		// or a plain mention), so without this check the untaken release
 		// would merge the filer's PR over a hold the owner put on the issue
@@ -286,8 +287,10 @@ func labelsHoldingPR(labels []string) []string {
 }
 
 // linkedIssueGate refuses a merge while an open issue in the PR's own repo
-// that the PR body closes is blocked, held or parked, or one it only refers to
-// is parked. The reason
+// that the PR closes is blocked, held or parked, or one it only refers to is
+// parked. A PR closes the issues its body closes, and those its body refers to
+// and a commit message on the head closes (Options.ScanCommitClosingKeywords).
+// The reason
 // (`linked-issue:hold:#N:<label>` / `linked-issue:needs-decision:#N:<label>`)
 // routes the PR to 085 naming the issue and label. It then runs
 // closingKeywordPRGate: a closing keyword that names an open pull request
@@ -371,8 +374,17 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 		}
 	}
 	// Filed-for-help and holds are closing-only; both link types honor parks.
+	// A commit message on the head can close an issue the body only refers to,
+	// so its hold counts as well.
 	referenced := referencedOnlyIssues(pr.GetBody(), fullRepo, closing)
-	if reason, err := c.referencedIssueReason(ctx, owner, repo, pr.GetNumber(), referenced, nil, decision); err != nil || reason != "" {
+	var commitClosed []int
+	if len(referenced) > 0 && c.scanCommitClosingKeywords && closingKeywordsApply(pr) {
+		var err error
+		if commitClosed, err = c.commitClosingRefs(ctx, owner, repo, pr); err != nil {
+			return linkedIssueReasonCheck, err
+		}
+	}
+	if reason, err := c.referencedIssueReason(ctx, owner, repo, pr.GetNumber(), referenced, commitClosed, decision); err != nil || reason != "" {
 		return reason, err
 	}
 	// A closing keyword that names an open pull request (in the body, or in
