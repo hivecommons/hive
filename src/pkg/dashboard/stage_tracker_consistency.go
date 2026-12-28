@@ -357,7 +357,8 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 // Simple view draws the issues fixed by one pull request as short lines under
 // that pull request, whose state is on the line above them, so a line is free
 // to say that this issue waits on a person, or is blocked, for a reason of its
-// own. An issue alone on its pull request has one row and keeps that state.
+// own. An issue alone on its pull request has one row and keeps that state,
+// unless the issue is parked for a person and the pull request asks nobody.
 // own is each issue's state, by index in items, before it rode anything.
 func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerSimple) {
 	type covering struct {
@@ -371,7 +372,17 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 	for i, mine := range own {
 		it := &items[i]
 		s := it.Simple
-		if s.PR == 0 || s.Own || riders[covering{it.Repo, s.PR}] < stageTrackerPRGroupMin {
+		if s.PR == 0 || s.Own {
+			continue
+		}
+		if riders[covering{it.Repo, s.PR}] < stageTrackerPRGroupMin {
+			// Parked for a person (045) while the pull request asks nobody: the
+			// row is the issue's, or the question is on no row at all
+			// (hivecommons/hive#27602).
+			if it.Stage == trackerNumberIssueDecision && mine.NeedsDecision && !s.NeedsDecision {
+				asks := mine
+				it.Simple = &asks
+			}
 			continue
 		}
 		// Blocked on the pull request that fixes it is not a second wait.
@@ -494,7 +505,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		(it.Decided == nil || (it.Decided.Effect != decidedEffectPending && it.Decided.Effect != decidedEffectDeferred))
 	// A parked pull request's conflict does not move it out of its decision.
 	laneConflict := conflict && !parked
-	stranded := parked || pr && !worked && (stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
+	// Nor is one the adjudicator handed to a person: needs-human keeps every
+	// fixer away from it (hivecommons/hive#27602).
+	handedOff := it.Ownership != nil && it.Ownership.YourTurn && it.Ownership.ReasonCode == OwnershipReasonAdjudicatorHandedOff
+	stranded := parked || pr && !worked && (handedOff || stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	// A worker found nothing to change and every check passed: the head is
 	// finished, so no fix is owed for standing at a fix stage, and it reads
 	// as a pushed head does (hivecommons/hive#27329).
