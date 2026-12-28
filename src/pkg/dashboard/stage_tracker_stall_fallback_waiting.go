@@ -40,15 +40,23 @@ func stallFallbackAlreadyAsksPerson(it StageTrackerItem) bool {
 // wait: once nothing on the head has moved for trackerCheckStuckAfter, the
 // fallback escalates as before, so a check that never reports still reaches a
 // person.
+//
+// A repository with required checks names the one it waits for
+// (`required-check-pending:<name>`). That wait is the same, and it also counts
+// while the check waits for a runner (hivecommons/hive#27601).
 func stallFallbackWaitsOnActiveCI(it StageTrackerItem, reason string, now time.Time) bool {
-	if reason != humanNeedReasonCheckPending || it.Head == "" {
+	named := strings.HasPrefix(reason, humanNeedReasonCheckPendingPrefix)
+	if (reason != humanNeedReasonCheckPending && !named) || it.Head == "" {
 		return false
 	}
 	a := it.CIActivity
 	if a == nil || !strings.EqualFold(a.Head, it.Head) {
 		return false
 	}
-	if a.State != "running" || !a.Active || a.ChecksFailed > 0 || len(a.ChecksStuck) > 0 || a.Since == nil {
+	// A named required check exists on the head, so one that waits for a
+	// runner is in motion too.
+	moving := a.State == "running" || (named && a.State == "queued")
+	if !moving || !a.Active || a.ChecksFailed > 0 || len(a.ChecksStuck) > 0 || a.Since == nil {
 		return false
 	}
 	return now.Sub(*a.Since) <= trackerCheckStuckAfter()
