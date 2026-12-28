@@ -1,1 +1,0 @@
-- A hive no longer files a fleet self-report when the Forgejo or GitLab close-on-merge sweep times out listing merged pull requests; the next sweep lists them again, while other list failures are still reported (#27609).

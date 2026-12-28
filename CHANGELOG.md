@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.452.2)
+
+### Fixed
+
+- A hive no longer files a fleet self-report when the Forgejo or GitLab close-on-merge sweep times out listing merged pull requests; the next sweep lists them again, while other list failures are still reported (#27609).
+
 ## 2026-12-28 (v6.452.1)
 
 ### Fixed
