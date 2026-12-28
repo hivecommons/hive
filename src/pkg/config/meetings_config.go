@@ -35,6 +35,13 @@ const (
 	// DefaultMeetingsQuorumListen is the loopback address the Quorum child
 	// listens on (the contract's QUORUM_LISTEN default).
 	DefaultMeetingsQuorumListen = "127.0.0.1:8765"
+	// MeetingsQuorumModeChild is meetings.quorum.mode's default: Quorum runs
+	// as a child process in the hive container.
+	MeetingsQuorumModeChild = "child"
+	// MeetingsQuorumModePod runs Quorum as its own long-lived Job and hive
+	// talks to it at the pod IP (#27251). Opt-in, Kubernetes only, and gated:
+	// see ValidateQuorumPodGate.
+	MeetingsQuorumModePod = "pod"
 	// DefaultMeetingsDelivery is where meeting output is delivered by
 	// default: the meeting chat, so hive never talks over people.
 	DefaultMeetingsDelivery = MeetingsDeliveryChat
@@ -125,6 +132,7 @@ const (
 	MeetingsEnabledEnv               = "HIVE_MEETINGS_ENABLED"
 	MeetingsQuorumBinaryEnv          = "HIVE_MEETINGS_QUORUM_BINARY"
 	MeetingsQuorumListenEnv          = "HIVE_MEETINGS_QUORUM_LISTEN"
+	MeetingsQuorumModeEnv            = "HIVE_MEETINGS_QUORUM_MODE"
 	MeetingsVexaURLEnv               = "HIVE_MEETINGS_VEXA_URL"
 	MeetingsVexaAPIKeyEnv            = "HIVE_MEETINGS_VEXA_API_KEY"
 	MeetingsVexaAPIKeyFileEnv        = "HIVE_MEETINGS_VEXA_API_KEY_FILE"
@@ -299,6 +307,30 @@ type MeetingsQuorumConfig struct {
 	Binary string `yaml:"binary,omitempty" json:"binary,omitempty"`
 	// Listen is the loopback host:port Quorum listens on.
 	Listen string `yaml:"listen,omitempty" json:"listen,omitempty"`
+	// Mode is where Quorum runs (#27251): child (the default) in the hive
+	// container, or pod as its own long-lived Job on a Kubernetes spoke.
+	// Pod mode is refused while anything that can run a model CLI still runs
+	// in the hive pod (ValidateQuorumPodGate), when listen or a non-default
+	// binary is set, and at boot when hive is not running on Kubernetes.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	// Pod is meetings.quorum.pod, the pod mode's scheduling. Ignored in
+	// child mode.
+	Pod MeetingsQuorumPodConfig `yaml:"pod,omitempty" json:"pod,omitempty"`
+}
+
+// MeetingsQuorumPodConfig is meetings.quorum.pod: the pod-template fields
+// the Quorum Job passes through to Kubernetes (#27251). The image, command,
+// port, security context and lifetime rules are hive's, pinned by the
+// admission policy; an operator sets only scheduling here.
+type MeetingsQuorumPodConfig struct {
+	// Resources are the Quorum container's requests and limits, with string
+	// quantities so a device limit passes through. Empty gets hive's
+	// defaults (the pod runner applies them); the defaults are not measured,
+	// so an operator who has measured should set them.
+	Resources SandboxJobResources `yaml:"resources,omitempty" json:"resources,omitempty"`
+	// NodeSelector and Tolerations pass through to the Quorum pod verbatim.
+	NodeSelector map[string]string      `yaml:"node_selector,omitempty" json:"node_selector,omitempty"`
+	Tolerations  []SandboxJobToleration `yaml:"tolerations,omitempty" json:"tolerations,omitempty"`
 }
 
 // MeetingsVexaConfig is meetings.vexa.
@@ -676,6 +708,23 @@ func (m MeetingsConfig) QuorumListen() string {
 	return meetingsEnvString(MeetingsQuorumListenEnv, m.Quorum.Listen, DefaultMeetingsQuorumListen)
 }
 
+// QuorumModeOrDefault returns meetings.quorum.mode: child (the default) or
+// pod (#27251), lower-cased and trimmed.
+func (m MeetingsConfig) QuorumModeOrDefault() string {
+	mode := strings.ToLower(strings.TrimSpace(meetingsEnvString(MeetingsQuorumModeEnv, m.Quorum.Mode, "")))
+	if mode == "" {
+		return MeetingsQuorumModeChild
+	}
+	return mode
+}
+
+// QuorumPodMode reports whether meetings.quorum.mode is pod, so Quorum runs
+// as its own Job (#27251). It says nothing about whether the mode may be on;
+// ValidateQuorumPodGate refuses a config whose gate is not met.
+func (m MeetingsConfig) QuorumPodMode() bool {
+	return m.QuorumModeOrDefault() == MeetingsQuorumModePod
+}
+
 // VexaURL returns the Vexa gateway base URL without a trailing slash.
 func (m MeetingsConfig) VexaURL() string {
 	return strings.TrimRight(meetingsEnvString(MeetingsVexaURLEnv, m.Vexa.URL, ""), "/")
@@ -939,6 +988,25 @@ func (m MeetingsConfig) Validate() error {
 	}
 	if err := validateMeetingsListen(m.QuorumListen()); err != nil {
 		return err
+	}
+	// The Quorum pod mode (#27251) replaces the child process, so the child's
+	// two settings cannot ride along: the pod's listen address is hive's
+	// (QUORUM_LISTEN=0.0.0.0:8477 on the pod IP) and its command is pinned to
+	// the image's bundle by the admission policy. Refuse both rather than
+	// silently ignore them; the gate over the rest of the config is
+	// ValidateQuorumPodGate.
+	switch m.QuorumModeOrDefault() {
+	case MeetingsQuorumModeChild, MeetingsQuorumModePod:
+	default:
+		return fmt.Errorf("meetings.quorum.mode %q is not %q or %q", m.Quorum.Mode, MeetingsQuorumModeChild, MeetingsQuorumModePod)
+	}
+	if m.QuorumPodMode() {
+		if strings.TrimSpace(m.Quorum.Listen) != "" || strings.TrimSpace(os.Getenv(MeetingsQuorumListenEnv)) != "" {
+			return fmt.Errorf("meetings.quorum.listen is not used by meetings.quorum.mode pod (the pod listens on its own address, set by hive); remove it")
+		}
+		if m.QuorumBinary() != DefaultMeetingsQuorumBinary {
+			return fmt.Errorf("meetings.quorum.binary %q is not usable by meetings.quorum.mode pod (the pod runs the pinned bundle from hive's own image, %s); remove it", m.QuorumBinary(), DefaultMeetingsQuorumBinary)
+		}
 	}
 	if u := m.VexaURL(); u != "" {
 		if err := validateMeetingsURL("meetings.vexa.url", u); err != nil {

@@ -43,11 +43,11 @@ type MeetingsResearchView struct {
 	Warning string `json:"warning,omitempty"`
 }
 
-// meetingsNoResearchWarning and meetingsResearchOffWarning are the
-// settings page warnings.
+// The settings page warnings.
 const (
-	meetingsNoResearchWarning  = "No research agent available: %s. Betty tells the meeting she couldn't look it up instead of answering a question she needs to research."
-	meetingsResearchOffWarning = "No research agent available: this hive has no research pool (meetings were off when it started, or its runtime has no queued kicks). Betty tells the meeting she couldn't look it up instead of answering a question she needs to research."
+	meetingsNoResearchWarning      = "No research agent available: %s. Betty tells the meeting she couldn't look it up instead of answering a question she needs to research."
+	meetingsResearchOffWarning     = "No research agent available: this hive has no research pool (meetings were off when it started, or its runtime has no queued kicks). Betty tells the meeting she couldn't look it up instead of answering a question she needs to research."
+	meetingsResearchPodModeWarning = "No research agent available: research is off while meetings.quorum.mode is pod, because research agents would run in the hive pod. Betty tells the meeting she couldn't look it up instead of answering a question she needs to research."
 )
 
 // SetMeetingsResearchStatus installs the research pool report (nil
@@ -70,6 +70,9 @@ func meetingsResearchViewOf(m config.MeetingsConfig, fn MeetingsResearchStatusFu
 	if fn == nil {
 		if m.IsEnabled() {
 			v.Warning = meetingsResearchOffWarning
+			if m.QuorumPodMode() {
+				v.Warning = meetingsResearchPodModeWarning
+			}
 		}
 		return v
 	}

@@ -228,3 +228,42 @@ func TestRestoreAgentRuntimeState_ConfigFieldMerge(t *testing.T) {
 		t.Errorf("RestartStrategy = %q, want never", got.RestartStrategy)
 	}
 }
+
+// TestRestoreAgentRuntimeState_QuorumPodGate: the Quorum pod gate judges the
+// config at load, before the snapshot is replayed. A saved enable must not
+// put an unsandboxed agent back into the hive pod (#27251); one that runs as
+// a sandbox Job is still restored.
+func TestRestoreAgentRuntimeState_QuorumPodGate(t *testing.T) {
+	t.Setenv(config.MeetingsEnabledEnv, "")
+	t.Setenv(config.MeetingsQuorumModeEnv, "")
+	yes := true
+	cfg := &config.Config{
+		AgentRuntimeConfig: config.AgentRuntimeConfig{
+			Agents: map[string]config.AgentConfig{
+				"inpod": {Backend: "claude"},
+				"job":   {Backend: "claude", Sandbox: &config.AgentSandboxOverride{Enabled: &yes, Runtime: config.SandboxRuntimeJob}},
+			},
+		},
+		Meetings: config.MeetingsConfig{Enabled: true, Quorum: config.MeetingsQuorumConfig{Mode: config.MeetingsQuorumModePod}},
+	}
+	cfg.AgentSandbox.Enabled = true
+	m := cruxtest.NewRuntime(cfg.Agents, restoreTestLogger(), crux.ProjectContext{})
+	wireGatewayChecker(m, cfg)
+
+	restoreAgentRuntimeState(&snapshot.PersistedState{
+		Agents: map[string]snapshot.AgentState{
+			"inpod": {Enabled: &yes, RestartStrategy: "never"},
+			"job":   {Enabled: &yes},
+		},
+	}, cfg, m, restoreTestLogger())
+
+	if cfg.Agents["inpod"].Enabled {
+		t.Error("inpod: Enabled = true, want the saved enable refused while Quorum runs in its own pod")
+	}
+	if got := cfg.Agents["inpod"].RestartStrategy; got != "never" {
+		t.Errorf("inpod: RestartStrategy = %q, want the other saved fields still restored", got)
+	}
+	if !cfg.Agents["job"].Enabled {
+		t.Error("job: Enabled = false, want the saved enable restored for a sandbox Job agent")
+	}
+}

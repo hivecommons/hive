@@ -3198,8 +3198,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// Reap sandbox Jobs the previous process lost track of, now that the
 	// audit log can record each one (hivecommons/hive#18525).
 	startSandboxJobBootSweep(b.ctx, b.cfg, b.agentMgr, b.dashSrv.AuditLog, b.logger)
-	// That sweep skips Quorum Jobs (#27251).
-	startLeftoverQuorumJobRemoval(b.ctx, b.dashSrv.AuditLog, b.logger)
+	// That sweep skips Quorum Jobs (#27251); with the Quorum pod mode on the
+	// pod start's takeover owns them instead.
+	startLeftoverQuorumJobRemoval(b.ctx, b.cfg, b.dashSrv.AuditLog, b.logger)
 	// Say at boot, in the log and on the dashboard, when nothing limits the
 	// Jobs hive's service account may create (hivecommons/hive#27248).
 	startSandboxJobAdmissionCheck(b.ctx, b.cfg, b.dashSrv, b.logger)

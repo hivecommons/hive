@@ -3436,6 +3436,11 @@ func (s *Server) handleGovernorAddAgent(w http.ResponseWriter, r *http.Request) 
 	if body.Model != "" {
 		agentCfg.ModelOwner = config.FieldOwnerOperator
 	}
+	// The Quorum pod mode's gate (#27251), before anything changes.
+	if err := s.deps.Config.ValidateQuorumPodAgent(body.Name, agentCfg); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	// An explicit re-add is the operator changing their mind, and it is the
 	// only signal that lifts a deletion tombstone. Without this the agent
 	// would be added now and pruned again by the next config reload.
