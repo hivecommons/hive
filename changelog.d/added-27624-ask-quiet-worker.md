@@ -1,1 +1,0 @@
-- Before the hive takes a quiet task away, it now asks the worker's relay what it is doing. A running test run or a new commit gives the worker more time, up to 3 hours, and the worker's last note is passed on to the next one ([#27624](https://github.com/hivecommons/hive/issues/27624)).
