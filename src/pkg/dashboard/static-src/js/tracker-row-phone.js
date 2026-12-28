@@ -222,8 +222,11 @@
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
-      const ageText = (/>([^<]*)<\/span>/.exec(sinceHtml) || [])[1] || (Number(nowMs) && Date.parse(shown.stage_since || '') ? stageTrackerShortAgo(nowMs - Date.parse(shown.stage_since)) : '');
-      const age = ageText ? `<span class="ham-phone-age">${esc(ageText)}</span>` : '';
+      // The age rides data-ham-age on the since cell, which can also carry
+      // the history button (a phone row hides that copy and draws its own).
+      const ageText = (/data-ham-age="([^"]*)"/.exec(sinceHtml) || [])[1] || (Number(nowMs) && Date.parse(shown.stage_since || '') ? stageTrackerShortAgo(nowMs - Date.parse(shown.stage_since)) : '');
+      const historyBtn = typeof stageTrackerHistoryBtnHtml === 'function' ? stageTrackerHistoryBtnHtml(item) : '';
+      const age = ageText || historyBtn ? `<span class="ham-phone-age">${historyBtn}${esc(ageText)}</span>` : '';
 
       const claimant = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
       const claim = (function () {

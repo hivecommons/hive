@@ -3,8 +3,9 @@
        needs a person's decision, and how old it is. The server settles the
        first two (item.simple, stage_tracker_consistency.go); this file draws
        them and derives nothing. Everything else the Detailed row draws
-       (tracker-row-render.js) is behind the history icon at the end of the
-       chevrons. */
+       (tracker-row-render.js) is behind the details chevron at the end of
+       the chevrons; the row's history button beside the age is
+       tracker-row-history.js. */
     const STAGE_TRACKER_VIEW_KEY = 'hive.tracker.view';
     const STAGE_TRACKER_VIEW_SIMPLE = 'simple';
     const STAGE_TRACKER_VIEW_DETAILED = 'detailed';
@@ -282,7 +283,10 @@
         return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
-      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
+      // The details control wears a chevron, not the clock-and-arrow: that
+      // glyph is the row's history mark, worn by the history button beside
+      // the age alone (tracker-row-history.js, hivecommons/hive#27659).
+      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('more', 'ham-ico')}</button></li>`;
     }
     // Pure: links, by number, to an issue's other open pull requests.
     function stageTrackerSimpleOtherPRs(item, subject) {
@@ -330,7 +334,10 @@
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons), parked: label.parked,
         face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         state: on && !claimed ? stageTrackerWorkState(item, review) : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
-      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
+      // The age cell carries the row's history button beside the time
+      // (tracker-row-history.js); the cell's reserved gutter keeps the
+      // times lined up on rows without one.
+      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerHistoryBtnHtml === 'function' ? stageTrackerHistoryBtnHtml(item) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
       ctx = ctx || {};

@@ -1,0 +1,1 @@
+- The Activity Monitor's rows carry a history button beside the elapsed time once anybody has acted on the item from the dashboard: hovering, focusing or tapping it lists what people did — oldest first, who, when, in plain words — read from the operator action ledger, so a row's decisions are visible in both the Simple and the Detailed view (#27659).

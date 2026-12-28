@@ -244,8 +244,31 @@
     .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
     .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
-    .ham-since, .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    /* The time cell reserves a right gutter on every row — with or without a
+       history — so the elapsed times line up; the row's history button
+       (.ham-history-btn, tracker-row-history.js) sits in it, beside the time. */
+    .ham-since, .ham-simple-age { flex: 0 0 auto; position: relative; width: calc(4em + 14px); padding-right: 14px; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
+    /* Row history (hivecommons/hive#27659): the clock-and-arrow beside the
+       elapsed time, only on a row with a recorded action. It undoes the
+       .config-info circle recipe (as .ham-acted does) and stays out of the
+       flow: the gutter is reserved on every row, so the times line up. */
+    .config-info.ham-history-btn { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--text-faint); font-size: inherit; line-height: 1; cursor: help; }
+    .config-info.ham-history-btn:hover, .config-info.ham-history-btn:focus-visible { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+    .ham-history-btn .ham-ico { width: 12px; height: 12px; }
+    /* A coarse pointer gets a bigger hit area without a bigger glyph. */
+    @media (pointer: coarse) { .ham-history-btn::after { content: ""; position: absolute; inset: -10px; } }
+    /* The hover list: one line per action, oldest first, content-sized like
+       the contributor roster; the portal renders it over the page. */
+    .config-tooltip.ham-history-tip { width: max-content; min-width: min(16rem, calc(100vw - var(--sp-8))); max-width: min(26rem, calc(100vw - var(--sp-8))); max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; }
+    .ham-history-list { margin: 0; padding: 0; list-style: none; }
+    .ham-history-item { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) 0; white-space: nowrap; }
+    .ham-history-item time { flex: 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .ham-history-ago { flex: 0 0 auto; color: var(--text-faint); }
+    .ham-history-who { flex: 0 0 auto; color: var(--text); }
+    .ham-history-what { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .ham-history-line { margin: 0; color: var(--text-faint); }
+    .ham-history-earlier { margin: var(--sp-2) 0 0; color: var(--text-faint); }
     .ham-simple-more { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; padding: 0 var(--sp-2); border: 0; background: none; color: inherit; cursor: pointer; }
     .ham-kind-ico { flex: 0 0 auto; width: 12px; height: 12px; color: var(--text-faint); }
     .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
@@ -1287,7 +1310,7 @@
       .ham-head-cols .ham-human-gate .ham-gate-more-wrap { flex: 0 0 auto; }
       .ham-row .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-row .ham-seg.cap { flex-basis: 2em; }
-      .ham-since, .ham-simple-age { width: 3em; }
+      .ham-since, .ham-simple-age { width: calc(3em + 14px); }
       .ham-cols .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-cols .ham-seg.cap { flex-basis: 2em; }
     }
@@ -1666,7 +1689,7 @@
       .ham-phone-state .ham-pill .ham-pill-step, .ham-phone-state .ham-pill .ham-pill-label { min-width: 0; white-space: nowrap; }
       .ham-phone-state .ham-pill .ham-pill-label { overflow: hidden; text-overflow: ellipsis; }
       .ham-phone-state .ham-pill .ham-pill-since { display: none; }
-      .ham-phone-age { color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); font-variant-numeric: tabular-nums; }
+      .ham-phone-age { position: relative; padding-right: 14px; color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); font-variant-numeric: tabular-nums; }
       .ham-phone-claim { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-pill); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .ham-phone-claim.ham-claim-stale { border-color: var(--ham-phone-warn-line); background: var(--ham-phone-warn-bg); color: var(--ham-phone-warn-ink); }
       .ham-phone-claim b { font-family: var(--font-mono); font-weight: var(--fw-semibold); color: var(--text); }

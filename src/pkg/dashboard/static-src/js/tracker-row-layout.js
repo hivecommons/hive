@@ -30,7 +30,11 @@
       // A blocked row without stage_since still shows its age, from created_at.
       if (!sinceMs && mods.indexOf('blocked') >= 0) sinceMs = stageTrackerOpenSince(item).ms;
       const stalled = mods.indexOf('stalled') >= 0;
-      return `<span class="ham-since${stalled ? ' ham-stalled' : ''}">${esc(sinceMs ? stageTrackerShortAgo(nowMs - sinceMs) : '')}</span>`;
+      // The age also rides data-ham-age: the phone row and the progress
+      // pill read it back out of this cell, which can also carry the row's
+      // history button (tracker-row-history.js) beside the time.
+      const age = sinceMs ? stageTrackerShortAgo(nowMs - sinceMs) : '';
+      return `<span class="ham-since${stalled ? ' ham-stalled' : ''}" data-ham-age="${esc(age)}">${typeof stageTrackerHistoryBtnHtml === 'function' ? stageTrackerHistoryBtnHtml(item) : ''}${esc(age)}</span>`;
     }
 
     const STAGE_TRACKER_LINKED_TIP = "linked PR, shown on its issue's row";
