@@ -214,9 +214,15 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 	if !h.personClaimRuleApplies(c) {
 		return false
 	}
+	clock := personClaimClock(c, ledger.PersonRuleStart(now))
+	if h.claimWorkEvidence(c) {
+		// A pull request is recorded for it: nothing to judge, and nothing to
+		// read the issue for.
+		return false
+	}
 	// For the row only: it releases nothing (stage_tracker_claim_progress.go).
 	h.lookForWorkSign(c, now)
-	if now.Sub(personClaimClock(c, ledger.PersonRuleStart(now))) < window || h.claimWorkEvidence(c) {
+	if now.Sub(clock) < window {
 		return false
 	}
 	// Signals made from here on are not this release's to withdraw: the reads
