@@ -128,8 +128,8 @@ func (s *Server) HandleHubPermissionSignal(manifestVersion int, recheck *spoke.P
 // hub-linked: the compiled table alone applies).
 func (s *Server) appPermissionHubBase() string {
 	cfg := s.deps.Config
-	base := strings.TrimRight(strings.TrimSpace(cfg.Hub.URL), "/")
-	if !cfg.Hub.Enabled || base == "" || strings.TrimSpace(cfg.HiveID) == "" || spoke.SpokeHeartbeatKey() == "" {
+	base := strings.TrimRight(strings.TrimSpace(cfg.HubView().URL), "/")
+	if !cfg.HubView().Enabled || base == "" || strings.TrimSpace(cfg.HiveID) == "" || spoke.SpokeHeartbeatKey() == "" {
 		return ""
 	}
 	return base

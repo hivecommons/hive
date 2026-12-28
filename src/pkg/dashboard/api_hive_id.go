@@ -48,7 +48,7 @@ func hiveIDLockedByHub(cfg *config.Config) (locked bool, reason string) {
 	if cfg == nil {
 		return false, ""
 	}
-	if cfg.Hub.Enabled && strings.TrimSpace(cfg.Hub.URL) != "" {
+	if cfg.HubView().Enabled && strings.TrimSpace(cfg.HubView().URL) != "" {
 		return true, hiveIDHubLockReason
 	}
 	return false, ""

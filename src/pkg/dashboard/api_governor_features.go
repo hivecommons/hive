@@ -498,7 +498,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	runsBefore := cfg.Runs
 	// Struct copy of the whole config, restored if the save fails so a 500
 	// does not leave unsaved, unwired changes live (#10122).
-	cfgBefore := *cfg
+	cfgBefore := cfg.CopyForRollback()
 	applyOps(cfg)
 	applyPlatform(cfg)
 	applyAsk(cfg)
@@ -767,7 +767,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 			// write must not leave the change live in memory (#10122). The
 			// save guard can refuse this edit on a pod-mode hive (#27251);
 			// the pre-check above names that setting, this covers the rest.
-			*cfg = cfgBefore
+			cfg.RestoreKeepingHub(cfgBefore)
 			s.logger.Error("failed to persist write-back settings", "error", err)
 			if errors.Is(err, config.ErrConfigChangedOnDisk) {
 				jsonError(w, "Configuration changed on disk. Refresh and try again.", http.StatusConflict)
@@ -780,7 +780,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		// A 200 here would tell the operator a change is saved while it is
 		// lost on the next restart (#9172, #20073), so roll the in-memory
 		// change back and report the failure.
-		*cfg = cfgBefore
+		cfg.RestoreKeepingHub(cfgBefore)
 		s.logger.Error("failed to persist config after features update", "error", err)
 		writeConfigSaveError(w, err, "")
 		return

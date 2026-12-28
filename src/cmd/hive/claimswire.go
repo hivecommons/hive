@@ -232,7 +232,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			if req.Kind == claims.KindContributor {
 				// The same skip decision as the relay's live gate, with the
 				// author trust the forge read derived (hivecommons/hive#20885).
-				if label, ok := cfg.Hub.MatchContributeSkipLabelFor(result.Labels, result.AuthorTrusted); ok {
+				if label, ok := cfg.HubView().MatchContributeSkipLabelFor(result.Labels, result.AuthorTrusted); ok {
 					return "contribute skip label: " + label, nil
 				}
 			}
@@ -424,6 +424,22 @@ func handedBackForgeClaim(ledger *claims.Ledger, cfg *config.Config, repo string
 	return ok && human.Forge && slices.ContainsFunc(claimRepoSpellings(cfg, repo), func(r string) bool {
 		return ledger.HandedBackSince(r, issue, login, human.At)
 	})
+}
+
+// humanClaimWithdrawn is the claim ledger's side of
+// github.Client.SetHumanClaimWithdrawn: a person's forge claim signal (a
+// `/claim` comment, an assignment, a hand-applied hive/claimed-by-human) made
+// before the hive ended that person's claim on the issue is no claim any more,
+// for every reader of the forge signals and not only for the claim gate
+// (handedBackForgeClaim). The ledger is resolved per call because it is built
+// after the client is first configured.
+func humanClaimWithdrawn(ledger func() *claims.Ledger, cfg *config.Config) func(string, int, string, time.Time) bool {
+	return func(repo string, issue int, login string, at time.Time) bool {
+		l := ledger()
+		return l != nil && slices.ContainsFunc(claimRepoSpellings(cfg, repo), func(r string) bool {
+			return l.HandedBackSince(r, issue, login, at)
+		})
+	}
 }
 
 // claimRepoSpellings are the names the ledger's writers key one repository by:

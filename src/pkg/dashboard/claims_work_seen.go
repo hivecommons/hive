@@ -11,6 +11,7 @@ import (
 // Claimed is a short state (hivecommons/hive#26654). claims_evidence.go ends a
 // relay's claim that shows no work; this file applies the same window to the two
 // other automated holders: a lane worker and one of the hive's own agents.
+// claims_person_quiet.go applies it to a person.
 
 // claimReleaseReasonLaneQuiet is the lane release log's reason for it.
 const claimReleaseReasonLaneQuiet = "no_evidence"
@@ -19,8 +20,12 @@ const claimReleaseReasonLaneQuiet = "no_evidence"
 // hive, its own agents and every relay that pushes with the token the hive gave
 // it act under one login, so under that login only a commit that names the
 // issue counts: a comment or a link may be the hive's own bookkeeping. Anything
-// a relay's owner does under their own login counts as isWorkSign says.
+// a relay's owner does under their own login counts as isWorkSign says. A
+// person's claim is kept only by that person's own activity (personWorkSign).
 func (h *ContributeWSHub) workSignBy(c claims.Claim, e ghpkg.IssueEvent) bool {
+	if c.Kind == claims.KindHuman {
+		return personWorkSign(c, e)
+	}
 	if c.Kind != claims.KindAgent && isWorkSign(e, c.Holder) {
 		return true
 	}

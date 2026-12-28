@@ -405,7 +405,7 @@ func (c *Config) HubSignInLink() string {
 		base = strings.TrimSpace(os.Getenv(HubURLEnvVar))
 	}
 	if base == "" {
-		base = strings.TrimSpace(c.Hub.URL)
+		base = strings.TrimSpace(c.HubView().URL)
 	}
 	if hiveID == "" || base == "" {
 		return ""

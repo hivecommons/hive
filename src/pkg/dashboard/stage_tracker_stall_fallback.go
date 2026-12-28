@@ -91,6 +91,10 @@ func stallFallbackAdoptionQueued(it StageTrackerItem, rec stagelabels.Record) bo
 // the sweep's write budget (stallFallbackMaxPerSweep) but are not counted as
 // fallbacks.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
+	// The stage pass re-runs CI that was cut off: it is told which heads to
+	// look at, and the re-runs it started are recorded (simple_auto_action.go).
+	s.publishCutOffHeads(status)
+	s.recordCIHeadReruns()
 	store := s.stageStoreOrShared()
 	return s.applyStallFallbackItems(ctx, s.buildStageTracker(status, store, now).Items, store, now)
 }

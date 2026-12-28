@@ -318,7 +318,7 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 // just carries no bundle link.
 func (s *Server) storeFeedbackBundle(ctx context.Context, req feedbackReportRequest) (bundleURL, warning string) {
 	const noBundle = "The diagnostic bundle could not be stored in the Hive repository (a self-hosted hive's own GitHub App is not installed there). Copy the diagnostics shown below and paste them into the issue."
-	if s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.NPSHubLinked() {
+	if s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().NPSHubLinked() {
 		req.HiveID = strings.TrimSpace(s.deps.Config.HiveID)
 		resp, status, err := s.forwardFeedbackToHub(ctx, req)
 		if err != nil {
@@ -428,7 +428,7 @@ func (s *Server) refreshFeedbackIssueStatuses(ctx context.Context, r *http.Reque
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	if s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.NPSHubLinked() {
+	if s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().NPSHubLinked() {
 		return s.fetchFeedbackStatusesFromHub(ctx, refs)
 	}
 	// Read with the App installation token when available, otherwise
@@ -438,7 +438,7 @@ func (s *Server) refreshFeedbackIssueStatuses(ctx context.Context, r *http.Reque
 }
 
 func (s *Server) fetchFeedbackStatusesFromHub(ctx context.Context, refs []feedbackSubmissionRecord) ([]feedbackIssueStatus, error) {
-	hub := s.deps.Config.Hub
+	hub := s.deps.Config.HubView()
 	bearer := spoke.SpokeHeartbeatKey()
 	if bearer == "" {
 		return nil, errors.New("no hub credential configured")
@@ -808,7 +808,7 @@ func (s *Server) forwardFeedbackToHub(ctx context.Context, req feedbackReportReq
 	}
 	ctx, cancel := context.WithTimeout(ctx, feedbackForwardTimeout)
 	defer cancel()
-	endpoint := strings.TrimRight(strings.TrimSpace(s.deps.Config.Hub.URL), "/") + feedbackHubIngestPath
+	endpoint := strings.TrimRight(strings.TrimSpace(s.deps.Config.HubView().URL), "/") + feedbackHubIngestPath
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
 		return feedbackReportResponse{}, 0, err
@@ -858,7 +858,7 @@ func (s *Server) feedbackAttributionContext(r *http.Request, enteredLogin string
 	if s != nil && s.deps != nil && s.deps.Config != nil {
 		cfg := s.deps.Config
 		ctx.HiveID = strings.TrimSpace(cfg.HiveID)
-		ctx.HubLinked = cfg.Hub.NPSHubLinked()
+		ctx.HubLinked = cfg.HubView().NPSHubLinked()
 		if ctx.HubLinked {
 			ctx.HubName = feedbackHubDisplayName(cfg)
 		}
@@ -878,7 +878,7 @@ func feedbackHubDisplayName(cfg *config.Config) string {
 	if cfg == nil {
 		return "hub"
 	}
-	if u := strings.TrimSpace(cfg.Hub.URL); u != "" {
+	if u := strings.TrimSpace(cfg.HubView().URL); u != "" {
 		return u
 	}
 	return "hub"

@@ -233,6 +233,10 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 	}
 	if hub.isTaskInFailureCooldownKey(key) {
 		w.Reason = withheldReasonFailureCooldown
+		if hub.simpleWorkflow() {
+			w.Detail = simpleTurnsSpentDetail
+			return w, true
+		}
 		if until := hub.failureCooldownExpiryKey(key); !until.IsZero() {
 			w.CooldownUntil = until.UTC().Format(time.RFC3339)
 		}
@@ -289,7 +293,7 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 	// carries a claimant, and staleClaimTakeover already refuses every row
 	// whose claimant is live — the assignee is one.
 	if ladder != nil && ladder.cfg != nil {
-		if decision := rejectingContributorFilter(ladder.cfg.Hub, it.Repo, it.Title, it.Author, it.Labels, false); !decision.Admitted() {
+		if decision := rejectingContributorFilter(ladder.cfg.HubView(), it.Repo, it.Title, it.Author, it.Labels, false); !decision.Admitted() {
 			return withheldFilterItem(cand, decision), true
 		}
 	}

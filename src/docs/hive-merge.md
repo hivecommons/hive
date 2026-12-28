@@ -3619,11 +3619,18 @@ only runs for PRs that passed every other gate of their lane.
 **An unfinished optional run blocks the merge, and the hive can re-run it.** A
 run that ended `cancelled` or `timed_out` never said the head is good, so with
 `block_on_failed_runs` on it holds the merge even when every required check is
-green. By default a person re-runs it. With `auto_merge.ci_rerun.enabled: true`
-the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
-through the Actions API, at most
+green. By default the stage pass re-runs a `timed_out` run, and any `stale` run
+on the same head, through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
-attempt, so a restart does not reset it). Turn it on under
+attempt, so a restart does not reset it). Nobody asked for that re-run, so on a
+pull request the hive did not open the write-back gate wants the review opt-in
+label. A person re-runs it instead where
+`auto_merge.ci_rerun.enabled` is `false`, or where it is not set and
+`auto_merge.ci_rerun.before_asking` is `false`.
+
+`auto_merge.ci_rerun.enabled: true` turns on the other re-runs described below
+(a run that never got a runner, another bot's red pull request) and parks a pull
+request whose re-run was refused or did not help. Turn it on under
 **Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
@@ -3640,13 +3647,72 @@ a paused repository, the repository mode and `own_only` still decide. Only runs
 that already ran on the head and ended `failure`, `timed_out` or `stale` are
 restarted: a run that waits for a maintainer's approval is never started this
 way, so a fork's first run stays a maintainer's to approve. A cancelled run is
-left alone. Once the re-runs are spent the pull request is parked with the run
-named, as below.
+re-run only when it was cut off: a job of it ran and GitHub's own annotation
+on it says it was stopped under it (`The operation was canceled.`, or the job
+time limit's sentence), every cancelled job's annotations were read, and none
+says that a person, an app or a newer run of its concurrency group cancelled it
+(`The run was canceled by @<login>.`, `Canceling since a higher priority
+waiting request for <group> exists`). A cancel somebody chose stands, and so
+does a cancel nothing explains: no job started, or no annotation says why. Once the re-runs are spent
+the pull request is parked with the run named, as below.
+
+**The hive does not ask for a step it may take itself.** Before a pull request
+is parked for its owner, the hive works out what **Let hive decide** would
+answer. Where that answer is one of four steps that approve nothing and can be
+undone, it takes the step and does not ask:
+
+1. Re-run CI that ended without a verdict. When every red run on a head ended
+   `timed_out` or `stale`, or `cancelled` without anybody having chosen to
+   cancel it, and none ended `failure`, nothing on the head is a worker's or the
+   author's to fix. The stage pass re-runs those runs, at most `max_per_head`
+   times per run, with nobody asking. Nobody asked, so the write-back gate
+   applies as for any CI re-run: on a pull request the hive did not open it
+   wants the review opt-in label. The same goes for an optional run that timed
+   out. A head that is still red afterwards is left the red head it was; it is
+   not parked by this re-run.
+2. Send the pull request back to be rebased onto its base.
+3. Send it back to get CI green.
+4. Hand the hive's own pull request, or one it adopted in place, back to its
+   fix lane with the rest of its fix list.
+
+Steps 2 to 4 are taken where the simple workflow would otherwise put
+`needs-human` on the pull request (see
+[When a worker cannot act](simple-workflow.md#when-a-worker-cannot-act)), at
+most `max_per_head` times on one head. After that the owner is asked, as
+before. Never taken this way: an approval, a merge, a close, an adoption,
+clearing a security flag, lifting a hold or a park label, a plan that keeps the
+park for a person (owner-only, person-only, a recommendation), and anything on
+a pull request that carries `hold`, `needs-human`, `needs-owner`,
+`decision-needed`, `human-only`, a needs-decision stage label or a
+`do-not-merge` label. A send-back moves the pull request's stage label to the
+fixing stage, as a person's send-back does; no other label changes. The step is
+a write nobody asked for, so the write-back gate decides: the hive's own pull
+request, or one it adopted in place, is its own item, and any other needs what
+the gate asks of a needs-decision note (`needs_decision_comment`: the level and
+the review opt-in label, unless the repository's mode is `full`); a repository
+whose mode allows no comment gets none. The step is counted in the operator
+action ledger before it is taken, and is not taken when that write fails. What
+it posts says the hive decided with nobody asked and mentions nobody for it.
+Where a worker reported that the head only needs a re-run and GitHub refuses
+the hive that re-run (the App has no Actions write), nothing is sent back: the
+owner is asked, because only a person can re-run it. Each step is in the audit log as
+`hive_auto_action`, a send-back is also in the pull request's operator action
+history as the hive's own *Let hive decide*, and the row carries the newest one
+as `auto_action`. `auto_merge.ci_rerun.before_asking: false` switches steps 2
+to 4 off, and step 1 where `auto_merge.ci_rerun.enabled` is not `true`
+(`ci_rerun_before_asking` in `PUT /api/config/auto-merge` and in the admin
+MCP's `auto_merge.update`). With `enabled: true` one part of step 1 stays on
+whatever `before_asking` says: the re-run of an optional run that timed out,
+with any `stale` run beside it, which `enabled: true` turns on by itself and
+which parks the pull request with the run named once its re-runs are spent. To
+have no re-run that nobody asked for, set `enabled` to `false` or leave it
+unset with `before_asking: false`. `auto_merge.ci_rerun.enabled: false` stops
+every part of step 1.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
-that timed out or never got a runner (not on the `no_work_needed` path, which
-leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
-but only when GitHub's annotation on every cancelled job says the job exceeded
+that timed out or never got a runner (not on the `no_work_needed` path or a head
+whose every red run was cut off, which go by the cut-off rule above), the hive
+re-runs it like a `timed_out` one, but only when GitHub's annotation on every cancelled job says the job exceeded
 its maximum execution time *and* the job ran at least the `timeout-minutes` its
 workflow gives it. A person's cancel or a concurrency group leaves no such
 annotation, and a job's own code can print one with the same words, but it
@@ -3657,14 +3723,17 @@ through GitHub's cancellation grace period (about five minutes), which the
 recorded span includes. A forged annotation therefore passes only when a
 person's cancel lands inside that window of the limit, and the re-run budget
 caps what even that can cost. So that a person's cancel stands, every other
-cancelled run is left alone, and once only those hold the head back the pull
-request is parked at 085 as
+cancelled run is left alone, and with `auto_merge.ci_rerun.enabled: true`, once
+only those hold the head back, the pull request is parked at 085 as
 `ci-rerun-cancelled:<workflow>`. The separate one-time re-run of a cancelled
 *required* check on an approved head (`check-cancelled:rerun`) is not governed
 by this switch.
 
 While a re-run is going the row reads *CI · re-running a check* in the Activity
-Monitor (`ci-rerun:running`). If the
+Monitor (`ci-rerun:running`). What follows applies with
+`auto_merge.ci_rerun.enabled: true` and to a head a worker called "nothing to
+change"; after a re-run only `before_asking` allows, the row stays the red head
+or unfinished run it was. If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most

@@ -63,6 +63,8 @@ type ClaimsConfig struct {
 	// the claim's ClaimedAt, which a renewal does not move, so pinging
 	// cannot reset it; a comment or commit by the holder on the issue
 	// restarts it and a pull request lifts the rule for good.
+	// A hive agent's claim and a person's claim have the same window; for a
+	// person's see pkg/dashboard/claims_person_quiet.go.
 	// 0 → DefaultClaimNoEvidenceRelease (30m); negative turns the rule off.
 	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
 	// Comment posts claim / takeover / release comments on the GitHub issue.

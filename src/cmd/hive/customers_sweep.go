@@ -225,7 +225,7 @@ func customersOwnAddresses(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
 	}
-	u, err := url.Parse(strings.TrimSpace(cfg.Hub.DashboardURL))
+	u, err := url.Parse(strings.TrimSpace(cfg.HubView().DashboardURL))
 	if err != nil || u.Hostname() == "" {
 		return nil
 	}
