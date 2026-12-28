@@ -257,9 +257,10 @@ Shared-CI recovery) or the admin MCP `governor.feature_settings` field
 The transient-CI re-run (a red hive or trusted-bot PR whose failing runs all
 carry `hive-ci-transient`, see ADR-0010) uses the same `rerun-failed-jobs`
 call and the same per-repository refusal backoff. Without Actions write it
-logs `transient CI rerun forbidden` and posts no note, and the head goes back
-to the ordinary fix loop (a trusted-bot PR goes to a person, with a hand-off
-comment saying the re-run was not allowed). It is turned off together with the fix loop by
+logs `transient CI rerun forbidden`, and no fix kick is sent. A hive PR goes to
+a person on the next sweep after CI finishes, with `needs-human` and a comment
+asking them to re-run the failed checks (a trusted-bot PR also goes to a person,
+with a hand-off comment saying the re-run was not allowed). It is turned off together with the fix loop by
 `escalation.disabled`.
 
 A maintainer may re-run the named workflow with their already-authorized

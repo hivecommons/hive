@@ -1,0 +1,1 @@
+- A worker that finishes a draft pull request the hive told it to finish is now credited with that pull request even when another contributor opened it, instead of being recorded as "ended with no PR" ([#27436](https://github.com/hivecommons/hive/issues/27436)).

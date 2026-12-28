@@ -48,8 +48,10 @@ type transientCIRerunner interface {
 // those PRs still read red and stale, and the re-run is no longer owed; the
 // caller skips them there (reaperSkipAfterRerun) so a re-run and a fix kick
 // never go out together for one head (hivecommons/hive#17002 review). A PR
-// whose re-run was skipped (no failed runs, re-run forbidden) is not
-// returned: the fix loop resumes on it, as intended. A trusted-bot PR is
+// whose re-run was skipped is not returned: with no failed runs the fix loop
+// resumes on it, and with the re-run forbidden the ledger holds the fix kicks
+// (escalation.Store.TransientRerunRefused) until the next escalation sweep
+// hands the PR to a person. A trusted-bot PR is
 // returned too when re-run; the reaper only walks hive-agent PRs, so its
 // key in the skip set changes nothing.
 func rerunTransientTriagedPRs(
@@ -160,7 +162,11 @@ func rerunTransientTriagedPRs(
 			}
 			store.RecordTransientRerunOutcome(o.Repo, o.Number, o.HeadSHA, skipped)
 			if logger != nil {
-				logger.Info("transient CI rerun skipped; the fix loop (or, for a dependency-bot PR, the red-CI hand-off) resumes on this head",
+				next := "the fix loop (or, for a dependency-bot PR, the red-CI hand-off) resumes on this head"
+				if skipped == escalation.TransientRerunForbidden {
+					next = "a person is asked to re-run the failed jobs"
+				}
+				logger.Info("transient CI rerun skipped; "+next,
 					"repo", o.Repo, "pr", o.Number, "head", o.HeadSHA, "reason", skipped)
 			}
 			continue

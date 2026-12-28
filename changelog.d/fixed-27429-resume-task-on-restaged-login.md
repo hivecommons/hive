@@ -1,0 +1,1 @@
+- A Claude contributor container no longer loses its running task when the host refreshes its Claude login. The refresh revokes the token the task was using, and the relay failed the task although the launcher had already staged a valid one; it now asks Claude to continue the task on the new login ([#27429](https://github.com/hivecommons/hive/issues/27429)).
