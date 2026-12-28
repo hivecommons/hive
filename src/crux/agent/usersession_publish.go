@@ -263,12 +263,14 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 // workflows lets the push carry changes under .github/workflows/: it mints a
 // trusted-tier token instead of a contributor one. It returns true only for a
 // hive owner publishing a session that was never shared, from a clone no
-// session but an owner's ever used. It is asked once, when the hive already
-// holds the commit it will push: a session shared, or another person's session
-// started, before that is seen, and one after it cannot change the commit. Nil
-// means no. The runtime itself then refuses the tier
-// unless it can show the session's branch was moved only from its own worktree
-// (sessionBranchWorkflowsOwn); a refused tier falls back to the contributor
+// session but an owner's ever used. Nil means no. It is asked once, when the
+// hive already holds the commit it will push. If the session was shared, or
+// another person's session started, before that moment, the answer shows it;
+// afterwards neither can change the commit.
+//
+// Even when workflows returns true, the runtime refuses the tier unless it can
+// show the session's branch was moved only from its own worktree
+// (sessionBranchWorkflowsOwn). A refused tier falls back to the contributor
 // one.
 func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error) {
 	if err := checkUserSessionID(id); err != nil {

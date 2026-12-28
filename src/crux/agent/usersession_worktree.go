@@ -144,18 +144,24 @@ owned() {
 // nor the session's 2700 worktree. A clone without .git is reported, not
 // guessed at. A worktree that is already there (a resume, or a start after a
 // restart) is left as it is when it is the session's own, and refused
-// otherwise. A fresh one is added under umask 022 with
+// otherwise.
+//
+// A fresh one is added under umask 022 with
 // core.sharedRepository=0644, so its entry under worktrees/ is never
 // group-writable (not even between its creation and its checkout), and gets
 // an empty config.worktree of its own (git keeps that file's mode when it
-// rewrites it). The entry is then closed to every other uid (0700, also on a
+// rewrites it).
+//
+// The entry is then closed to every other uid (0700, also on a
 // resume): the clone's sharedRepository=group makes git write the entry's
 // index and its HEAD reflog group-writable on the first commit, and the
 // Workflows tier rests on nobody else having written either
 // (userSessionPushWorkflowsCleanScript). Other sessions' git skips an entry it
 // cannot read. The setting itself has to stay: overriding it for one worktree
 // would also close the object, ref and reflog directories that worktree adds
-// to the clone, and lock the other sessions out of them. The branch is created at the clone's HEAD, or reused when a
+// to the clone, and lock the other sessions out of them.
+//
+// The branch is created at the clone's HEAD, or reused when a
 // removal kept it. Stale entries are pruned first so a kept branch whose
 // worktree vanished can be checked out again (best effort: another session's
 // entry is not ours to prune). Nobody watched a kept branch while it had no

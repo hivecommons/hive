@@ -117,8 +117,9 @@ func TestSessionPublishNeverPushesWorkflowsForASharedSession(t *testing.T) {
 	}
 }
 
-// midPushRuntime runs during after the publish handler called the push and
-// before the push asks for its tier.
+// midPushRuntime calls its during func in the middle of a publish: the handler
+// has already called PushSessionBranch, but the push has not yet asked for its
+// tier.
 type midPushRuntime struct {
 	*publishRequestRuntime
 	during func()
