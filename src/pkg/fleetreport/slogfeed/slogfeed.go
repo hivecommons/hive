@@ -1374,9 +1374,10 @@ func openPRGuardTransportDrop(r slog.Record) bool {
 
 // quorumStreamRefused reports whether r is a meetings SSE reconnect warning
 // (the all-meetings request stream in src/pkg/meetings/requests.go or a
-// meeting's event stream in src/pkg/meetings/manager.go) whose dial to the
-// Quorum child was refused. Quorum listens on loopback as a child of the hive
-// process, so a refused dial means the child is down or restarting; the
+// meeting's event stream in src/pkg/meetings/manager.go) for a Quorum that is
+// down or restarting: the dial was refused, or the meetings client dropped the
+// request because the supervisor had already marked that Quorum as ended
+// (errQuorumGone in src/pkg/meetings/client.go, hivecommons/hive#27769). The
 // quorumproc supervisor restarts it and logs its own "[meetings] quorum child
 // stopped; restarting" WARN with the child's exit error, which stays
 // reportable. The stream reconnects with backoff on its own, so filing the
@@ -1389,15 +1390,16 @@ func quorumStreamRefused(r slog.Record) bool {
 	default:
 		return false
 	}
-	refused := false
+	down := false
 	r.Attrs(func(a slog.Attr) bool {
 		if a.Key != "error" {
 			return true
 		}
-		refused = strings.Contains(a.Value.String(), "connect: connection refused")
+		e := a.Value.String()
+		down = strings.Contains(e, "connect: connection refused") || strings.HasSuffix(e, ": quorum stopped")
 		return false
 	})
-	return refused
+	return down
 }
 
 // meetingJoinBlocked reports whether r is a join-request approval that Quorum
