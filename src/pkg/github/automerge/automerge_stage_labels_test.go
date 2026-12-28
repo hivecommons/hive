@@ -2719,6 +2719,34 @@ func TestStageDCOSignoffSplitCachedPerHead(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27633: a record that counted the hive's signed commits
+// before their SHAs were kept is read once more, so the note can name them,
+// then the refreshed cache is trusted.
+func TestStageDCORereadsRecordWithoutHiveCommitSHAs(t *testing.T) {
+	api := &stageAPI{labels: map[string]string{}, commitDetails: map[int][]stageCommitFixture{
+		42: {testsuite991Commits[1], testsuite991Commits[0]},
+	}}
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	e, _, _ := newStageEngine(t, srv.URL, &contributorLaneClock{at: time.Now()})
+	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "dco.json"), nil)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	key := stageKey("acme", "widget", 42)
+	store.Observe(key, stagelabels.ReviewPending, contributorLaneReasonNoVerdict)
+	store.NoteDCO(key, "c1", 2, 0, 0, 1, false)
+	store.NoteDCOSignoff(key, "c1", 0, 0)
+	obs := stageObservation{Owner: "acme", Repo: "widget", Number: 42, Author: testsuite991Commits[0].authorLogin, HeadSHA: "c1"}
+	for _, pass := range []string{"stored without SHAs", "refreshed"} {
+		stats, err := e.stageDCO(context.Background(), store, key, obs, StageLabelPolicy{})
+		if err != nil || !reflect.DeepEqual(stats.hiveCommits, []string{"c0"}) || !stats.hiveCommitsFirst || api.commitReads != 1 {
+			t.Fatalf("%s: stats=%+v err=%v reads=%d, want hive commit c0 first after one read", pass, stats, err, api.commitReads)
+		}
+		store.NoteDCOHiveCommits(key, "c1", stats.hiveCommits, stats.hiveCommitsFirst)
+	}
+}
+
 // hivecommons/hive#16701: a split cached before hive identities counted filed
 // a project.ai_author commit as "other"; stageDCO reads that head's commits
 // once more so the hive's own commit can be re-signed, then trusts the

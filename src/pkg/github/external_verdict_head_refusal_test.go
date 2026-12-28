@@ -174,6 +174,10 @@ func TestSignoffGateDoesNotHoldTheReview(t *testing.T) {
 		if name, out := e.OutOfReviewStage(); out {
 			t.Errorf("%s on the sign-off gate is withheld from review", name)
 		}
+		e.Stage.Reason = stagelabels.LaneReasonAdoptionStalledPrefix + stagelabels.LaneReasonHiveSignoffAttribution
+		if name, out := e.OutOfReviewStage(); out {
+			t.Errorf("%s on an adoption stalled on the sign-off gate is withheld from review", name)
+		}
 		e.Stage.Reason = stagelabels.LaneReasonDCOMissing
 		if _, out := e.OutOfReviewStage(); !out {
 			t.Errorf("%s for another reason is offered for review", stage)
