@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -190,6 +191,17 @@ func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput
 		return false, nil
 	}
 	c.noPRParkChecks.forgetHeld(key)
+	// An issue the hive answered and nobody moved is the hive's to move:
+	// under the one rule (hivecommons/hive#27691) this park is the hand-off
+	// to the adjudicator and then the stuck state, never a question.
+	ctx, _, admitted := c.ParkForPerson(ctx, in.Repo, in.Number, ParkIntent{
+		Producer: "no-pr-park",
+		Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true},
+		Tried:    askpolicy.StepsSpent(),
+	})
+	if !admitted {
+		return false, nil
+	}
 	// The note first: it carries the options the menu offers, and a retry
 	// after a failed park finds it and parks without posting it again.
 	if !noted {

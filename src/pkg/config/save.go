@@ -688,7 +688,9 @@ func (c *Config) dashboardOverlayBytes() ([]byte, error) {
 	// Shallow copy: top-level fields are struct values, so mutating the
 	// copy's GitHub/Dashboard sections leaves the live config untouched
 	// (the shared Agents map is not modified).
+	hubMu.RLock()
 	cp := *c
+	hubMu.RUnlock()
 	if tok := os.Getenv("HIVE_GITHUB_TOKEN"); tok != "" && cp.GitHub.Token == tok {
 		cp.GitHub.Token = "${HIVE_GITHUB_TOKEN}"
 	}
@@ -725,7 +727,11 @@ func (c *Config) redactedForPersist() *Config {
 	if c == nil {
 		return nil
 	}
+	// The copy reads the hub block, so it is taken under the hub lock like
+	// any other read (hub_lock.go).
+	hubMu.RLock()
 	cp := *c
+	hubMu.RUnlock()
 	cp.OTel.Headers = envRedactedHeaders(cp.OTel.Headers)
 	cp.Tracing.Headers = envRedactedHeaders(cp.Tracing.Headers)
 	// Work-source credentials are persisted verbatim. The dashboard PUT stores

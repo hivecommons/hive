@@ -43,7 +43,7 @@ func (s *Scheduler) withoutChurnedIssues(agentName string, issues []github.Issue
 		// (hivecommons/hive#25980, #26608): only later ones count.
 		if ok {
 			churn = churn.Since(issue.UnparkDecisionAt)
-			if s.cfg != nil && s.cfg.Hub.SimpleWorkflow() {
+			if s.cfg != nil && s.cfg.HubView().SimpleWorkflow() {
 				churn = churn.WithoutPartialMerges(issue.Labels)
 			}
 		}

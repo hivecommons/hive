@@ -54,5 +54,12 @@ func (c *Config) Snapshot() (*Config, error) {
 func (c *Config) ReplaceFromReload(next *Config) {
 	saveMu.Lock()
 	defer saveMu.Unlock()
+	// The hub block is replaced with the rest: under the hub locks, so a
+	// background reader copies a whole block and a hub write in progress is
+	// not published over the reload (hub_lock.go).
+	hubWriteMu.Lock()
+	defer hubWriteMu.Unlock()
+	hubMu.Lock()
+	defer hubMu.Unlock()
 	*c = *next
 }

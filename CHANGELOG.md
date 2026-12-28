@@ -11,6 +11,48 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.459.0)
+
+### Added
+
+- A worker's report that "this needs doing and I may not do it" is now a step the hive takes at once instead of a block waiting on a person ([#27719](https://github.com/hivecommons/hive/issues/27719)). An owner-action block whose reason names one of the hive's own automatic steps — re-running a failed, cancelled or timed-out CI job, updating the head from its base, opening the pull request for a branch a worker pushed, re-offering the issue to a worker that has the permission — is lifted by the blocked sweep performing the step itself on the issue's covering pull request, bounded (GitHub's own run_attempt caps re-runs, update-branch refuses an up-to-date branch, and a run awaiting a maintainer's approval is never approved, so an untrusted author's held first run stays a person's), with one note on the issue recording what was done. Workers can name the step directly with a `<!-- hive:request step=rerun-ci|rebase|open-pr-from-branch|redispatch branch=<branch> -->` marker on the first line of their blocked comment (read only when it belongs to the current block and comes from the hive's own accounts, a trusted author or a known contributor), and the assignment prompt tells them to; the contributor relay keeps such a verdict on the `blocked` path instead of `needs-human`, so the sweep — not a person — answers it. The step must be all the report asks for; the covering pull request must close the issue and come from a trusted author or known contributor; and a pull request is opened only from an unprotected branch that names the issue and that the asking account itself pushed within the last day. Only what a person must physically do or decide — a secret, a certificate, a real call, a submission to an outside service — keeps the owner-action block.
+
+### Changed
+
+- The hive can now ask a person for a decision in five cases only (a security flag on a ready pull request, an outside contributor's ready pull request, issue triage, a choice the hive proposed, a pull request of a kind it may not merge) and handles everything else itself or reports it as stuck; the activity monitor shows a one-line health summary and each row offers two buttons and a three-entry menu. One rule (`pkg/askpolicy`, settings under `decisions.one_rule`) decides. It ships reporting only (`mode: report`, sweep `dry-run`): set `decisions.one_rule.mode: enforce` to turn it on, after which a one-time sweep can lift the hive's own `needs-human` where the rule does not ask. See `src/docs/one-decision-rule.md` ([#27691](https://github.com/hivecommons/hive/issues/27691)).
+
+### Fixed
+
+- In the simple workflow, an issue kept back because its worker turns are spent now says so, instead of showing a failure cooldown with an end time that passes while the issue is still offered to nobody ([#27715](https://github.com/hivecommons/hive/issues/27715)).
+- The hub settings block is no longer read by the contributor hub's background loops while a handler or a heartbeat callback writes it: writers change it in one step under a lock, two writers cannot lose each other's change, and readers take a whole copy (hivecommons/hive#27732).
+
+## 2026-12-28 (v6.458.0)
+
+### Added
+
+- **"All agents" lists the Clanker sessions that run on tasks, and folds into three sections with a heading per person** ([#27652](https://github.com/hivecommons/hive/issues/27652)). A contributor session that connects without a role takes whatever task the hive offers, but it had no row anywhere in the left menu. The list is now a tree with a count on every heading: Hive agents, ClankeRs as agents and ClankeRs with tasks, the last two grouped under each person's avatar and login, with the task sessions drawn by the same row as the role instances ("task" where the role goes, the held item where the work goes). Every heading folds and remembers its state, a person with more than 12 instances starts folded and builds no rows until opened, the Producers, Drainers, Checkers and Paused chips apply to the whole tree, and rows that did not change stay in place on each poll. `/api/status` carries the sessions as `clankerTaskAgents` and `GET /api/clankers/roster` as `task_agents` with `task_count`.
+
+### Changed
+
+- Every dashboard section is now a box of a fixed height whose content scrolls inside it, with a drag bar on its bottom edge to resize it (kept per browser), so data loading, growing, shrinking or failing no longer moves the page, and a reload for any reason (browser, restart, upgrade) returns to the same scroll position, the same place inside each section and the same Activity Monitor row ([#27640](https://github.com/hivecommons/hive/issues/27640)).
+
+### Fixed
+
+- Settings no longer shows "Configuration saved" for a change that was not stored: every settings write is answered as an error unless it was read back from the config file the hive starts from, a save is refused while the hive is restarting or another instance is running, and the page reads the settings back after each save and names what was not saved. Turning log compression off in Settings now survives a restart (hivecommons/hive#27678).
+- The rule every kick carries against finding work with `gh search` now says that a keyword search for an existing issue or PR before filing one is allowed unless the agent's policy forbids it, so trajectory review no longer has a reason to pause an agent for a duplicate check its own policy asks for. ([#27722](https://github.com/hivecommons/hive/issues/27722))
+- A worker repairing what a reviewer asked for keeps its task and push key when the pull request's checks finish, instead of being dropped while a second worker gets the same commit ([#27737](https://github.com/hivecommons/hive/issues/27737)).
+
+## 2026-12-28 (v6.457.0)
+
+### Added
+
+- **Quorum can now run in its own pod ([#27251](https://github.com/hivecommons/hive/issues/27251)).** On a Kubernetes spoke whose agents all run as sandbox Jobs, `meetings.quorum.mode: pod` starts Quorum as its own long-lived Job (`hive-quorum-<hive id>`, from hive's own image) instead of a child process in the hive container, so Quorum no longer shares hive's uid, its files under `/data` or its network namespace; hive talks to it over the copy-bridge transport (a per-Job bearer token, a per-Job Secret holding Quorum's credentials, an ingress-only NetworkPolicy on port 8477) and supervises it with the existing health checks and backoff. Before enabling pod mode, cluster administrators must re-apply both sandbox admission policies from `src/deploy/k8s/sandbox-job-admission.yaml` and `src/deploy/k8s/sandbox-job-copy-admission.yaml`. The mode is opt-in and gated: it is refused, naming the setting at fault, while any enabled agent (paused agents count; an agent is checked again when it is enabled), `dashboard.sessions.enabled` or `runs.spektacular.hub_executor.enabled` would run a model CLI in the hive pod — because every process there can read the token that creates the Quorum Job — and also when `meetings.quorum.listen` or a non-default `meetings.quorum.binary` is set, or hive is not running on Kubernetes. The gate is enforced at boot, on every config reload, on every settings save and on the dashboard's agent writes; meeting research is off in pod mode, because its agents would run in the hive pod; the mode never falls back to the child process (a failure leaves meetings unavailable with the reason in the log), and the boot cleanup of leftover `hive-quorum-*` Jobs stands down in pod mode because the pod start's takeover owns them. Scheduling is the operator's (`meetings.quorum.pod.resources`, `node_selector`, `tolerations`); the resource defaults are not measured. The remaining risks — plain HTTP between hive and the pod, the credentials readable in the per-Job Secret while it exists, and the tool-less CLI turns (reviewer, advisor, meetings model, classifier) that stay in the hive pod — are decided and documented in `src/docs/meetings.md`, "Quorum in its own pod".
+
+### Fixed
+
+- The `reviewer-queue.md` policy now tells an in-hive reviewer to read a pull request with `hive-gh` when `hive-pr-read.sh` is not installed, which is always the case in the main image. It used to name the script as the required path, so the agent searched for it and for a token, and trajectory review paused the reviewer lane ([#27717](https://github.com/hivecommons/hive/issues/27717)).
+- A task handed out while the hive restarts is kept: the new process now takes over the leases the old one issued after it booted, instead of telling the relay to stop and giving the issue to another one ([#27725](https://github.com/hivecommons/hive/issues/27725)).
+
 ## 2026-12-28 (v6.456.0)
 
 ### Added

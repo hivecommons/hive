@@ -98,6 +98,62 @@ type humanClaimState struct {
 	// start, so a contributor's renewals and the release tick do not each
 	// read the issue's comments.
 	ownerUnclaims map[string]ownerUnclaimCacheEntry
+	// withdrawn is SetHumanClaimWithdrawn's hook: a forge signal the hive
+	// already released.
+	withdrawn func(repo string, number int, login string, at time.Time) bool
+}
+
+// SetHumanClaimWithdrawn installs the claim ledger's memory of the person's
+// claims the hive ended: by hand from the dashboard, or by the no-evidence
+// rule (governor.claims.no_evidence_release_s). withdrawn reports whether
+// login's claim on repo#number was ended after the forge signal made at at.
+// Such a signal is no claim any more for any reader of IssueHumanClaim,
+// exactly as the person's own `/unclaim` withdraws their `/claim`: the
+// comment, the assignment or the label is usually still on the issue, and
+// reading it again would claim the issue back on the next pass. A newer
+// signal (another `/claim`, a new assignment, the label applied again) is a
+// new claim. nil removes the hook.
+func (c *Client) SetHumanClaimWithdrawn(withdrawn func(repo string, number int, login string, at time.Time) bool) {
+	if c == nil {
+		return
+	}
+	c.humanClaims.mu.Lock()
+	c.humanClaims.withdrawn = withdrawn
+	c.humanClaims.mu.Unlock()
+}
+
+// humanClaimWithdrawn is the installed hook for one issue; it never returns
+// nil.
+func (c *Client) humanClaimWithdrawn(repo string, number int) func(login string, at time.Time) bool {
+	c.humanClaims.mu.Lock()
+	withdrawn := c.humanClaims.withdrawn
+	c.humanClaims.mu.Unlock()
+	if withdrawn == nil {
+		return func(string, time.Time) bool { return false }
+	}
+	return func(login string, at time.Time) bool { return withdrawn(repo, number, strings.TrimSpace(login), at) }
+}
+
+// ForgetHumanClaim drops the issue's cached human-claim verdicts, under every
+// spelling of the repository, so a claim the hive just ended is not answered
+// from the cache for another humanClaimCacheTTL.
+func (c *Client) ForgetHumanClaim(repo string, number int) {
+	if c == nil {
+		return
+	}
+	owner, name := c.splitRepo(repo)
+	suffix := "#" + fmt.Sprint(number) + "|"
+	prefixes := []string{strings.ToLower(repo) + suffix, strings.ToLower(owner+"/"+name) + suffix, strings.ToLower(name) + suffix}
+	c.humanClaims.mu.Lock()
+	defer c.humanClaims.mu.Unlock()
+	for key := range c.humanClaims.verdicts {
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(key, prefix) {
+				delete(c.humanClaims.verdicts, key)
+				break
+			}
+		}
+	}
 }
 
 type ownerUnclaimCacheEntry struct {
@@ -389,10 +445,12 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	if err != nil {
 		return HumanClaim{}, err
 	}
+	// A signal the hive already released is no claim (SetHumanClaimWithdrawn).
+	withdrawn := c.humanClaimWithdrawn(owner+"/"+name, number)
 	now := time.Now()
 	for _, login := range assignees {
 		ev := actors.assigned[strings.ToLower(login)]
-		if ev.actor == "" || c.isBotLogin(ev.actor) {
+		if ev.actor == "" || c.isBotLogin(ev.actor) || withdrawn(login, ev.at) {
 			continue
 		}
 		if strings.EqualFold(login, holder) {
@@ -432,7 +490,7 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		if err != nil {
 			return HumanClaim{}, err
 		}
-		if ok {
+		if ok && !withdrawn(by, hc.At) {
 			return hc, nil
 		}
 	}
@@ -440,7 +498,7 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	if err != nil {
 		return HumanClaim{}, err
 	}
-	if who, at := c.humanClaimCommenter(comments, holder); who != "" {
+	if who, at := c.standingClaimCommenter(comments, holder, withdrawn); who != "" {
 		return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaComment, who), At: at, Forge: true}, nil
 	}
 	return HumanClaim{}, nil
@@ -600,6 +658,15 @@ func (c *Client) timelineClaimActors(ctx context.Context, owner, repo string, nu
 // the first claim comment since the person's last `/unclaim`. "" when there
 // is none.
 func (c *Client) humanClaimCommenter(comments []*gh.IssueComment, holder string) (string, time.Time) {
+	return c.standingClaimCommenter(comments, holder, nil)
+}
+
+// standingClaimCommenter is humanClaimCommenter that also skips a claim
+// comment the hive already released (withdrawn, SetHumanClaimWithdrawn; nil
+// for none): the release withdraws every claim comment the person made before
+// it, as their own `/unclaim` would, and a claim comment made after it claims
+// again, dated by that comment.
+func (c *Client) standingClaimCommenter(comments []*gh.IssueComment, holder string, withdrawn func(login string, at time.Time) bool) (string, time.Time) {
 	standing := map[string]bool{}
 	since := map[string]time.Time{}
 	var order []string
@@ -616,6 +683,9 @@ func (c *Client) humanClaimCommenter(comments []*gh.IssueComment, holder string)
 		case humanUnclaimCommentRe.MatchString(cm.GetBody()):
 			standing[key] = false
 		case humanClaimCommentRe.MatchString(cm.GetBody()):
+			if withdrawn != nil && withdrawn(login, cm.GetCreatedAt().Time) {
+				continue
+			}
 			was, seen := standing[key]
 			if !seen {
 				order = append(order, login)

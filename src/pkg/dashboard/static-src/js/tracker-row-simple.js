@@ -233,7 +233,15 @@
       const wait = String((state && state.wait) || '').trim();
       if (!wait) return '';
       const clock = stageTrackerSimpleClock(state.wait_until, nowMs);
-      return !clock ? wait : wait + (state.wait_overdue ? ', overdue since ' : ' at ') + clock;
+      if (!clock) return wait;
+      // A time that has passed is never drawn as if it were ahead. Where the
+      // server did not flag it, the row says by how much it is overdue, so a
+      // lapse on the server is seen (hivecommons/hive#27691).
+      const untilMs = Date.parse(state.wait_until);
+      if (!state.wait_overdue && Number.isFinite(untilMs) && Number.isFinite(nowMs) && nowMs > untilMs) {
+        return wait + ', overdue by ' + Math.max(1, Math.round((nowMs - untilMs) / 60000)) + 'm';
+      }
+      return wait + (state.wait_overdue ? ', overdue since ' : ' at ') + clock;
     }
     // What the holder of a claimed issue has shown stands after "Claimed" when
     // the server says it (work.claim, hivecommons/hive#27658): "working ·
@@ -303,6 +311,9 @@
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
       opts = opts || {};
+      // A row that carries the one rule's answer is quiet: the stage, and at
+      // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
+      if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
       const stage = state.stage;
       const fact = String(state.fact || '');
       const stillHeld = fact.indexOf(STAGE_TRACKER_SIMPLE_STILL_HELD) === 0;
@@ -435,6 +446,13 @@
     // (simple.why_full) is its tooltip. None where the hive's answer already
     // stands beside the pill.
     function stageTrackerSimpleWhyHtml(subject, state) {
+      // The second line is for a row that wants something from a person: one
+      // of the five decisions (below), or a plain "Waiting for you". A row
+      // the hive is handling has none (hivecommons/hive#27691).
+      if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
+      // The rule asks (a security flag stands) and the head is not ready for
+      // its buttons yet: the row still says what is owed.
+      if (state.outcome && state.outcome.state === 'asks' && !state.needs_decision && state.outcome.line) return `<p class="ham-simple-why">Why you: ${esc(state.outcome.line)}</p>`;
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
@@ -448,7 +466,7 @@
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}${state.outcome && state.outcome.state === 'stuck' ? ' ham-simple-stuck' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;

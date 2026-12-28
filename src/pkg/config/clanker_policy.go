@@ -148,7 +148,7 @@ func (c *Config) ClankerContributeURL() string {
 	if c == nil {
 		return ""
 	}
-	for _, u := range []string{c.Dashboard.PublicURL, c.Hub.DashboardURL} {
+	for _, u := range []string{c.Dashboard.PublicURL, c.HubView().DashboardURL} {
 		if u = strings.TrimRight(strings.TrimSpace(u), "/"); u != "" {
 			return u + "/contribute"
 		}

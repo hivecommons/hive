@@ -171,7 +171,7 @@ func (b hubSettingsBody) prepare(ann *config.ContributeAnnouncement) (func(*conf
 // section that backs the scalar hub settings. Secrets are reported as set or
 // not set, never echoed.
 func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} {
-	h := cfg.Hub
+	h := cfg.HubView()
 	return map[string]interface{}{
 		// Display-only identity keys, written by hub provisioning.
 		"cluster_id":  h.ClusterID,

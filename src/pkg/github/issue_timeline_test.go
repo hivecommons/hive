@@ -22,7 +22,7 @@ func TestIssueEventFrom(t *testing.T) {
 		{"pr cross-reference", &gh.Timeline{Event: gh.Ptr("cross-referenced"), CreatedAt: at(time.Minute), Source: &gh.Source{Issue: pr}},
 			true, IssueEvent{Event: "cross-referenced", At: since.Add(time.Minute), SourcePR: 10530}},
 		{"issue cross-reference names no pr", &gh.Timeline{Event: gh.Ptr("cross-referenced"), CreatedAt: at(time.Minute), Source: &gh.Source{Issue: issue}},
-			true, IssueEvent{Event: "cross-referenced", At: since.Add(time.Minute)}},
+			true, IssueEvent{Event: "cross-referenced", At: since.Add(time.Minute), SourceIssue: 10526}},
 		{"label", &gh.Timeline{Event: gh.Ptr("unlabeled"), CreatedAt: at(time.Hour), Label: &gh.Label{Name: gh.Ptr("needs-human")}},
 			true, IssueEvent{Event: "unlabeled", At: since.Add(time.Hour), Label: "needs-human"}},
 		{"commit reference", &gh.Timeline{Event: gh.Ptr("referenced"), CreatedAt: at(time.Second), CommitID: gh.Ptr("abc123")},

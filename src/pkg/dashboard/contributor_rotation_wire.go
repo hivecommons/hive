@@ -101,9 +101,9 @@ func (s *Server) rotationConfig() (rotationSettings, bool) {
 	return rotationSettings{
 		TurnPassAfter:    cfg.Contribute.EffectiveRoundRobinTurnPassAfter(),
 		ContinuityWindow: cfg.Contribute.EffectiveRoundRobinContinuityWindow(),
-		ModelPreference:  cfg.Hub.ContributeModelPreference,
+		ModelPreference:  cfg.HubView().ContributeModelPreference,
 		PreferenceOnly:   !shared,
-	}, shared || len(cfg.Hub.ContributeModelPreference) > 0
+	}, shared || len(cfg.HubView().ContributeModelPreference) > 0
 }
 
 // rotationRetryAfter is how soon an idle worker should ask again while other
@@ -228,7 +228,7 @@ func (h *ContributeWSHub) rotationReworkAcrossRoles(ctx context.Context, item *r
 		c.mu.Lock()
 		model, other := c.model, normalizeAgentRole(c.role)
 		c.mu.Unlock()
-		if slices.Contains(item.OtherRoles, other) && config.ModelPreferenceRank(model, cfg.Hub.ContributeModelPreference) < rank {
+		if slices.Contains(item.OtherRoles, other) && config.ModelPreferenceRank(model, cfg.HubView().ContributeModelPreference) < rank {
 			ahead = append(ahead, c)
 		}
 	}

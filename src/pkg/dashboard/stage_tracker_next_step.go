@@ -25,12 +25,7 @@ type trackerNextStep struct {
 	// plain line about it.
 	Kind string
 	Why  string
-	// Release: a person's claim the owner may end from the row.
-	Release bool
 }
-
-// claimActionRelease is the row menu's own "Release claim" action.
-const claimActionRelease = "claim:release"
 
 const (
 	nextStepClaim      = "claim"      // claimed, with nothing to show for it
@@ -59,7 +54,7 @@ const nextStepUnplacedAfter = 2 * time.Hour
 var nextStepSelfEnding = []string{
 	contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked, contributorAdmissionReasonIssueClaim,
 	contributorAdmissionReasonClosesOnNextRun, contributorAdmissionReasonDependencyUnknown,
-	withheldReasonHumanClaim, // the Claimed column asks about it once its window is over
+	withheldReasonHumanClaim, // the hive ends a quiet one after the no-evidence window
 	withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonCooldown, withheldReasonFailureCooldown, filterReclaimCooldown,
 	withheldReasonRepoUnmintable, withheldReasonLiveGate, withheldReasonSettledAfterPush, withheldReasonRoleMismatch, filterCIPressure,
 }
@@ -75,13 +70,12 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 		return nil // a worker's finding already asks, in its own words
 	}
 	if column == simpleStageClaimed {
+		// A person's quiet claim is never asked about: the hive ends it itself
+		// after the no-evidence window (claims_person_quiet.go). Like any
+		// other claim it asks only once it has outlived the claimed stage's
+		// dwell, which takes a claimant who keeps commenting without ever
+		// opening a pull request.
 		since := nextStepClaimSince(it)
-		if c := it.Claimant; it.personClaimStall > 0 && c != nil && c.Kind == claimantKindPerson && c.Source == claimantSourceClaimLedger && it.LiveHolder == nil && !since.IsZero() {
-			if now.Sub(since) < it.personClaimStall {
-				return nil
-			}
-			return &trackerNextStep{Kind: nextStepClaim, Release: true, Why: c.Login + " claimed this " + stageTrackerShortDuration(now.Sub(since)) + " ago with no PR. Release it?"}
-		}
 		if claimStall <= 0 || since.IsZero() || now.Sub(since) < claimStall {
 			return nil
 		}
@@ -284,14 +278,9 @@ func nextStepApprove(kind string) string {
 	return ""
 }
 
-// ownerActions are the owner's moves on this row: a person's claim can be
-// ended from it.
+// ownerActions are the owner's moves on this row.
 func (step *trackerNextStep) ownerActions() []StageTrackerSimpleAction {
-	actions := nextStepOwnerActions(step.Kind)
-	if step.Release {
-		return append([]StageTrackerSimpleAction{{claimActionRelease, "Release"}}, actions...)
-	}
-	return actions
+	return nextStepOwnerActions(step.Kind)
 }
 
 // nextStepOwnerActions are the owner's own moves once the hive has said it
@@ -433,9 +422,6 @@ func stageTrackerApplyNextStep(it StageTrackerItem, out *StageTrackerSimple) {
 	out.NeedsDecision, out.Marker, out.Why, out.Approve, out.nextStep = true, "", step.Why, nextStepApprove(step.Kind), step
 	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.Question) != "" && (step.Kind == nextStepParked || step.Kind == nextStepGate || nextStepKeepsVerifiedAsk(it, step.Kind)) {
 		out.Why = strings.TrimSpace(d.Question)
-	}
-	if step.Release {
-		out.Approve = claimActionRelease
 	}
 	if it.nextStepAnswer != "" {
 		if it.nextStepAnswer+"." == it.blockedWhy {
