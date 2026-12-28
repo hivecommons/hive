@@ -289,13 +289,17 @@ The `reviewer` grant can be written in three ways, all with the same result:
 **2. Set "Acting as" to "relay decides".** On the contributor's card on the
 contribute page, the **Acting as** control has three kinds of choice:
 
-| Choice | What every relay of that login gets |
+| Choice under **All relays of `<login>`** | What every relay of that login gets |
 | --- | --- |
 | **relay decides** | The role that relay asked for with `HIVE_AGENT_ROLE`. This is the one to pick. |
 | **none (general work)** | General work, whatever the relay asked for. |
 | a role name | That role, whatever the relay asked for. |
 
-A role name or **none** here overrides `HIVE_AGENT_ROLE` on all of the
+The same choices under **This relay only** change just the relay on that card.
+To give two relays different roles without `HIVE_AGENT_ROLE`, pick a role under
+**This relay only** on each card.
+
+A role name or **none** for all relays overrides `HIVE_AGENT_ROLE` on all of the
 contributor's relays without refusing any of them, which is how two relays end
 up with the same role. The API form of **relay decides** is
 `PUT /api/contributors/{id}/agent-role` with `{"agent_role": "unassigned"}`.

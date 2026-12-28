@@ -230,7 +230,7 @@ func (contributorTrustOp) Preview(_ context.Context, args map[string]any) (Write
 func (contributorAgentRoleOp) Name() string        { return WriteOpContributorAgentRole }
 func (contributorAgentRoleOp) Description() string { return "Assign a contributor agent role." }
 func (contributorAgentRoleOp) InputSchema() map[string]any {
-	return map[string]any{"type": "object", "properties": map[string]any{"contributor_id": stringSchema(), "agent_role": stringSchema()}, "required": []string{"contributor_id", "agent_role"}, "additionalProperties": false}
+	return map[string]any{"type": "object", "properties": map[string]any{"contributor_id": stringSchema(), "agent_role": stringSchema(), "session": map[string]any{"type": "string", "description": "One relay's session name (relay_instances in the contributor list). Omit to set the role for all of the contributor's relays, which also removes their single-relay roles."}}, "required": []string{"contributor_id", "agent_role"}, "additionalProperties": false}
 }
 func (contributorAgentRoleOp) Preview(_ context.Context, args map[string]any) (WritePreview, error) {
 	id := stringArg(args, "contributor_id")
@@ -239,7 +239,12 @@ func (contributorAgentRoleOp) Preview(_ context.Context, args map[string]any) (W
 		return WritePreview{}, fmt.Errorf("contributor_id and agent_role are required")
 	}
 	body := map[string]any{"agent_role": role}
-	return contributorPreview(WriteOpContributorAgentRole, "Assign contributor "+id+" agent role "+role, id, http.MethodPut, "/api/contributors/"+url.PathEscape(id)+"/agent-role", body, []string{"Changes which contributor-agent role the contributor claims by default."}, "May widen or narrow delegated contributor capabilities depending on the role.", "Confirm changing contributor "+id+" agent role.")
+	target := "all relays"
+	if session := stringArg(args, "session"); session != "" {
+		body["session"] = session
+		target = "relay " + session
+	}
+	return contributorPreview(WriteOpContributorAgentRole, "Assign contributor "+id+" agent role "+role+" ("+target+")", id, http.MethodPut, "/api/contributors/"+url.PathEscape(id)+"/agent-role", body, []string{"Changes which contributor-agent role the contributor claims by default."}, "May widen or narrow delegated contributor capabilities depending on the role.", "Confirm changing contributor "+id+" agent role.")
 }
 
 func (contributorAgentRoleGrantsOp) Name() string { return WriteOpContributorRoleGrants }
