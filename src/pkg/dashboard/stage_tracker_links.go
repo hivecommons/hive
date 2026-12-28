@@ -270,7 +270,11 @@ func stageTrackerPruneSoftLinks(pr *StageTrackerItem, prs, issues map[string]*St
 // stageTrackerResolveLinkedPRs fills each issue's linked PR entries from the
 // PR items in the same response (title, author, stage, since, modifiers),
 // puts the PR the stage reason names first, drops duplicates and marks each
-// such PR as nested under the lowest-numbered issue that lists it. The PR
+// such PR as nested under the lowest-numbered issue it closes, and only when
+// it closes none that is listed under the lowest-numbered one that lists it.
+// An issue the PR merely refers to has work of its own, and its row may speak
+// for a different PR; nested there, this PR's decision was drawn on no row
+// (hivecommons/hive#27631). The PR
 // side is read too: a PR whose closing references name an open issue in
 // the response is nested under that issue even when the issue's own claim
 // evidence has not caught up with it, so the pair draws as one row.
@@ -282,6 +286,8 @@ func stageTrackerPruneSoftLinks(pr *StageTrackerItem, prs, issues map[string]*St
 // when non-nil, may vouch for one the snapshot lacks (a cross-repository
 // PR another repo's open set lists); it is then kept as the bare link.
 func stageTrackerResolveLinkedPRs(items []StageTrackerItem, open func(repo string, number int) bool) {
+	// nestedUnderClosed: the PRs whose NestedUnder is an issue they close.
+	nestedUnderClosed := map[*StageTrackerItem]bool{}
 	prs := map[string]*StageTrackerItem{}
 	issues := map[string]*StageTrackerItem{}
 	for i := range items {
@@ -377,8 +383,16 @@ func stageTrackerResolveLinkedPRs(items []StageTrackerItem, open func(repo strin
 				if lp.URL == "" {
 					lp.URL = pr.URL
 				}
-				if pr.NestedUnder == 0 || it.Number < pr.NestedUnder {
-					pr.NestedUnder = it.Number
+				// Whether the PR closes this issue, read before the issue slot
+				// below adds an issue the PR never named itself.
+				closes := slices.ContainsFunc(pr.LinkedIssues, func(li StageTrackerLinkedIssue) bool {
+					return li.Number == it.Number && !stageTrackerLinkSoft(li)
+				})
+				switch {
+				case pr.NestedUnder == 0,
+					closes && !nestedUnderClosed[pr],
+					closes == nestedUnderClosed[pr] && it.Number < pr.NestedUnder:
+					pr.NestedUnder, nestedUnderClosed[pr] = it.Number, closes
 				}
 				// The PR's issue slot names the issue that nests it.
 				if k := slices.IndexFunc(pr.LinkedIssues, func(li StageTrackerLinkedIssue) bool { return li.Number == it.Number }); k >= 0 {

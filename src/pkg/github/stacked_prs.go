@@ -186,7 +186,10 @@ type stackedPRTracker struct {
 	repos    map[string]*stackRepoState
 	// trains is the open train pull requests per repository and base
 	// (train_members.go).
-	trains  map[string]map[string]openTrain
+	trains map[string]map[string]openTrain
+	// serving is what the merge engine last said, per repository and base,
+	// about the train pull request there (train_members.go).
+	serving map[string]map[string]trainServing
 	commits map[string]stackCommitSet
 	pairs   map[string]bool
 	// nativeSupport is the feature detection of PullRequest.stackEntry:

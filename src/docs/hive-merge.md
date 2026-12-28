@@ -2558,7 +2558,7 @@ members behind that its own merge will force to rebase (`forces_rebase_of`). `no
 line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
 will require this PR to rebase". The Activity Monitor draws it: a muted chip
 on the PR row (**head train · 2nd of 3**) whose hover is the note, and the
-per-train **Early merge trains** rail with the members in order, their
+per-train **PR overlap report** rail with the members in order, their
 heads, the rebases sibling merges caused, the time since the first head, the
 consolidation signal and the merged comparison
 ([#26260](https://github.com/hivecommons/hive/issues/26260)).
@@ -2753,7 +2753,8 @@ landing would void the proof), exactly as they wait behind a front today.
 **Turning it on.** The seven settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
-pull request**, or through the owner-only settings API. A save applies on the
+pull request**, or through the owner-only settings API. The toggle reads
+"Merge trains: test a temporary combined branch before merging". A save applies on the
 merge lanes' next pass, with no restart, and is kept across restarts. For one
 repository and one base with two pull requests per train pull request:
 
@@ -2777,6 +2778,60 @@ pull requests wait behind it. And a merge on the base by anything else, for
 example a merge bot that acts on labels, voids it: the hive closes it and
 builds and tests it again from the new tip. On a base where such a bot merges
 often, a train pull request may never finish.
+
+**Is it on?** Three places answer from what the merge engine does, not from
+the saved switch ([#27656](https://github.com/hivecommons/hive/issues/27656)).
+The engine reports, on every lane pass, whether it serves a base with train
+pull requests, why not, and its batch size.
+
+- **Settings**, beside the toggle: `Now: off`, `Now: on, active for
+  owner/repo base` (with `testing #<n> now` while a batch is under test),
+  `Now: on, not yet picked up by the merge engine` until the engine has
+  passed over a covered base, `Now: on, not active for owner/repo base:
+  <reason>`, or, just after turning it off, `Now: off, the merge engine still
+  serves ...`. `GET /api/config/governor` carries the same as
+  `auto_merge.train_pull_request_live` (`state`, `text`).
+- **The Activity Monitor's merge train header** always names the mode:
+  `Merge train · one at a time · 8 PRs · front #7`, or `Merge train · tested
+  together on a temporary branch · batch of 2 · testing #7 + #8` with a
+  **combined CI run** link to the train pull request, or, on a served base
+  with no batch open, `Merge train · tested together on a temporary branch ·
+  no batch under test now · 3 PRs · front #7`.
+  The header ends in a small sparkline of the train's length over the last
+  24 hours, in a box of fixed size that is there before any data is, with the
+  trend as a word beside it (`↑ rising`, `↓ falling`, `→ flat`: now against
+  an hour ago). Its hover and text alternative read "Train length over 24h:
+  now 7, min 2, max 11, rising", and the hover adds the pull requests merged
+  in the repository in that time. The merge engine takes one sample per base
+  at most every 5 minutes on its lane pass (the front plus the pull requests
+  waiting behind it) and keeps 24 hours of them in
+  `merge-train-length.json` on the hive's volume, beside its other small
+  time series, so the chart survives restarts and upgrades.
+- **`GET /api/stage-tracker`** carries `merge_train_modes[]`, one entry per
+  repository and base with a pull request (`repo`, `base_ref`, `mode`:
+  `one-at-a-time`, `batch` or `batch-waiting`, `text`, and for a batch
+  `train_pr`, `members`, `batch_size`, `url`), and `train_batch` on each
+  pull request row that is a member of the batch under test. An entry whose
+  base the engine has sampled also carries `history`: `window_s`, `step_s`,
+  `n` (72 lengths, oldest first, `-1` where no sample fell), `now`, `min`,
+  `max`, `trend`, `merged`, `alt` and `title`, about half a kilobyte a base.
+  An entry whose base has a line of waiting pull requests and a file
+  comparison (`auto_merge.pr_overlap`) carries `overlap`: `members` (the
+  pull requests compared), `pending` (those whose file list is not read
+  yet), `total` (every file more than one of them changes) and `files`, the
+  first 30 as `{path, prs}`, the file most pull requests change first, then
+  by path. It is made from the file lists the merge lanes already read, with
+  no GitHub call, and costs about 80 bytes a file, at most about 3 KB a base.
+- **The header's pill is a button.** Hover, keyboard focus or a tap opens one
+  popover: the length summary on top, then "Files changed by more than one
+  PR in this train (N)" with one file per line, its full path and the pull
+  requests that change it, "and N more" past 30, or "No file is changed by
+  more than one PR in this train." The popover is fixed to the viewport, so
+  it moves nothing on the page; its list scrolls inside it; Escape, a scroll
+  of the page, a resize or a press away closes it. Before this, the page
+  showed how many files a train's pull requests share and never which: the
+  paths were in the payload (`head_overlap.with[].files`, the first five per
+  related pull request) and nothing drew them.
 
 ### Outside merge trains first
 

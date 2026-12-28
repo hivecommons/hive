@@ -93,3 +93,27 @@ func TestMergeRequestWatcher_TrainMemberWaits(t *testing.T) {
 		t.Fatalf("the request must stay queued: %v", err)
 	}
 }
+
+// The merge engine's last word per base, and the open train pull request,
+// read back together (hivecommons/hive#27656).
+func TestTrainLiveReportsWhatTheEngineSaid(t *testing.T) {
+	c := NewClient("token", "acme", []string{"widget"}, nil, "")
+	if live := c.TrainLive("acme/widget", "main"); live.Reported || live.Served || live.Train != 0 {
+		t.Fatalf("live before any report = %+v, want nothing", live)
+	}
+	c.SetTrainServing("acme/widget", "main", true, "", 2)
+	c.SetTrainServing("acme/widget", "dev", false, "not in auto_merge.train_pull_request", 2)
+	c.SetOpenTrain("acme/widget", "main", 90, map[int]string{8: "h8", 7: "h7"})
+	live := c.TrainLive("acme/widget", "main")
+	if !live.Reported || !live.Served || live.BatchSize != 2 || live.Train != 90 || len(live.Members) != 2 || live.Members[0] != 7 || live.Members[1] != 8 {
+		t.Fatalf("live = %+v, want served, batch 2, train #90 carrying #7 and #8", live)
+	}
+	all := c.TrainLiveAll()
+	if len(all) != 2 || all[0].Base != "dev" || all[0].Served || all[0].NotServedWhy == "" || all[1].Base != "main" || all[1].Train != 90 {
+		t.Fatalf("all = %+v, want dev (not served, with its reason) then main (train #90)", all)
+	}
+	c.SetTrainServing("acme/widget", "main", false, "cooling down", 2)
+	if live := c.TrainLive("acme/widget", "main"); live.Served || live.NotServedWhy != "cooling down" || live.Train != 90 {
+		t.Fatalf("live after the engine stopped serving = %+v, want not served and the open train still named", live)
+	}
+}
