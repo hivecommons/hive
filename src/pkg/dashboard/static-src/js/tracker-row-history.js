@@ -78,15 +78,7 @@
       const earlier = h.earlier ? `<span class="ham-row-history-earlier" role="listitem">${h.earlier} earlier action${h.earlier === 1 ? '' : 's'} not listed</span>` : '';
       const lines = h.entries.map(e => stageTrackerRowHistoryLineHtml(e, nowMs)).join('');
       // title="" keeps the age cell's own hover text from showing under the list.
-      return `<button type="button" class="ham-row-history config-tip-host" title="" data-action="hamRowHistoryToggle" data-arg-types="t" data-stop="1" data-ham-row-history="${h.total}" aria-label="${esc(stageTrackerRowHistoryLabel(h.total))}">${stageTrackerRowHistorySvg('ham-ico ham-history-ico', STAGE_TRACKER_ROW_HISTORY_ICON_PATH)}<span class="config-tooltip ham-row-history-tip" role="tooltip"><span class="ham-row-history-head">${esc(stageTrackerRowHistoryLabel(h.total))}</span><span class="ham-row-history-list" role="list">${earlier}${lines}</span></span></button>`;
-    }
-    // The Detailed row's since cell: the elapsed time with the history icon
-    // before it. stageTrackerSinceHtml (tracker-row-layout.js) stays the bare
-    // time, because other callers read the text out of it.
-    function stageTrackerSinceCellHtml(item, nowMs) {
-      const since = stageTrackerSinceHtml(item, nowMs);
-      const history = stageTrackerRowHistoryHtml(item, nowMs);
-      return history ? since.replace(/^(<span class="ham-since[^"]*">)/, '$1' + history.replace(/\$/g, '$$$$')) : since;
+      return `<button type="button" class="ham-row-history config-tip-host" data-ux-tier="beginner" title="" data-action="hamRowHistoryToggle" data-arg-types="t" data-stop="1" data-ham-row-history="${h.total}" aria-label="${esc(stageTrackerRowHistoryLabel(h.total))}">${stageTrackerRowHistorySvg('ham-ico ham-history-ico', STAGE_TRACKER_ROW_HISTORY_ICON_PATH)}<span class="config-tooltip ham-row-history-tip" role="tooltip"><span class="ham-row-history-head">${esc(stageTrackerRowHistoryLabel(h.total))}</span><span class="ham-row-history-list" role="list">${earlier}${lines}</span></span></button>`;
     }
     // A tap or click: open the list, or close it when this icon has it open.
     // Hover and keyboard focus are the shared portal's own.

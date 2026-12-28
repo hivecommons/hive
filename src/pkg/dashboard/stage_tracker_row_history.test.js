@@ -28,7 +28,6 @@ const ctx = vm.createContext({
   stageTrackerSoakLeft: () => '', stageTrackerIcon: () => '<svg class="stub-icon"></svg>', stageTrackerRowTrain: () => null, stageTrackerPreparationRowInfo: () => null,
   stageTrackerPRIssueSlot: () => ({ number: 0, text: '' }), stageTrackerPRRef: () => '', stageTrackerTitleHtml: () => '', stageTrackerBasePillHtml: () => '', stageTrackerIssueLeadIcon: () => '',
   stageTrackerHeadColsHtml: () => '', stageTrackerNotesButtonHtml: () => '', stageTrackerNotesPanelHtml: () => '', hamNotesCtx: () => null, stageTrackerRowPRKeys: () => '', stageTrackerRowToolsHtml: () => '',
-  stageTrackerSinceHtml: () => '<span class="ham-since ham-stalled">4h</span>',
   agentNowClockTime: ms => 'CLOCK ' + new Date(ms).toISOString().slice(11, 16),
 });
 const shortAgo = /function stageTrackerShortAgo\([^]*?\n    \}/.exec(src('tracker-row'))[0];
@@ -58,7 +57,7 @@ test('a row nobody acted on has no history icon', () => {
 test('a row somebody acted on has the icon before its age, as a labelled button', () => {
   const html = simple(row({ action_history: HISTORY }));
   const cell = ageCell(html);
-  assert.match(cell, /^<button type="button" class="ham-row-history config-tip-host"/, 'the icon is the first thing in the age cell');
+  assert.match(cell, /^<button type="button" class="ham-row-history config-tip-host" data-ux-tier="beginner"/, 'the icon is the first thing in the age cell');
   assert.match(cell, /<\/button>4h$/, 'the time follows the icon');
   assert.match(cell, /aria-label="History: 3 actions"/);
   assert.equal((html.match(/class="ham-row-history /g) || []).length, 1, 'one icon a row');
@@ -107,14 +106,6 @@ test('typed text is cut to the cap and escaped', () => {
   const note = what.replace(/^Gave direction: /, '');
   assert.ok(Array.from(note).length <= noteMax, 'the note is at most ' + noteMax + ' characters');
   assert.match(note, /…$/);
-});
-
-test('the Detailed since cell gets the icon inside it, and stays as it was without history', () => {
-  assert.equal(ctx.stageTrackerSinceCellHtml(row(), NOW), '<span class="ham-since ham-stalled">4h</span>');
-  const html = ctx.stageTrackerSinceCellHtml(row({ action_history: [{ at: ago(1), by: 'ada', action: 'Paid $1 and $& more' }] }), NOW);
-  assert.match(html, /^<span class="ham-since ham-stalled"><button type="button" class="ham-row-history /);
-  assert.match(html, /<\/button>4h<\/span>$/);
-  assert.match(html, /Paid \$1 and \$&amp; more/);
 });
 
 test('the details control no longer wears the history mark', () => {

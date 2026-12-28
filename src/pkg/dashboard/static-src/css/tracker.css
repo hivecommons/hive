@@ -255,7 +255,6 @@
     .ham-row-history:hover, .ham-row-history:focus-visible { color: var(--text); }
     .ham-row-history:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
     .ham-row-history .ham-history-ico { width: 11px; height: 11px; }
-    .ham-simple-detail .ham-since .ham-row-history { display: none; }
     .config-tooltip-portal.ham-row-history-tip { width: min(26rem, calc(100vw - 16px)); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
     .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier { display: block; }
     .ham-row-history-head, .ham-row-history-by { font-weight: 600; }

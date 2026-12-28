@@ -1730,7 +1730,6 @@
     .ham-row-history:hover, .ham-row-history:focus-visible { color: var(--text); }
     .ham-row-history:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
     .ham-row-history .ham-history-ico { width: 11px; height: 11px; }
-    .ham-simple-detail .ham-since .ham-row-history { display: none; }
     .config-tooltip-portal.ham-row-history-tip { width: min(26rem, calc(100vw - 16px)); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
     .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier { display: block; }
     .ham-row-history-head, .ham-row-history-by { font-weight: 600; }
@@ -30691,15 +30690,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const earlier = h.earlier ? `<span class="ham-row-history-earlier" role="listitem">${h.earlier} earlier action${h.earlier === 1 ? '' : 's'} not listed</span>` : '';
       const lines = h.entries.map(e => stageTrackerRowHistoryLineHtml(e, nowMs)).join('');
       // title="" keeps the age cell's own hover text from showing under the list.
-      return `<button type="button" class="ham-row-history config-tip-host" title="" data-action="hamRowHistoryToggle" data-arg-types="t" data-stop="1" data-ham-row-history="${h.total}" aria-label="${esc(stageTrackerRowHistoryLabel(h.total))}">${stageTrackerRowHistorySvg('ham-ico ham-history-ico', STAGE_TRACKER_ROW_HISTORY_ICON_PATH)}<span class="config-tooltip ham-row-history-tip" role="tooltip"><span class="ham-row-history-head">${esc(stageTrackerRowHistoryLabel(h.total))}</span><span class="ham-row-history-list" role="list">${earlier}${lines}</span></span></button>`;
-    }
-    // The Detailed row's since cell: the elapsed time with the history icon
-    // before it. stageTrackerSinceHtml (tracker-row-layout.js) stays the bare
-    // time, because other callers read the text out of it.
-    function stageTrackerSinceCellHtml(item, nowMs) {
-      const since = stageTrackerSinceHtml(item, nowMs);
-      const history = stageTrackerRowHistoryHtml(item, nowMs);
-      return history ? since.replace(/^(<span class="ham-since[^"]*">)/, '$1' + history.replace(/\$/g, '$$$$')) : since;
+      return `<button type="button" class="ham-row-history config-tip-host" data-ux-tier="beginner" title="" data-action="hamRowHistoryToggle" data-arg-types="t" data-stop="1" data-ham-row-history="${h.total}" aria-label="${esc(stageTrackerRowHistoryLabel(h.total))}">${stageTrackerRowHistorySvg('ham-ico ham-history-ico', STAGE_TRACKER_ROW_HISTORY_ICON_PATH)}<span class="config-tooltip ham-row-history-tip" role="tooltip"><span class="ham-row-history-head">${esc(stageTrackerRowHistoryLabel(h.total))}</span><span class="ham-row-history-list" role="list">${earlier}${lines}</span></span></button>`;
     }
     // A tap or click: open the list, or close it when this icon has it open.
     // Hover and keyboard focus are the shared portal's own.
@@ -31295,7 +31286,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
             <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(pr), ctx)}>${stageTrackerStripItems(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx)}</ol>
-            ${typeof stageTrackerSinceCellHtml === 'function' ? stageTrackerSinceCellHtml(pr, nowMs) : stageTrackerSinceHtml(pr, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx) : ''}
+            ${stageTrackerSinceHtml(pr, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx) : ''}
           </div>
           ${humanNote}${stageTrackerCurrentStageHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN })}${typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(pr, noteCtx, subKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(subKey, noteCtx) : ''}${typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(pr) : ''}${typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(pr, hamNotesCtx(pr)) : ''}
         </div>`;
@@ -31814,7 +31805,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
           <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(item), ctx)}>${rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages) : stageTrackerStripItems(shown, stages, range, nowMs, sharedUnder ? Object.assign({}, ctx, { gateElsewhere: true }) : ctx)}</ol>
           ${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}
-          ${typeof stageTrackerSinceCellHtml === 'function' ? stageTrackerSinceCellHtml(shown, nowMs) : stageTrackerSinceHtml(shown, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, range, nowMs, ctx) : ''}
+          ${stageTrackerSinceHtml(shown, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, range, nowMs, ctx) : ''}
         </div>${rowTail}
       </div>`;
     }
