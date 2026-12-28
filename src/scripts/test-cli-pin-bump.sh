@@ -85,12 +85,31 @@ DF
 		"ARG PI_CODING_AGENT_VERSION=0.84.1",
 		"@earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION}",
 GO
+  # The tree both images `npm ci` for pi (#27712): its pin moves with the ARG.
+  mkdir -p "$TMP/pi-lock"
+  printf '{"name":"hive-pi-lock","dependencies":{"@earendil-works/pi-coding-agent":"0.84.1"}}\n' > "$TMP/pi-lock/package.json"
+  printf '{"packages":{"node_modules/@earendil-works/pi-coding-agent":{"version":"0.84.1"}}}\n' > "$TMP/pi-lock/package-lock.json"
+  # Stands in for `npm install --package-lock-only`: records the arguments and
+  # writes a lockfile for whatever package.json pins (or STUB_NPM_LOCKS).
+  cat > "$TMP/npm-stub.sh" <<'NPM'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > npm-stub.args
+[ -z "${STUB_NPM_FAIL:-}" ] || exit 1
+v="${STUB_NPM_LOCKS:-$(jq -r '.dependencies["@earendil-works/pi-coding-agent"]' package.json)}"
+printf '{"packages":{"node_modules/@earendil-works/pi-coding-agent":{"version":"%s"}}}\n' "$v" > package-lock.json
+NPM
+  chmod +x "$TMP/npm-stub.sh"
 }
+
+pi_pkg_pin() { jq -r '.dependencies["@earendil-works/pi-coding-agent"]' "$TMP/pi-lock/package.json"; }
+pi_lock_pin() { jq -r '.packages["node_modules/@earendil-works/pi-coding-agent"].version' "$TMP/pi-lock/package-lock.json"; }
 
 run() {
   # run <args...>: the script against the fixtures; stdout to $OUT, rc in $RC
   OUT="$(HIVE_PIN_DOCKERFILE="$TMP/Dockerfile" HIVE_PIN_CONTRIB_DOCKERFILE="$TMP/Dockerfile.contributor" \
-         HIVE_PIN_PI_TEST="$TMP/pi_test.go" HIVE_PIN_RUNNER_DOCKERFILE="$TMP/runner.Dockerfile" HIVE_PIN_WORKDIR="$TMP/work" \
+         HIVE_PIN_PI_TEST="$TMP/pi_test.go" HIVE_PIN_PI_LOCK_DIR="$TMP/pi-lock" HIVE_PIN_NPM="$TMP/npm-stub.sh" \
+         STUB_NPM_FAIL="${STUB_NPM_FAIL:-}" STUB_NPM_LOCKS="${STUB_NPM_LOCKS:-}" STUB_PI_VERSION="${STUB_PI_VERSION:-}" \
+         HIVE_PIN_RUNNER_DOCKERFILE="$TMP/runner.Dockerfile" HIVE_PIN_WORKDIR="$TMP/work" \
          HIVE_PIN_INCLUDE_PATCH="${HIVE_PIN_INCLUDE_PATCH:-}" \
          STUB_CLAUDE_VERSION="${STUB_CLAUDE_VERSION:-}" \
          STUB_AGY_VERSION="${STUB_AGY_VERSION:-}" \
@@ -120,6 +139,8 @@ run apply pi "$TMP/pi.kv"
 [ $RC -eq 0 ] && [ "$(arg Dockerfile PI_VERSION)" = "0.87.1" ] && [ "$(arg Dockerfile.contributor PI_CODING_AGENT_VERSION)" = "0.87.1" ] \
   && grep -q '"ARG PI_CODING_AGENT_VERSION=0.87.1"' "$TMP/pi_test.go" \
   && pass "pi moves PI_VERSION, PI_CODING_AGENT_VERSION and the Go test's ARG assertion" || fail "pi apply" "$ERR"
+[ "$(pi_pkg_pin)" = "0.87.1" ] && [ "$(pi_lock_pin)" = "0.84.1" ] && [ ! -e "$TMP/pi-lock/npm-stub.args" ] \
+  && pass "pi apply moves the pin in the lockfile directory's package.json without running npm" || fail "pi apply lock dir" "$(pi_pkg_pin) $(pi_lock_pin)"
 
 echo "-- apply: download-verified CLIs --"
 printf 'VERSION=1.51.0\nSHA256_AMD64=%s\nSHA256_ARM64=%s\n' "$SHA256_A" "$SHA256_B" > "$TMP/goose.kv"
@@ -192,6 +213,7 @@ case "$url" in
   *"/@anthropic-ai/claude-code/latest") printf '{"version":"%s"}' "${STUB_CLAUDE_VERSION:-2.1.280}" > "$out" ;;
   *"/@openai/codex/latest") printf '{"version":"0.153.4"}' > "$out" ;;
   *"/@github/copilot/latest") printf '{"version":"1.0.117"}' > "$out" ;;
+  *"/@earendil-works/pi-coding-agent/latest") printf '{"version":"%s"}' "${STUB_PI_VERSION:-0.90.0}" > "$out" ;;
   *"/@hivecommons/pluk/latest") printf '{"version":"%s"}' "${STUB_PLUK_VERSION:-0.14.0}" > "$out" ;;
   "https://api.github.com/repos/aaif-goose/goose/releases/latest") printf '{"tag_name":"v1.53.0"}' > "$out" ;;
   "https://github.com/aaif-goose/goose/releases/download/v1.53.0/goose-x86_64-unknown-linux-gnu.tar.gz") printf 'goose-amd64' > "$out" ;;
@@ -242,6 +264,19 @@ STUB_CLAUDE_VERSION=2.2.0 run bump claude
 run bump codex
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=0.153.4\nNEW=0.153.4\nMAJOR=false\nCHANGED=false')" ] \
   && pass "bump reports CHANGED=false when the pin is already current" || fail "bump codex" "$OUT $ERR"
+make_fixtures
+run bump pi
+[ $RC -eq 0 ] && [ "$(arg Dockerfile PI_VERSION)" = "0.90.0" ] && [ "$(arg Dockerfile.contributor PI_CODING_AGENT_VERSION)" = "0.90.0" ] \
+  && [ "$(pi_pkg_pin)" = "0.90.0" ] && [ "$(pi_lock_pin)" = "0.90.0" ] \
+  && grep -q -- '--package-lock-only --ignore-scripts' "$TMP/pi-lock/npm-stub.args" \
+  && pass "pi bump moves both ARGs and rebuilds the committed lockfile for the new pin" || fail "bump pi" "$OUT $ERR"
+make_fixtures
+STUB_NPM_FAIL=1 run bump pi
+[ $RC -ne 0 ] && pass "pi bump fails when npm cannot rebuild the lockfile" || fail "pi bump ignored a failed lockfile rebuild" "$OUT"
+make_fixtures
+STUB_NPM_LOCKS=0.84.1 run bump pi
+[ $RC -ne 0 ] && echo "$ERR" | grep -q "expected '0.90.0'" \
+  && pass "pi bump fails when the rebuilt lockfile pins another pi version" || fail "pi bump accepted a lockfile for the wrong version" "$OUT $ERR"
 make_fixtures
 run bump pluk
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=0.8.0\nNEW=0.14.0\nMAJOR=false\nCHANGED=true')" ] \

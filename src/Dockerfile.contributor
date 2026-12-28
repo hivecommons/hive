@@ -676,22 +676,33 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
      fi
 
 # Install Pi CLI (pi.dev coding agent). Do not use pi.dev's curl-pipe-to-shell
-# installer here: it is mutable and executes remote shell as root. Pi publishes
-# npm-shrinkwrap.json, so install a pinned npm package with lifecycle scripts
-# disabled and fail the image build if the binary is absent.
+# installer here: it is mutable and executes remote shell as root. Pi ships no
+# lockfile, so `npm install pi@X` resolves its whole dependency tree again on
+# every build, and a dependency that is mid-publish breaks every image build:
+# #27712 (2026-12-28), the newest @aws-sdk/credential-provider-ini asked for a
+# credential-provider-login that reached the registry six minutes later, an
+# ETARGET on every pull request in between. Install from the committed
+# lockfile (src/deploy/pi) instead, the way cline is installed (#24912):
+# `npm ci` resolves nothing, so a new publish can neither change nor break the
+# build. Lifecycle scripts stay disabled, and the build fails if the binary is
+# absent or if the lockfile's pi pin and PI_CODING_AGENT_VERSION are bumped
+# apart (src/scripts/cli-pin-bump.sh moves both). The retry loop stays for
+# transient tarball-fetch failures. Keep in sync with src/Dockerfile.
 ARG PI_CODING_AGENT_VERSION=1.12.0
-# Registry tarballs can briefly return 404 while a release propagates. npm's
-# fetch retries do not cover 404s, so retry the install with a bounded delay.
-RUN for attempt in 1 2 3; do \
-      if npm install -g --ignore-scripts --no-fund --no-audit \
-        "@earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION}"; then \
-        break; \
-      fi; \
-      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+COPY src/deploy/pi/package.json src/deploy/pi/package-lock.json /opt/hive/pi/
+RUN node -e 'const lock=require("/opt/hive/pi/package-lock.json"); const pinned=lock.packages["node_modules/@earendil-works/pi-coding-agent"].version; if(pinned!==process.env.PI_CODING_AGENT_VERSION){console.error("src/deploy/pi lockfile pins pi-coding-agent@"+pinned+" but PI_CODING_AGENT_VERSION="+process.env.PI_CODING_AGENT_VERSION+" - bump them together"); process.exit(1)}'
+RUN attempt=1; \
+    until npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi; do \
+      status=$?; \
+      if [ "$attempt" -ge 3 ]; then exit "$status"; fi; \
+      echo "Pi install failed (attempt $attempt/3); retrying in 30s" >&2; \
       sleep 30; \
+      attempt=$((attempt + 1)); \
     done \
   && npm cache clean --force \
-  && which pi
+  && ln -sf /opt/hive/pi/node_modules/.bin/pi /usr/local/bin/pi \
+  && which pi \
+  && pi --version
 
 # Install Go (needed for building/testing Go projects).
 # The tarball is downloaded to a file and its SHA-256 verified against the
