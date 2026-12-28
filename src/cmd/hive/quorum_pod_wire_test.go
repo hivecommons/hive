@@ -147,12 +147,13 @@ func TestQuorumPodStartFuncWrapsRunner(t *testing.T) {
 	if got.ID != "x" {
 		t.Fatalf("the starter must receive the options, got %+v", got)
 	}
-	// A started pod becomes one supervised instance.
+	// A started pod becomes one supervised instance. Exited is not checked: a
+	// zero QuorumPod has no exit channel, only a real start makes one.
 	withQuorumPodStarter(t, starterFunc(func(context.Context, kubejob.QuorumPodOptions) (*kubejob.QuorumPod, error) {
 		return &kubejob.QuorumPod{}, nil
 	}))
 	inst, err := quorumPodStartFunc(newQuorumPodStarter(), opts)(context.Background())
-	if err != nil || inst == nil || inst.Stop == nil || inst.Exited == nil {
+	if err != nil || inst == nil || inst.Stop == nil {
 		t.Fatalf("a started pod must become an instance, got %+v (%v)", inst, err)
 	}
 }

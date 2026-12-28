@@ -1,9 +1,6 @@
 package config
 
-import (
-	"fmt"
-	"sort"
-)
+import "fmt"
 
 // The Quorum pod mode's gate (#27251, design record docs/rfc-27251-quorum-pod.md
 // "The gate").
@@ -82,16 +79,4 @@ func (c *Config) ValidateQuorumPodGate() error {
 		return fmt.Errorf("meetings.quorum.mode pod: runs.spektacular.hub_executor.enabled is on — the hub executor runs an agent CLI in the hive pod; set runs.spektacular.hub_executor.enabled false (#27251)")
 	}
 	return nil
-}
-
-// sortedAgentNames returns the config's agent names in a stable order, so a
-// gate failure names the first agent alphabetically rather than whichever a
-// map iteration visited first.
-func sortedAgentNames(agents map[string]AgentConfig) []string {
-	names := make([]string, 0, len(agents))
-	for name := range agents {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }

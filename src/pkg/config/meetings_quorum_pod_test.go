@@ -94,8 +94,8 @@ func TestValidateQuorumPodGateAgents(t *testing.T) {
 	if err := disabled.ValidateQuorumPodGate(); err != nil {
 		t.Fatalf("a disabled agent must pass: %v", err)
 	}
-	if err := disabled.ValidateQuorumPodAgent("scanner", AgentConfig{}); err != nil {
-		t.Fatalf("enabling it must be refused, not the config as it stands: %v", err)
+	if err := disabled.ValidateQuorumPodAgent("scanner", AgentConfig{}); err == nil {
+		t.Fatal("enabling a disabled agent that would run in the hive pod must be refused")
 	}
 	// A removed (tombstoned) agent is not coming back.
 	removed := quorumPodGateFixture()
