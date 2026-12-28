@@ -86,7 +86,8 @@ the review swarm leaves that head to the rework/fix lane and plans no
 perspective on it. A non-required check, or one the merge policy ignores by
 name (`continue-on-error`, a check named `… (report only)`, Playwright,
 coverage), never sets that state; its CI reason reads
-`(advisory; not gating)`. The state is per head: once a green head exists the
+`(advisory; not gating)`. Neither does `Sign-off survives the squash`: it gates
+the merge, not the review. The state is per head: once a green head exists the
 PR is reviewed normally, and verdicts recorded at earlier heads stay attached
 to them. See
 [review-swarm.md](review-swarm.md#red-heads-go-to-rework-not-review).

@@ -816,9 +816,14 @@ the head's required or reported checks include it, because most managed
 repositories do not carry the workflow. No hive push
 lands on a non-App-authored branch (`review.fix_human_prs` does not authorize
 one and the hive must not forge the author's `Signed-off-by`). Who put
-those commits there decides the route. When the hive did — the
-contributor's own self-signed commits sit beside the App-signed ones (mixed
-authorship), or the hive recorded pushing the head — the contributor has
+those commits there decides the route. The author did when every App-signed
+commit comes before anybody else's and the hive recorded neither pushing one
+of them nor adopting the PR: a relay started its branch from a hive candidate
+commit ([#27633](https://github.com/hivecommons/hive/issues/27633)). That head
+goes back to its author like the author-made one below, and a maintainer is
+asked only if the takeover that follows an unanswered `072` cannot clear it.
+When the hive did — the contributor's own self-signed commits come before an
+App-signed one, or the hive recorded pushing the head — the contributor has
 nothing to fix, so the PR parks at `085` under `hive-signoff-attribution`
 for a maintainer, with one `<!-- hive:maintainer-signoff-attribution
 head=… -->` note per head naming what clears it (approve the head, merge
@@ -845,18 +850,23 @@ never merges the head unattended, approved or not — tests removed, a human-mer
 the App lacks `workflows: write`) — the note, and the adoption-stalled note
 that carries the same ask, offer only the by-hand merge with a merge commit
 and name the rule; an open sentinel alert is named as a label a maintainer
-must clear first (projectbluefin/testsuite#1037). Only a head made solely of App-signed
+must clear first (projectbluefin/testsuite#1037). A head made solely of App-signed
 commits the hive never pushed — a person's own commit made with the App's
-identity — goes back to its author by kind under
+identity — or one the author built on top of a hive commit goes back to its author by kind under
 `hive-signoff-attribution`: `071` for a human, `072` for a contributor agent — never
 `070`, where nothing can act. The human
 gets one comment per PR (`<!-- hive:signoff-attribution -->`) with
-the exact fix (`git commit --amend --reset-author -s && git push
---force-with-lease`, or the `git rebase --exec` form for several commits);
+the hive-signed commits by SHA and the exact fix: re-author and sign only
+those commits (`git commit --amend --reset-author -s`, through
+`git rebase -i` when the branch has other commits) and turn the bot's
+`Signed-off-by` into `Co-authored-by`;
 a new head rewrites that comment in place and appends an `updated …` line
 (history capped at five) instead of posting another copy
 ([#17066](https://github.com/hivecommons/hive/issues/17066));
-the contributor agent's regular 072 nudge carries the same ask. An adoption cannot
+the contributor agent's regular 072 nudge carries the same ask. This hold
+never keeps the head from being reviewed: reviewers are still offered it at
+`071`, `072` or `085`, and a red "Sign-off survives the squash" check blocks
+the merge but not the review. An adoption cannot
 fix it by rewriting (the hive may not touch the contributor's authorship,
 and a supersede would carry the same head), and the hive's own in-place fix
 commits create exactly this shape — a contributor commit beside a commit
