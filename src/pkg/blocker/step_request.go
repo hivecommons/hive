@@ -84,7 +84,7 @@ func HasStepRequest(text string) bool {
 // StripStepRequests removes every step request marker from text. The rest of
 // the text stays: only the ask itself is dropped.
 func StripStepRequests(text string) string {
-	return stepRequestRE.ReplaceAllString(text, " ")
+	return stepRequestRe.ReplaceAllString(text, " ")
 }
 
 func requestable(step HiveStep) bool {
