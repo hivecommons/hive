@@ -125,9 +125,9 @@ var clankerRoleLaneTable = map[string]clankerLane{
 		Kind:   clankerLaneIssues,
 		Source: "actionable issues in the experimenter lane",
 	},
-	// The roles below have no issue-shaped or queue-shaped stream. Each ships
-	// with an explicit reason so the dashboard can say so instead of offering
-	// an operator a role that would sit idle.
+	// The roles below have no issue-shaped or queue-shaped stream. Each "none"
+	// row ships with a reason, so the dashboard can say so instead of offering
+	// a role that would sit idle; dedupe is the exception, a cadence lane.
 	"supervisor": {
 		Kind:   clankerLaneNone,
 		Reason: "supervisor manages the fleet and is never runnable by a Clanker",
@@ -238,9 +238,9 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 		}
 	default:
 		if named {
-			// The table names this role as an issue lane; it is supported
-			// even before an operator adds lane_keywords, because an issue
-			// explicitly labelled with the lane still routes to it.
+			// The table's row decides. An issue lane is supported even before
+			// an operator adds lane_keywords, because an issue labelled with
+			// the lane still routes to it; a cadence lane needs no filters.
 			return spec
 		}
 		// A configured role the table does not name is NOT refused here: an
