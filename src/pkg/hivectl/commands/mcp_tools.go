@@ -400,13 +400,16 @@ func (t mcpTool) preview(ctx context.Context, args []string, key string, confirm
 	return mcpText(string(text), false)
 }
 
+// mcpCallKey marks the context of a command that runMCPCommand runs.
+type mcpCallKey struct{}
+
 // runMCPCommand runs one hivectl command in this process and returns what it
 // prints with -o json.
 func runMCPCommand(ctx context.Context, args []string) (string, error) {
 	var out, errOut bytes.Buffer
 	root := NewRootCommand(strings.NewReader(""), &out, &errOut)
 	root.SetArgs(append([]string{"-o", "json"}, args...))
-	err := root.ExecuteContext(ctx)
+	err := root.ExecuteContext(context.WithValue(ctx, mcpCallKey{}, true))
 	return out.String(), err
 }
 

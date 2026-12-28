@@ -28,7 +28,7 @@ It provides:
   `hive-unattended-jobs` alerts below: they read the standard
   `kube_job_status_failed` and `kube_cronjob_status_last_successful_time`
   series rather than Hive's own `/metrics`. Without kube-state-metrics those
-  six alerts simply never fire; the three `hive` group alerts are unaffected.
+  six alerts simply never fire; the four `hive` group alerts are unaffected.
   The two `HiveCephUsageReport*` alerts additionally need the
   `ceph-usage-report` CronJob (applied separately via
   `src/deploy/vllm-d/ceph-usage-report`, by default to the storage cluster)
@@ -89,7 +89,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with nine alerts
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with ten alerts
 in two groups. The `hive` group uses only series Hive exports today; the
 `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics series to
 turn the failed Jobs of the unattended CronJobs into alerts (see Prerequisites
@@ -101,6 +101,7 @@ at the matching section below.
 | `HiveMetricsDown` | `up{job="hive"} == 0` for 10m | critical |
 | `HiveCostBurnHigh` | `increase(hive_estimated_cost_usd_total[1h])` is above the threshold | warning |
 | `HiveStageTransitionAnomalies` | `increase(hive_stage_transition_anomaly_total[30m]) > 0` | warning |
+| `HiveNotificationAuthRejected` | `hive_notification_auth_rejected == 1` for 5m | warning |
 | `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
 | `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
 | `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
@@ -151,6 +152,16 @@ minutes. The `kind`, `from` and `to` labels name the rejected transition. Look
 for the matching `stage transition` warnings in the hive logs and for items
 stuck in an unexpected stage.
 
+### HiveNotificationAuthRejected
+
+The Discord bot's polls have been answered 401/403 for 5 minutes. The `backend`
+label names the delivery backend (`discord`). Check that the bot token is current
+and that the bot can still read the channel (see
+[notifications.md](../../../../docs/notifications.md#delivery-health)). The alert
+clears on the next poll that is not answered 401/403. Route it to a receiver that
+does not depend on the rejected bot. Only the Discord bot reports poll rejection:
+the Slack, Telegram and Matrix bots are not covered.
+
 ### HiveBackupJobFailed
 
 A `hive-hub-backup` Job (disaster-recovery backup, `src/deploy/k8s/backup-cronjob.yaml`,
@@ -178,13 +189,45 @@ archive when run by hand.
 
 A `hive-surgery-watchdog` Job (break-glass config-surgery watchdog,
 `src/deploy/k8s/surgery-watchdog-cronjob.yaml`, every 5 minutes in `hive`)
-exited non-zero within the last hour. By design that means a Deployment sits at
-0 replicas with no recorded surgery target — a hive serving 503, as in the
-2026-12-02/03 incident — or the watchdog itself is broken. Either way nothing
-is left to restore the replica count automatically: scale the Deployment back
-by hand (`kubectl -n hive scale deployment/hive --replicas=<n>`) and check the
-Job's pod logs. If the 0 replicas were a deliberate pause, record or resume a
-surgery window (`hive config-surgery begin`) so the watchdog has a target.
+exited non-zero within the last hour. Read the Job's pod logs first
+(`kubectl -n hive logs job/<job_name>`, with the alert's `job_name` label).
+
+A line starting `ALERT:` means the `hive` Deployment is at 0 replicas with no
+recorded surgery target, so it is serving 503 (as in the 2026-12-02/03
+incident) and nothing will restore it automatically. Scale it back by hand to
+the replica count your overlay sets (the shipped manifest uses 1):
+
+```bash
+kubectl -n hive scale deployment/hive --replicas=1
+```
+
+If the 0 replicas are a deliberate pause, `hive config-surgery begin` cannot
+record a target for it: `begin` refuses a Deployment that is already at 0.
+Suspend the watchdog for the length of the pause instead, and silence
+`HiveSurgeryWatchdogStale` and `HiveMetricsDown`, which fire while it lasts:
+
+```bash
+kubectl -n hive patch cronjob hive-surgery-watchdog -p '{"spec":{"suspend":true}}'
+```
+
+After scaling the Deployment back up, run the same command with
+`"suspend":false`.
+
+Without an `ALERT:` line the pass failed before it finished (or never ran), and
+the hive may still be down, for example when the scale-up itself failed. Check
+it before debugging the watchdog:
+
+```bash
+kubectl -n hive get deployment hive -o yaml
+```
+
+If `spec.replicas` is 0, this is not a deliberate pause, and the
+`hive.io/config-surgery-window-end` annotation is absent or in the past, scale
+it back by hand. Use the count from a `restoring hive/hive to N replicas` error
+in the log or from the `hive.io/config-surgery-prior-replicas` annotation;
+failing both, use the count your overlay sets. Then fix the watchdog (for
+example its image, RBAC or API access), because it will not restore a drained
+hive until a pass succeeds.
 
 ### HiveSurgeryWatchdogStale
 
@@ -231,7 +274,8 @@ alert to fire. CI runs it through `.github/workflows/prometheusrule-check.yml`.
 
 To see each alert fire on a kind cluster: scale the Deployment to 0 for
 `HiveMetricsDown`, patch the cost threshold to `> 0` for `HiveCostBurnHigh`,
-and trigger a rejected transition for `HiveStageTransitionAnomalies`. For the
+trigger a rejected transition for `HiveStageTransitionAnomalies`, and give the
+Discord bot a revoked token for `HiveNotificationAuthRejected`. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /

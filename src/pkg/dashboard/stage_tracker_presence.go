@@ -83,6 +83,7 @@ func (s *Server) stageTrackerAdoptionClock() stageTrackerAdoptionClock {
 			AdoptAfterOffline:      stage.Adoption.EffectiveAfterOffline(),
 			AdoptAfterUnregistered: stage.Adoption.EffectiveAfterUnregistered(),
 			AdoptOfflineGrace:      stage.Adoption.EffectiveOfflineGrace(),
+			AskWait:                stage.Adoption.EffectiveAskWait(),
 		},
 	}
 }

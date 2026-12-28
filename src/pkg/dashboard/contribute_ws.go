@@ -1351,6 +1351,10 @@ type WSTaskAssign struct {
 	// and these children are held by it exactly as the root is, so no other
 	// selection offers them while the package is in flight.
 	BundleKeys []string `json:"bundle_keys,omitempty"`
+	// FinishPR is the draft pull request in Repo this assignment told the
+	// worker to finish (unfinishedDraftPromptSection), 0 for fresh work. The
+	// completion is credited with it (acceptFinishedDraftPR).
+	FinishPR int `json:"finish_pr,omitempty"`
 	// EvalID, BaseSHA and ConfigurationHint are set on Kind "eval" tasks
 	// (hivecommons/hive#22336, part of the #22316 family). EvalID identifies
 	// the evaluation entry (one issue sample shared by every configuration
@@ -2424,7 +2428,12 @@ const defaultYankReason = "yanked by operator (released + reassigned)"
 // the clanker can return to the issue once the TTL elapses if nothing else is available.
 const yankSelfExcludeSeconds = 60
 
-func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
+// newContributeWSHub builds a hub with its persisted state loaded and no
+// background loop running; start launches them. A caller that publishes the
+// hub on its Server does so between the two (startContributeHub), because the
+// loops read it back from there. NewContributeWSHub is both steps in one, for
+// callers that do not publish it.
+func newContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 	if logger == nil {
 		if server != nil && server.logger != nil {
 			logger = server.logger
@@ -2496,11 +2505,6 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 	// reconnect, so an in-flight task survives the restart instead of being revoked
 	// out from under a working agent.
 	hub.loadLeases()
-	standbyCtx, standbyCancel := context.WithCancel(context.Background())
-	hub.standbyReconcileCancel = standbyCancel
-	hub.standbyReconcileDone = make(chan struct{})
-	go hub.standbyReconcileLoop(standbyCtx)
-	go hub.cleanupLoop()
 	return hub
 }
 
@@ -6155,6 +6159,8 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				Title:      msg.Title,
 				// A resumed bundle claim keeps holding its children (#22408).
 				BundleKeys: append([]string(nil), lease.bundleKeys...),
+				// A resumed task is still credited with the draft it finishes.
+				FinishPR: lease.finishPR,
 			}
 			if lease.number == 0 {
 				if ref, ok := worksource.ParseKey(lease.key); ok {
@@ -6728,6 +6734,10 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// #19985: an older PR of the contributor's that the relay
 				// scraped from the agent's output is not this task's work.
 				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)
+				// A task told to finish an earlier task's draft is credited
+				// with that pull request, whoever opened it.
+				prDetail, msg.PRURL = h.acceptFinishedDraftPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername,
+					normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, ""))
 				// #17300: the scan ledger has usually not seen a PR the relay
 				// just opened with its own token, so record the verified PR
 				// before the revoke below decides whether the claim is kept.
@@ -7874,7 +7884,7 @@ func (h *ContributeWSHub) cleanupLoop() {
 		stageTicker.Stop()
 		<-stageDone
 	}()
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(cleanupTickInterval())
 	defer ticker.Stop()
 	for {
 		select {
@@ -7882,6 +7892,9 @@ func (h *ContributeWSHub) cleanupLoop() {
 			return
 		case <-ticker.C:
 			h.tickLeaseLifecycle(time.Now())
+			if hook := cleanupAfterLeaseTick.Load(); hook != nil {
+				(*hook)(h)
+			}
 
 			// #8380: lapse worker claims on the same cadence so their GitHub
 			// labels come off and the issue returns to the offer pool.

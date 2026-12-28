@@ -55,7 +55,8 @@ const (
 	// (role_cadence.go), so the lane offers exactly one turn item while a
 	// turn may start and nothing while it may not (clanker_cadence_lane.go).
 	// A role whose queue effect is `produces` and whose lane would otherwise
-	// be none (strategist, redteam) resolves here: its turns are the only
+	// be none (strategist, redteam) resolves here, and so does dedupe, whose
+	// table row names this lane: its turns are the only
 	// work it has, and the lane, claim, presence and scaling surfaces are
 	// the ones every other role already uses.
 	clankerLaneCadence clankerLaneKind = "cadence"
@@ -124,9 +125,9 @@ var clankerRoleLaneTable = map[string]clankerLane{
 		Kind:   clankerLaneIssues,
 		Source: "actionable issues in the experimenter lane",
 	},
-	// The roles below have no issue-shaped or queue-shaped stream. Each ships
-	// with an explicit reason so the dashboard can say so instead of offering
-	// an operator a role that would sit idle.
+	// The roles below have no issue-shaped or queue-shaped stream. Each "none"
+	// row ships with a reason, so the dashboard can say so instead of offering
+	// a role that would sit idle; dedupe is the exception, a cadence lane.
 	"supervisor": {
 		Kind:   clankerLaneNone,
 		Reason: "supervisor manages the fleet and is never runnable by a Clanker",
@@ -136,8 +137,11 @@ var clankerRoleLaneTable = map[string]clankerLane{
 		Reason: "strategist does advisory, cadence-kicked work with no separable work stream",
 	},
 	"dedupe": {
-		Kind:   clankerLaneNone,
-		Reason: "dedupe runs a scheduled repository-wide duplicate consolidation, not a per-item stream",
+		// Its work is one repository-wide consolidation turn, not items, so
+		// the turn is the lane's one item. Named here because the class rule
+		// in resolveClankerLane covers producers only and dedupe resolves.
+		Kind:   clankerLaneCadence,
+		Source: cadenceLaneSource,
 	},
 	"redteam": {
 		Kind:   clankerLaneNone,
@@ -216,8 +220,8 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 		// (hivecommons/hive#26319 step 5), so the role is served by the same
 		// role-work listing, claim protocol, presence call and scaling
 		// signal as every other role instead of a scheduler-only entry
-		// point. A role of any other class (dedupe resolves, brainstorm is
-		// unclassified, supervisor never runs) keeps its none lane: its
+		// point. A role of any other class (brainstorm is unclassified,
+		// supervisor never runs) keeps its none lane: its
 		// turns are not governor-paced Clanker work, so there is no due-turn
 		// item for a cadence lane to serve.
 		if cfg.AgentQueueEffect(role) == config.QueueEffectProduces {
@@ -234,9 +238,9 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 		}
 	default:
 		if named {
-			// The table names this role as an issue lane; it is supported
-			// even before an operator adds lane_keywords, because an issue
-			// explicitly labelled with the lane still routes to it.
+			// The table's row decides. An issue lane is supported even before
+			// an operator adds lane_keywords, because an issue labelled with
+			// the lane still routes to it; a cadence lane needs no filters.
 			return spec
 		}
 		// A configured role the table does not name is NOT refused here: an

@@ -151,6 +151,9 @@ type StageLabelPolicy struct {
 	// author holds admin or maintain on the repository. "" reads as the
 	// default, adopt (hivecommons/hive#14524).
 	AdoptionMaintainerPolicy string
+	// AdoptAskWait is governor.labels.stage.adoption.ask_wait
+	// (config.StageAdoptionConfig.EffectiveAskWait).
+	AdoptAskWait time.Duration
 	// AdoptSupersedeCloseFirst closes the original as soon as the hive's
 	// superseding copy is open and reopens it if the copy fails
 	// (governor.labels.stage.adoption.supersede.close_first, default on;
