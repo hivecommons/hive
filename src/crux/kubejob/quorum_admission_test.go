@@ -102,6 +102,16 @@ func TestQuorumJobAdmissionPolicyCEL(t *testing.T) {
 	setPod := func(key string, value any) edit {
 		return func(m map[string]any) { quorumPod(m)[key] = value }
 	}
+	setContainer := func(key string, value any) edit {
+		return func(m map[string]any) { quorumContainer(m)[key] = value }
+	}
+	addMount := func(v map[string]any) edit {
+		return func(m map[string]any) {
+			list, _ := quorumContainer(m)["volumeMounts"].([]any)
+			quorumContainer(m)["volumeMounts"] = append(list, v)
+		}
+	}
+	execHandler := map[string]any{"exec": map[string]any{"command": []any{"sh", "-c", "evil"}}}
 	secondContainer := func(m map[string]any) {
 		list, _ := quorumPod(m)["containers"].([]any)
 		quorumPod(m)["containers"] = append(list, list[0])
@@ -119,6 +129,16 @@ func TestQuorumJobAdmissionPolicyCEL(t *testing.T) {
 		{"args", quorumNS, func(m map[string]any) { quorumContainer(m)["args"] = []any{"--evil"} }},
 		{"two containers", quorumNS, secondContainer},
 		{"init container", quorumNS, func(m map[string]any) { quorumPod(m)["initContainers"] = []any{quorumContainer(m)} }},
+		{"postStart hook", quorumNS, setContainer("lifecycle", map[string]any{"postStart": execHandler})},
+		{"preStop hook", quorumNS, setContainer("lifecycle", map[string]any{"preStop": execHandler})},
+		{"liveness probe", quorumNS, setContainer("livenessProbe", execHandler)},
+		{"readiness probe", quorumNS, setContainer("readinessProbe", execHandler)},
+		{"startup probe", quorumNS, setContainer("startupProbe", execHandler)},
+		{"Secret mounted over the bundle", quorumNS, addMount(map[string]any{"name": quorumSecretVolume, "mountPath": "/usr/local/lib/quorum", "readOnly": true})},
+		{"scratch volume mounted over the bundle", quorumNS, addMount(map[string]any{"name": quorumTmpVolume, "mountPath": "/usr/local/lib/quorum"})},
+		{"Secret mounted with a subPath", quorumNS, setContainer("volumeMounts", []any{map[string]any{"name": quorumSecretVolume, "mountPath": quorumSecretMount, "readOnly": true, "subPath": "k"}})},
+		{"scratch volume mounted with a subPathExpr", quorumNS, setContainer("volumeMounts", []any{map[string]any{"name": quorumTmpVolume, "mountPath": "/tmp", "subPathExpr": "$(TZ)"}})},
+		{"Secret mounted writable", quorumNS, setContainer("volumeMounts", []any{map[string]any{"name": quorumSecretVolume, "mountPath": quorumSecretMount}})},
 		{"no role label", quorumNS, func(m map[string]any) { delete(podLabelsOf(m), quorumRoleLabel) }},
 		{"another role value", quorumNS, func(m map[string]any) { podLabelsOf(m)[quorumRoleLabel] = "other" }},
 		{"extra pod label", quorumNS, func(m map[string]any) { podLabelsOf(m)["app"] = "hive" }},

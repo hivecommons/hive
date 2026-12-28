@@ -207,6 +207,7 @@ The two policies need these changes for `hive-quorum-*`, on top of #27252:
 | Jobs (#27252) | Volumes are `emptyDir` or an allowed claim | For Quorum: `emptyDir`, and a Secret volume naming the Job's own Secret. No claims. |
 | Jobs (#27252) | Pod labels are hive's own or listed | Require `role: quorum` on a Quorum Job, and deny it on every other. |
 | Jobs (#27252) | The command is not limited | For Quorum, pin the exact command, one container and no init containers. |
+| Jobs (#27252) | Hooks, probes and mounts are not limited, except a probe or hook `host` | For Quorum: no lifecycle hooks or probes, and only the mounts hive sends (its Secret read-only at `/etc/quorum`, scratch at `/tmp`, no `subPath`), so the pinned command cannot be bypassed or its bundle replaced. |
 | Jobs (#27252) | Opt-ins apply to the whole namespace | Ignore them for Quorum: no host access or privileged mode, whatever a kick is allowed. |
 
 The label rule carries the most weight. The operator's egress policy trusts
@@ -344,8 +345,8 @@ on the decisions below.
    policy tests for each row of the table above. Done: both policies admit
    `hive-quorum-*` (the copy policy by name prefix, the Jobs policy under the
    rules of the table above — pinned command, one container, no init
-   containers, its own Secret, the reserved role label required on a Quorum
-   Job and denied on every other, no opt-in host access, only `QUORUM_*`,
+   containers, hooks or probes, fixed mounts, its own Secret, the reserved
+   role label required on a Quorum Job and denied on every other, no opt-in host access, only `QUORUM_*`,
    proxy and `TZ` environment as plain values), and
    `Launcher.verifyQuorumAdmission` in `src/crux/kubejob/quorum_admission.go`
    probes both with a server-side dry run before `StartQuorumPod` creates

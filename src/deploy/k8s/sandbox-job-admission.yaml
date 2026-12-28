@@ -67,6 +67,11 @@
 #    command (node /usr/local/lib/quorum/quorum.mjs serve) with no args —
 #    NODE_OPTIONS and any other code-loading environment name is denied, only
 #    QUORUM_*, the proxy variables and TZ may be set, and only as plain values;
+#  - no lifecycle hooks or probes, whose exec handlers would run a second
+#    command in the pod;
+#  - volume mounts only of the Job's Secret, read-only at /etc/quorum, and of
+#    the scratch volume at /tmp, without a subPath, so nothing can be mounted
+#    over the pinned bundle;
 #  - volumes only of type emptyDir, and a Secret volume naming the Job's own
 #    Secret (the Job of the same name); no claims, no hostPath;
 #  - the reserved pod label hive.kubestellar.io/role: quorum is required, and
@@ -74,8 +79,9 @@
 #    policy for Quorum selects pods by that label;
 #  - none of the namespace opt-ins apply: no host access, privileged mode,
 #    hostPath or service-account token, whatever a kick is allowed. A Quorum
-#    Job also runs as the service account of the sandbox-job-service-account
-#    annotation (the default when it is absent), like every other Job.
+#    Job is also held to the sandbox-job-service-account annotation, like every
+#    other Job. Hive sets no service account on it, so it runs as default, and
+#    a namespace whose annotation names another account refuses it.
 #
 # What it does NOT limit: the command of a kick Job, imagePullSecrets, node
 # placement, the runtime class, resources, pod annotations other than
@@ -276,6 +282,17 @@ spec:
          variables.podSpec.containers[0].command == ['node', '/usr/local/lib/quorum/quorum.mjs', 'serve'] &&
          (!has(variables.podSpec.containers[0].args) || size(variables.podSpec.containers[0].args) == 0))
       message: "a Quorum Job may run only the pinned command node /usr/local/lib/quorum/quorum.mjs serve, in one container, with no init containers"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        variables.allContainers.all(c, !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe))
+      message: "a Quorum Job may not set lifecycle hooks or probes, which could run another command"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        variables.allContainers.all(c, !has(c.volumeMounts) || c.volumeMounts.all(m,
+          (!has(m.subPath) || m.subPath == '') && (!has(m.subPathExpr) || m.subPathExpr == '') &&
+          ((m.name == 'quorum-secrets' && m.mountPath == '/etc/quorum' && has(m.readOnly) && m.readOnly == true) ||
+           (m.name == 'quorum-tmp' && m.mountPath == '/tmp'))))
+      message: "a Quorum Job may mount only quorum-secrets read-only at /etc/quorum and quorum-tmp at /tmp, without a subPath"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
