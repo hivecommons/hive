@@ -30,12 +30,11 @@ tests:
               path: chat
               backend: discord
             exp_annotations:
-              summary: A Hive chat bot token or permission is rejected
+              summary: The Hive Discord bot token or permission is rejected
               description: >-
-                Hive h1 has had its discord
-                chat polls answered 401/403 for 5 minutes. Chat
-                commands do not get through until the bot token or channel
-                permissions are fixed.
+                Hive h1 has had its Discord bot polls answered
+                401/403 for 5 minutes. Discord chat commands do not get through
+                until the bot token or channel permissions are fixed.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationauthrejected
 
   - interval: 1m

@@ -1,1 +1,1 @@
-- The monitoring component now alerts (`HiveNotificationAuthRejected`) when a chat bot token or its permissions are rejected for 5 minutes, so chat commands no longer stop working unnoticed (#27590).
+- The monitoring component now alerts (`HiveNotificationAuthRejected`) when the Discord bot's token or channel permissions are rejected for 5 minutes, so Discord chat commands no longer stop working unnoticed. The Slack, Telegram and Matrix bots are not covered (#27590).

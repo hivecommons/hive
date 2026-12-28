@@ -99,7 +99,7 @@ The stage engine is rejecting transitions (`hive_stage_transition_anomaly_total`
 
 #### HiveNotificationAuthRejected
 
-A chat bot's polls are answered 401/403 (`hive_notification_auth_rejected` is 1), so chat commands do not get through. Check the bot token named by the `backend` label and the bot's channel permissions.
+The Discord bot's polls are answered 401/403 (`hive_notification_auth_rejected` is 1), so Discord chat commands do not get through. Check the Discord bot token and the bot's channel permissions. The Slack, Telegram and Matrix bots are not covered.
 
 #### HiveBackupJobFailed
 

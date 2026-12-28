@@ -89,7 +89,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with nine alerts
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with ten alerts
 in two groups. The `hive` group uses only series Hive exports today; the
 `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics series to
 turn the failed Jobs of the unattended CronJobs into alerts (see Prerequisites
@@ -154,11 +154,13 @@ stuck in an unexpected stage.
 
 ### HiveNotificationAuthRejected
 
-A chat bot's polls have been answered 401/403 for 5 minutes. The `backend` label
-names the channel. Check that the bot token is current and that the bot can
-still read the channel (see [notifications.md](../../../../docs/notifications.md#delivery-health)).
-The alert clears on the next successful poll. Route it to a receiver that does
-not depend on the rejected bot.
+The Discord bot's polls have been answered 401/403 for 5 minutes. The `backend`
+label names the delivery backend (`discord`). Check that the bot token is current
+and that the bot can still read the channel (see
+[notifications.md](../../../../docs/notifications.md#delivery-health)). The alert
+clears on the next poll that is not answered 401/403. Route it to a receiver that
+does not depend on the rejected bot. Only the Discord bot reports poll rejection:
+the Slack, Telegram and Matrix bots are not covered.
 
 ### HiveBackupJobFailed
 
@@ -240,7 +242,8 @@ alert to fire. CI runs it through `.github/workflows/prometheusrule-check.yml`.
 
 To see each alert fire on a kind cluster: scale the Deployment to 0 for
 `HiveMetricsDown`, patch the cost threshold to `> 0` for `HiveCostBurnHigh`,
-and trigger a rejected transition for `HiveStageTransitionAnomalies`. For the
+trigger a rejected transition for `HiveStageTransitionAnomalies`, and give the
+Discord bot a revoked token for `HiveNotificationAuthRejected`. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /
