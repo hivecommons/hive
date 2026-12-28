@@ -1632,11 +1632,16 @@ func (s *Server) handleGovernorNotifications(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// The four destinations are pointers: a key that is sent empty clears
+	// the destination, a key that is not sent leaves it alone. As plain
+	// strings an emptied box was read as "not sent", so a topic or webhook
+	// could be set from Settings and never removed: the save answered 200
+	// and the old value stayed (hivecommons/hive#27678).
 	var body struct {
-		NtfyServer     string   `json:"ntfyServer"`
-		NtfyTopic      string   `json:"ntfyTopic"`
-		DiscordWebhook string   `json:"discordWebhook"`
-		SlackWebhook   string   `json:"slackWebhook"`
+		NtfyServer     *string  `json:"ntfyServer"`
+		NtfyTopic      *string  `json:"ntfyTopic"`
+		DiscordWebhook *string  `json:"discordWebhook"`
+		SlackWebhook   *string  `json:"slackWebhook"`
 		Events         []string `json:"events"`
 		notificationsExtraBody
 	}
@@ -1644,15 +1649,27 @@ func (s *Server) handleGovernorNotifications(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
 	}
-	if err := validateNotificationURL(body.NtfyServer, "ntfyServer"); err != nil {
+	// sent is the value of a destination key the request carries and that is
+	// not the masked form the page shows for a stored secret.
+	sent := func(v *string) (string, bool) {
+		if v == nil || strings.HasPrefix(*v, "•") {
+			return "", false
+		}
+		return strings.TrimSpace(*v), true
+	}
+	ntfyServer, setNtfyServer := sent(body.NtfyServer)
+	ntfyTopic, setNtfyTopic := sent(body.NtfyTopic)
+	discordWebhook, setDiscordWebhook := sent(body.DiscordWebhook)
+	slackWebhook, setSlackWebhook := sent(body.SlackWebhook)
+	if err := validateNotificationURL(ntfyServer, "ntfyServer"); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := validateNotificationURL(body.DiscordWebhook, "discordWebhook"); err != nil {
+	if err := validateNotificationURL(discordWebhook, "discordWebhook"); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := validateNotificationURL(body.SlackWebhook, "slackWebhook"); err != nil {
+	if err := validateNotificationURL(slackWebhook, "slackWebhook"); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -1661,29 +1678,28 @@ func (s *Server) handleGovernorNotifications(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	isMasked := func(v string) bool { return strings.HasPrefix(v, "•") }
-	if (body.NtfyServer != "" && !isMasked(body.NtfyServer)) || (body.NtfyTopic != "" && !isMasked(body.NtfyTopic)) {
+	if setNtfyServer || setNtfyTopic {
 		if s.deps.Config.Notifications.Ntfy == nil {
 			s.deps.Config.Notifications.Ntfy = &config.NtfyConfig{}
 		}
-		if body.NtfyServer != "" && !isMasked(body.NtfyServer) {
-			s.deps.Config.Notifications.Ntfy.Server = body.NtfyServer
+		if setNtfyServer {
+			s.deps.Config.Notifications.Ntfy.Server = ntfyServer
 		}
-		if body.NtfyTopic != "" && !isMasked(body.NtfyTopic) {
-			s.deps.Config.Notifications.Ntfy.Topic = body.NtfyTopic
+		if setNtfyTopic {
+			s.deps.Config.Notifications.Ntfy.Topic = ntfyTopic
 		}
 	}
-	if body.DiscordWebhook != "" && !isMasked(body.DiscordWebhook) {
+	if setDiscordWebhook && (discordWebhook != "" || s.deps.Config.Notifications.Discord != nil) {
 		if s.deps.Config.Notifications.Discord == nil {
 			s.deps.Config.Notifications.Discord = &config.DiscordConfig{}
 		}
-		s.deps.Config.Notifications.Discord.Webhook = body.DiscordWebhook
+		s.deps.Config.Notifications.Discord.Webhook = discordWebhook
 	}
-	if body.SlackWebhook != "" && !isMasked(body.SlackWebhook) {
+	if setSlackWebhook && (slackWebhook != "" || s.deps.Config.Notifications.Slack != nil) {
 		if s.deps.Config.Notifications.Slack == nil {
 			s.deps.Config.Notifications.Slack = &config.SlackConfig{}
 		}
-		s.deps.Config.Notifications.Slack.Webhook = body.SlackWebhook
+		s.deps.Config.Notifications.Slack.Webhook = slackWebhook
 	}
 	if body.Events != nil {
 		s.deps.Config.Notifications.Events = sanitizeGovernorNotificationEvents(body.Events)
@@ -2094,7 +2110,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Enabled                        *bool                                  `json:"enabled"`
 		URL                            string                                 `json:"url"`
-		DashboardURL                   string                                 `json:"dashboard_url"`
+		DashboardURL                   *string                                `json:"dashboard_url"` // sent empty clears it (#27678)
 		SnapshotURL                    *string                                `json:"snapshot_url"`
 		IsPublic                       *bool                                  `json:"is_public"`
 		AutoSnapshot                   *bool                                  `json:"auto_snapshot"`
@@ -2174,7 +2190,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	// save, BEFORE any field is applied, rather than accept-and-revert; the
 	// Hub tab renders the field read-only for the same reason, this is the
 	// API-level guard.
-	if body.DashboardURL != "" && body.DashboardURL != hub.DashboardURL && s.hubOwnsDashboardURL() {
+	if body.DashboardURL != nil && strings.TrimSpace(*body.DashboardURL) != hub.DashboardURL && s.hubOwnsDashboardURL() {
 		jsonError(w, "hub.dashboard_url is owned by the hub on this spoke and is set from its heartbeat; to serve the dashboard from a different host set dashboard.public_url instead", http.StatusConflict)
 		return
 	}
@@ -2206,8 +2222,8 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	if body.URL != "" {
 		hub.URL = body.URL
 	}
-	if body.DashboardURL != "" {
-		hub.DashboardURL = body.DashboardURL
+	if body.DashboardURL != nil {
+		hub.DashboardURL = strings.TrimSpace(*body.DashboardURL)
 	}
 	if body.SnapshotURL != nil {
 		hub.SnapshotURL = snapshotURL

@@ -2024,7 +2024,7 @@ func (s *Server) sortUnclaimedByOperatorPin(items []clankerRoleWorkItem) {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return
 	}
-	idx := queueOrderIndex(s.deps.Config.Hub.ContributeQueueOrder)
+	idx := queueOrderIndex(s.deps.Config.HubView().ContributeQueueOrder)
 	if len(idx) == 0 {
 		return
 	}

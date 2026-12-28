@@ -165,6 +165,9 @@ func settingsNormalize(v any) string {
 			}
 		}
 		sort.Strings(items)
+		if len(items) == 0 {
+			return "" // an empty list and no list are the same setting
+		}
 		return "[" + strings.Join(items, ",") + "]"
 	case []string:
 		items := make([]any, len(x))
@@ -373,17 +376,6 @@ func TestSettingsFieldsRoundTrip(t *testing.T) {
 	summary := fmt.Sprintf("settings fields: %d on the page, %d round-tripped, %d refused with a reason, %d not readable by name, %d without a test value, %d broken",
 		len(fields), counts[settingsFieldRoundTrips], counts[settingsFieldRefused], counts[settingsFieldUnreadable], counts[settingsFieldNoTestValue], counts[settingsFieldBroken])
 	t.Log(summary)
-	// SUMMARY-ONCE: printed as a failure on the first CI run so the counts
-	// and the per-field reasons can be read from the log; removed after.
-	t.Errorf("SUMMARY %s", summary)
-	for _, o := range []settingsFieldOutcome{settingsFieldRefused, settingsFieldUnreadable, settingsFieldNoTestValue} {
-		for _, d := range details[o] {
-			if len(d) > 260 {
-				d = d[:260]
-			}
-			t.Logf("outcome %d: %s", o, d)
-		}
-	}
 	const minRoundTripped = 40
 	if counts[settingsFieldRoundTrips] < minRoundTripped {
 		t.Errorf("only %d fields round-tripped, expected at least %d: the table has stopped exercising the page's fields", counts[settingsFieldRoundTrips], minRoundTripped)

@@ -1,6 +1,10 @@
 package dashboard
 
-import "sort"
+import (
+	"sort"
+	"strconv"
+	"strings"
+)
 
 // agentGeneralKeys is every key PUT /api/config/agent/{name}/general reads.
 // The handler decodes its body into a free-form map and picks keys out of
@@ -43,4 +47,18 @@ func unknownAgentGeneralKeys(body map[string]interface{}) []string {
 	}
 	sort.Strings(unknown)
 	return unknown
+}
+
+// bodyNumber reads a number from a free-form body value: a JSON number, or
+// the text of one, which is what a number box sends when the page reads it
+// as text.
+func bodyNumber(v interface{}) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		return f, err == nil
+	}
+	return 0, false
 }

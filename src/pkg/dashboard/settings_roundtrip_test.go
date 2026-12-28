@@ -174,11 +174,23 @@ func settingsServer(t *testing.T) *Server {
 	// saved file would make the next load take the "no hub configured"
 	// branch, which also resets hub.is_public.
 	s.deps.Config.Hub.URL = "https://hub.example.test"
+	// The test config is a literal. A running hive's config has been through
+	// Load, which fills defaults in; without that a field set back to its
+	// (empty) literal value would look lost when the next load fills the
+	// default. So the server starts from its own config, saved and loaded.
+	if err := s.deps.Config.Save(); err != nil {
+		t.Fatalf("save the starting config: %v", err)
+	}
+	loaded, err := config.Load(s.deps.Config.SourcePath)
+	if err != nil {
+		t.Fatalf("load the starting config: %v", err)
+	}
 	// The contributor hub's background loops read the config without a lock
 	// while a handler writes it. These tests write settings in a tight loop
 	// and, for the boot reader, replace the whole config between reads, so
 	// the loops are stopped first.
 	s.CloseContributeHub()
+	s.deps.Config = loaded
 	return s
 }
 
@@ -799,7 +811,7 @@ func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 func TestHubSettingsSaveDoesNotRaceWithHubReaders(t *testing.T) {
 	s := newFullServer(t)
 	s.deps.Ctx = context.Background()
-	s.deps.Config.Hub.URL = "https://hub.example.test"
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.URL = "https://hub.example.test" })
 	if s.contributeHub == nil {
 		t.Skip("this server has no contributor hub")
 	}

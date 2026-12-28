@@ -213,7 +213,7 @@ func (s *Server) npsEnabled() bool {
 	if s.deps == nil || s.deps.Config == nil {
 		return false
 	}
-	hub := s.deps.Config.Hub
+	hub := s.deps.Config.HubView()
 	if !hub.NPSFeedbackEnabled() || strings.TrimSpace(s.deps.Config.HiveID) == "" {
 		return false
 	}
@@ -338,7 +338,7 @@ const (
 // npsRoute reports which path a response takes: the hub whenever the spoke
 // has a hub link (a hub-linked hive never uses the relay), else the relay.
 func (s *Server) npsRoute() string {
-	if s.deps.Config.Hub.NPSHubLinked() {
+	if s.deps.Config.HubView().NPSHubLinked() {
 		return npsRouteHub
 	}
 	return npsRouteRelay
@@ -372,7 +372,7 @@ func (s *Server) forwardNPS(r *http.Request, payload npsHubPayload) (int, error)
 	if err != nil {
 		return 0, fmt.Errorf("marshal: %w", err)
 	}
-	hub := s.deps.Config.Hub
+	hub := s.deps.Config.HubView()
 	if s.npsRoute() == npsRouteRelay {
 		relayURL := hub.EffectiveNPSRelayURL()
 		if relayURL == "" {

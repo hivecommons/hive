@@ -157,7 +157,7 @@ func (s *Server) handleContributeAnnouncement(w http.ResponseWriter, r *http.Req
 		return
 	}
 	oldAnnouncement := s.activeContributeAnnouncement()
-	ann, err := sanitizeContributeAnnouncement(body, s.deps.Config.Hub.ContributeAnnouncement, requestUser(r), time.Now())
+	ann, err := sanitizeContributeAnnouncement(body, s.deps.Config.HubView().ContributeAnnouncement, requestUser(r), time.Now())
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
