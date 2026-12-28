@@ -1451,9 +1451,10 @@
         return;
       }
       morphDomAttributes(from, to);
-      // A section's resize bar is not part of the rendered markup: patching by
-      // position would turn it into the card, or remove it on the next render.
-      const isResizeBar = (k) => k.nodeType === 1 && k.getAttribute('class') === 'section-resize';
+      // A section's resize bar (js/section-size.js) is not part of the rendered
+      // markup: patching by position would turn it into the card, or remove it
+      // on the next render. Its class list also carries "dragging" mid-drag.
+      const isResizeBar = (k) => k.nodeType === 1 && (' ' + (k.getAttribute('class') || '') + ' ').indexOf(' sec-resize ') !== -1;
       const bar = Array.from(from.childNodes).find(isResizeBar);
       const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);

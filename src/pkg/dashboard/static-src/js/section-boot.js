@@ -150,11 +150,53 @@ function sectionSizeStyleEl(id) {
 function sectionSizeStored(key) {
   return hivePrefs.text(key);
 }
+// Heights saved by the first fixed-height sections (hivecommons/hive#27668),
+// which sized the card body inside a section and kept { id: px } under this
+// key. That sizing code is gone (two scroll boxes, one inside the other, and
+// two drag bars were the result of having both); a reader who had dragged a
+// section then keeps the size. Read once, carried into the reader's own
+// sizes, never written.
+var SECTION_SIZE_LEGACY_KEY = 'hive.dashboard.section-heights';
+var SECTION_SIZE_MIGRATED_KEY = 'hive.dashboard.sectionSizesMigrated';
+// What a section has around its card body: the card's padding and borders,
+// its header and the gap under it, and the drag bar. An old height was the
+// body's; the box here is the whole section.
+var SECTION_SIZE_LEGACY_CHROME_PX = 94;
+// Pure: the reader's sizes with the old body heights added for the sections
+// that have no size of their own yet. moved is how many were added.
+function sectionSizeFromLegacy(sizes, legacyText) {
+  var out = {}, old = null, moved = 0;
+  Object.keys(sizes || {}).forEach(function(id) { out[id] = sizes[id]; });
+  try { old = JSON.parse(legacyText || 'null'); } catch (e) { old = null; }
+  if (!old || typeof old !== 'object') return { sizes: out, moved: 0 };
+  Object.keys(SECTION_SIZE_DEFAULT_PX).forEach(function(id) {
+    if (out[id]) return;
+    var body = Number(old[id]);
+    if (!isFinite(body) || body <= 0) return;
+    var px = sectionSizeClamp(body + SECTION_SIZE_LEGACY_CHROME_PX);
+    if (px) { out[id] = px; moved++; }
+  });
+  return { sizes: out, moved: moved };
+}
+// Carries the old heights over, once per browser: a marker is left so the
+// old key is not read again (a later "Reset layout" must not bring them back).
+function sectionSizeMigrateLegacy() {
+  if (hivePrefs.text(SECTION_SIZE_MIGRATED_KEY)) return 0;
+  var moved = 0, legacy = hivePrefs.text(SECTION_SIZE_LEGACY_KEY);
+  if (legacy) {
+    var carried = sectionSizeFromLegacy(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)), legacy);
+    moved = carried.moved;
+    if (moved) hivePrefs.set(SECTION_SIZE_KEY, { v: SECTION_SIZE_VERSION, sizes: carried.sizes });
+  }
+  hivePrefs.set(SECTION_SIZE_MIGRATED_KEY, '1');
+  return moved;
+}
 (function() {
   // One section full screen: nothing to size.
   if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
   var root = document.documentElement;
   root.classList.add(SECTION_SIZED_CLASS, SECTION_BOOTING_CLASS);
+  sectionSizeMigrateLegacy();
   sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)));
   var boxText = sectionSizeStored(SECTION_BOX_KEY);
   sectionSizeStyleEl(SECTION_BOX_STYLE_ID).textContent = sectionBoxCSS(sectionBoxParse(boxText), null, sectionBoxNoticesParse(boxText));
