@@ -11,6 +11,91 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.447.1)
+
+### Changed
+
+- `dedupe` now has a work lane, so `bin/clanker-run.sh --role dedupe` starts the lane worker like every other runnable role instead of a relay that was refused work: its cadence lane offers one consolidation turn when the role's own governor cadence (`24h` in the packs) is due, with the same claim, presence and scaling signal as the other roles. Scheduled `dedupe` jobs keep working unchanged ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+
+## 2026-12-28 (v6.447.0)
+
+### Added
+
+- Governor > PRs by model now has the same **All work / Hive agents / Contributor relays** choice as Operations > Most effective models, plus a list to pick one hive agent, and on both pages the Good / Mixed / Poor ratings follow it. **Hive agents** now counts only pull requests the hive's own agents opened, not every one without a contributor run, so you can compare models for your own agents (#27553).
+
+## 2026-12-28 (v6.446.0)
+
+### Added
+
+- Operations: the "Acting as" menu on a contributor card can now set the role of just that relay, or of all of the contributor's relays; before, choosing a role on one card changed every relay of that person (#27544).
+
+## 2026-12-28 (v6.445.5)
+
+### Fixed
+
+- Operations: the Tier, Acting as and + grant menus on a contributor card now stay open until you choose, instead of closing at the next 4-second refresh, and admin actions no longer add extra refresh loops (#27539).
+
+## 2026-12-28 (v6.445.4)
+
+### Changed
+
+- `bin/clanker-run.sh --role <issue role>` now starts quality, guide, architect and every other issue role on the lane worker, as it already did for the scanner, wherever that worker can confine the turn. Each lane worker, local or in a pod, follows the role's own policy (`<role>.md`, else `<role>-full.md`, from `HIVE_SCANNER_POLICY_DIR`) and no longer runs the scanner's policy under another role's name; a role with no policy of its own takes no issue rows ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+- Operations > Most effective models now says why each model is Good, Mixed or Poor, in one short line in the verdict's color, the same as Governor > PRs by model on the dashboard (#27531).
+
+### Fixed
+
+- The simple workflow no longer asks a person about a pull request while its last worker turn is still being handed to a relay; before, it could add `needs-human` one second before the relay that fixed it got the task ([#27535](https://github.com/hivecommons/hive/issues/27535)).
+
+## 2026-12-28 (v6.445.3)
+
+### Fixed
+
+- The Activity Monitor says "Approved 5/5" on an approved pull request that only waits for a base-refresh slot, instead of saying that it waits for a review verdict ([#27536](https://github.com/hivecommons/hive/issues/27536)).
+
+## 2026-12-28 (v6.445.2)
+
+### Changed
+
+- `bin/clanker-run.sh` now starts the scanner on the lane worker, like every other role, wherever that worker can confine the turn (Claude's native sandbox, the contributor container or the broker) with `issue_lane` among its sources, the backend is claude and a worker token is readable, and keeps the sandboxed relay elsewhere; set `HIVE_CLANKER_ISSUE_ROLES=relay` to keep it on the relay. The other issue roles (quality, guide, ...) keep the relay, whose task payload carries the role's own prompt — the worker's issue turn runs one policy (`HIVE_SCANNER_POLICY`), so a local fleet of another issue role runs `bin/scanner-worker.sh` directly with `HIVE_SCANNER_ROLE` and that policy ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+
+## 2026-12-28 (v6.445.1)
+
+### Changed
+
+- An Activity Monitor row says what it wants from you: *You: approve or send back* with **Approve and merge**, **Send back** and **Let hive decide**, one *Why you: …* line under its title, or a grey *Waiting for sam* with nothing to press when the review's question names somebody else ([#27276](https://github.com/hivecommons/hive/issues/27276)).
+
+## 2026-12-27 (v6.445.0)
+
+### Added
+
+- The admin MCP can set and clear the router aliases of the model rankings with `dashboard.effective_models`, so an owner no longer has to open Settings to credit work done through a router to the right model (#27433).
+- PRs by model now says on each row why the model is Good, Mixed or Poor, in the verdict's color, instead of only when you hover over it (#27455).
+
+### Fixed
+
+- PRs by model now compares each model with the other models only, not partly with itself, and says on the page what the comparison is for (#27459).
+- Model rankings no longer show the issue of a merged pull request as "unknown" when the hive had graded it while the pull request was open (#27519).
+
+## 2026-12-27 (v6.444.4)
+
+### Fixed
+
+- A branch update GitHub refuses outright (a merge conflict, an already current branch, a missing permission, a rate limit) is now journaled as not applied instead of `Unknown`, so repeating it is no longer refused pending reconciliation and self-reported as `effect_ledger_op_stuck` on every retry. A genuinely ambiguous branch update is now held to the same 1h expiry as issue, label and review writes before it can be reported ([#27521](https://github.com/hivecommons/hive/issues/27521)).
+
+## 2026-12-27 (v6.444.3)
+
+### Fixed
+
+- The hub now checks each benchmark record against the published schema at ingest and rejects only the invalid ones, logging the record id and failing field, so one bad record from one hive no longer stops the leaderboard deploy for every hive ([#27508](https://github.com/hivecommons/hive/issues/27508)).
+- With `hub.contribute_fix_lent_push: fallback`, a returned pull request that needs a lent push key is no longer handed past an idle worker on a preferred model: nobody waits out the hour while a connected relay could be lent the key at once, and the hand-out's log line says who could not be lent it and why ([#27509](https://github.com/hivecommons/hive/issues/27509)).
+- The `ioscan classifier failed closed` WARN now names the actual levers when the model endpoint times out — raise `ioscan.classifier.timeout_s` (default 20s, at most 300s) or set `ioscan.classifier.reasoning_effort: none` to shorten verdicts — instead of telling the operator to check the model is served, which a timed-out endpoint already was ([#27514](https://github.com/hivecommons/hive/issues/27514)).
+
+## 2026-12-27 (v6.444.2)
+
+### Fixed
+
+- A contributor relay no longer adds `hive/already-done` to an issue whose worker asked for a decision, so the dashboard shows the question instead of offering to close unfinished work ([#27504](https://github.com/hivecommons/hive/issues/27504)).
+
 ## 2026-12-27 (v6.444.1)
 
 ### Changed

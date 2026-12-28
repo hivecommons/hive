@@ -1,1 +1,0 @@
-- With `hub.contribute_fix_lent_push: fallback`, a returned pull request that needs a lent push key is no longer handed past an idle worker on a preferred model: nobody waits out the hour while a connected relay could be lent the key at once, and the hand-out's log line says who could not be lent it and why ([#27509](https://github.com/hivecommons/hive/issues/27509)).

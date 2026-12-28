@@ -601,7 +601,8 @@
     window.setGovernorPRModelsColumnSort = setGovernorPRModelsColumnSort;
 
     function governorPRModelPRsKey(windowName, model) {
-      return `${normalizeGovernorPRModelsWindowName(windowName)}\u0000${model}`;
+      const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+      return `${normalizeGovernorPRModelsWindowName(windowName)}${source}\u0000${model}`;
     }
 
     async function loadGovernorPRModelPRs(model, windowName = govPRModelsWindow) {
@@ -610,7 +611,8 @@
       if (govPRModelPRsLoading[key] || govPRModelPRsCache[key]) return;
       govPRModelPRsLoading[key] = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&model=${encodeURIComponent(model)}`);
+        const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${source}&model=${encodeURIComponent(model)}`);
         const data = res.ok ? await res.json() : null;
         govPRModelPRsCache[key] = data && Array.isArray(data.prs)
           ? { prs: data.prs, truncated: !!data.prs_truncated }

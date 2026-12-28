@@ -79,6 +79,31 @@ func TestPRModelsMergedHistoryRetainsDifficultyInputs(t *testing.T) {
 	}
 }
 
+// A merged PR comes back from the live scan without its issue's grade, because
+// the grade is only worked out while the PR and its issue are open. The history
+// kept it, so the rankings must not count the PR as unknown.
+func TestPRModelsMergedHistoryRetainsIssueGrade(t *testing.T) {
+	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	stored := storedClosedPRs(now)[:1]
+	live := []ghpkg.PullRequest{stored[0]}
+	stored[0].IssueQuality = ghpkg.IssueSpecCodeGiven
+
+	row := findEffectiveRow(t, aggregateContributeEffectiveModels(mergeAttributedPRHistory(live, stored), nil,
+		governorPRModelsWindow30d, effectiveModelsFilterAll, 1, now), "opus")
+	if row.IssueQualityMix == nil {
+		t.Fatal("the row has no issue grades")
+	}
+	if got, want := *row.IssueQualityMix, (effectiveIssueQualityMix{CodeGiven: 1}); got != want {
+		t.Errorf("issue grades = %+v, want %+v", got, want)
+	}
+
+	// A grade the live record has wins over the stored one.
+	live[0].IssueQuality = ghpkg.IssueSpecSpecified
+	if got := mergeAttributedPRHistory(live, stored)[0].IssueQuality; got != ghpkg.IssueSpecSpecified {
+		t.Errorf("issue grade = %q, want the live record's %q", got, ghpkg.IssueSpecSpecified)
+	}
+}
+
 func TestApplyAttributedPRHistoryCoverage(t *testing.T) {
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour

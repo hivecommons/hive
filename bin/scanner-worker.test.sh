@@ -212,6 +212,16 @@ printf '%s\n' "$1" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
 if [[ -n "${STUB_PROMPT_DUMP:-}" ]]; then
   printf '%s\n' "$1" >"$STUB_PROMPT_DUMP"
 fi
+if [[ -n "${STUB_ENV_DUMP:-}" ]]; then
+  # The turn's environment, for the cases that prove no credential reaches
+  # the agent (both entrypoints' token names are stripped).
+  {
+    printf 'HIVE_SCANNER_TOKEN=%s\n' "${HIVE_SCANNER_TOKEN:-}"
+    printf 'HIVE_SCANNER_TOKEN_FILE=%s\n' "${HIVE_SCANNER_TOKEN_FILE:-}"
+    printf 'HIVE_REVIEWER_TOKEN=%s\n' "${HIVE_REVIEWER_TOKEN:-}"
+    printf 'HIVE_REVIEWER_TOKEN_FILE=%s\n' "${HIVE_REVIEWER_TOKEN_FILE:-}"
+  } >"$STUB_ENV_DUMP"
+fi
 if [[ -n "${STUB_OUTCOME:-}" ]]; then
   # Leave the structured outcome where the prompt says to.
   printf '%s\n' "$STUB_OUTCOME" >"$(printf '%s\n' "$1" | sed -n 's/^Outcome file: \(.*\)$/\1/p')"
@@ -1297,8 +1307,8 @@ fi
 
 # ── 19. an adjudicator worker takes the adjudication lane and delivers ───────
 # its verdict with the release. The role comes from HIVE_SCANNER_ROLE; the
-# worker claims its lane's own source (the default takes every source, and
-# the role's lane is what scopes the work).
+# worker claims its lane's own source (the unconfined default drops only
+# issue_lane; the role's lane is what scopes the work).
 adjudication_lane() {
   lane <<'JSON'
 {"role":"adjudicator","lane":"adjudication_queue","total":1,"items":[
@@ -2073,6 +2083,207 @@ if grep -q "no boundary around this worker's agent turn" "$tmp/case26e/state/log
   ok "the unconfined every-source pin logs one warning"
 else
   bad "the unconfined every-source pin does not warn: $(grep -i 'boundary\|sandbox' "$tmp/case26e/state/logs/worker.log" | head -2)"
+fi
+# 26f. `serves-issues`, the launcher's question (hivecommons/hive#26319): yes
+# only when issue rows are among the sources AND the turn has a boundary.
+serves_issues() {
+  env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+    HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+    HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+    HIVE_SCANNER_WORKER_STATE="$(instance case26f)" "$@" \
+    "$WORKER" serves-issues >/dev/null 2>&1
+}
+if serves_issues; then
+  ok "serves-issues answers yes for a confined worker"
+else
+  bad "serves-issues refused a confined worker"
+fi
+for refusal in HIVE_SCANNER_AGENT_SANDBOX=0 HIVE_SCANNER_AGENT_CMD=/bin/true \
+  HIVE_SCANNER_REST_SOURCES=rework_author_owned; do
+  if serves_issues "$refusal"; then
+    bad "serves-issues answered yes with $refusal"
+  else
+    ok "serves-issues answers no with $refusal"
+  fi
+done
+
+# 26g. any role that may sit on an issue lane fails closed on issue rows
+# wherever its own turn runs behind no boundary: the narrowing is held by the
+# row's source, not the role's name (the launcher's preflight answered for its
+# own environment; this resolution can disagree — a tmux start inherits the
+# tmux server's environment, a probe can fail on a later restart).
+state="$(instance case26g)"
+mkdir -p "$tmp/case26g"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"quality","lane":"issue_lane","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"fix_review","stage":"stage/070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_ROLE=quality HIVE_SCANNER_AGENT_SANDBOX=0 \
+  HOME="$tmp/case26/home" PATH="$agentbin:$PATH" \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26g/ledger" \
+  "$WORKER" run --once >"$tmp/case26g/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#92" ]]; then
+  ok "an unconfined non-scanner issue role leaves the issue row and takes the fix row"
+else
+  bad "unconfined quality took '$(cat "$INVOCATIONS")', want acme/widget#92 (the fix row)"
+fi
+if [[ "$(count_requests POST 'acme/widget.*91')" == "0" ]]; then
+  ok "the issue row is never claimed by an unconfined non-scanner role"
+else
+  bad "the unconfined quality worker claimed the issue row"
+fi
+if [[ "$(count_requests GET 'role=quality.*sources=rework_author_owned,fix_review')" == "1" ]]; then
+  ok "the unconfined non-scanner default asks for every source except issue_lane"
+else
+  bad "the unconfined non-scanner ask did not carry the narrowed default: $(jq -r 'select(.method == "GET") | .path' "$requests" | head -1)"
+fi
+
+# 26g2. the same worker confined takes the issue row: the narrowing is the
+# boundary's, not the role's.
+state="$(instance case26g2)"
+mkdir -p "$tmp/case26g2"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"quality","lane":"issue_lane","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","source":"issue_lane"},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","source":"fix_review","stage":"stage/070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_ROLE=quality \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26g2/ledger" \
+  "$WORKER" run --once >"$tmp/case26g2/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#91" ]]; then
+  ok "a confined non-scanner issue role takes the issue row by default"
+else
+  bad "confined quality took '$(cat "$INVOCATIONS")', want acme/widget#91 (the issue row)"
+fi
+
+# 26h. the issue turn's prompt names the role and the policy it runs: a
+# direct-invocation fleet of another issue role (HIVE_SCANNER_ROLE with
+# HIVE_SCANNER_POLICY) must not be told it is the scanner.
+state="$(instance case26h)"
+mkdir -p "$tmp/case26h"
+printf '# quality policy stub\n' >"$tmp/case26h/quality-policy.md"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"quality","lane":"issue_lane","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":94,"claim_key":"k94","source":"issue_lane"}
+]}
+JSON
+env HIVE_SCANNER_ROLE=quality HIVE_SCANNER_POLICY="$tmp/case26h/quality-policy.md" \
+  STUB_PROMPT_DUMP="$tmp/case26h/prompt.txt" STUB_OUTCOME="none" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26h/ledger" \
+  "$WORKER" run --once >"$tmp/case26h/out.log" 2>&1
+if grep -q 'You are the hive quality agent' "$tmp/case26h/prompt.txt" 2>/dev/null \
+  && grep -q "Read the quality policy at $tmp/case26h/quality-policy.md" "$tmp/case26h/prompt.txt" 2>/dev/null \
+  && ! grep -q 'You are the hive scanner agent' "$tmp/case26h/prompt.txt"; then
+  ok "the issue prompt names the role and its policy for a non-scanner role"
+else
+  bad "the issue prompt still names the scanner for quality: $(sed -n '1,4p' "$tmp/case26h/prompt.txt" 2>/dev/null)"
+fi
+
+# 26h2. with no HIVE_SCANNER_POLICY, an issue role's turn follows the role's
+# OWN policy (hivecommons/hive#26319): <role>.md, else <role>-full.md, from
+# HIVE_SCANNER_POLICY_DIR — never the scanner's under another role's name.
+mkdir -p "$tmp/case26h2/policies"
+printf '# quality\n' >"$tmp/case26h2/policies/quality.md"
+printf '# architect full\n' >"$tmp/case26h2/policies/architect-full.md"
+printf '# scanner\n' >"$tmp/case26h2/policies/scanner.md"
+for pair in quality:quality.md architect:architect-full.md; do
+  prole="${pair%%:*}" pfile="${pair#*:}"
+  state="$(instance "case26h2-$prole")"
+  : >"$INVOCATIONS"
+  reset_requests
+  lane <<JSON
+{"role":"$prole","lane":"issue_lane","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":96,"claim_key":"k96","source":"issue_lane"}
+]}
+JSON
+  rm -f "$tmp/case26h2/prompt-$prole.txt"
+  env -u HIVE_SCANNER_POLICY HIVE_SCANNER_ROLE="$prole" \
+    HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies" HIVE_SCANNER_REST_SOURCES='*' \
+    STUB_PROMPT_DUMP="$tmp/case26h2/prompt-$prole.txt" STUB_OUTCOME="none" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26h2/ledger-$prole" \
+    "$WORKER" run --once >"$tmp/case26h2/out-$prole.log" 2>&1
+  if grep -q "Read the $prole policy at $tmp/case26h2/policies/$pfile" "$tmp/case26h2/prompt-$prole.txt" 2>/dev/null; then
+    ok "the default policy for $prole is its own $pfile"
+  else
+    bad "the default policy for $prole is not $pfile: $(grep 'policy at' "$tmp/case26h2/prompt-$prole.txt" 2>/dev/null)"
+  fi
+done
+# A role with no policy of its own is never told to follow the scanner's:
+# serves-issues answers no even when confined, and its default sources drop
+# issue_lane (it keeps its pull-request rows).
+if serves_issues HIVE_SCANNER_ROLE=quality HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies"; then
+  ok "serves-issues answers yes for a confined role with its own policy"
+else
+  bad "serves-issues refused a confined quality role that has quality.md"
+fi
+if serves_issues HIVE_SCANNER_ROLE=outreach HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies"; then
+  bad "serves-issues answered yes for a role with no policy of its own"
+else
+  ok "serves-issues answers no for a role with no policy of its own"
+fi
+if serves_issues HIVE_SCANNER_ROLE=outreach HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies" \
+  HIVE_SCANNER_POLICY="$tmp/case26h2/policies/quality.md"; then
+  ok "an explicit HIVE_SCANNER_POLICY counts as the role's own"
+else
+  bad "serves-issues refused a role whose policy was named by hand"
+fi
+state="$(instance case26h2-none)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"outreach","lane":"issue_lane","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":97,"claim_key":"k97","source":"issue_lane"},
+  {"repo":"acme/widget","number":98,"claim_key":"k98","source":"fix_review","stage":"stage/070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES -u HIVE_SCANNER_POLICY \
+  HIVE_SCANNER_ROLE=outreach HIVE_SCANNER_POLICY_DIR="$tmp/case26h2/policies" \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
+  HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26h2/ledger-none" \
+  "$WORKER" run --once >"$tmp/case26h2/out-none.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#98" ]]; then
+  ok "a confined role with no policy of its own leaves the issue row and takes the fix row"
+else
+  bad "a role with no own policy took '$(cat "$INVOCATIONS")', want acme/widget#98 (the fix row)"
+fi
+
+# 26i. the turn inherits no credential: both entrypoints' token names are
+# stripped from the agent environment (an issue turn reads public text; the
+# reviewer one is what a machine running the farm or the launcher beside this
+# worker exports).
+state="$(instance case26i)"
+mkdir -p "$tmp/case26i"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":95,"claim_key":"k95"}
+]}
+JSON
+env HIVE_REVIEWER_TOKEN=reviewer-secret HIVE_REVIEWER_TOKEN_FILE="$tmp/case26i/reviewer-token" \
+  STUB_ENV_DUMP="$tmp/case26i/agent-env.txt" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26i/ledger" \
+  "$WORKER" run --once >"$tmp/case26i/out.log" 2>&1
+if [[ -s "$tmp/case26i/agent-env.txt" ]] \
+  && ! grep -qE '^HIVE_(SCANNER|REVIEWER)_TOKEN(FILE)?=..*' "$tmp/case26i/agent-env.txt"; then
+  ok "the agent turn runs with no scanner or reviewer token in its environment"
+else
+  bad "the agent turn inherited a credential: $(cat "$tmp/case26i/agent-env.txt" 2>/dev/null)"
 fi
 unset CLAUDE_ARGS_FILE CLAUDE_ENV_FILE
 

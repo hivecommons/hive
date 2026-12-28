@@ -459,11 +459,11 @@ test('Simple: the lit chevron\'s column is never narrower than its words, at any
 // (it now sends needs_decision with the question as `answer` and the close as
 // the only action; stage_tracker_waiting_for_27304_test.go fails without it).
 // This holds the rendering that payload relies on, which did not change.
-test('Simple: a superseded pull request left to the operator shows Needs decision and its close', () => {
+test('Simple: a superseded pull request left to the operator asks for a decision and shows its close', () => {
   const question = '#26995 merged and closed the issue this pull request was for. Close this one as replaced by #26995?';
   const state = { stage: 'Review', needs_decision: true, why: question, answer: question, actions: [{ id: 'decide:close-superseded', label: 'Close as superseded by #26995' }] };
   const html = ctx.stageTrackerSimpleMarkerHtml(Object.assign({}, PR, { number: 26881, url: 'https://github.com/acme/api/pull/26881' }), state);
-  assert.ok(html.includes('>Needs decision<'), html);
+  assert.ok(html.includes('>You: decide<'), html);
   assert.match(html, /<button[^>]*data-ham-act="decide:close-superseded"[^>]*>Close as superseded by #26995<\/button>/);
   assert.ok(html.includes('merged and closed the issue this pull request was for'), html);
   assert.ok(!html.includes('Let hive decide') && !html.includes('>Approve<'), 'the close is the only button: ' + html);

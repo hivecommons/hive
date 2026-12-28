@@ -179,6 +179,7 @@ type contributeEffectiveModelsResponse struct {
 	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
 	// Applied dimension filters and segmentation breakdowns (#24046).
 	effectiveModelsQueryFilter
+	modelStatsSource
 	Segments *effectiveModelsSegments `json:"segments,omitempty"`
 }
 
@@ -451,10 +452,10 @@ type effectiveRunStats struct {
 
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
 	// Operations → Most effective models reads the same verdict summary as
-	// Governor → PRs by model (#22628): one builder, keyed on the window only.
+	// Governor → PRs by model (#22628): one builder, keyed on the window and filter.
 	if prModelsSummaryRequested(r.URL.Query()) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(s.prModelsVerdictSummary(r.URL.Query().Get("window")))
+		_ = json.NewEncoder(w).Encode(s.prModelsVerdictSummary(r.URL.Query()))
 		return
 	}
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
@@ -484,10 +485,13 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	prs = enrichEffectiveModelPRs(prs, runs, artifact, pauses, now)
 	// A superseded PR and its replacement count as one PR (#24969).
 	prs, _ = foldGovernorPRModelSupersededChains(prs, actionable.PRs.Items)
+	source := s.modelStatsSourceFor(r.URL.Query(), runs)
+	prs, runs = source.apply(prs, runs, window, now)
 	qf := parseEffectiveModelsQueryFilter(r.URL.Query())
 	prs, runs = filterEffectiveModelPRsAndRuns(prs, runs, qf)
 	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
 	resp.effectiveModelsQueryFilter = qf
+	resp.modelStatsSource = source
 	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")

@@ -570,6 +570,11 @@ type ContributorProfile struct {
 	// no owner override (the relay's optional HIVE_AGENT_ROLE claim may apply);
 	// "none" is an explicit owner override to general contribute work.
 	AssignedAgentRole string `json:"assigned_agent_role,omitempty"`
+	// RelayAgentRoles is the owner's role for single relays, keyed by session
+	// label. An entry wins over AssignedAgentRole for that relay: a role,
+	// "none" (general work) or "unassigned" (the relay's own HIVE_AGENT_ROLE).
+	// Never changed in place: every update stores a new map.
+	RelayAgentRoles map[string]string `json:"relay_agent_roles,omitempty"`
 	// ModelException is an owner-granted, time-limited exception to the hive's
 	// Model Filter and effort floor for this one contributor (#24114).
 	ModelException *ContributorModelException `json:"model_exception,omitempty"`

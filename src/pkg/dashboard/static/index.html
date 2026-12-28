@@ -2669,6 +2669,8 @@
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
     .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+    .ham-pr-group-issue > .ham-simple-why { order: 2; flex: 1 1 100%; }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
     .ham-simple-toast-more { font-size: var(--fs-xs); }
@@ -2680,7 +2682,7 @@
     .ham-pr-group > .ham-train-head { align-items: center; margin-top: 0; padding: 0; font-size: var(--fs-sm); }
     .ham-pr-group > .ham-train-head .ham-pr-ref { font-size: inherit; color: inherit; vertical-align: bottom; }
     .ham-pr-group > .ham-strip-row { position: relative; }
-    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
+    .ham-pr-group > .ham-train-head::before, .ham-pr-group > .ham-simple-why::before, .ham-pr-group > .ham-strip-row::before, .ham-pr-group-issue::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
     .ham-pr-group > .ham-train-head::before { top: 50%; }
     .ham-pr-group-issue::before { top: 0; bottom: 0; }
     .ham-pr-group-issue:last-child::before { bottom: 50%; }
@@ -2895,6 +2897,10 @@
     .gov-pr-verdict-secondary, .gov-pr-verdict-marker { font-size:var(--fs-xs); }
     .gov-pr-verdict-low-sample { color:var(--muted); }
     .gov-pr-verdict-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+    .gov-pr-verdict-why { white-space:normal; color:var(--text); }
+    .verdict-good .gov-pr-verdict-why { color:var(--green); }
+    .verdict-mixed .gov-pr-verdict-why { color:var(--amber); }
+    .verdict-poor .gov-pr-verdict-why { color:var(--red); }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -19848,6 +19854,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // 'info' (shown, not enforced) or '' (nothing to show).
     function roleCadenceState(c) {
       if (!c || !c.mode) return '';
+      // The cadence lane's own minimum holds a role no cadence paces, so it
+      // is a wait whether or not the class is enforced or a cadence is set.
+      if (c.refusal === 'cadence_lane_min_interval') return 'waiting';
       if (c.enforced !== true) return c.cadence ? 'info' : '';
       if (c.refusal === 'governor_paused') return 'paused';
       if (c.refusal === 'governor_cadence') return 'waiting';
@@ -19861,7 +19870,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!state) return '';
       if (state === 'paused') return 'paused by governor in ' + c.mode;
       if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
-      const base = c.cadence + ' in ' + c.mode;
+      const base = c.refusal === 'cadence_lane_min_interval' ? 'lane minimum' : c.cadence + ' in ' + c.mode;
       if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
       if (state === 'due') return base + ' · due now';
       return base + ' · not enforced';
@@ -32034,6 +32043,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_RELEASE = 'claim:release';
     const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
     const STAGE_TRACKER_SIMPLE_WHY_MAX = 90;
+    const STAGE_TRACKER_SIMPLE_WHY_LINE_MAX = 160;
+    // The approvals after which the hive merges the pull request.
+    const STAGE_TRACKER_SIMPLE_MERGES = ['decide:approve', 'decide:queue-merge', 'decide:merge-now'];
     const STAGE_TRACKER_SIMPLE_TRAIN_MIN = 2;
     const STAGE_TRACKER_SIMPLE_DATE_CHARS = 10;
 
@@ -32188,9 +32200,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
-    function stageTrackerSimpleClip(text) {
+    function stageTrackerSimpleClip(text, max) {
+      const most = max || STAGE_TRACKER_SIMPLE_WHY_MAX;
       const t = String(text || '').replace(/\s+/g, ' ').replace(/^@[\w-]+[,:]?\s+/, '').trim();
-      return t.length > STAGE_TRACKER_SIMPLE_WHY_MAX ? t.slice(0, STAGE_TRACKER_SIMPLE_WHY_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+      return t.length > most ? t.slice(0, most - 1).replace(/\s+\S*$/, '') + '…' : t;
     }
 
     // ---- age ----
@@ -32229,9 +32242,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return esc(text).replace(/(^|[\s(])((?:[\w.-]+\/[\w.-]+)?)#(\d+)\b/g, (all, lead, repo, number) => (base
         ? `${lead}<a class="ham-ref" href="${esc(base[1] + '/' + (repo || item.repo) + '/issues/' + number)}" target="_blank" rel="noopener">${repo}#${number}</a>` : all));
     }
+    // Whose answer the row waits for when it is not the reader's, else ''. A
+    // reader the page cannot name on GitHub is asked: hiding the question from
+    // the person it is for is worse than showing it to one more.
+    function stageTrackerSimpleWaitsFor(state) {
+      const who = String(state.waits_for || '');
+      const me = String((typeof window !== 'undefined' && window._hiveGitHubLogin) || '');
+      return me && who.toLowerCase() !== me.toLowerCase() ? who : '';
+    }
+    // Pure: what the row wants, in the words of its own buttons.
+    function stageTrackerSimpleAskWord(state) {
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return 'You: release the claim';
+      return state.approve && state.send_back && !state.answer ? 'You: approve or send back' : 'You: decide';
+    }
     // The only pill of a Simple row, and its buttons. They come and go
     // together: a decision nobody can press would say nothing. "Approve" is
-    // drawn where approving moves the item.
+    // drawn where approving moves the item, "Send back" where somebody can
+    // carry the note. The first button is filled, the others are outlined.
     function stageTrackerSimpleMarkerHtml(subject, state) {
       const why = esc(stageTrackerSimpleClip(state.why));
       // Why it is blocked stands beside the pill; the answer slot below shows
@@ -32240,13 +32267,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>${reason}`;
       if (!state.needs_decision) return '';
       const ref = stageTrackerRefOf(subject);
-      const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
-      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>`;
+      const other = stageTrackerSimpleWaitsFor(state);
+      if (other) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc('Waiting for ' + other)}</span>`;
+      const button = ([id, label], i) => `<button type="button" class="ham-lead-act ham-simple-act${i ? ' ham-act-secondary' : ''}" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(stageTrackerSimpleAskWord(state))}</span>`;
       // The hive answered and could not decide: its sentence, and what the
       // owner can do. "Let hive decide" would only repeat the answer.
-      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => button(a.id, a.label)).join('')}`;
-      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button(state.approve, 'Release');
-      return `${pill}${reason}${state.approve ? button(state.approve, 'Approve') : ''}${button('decide:delegate', 'Let hive decide')}`;
+      if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
+      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button([state.approve, 'Release'], 0);
+      const approve = subject.kind === 'pr' && STAGE_TRACKER_SIMPLE_MERGES.indexOf(state.approve) >= 0 ? 'Approve and merge' : 'Approve';
+      const offers = [state.approve && [state.approve, approve], state.send_back && ['decide:direction', 'Send back'], ['decide:delegate', 'Let hive decide']].filter(Boolean);
+      return `${pill}${reason}${offers.map(button).join('')}`;
+    }
+    // The line under the title that says why the reader is asked, without the
+    // server's own lead-in; the full text is its tooltip. None where the reason
+    // already stands beside the pill (blocked, or the hive's answer).
+    function stageTrackerSimpleWhyHtml(subject, state) {
+      if (!state.needs_decision || state.marker || state.blocked || state.answer || !state.why || stageTrackerSimpleWaitsFor(state)) return '';
+      const said = String(state.why).replace(/^A reviewer handed this to a person: /, '').replace(/^[\w-]+ requires human: /, '');
+      return `<p class="ham-simple-why" title="${esc(state.why)}">Why you: ${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(said, STAGE_TRACKER_SIMPLE_WHY_LINE_MAX), subject)}</p>`;
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -32320,6 +32359,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(state.own ? item : subject, state) + notes)}</div>
+        ${stageTrackerSimpleWhyHtml(state.own ? item : subject, state)}
         ${stageTrackerSimpleStripRowHtml(item, subject, state, stageTrackerSimpleTrain(item, stages), key, open, nowMs)}
         ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
       </div>`;
@@ -35259,6 +35299,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<li class="ham-sub ham-pr-group-issue" tabindex="-1" data-ham-sub-key="${esc(stageTrackerItemKey(item))}"${state.own ? ' data-ham-own="1"' : ''}>
           ${stageTrackerRowToolsHtml(item)}
           <div class="ham-row-head">${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
+          ${state.own ? stageTrackerSimpleWhyHtml(item, state) : ''}
           ${stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
         </li>`;
     }
@@ -35277,6 +35318,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-row ham-simple ham-pr-group${ctx.simpleTrain || ''}" role="group" aria-label="${esc('Pull request #' + number + ' ' + says)}" tabindex="0" data-ham-kind="pr" data-ham-repo="${esc(subject.repo || '')}" data-ham-stage="${Number(subject.stage) || 0}" data-ham-prs="${esc(stageTrackerPRKey(subject.repo, number))}">
         ${stageTrackerPRGroupToolsHtml(subject, starred, stageTrackerItemStarred(subject, ctx.starred))}
         <div class="ham-row-head ham-train-head"><span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
+        ${stageTrackerSimpleWhyHtml(subject, state)}
         ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
         <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>
         ${open ? stageTrackerSimpleDetailHtml(subject, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(subject, hamNotesCtx(subject))}
@@ -48130,7 +48172,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Query-string suffix for /api/governor/pr-models; empty when nothing is set.
     function governorPRModelsSampleQuery() {
       const s = govPRModelsSample;
-      return (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '')
+      return governorPRModelsSourceQuery() + (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '')
         + (s.rankBy !== 'success' ? `&rank_by=${s.rankBy}` : '')
         + (s.halfLife === 'off' ? '&half_life=0' : (s.halfLife ? `&half_life=${s.halfLife}` : ''));
     }
@@ -48212,7 +48254,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const groupButtons = [['model', 'collapse', 'One row per model: every effort and run configuration rolled up'], ['model_effort_config', 'split', 'One row per model, reasoning effort and run configuration']].map(([v, label, help]) => `<button type="button" class="${s.group === v ? 'active' : ''}" aria-pressed="${s.group === v}" data-action="setGovernorPRModelsGroupBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
       const rankButtons = [['success', 'success', 'Rank by the composite success score'], ['quality', 'quality', 'Success times one minus the Wilson upper bounds of the maintainer-edit and 14-day revert rates'], ['cost', 'cost', 'Success divided by tokens per merged PR; rows with unknown usage stay unranked']].map(([v, label, help]) => `<button type="button" class="${s.rankBy === v ? 'active' : ''}" aria-pressed="${s.rankBy === v}" data-action="setGovernorPRModelsRankBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
       const halfLifeButtons = [['', 'default', 'Follow the hive\'s saved recency half-life default'], ['off', 'off', 'No recency weighting: every PR and run counts equally'], ...GOV_PR_MODELS_HALF_LIVES.map(v => [v, v, `Each PR and run contributes 0.5^(age/${v}) to the counts behind the score`])].map(([v, label, help]) => `<button type="button" class="${s.halfLife === v ? 'active' : ''}" aria-pressed="${s.halfLife === v}" data-action="setGovernorPRModelsHalfLife" data-arg0="${v}" title="${help}">${label === 'default' ? 'half-life default' : (label === 'off' ? 'half-life off' : `half-life ${label}`)}</button>`).join('');
-      return `<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Minimum sample and grouping">
+      return `${governorPRModelsSourceHtml()}<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Minimum sample and grouping">
         <label>min sample <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorPRModelsMinSample" data-arg-types="v" aria-label="Minimum sample">${opts}</select></label>${customInput}
         <span class="gov-pr-models-sample-group" role="group" aria-label="Sample basis">${basisButtons}</span>
         <span class="gov-pr-models-sample-group" role="group" aria-label="Rows">${groupButtons}</span>
@@ -48239,7 +48281,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // model (one row per canonical model, #24297) is Good, Mixed, Poor or Not enough data against this
     // hive's baseline, with a one-line reason and at most five numbers. The
     // server computes it (GET /api/governor/pr-models?view=summary, which
-    // depends on the window only), so this view, Operations → Most effective
+    // depends on the window and the source below only), so this view, Operations → Most effective
     // models and MCP pr_models_read show the same verdicts. The detailed
     // table and its controls stay behind "Detailed analysis", unchanged; the
     // choice lives in the page URL (?gov_pr_view=detailed).
@@ -48275,24 +48317,79 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       },
     };
 
+    // Whose work the card counts: all work, the hive's own agents (one agent
+    // or all of them) or contributor relays. It applies to the summary and the
+    // detailed table, and stays in the page URL (?models_filter=, ?models_agent=).
+    const GOV_PR_MODEL_SOURCES = [
+      ['all', 'All work', 'Every pull request with a recorded model'],
+      ['hive', 'Hive agents', 'Only pull requests this hive’s own agents opened, so the ratings compare models on the hive’s own work'],
+      ['contributor', 'Contributor relays', 'Only pull requests that came from a contributor relay’s run'],
+    ];
+    let govPRModelsSource = (() => {
+      try {
+        const q = new URLSearchParams(window.location.search);
+        const filter = q.get('models_filter');
+        if (filter === 'hive') return { filter, agent: q.get('models_agent') || '' };
+        if (filter === 'contributor') return { filter, agent: '' };
+      } catch (_) { /* no URL: all work */ }
+      return { filter: 'all', agent: '' };
+    })();
+
+    function governorPRModelsSourceQuery() {
+      const { filter, agent } = govPRModelsSource;
+      return filter === 'all' ? '' : `&filter=${filter}${agent ? `&agent=${encodeURIComponent(agent)}` : ''}`;
+    }
+
+    function applyGovernorPRModelsSource(filter, agent) {
+      govPRModelsSource = { filter: filter === 'hive' || filter === 'contributor' ? filter : 'all', agent: filter === 'hive' ? String(agent || '') : '' };
+      try {
+        const u = new URL(window.location.href);
+        const { filter: f, agent: a } = govPRModelsSource;
+        if (f !== 'all') u.searchParams.set('models_filter', f); else u.searchParams.delete('models_filter');
+        if (a) u.searchParams.set('models_agent', a); else u.searchParams.delete('models_agent');
+        window.history.replaceState(window.history.state, '', u.toString());
+      } catch (_) { /* the view still switches */ }
+      govPRModelsData = null; // never show the previous source's table under the new button
+      renderGovernorFromLastStatus();
+      loadGovernorPRModelsSummary(true, govPRModelsWindow);
+      return loadGovernorPRModels(true, govPRModelsWindow);
+    }
+    function setGovernorPRModelsSource(filter) { return applyGovernorPRModelsSource(filter, ''); }
+    window.setGovernorPRModelsSource = setGovernorPRModelsSource;
+    function setGovernorPRModelsAgent(agent) { return applyGovernorPRModelsSource('hive', agent); }
+    window.setGovernorPRModelsAgent = setGovernorPRModelsAgent;
+
+    function governorPRModelsSourceHtml() {
+      const { filter, agent } = govPRModelsSource;
+      const buttons = GOV_PR_MODEL_SOURCES.map(([v, label, help]) => `<button type="button" class="${filter === v ? 'active' : ''}" aria-pressed="${filter === v}" data-ux-tier="beginner" data-action="setGovernorPRModelsSource" data-arg0="${v}" title="${escapeHtml(help)}">${label}</button>`).join('');
+      let agents = '';
+      if (filter === 'hive') {
+        const list = Array.isArray(govPRModelsSummaryData?.agents) ? govPRModelsSummaryData.agents : [];
+        const known = !agent || list.some(a => a.agent === agent) ? list : [{ agent, prs: 0 }, ...list];
+        agents = `<label>agent <select class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-change-action="setGovernorPRModelsAgent" data-arg-types="v" aria-label="Hive agent"><option value="">All agents</option>${known.map(a => `<option value="${escapeHtml(a.agent)}"${a.agent === agent ? ' selected' : ''}>${escapeHtml(a.agent)} (${Number(a.prs) || 0} PRs)</option>`).join('')}</select></label>`;
+      }
+      return `<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Whose work">${buttons}${agents}</div>`;
+    }
+
     async function loadGovernorPRModelsSummary(force, windowName = govPRModelsWindow) {
       const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
       if (govPRModelsSummaryLoading) return;
-      if (!force && govPRModelsSummaryData && govPRModelsSummaryData.window === requestedWindow) return;
+      const source = governorPRModelsSourceQuery();
+      if (!force && govPRModelsSummaryData && govPRModelsSummaryData.window === requestedWindow && govPRModelsSummaryData._source === source) return;
       govPRModelsSummaryLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&view=summary`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${source}&view=summary`);
         if (res.ok) {
           const data = await res.json();
-          govPRModelsSummaryData = { ...data, window: data?.window || requestedWindow };
+          govPRModelsSummaryData = { ...data, window: data?.window || requestedWindow, _source: source };
         }
       } catch (_) {
-        govPRModelsSummaryData = { window: requestedWindow, rows: [], columns: [], counts: {} };
+        govPRModelsSummaryData = { window: requestedWindow, rows: [], columns: [], counts: {}, _source: source };
       } finally {
         govPRModelsSummaryLoading = false;
         renderGovernorFromLastStatus();
       }
-      if (govPRModelsWindow !== requestedWindow) loadGovernorPRModelsSummary(true, govPRModelsWindow);
+      if (govPRModelsWindow !== requestedWindow || governorPRModelsSourceQuery() !== source) loadGovernorPRModelsSummary(true, govPRModelsWindow);
     }
 
     function setGovernorPRModelsDetailed(on) {
@@ -48366,7 +48463,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
-      return d && d.window === govPRModelsWindow ? d : null;
+      return d && d.window === govPRModelsWindow && (d._source || '') === governorPRModelsSourceQuery() ? d : null;
     }
 
     function governorPRModelsSummaryBaselineHtml(d) {
@@ -48378,6 +48475,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function governorPRModelsSummaryHtml() {
+      return governorPRModelsSourceHtml() + governorPRModelsVerdictsHtml();
+    }
+
+    function governorPRModelsVerdictsHtml() {
       const d = governorPRModelsSummaryCurrent();
       if (!d) return '<div class="gov-pr-models-empty">Loading verdicts…</div>';
       const rows = Array.isArray(d.rows) ? d.rows : [];
@@ -48408,18 +48509,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // numbers that decided it, before the summary of its numbers.
           const why = governorPRModelVerdictWhyText(r);
           const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${why ? `${why}\n` : ''}${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          // The short reason is always visible; the numbers that decided it
+          // stay in the tooltip and the screen-reader text.
+          const short = (r.verdict_why && r.verdict_why.short) || '';
+          const whyHtml = short
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
+            : '';
+          const reasonHtml = short
+            ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
+            : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div></div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
+      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}${d.filter === 'hive' ? '' : '; one that rests on a single contributor is never listed as Good'}.`;
+      const baselineNote = 'Each model is compared with how the other models did in the same repos over the same period (the baseline). Failed and rework runs are compared across the whole hive, not per repo. Some repos are stricter than others, so a rate like “70% on the first try” means little by itself. The comparison shows whether a model does better or worse than you would normally get here.';
+      return `<div class="gov-pr-verdicts"><div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(baselineNote)}</div>${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }
@@ -49059,7 +49170,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     window.setGovernorPRModelsColumnSort = setGovernorPRModelsColumnSort;
 
     function governorPRModelPRsKey(windowName, model) {
-      return `${normalizeGovernorPRModelsWindowName(windowName)}\u0000${model}`;
+      const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+      return `${normalizeGovernorPRModelsWindowName(windowName)}${source}\u0000${model}`;
     }
 
     async function loadGovernorPRModelPRs(model, windowName = govPRModelsWindow) {
@@ -49068,7 +49180,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (govPRModelPRsLoading[key] || govPRModelPRsCache[key]) return;
       govPRModelPRsLoading[key] = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&model=${encodeURIComponent(model)}`);
+        const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${source}&model=${encodeURIComponent(model)}`);
         const data = res.ok ? await res.json() : null;
         govPRModelPRsCache[key] = data && Array.isArray(data.prs)
           ? { prs: data.prs, truncated: !!data.prs_truncated }
@@ -90658,6 +90771,7 @@ function burnAreaChart() {
       { tab: 'Project Observability', section: 'Target platforms', label: 'Project observability targets', key: 'governor.project_observability.open_source[]', text: 'project observability telemetry operations open source kube native commercial references endpoint env credential secret' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Question auto-close', key: 'governor.question_autoclose.enabled', text: 'question auto close answered questions labels human objection window' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
+      { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: release after no work', key: 'governor.claims.no_evidence_release_s', text: 'issue claims release after no work idle quiet no sign of work evidence window relay contributor agent governor.claims.no_evidence_release_s' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Issue claims: claim lifetimes', key: 'governor.claims.human_ttl_s', text: 'issue claims claim lifetime ttl expiry human agent contributor maximum governor.claims.human_ttl_s governor.claims.agent_ttl_s governor.claims.contributor_ttl_s governor.claims.max_ttl_s claim comments labels escalate stall needs-human governor.claims.comment governor.claims.label governor.claims.escalate_after_claims epic umbrella never claim governor.claims.never_claim_labels governor.claims.never_claim_labels[]' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Provider rotation thresholds', key: 'governor.rotation.threshold_pct', text: 'provider rotation threshold percent high volume cadence subscription exhausted governor.rotation.threshold_pct governor.rotation.high_volume_cadence_s headroom source ccleft builtin governor.rotation.headroom_source' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Trajectory review', key: 'governor.trajectory.enabled', text: 'trajectory review reviewer model interval endpoint transcript lines reasoning effort max tokens divergence pause alert governor.trajectory.enabled governor.trajectory.model governor.trajectory.interval_s governor.trajectory.endpoint governor.trajectory.transcript_lines governor.trajectory.reasoning_effort governor.trajectory.max_tokens governor.trajectory.on_divergence' },
@@ -111464,6 +111578,11 @@ function burnAreaChart() {
             <label>Never-claim labels ${yamlHint('governor.claims.never_claim_labels')} ${settingHelpMark('settings', 'features', 'Never-claim labels', `Issues wearing any of these labels (case-insensitive, comma-separated) are never claimed by agents or people and never derive a claimed or in-progress stage: umbrella issues such as epics stay at their tracking stage while their children carry the work. Blank uses the default; "none" turns the gate off.`)}</label>
             <input type="text" value="${esc(f.claimsNeverClaimLabels || '')}" placeholder="${esc(f.claimsNeverClaimDefault || 'epic')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNeverClaimLabels" data-arg-types="s,s,s">
             <div class="config-help">Blank uses the default (${esc(f.claimsNeverClaimDefault || 'epic')}); "none" turns the gate off. Applies immediately.</div>
+          </div>
+          <div class="config-field mt-3">
+            <label>Release after no work ${yamlHint('governor.claims.no_evidence_release_s')} ${settingHelpMark('settings', 'features', 'Release after no work', `How long a relay contributor or one of this hive's agents may hold an issue with no pull request, commit or comment on it. After that the claim is released and the task is taken back, so another worker can have the issue. Raise it when workers need longer before their first push.`)}</label>
+            <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceRelease || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceRelease" data-arg-types="s,s,s">
+            <div class="config-help">A duration such as 45m, from 5m to 24h. Blank uses the default (${esc(f.claimsNoEvidenceDefault || '30m0s')}); "off" turns the rule off. Applies immediately, also to claims already held.</div>
           </div>
         </div>
         <div class="settings-subsection">

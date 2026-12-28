@@ -383,6 +383,12 @@ test('cadence: each decision reads as its own state and sentence', () => {
   assert.equal(ctx.roleCadenceState({ mode: 'busy', enforced: false, cadence: '' }), '', 'an unenforced role with no cadence has nothing to show');
   assert.equal(ctx.roleCadenceLabel({ mode: 'busy', enforced: true, cadence: '30m', refusal: 'governor_cadence' }), '30m in busy · next turn pending',
     'a wait with no time still says it is waiting');
+  // The cadence lane's own minimum: a wait even with no cadence, or one not enforced.
+  for (const over of [{ enforced: true, cadence: '' }, { enforced: true, cadence: 'continuous' }, { enforced: false, cadence: '2h' }]) {
+    const held = { mode: 'idle', refusal: 'cadence_lane_min_interval', next_allowed_at: '2026-12-22T15:30:00Z', ...over };
+    assert.equal(ctx.roleCadenceState(held), 'waiting');
+    assert.equal(ctx.roleCadenceLabel(held), 'lane minimum · next HH:MM<2026-12-22T15:30:00Z>');
+  }
 });
 
 test('cadence: the marker carries the state, the wait reason and a hover with the last turn', () => {
