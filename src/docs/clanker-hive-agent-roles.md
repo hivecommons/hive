@@ -59,10 +59,9 @@ sizes it (the lane's `offerable_total`), and one authorisation model admits
 it (`hub.clanker_agent_roles` plus a `hub.clanker_agent_grants` entry with
 `max_runners`). Two kinds of work run outside that claim protocol: an issue
 role the launcher starts as a websocket relay — because the lane worker cannot
-confine its turn there, or because the role is not the scanner and the
-worker's issue turn would run the scanner's policy (the paragraph below the
-table) — which the selector
-hands work to instead of the claim endpoint,
+confine its turn there or the role has no policy of its own (the paragraph
+below the table) — which the selector hands work to instead of the claim
+endpoint,
 and the scheduled producer turns (`dedupe`'s repository-wide turn) run per
 schedule with no item to claim. The table below is the whole difference
 between the roles: the lane each one reads, the turn adapter one claimed
@@ -74,7 +73,7 @@ item runs, and the role-specific extras. Nothing else differs.
 | `adjudicator` | `adjudication_queue` (escalated hive PRs) | **adjudicate** — one of four verdicts, delivered with the claim release | never lifts a person's hold without the separate setting that says it may |
 | `ci-maintainer` | `ci_queue` (open PRs with failing checks) | **CI fix** — pushed to that pull request's own head branch with the worker's own login; never a second PR, never a force-push | — |
 | `scanner` | `issue_lane` (the board's actionable band, the fixing rows, rework and stale-claim takeovers) | **scanner turn** — one item, one pull request with the login's own credentials | — |
-| `quality`, `architect`, `outreach`, `guide`, `operations`, `telemetry`, `sec-check`, `experimenter` | `issue_lane` (actionable issues in the role's own lane) | **scanner turn** — the same one-item turn against the role's policy (`HIVE_SCANNER_POLICY`, or the policy mounted over the image's `scanner.md`) | — |
+| `quality`, `architect`, `outreach`, `guide`, `operations`, `telemetry`, `sec-check`, `experimenter` | `issue_lane` (actionable issues in the role's own lane) | **scanner turn** — the same one-item turn against the role's own policy: `HIVE_SCANNER_POLICY` when set, else `<role>.md`, else `<role>-full.md` from `HIVE_SCANNER_POLICY_DIR` (default `src/policies`; the contributor image ships them under `/usr/local/share/hive/policies`). A role with neither file takes no `issue_lane` row by default rather than run the scanner's policy | — |
 | `strategist`, `redteam` | `cadence` (one "turn due" item while the governor's cadence allows it) | **produce** — one bounded turn filing issues from the role's prompt template | — |
 | `dedupe` | none (a scheduled repository-wide turn, not a per-item stream) | **produce** — the one-shot producer entry point run by a scheduler | its class is `resolves`, so Drain mode holds it like a drainer once the class is listed |
 | `brainstorm` | none (advisory, cadence-kicked) | — | no Clanker work stream |
@@ -85,20 +84,19 @@ A relay that asks for a role is authorised by the same grant gate
 (#26319) and is handed work from the same lanes by the websocket selector;
 for the ci, adjudication and cadence lanes it is refused outright
 (`agent_role_no_work_lane`) and the lane worker is the only entry point.
-Locally the launcher starts the scanner (`issue_lane`) on the lane worker
-too, but only when that turn is confined: the worker's own
-`scanner-worker.sh serves-issues` answers yes (Claude Code's native OS sandbox,
-the contributor container or the broker, and `issue_lane` among its sources),
-the backend is `claude` and a worker token is readable. Otherwise the scanner
-starts as a relay, whose local mode confines the turn.
-`HIVE_CLANKER_ISSUE_ROLES=relay` keeps the scanner on the relay too; a
-running instance moves only when it is stopped and started again. Every other
-issue role (quality, guide, ...) always runs as a relay locally: the relay's
-task payload carries the role's own prompt, while the worker's issue turn
-runs one policy (`HIVE_SCANNER_POLICY`, default the scanner's) — a local
-fleet of another issue role runs `bin/scanner-worker.sh` directly with
-`HIVE_SCANNER_ROLE` and that role's policy, the posture the k8s template
-pins per pod. An operator
+Locally the launcher starts every issue role (`issue_lane`: the scanner,
+quality, guide, ...) on the lane worker too, but only when the worker's own
+`scanner-worker.sh serves-issues` answers yes for that role: its turn is
+confined (Claude Code's native OS sandbox, the contributor container or the
+broker), `issue_lane` is among its sources, and the role has a policy of its
+own (the table above). The backend must be `claude` and a worker token
+readable. Otherwise the role starts as a relay, whose local mode confines the
+turn. `HIVE_CLANKER_ISSUE_ROLES=relay` keeps every issue role on the relay; a
+running instance moves only when it is stopped and started again. A
+`HIVE_SCANNER_POLICY` set in the worker's environment file applies to every
+role the launcher starts on the worker, so leave it unset there and let the
+role pick its own. The k8s template points each pod at the image's policy
+directory the same way. An operator
 may still run a mixed fleet — relays and lane workers share one queue, and
 the hub's one-issue and one-fixer rules keep the two consumers
 off the same item.
