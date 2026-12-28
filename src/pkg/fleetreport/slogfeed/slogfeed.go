@@ -124,7 +124,7 @@ func (h *Handler) feed(r slog.Record) {
 	if classifierBudgetExhausted(r) {
 		return
 	}
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || forgePRStateReadTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) || selfReportClearedSuspended(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || forgePRStateReadTimeout(r) || forgeMergedListTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) || selfReportClearedSuspended(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -799,6 +799,31 @@ const forgePRStateReadFailedMessage = "forge enumeration: could not read pull re
 // local logs; other read failures (HTTP status, auth, decode) stay reportable.
 func forgePRStateReadTimeout(r slog.Record) bool {
 	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != forgePRStateReadFailedMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
+			return true
+		}
+		timedOut = isTimeoutText(a.Value.String())
+		return false
+	})
+	return timedOut
+}
+
+// forgeMergedListFailedMessage is the WARN the forge close-on-merge sweep logs
+// when listing merged pull requests fails (src/pkg/forgesweep/forgesweep.go).
+// Keep the two strings in sync.
+const forgeMergedListFailedMessage = "forgejo close-on-merge: listing merged pull requests failed"
+
+// forgeMergedListTimeout reports whether r is that WARN caused by the forge
+// read timing out. The sweep closes nothing for that repo and lists again on
+// its next pass, so a slow forge is transient, not a hive defect
+// (hivecommons/hive#27609). The WARN stays in local logs; other list failures
+// (HTTP status, auth, decode) stay reportable.
+func forgeMergedListTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != forgeMergedListFailedMessage {
 		return false
 	}
 	timedOut := false
