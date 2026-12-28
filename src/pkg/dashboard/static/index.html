@@ -32150,6 +32150,34 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // What a chevron nobody is on reads in place of its stage name. The stage
     // itself (simple.stage, the filters, the counts) keeps its name.
     const STAGE_TRACKER_SIMPLE_WAITING = { 'PR in progress': 'PR waiting', Review: 'Review waiting' };
+    // What a waiting pull request waits for stands after "PR waiting", so the
+    // chevron never reads those two words alone (hivecommons/hive#27632). The
+    // server sends the words (simple.wait, from pr_wait) and, where the wait
+    // ends on its own, the time (simple.wait_until). A row that asks a person
+    // says so; a payload without the words says that nobody has the row.
+    const STAGE_TRACKER_SIMPLE_WAIT_DECISION = 'needs a decision';
+    const STAGE_TRACKER_SIMPLE_WAIT_UNSAID = 'nobody has it';
+    const STAGE_TRACKER_SIMPLE_CLOCK_DIGITS = 2;
+    const STAGE_TRACKER_SIMPLE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    // Pure: a time of day in the reader's zone, "16:27", with the date before
+    // it when that is not today: "Dec 29 16:27". '' for no time.
+    function stageTrackerSimpleClock(iso, nowMs) {
+      const at = Date.parse(iso || '');
+      if (!at) return '';
+      const when = new Date(at), now = new Date(nowMs || Date.now());
+      const two = n => String(n).padStart(STAGE_TRACKER_SIMPLE_CLOCK_DIGITS, '0');
+      const time = two(when.getHours()) + ':' + two(when.getMinutes());
+      const today = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
+      return today ? time : STAGE_TRACKER_SIMPLE_MONTHS[when.getMonth()] + ' ' + when.getDate() + ' ' + time;
+    }
+    // Pure: the words after "PR waiting": "worker takes it at 16:27",
+    // "offered to a worker", "offered to a worker, overdue since 08:25".
+    function stageTrackerSimpleWaitWords(state, nowMs) {
+      const wait = String((state && state.wait) || '').trim();
+      if (!wait) return state && state.needs_decision ? STAGE_TRACKER_SIMPLE_WAIT_DECISION : STAGE_TRACKER_SIMPLE_WAIT_UNSAID;
+      const clock = stageTrackerSimpleClock(state.wait_until, nowMs);
+      return !clock ? wait : wait + (state.wait_overdue ? ', overdue since ' : ' at ') + clock;
+    }
     // Pure: a fact as hover sentences: "red, decision deferred" is two.
     function stageTrackerSimpleFactLine(fact) {
       return String(fact || '').split(/, (?=decision deferred$)/).map(part => {
@@ -32162,7 +32190,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //     "<Stage> · hold", "<Stage> · blocked"
     //   Claimed · 7m          the claim's age
     //   PR in progress        somebody is working, or the server does not say
-    //   PR waiting            nobody is
+    //   PR waiting · worker takes it at 16:27   nobody is, and what the row
+    //                         waits for (stageTrackerSimpleWaitWords)
     //   PR · hold, PR · blocked
     //   CI · 13/30
     //   CI · re-running a check  the hive re-runs a check that failed
@@ -32173,7 +32202,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   Review · filed for help  its agent filed the issue for outside help
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     // opts: age (a claim's), parked ('hold' / 'blocked' from the row's marker),
-    // work ('working' / 'waiting' / ''), finished (the review is). parked is
+    // work ('working' / 'waiting' / ''), finished (the review is), now (ms, for
+    // the day a wait's time is on). parked is
     // the word the chevron ends with, '' on a row that is not parked. reasons
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
@@ -32194,7 +32224,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.age || '';
-      else if (stage === STAGE_TRACKER_SIMPLE_PR) name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
+      else if (stage === STAGE_TRACKER_SIMPLE_PR) {
+        name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
+        if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
+      }
       else if ((STAGE_TRACKER_SIMPLE_SAID[stage] || []).indexOf(fact) >= 0) said = fact;
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW && waiting && !opts.finished) name = STAGE_TRACKER_SIMPLE_WAITING[stage];
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
@@ -32336,7 +32369,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const answer = worked ? stageTrackerWorkAnswer(item, review) : null;
       const label = stageTrackerSimpleLabel(state, subject, seated ? train.place : 0, {
         age: claim ? claim.age : '', parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
-        work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
+        work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'), now: nowMs,
       });
       const on = worked && !label.parked;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
@@ -111006,7 +111039,7 @@ function burnAreaChart() {
           </div>
           <div class="config-toggle mt-4">
             <div data-ux-tier="advanced" class="config-toggle-switch ${am.ci_rerun_enabled === true ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="auto-merge" data-arg2="ci_rerun_enabled" data-prevent="1" data-section="auto-merge" data-key="ci_rerun_enabled" role="switch" tabindex="0" aria-label="Re-run red optional CI runs" aria-checked="${am.ci_rerun_enabled === true ? 'true' : 'false'}"></div>
-            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change, and on another bot's pull request (a dependency bot, a workflow's deploy PR), which nobody here pushes to. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
+            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default, with one exception: while this was never switched, the hive still re-runs the red runs on a head a worker reported as needing no change, because the worker asked for that re-run. Switching this on and off again turns that re-run off too. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change, and on another bot's pull request (a dependency bot, a workflow's deploy PR), which nobody here pushes to. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
           </div>
           <div class="config-field">
             <label for="am-ci-rerun-max">Re-runs per workflow run ${yamlHint('auto_merge.ci_rerun.max_per_head')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-runs per workflow run', `How many times the hive re-runs one workflow run on a head before the pull request is parked for a person. GitHub counts a person&apos;s re-run too. Default 2; 0 uses that default.`)}</label>

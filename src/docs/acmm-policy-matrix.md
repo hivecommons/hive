@@ -285,7 +285,10 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 `auto_merge.trusted_bot_authors` (a hive PR is its own item and is not gated):
 on a bot PR it needs the opt-in label unless
 `writeback.kinds.ci_rerun.unlabeled_min_level` is set, and a refused re-run
-hands the PR to a person with the reason. With `auto_merge.ci_rerun.enabled` on
+hands the PR to a person with the reason. The re-run a worker asked for, on a
+head it released as `no_work_needed`, needs the `ci_rerun` level and no opt-in
+label (`worker-requested-rerun`); it is on unless `auto_merge.ci_rerun.enabled`
+is `false`. With `auto_merge.ci_rerun.enabled` on
 (default off) it also covers the re-runs of red runs on another bot's PR, at
 most `max_per_head` times per run, under the same label rule. Another bot here is
 a Renovate, Dependabot or Mergeraptor login, an `auto_merge.trusted_bot_authors`
