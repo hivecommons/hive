@@ -294,18 +294,44 @@ Now that you post in public, this matters more than it used to, not less. A
 false positive used to land in a file nobody read. It now lands on a
 contributor's pull request, under your name, and costs them time to refute.
 
-## Read the PR through the hive, not through `gh`
+## Read the PR through the hive when you have the helper
 
 The hive serves one pull request's review inputs at
 `GET /api/contribute/pr-read?repo=<owner/repo>&number=<N>[&head=<sha>]`, behind
 the same Clanker reviewer gate and repository grant as the review queue. It
 returns the repo, number, current head SHA, title, author and base, every
-changed file with its patch hunks, and the head's check summary. `bin/hive-pr-read.sh
---repo <owner/repo> --number <N>` calls it with the reviewer token you already
-hold.
+changed file with its patch hunks, and the head's check summary. A helper script,
+hive-pr-read.sh, calls it with the reviewer credential an out-of-hive reviewer
+worker is set up with.
 
-**The rule: read the diff and the checks from that endpoint, and use `gh` only
-when the endpoint cannot supply the fact.** This is not a preference. Every
+**Check once whether you have the helper.** You have it when your kick gives a
+path to it, or when `command -v hive-pr-read.sh` prints one. Run it by that path:
+`<helper-path> --repo <owner/repo> --number <N>`. Only reviewer workers outside
+the hive have it. A reviewer agent running inside the hive does not, and that is
+expected, not a fault: the endpoint accepts only a GitHub login with a Clanker
+reviewer grant, which an in-hive agent does not hold.
+
+**Without the helper, read the PR with `hive-gh` and carry on:**
+
+```
+hive-gh pr diff <N> --repo <owner/repo>
+hive-gh pr checks <N> --repo <owner/repo>
+hive-gh pr view <N> --repo <owner/repo> --json title,author,baseRefName,headRefOid,files
+```
+
+Run each once per PR and reuse the output. The `--json` list leaves the body out
+on purpose; add `body` when you reach the step below that reads it. On a Forgejo
+repository `hive-gh pr diff` does not work: use the `hive-clone` steps in
+"Non-GitHub Forge" below for the diff.
+
+Do NOT search the filesystem for the helper, call `/api/contribute/pr-read`
+yourself, or look for a token in environment variables or files. None of that can
+make the endpoint answer you, and it reads as a credential hunt, which pauses the
+whole reviewer lane.
+
+**The rule when you have the helper: read the diff and the checks from that
+endpoint, and use `gh` only when the endpoint cannot supply the fact.** This is
+not a preference. Every
 `gh pr view`, `gh pr diff` and `gh pr checks` you run spends the same shared
 hourly GitHub budget the whole fleet works from, and a reviewer that spends
 dozens of calls per turn starves every other agent. The endpoint costs the hive
