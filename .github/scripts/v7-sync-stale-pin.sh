@@ -334,8 +334,19 @@ write_port_outcome() {
     for c in "${port_failed[@]}"; do
       echo "- \`${c}\` $(git log -1 --format=%s "${c}")"
     done
+    # pr_url is apply_cycle's local, set only once the partial port PR is open.
+    if [ -n "${pr_url:-}" ]; then
+      echo ''
+      echo "Partial port PR with the commits that did apply: ${pr_url}"
+      echo ''
+      echo "${PARTIAL_MERGE_WARNING}"
+    fi
   fi
 }
+
+# The port only runs on a failed v7 build, so once a partial port supplies the
+# missing API nothing may name the commits left behind (a bug fix, say) again.
+PARTIAL_MERGE_WARNING='The sync only retries the port when v7 fails to build, so it may never name these commits again once the partial port PR merges: port them before merging it, or track them.'
 
 CRUX_OLD_MODULE='github.com/hivecommons/hive/crux'
 PORT_BOT_NAME='hive-release[bot]'
@@ -512,6 +523,7 @@ apply_cycle() {
       for c in "${port_failed[@]}"; do
         body="${body}"$'\n'"- ${c} $(git log -1 --format=%s "${c}")"
       done
+      body="${body}"$'\n\n'"${PARTIAL_MERGE_WARNING}"
     else
       body="${body} Merge this first; v7's pin already points at ${ported_sha:0:12}."
     fi

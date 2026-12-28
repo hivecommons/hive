@@ -578,6 +578,7 @@ EOF
 #!/usr/bin/env bash
 set -euo pipefail
 [ "${STUB_GH_FAIL:-}" = 1 ] && { echo "stub: gh failed" >&2; exit 1; }
+[ -z "${STUB_GH_LOG:-}" ] || printf '%s\n' "$@" >> "$STUB_GH_LOG"
 echo "https://github.com/hivecommons/crux/pull/1"
 EOF
   chmod +x "$bin/go" "$bin/gh"
@@ -849,7 +850,7 @@ case_stale_pin_names_failed_commits() {
   third="$(git rev-parse v6)"
   branch="v6-port-${third:0:12}"
   hand_port_on_main "$d" ''
-  CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" \
+  CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" STUB_GH_LOG="$WORK/named-gh.log" \
     GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
     bash "$DIAG" "$d-build.log" --apply \
     > "$WORK/named-report.md" 2> "$WORK/named.err" || rc=$?
@@ -862,6 +863,11 @@ case_stale_pin_names_failed_commits() {
   if grep -qF "\`${first}\`" "$WORK/named-report.md" || grep -qF "\`${third}\`" "$WORK/named-report.md"; then
     echo "a commit that is present or applies is listed for a hand port"; return 1
   fi
+  grep -qF 'https://github.com/hivecommons/crux/pull/1' "$WORK/named-report.md" \
+    || { echo "the report does not link the partial port PR"; return 1; }
+  grep -qF 'may never name these commits again' "$WORK/named-report.md" \
+    && grep -qF 'may never name these commits again' "$WORK/named-gh.log" \
+    || { echo "the report or the partial port PR does not warn before merging"; return 1; }
   git --git-dir="$d.crux" show "refs/heads/${branch}:agent/third.go" | grep -q 'func Third' \
     || { echo "the commit that applies was not pushed as a partial port"; return 1; }
   ! git diff --cached --name-only | grep -qx 'src/go.mod' \
