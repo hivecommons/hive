@@ -9,11 +9,11 @@ import (
 // Relays are always enabled with the tunnel; the dashboard only when the
 // owner also set hub.tunnel_dashboard.
 func (b *boot) startHubTunnel() {
-	if !b.cfg.Hub.Tunnel || b.dashSrv == nil || b.hubURL == "" {
+	if !b.cfg.HubView().Tunnel || b.dashSrv == nil || b.hubURL == "" {
 		return
 	}
 	prefixes := []string{"/api/contribute"}
-	if b.cfg.Hub.TunnelDashboard {
+	if b.cfg.HubView().TunnelDashboard {
 		prefixes = append(prefixes, "/")
 	}
 	go hubtunnel.RunSpoke(b.ctx, hubtunnel.SpokeOptions{
@@ -40,8 +40,8 @@ func (b *boot) startHubTunnel() {
 // entry from each payload verbatim, so omitting it on any beat would blank
 // the state the previous beat reported.
 func (b *boot) hubTunnelHeartbeat() *spoke.HubTunnelReport {
-	if !b.cfg.Hub.Tunnel {
+	if !b.cfg.HubView().Tunnel {
 		return nil
 	}
-	return &spoke.HubTunnelReport{Up: hubtunnel.Connected(), Dashboard: b.cfg.Hub.TunnelDashboard}
+	return &spoke.HubTunnelReport{Up: hubtunnel.Connected(), Dashboard: b.cfg.HubView().TunnelDashboard}
 }

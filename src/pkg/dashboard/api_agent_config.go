@@ -197,7 +197,7 @@ func (s *Server) handleAgentConfigGet(w http.ResponseWriter, r *http.Request) {
 			// on at all, so the panel can disable it and name the fix.
 			"contributorFirst":            agentCfg.ContributorFirst,
 			"contributorFirstGrace":       int64(agentCfg.ContributorFirstGrace.Seconds()),
-			"contributorFirstDelegatable": config.ContributorFirstDelegatable(name, s.deps.Config.Hub),
+			"contributorFirstDelegatable": config.ContributorFirstDelegatable(name, s.deps.Config.HubView()),
 			// The agent's repository scope (#6204), plus the hive's own repo
 			// list so the dialog can offer real choices instead of a free-text
 			// field the operator has to spell from memory.
@@ -534,7 +534,7 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if cfSet || cfGraceSet {
-		if err := config.ValidateContributorFirstAgent(name, agentCfg, s.deps.Config.Hub); err != nil {
+		if err := config.ValidateContributorFirstAgent(name, agentCfg, s.deps.Config.HubView()); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}

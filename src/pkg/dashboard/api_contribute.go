@@ -579,7 +579,7 @@ func (s *Server) hubLoginReturnURL(r *http.Request) string {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return ""
 	}
-	hubURL := strings.TrimRight(strings.TrimSpace(s.deps.Config.Hub.URL), "/")
+	hubURL := strings.TrimRight(strings.TrimSpace(s.deps.Config.HubView().URL), "/")
 	if hubURL == "" {
 		return ""
 	}
@@ -958,7 +958,7 @@ func (s *Server) clankerGrantMaxRunners(username, role string) int {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return 0
 	}
-	return s.deps.Config.Hub.ClankerAgentGrantMaxRunners(username, role)
+	return s.deps.Config.HubView().ClankerAgentGrantMaxRunners(username, role)
 }
 
 // handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
@@ -1095,24 +1095,24 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 		jsonError(w, "a Clanker grant needs a login and a configured agent role", http.StatusBadRequest)
 		return
 	}
-	prevRoles := cfg.Hub.ClankerAgentRoles
-	prevGrants := cfg.Hub.ClankerAgentGrants
+	prevRoles := cfg.HubView().ClankerAgentRoles
+	prevGrants := cfg.HubView().ClankerAgentGrants
 	switch action {
 	case "authorize":
 		roles := append([]string(nil), prevRoles...)
-		if !cfg.Hub.ClankerAgentRoleSet()[role] {
+		if !cfg.HubView().ClankerAgentRoleSet()[role] {
 			roles = append(roles, role)
 		}
 		grants := append([]config.ClankerAgentGrant(nil), prevGrants...)
-		if !cfg.Hub.HasClankerAgentGrant(login, role) {
+		if !cfg.HubView().HasClankerAgentGrant(login, role) {
 			grants = append(grants, config.ClankerAgentGrant{Login: login, Role: role})
 		}
 		if err := cfg.ValidateClankerAgentSettings(roles, grants); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		cfg.Hub.ClankerAgentRoles = normalizeClankerAgentRoles(roles)
-		cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
+		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentRoles = normalizeClankerAgentRoles(roles) })
+		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentGrants = normalizeClankerAgentGrants(grants) })
 	case "block":
 		grants := make([]config.ClankerAgentGrant, 0, len(prevGrants))
 		for _, grant := range prevGrants {
@@ -1125,14 +1125,14 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
+		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentGrants = normalizeClankerAgentGrants(grants) })
 	}
 	// Persist synchronously and roll back on refusal, like the governor hub
 	// save: the caller must never be told "updated" while the config still
 	// holds the old grant.
 	if err := s.saveConfig(); err != nil {
-		cfg.Hub.ClankerAgentRoles = prevRoles
-		cfg.Hub.ClankerAgentGrants = prevGrants
+		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentRoles = prevRoles })
+		cfg.UpdateHub(func(h *config.HubConfig) { h.ClankerAgentGrants = prevGrants })
 		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -1396,7 +1396,7 @@ func (s *Server) contributeRefusedRepositories() []contributeRefusedRepository {
 	if cfg == nil {
 		return out
 	}
-	disabled := cfg.Hub.DisabledRepos
+	disabled := cfg.HubView().DisabledRepos
 	seen := make(map[string]bool, len(repos))
 	for _, r := range repos {
 		full := strings.Trim(strings.TrimSpace(r.full), "/")
@@ -1434,7 +1434,7 @@ func (s *Server) contributeEligibleRepositories() []contributeRepository {
 
 	var disabled []string
 	if cfg != nil {
-		disabled = cfg.Hub.DisabledRepos
+		disabled = cfg.HubView().DisabledRepos
 	}
 	out := make([]contributeRepository, 0, len(repos))
 	seen := make(map[string]bool, len(repos))
@@ -1657,7 +1657,7 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	if s.deps == nil || s.deps.Config == nil {
 		return p
 	}
-	h := s.deps.Config.Hub
+	h := s.deps.Config.HubView()
 	p.Suspended = h.ContributeSuspended
 	p.TitlesMode = h.ContributeTitlesMode
 	p.AuthorsMode = h.ContributeAuthorsMode
@@ -1687,24 +1687,24 @@ func (s *Server) revealModelAllowlist(p *ContributeAdmissionPolicy) {
 	if s.deps == nil || s.deps.Config == nil {
 		return
 	}
-	p.AllowModels = s.deps.Config.Hub.ContributeAllowModels
-	p.ModelNamesWarning = s.deps.Config.Hub.ContributeModelNamesWarning()
-	if !s.deps.Config.Hub.ContributeModelsEnforced() {
-		p.AllowModelNames = s.deps.Config.Hub.ContributeAllowlistNames()
+	p.AllowModels = s.deps.Config.HubView().ContributeAllowModels
+	p.ModelNamesWarning = s.deps.Config.HubView().ContributeModelNamesWarning()
+	if !s.deps.Config.HubView().ContributeModelsEnforced() {
+		p.AllowModelNames = s.deps.Config.HubView().ContributeAllowlistNames()
 	}
 }
 
 func contributorAgentRoleAssignableRoles(cfg *config.Config) []string {
 	roles := []string{"scanner", "quality", "outreach"}
 	if cfg != nil {
-		set := cfg.Hub.ContributeDelegatableRoleSet()
+		set := cfg.HubView().ContributeDelegatableRoleSet()
 		for role := range roleClaimNeedsGrant {
 			role = normalizeAgentRole(role)
 			if set[role] {
 				roles = append(roles, role)
 			}
 		}
-		clankerRoles := cfg.Hub.ClankerAgentRoleSet()
+		clankerRoles := cfg.HubView().ClankerAgentRoleSet()
 		for role := range ownerAssignableClankerRoles {
 			if clankerRoles[role] {
 				roles = append(roles, role)
@@ -1729,7 +1729,7 @@ func contributorAgentRoleGrantableRoles(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
 	}
-	set := cfg.Hub.ContributeDelegatableRoleSet()
+	set := cfg.HubView().ContributeDelegatableRoleSet()
 	roles := make([]string, 0, len(set))
 	for role := range set {
 		role = normalizeAgentRole(role)
@@ -2131,15 +2131,15 @@ var limitsTierOrder = []string{"newcomer", "contributor", "trusted", "merger", "
 // handleContributeLimits serves the hive's per-tier rate limits (#2595) plus the
 // VIEWER's own daily/hourly usage when we can identify them. This makes the managed
 // queue's trust-based rate limiting visible and reassuring — real config values only
-// (Config.Hub.TierLimits, enforced in selectTask). GET only, PUBLIC (read, no side
+// (Config.HubView().TierLimits, enforced in selectTask). GET only, PUBLIC (read, no side
 // effects). The "you" block is resolved server-side from the session / X-Hive-User
 // header — never a client param — so a viewer only ever sees their OWN usage; an
 // anonymous viewer gets the tier table with no "you" block.
 func (s *Server) handleContributeLimits(w http.ResponseWriter, r *http.Request) {
 	var tiers []tierLimitView
 	limitMap := map[string]config.TierRate{}
-	if s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.TierLimits != nil {
-		limitMap = s.deps.Config.Hub.TierLimits
+	if s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().TierLimits != nil {
+		limitMap = s.deps.Config.HubView().TierLimits
 	}
 	for _, t := range limitsTierOrder {
 		if tr, ok := limitMap[t]; ok {
@@ -2210,7 +2210,7 @@ var queueOrderKeyPattern = regexp.MustCompile(`^[^\s/#]+/[^\s/#]+#[0-9]+$`)
 // ready-work queue — the ordered "owner/repo#number" list the operator produced by
 // dragging queue rows on the Operations tab. It is a CONTROL, so it is owner/read-
 // write ONLY, enforced server-side by requireContributorWrite (a read/anon caller
-// gets 403). It stores the order into Config.Hub.ContributeQueueOrder through the
+// gets 403). It stores the order into Config.HubView().ContributeQueueOrder through the
 // SAME refreshAndPersist path the Governor Hub admission settings use, so it
 // survives restart. The override only changes OFFER PRIORITY: ReadyQueue and
 // selectTask both apply it AFTER their admission/cooldown/disabled/in-flight
@@ -2248,7 +2248,7 @@ func (s *Server) handleContributeQueueOrder(w http.ResponseWriter, r *http.Reque
 		seen[k] = struct{}{}
 		cleaned = append(cleaned, k)
 	}
-	s.deps.Config.Hub.ContributeQueueOrder = cleaned
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.ContributeQueueOrder = cleaned })
 	s.auditFromRequest(r, "contribute_queue_order", auditDetail("keys", strconv.Itoa(len(cleaned))), "")
 	s.refreshAndPersist()
 	s.logger.Info("contribute queue order updated", "keys", len(cleaned))
@@ -2272,7 +2272,7 @@ const maxQueueHoldReasonLen = 200
 // it; this is DISTINCT from the time-based cooldown, which self-clears. It is a
 // CONTROL, so owner/read-write ONLY, gated exactly like handleContributeQueueOrder
 // via requireContributorWrite (a read/anon caller gets 403). The hold set lives in
-// Config.Hub.ContributeQueueHold and persists through the SAME refreshAndPersist
+// Config.HubView().ContributeQueueHold and persists through the SAME refreshAndPersist
 // path as ContributeQueueOrder, so it survives restart. Body:
 // {"key":"owner/repo#number","held":true|false} — held=true adds the key, false
 // removes it. The key MUST be the canonical "owner/repo#number" form (validated
@@ -2312,8 +2312,8 @@ func (s *Server) handleContributeQueueHold(w http.ResponseWriter, r *http.Reques
 	// idempotent (holding an already-held issue, or resuming an already-free one, is
 	// a clean no-op that still persists the canonical set).
 	seen := make(map[string]struct{})
-	cleaned := make([]string, 0, len(s.deps.Config.Hub.ContributeQueueHold)+1)
-	for _, k := range s.deps.Config.Hub.ContributeQueueHold {
+	cleaned := make([]string, 0, len(s.deps.Config.HubView().ContributeQueueHold)+1)
+	for _, k := range s.deps.Config.HubView().ContributeQueueHold {
 		k = strings.TrimSpace(k)
 		if k == "" || k == key || !queueOrderKeyPattern.MatchString(k) {
 			continue
@@ -2331,12 +2331,12 @@ func (s *Server) handleContributeQueueHold(w http.ResponseWriter, r *http.Reques
 		}
 		cleaned = append(cleaned, key)
 	}
-	s.deps.Config.Hub.ContributeQueueHold = cleaned
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.ContributeQueueHold = cleaned })
 	// Maintain the OPTIONAL parallel reason map (#queue-hold-reason). On hold=true with
 	// a non-empty note, store it under the canonical key; on hold=false (resume) or an
 	// empty note, drop any prior entry. Prune to the current held set so a reason can
 	// never outlive its hold. Built fresh each write (nil-safe) so it stays well-formed.
-	reasons := pruneQueueHoldReasons(s.deps.Config.Hub.ContributeQueueHoldReasons, cleaned)
+	reasons := pruneQueueHoldReasons(s.deps.Config.HubView().ContributeQueueHoldReasons, cleaned)
 	if body.Held && reason != "" {
 		reasons[key] = reason
 	} else {
@@ -2345,7 +2345,7 @@ func (s *Server) handleContributeQueueHold(w http.ResponseWriter, r *http.Reques
 	if len(reasons) == 0 {
 		reasons = nil // omitempty: no reasons => field absent, snapshot unchanged
 	}
-	s.deps.Config.Hub.ContributeQueueHoldReasons = reasons
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.ContributeQueueHoldReasons = reasons })
 	s.auditFromRequest(r, "contribute_queue_hold", auditDetail("key", key, "held", strconv.FormatBool(body.Held)), "")
 	s.refreshAndPersist()
 	s.logger.Info("contribute queue hold updated", "key", key, "held", body.Held, "total_held", len(cleaned), "has_reason", body.Held && reason != "")
@@ -2362,9 +2362,9 @@ func (s *Server) handleContributeQueueHoldClear(w http.ResponseWriter, r *http.R
 	if !s.requireContributorWrite(w, r) {
 		return
 	}
-	cleared := len(s.deps.Config.Hub.ContributeQueueHold)
-	s.deps.Config.Hub.ContributeQueueHold = nil
-	s.deps.Config.Hub.ContributeQueueHoldReasons = nil
+	cleared := len(s.deps.Config.HubView().ContributeQueueHold)
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.ContributeQueueHold = nil })
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.ContributeQueueHoldReasons = nil })
 	s.auditFromRequest(r, "contribute_queue_hold_clear", auditDetail("cleared", strconv.Itoa(cleared)), "")
 	s.refreshAndPersist()
 	s.logger.Info("contribute queue hold cleared (resume all)", "cleared", cleared)

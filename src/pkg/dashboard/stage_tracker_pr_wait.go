@@ -305,9 +305,9 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return f
 	}
-	f.offerLimit, f.recheck = s.deps.Config.Hub.EffectivePRWaitOfferLimit(), s.deps.Config.Hub.EffectivePRWaitRecheck()
+	f.offerLimit, f.recheck = s.deps.Config.HubView().EffectivePRWaitOfferLimit(), s.deps.Config.HubView().EffectivePRWaitRecheck()
 	f.clock = s.stageTrackerAdoptionClock()
-	f.draftTakeoverOff = !s.deps.Config.Hub.DraftTakeoverEnabled()
+	f.draftTakeoverOff = !s.deps.Config.HubView().DraftTakeoverEnabled()
 	if !s.simpleWorkflow() {
 		// The own-draft offer is the simple workflow's lane (detailed mode
 		// offers no draft), so pr_wait must not name an offer that does not

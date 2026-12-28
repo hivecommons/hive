@@ -1,0 +1,1 @@
+- The hub settings block is no longer read by the contributor hub's background loops while a handler or a heartbeat callback writes it: writers change it in one step under a lock, two writers cannot lose each other's change, and readers take a whole copy (hivecommons/hive#27732).

@@ -49,7 +49,7 @@ func advisoryDashboardOrigin(cfg *config.Config) string {
 	if v := strings.TrimSpace(cfg.Dashboard.PublicURL); v != "" {
 		return strings.TrimRight(v, "/")
 	}
-	return strings.TrimRight(strings.TrimSpace(cfg.Hub.DashboardURL), "/")
+	return strings.TrimRight(strings.TrimSpace(cfg.HubView().DashboardURL), "/")
 }
 
 // linearAdvisoryPosterFor builds the digest poster for the Linear route from

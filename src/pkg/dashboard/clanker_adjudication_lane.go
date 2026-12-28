@@ -372,7 +372,7 @@ var adjudicationNeedsHumanByHiveFunc func(ctx context.Context, repo string, numb
 // on, so the default costs no forge call.
 func (s *Server) adjudicationNeedsHumanKept(ctx context.Context, repo string, number int) string {
 	cfg := s.laneConfig()
-	if cfg == nil || !cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman {
+	if cfg == nil || !cfg.HubView().ClankerAdjudicatorLiftsNeedsHuman {
 		return adjudicationKeptSettingOff
 	}
 	read := adjudicationNeedsHumanByHiveFunc

@@ -120,7 +120,7 @@ func (h *ContributeWSHub) fixLentPushSettings() (mode, minTier string) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return config.DefaultFixLentPushMode, config.DefaultFixLentPushMinTier
 	}
-	hub := h.server.deps.Config.Hub
+	hub := h.server.deps.Config.HubView()
 	return hub.FixLentPushMode(), hub.FixLentPushMinTier()
 }
 

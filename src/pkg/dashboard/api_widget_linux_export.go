@@ -210,7 +210,7 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	hiveOrigin := hiveURL
 	if s.deps != nil && s.deps.Config != nil {
 		cfg := s.deps.Config
-		if canonical := cmp.Or(strings.TrimSpace(cfg.Dashboard.PublicURL), strings.TrimSpace(cfg.Hub.DashboardURL)); canonical != "" {
+		if canonical := cmp.Or(strings.TrimSpace(cfg.Dashboard.PublicURL), strings.TrimSpace(cfg.HubView().DashboardURL)); canonical != "" {
 			hiveOrigin = widgetHiveURL(r, canonical)
 		}
 	}

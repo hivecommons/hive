@@ -2498,10 +2498,10 @@ const issueStageSyncTimeout = 2 * time.Minute
 // recheckSoakHubURL is the hub the soak triage probes, "" when this hive has
 // no hub (the probe then reads the spoke's own /api/version).
 func recheckSoakHubURL(cfg *config.Config) string {
-	if cfg == nil || !cfg.Hub.Enabled {
+	if cfg == nil || !cfg.HubView().Enabled {
 		return ""
 	}
-	return cfg.Hub.URL
+	return cfg.HubView().URL
 }
 
 // reconcileLedgerCoverRecords runs github.BackfillCoveredByLedger with the

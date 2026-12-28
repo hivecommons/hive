@@ -276,7 +276,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Un-parking removes the configured already-done label; read live so a
 	// dashboard edit applies without a rebuild.
 	client.SetAlreadyDoneLabelFunc(func() string {
-		return b.cfg.Hub.ContributeAlreadyDoneLabelOrDefault()
+		return b.cfg.HubView().ContributeAlreadyDoneLabelOrDefault()
 	})
 	// Hive-authored superseded PR auto-close (hivecommons/hive#14965):
 	// governor.auto_close_superseded gates it, the repo's ACMM level must
