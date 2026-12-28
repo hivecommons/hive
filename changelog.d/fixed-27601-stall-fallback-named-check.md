@@ -1,1 +1,0 @@
-- The stall fallback no longer parks a pull request for a person while a named required check still runs or waits for a runner. A check that has not moved for 2 hours still reaches a person ([#27601](https://github.com/hivecommons/hive/issues/27601)).
