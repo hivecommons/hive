@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -246,5 +248,117 @@ func TestValidateAgentOverlayQuorumPodGate(t *testing.T) {
 	child.Meetings.Quorum.Mode = MeetingsQuorumModeChild
 	if err := child.validateAgentOverlay("scanner", AgentConfig{}); err != nil {
 		t.Fatalf("child mode must not gate the overlay: %v", err)
+	}
+}
+
+// quorumPodOverlaySeed is a config file whose Quorum pod gate is met; the
+// %AGENTS_DIR% placeholder is the per-agent file directory.
+const quorumPodOverlaySeed = `
+project:
+  org: testorg
+  repos: [repo1]
+github:
+  token: ghp_test123456789
+data:
+  agents_dir: %AGENTS_DIR%
+dashboard:
+  sessions:
+    enabled: false
+meetings:
+  enabled: true
+  quorum:
+    mode: pod
+agent_sandbox:
+  enabled: true
+  runtime: job
+agents:
+  scanner:
+    backend: claude
+    model: claude-sonnet-4-6
+    sandbox:
+      enabled: true
+`
+
+const quorumPodOverlayAgents = `
+project:
+  org: testorg
+  repos: [repo1]
+agents:
+  scanner:
+    backend: claude
+    model: claude-sonnet-4-6
+    sandbox:
+      enabled: true
+`
+
+func setupQuorumPodOverlay(t *testing.T, overlay, agentFile string) string {
+	t.Helper()
+	pinQuorumPodEnv(t)
+	t.Setenv(MeetingsQuorumModeEnv, "")
+	t.Setenv(MeetingsQuorumBinaryEnv, "")
+	t.Setenv(MeetingsQuorumListenEnv, "")
+	agentsDir := t.TempDir()
+	if agentFile != "" {
+		if err := os.WriteFile(filepath.Join(agentsDir, "scanner.yaml"), []byte(agentFile), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return setupOverlayReviewSandbox(t, strings.ReplaceAll(quorumPodOverlaySeed, "%AGENTS_DIR%", agentsDir), overlay)
+}
+
+// The per-agent file is read a second time after the dashboard overlay is
+// merged, so a sandbox block the first read rejected must not come back.
+func TestLoadWithDashboardOverlayQuorumPodGateAgentFile(t *testing.T) {
+	const file = `
+backend: claude
+model: claude-sonnet-4-6
+max_context_tokens: 64000
+sandbox:
+`
+	for name, tc := range map[string]struct {
+		sandbox   string
+		wantImage string
+	}{
+		"sandbox off is not carried":        {sandbox: "  enabled: false\n"},
+		"another runtime is not carried":    {sandbox: "  enabled: true\n  runtime: podman\n"},
+		"a gate-keeping sandbox is carried": {sandbox: "  enabled: true\n  image: file/image:1\n", wantImage: "file/image:1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := LoadWithDashboardOverlay(setupQuorumPodOverlay(t, quorumPodOverlayAgents, file+tc.sandbox))
+			if err != nil {
+				t.Fatalf("a bad per-agent file must not fail the load: %v", err)
+			}
+			if err := cfg.ValidateQuorumPodGate(); err != nil {
+				t.Fatalf("the loaded config breaks the Quorum pod gate: %v", err)
+			}
+			scanner := cfg.Agents["scanner"]
+			if got := scanner.SandboxImage(cfg.AgentSandbox); got != tc.wantImage {
+				t.Errorf("sandbox image = %q, want %q", got, tc.wantImage)
+			}
+			if scanner.MaxContextTokens != 64000 {
+				t.Errorf("max_context_tokens = %d, want the file's 64000", scanner.MaxContextTokens)
+			}
+		})
+	}
+}
+
+// The overlay's agent_sandbox block replaces the config file's after the gate
+// judged it, with or without agents in the overlay.
+func TestLoadWithDashboardOverlayQuorumPodGateAgentSandbox(t *testing.T) {
+	const podman = `
+agent_sandbox:
+  enabled: true
+  runtime: podman
+`
+	for name, overlay := range map[string]string{
+		"overlay without agents": podman,
+		"overlay with agents":    quorumPodOverlayAgents + podman,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadWithDashboardOverlay(setupQuorumPodOverlay(t, overlay, ""))
+			if err == nil || !strings.Contains(err.Error(), "meetings.quorum.mode pod") || !strings.Contains(err.Error(), DashboardOverlayFile) {
+				t.Fatalf("an overlay that moves agents into the hive pod must be refused naming the overlay file, got %v", err)
+			}
+		})
 	}
 }
