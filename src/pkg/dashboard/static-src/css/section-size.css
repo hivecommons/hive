@@ -37,8 +37,10 @@
       min-height: var(--sp-5); cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none;
       background: var(--bg); border-top: var(--line-width) solid var(--line-subtle);
     }
-    /* A finger needs the full touch target. */
-    @media (pointer: coarse), (max-width: 640px) {
+    /* A finger needs the full touch target (the phone form factor, or any
+       coarse pointer). */
+    html[data-ff="phone"].hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
+    @media (pointer: coarse) {
       html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize { min-height: var(--tap-target-touch); }
     }
     .sec-resize::before { content: ''; width: var(--sp-9); height: var(--sp-1); border-radius: var(--r-pill); background: var(--line); }

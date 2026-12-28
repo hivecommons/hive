@@ -23,6 +23,7 @@
     let _sectionBoxes = {};
     let _sectionBoxReleased = {};
     let _sectionBoxNotices = 0;
+    const _sectionBoxSeenCollapsed = {};
     let _sectionBoxSaveTimer = 0;
     let _sectionPopulated = false;
     let _sectionPopulatedQuietSince = 0;
@@ -211,6 +212,9 @@
     // this first.
     function sectionScrollIntended() {
       _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
+      // It is also where the reader is going: a reload place still being
+      // held (js/page-place.js) lets go, as it does for their own input.
+      if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
     }
     // True while a section's scrolling is the reader's own (see above).
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
@@ -303,6 +307,13 @@
         // hidden for good once the first status frame has been drawn; only one
         // waiting for its own data (hidden attribute, inline display) is not.
         const hiddenByChoice = !!sec && (sec.classList.contains('dashboard-section-hidden') || sec.classList.contains('hive-skin-hidden') || sec.classList.contains('xp-section-hidden'));
+        // The reader (or the page, from their stored choice) collapsed a
+        // section remembered open, or expanded one remembered collapsed: the
+        // remembered box must not hold it at the other size.
+        const isCollapsed = !!sec && sec.classList.contains('collapsed');
+        if (isCollapsed) _sectionBoxSeenCollapsed[id] = true;
+        const toggled = !!sec && b.shown && (b.collapsed ? (!isCollapsed && _sectionBoxSeenCollapsed[id] === true) : isCollapsed);
+        if (toggled) { _sectionBoxReleased[id] = true; changed = true; return; }
         const ready = all || !sec || (drawn && (hiddenByChoice || (b.shown && sectionBoxNatural(sec) && b.collapsed === sec.classList.contains('collapsed'))));
         if (!ready) return;
         _sectionBoxReleased[id] = true;
@@ -410,7 +421,7 @@
         });
         sections.forEach(function(sec) { kids.observe(sec, { childList: true }); });
         // Shown, hidden or collapsed: remember the boxes.
-        const attrs = new MutationObserver(function(records) { sectionBoxQueueSave(); records.forEach(function(r) { sectionAnchorApply(r.target); }); });
+        const attrs = new MutationObserver(function(records) { sectionBoxQueueSave(); if (!_sectionPopulated) sectionBoxRelease(false); records.forEach(function(r) { sectionAnchorApply(r.target); }); });
         sections.forEach(function(sec) { attrs.observe(sec, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] }); });
       }
       // Content that changes size inside a section: put the reader's block
