@@ -35,7 +35,10 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	// A red head no worker is offered again asks at PR in progress, with the
 	// red checks named: it never reads Review while CI is red
 	// (hivecommons/hive#27321).
-	redAsk := s.Stage == simpleStagePR && stageTrackerRedOnHead(it) && strings.HasPrefix(s.Why, simpleRedLead)
+	redAsk := s.Stage == simpleStagePR && stageTrackerRedOnHead(it) && strings.HasPrefix(s.wholeWhy(), simpleRedLead)
+	// A conflicting head parked on a person asks there too, and offers no
+	// merge (hivecommons/hive#27631).
+	redAsk = redAsk || s.Stage == simpleStagePR && s.Fact == simpleFactConflicts && s.Approve == ""
 	if s.NeedsDecision && !redAsk && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed && s.nextStep == nil || s.Marker != "") {
 		t.Fatalf("%s: a decision is asked while a worker or a hold has the item: %+v", name, *s)
 	}
@@ -127,7 +130,7 @@ func TestStageTrackerResolveRow(t *testing.T) {
 				it.NeedsHuman, it.Ownership, it.AuthorKind, it.CodeActivity = true, person, authorKindClanker, consistencyActivity(codeStateUnassigned)
 				it.Decided = &StageTrackerDecided{Action: "let-hive-decide", Verdict: "direction", Rule: delegatedecision.RuleReturnToAuthor, Effect: decidedEffectAdoptable, StageBefore: 85, Stage: 70}
 				return it
-			}(), stage: simpleStageReview, decision: true, fact: simpleFactAsksPerson, rule: conflictRuleHumanAndWorker},
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactChangesRequested, rule: conflictRuleHumanAndWorker},
 		{name: "the same question beside a real finding is a fix",
 			item: func() StageTrackerItem {
 				it := consistencyPR(70, "passing", "changes_requested")

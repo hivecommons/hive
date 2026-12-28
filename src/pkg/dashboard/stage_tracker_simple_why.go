@@ -1,0 +1,265 @@
+package dashboard
+
+import (
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
+)
+
+// One grammar for every row that asks (hivecommons/hive#27631).
+//
+// A row that needs a decision says the same things in the same order whatever
+// produced the ask: the pill "You: decide", the lead button ("Approve and
+// merge" on a pull request, "Approve" on an issue) and "Let hive decide", and
+// one line "Why you: <sentence>". The sentence is one of the templates below,
+// picked by what parked the row, never a reviewer's prose and never the
+// generic "A person must decide (...)": the whole reason stays in WhyFull, for
+// the hover and the opened row. The page draws what this file and
+// stageTrackerResolveRow say and words nothing itself; stageTrackerAskOffGrammar
+// counts every row that does not fit.
+
+// simpleWhyMax is the longest "Why you" sentence, in characters.
+const simpleWhyMax = 90
+
+// The "Why you" templates. A %s is the one thing the sentence names.
+const (
+	simpleWhySecurityPath  = "Security sign-off: the change touches "
+	simpleWhySecurity      = "Security sign-off: the review found nothing to change."
+	simpleWhyReviewerOn    = "The reviewer wants your sign-off on "
+	simpleWhyReviewer      = "The reviewer wants your sign-off."
+	simpleWhyRedChecks     = "Workers could not get CI green: "
+	simpleWhyRed           = "Workers could not get CI green."
+	simpleWhyConflict      = "It conflicts with its base branch and nobody is offered the rebase."
+	simpleWhyWorker        = "A worker could not finish this and left a note."
+	simpleWhyOptions       = "The issue needs a choice between options."
+	simpleWhyIssueParked   = "The issue is parked for your direction."
+	simpleWhyOffline       = "The contributor is offline and nobody else will fix it."
+	simpleWhyOldRequest    = "An earlier change request is still open."
+	simpleWhyLinkedHold    = "The issue it closes is on hold: #"
+	simpleWhyLinkedPark    = "The issue it works on waits for a decision: #"
+	simpleWhyNeedsHuman    = "Somebody marked it needs-human."
+	simpleWhySignOff       = "The commit sign-off check needs your call."
+	simpleWhyNoVerdict     = "The review left no verdict the hive can use."
+	simpleWhyFiledForHelp  = "Its issue was filed for outside help."
+	simpleWhyLane          = "The hive may not merge this one by itself."
+	simpleWhySuperseded    = "A merged pull request replaced this one."
+	simpleWhyFinishedChild = "Every part of it is done: close it?"
+	simpleWhyDefault       = "The hive needs your decision."
+)
+
+// The stage reasons the templates are keyed by, beside the ones other packages
+// already name.
+const (
+	simpleReasonNeedsHumanLabel = "label:needs-human"
+	simpleReasonSignOff         = "hive-signoff-attribution"
+	simpleReasonReviewGate      = "review-gate:"
+	simpleReasonContributorLane = "contributor-lane:"
+)
+
+// stageTrackerShortWhys gives every row that asks its template sentence and
+// keeps the whole reason in WhyFull. An issue that speaks for its pull request
+// takes the pull request's sentence. A row the hive already answered keeps
+// the answer, which stands beside its pill.
+func stageTrackerShortWhys(items []StageTrackerItem) {
+	prs := map[string]*StageTrackerItem{}
+	for i := range items {
+		if items[i].Kind == "pr" {
+			prs[items[i].Repo+"#"+strconv.Itoa(items[i].Number)] = &items[i]
+		}
+	}
+	for i := range items {
+		it := &items[i]
+		s := it.Simple
+		if s == nil || !simpleAsksInGrammar(*s) {
+			continue
+		}
+		subject := it
+		if it.Kind == "issue" && s.PR != 0 && !s.Own {
+			if pr := prs[it.Repo+"#"+strconv.Itoa(s.PR)]; pr != nil {
+				subject = pr
+			}
+		}
+		short := simpleWhySentence(*subject, *s)
+		if full := strings.TrimSpace(s.Why); full != short {
+			s.WhyFull = full
+		}
+		s.Why = short
+	}
+}
+
+// simpleAsksInGrammar reports a row that asks with the pill and its buttons:
+// not one the hive already answered, whose answer stands beside the pill with
+// the owner's own moves.
+func simpleAsksInGrammar(s StageTrackerSimple) bool {
+	return s.NeedsDecision && s.Marker == "" && s.Answer == ""
+}
+
+// wholeWhy is the row's whole reason: what Why read before its template took
+// its place.
+func (s StageTrackerSimple) wholeWhy() string {
+	if s.WhyFull != "" {
+		return s.WhyFull
+	}
+	return s.Why
+}
+
+// simpleWhySentence picks the template for what parked the row. it is the item
+// the row speaks for.
+func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
+	reason := strings.ToLower(strings.TrimSpace(it.Reason))
+	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.BlockerReason) != "" {
+		reason = strings.ToLower(strings.TrimSpace(d.BlockerReason))
+	}
+	review := StageTrackerActivity{}
+	if stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) {
+		review = *it.ReviewActivity
+	}
+	switch {
+	case s.Blocked:
+		// What it waits for is a sentence the hive wrote
+		// (github.BlockedSentence, the owner's recorded step): kept, and cut
+		// at a word when it is longer than the line.
+		return simpleWhyCut(s.Why)
+	case stageTrackerSupersededAsks(it):
+		return simpleWhySuperseded
+	case stageTrackerFinishedParent(it):
+		return simpleWhyFinishedChild
+	case strings.HasPrefix(s.Why, simpleRedLead):
+		ci := StageTrackerActivity{}
+		if stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
+			ci = *it.CIActivity
+		}
+		if names := stageTrackerRedChecks(ci); len(names) > 0 {
+			return simpleWhyNaming(simpleWhyRedChecks, names[0], len(names)-1)
+		}
+		return simpleWhyRed
+	case s.Fact == simpleFactConflicts:
+		return simpleWhyConflict
+	case s.Security:
+		for _, d := range it.SentinelDetails {
+			if len(d.Paths) > 0 {
+				return simpleWhyNaming(simpleWhySecurityPath, path.Clean(d.Paths[0]), len(d.Paths)-1)
+			}
+		}
+		return simpleWhySecurity
+	case it.workerFinding != "":
+		return simpleWhyWorker
+	case s.reviewAsks:
+		for _, p := range review.Perspectives {
+			if p.Verdict == reviewVerdictRequiresHuman && strings.TrimSpace(p.Name) != "" {
+				return simpleWhyNaming(simpleWhyReviewerOn, strings.ReplaceAll(strings.TrimSpace(p.Name), "-", " "), 0)
+			}
+		}
+		return simpleWhyReviewer
+	case s.Fact == simpleFactOwnerChooses:
+		return simpleWhyOptions
+	case it.WaitKind == waitKindReturnedOffline:
+		return simpleWhyOffline
+	case strings.HasPrefix(reason, stageengineprstage.LinkedIssueReasonHoldPrefix):
+		return simpleWhyIssueRef(simpleWhyLinkedHold, reason, stageengineprstage.LinkedIssueReasonHoldPrefix)
+	case strings.HasPrefix(reason, stageengineprstage.LinkedIssueReasonNeedsDecisionPrefix):
+		return simpleWhyIssueRef(simpleWhyLinkedPark, reason, stageengineprstage.LinkedIssueReasonNeedsDecisionPrefix)
+	case strings.HasPrefix(reason, stageengineprstage.FiledForHelpReasonPrefix):
+		return simpleWhyFiledForHelp
+	case reason == simpleReasonSignOff:
+		return simpleWhySignOff
+	case strings.HasPrefix(reason, simpleReasonReviewGate):
+		return simpleWhyNoVerdict
+	case strings.HasPrefix(reason, simpleReasonContributorLane):
+		return simpleWhyLane
+	case it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerChanges && len(it.ChangesRequestedBy) > 0:
+		return simpleWhyOldRequest
+	case reason == simpleReasonNeedsHumanLabel || it.NeedsHumanWhy != nil && it.NeedsHumanWhy.Source == needsHumanSourceMarker:
+		return simpleWhyNeedsHuman
+	case it.Kind == "issue" && it.Stage == trackerNumberIssueDecision:
+		return simpleWhyIssueParked
+	case s.nextStep != nil:
+		// The early-stage rule's own sentence (stage_tracker_next_step.go) is
+		// a template already; one too long for the line gives way.
+		if own := strings.TrimSuffix(strings.TrimSpace(s.Why), "."); own != "" && utf8.RuneCountInString(own) < simpleWhyMax {
+			return strings.ToUpper(own[:1]) + own[1:] + "."
+		}
+	}
+	return simpleWhyDefault
+}
+
+// simpleWhyNaming is a template that names one thing, and how many more there
+// are: "Security sign-off: the change touches deploy/job.yaml and 2 more."
+// The name is cut, never the sentence around it, so the line always ends whole
+// and inside simpleWhyMax.
+func simpleWhyNaming(lead, name string, more int) string {
+	tail := "."
+	if more > 0 {
+		tail = " and " + strconv.Itoa(more) + " more."
+	}
+	room := simpleWhyMax - utf8.RuneCountInString(lead) - utf8.RuneCountInString(tail)
+	if runes := []rune(name); len(runes) > room {
+		// A path keeps its end, which names the file.
+		name = "…" + string(runes[len(runes)-room+1:])
+	}
+	return lead + name + tail
+}
+
+// simpleWhyCut is a sentence the hive wrote, cut at a word to simpleWhyMax.
+func simpleWhyCut(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	runes := []rune(text)
+	if len(runes) <= simpleWhyMax {
+		return text
+	}
+	cut := string(runes[:simpleWhyMax-1])
+	if at := strings.LastIndex(cut, " "); at > 0 {
+		cut = cut[:at]
+	}
+	return cut + "…"
+}
+
+// simpleWhyIssueRef ends a template with the issue number a linked-issue
+// reason names (`linked-issue:hold:#551:hold`).
+func simpleWhyIssueRef(lead, reason, prefix string) string {
+	number, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(reason, prefix), "#"), ":")
+	if _, err := strconv.Atoi(number); err != nil {
+		return strings.TrimSuffix(strings.TrimSuffix(lead, "#"), ": ") + "."
+	}
+	return lead + number + "."
+}
+
+// The facts a pull request's chevron may carry while its row asks.
+var simpleAskingFacts = []string{
+	"", simpleFactPassed, simpleFactChangesRequested, simpleFactNotStarted, simpleFactNotFinished,
+	simpleFactRed, simpleFactConflicts, simpleFactFiledForHelp,
+}
+
+// The row actions a pull request's lead button may run.
+var simpleAskingApprovals = []string{"", decisionActionApprove, decisionActionQueueMerge, decisionActionMergeNow}
+
+// stageTrackerAskOffGrammar names what a resolved row that asks says outside
+// the grammar: a "Why you" that is missing or longer than simpleWhyMax, a lead
+// button that is not an approval, a chevron word that is not in the fixed
+// vocabulary, a merge offered on a head that cannot merge, or a chevron that
+// says something is still running.
+func stageTrackerAskOffGrammar(it StageTrackerItem) []string {
+	s := it.Simple
+	if s == nil || !simpleAsksInGrammar(*s) {
+		return nil
+	}
+	var rules []string
+	running := s.Stage == simpleStageCI || s.Fact == simpleFactRerunning || simpleReviewCountRE.MatchString(s.Fact)
+	if running {
+		rules = append(rules, conflictRuleAskWhileRunning)
+	}
+	pr := it.Kind == "pr" || s.PR != 0 && !s.Own
+	off := s.Why == "" || utf8.RuneCountInString(s.Why) > simpleWhyMax
+	if pr && !running {
+		unmergeable := s.Fact == simpleFactRed || s.Fact == simpleFactConflicts || s.Fact == simpleFactChangesRequested
+		off = off || !slices.Contains(simpleAskingFacts, s.Fact) || !slices.Contains(simpleAskingApprovals, s.Approve) || unmergeable && s.Approve != ""
+	}
+	if off {
+		rules = append(rules, conflictRuleAskOffGrammar)
+	}
+	return rules
+}

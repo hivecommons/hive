@@ -47,9 +47,19 @@ const (
 	simpleFactFixOwed   = "fix owed"
 	simpleFactDraft     = "draft"
 	simpleFactPassed    = "passed"
-	// simpleFactAsksPerson is a finished review whose verdict asks a person;
-	// "passed" is one that approved.
+	// simpleFactAsksPerson is a finished review whose verdict asks a person.
+	// It is the resolver's own note and never leaves it: the row says "passed"
+	// or "changes requested", and the pill says a person is asked
+	// (stageTrackerReviewVocabulary, hivecommons/hive#27631).
 	simpleFactAsksPerson = "asks a person"
+	// simpleFactChangesRequested is a review, or a maintainer, that asked for
+	// changes on this head.
+	simpleFactChangesRequested = "changes requested"
+	// simpleFactNotStarted and simpleFactNotFinished are the review of a pull
+	// request that asks a person before its review ended: a gate ahead of the
+	// review parked it.
+	simpleFactNotStarted  = "not started"
+	simpleFactNotFinished = "not finished"
 	// simpleFactRerunning is CI while the hive's own re-run of a check is in
 	// flight.
 	simpleFactRerunning = "re-running a check"
@@ -85,6 +95,16 @@ const (
 	// both waits on a person and is somebody's work. The row reads PR in
 	// progress with the decision deferred.
 	conflictRuleDecisionDeferred = "needs-decision-while-mechanical-fix-offered"
+	// A pull request needs a decision and no row draws its pill and buttons: it
+	// is drawn under an issue whose row speaks for another pull request, and no
+	// other issue's row speaks for it (hivecommons/hive#27631).
+	conflictRuleDecisionUndrawn = "needs-decision-but-nothing-to-press"
+	// A row asks a person in words outside the one grammar every asking row
+	// follows (stageTrackerAskOffGrammar).
+	conflictRuleAskOffGrammar = "asking-row-off-grammar"
+	// A row asks a person while its chevron says something is still running:
+	// CI, a re-run, or a review count.
+	conflictRuleAskWhileRunning = "asking-while-running"
 	// The signals put a pull request in Review or the merge queue while a check
 	// on its head is red. The row reads PR in progress, red
 	// (stage_tracker_ci_truth.go); the count names the producers to fix.
@@ -99,6 +119,14 @@ const (
 	reviewStateApproved         = "approved"
 	reviewStateChangesRequested = "changes_requested"
 	reviewStateHumanDecision    = "human_decision"
+)
+
+// What one review perspective said (StageTrackerPerspective.Verdict), and the
+// perspective whose question is a security sign-off.
+const (
+	reviewVerdictRequiresHuman = "requires_human"
+	reviewVerdictReject        = "reject"
+	reviewPerspectiveSecurity  = "security"
 )
 
 // simpleSignOffQuestion stands in for a requires_human verdict that recorded
@@ -147,14 +175,30 @@ type StageTrackerSimple struct {
 	// Blocked is true on a row that waits on something named by Why, whether
 	// it wears the marker or asks for a decision.
 	Blocked bool `json:"blocked,omitempty"`
-	// Why is the reason behind the decision or the marker, for its tooltip.
-	Why string `json:"why,omitempty"`
-	// Approve is the row action behind "Approve" when NeedsDecision is true;
-	// empty when approving would move nothing.
+	// Why is the reason behind the decision or the marker. On a row that asks
+	// it is one short sentence from a fixed set (stage_tracker_simple_why.go);
+	// WhyFull is then the whole reason, for the hover and the opened row.
+	Why     string `json:"why,omitempty"`
+	WhyFull string `json:"why_full,omitempty"`
+	// Security is true on a pull request whose review found nothing to change
+	// and that waits for a person's security sign-off: the security check
+	// flagged it, or the review's security perspective handed it to a person.
+	// The chevron then reads "Review · passed" beside a security icon
+	// (stageTrackerSecuritySignOff).
+	Security bool `json:"security,omitempty"`
+	// Approve is the row action behind the lead button ("Approve and merge" on
+	// a pull request, "Approve" on an issue) when NeedsDecision is true; empty
+	// when approving would move nothing.
 	Approve string `json:"approve,omitempty"`
-	// SendBack is true when the row also offers "Send back": the decision has
-	// an enabled `decide:direction`, and the ask is not an early-stage one.
+	// SendBack is true when a person can send the row back with a note: the
+	// decision has an enabled `decide:direction`, and the ask is not an
+	// early-stage one. The Simple row draws no button for it: "Give direction"
+	// is in the row's menu.
 	SendBack bool `json:"send_back,omitempty"`
+	// NoDelegate is true when "Let hive decide" is not on offer: the decision
+	// has no enabled `decide:delegate`, as on a step only the owner can take.
+	// The row then draws no such button.
+	NoDelegate bool `json:"no_delegate,omitempty"`
 	// WaitsFor is the login of the one person the review's question asks,
 	// while that person still has time to answer. The page draws the ask for
 	// them and "Waiting for <login>" for everybody else.
@@ -168,6 +212,9 @@ type StageTrackerSimple struct {
 	// nextStep is set on a decision the early-stage rule asks for
 	// (stage_tracker_next_step.go).
 	nextStep *trackerNextStep
+	// reviewAsks is true when the review's own verdict left the decision to a
+	// person, whatever Fact reads (stageTrackerSecuritySignOff).
+	reviewAsks bool
 	// PR is, on an issue, the covering pull request this state is.
 	PR int `json:"pr,omitempty"`
 	// Own is true when the decision or the marker is the issue's, not PR's:
@@ -222,6 +269,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		if simple.NeedsDecision {
 			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
+			simple.NoDelegate = !stageTrackerOffersDelegate(it.DecisionNeeded)
 			// A row with an answer asks its own question (a superseded PR's
 			// close), not the review's, so it waits for nobody in particular.
 			if simple.Answer == "" {
@@ -271,7 +319,14 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 	}
 	stageTrackerKeepOwnAsks(resp.Items, own)
+	for _, i := range stageTrackerDrawNestedAsks(resp.Items) {
+		conflicts[i] = append(conflicts[i], conflictRuleDecisionUndrawn)
+	}
 	stageTrackerPointAtAskingBlocker(resp.Items)
+	stageTrackerShortWhys(resp.Items)
+	for i := range resp.Items {
+		conflicts[i] = append(conflicts[i], stageTrackerAskOffGrammar(resp.Items[i])...)
+	}
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -381,7 +436,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 		}
 		kept := *s
 		kept.NeedsDecision, kept.Marker, kept.Why, kept.Approve = mine.NeedsDecision, mine.Marker, mine.Why, mine.Approve
-		kept.SendBack, kept.WaitsFor = mine.SendBack, mine.WaitsFor
+		kept.SendBack, kept.WaitsFor, kept.NoDelegate = mine.SendBack, mine.WaitsFor, mine.NoDelegate
 		kept.Blocked = mine.Blocked
 		if mine.Blocked {
 			kept.Fact = mine.Fact
@@ -389,6 +444,48 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 		kept.Answer, kept.Actions, kept.nextStep, kept.Own = mine.Answer, mine.Actions, mine.nextStep, true
 		it.Simple = &kept
 	}
+}
+
+// stageTrackerDrawNestedAsks makes sure the pill and buttons of a pull request
+// that needs a decision are drawn on some row, and returns the indices of the
+// ones no row can draw. A pull request listed under an issue is not a row
+// itself: the issue's row speaks for it. One that names several issues is
+// listed under the lowest-numbered of them, and stageTrackerRidePR leaves its
+// decision to that issue's row. When that row speaks for a different pull
+// request, nothing drew the decision (hivecommons/hive#27631), so the one
+// other issue row that speaks for it asks instead. Two or more such rows are
+// drawn as a group whose heading is the pull request's own state.
+func stageTrackerDrawNestedAsks(items []StageTrackerItem) []int {
+	rows := map[int]bool{}
+	for _, i := range stageTrackerRowIndices(items) {
+		rows[i] = true
+	}
+	var undrawn []int
+	for i := range items {
+		pr := &items[i]
+		if pr.Kind != "pr" || pr.Simple == nil || !pr.Simple.NeedsDecision || rows[i] {
+			continue
+		}
+		var riders []*StageTrackerItem
+		for j := range items {
+			it := &items[j]
+			if rows[j] && it.Kind == "issue" && it.Repo == pr.Repo && it.Simple != nil && it.Simple.PR == pr.Number {
+				riders = append(riders, it)
+			}
+		}
+		switch {
+		case len(riders) == 0:
+			undrawn = append(undrawn, i)
+		case len(riders) >= stageTrackerPRGroupMin:
+		case riders[0].Simple.Own || riders[0].Simple.NeedsDecision:
+			// Its own hold, or it asks already.
+		default:
+			ask := *pr.Simple
+			ask.PR = pr.Number
+			riders[0].Simple = &ask
+		}
+	}
+	return undrawn
 }
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
@@ -483,6 +580,13 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// the row is theirs until the head is green and up to date.
 	deferred := pr && it.ParkedFix != "" && (conflict || red)
 	question := stageTrackerRowQuestion(it, review, conflict || red || worked)
+	// A maintainer asked for changes on this head: that is the decision, so
+	// the row asks nothing and waits for the author's push, under the usual
+	// takeover clock (hivecommons/hive#27321 item 6, hivecommons/hive#27631).
+	sentBack := pr && !it.reasonOnOtherHead && strings.TrimSpace(it.Reason) == stagelabels.LaneReasonHumanChangesRequested
+	if sentBack {
+		question = ""
+	}
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
 	// A fix nobody is coming to make is not a worker's: the hive gave up on
 	// it, or its contributor went offline past the grace and the row already
@@ -545,6 +649,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case deferred:
 		// Stranded for another reason; the offer still makes it a worker's.
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
+	case sentBack && !stranded:
+		out.Stage, out.Fact = simpleStagePR, simpleFactChangesRequested
 	case fixOwed:
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
 	case pr && slices.Contains(it.Modifiers, modDraft):
@@ -646,6 +752,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// Last, so nothing above can undo it: a head with a red check is in the
 	// PR-work stage whatever the review said (stage_tracker_ci_truth.go).
 	redRewritten := stageTrackerKeepRedInPR(&out, ci, pr, red, conflict, terminal)
+	stageTrackerKeepUnmergeableOutOfReview(&out, review, pr, red, conflict, terminal)
+	stageTrackerReviewVocabulary(it, review, &out)
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -679,6 +787,76 @@ func simpleReviewFact(it StageTrackerItem, review StageTrackerActivity, question
 		return simpleFactAsksPerson
 	}
 	return simpleFactPassed
+}
+
+// stageTrackerKeepUnmergeableOutOfReview makes a row that asks say what stands
+// between its head and a merge, and stops it offering the merge
+// (hivecommons/hive#27631). A head that conflicts with its base reads "PR in
+// progress · conflicts" even when it is parked on a person, as a red one reads
+// "PR in progress · red" (stageTrackerKeepRedInPR): the chevron and the ask
+// then say the same thing. And the lead button is withheld while the head
+// cannot merge: it conflicts, a check on it is red, or its review asked for
+// changes. "Let hive decide" and the row menu stay.
+func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review StageTrackerActivity, pr, red, conflict, terminal bool) {
+	if !pr || terminal || !out.NeedsDecision || out.Marker != "" {
+		return
+	}
+	if conflict && (out.Stage == simpleStageReview || out.Stage == simpleStageMerge) {
+		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
+	}
+	if conflict || red || review.State == reviewStateChangesRequested {
+		out.Approve = ""
+	}
+}
+
+// stageTrackerReviewVocabulary gives a finished review one of two words,
+// whoever is asked: "passed", or "changes requested" when the review or one of
+// its perspectives asked for changes. A verdict that left the decision to a
+// person is "passed" too: the pill says a person is asked, and reviewAsks keeps
+// the fact for the code that needs it. A pull request that asks before its
+// review ended (a gate ahead of the review parked it) says so, "not started"
+// or "not finished", so the chevron never reads as a review still on its way.
+//
+// It then marks the row whose review found nothing to change and that waits
+// for a security sign-off: the security check flagged the head, or the
+// review's security perspective handed it to a person. The page draws a
+// security icon after "passed", so every such row reads the same.
+//
+// It runs last, after stageTrackerKeepRedInPR, so a head with a red check is
+// never worded "passed" or marked.
+func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivity, out *StageTrackerSimple) {
+	changes := review.State == reviewStateChangesRequested
+	security := false
+	for _, p := range review.Perspectives {
+		switch {
+		case p.Verdict == reviewStateChangesRequested || p.Verdict == reviewVerdictReject:
+			changes = true
+		case p.Verdict == reviewVerdictRequiresHuman && strings.EqualFold(strings.TrimSpace(p.Name), reviewPerspectiveSecurity):
+			security = true
+		}
+	}
+	if out.Fact == simpleFactAsksPerson {
+		out.reviewAsks, out.Fact = true, simpleFactPassed
+		if changes {
+			out.Fact = simpleFactChangesRequested
+		}
+	}
+	if it.Kind != "pr" || !out.NeedsDecision || out.Marker != "" || out.Stage != simpleStageReview {
+		return
+	}
+	if out.Fact == "" {
+		switch {
+		case changes:
+			out.Fact = simpleFactChangesRequested
+		case review.State == reviewStateApproved || review.State == reviewStateHumanDecision:
+			out.Fact = simpleFactPassed
+		case review.PerspectivesDone > 0:
+			out.Fact = simpleFactNotFinished
+		default:
+			out.Fact = simpleFactNotStarted
+		}
+	}
+	out.Security = out.Fact == simpleFactPassed && (security || stageTrackerSentinelHeld(it))
 }
 
 // simpleStageFor is the column of a stage before any signal outranks it.
@@ -889,13 +1067,22 @@ func stageTrackerRowWhy(it StageTrackerItem, question string) string {
 	return "The hive asks for your decision"
 }
 
-// simpleApproveAction is the existing row action "Approve" runs for the ask.
+// simpleApproveAction is the existing row action the lead button runs for the
+// ask. A pull request the security check flagged takes the approval, not
+// "Confirm safe": the approval is the person's review of the flagged head, so
+// it takes the alert label off, records the acknowledgment and approves in one
+// press (github.PullRequestApprovalOptions.SentinelLabel), where confirming
+// alone left the row asking for a second press (hivecommons/hive#27631).
 func simpleApproveAction(it StageTrackerItem, reasons []string) string {
 	switch {
 	case it.Kind == "issue" && stageTrackerWaitsOnTriage(&it):
 		return decisionActionAcceptTriage
+	case it.Kind == "issue" && it.workerFinding != "":
+		// A worker's report that it could not go on proposes nothing to
+		// approve: the row offers "Let hive decide" and the menu.
+		return ""
 	case it.Kind == "pr" && slices.Contains(reasons, gateReasonSentinel):
-		return gateActionConfirmSentinel
+		return decisionActionApprove
 	case it.Kind == "pr" && slices.Contains(reasons, gateReasonMerge):
 		return stageTrackerHumanGateMergeVerb(it)
 	}
@@ -907,6 +1094,14 @@ func simpleApproveAction(it StageTrackerItem, reasons []string) string {
 func stageTrackerOffersDecision(d *StageTrackerDecision) bool {
 	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
 		return o.Enabled && (strings.HasPrefix(o.Action, "decide:") || o.Action == decisionActionAcceptTriage)
+	})
+}
+
+// stageTrackerOffersDelegate reports a decision the hive can be asked to make
+// now.
+func stageTrackerOffersDelegate(d *StageTrackerDecision) bool {
+	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
+		return o.Enabled && o.Action == decisionActionDelegate
 	})
 }
 
@@ -927,7 +1122,7 @@ func stageTrackerOffersDirection(d *StageTrackerDecision) bool {
 // the owner.
 func stageTrackerAskedLogin(it StageTrackerItem, simple StageTrackerSimple, ignored func(string) bool, now time.Time) string {
 	a := it.ReviewActivity
-	if it.Kind != "pr" || simple.Fact != simpleFactAsksPerson || a == nil || a.Since == nil || now.Sub(*a.Since) >= reviewDeciderAnswerWindow {
+	if it.Kind != "pr" || !simple.reviewAsks || a == nil || a.Since == nil || now.Sub(*a.Since) >= reviewDeciderAnswerWindow {
 		return ""
 	}
 	if o := it.Ownership; o != nil && o.YourTurn && strings.Contains(o.Reason, reviewDeciderLapsedPhrase) {

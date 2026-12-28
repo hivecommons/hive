@@ -817,7 +817,9 @@ func TestLinkedIssueGateReleasedByDecisionOnClosingPR(t *testing.T) {
 
 // A registry-trusted author's PR that refers to a parked issue without
 // closing it ("Implements #605") is not merged by the contributor lane
-// (hivecommons/hive#23793): the park on the issue it works on applies.
+// (hivecommons/hive#23793): the park on the issue it works on applies. A hold
+// or a block on an issue it only refers to does not (hivecommons/hive#27631):
+// the PR does not end that issue, so its hold is not the PR's.
 func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -829,9 +831,10 @@ func TestContributorLaneReferencedParkedIssueBlocksMerge(t *testing.T) {
 	}{
 		{name: "implements parked issue", body: "Implements #605\n\nSome change.", labels: []string{"stage/045-needs-decision"}, wantReason: "linked-issue:needs-decision:#605:stage/045-needs-decision"},
 		{name: "refers to needs-human issue", body: "Implements the client side of #605. Refs #606", labels: []string{"needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
-		{name: "referenced hold", body: "Implements #605", labels: []string{"hold"}, wantReason: "linked-issue:hold:#605:hold"},
-		{name: "referenced blocked", body: "Refs #605", labels: []string{"Blocked"}, wantReason: "linked-issue:hold:#605:Blocked"},
-		{name: "approved park does not skip later blocked issue", body: "Refs #605\nRefs #606", labels: []string{"needs-human"}, second: []string{"blocked"}, approved: true, wantReason: "linked-issue:hold:#606:blocked"},
+		{name: "referenced hold does not hold the PR", body: "Implements #605", labels: []string{"hold"}},
+		{name: "referenced blocked does not hold the PR", body: "Refs #605", labels: []string{"Blocked"}},
+		{name: "referenced issue held and parked still parks", body: "Refs #605", labels: []string{"hold", "needs-human"}, wantReason: "linked-issue:needs-decision:#605:needs-human"},
+		{name: "approved park is not followed by a referenced block", body: "Refs #605\nRefs #606", labels: []string{"needs-human"}, second: []string{"blocked"}, approved: true},
 		{name: "approved park still releases", body: "Refs #605", labels: []string{"needs-human"}, approved: true},
 		{name: "unlabelled referenced issue merges", body: "Implements #605", labels: []string{"bug"}},
 	} {
@@ -893,9 +896,13 @@ func TestParkedIssueNudgeCommentNamesTheIssue(t *testing.T) {
 	}
 }
 
-// An issue the blocked sweep marked as waiting only on this PR must not hold
-// it: the PR would wait for the issue and the issue for the PR. A wait on
-// another PR, a missing hive/waiting-on-pr label and any other hold still do.
+// An issue the blocked sweep marked as waiting only on a pull request must not
+// hold a PR that closes it: when it waits on this PR, the PR would wait for
+// the issue and the issue for the PR; when it waits on another one, the hive
+// lifts the block by itself and no person has anything to decide
+// (hivecommons/hive#27631). A missing hive/waiting-on-pr label and any other
+// hold still stop a PR that closes the issue, and never one that only refers
+// to it.
 func TestLinkedIssueWaitingOnThisPRDoesNotBlockMerge(t *testing.T) {
 	const issueNumber = 4242
 	waiting := []string{"blocked", hgithub.WaitingOnPRLabel}
@@ -908,7 +915,9 @@ func TestLinkedIssueWaitingOnThisPRDoesNotBlockMerge(t *testing.T) {
 	}{
 		{name: "closes the issue that waits on it", body: "Fixes #4242", labels: waiting, blockerPR: 7},
 		{name: "refers to the issue that waits on it", body: "Refs #4242", labels: waiting, blockerPR: 7},
-		{name: "issue waits on another PR", body: "Fixes #4242", labels: waiting, blockerPR: 8, wantReason: "linked-issue:hold:#4242:blocked"},
+		{name: "issue waits on another PR", body: "Fixes #4242", labels: waiting, blockerPR: 8},
+		{name: "refers to an issue that waits on another PR", body: "Refs #4242", labels: waiting, blockerPR: 8},
+		{name: "refers to an issue blocked for another reason", body: "Refs #4242", labels: []string{"blocked"}, blockerPR: 8},
 		{name: "no waiting-on-pr label", body: "Fixes #4242", labels: []string{"blocked"}, blockerPR: 7, wantReason: "linked-issue:hold:#4242:blocked"},
 		{name: "another hold stays", body: "Fixes #4242", labels: []string{"hold", hgithub.WaitingOnPRLabel, "blocked"}, blockerPR: 7, wantReason: "linked-issue:hold:#4242:hold"},
 	} {

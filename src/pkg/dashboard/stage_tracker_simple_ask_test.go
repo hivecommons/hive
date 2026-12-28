@@ -136,29 +136,40 @@ const issue = { kind: 'issue', repo: 'acme/api', number: 3, url: 'https://github
 const pill = html => (/<span class="ham-badge[^>]*>([^<]*)</.exec(html) || [])[1];
 const buttons = html => [...html.matchAll(/<button type="button" class="([^"]*)" data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[2] + '=' + m[3] + (m[1].includes('ham-act-secondary') ? '' : '*'));
 const why = (state, subject) => stageTrackerSimpleWhyHtml(subject || pr, state).replace(/<[^>]+>/g, '');
-const ask = extra => Object.assign({ stage: 'Review', fact: 'asks a person', needs_decision: true, approve: 'decide:approve', send_back: true, why: 'Is it wanted?' }, extra);
+const ask = extra => Object.assign({ stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve', send_back: true, why: 'The reviewer wants your sign-off.' }, extra);
 const row = (state, subject) => { const html = stageTrackerSimpleMarkerHtml(subject || pr, state); return [pill(html)].concat(buttons(html)); };
 
-assert.deepStrictEqual(row(ask()), ['You: approve or send back', 'decide:approve=Approve and merge*', 'decide:direction=Send back', 'decide:delegate=Let hive decide']);
+assert.deepStrictEqual(row(ask()), ['You: decide', 'decide:approve=Approve and merge*', 'decide:delegate=Let hive decide'], 'no Send back button: Give direction is in the row menu');
 assert.deepStrictEqual(row(ask({ approve: 'decide:queue-merge' }))[1], 'decide:queue-merge=Approve and merge*');
-assert.deepStrictEqual(row(ask(), issue), ['You: approve or send back', 'decide:approve=Approve*', 'decide:direction=Send back', 'decide:delegate=Let hive decide'], 'an issue has nothing to merge');
-assert.deepStrictEqual(row(ask({ approve: 'gate:confirm-sentinel', send_back: false })), ['You: decide', 'gate:confirm-sentinel=Approve*', 'decide:delegate=Let hive decide'], 'confirming a flag does not merge');
+assert.deepStrictEqual(row(ask(), issue), ['You: decide', 'decide:approve=Approve*', 'decide:delegate=Let hive decide'], 'an issue has nothing to merge');
+assert.deepStrictEqual(row(ask({ approve: 'decide:merge-now', send_back: false }))[1], 'decide:merge-now=Approve and merge*', 'a pull request has one lead label');
 assert.deepStrictEqual(row(ask({ approve: '', send_back: false }), issue), ['You: decide', 'decide:delegate=Let hive decide*']);
 assert.deepStrictEqual(row(ask({ approve: 'claim:release', send_back: false }), issue), ['You: release the claim', 'claim:release=Release*']);
 assert.deepStrictEqual(row(ask({ approve: '', send_back: false, answer: 'It stays blocked.', actions: [{ id: 'decide:approve', label: 'Unblock' }, { id: 'hold', label: 'Put on hold' }] }), issue), ['You: decide', 'decide:approve=Unblock*', 'hold=Put on hold']);
 
 assert.deepStrictEqual(row(ask({ waits_for: 'sam' })), ['Waiting for sam'], 'another person: nothing to press');
-assert.strictEqual(why(ask({ waits_for: 'sam' })), '');
-assert.strictEqual(row(ask({ waits_for: 'Ann' }))[0], 'You: approve or send back', 'the reader is that person');
+assert.strictEqual(why(ask({ waits_for: 'sam' })), "Waiting for sam: the review's question names them. The reviewer wants your sign-off.", 'a row never names a person without saying why');
+// The hive's owner can act on any row, so the owner is always asked.
+window._hiveRole = 'owner';
+assert.deepStrictEqual(row(ask({ waits_for: 'sam' })), ['You: decide', 'decide:approve=Approve and merge*', 'decide:delegate=Let hive decide']);
+assert.strictEqual(why(ask({ waits_for: 'sam' })), 'Why you: The reviewer wants your sign-off.');
+window._hiveRole = 'read-write';
+assert.strictEqual(row(ask({ waits_for: 'Ann' }))[0], 'You: decide', 'the reader is that person');
 window._hiveGitHubLogin = '';
-assert.strictEqual(row(ask({ waits_for: 'sam' }))[0], 'You: approve or send back', 'a reader the page cannot name is still asked');
+assert.strictEqual(row(ask({ waits_for: 'sam' }))[0], 'You: decide', 'a reader the page cannot name is still asked');
 window._hiveGitHubLogin = 'ann';
 
-assert.strictEqual(why(ask()), 'Why you: Is it wanted?');
-assert.strictEqual(why(ask({ why: '@ann should merge  #5.' })), 'Why you: should merge #5.');
+// The sentence is the server's (simple.why): drawn whole, never cut or
+// reworded here; the whole reason (simple.why_full) is the hover.
+assert.strictEqual(why(ask()), 'Why you: The reviewer wants your sign-off.');
+assert.ok(stageTrackerSimpleWhyHtml(pr, ask({ why_full: 'A reviewer handed this to a person: the gate is new.' })).includes('title="A reviewer handed this to a person: the gate is new."'));
+assert.ok(stageTrackerSimpleWhyHtml(pr, ask()).includes('title="The reviewer wants your sign-off."'));
 assert.ok(stageTrackerSimpleWhyHtml(pr, ask({ why: 'Waits on #5.' })).includes('href="https://github.com/acme/api/issues/5"'));
-assert.strictEqual(why(ask({ why: 'A reviewer handed this to a person: intent-alignment requires human: The gate is new.' })), 'Why you: The gate is new.');
-assert.ok(why(ask({ why: 'word '.repeat(60) })).length <= 'Why you: '.length + 160);
+assert.strictEqual(why(ask({ why: 'The issue it closes is on hold: #5.' })), 'Why you: The issue it closes is on hold: #5.');
+// One tooltip on each button, the same on every row.
+const tips = html => [...html.matchAll(/<button type="button"[^>]*data-ham-act="([^"]+)"[^>]*title="([^"]*)"/g)].map(m => m[1] + '=' + m[2]);
+assert.deepStrictEqual(tips(stageTrackerSimpleMarkerHtml(pr, ask())), ['decide:approve=Records your approval. The hive merges the pull request once its checks pass.', 'decide:delegate=The hive shows what it would do and why, and does it only when you confirm.']);
+assert.deepStrictEqual(tips(stageTrackerSimpleMarkerHtml(issue, ask({ approve: '' }))), ['decide:delegate=The hive shows what it would do and why, and does it only when you confirm.']);
 for (const quiet of [{ needs_decision: false }, { marker: 'hold', needs_decision: false }, { blocked: true }, { answer: 'x' }, { why: '' }]) assert.strictEqual(why(ask(quiet)), '', JSON.stringify(quiet));
 `)
 }

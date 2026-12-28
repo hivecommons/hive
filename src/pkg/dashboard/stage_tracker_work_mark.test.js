@@ -168,12 +168,12 @@ const labels = [
   ['CI · re-running a check', at('CI', 80, { fact: 're-running a check' }), []],
   ['Review · 2/5', at('Review', 80, { fact: '2/5' }, reviewWork({ active: true, kind: 'clanker', login: 'sam' })), ['Reviewing it now: sam (clanker).']],
   ['Review · 2/5', at('Review', 80, { fact: '2/5' }), []],
-  ['Review waiting', at('Review', 80, {}, reviewWork({ active: false, idle: 'no-reviewer' })), ['No reviewer is on this. Waiting for a free reviewer.']],
-  ['Review waiting', at('Review', 80, { fact: '2/5' }, reviewWork({ active: false, idle: 'ci' })), ['No reviewer is on this. Reviewers start once CI reports.', 'Review 2/5.']],
-  ['Review waiting', at('Review', 80, { fact: 'hive is deciding' }, reviewWork({ active: false, idle: 'decision' })), ['No reviewer is on this. Waiting on your decision.', 'Hive is deciding.']],
+  ['Review', at('Review', 80, {}, reviewWork({ active: false, idle: 'no-reviewer' })), ['No reviewer is on this. Waiting for a free reviewer.']],
+  ['Review · 2/5', at('Review', 80, { fact: '2/5' }, reviewWork({ active: false, idle: 'ci' })), ['No reviewer is on this. Reviewers start once CI reports.']],
+  ['Review', at('Review', 80, { fact: 'hive is deciding' }, reviewWork({ active: false, idle: 'decision' })), ['No reviewer is on this. Waiting on your decision.', 'Hive is deciding.']],
   ['Review · passed', at('Review', 80, { fact: 'passed' }, reviewWork({ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 })), ['Review is finished (5/5).']],
   ['Review · passed', at('Review', 80, { fact: 'passed' }), []],
-  ['Review · asks a person', at('Review', 80, { needs_decision: true, fact: 'asks a person', why: 'Is it wanted?' }, reviewWork({ active: false, idle: 'decision', finished: true, done: 5, total: 5 })), ['Review is finished (5/5). Waiting on your decision.']],
+  ['Review · passed', at('Review', 80, { needs_decision: true, fact: 'passed', why: 'The reviewer wants your sign-off.' }, reviewWork({ active: false, idle: 'decision', finished: true, done: 5, total: 5 })), ['Review is finished (5/5). Waiting on your decision.']],
   ['Review · 5/5', at('Review', 80, { fact: '5/5' }, reviewWork({ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 })), ['Review is finished (5/5).']],
   ['Review · blocked', at('Review', 80, { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #4.' }, reviewWork({ active: false, idle: 'no-reviewer' })), ['Waiting for #4.']],
   ['Review · hold', at('Review', 80, { marker: 'hold', fact: 'hold' }), ['On hold: a person parked this; the hive leaves it alone.']],
@@ -298,12 +298,19 @@ test('a row on hold or blocked says so in its lit chevron, at any stage, with no
   }
 });
 
-test('a blocked row says why beside its pill, with the numbers as links', () => {
+test('a blocked row says why with the numbers as links: beside a plain marker, on the "Why you" line of a row that asks', () => {
   const item = Object.assign({}, PR, { url: 'https://github.com/acme/api/issues/7' });
-  const html = state => ctx.stageTrackerSimpleMarkerHtml(item, Object.assign({ stage: 'Open', blocked: true, why: 'Waiting for #194, then acme/web#4.' }, state));
-  for (const state of [{ marker: 'blocked' }, { needs_decision: true }]) {
-    assert.match(html(state), /<span class="ham-simple-answer">Waiting for <a class="ham-ref" href="https:\/\/github\.com\/acme\/api\/issues\/194"[^>]*>#194<\/a>, then <a class="ham-ref" href="https:\/\/github\.com\/acme\/web\/issues\/4"[^>]*>acme\/web#4<\/a>\.<\/span>/);
-  }
+  const blocked = state => Object.assign({ stage: 'Open', blocked: true, why: 'Waiting for #194, then acme/web#4.' }, state);
+  const html = state => ctx.stageTrackerSimpleMarkerHtml(item, blocked(state));
+  const links = /Waiting for <a class="ham-ref" href="https:\/\/github\.com\/acme\/api\/issues\/194"[^>]*>#194<\/a>, then <a class="ham-ref" href="https:\/\/github\.com\/acme\/web\/issues\/4"[^>]*>acme\/web#4<\/a>\./;
+  assert.match(html({ marker: 'blocked' }), new RegExp('<span class="ham-simple-answer">' + links.source + '<\\/span>'));
+  // hivecommons/hive#27631: an ask never puts its reason between the pill and
+  // the buttons; it is the row's "Why you" line, like every other ask.
+  assert.ok(!html({ needs_decision: true }).includes('ham-simple-answer'));
+  assert.match(ctx.stageTrackerSimpleWhyHtml(item, blocked({ needs_decision: true })), new RegExp('^<p class="ham-simple-why"[^>]*>Why you: ' + links.source + '<\\/p>$'));
+  // A step only the owner can take offers no "Let hive decide".
+  assert.ok(html({ needs_decision: true }).includes('data-ham-act="decide:delegate"'));
+  assert.ok(!html({ needs_decision: true, no_delegate: true }).includes('data-ham-act='));
   const answered = html({ needs_decision: true, answer: 'Waiting for #194, then acme/web#4.', actions: [] });
   assert.equal(answered.split('Waiting for <a').length, 2, 'the hive\'s answer is the same sentence, shown once');
 });
@@ -388,7 +395,7 @@ test('Release claim is in the menu of a Claimed row, for those the endpoint lets
 test('a chevron too narrow for its words has a short form that keeps the qualifier', () => {
   const short = (words, parked, live) => ctx.stageTrackerChevronShort(words, parked, live);
   for (const [words, want] of Object.entries({
-    'Open · blocked': 'Blocked', 'Open · hold': 'Hold', 'Actionable · hold': 'Hold', 'PR · hold': 'Hold', 'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review waiting': 'Waiting', 'Review · 3/5': '3/5', 'Review · passed': 'Passed', 'Review · asks a person': 'Asks', 'CI · re-running a check': 'Re-running', 'Review · blocked': 'Blocked',
+    'Open · blocked': 'Blocked', 'Open · hold': 'Hold', 'Actionable · hold': 'Hold', 'PR · hold': 'Hold', 'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review · 3/5': '3/5', 'Review · passed': 'Passed', 'Review · changes requested': 'Changes', 'CI · re-running a check': 'Re-running', 'Review · blocked': 'Blocked',
     'CI · 85/86': '85/86', 'Merge queue · 2nd': '2nd', 'Claimed · 12m': '12m',
     'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · workflow files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', Actionable: '', Claimed: '', CI: '', Review: '', 'Merge queue': '',
   })) assert.equal(short(words), want, words);
@@ -420,7 +427,7 @@ test('the Detailed strip draws the short form beside the full text; the Simple r
 // one line, and nothing stands before them but what a screen reader hears.
 const SIMPLE_LABELS = {
   Open: ['Open', 'Open · hold', 'Open · blocked'], Actionable: ['Actionable', 'Actionable · hold'], Claimed: ['Claimed · 7m'],
-  'PR in progress': ['PR in progress', 'PR waiting', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review waiting', 'Review · passed', 'Review · blocked'],
+  'PR in progress': ['PR in progress', 'PR waiting', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review', 'Review · passed', 'Review · changes requested', 'Review · not started', 'Review · blocked'],
   'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Hive deciding…'],
 };
 test('Simple: the lit chevron draws its full label and no icon, with and without a face', () => {
@@ -450,6 +457,15 @@ test('Simple: the lit chevron\'s column is never narrower than its words, at any
   // On a phone the strip is a flex row: the lit chevron does not shrink, the icons do.
   assert.match(rule('      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg.active'), /flex: 1 0 auto;/);
   assert.match(rule('      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap)'), /flex: 0 1 1\.5em; min-width: 0;/);
+  // Whatever follows the words (a face, the working mark, the security icon)
+  // stands one named gap after them and never shrinks, so the gap widens the
+  // lit column and clips nothing, at desktop and phone width alike
+  // (hivecommons/hive#27631).
+  assert.match(rule('    .ham-strip'), /--ham-chevron-mark-gap: 7px;/);
+  for (const selector of ['.ham-claim-who', '.ham-work-mark', '.ham-simple-security']) {
+    const mark = rule('    ' + selector);
+    assert.ok(mark.includes('margin-left: var(--ham-chevron-mark-gap);') && mark.includes('flex: 0 0 auto;'), selector);
+  }
   // Nothing in the Simple row puts an icon's gap before the words any more.
   assert.ok(!css.includes('.ham-simple .ham-seg .ham-chevron-copy { margin-left'));
 });
