@@ -84,3 +84,26 @@ func TestAutoMergeUpdateCIRerunSwitchOffWhenUnset(t *testing.T) {
 		t.Fatalf("already switched off: err = %v, want nothing to change", err)
 	}
 }
+
+// auto_merge.ci_rerun.before_asking travels as ci_rerun_before_asking. Turning
+// it on is widening: the hive then takes steps on a pull request without the
+// owner being asked first. Turning it off is not.
+func TestAutoMergeUpdateCIRerunBeforeAsking(t *testing.T) {
+	settings := autoMergeFixture()
+	settings["ci_rerun_before_asking"] = true
+	p := &autoMergeProvider{settings: settings}
+	h := autoMergeHandler(p)
+	preview, _ := autoMergePreview(t, h, map[string]any{"ci_rerun_before_asking": false})
+	if got, want := compactJSON(preview.Request.Body), `{"ci_rerun_before_asking":false}`; got != want {
+		t.Fatalf("body = %s, want %s", got, want)
+	}
+	if !strings.HasPrefix(preview.WideningDisclosure, "No widening:") {
+		t.Fatalf("asking the owner again is not widening: %s", preview.WideningDisclosure)
+	}
+
+	p.settings["ci_rerun_before_asking"] = false
+	preview, _ = autoMergePreview(t, h, map[string]any{"ci_rerun_before_asking": true})
+	if !strings.Contains(preview.WideningDisclosure, "ci_rerun_before_asking turned on") {
+		t.Fatalf("disclosure does not say the setting is turned on: %s", preview.WideningDisclosure)
+	}
+}
