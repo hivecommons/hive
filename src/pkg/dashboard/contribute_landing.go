@@ -6353,6 +6353,9 @@ function renderClankers(list){
   // Summaries above stay live; only the cards wait until the last form closes, or
   // until the viewer lets go of text they selected in an agent pane.
   if(el.querySelector('.op-msg-form')||ccPaneSelectionActive(el)){ccDeferredClankers=list;return;}
+  // An open menu on a card is lost when the card is redrawn, so wait for it too.
+  // typeof: some node render tests run this function without the menu code.
+  if(typeof ccMenuActive==='function'&&ccMenuActive()){ccDeferredClankers=list;return;}
   ccDeferredClankers=null;
   if(!list.length){el.innerHTML='<div class="ops-empty">No contributor agents connected right now.</div>';return;}
   if(typeof clankerView==='function'){
@@ -6666,6 +6669,17 @@ function ccPaneSelectionActive(el){
     return !!(n&&n.closest&&n.closest('.clanker-pane')&&el.contains(n));
   });
 }
+// A menu (Tier, Acting as, + grant) on a contributor card closes when the fleet
+// poll redraws the card. The browser does not say when such a menu is open, so
+// the cards wait from the last click or key on it until a choice is made, or for
+// 30 seconds when it is closed without one.
+var ccMenuTouchedAt=0;
+function ccMenuTouch(e){if(e.target&&e.target.tagName==='SELECT')ccMenuTouchedAt=Date.now();}
+function ccMenuDone(){ccMenuTouchedAt=0;}
+function ccMenuActive(){return ccMenuTouchedAt>0&&Date.now()-ccMenuTouchedAt<30000;}
+onEl('clanker-list','pointerdown',ccMenuTouch);
+onEl('clanker-list','keydown',ccMenuTouch);
+onEl('clanker-list','change',ccMenuDone);
 // The scroll offset of each open pane's <pre>, read just before the re-render
 // and put back after it, so a reader scrolled inside the tail stays put.
 function ccPaneScrollsRead(el){
@@ -7493,6 +7507,7 @@ function ccLookupDecisions(user){
 }
 
 var adminTokenLastPoll=0;
+var opsPollTimer;
 async function opsPoll(){
   if(adminEnabled&&Date.now()-adminTokenLastPoll>60000){adminTokenLastPoll=Date.now();adminLoadTokens();}
   try{
@@ -7534,7 +7549,8 @@ async function opsPoll(){
   try{ccLoadMine();}catch(e){console.error('contribution stats poll failed',e);}
   try{ccLoadAssignments();}catch(e){console.error('assignments poll failed',e);}
   var tab=document.getElementById('tab-ops');
-  if(tab&&tab.classList.contains('active'))setTimeout(opsPoll,4000);
+  // One loop only: every admin action calls opsPoll once more.
+  if(tab&&tab.classList.contains('active')){clearTimeout(opsPollTimer);opsPollTimer=setTimeout(opsPoll,4000);}
 }
 
 // ── Operator messages addressed to the signed-in contributor ────────────────
