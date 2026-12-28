@@ -294,7 +294,7 @@ func (s *Server) registerContributeRoutes() {
 	if s.contributeHub != nil {
 		s.contributeHub.Close()
 	}
-	s.contributeHub = NewContributeWSHub(s.logger, s)
+	s.startContributeHub()
 	// Seed the collaborator graph from invite attribution recorded before
 	// collaborators existed, so the dossier zone is not empty on hives that have
 	// been running invites for months. Idempotent — a pair already on record is

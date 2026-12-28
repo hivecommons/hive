@@ -505,7 +505,7 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 			// #3011 bypass: it made the grant check below tautological.
 			probe := &ContributorConnection{profile: p}
 			if s.contributeHub == nil {
-				s.contributeHub = NewContributeWSHub(s.logger, s)
+				s.startContributeHub()
 			}
 			if ok, reason := s.contributeHub.roleClaimAllowed(probe, role); !ok {
 				jsonError(w, reason, http.StatusBadRequest)
