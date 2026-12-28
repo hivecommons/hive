@@ -440,19 +440,34 @@ someone re-runs it. The shared-CI rerun sweep
   is recorded, the shape of the `mutation` incident #17463 — is red too and
   is re-run whole (`POST .../actions/runs/{id}/rerun`), since it has no
   "failed" job for the other endpoint (hivecommons/hive#17500). It pushes
-  nothing to the branch, so it applies to every author, Renovate, Dependabot
-  and contributor branches at `stage/072-returned-to-contributor` included;
-  PRs with a hold or `do-not-merge` label are skipped. A PR whose newest
+  nothing to any other author's branch, so it applies to every author,
+  Renovate, Dependabot and contributor branches at
+  `stage/072-returned-to-contributor` included; PRs with a hold or
+  `do-not-merge` label are skipped. A PR whose newest
   marker names an incident that is not over is still deferred there and is
   left alone.
+- When the closed incident was closed by a merged pull request whose changed
+  files own CI — a workflow, a Dockerfile, or the Go module manifest, the
+  same rule the base-red gate uses — a re-run cannot pick the fix up: a
+  re-run reuses the merge ref the failed run already computed. A pull
+  request one of the hive's own accounts authored is therefore updated from
+  its base instead (`update-branch`, pinned to the evaluated head, through
+  the same write-back-gated base refresh as the stale-red sweep), and the
+  comment says the base was merged in. Other authors' branches are only
+  re-run; a refused or failed update (write-back gate, conflict, branch
+  already current) falls back to the re-run; and an open tracker that
+  recovered with no closing pull request is re-run only.
 - It then posts one comment, *Shared-CI incident #N closed — re-running
   `<check>`* (for an open incident: *#N (still open; `<check>` has passed on
-  the base branch since it was filed) is over*), carrying `<!-- hive-shared-ci-rerun-<n> -->` and
+  the base branch since it was filed) is over*; for a base update: *…
+  closed through a build-file change — merging the base … instead of
+  re-running*), carrying `<!-- hive-shared-ci-rerun-<n> -->` and
   `<!-- hive-shared-ci-lifted-<n> -->`; either marker keeps the PR to one
   re-run per incident. A PR with nothing red on its
-  head gets no comment. At most 10 PRs are re-run per pass; each re-run is
-  logged as `shared-ci rerun repo=… pr=… incident=#…` and audited as
-  `shared-ci-rerun`.
+  head gets no comment. At most 10 PRs are re-run or updated per pass; each
+  re-run is logged as `shared-ci rerun repo=… pr=… incident=#…` (a base
+  update as `shared-ci rerun: base merged in for a build-file fix`) and
+  audited as `shared-ci-rerun`.
 - Until that comment lands, the PR still counts as deferred to the incident
   for up to 30 minutes after the close: the head is red only because the
   failed jobs have not run again yet, so the stage pass does not hand it
@@ -501,7 +516,9 @@ governor's own snapshot every ~15 minutes:
   red-main check is never folded.
 - When no open `[shared-ci]` issue names the check or covers its PRs, it files
   one under that exact title, labelled `agent/ci-maintainer` and `kind/bug` with origin
-  `governor`. The body names the check, the failing PRs, whether the check
+  `governor`. The body names the check, the failing PRs (up to 200 of them,
+  so the rerun sweep above reaches every waiting PR over successive passes),
+  whether the check
   is red on the base branch, and up to ten distinct lines from the failing
   runs' annotations. A new red-main issue is recorded as the breaker's
   tracking issue straight away.
