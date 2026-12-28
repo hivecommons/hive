@@ -1,12 +1,18 @@
 package mutation
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/effects"
+	"github.com/hivecommons/hive/pkg/fleetreport"
+	"github.com/hivecommons/hive/pkg/fleetreport/slogfeed"
 )
 
 // hivecommons/hive#17693: an issue create left Unknown by an ambiguous
@@ -363,5 +369,46 @@ func TestBoundaryExpiresRefusedUnknownBranchUpdatePastTTL(t *testing.T) {
 	}
 	if op, _ := b.Executor.Journal.Get(id); op.Status != StatusNotApplied || stuck != 0 {
 		t.Fatalf("past TTL: status=%s stuck=%d, want NotApplied and 0", op.Status, stuck)
+	}
+}
+
+// hivecommons/hive#27674: an outage that left a branch update Unknown on each
+// of 16 PRs filed a fleet issue when the boundary expired them together, the
+// recovery working as designed. The WARN must stay in the local log without
+// becoming fleet evidence, while a failing expiry must still be reported.
+func TestBoundaryUnresolvedExpiryLogsWithoutFleetReport(t *testing.T) {
+	const ops = 16
+	b := testBoundary(t, "enforce")
+	now := time.Unix(100, 0)
+	clock := func() time.Time { return now }
+	b.Executor.Now = clock
+	tracker := fleetreport.NewRuntimeTracker(clock)
+	var out bytes.Buffer
+	b.Logger = slog.New(slogfeed.NewWithObserver(slog.NewJSONHandler(&out, nil), tracker.Observe))
+	executeAll := func() {
+		for i := 0; i < ops; i++ {
+			claim := effects.Claim{Repo: "acme/widget", Kind: effects.KindBranchUpdate, Target: strconv.Itoa(52 + i)}
+			_, _ = b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+				return effects.Result{}, errors.New("502 Bad Gateway")
+			})
+		}
+	}
+	executeAll()
+	now = now.Add(effects.DefaultUnresolvedTTL)
+	executeAll()
+
+	if n := strings.Count(out.String(), `"msg":"external mutation unresolved past TTL`); n != ops {
+		t.Fatalf("local log has %d expiry warnings, want %d: %s", n, ops, out.String())
+	}
+	if ev := tracker.Evidence(); len(ev) != 0 {
+		t.Fatalf("recovered operations produced fleet evidence: %+v", ev)
+	}
+
+	const failure = "expiring unresolved external mutation failed"
+	for i := 0; i < ops; i++ {
+		b.Logger.Warn(failure)
+	}
+	if ev := tracker.Evidence(); len(ev) != 1 || ev[0].Message != failure {
+		t.Fatalf("failed expiries should still produce fleet evidence: %+v", ev)
 	}
 }
