@@ -36,6 +36,66 @@ func TestAggregateSecurityRoutedNeedsRequiresHuman(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27328: the read-only workflow permission release may
+// only take a head whose one holdout is the security perspective — every
+// other perspective approved.
+func TestAggregateSecuritySoleHoldout(t *testing.T) {
+	got := AggregateReports([]PerspectiveReport{
+		baseReport(PerspectiveCorrectness, VerdictApprove),
+		baseReport(PerspectiveSecurity, VerdictRequiresHuman),
+	}, AggregateOptions{})
+	if !got.SecurityRequiresPerson() {
+		t.Fatalf("control: the head must be routed to a person first: %+v", got)
+	}
+	if !got.SecuritySoleHoldout() {
+		t.Fatalf("security as the only holdout must be a sole holdout: %+v", got)
+	}
+}
+
+func TestAggregateSecuritySoleHoldoutRefusedShapes(t *testing.T) {
+	cases := []struct {
+		name    string
+		reports []PerspectiveReport
+	}{
+		{
+			name: "a sibling perspective also withheld approval",
+			reports: []PerspectiveReport{
+				baseReport(PerspectiveCorrectness, VerdictRequiresHuman),
+				baseReport(PerspectiveSecurity, VerdictRequiresHuman),
+			},
+		},
+		{
+			name: "a sibling perspective asked for changes",
+			reports: []PerspectiveReport{
+				baseReport(PerspectiveCorrectness, VerdictChangesRequested),
+				baseReport(PerspectiveSecurity, VerdictRequiresHuman),
+			},
+		},
+		{
+			name: "no security report at all",
+			reports: []PerspectiveReport{
+				baseReport(PerspectiveCorrectness, VerdictApprove),
+				baseReport(PerspectiveStyle, VerdictRequiresHuman),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AggregateReports(tc.reports, AggregateOptions{}); got.SecuritySoleHoldout() {
+				t.Fatalf("%s: must not be a sole security holdout: %+v", tc.name, got)
+			}
+		})
+	}
+	// A security decision question is a person's question, not the bare
+	// hand-off the release is for.
+	sec := baseReport(PerspectiveSecurity, VerdictRequiresHuman)
+	sec.DecisionRequested = true
+	sec.DecisionQuestion = "is the new token scope acceptable?"
+	if got := AggregateReports([]PerspectiveReport{baseReport(PerspectiveCorrectness, VerdictApprove), sec}, AggregateOptions{}); got.SecuritySoleHoldout() {
+		t.Fatalf("a security decision question must not be a sole holdout: %+v", got)
+	}
+}
+
 func TestSecurityRequiresHumanSummaryOtherPerspective(t *testing.T) {
 	for _, text := range []string{"correctness requires human: unclear intent", "the security of the change looks fine", ""} {
 		if SecurityRequiresHumanSummary(text) {

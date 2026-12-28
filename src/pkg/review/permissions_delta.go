@@ -3,6 +3,8 @@ package review
 import (
 	"path"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/intent"
@@ -283,6 +285,192 @@ func permissionReplacementNarrows(from, to int) bool {
 		return to == permissionLevelNone
 	}
 	return to < from
+}
+
+// WorkflowPermissionsReadOnlyAdditions reports the read-level workflow
+// permission scopes a PR's diff adds (hivecommons/hive#27328): the narrow
+// mechanical class the delegated decision may release a security hand-off
+// for, next to WorkflowPermissionsTighteningOnly.
+//
+// It is ok only when every changed file is a `.github/workflows/*.yml|yaml`
+// modified in place — no other file may change (so the pull request cannot
+// have edited a workflow-permissions allowlist test alongside the grant),
+// and a workflow added, deleted or renamed disqualifies — and every changed
+// line in every hunk is a `permissions:` line: a scope added at level
+// `read` (never `write`, never `id-token`), a scope removed, a scope
+// lowered, or a `permissions:` block replaced by a provably narrower one.
+// Any other changed line — a trigger, a `uses:` (a new action), a
+// `secrets.*` reference, a run step, a checkout — fails the check, as does
+// a missing patch or an added shorthand header (`read-all`): only explicit
+// read-level scope lines are provable grants (a bare `permissions:` header
+// may be added to introduce the block such scopes sit in).
+// Anything the parser cannot prove is reported as not proved: the release
+// only ever removes a human hold, so it fails closed to today's behaviour.
+//
+// The returned lines are the exact permission lines the diff adds at read
+// level ("<scope>: read"), sorted and deduplicated, for the audit record.
+// A diff that only narrows permissions is ok with no additions; the
+// release itself requires at least one.
+func WorkflowPermissionsReadOnlyAdditions(files []ChangedFile) (additions []string, ok bool) {
+	sawWorkflow := false
+	for _, f := range files {
+		p := strings.TrimSpace(f.Path)
+		if p == "" {
+			return nil, false
+		}
+		// A renamed file of any kind is not an in-place permissions edit;
+		// the release is for modified workflow files only.
+		if strings.TrimSpace(f.PreviousPath) != "" {
+			return nil, false
+		}
+		if !isWorkflowPath(p) {
+			return nil, false
+		}
+		sawWorkflow = true
+		switch strings.ToLower(strings.TrimSpace(f.Status)) {
+		case "", "modified", "changed":
+		default:
+			return nil, false
+		}
+		added, proved := patchAddsReadOnlyPermissions(f.Patch)
+		if !proved {
+			return nil, false
+		}
+		additions = append(additions, added...)
+	}
+	if !sawWorkflow {
+		return nil, false
+	}
+	sort.Strings(additions)
+	return slices.Compact(additions), true
+}
+
+// patchAddsReadOnlyPermissions proves one workflow patch the way
+// patchIsPermissionsTighteningOnly does, but an added permissions line need
+// not pair with a strictly higher removed one: an unpaired added scope at
+// level read is the read-only addition the release is for.
+func patchAddsReadOnlyPermissions(patch string) ([]string, bool) {
+	if strings.TrimSpace(patch) == "" {
+		return nil, false
+	}
+	hunks := splitDiffHunks(patch)
+	if len(hunks) == 0 {
+		return nil, false
+	}
+	var additions []string
+	changed := false
+	for _, hunk := range hunks {
+		added, ok, sawChange := hunkAddsReadOnlyPermissions(hunk)
+		if !ok {
+			return nil, false
+		}
+		additions = append(additions, added...)
+		changed = changed || sawChange
+	}
+	if !changed {
+		return nil, false
+	}
+	return additions, true
+}
+
+// hunkAddsReadOnlyPermissions classifies one hunk like
+// hunkIsPermissionsTighteningOnly: ok=false the moment a changed line is
+// anything but a permissions line or blank. The pairing rules differ in
+// changeRunNarrowsOrAddsReadOnly.
+func hunkAddsReadOnlyPermissions(lines []string) (additions []string, ok bool, changed bool) {
+	var removed, added []permissionLineChange
+	var out []string
+	flush := func() bool {
+		runAdded, ok := changeRunNarrowsOrAddsReadOnly(removed, added)
+		out = append(out, runAdded...)
+		removed, added = nil, nil
+		return ok
+	}
+	for _, line := range lines {
+		if line == "" || strings.HasPrefix(line, `\`) {
+			continue
+		}
+		marker, body := line[0], line[1:]
+		switch marker {
+		case ' ':
+			if !flush() {
+				return nil, false, false
+			}
+			continue
+		case '-', '+':
+		default:
+			return nil, false, false
+		}
+		if strings.TrimSpace(body) == "" {
+			continue
+		}
+		change, isPerm := parsePermissionLine(body)
+		if !isPerm {
+			return nil, false, false
+		}
+		changed = true
+		if marker == '-' {
+			removed = append(removed, change)
+		} else {
+			added = append(added, change)
+		}
+	}
+	if !flush() {
+		return nil, false, false
+	}
+	return out, true, changed
+}
+
+// changeRunNarrowsOrAddsReadOnly pairs added permissions lines with removed
+// ones exactly as changeRunNarrows does. An added line with no strictly
+// higher removed partner is the read-only grant the release is for: a scope
+// at level read whose key is not id-token, collected for the audit record,
+// or a bare `permissions:` header introducing the block such scopes sit in
+// (the header itself grants nothing; the scope lines beneath it are checked
+// one by one). An unpaired added shorthand header (`read-all`, `write-all`,
+// `{}`), an unpaired added `id-token` scope and any added `write` scope are
+// refused: a blanket grant and a token-exchange grant are never proved
+// additions. Unpaired removed scope lines are plain removals; an unpaired
+// removed header is a dropped block (which widens back to the inherited or
+// default grant) and refuses.
+func changeRunNarrowsOrAddsReadOnly(removed, added []permissionLineChange) ([]string, bool) {
+	used := make([]bool, len(removed))
+	var additions []string
+	for _, a := range added {
+		paired := false
+		for i, r := range removed {
+			if used[i] || r.indent != a.indent || r.key != a.key {
+				continue
+			}
+			if !permissionReplacementNarrows(r.level, a.level) {
+				continue
+			}
+			used[i] = true
+			paired = true
+			break
+		}
+		if paired {
+			continue
+		}
+		if a.key == "id-token" || a.level != permissionLevelRead {
+			return nil, false
+		}
+		if a.key == "permissions" {
+			// Only a bare header may introduce a block; a shorthand header
+			// is a blanket grant, not an auditable line.
+			if a.level != permissionHeaderBare {
+				return nil, false
+			}
+			continue
+		}
+		additions = append(additions, a.key+": read")
+	}
+	for i, r := range removed {
+		if !used[i] && r.key == "permissions" {
+			return nil, false
+		}
+	}
+	return additions, true
 }
 
 func parsePermissionLine(body string) (permissionLineChange, bool) {

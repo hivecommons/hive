@@ -5,9 +5,12 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -271,5 +274,77 @@ func TestRequiresHumanDefaultApproveSkipsOwnerAuthoredHead(t *testing.T) {
 	}
 	if strings.Contains(logged, "PR read failed") {
 		t.Errorf("the sweep must not reach the PR read on an owner-authored head, log = %q", logged)
+	}
+}
+
+// rhSecurityRouted is a head the security review routed to a person — the
+// one shape the read-only workflow permission release may take
+// (hivecommons/hive#27328): security is the sole holdout, every other
+// perspective approved, no findings, trusted author, green, DCO, past the
+// sensitive soak (.github/workflows is a sensitive path).
+func rhSecurityRouted() requiresHumanEligibility {
+	e := rhEligible()
+	e.Verdict.SecurityRoutedToPerson = true
+	e.Verdict.Perspectives = map[review.Perspective]review.Verdict{
+		"correctness": review.VerdictApprove,
+		"security":    review.VerdictRequiresHuman,
+	}
+	e.Verdict.RecordedAt = rhNow.Add(-5 * time.Hour)
+	e.Sensitive = true
+	return e
+}
+
+func TestRequiresHumanReadOnlyScopesEligible(t *testing.T) {
+	e := rhSecurityRouted()
+	e.ReadOnlyScopesCandidate = true
+	// Before the files pass, the candidate is held only by the proof, not by
+	// the security hand-off: it must reach the files pass.
+	if ok, why := requiresHumanDefaultApproveEligible(e); !ok {
+		t.Fatalf("a candidate past the soak must reach the files pass, got %q", why)
+	}
+	e.ReadOnlyScopes = []string{"actions: read"}
+	e.ReadOnlyScopesKnown = true
+	ok, why := requiresHumanDefaultApproveEligible(e)
+	if !ok || !strings.Contains(why, "read-only workflow permissions") {
+		t.Fatalf("a proved read-only addition must be eligible, got ok=%v %q", ok, why)
+	}
+	if !strings.Contains(why, "actions: read") {
+		t.Errorf("the audit reason must name the exact permission lines: %q", why)
+	}
+}
+
+func TestRequiresHumanReadOnlyScopesUnprovedStaysHuman(t *testing.T) {
+	e := rhSecurityRouted()
+	// The files pass ran and could not prove the diff: back to a person.
+	e.ReadOnlyScopesCandidate = true
+	e.ReadOnlyScopesKnown = true
+	if ok, why := requiresHumanDefaultApproveEligible(e); ok || !strings.Contains(why, "read-only workflow permission") {
+		t.Fatalf("an unproved diff must stay a person's, got ok=%v %q", ok, why)
+	}
+	// Without the opt-in the head was never a candidate.
+	e.ReadOnlyScopesCandidate = false
+	e.ReadOnlyScopesKnown = false
+	if ok, why := requiresHumanDefaultApproveEligible(e); ok || !strings.Contains(why, "routed the head to a person") {
+		t.Fatalf("without the opt-in the head stays a person's, got ok=%v %q", ok, why)
+	}
+}
+
+// readOnlyScopeAdditions fails closed: a truncated listing (the forge caps
+// the files endpoint) proves nothing.
+func TestReadOnlyScopeAdditionsTruncatedListing(t *testing.T) {
+	files := []*gh.CommitFile{{
+		Filename: gh.String(".github/workflows/ci.yml"),
+		Status:   gh.String("modified"),
+		Patch:    gh.String("@@ -1,3 +1,4 @@\n permissions:\n   contents: read\n+  actions: read"),
+	}}
+	if got := readOnlyScopeAdditions(&gh.PullRequest{ChangedFiles: gh.Int(2)}, files); got != nil {
+		t.Fatalf("a truncated listing must prove nothing, got %v", got)
+	}
+	if got := readOnlyScopeAdditions(nil, files); got != nil {
+		t.Fatalf("a missing PR read must prove nothing, got %v", got)
+	}
+	want := []string{"actions: read"}
+	if got := readOnlyScopeAdditions(&gh.PullRequest{ChangedFiles: gh.Int(1)}, files); !slices.Equal(got, want) {
+		t.Fatalf("additions = %v, want %v", got, want)
 	}
 }

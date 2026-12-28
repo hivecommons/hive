@@ -1616,6 +1616,28 @@ func (a Aggregate) SecurityRequiresPerson() bool {
 	return a.SecurityRoutedToPerson && a.RequiresHuman
 }
 
+// SecuritySoleHoldout reports whether the security perspective is the only
+// one that withheld approval on this aggregate: its own report returned
+// requires_human with no decision question, and every other recorded
+// perspective approved (a not-applicable report counts as approving). This
+// is the shape the read-only workflow permission release may act on
+// (hivecommons/hive#27328): the security hand-off is the only hold the
+// review left on the head.
+func (a Aggregate) SecuritySoleHoldout() bool {
+	if !a.SecurityRoutedToPerson || a.DecisionRequested {
+		return false
+	}
+	if a.Perspectives[PerspectiveSecurity] != VerdictRequiresHuman {
+		return false
+	}
+	for p, v := range a.Perspectives {
+		if p != PerspectiveSecurity && v != VerdictApprove {
+			return false
+		}
+	}
+	return true
+}
+
 // SecurityRequiresHumanSummary reports whether text carries the security
 // perspective's HumanSummaries entry ("security requires human: …"), the
 // exact form humanSummaryReason writes.

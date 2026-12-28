@@ -196,6 +196,19 @@ type RequiresHumanDefaultApproveConfig struct {
 	// (sentinel / security sensitive paths). A Go duration string; default
 	// 4h, and never shorter than Soak.
 	SensitiveSoak string `yaml:"sensitive_soak,omitempty" json:"sensitive_soak,omitempty"`
+	// ReadOnlyScopes
+	// (`decisions.delegate.requires_human_default_approve.read_only_scopes`)
+	// extends the rule to the one head it always refused: one the security
+	// review routed to a person. The release fires only when the entire
+	// diff is workflow `permissions:` lines whose additions are at level
+	// read — proved mechanically from the diff, never `write`, never
+	// `id-token`, no triggers, no new actions — the security perspective
+	// is the only holdout, every other perspective approved, and the head
+	// passes the rule's own gates (trusted author, green checks, DCO, no
+	// sentinel alert, the soak). Each release is recorded in the audit log
+	// with the exact permission lines (hivecommons/hive#27328). Requires
+	// Enabled. nil = false.
+	ReadOnlyScopes *bool `yaml:"read_only_scopes,omitempty" json:"read_only_scopes,omitempty"`
 }
 
 // Defaults for RequiresHumanDefaultApproveConfig.
@@ -209,6 +222,17 @@ const (
 func (c DelegateDecisionConfig) RequiresHumanDefaultApproveEnabled() bool {
 	r := c.RequiresHumanDefaultApprove
 	return r != nil && r.Enabled != nil && *r.Enabled
+}
+
+// RequiresHumanDefaultApproveReadOnlyScopesEnabled reports whether the
+// read-only workflow permission release is on (default off). It extends the
+// default-approve rule into security-routed heads, so the rule itself must
+// be on too (RequiresHumanDefaultApproveEnabled); it loosens a human gate
+// the owner accepted narrowly (hivecommons/hive#27328), so an operator opts
+// in twice.
+func (c DelegateDecisionConfig) RequiresHumanDefaultApproveReadOnlyScopesEnabled() bool {
+	r := c.RequiresHumanDefaultApprove
+	return r != nil && r.Enabled != nil && *r.Enabled && r.ReadOnlyScopes != nil && *r.ReadOnlyScopes
 }
 
 // RequiresHumanDefaultApproveSoaks returns the normal and sensitive-path
