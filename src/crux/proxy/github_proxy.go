@@ -197,6 +197,15 @@ type GitHubProxy struct {
 	prListingMu      sync.RWMutex
 	prListingBlocked func(agent string) bool
 
+	// unlistedRepoBlocked reports whether an agent's lane is under
+	// read_surface.block_unlisted_repos (#27484), and unlistedRepoListed
+	// whether a repository is in project.repos or project.reference_repos:
+	// a listed lane's reads of any other repository are refused. Nil
+	// blocked (the default) refuses nothing. See unlisted_repo_reads.go.
+	unlistedRepoMu      sync.RWMutex
+	unlistedRepoBlocked func(agent string) bool
+	unlistedRepoListed  func(repo string) bool
+
 	// tunnelEgressAudit is the OBSERVATION-ONLY sink for uninspected egress
 	// (hivecommons/hive#21080): one metadata row per tunnelled CONNECT and per
 	// plain-HTTP forward. It is always on where a sink is installed; it never

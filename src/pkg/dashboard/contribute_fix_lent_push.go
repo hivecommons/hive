@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -184,7 +185,8 @@ func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo stri
 		return "refused-at-head"
 	}
 	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) &&
-		!h.fixLentPushNoWaitFor(c, login, repo, number) {
+		!h.fixLentPushNoWaitFor(c, login, repo, number) &&
+		!h.fixLentPushWaitIsMoot(repo, number, minTier) {
 		if !hasRec || rec.EnteredAt.IsZero() || now.Sub(rec.EnteredAt) < fixLentPushWait {
 			return "waiting-for-pusher"
 		}
@@ -205,6 +207,78 @@ func (h *ContributeWSHub) fixLentPushNoWaitFor(c *ContributorConnection, login, 
 	}
 	a, ok := h.fixCachedPushAccess(login, repo, number)
 	return ok && a == fixAccessAllowed
+}
+
+// fixLentPushWaitIsMoot reports whether the fallback wait protects nobody on
+// repo#number: a connected relay that holds no GitHub credential of its own,
+// but whose login may push, is lent a key at once (fixLentPushNoWaitFor), so
+// the PR goes out within seconds whoever else is kept waiting. Holding only the
+// other relays back handed such a PR past an idle relay on a more preferred
+// model. It reads the connections and the access caches only, never GitHub.
+func (h *ContributeWSHub) fixLentPushWaitIsMoot(repo string, number int, minTier string) bool {
+	for _, c := range h.fixRelays() {
+		if !relaySupportsFixLentPush(c) {
+			continue
+		}
+		c.mu.Lock()
+		login, tier := "", ""
+		if c.profile != nil {
+			login, tier = c.profile.GitHubUsername, c.profile.TrustTier
+		}
+		c.mu.Unlock()
+		rank := fixLentPushTierRank[strings.ToLower(strings.TrimSpace(tier))]
+		if rank == 0 || rank < fixLentPushTierRank[minTier] {
+			continue
+		}
+		if h.fixLentPushNoWaitFor(c, login, repo, number) {
+			return true
+		}
+	}
+	return false
+}
+
+// fixRelays returns the connected relays that take fix-pr tasks.
+func (h *ContributeWSHub) fixRelays() []*ContributorConnection {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	conns := make([]*ContributorConnection, 0, len(h.connections))
+	for _, c := range h.connections {
+		if relaySupportsFixPR(c) {
+			conns = append(conns, c)
+		}
+	}
+	return conns
+}
+
+// fixLentPushNotLent names, for the hand-out's log line, every other connected
+// contributor that could not be lent a key for repo#number and why
+// ("login: reason", sorted). A relay that can push with its own login needs no
+// key and is left out. It reads the caches only, never GitHub.
+func (h *ContributeWSHub) fixLentPushNotLent(taker *ContributorConnection, repo string, number int) string {
+	now := time.Now()
+	var out []string
+	for _, c := range h.fixRelays() {
+		if c == taker {
+			continue
+		}
+		c.mu.Lock()
+		login := ""
+		if c.profile != nil {
+			login = c.profile.GitHubUsername
+		}
+		c.mu.Unlock()
+		if login == "" {
+			continue
+		}
+		if a, ok := h.fixCachedPushAccess(login, repo, number); ok && a == fixAccessAllowed && !relayLacksOwnGitHubCredential(c) {
+			continue
+		}
+		if reason := h.fixLentPushRefusal(c, repo, number, now); reason != "" {
+			out = append(out, login+": "+reason)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(slices.Compact(out), ", ")
 }
 
 // fixLentPushFacts reads the cached PR facts and login's permission level
@@ -327,6 +401,7 @@ func (h *ContributeWSHub) markFixTaskLent(c *ContributorConnection, taskID strin
 		login, tier = c.profile.GitHubUsername, c.profile.TrustTier
 	}
 	c.mu.Unlock()
+	notLent := h.fixLentPushNotLent(c, repo, pr.Number)
 	h.fixPushKeysMu.Lock()
 	defer h.fixPushKeysMu.Unlock()
 	if h.fixPushKeys == nil {
@@ -337,7 +412,7 @@ func (h *ContributeWSHub) markFixTaskLent(c *ContributorConnection, taskID strin
 		head: pr.HeadSHA, headRepo: pr.HeadRepo, headRef: pr.HeadRef,
 	}
 	h.logger.Info("[contribute-ws] fix-pr task lent a push key",
-		"username", login, "task", taskID, "pr", fixqueue.Key(repo, pr.Number), "tier", tier)
+		"username", login, "task", taskID, "pr", fixqueue.Key(repo, pr.Number), "tier", tier, "not_lent", notLent)
 }
 
 // fixPushKeyOf returns a copy of taskID's key entry, without its keys, or

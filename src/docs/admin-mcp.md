@@ -2382,14 +2382,19 @@ the saved state after a successful write.
 
 `dashboard.effective_models` changes **Settings → Dashboard → Model effectiveness
 rank** through the owner-only `PUT /api/config/dashboard`. Pass one or more of
-`min_merged_prs` and `min_runs` (0–1000), or `half_life_days` (0–365). Only named
-fields are saved. Zero uses the environment or default for the minimums and
+`min_merged_prs` and `min_runs` (0–1000), `half_life_days` (0–365), or
+`router_aliases` (an object of router alias to model). Only named fields are
+saved. `router_aliases` replaces the whole list, so send the aliases to keep too;
+`{}` clears it. Read the saved list with `settings_read` section `dashboard`.
+Zero uses the environment or default for the minimums and
 disables recency weighting for detailed ranking scores.
 
 The preview shows the saved settings and verdict changes on the same data for
 the 7-day, 30-day and all-time windows. A positive effective `min_runs` keeps
 hive-agent-only rows unranked because they have no contributor runs. Changing
 `half_life_days` affects detailed scores, not the Good/Mixed/Poor verdicts.
+The preview shows the saved and proposed `router_aliases`, but does not project
+the verdict changes they cause.
 `write_confirm` refuses if the ranking settings changed after the preview,
 then reads back the saved values.
 

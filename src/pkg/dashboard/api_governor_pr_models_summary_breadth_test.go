@@ -203,7 +203,8 @@ func TestPRModelSummaryFirstPassIntervalUsesRowsRepos(t *testing.T) {
 	if row.Verdict != prModelVerdictInsufficient {
 		t.Fatalf("small sample verdict = %s", row.Verdict)
 	}
-	want := wilsonCI(8, 20)
+	// The other models' PRs in org/strict only: small-model's own 4 are left out.
+	want := wilsonCI(6, 16)
 	if interval := row.BaselineFirstPassInterval; len(interval) != 2 || interval[0] != want[0] || interval[1] != want[1] {
 		t.Errorf("row first-pass baseline = %v, want %v", interval, want)
 	}

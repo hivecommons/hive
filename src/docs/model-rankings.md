@@ -47,6 +47,19 @@ The rule:
   resting on one contributor, or mostly on one, says so in its reason and is
   never Good. `contributor_comparison` puts each contributor's models side
   by side. The full rule is in the repository's `docs/model-rankings.md`.
+- **Only the other models.** A row's own PRs and runs are left out of the
+  baseline it is compared with. Otherwise a model with half of the hive's PRs
+  would mostly be compared with itself. Where the other models have fewer than
+  10 merged PRs in a repo, or fewer than 10 runs, there is too little to
+  compare with, so that part of the baseline keeps every model. The whole
+  baseline does when the other models' low bound is 0. The served
+  `baseline`, `baseline_interval` and `baseline_counts` also keep every model.
+  A larger sample alone is never Good: the row must also beat the other
+  models' rates counted over as many PRs and runs as all models have together.
+- **Why a baseline.** A rate means little by itself, because some repos are
+  stricter than others. Comparing with the same repos over the same period
+  shows whether a model does better or worse than this hive normally gets. It
+  says nothing about how good the model is elsewhere.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bound
   of first pass, upper bounds of the failure, nothing-to-ship and rework
@@ -120,7 +133,8 @@ counts stay its own, so nothing is merged on a guess. Only parameter counts
 A contributor who works through a router or proxy may report only an alias.
 Without a recorded real model, those runs stay in **model not recorded**. An
 owner who knows which model the alias serves can say so in Settings >
-Dashboard, or in the config file:
+Dashboard, through the admin MCP operation `dashboard.effective_models`, or in
+the config file:
 
     dashboard:
       effective_models:

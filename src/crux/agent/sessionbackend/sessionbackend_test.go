@@ -253,7 +253,15 @@ func TestTmuxFinalOutputSurvivesSlowServer(t *testing.T) {
 	if out, err := s.Capture(); err != nil || !strings.Contains(out, "final-out") {
 		t.Fatalf("final output lost at exit: %v; capture ends %q", err, out[max(0, len(out)-200):])
 	}
-	// tmux can report the pane dead just before it records the status.
+	// tmux can report the pane dead just before it records the status, and
+	// it can also lose the pane process's SIGCHLD entirely when that process
+	// exits right after the stopped server is continued: the pane is dead,
+	// its status is never recorded, and no later signal arrives to run the
+	// reaper again (seen with tmux 3.3a on Linux). The pane process is a
+	// zombie by now - the pane only reports dead once its PTY hit EOF - so
+	// deliver one SIGCHLD ourselves, exactly what any later child exit
+	// would do, and the wait below cannot hang on a reap tmux missed.
+	_ = syscall.Kill(pid, syscall.SIGCHLD)
 	status := testutil.EventuallyValue(t, 5*time.Second, func() (string, bool) {
 		out, _ := b.cmd("list-panes", "-t", s.ID(), "-F", "#{pane_dead_status}").Output()
 		status := strings.TrimSpace(string(out))

@@ -179,7 +179,8 @@ const (
 	// ClassGitHubCredentialsRejected: GitHub answered a hive API call with
 	// 401 Bad credentials (hivecommons/hive#20621). The token the hive
 	// uses was revoked, expired or is wrong, which is an operator credential
-	// problem on that spoke, not a fleet defect, so it is local-only.
+	// problem on that spoke, not a fleet defect, so it is local-only. Also
+	// covers a suspended App installation (hivecommons/hive#27498).
 	ClassGitHubCredentialsRejected = "github_credentials_rejected" // #nosec G101 -- a class name, not a credential
 	// ClassSpekStreamUnavailable: a Spektacular live meeting child
 	// (`spektacular meeting`) keeps exiting and is restarted with backoff
