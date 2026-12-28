@@ -1,0 +1,1 @@
+- A worker repairing a returned pull request keeps its task when the hive restarts, instead of being stopped while another worker gets the same commit ([#27757](https://github.com/hivecommons/hive/issues/27757)).
