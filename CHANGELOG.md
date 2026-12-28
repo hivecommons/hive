@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.3)
+
+### Fixed
+
+- A hive owner can now publish an Inception (spek) session whose branch changes a file under `.github/workflows/`, as long as the session was never shared and never used by anyone but a hive owner, the hive has only ever had hive owners' sessions, and the branch was moved only from the session's own clean worktree. Any other publish, including from a hive that still lists a session from before this release or from a clone made before it, still uses the contributor tier, and GitHub's refusal of a workflow file now says what to do next. The publish audit and the push log now name the token tier each push used, so a workflow push can be found afterwards ([#26981](https://github.com/hivecommons/hive/issues/26981)).
+- A worker now finishes a complete draft pull request that the hive or its own login opened by adding its results and marking it ready, even when it may not push to the branch; the `gh` wrapper refuses `gh pr ready` on another author's draft and on a held, draft-first or fact-checked one. An issue with a hive task's open draft is no longer parked as left without a pull request ([#27621](https://github.com/hivecommons/hive/issues/27621)).
+- The dashboard keeps each section's last good content while the hive restarts or warms up, instead of collapsing every section the moment a status frame arrives with empty lists and throwing the reader from deep in the page back to the top; a genuinely empty list from a ready hive still renders as empty ([#27643](https://github.com/hivecommons/hive/issues/27643)).
+
 ## 2026-12-28 (v6.453.2)
 
 ### Fixed
