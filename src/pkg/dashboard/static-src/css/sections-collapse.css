@@ -67,9 +67,10 @@
        overflow: clip, which would cut off every row past the fixed height. */
     body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
     /* With that offset gone, scrolling the bar into view would put it under the
-       page's fixed navbar; the section still has the real navbar height. */
+       page's fixed navbar; the section still has the real navbar height. No id
+       here: .ham-sticky lines must stay free of # (stage_tracker_actor_icon_test.go). */
     #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
-    #activity-monitor-section[data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
+    [data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
     /* Body height plus the card around it: padding, borders, header and bar.
        Keep 32px in step with .dash-card-header's min-height and 12px with
        .section-resize's height. */

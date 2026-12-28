@@ -37,7 +37,7 @@ func TestSectionResizeStaticWiring(t *testing.T) {
 		// monitor row past the fixed height is unreachable.
 		"body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }",
 		// Scrolled into view, the monitor's sticky bar must clear the navbar.
-		"#activity-monitor-section[data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }",
+		"[data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }",
 		// 12px bar + 2 x 16px = the 44px touch target.
 		".section-resize::before { content: ''; position: absolute; inset: -16px 0; }",
 		"[data-dashboard-section][data-section-loading]::after",

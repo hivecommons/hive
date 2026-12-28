@@ -6901,7 +6901,7 @@
     }
     body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
     #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
-    #activity-monitor-section[data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
+    [data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
     [data-dashboard-section][data-section-resizable][data-section-loading] {
       height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
     }
