@@ -4648,8 +4648,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// in-hive (see ClankerAgentRoles).
 	if payload != nil {
 		now := time.Now()
-		payload.ClankerAgents = s.clankerRosterAgents(now)
-		payload.ClankerTaskAgents = s.clankerTaskRosterAgents(now)
+		payload.ClankerAgents, payload.ClankerTaskAgents = s.clankerRosterBoth(now)
 		payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 		payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 		payload.Doctors = s.contributeHub.ClankerDoctors(now)
@@ -4689,8 +4688,7 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	}
 	// Same server-derived Clanker runs and doctor list as BroadcastAgentStatus.
 	now := time.Now()
-	payload.ClankerAgents = s.clankerRosterAgents(now)
-	payload.ClankerTaskAgents = s.clankerTaskRosterAgents(now)
+	payload.ClankerAgents, payload.ClankerTaskAgents = s.clankerRosterBoth(now)
 	payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 	payload.ClankerRoleCadences = s.clankerRoleCadences(payload.ClankerAgents, now)
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)

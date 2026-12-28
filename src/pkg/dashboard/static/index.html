@@ -21437,6 +21437,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const AGENT_TREE_HEADER_SELECTOR = '.oc-agent-section-header, .oc-agent-user-header, .oc-clanker-group-header';
     const AGENT_TREE_FOCUS_ATTRS = ['data-agent-tree-node', 'data-clanker-group'];
 
+    // A task-driven row's own keys. CLANKER_TASK_ROLE is only the word shown
+    // where a role row shows its role: a hive may well have a real role
+    // named "task", and "task:<login>" would then name both that person's
+    // role row and their task sessions (one saved fold, one element id and
+    // one data key for two rows). So a task row is never keyed by that word:
+    // its saved fold, its element id and its data attribute each have a
+    // name of their own that no (role, login) pair can produce, whatever the
+    // role is called.
+    const CLANKER_TASK_PERSIST_PREFIX = 'clanker-task:';
+    const CLANKER_TASK_DOM_PREFIX = 'oc-clanker-task-instances-';
+    const CLANKER_TASK_DATA_ATTR = 'data-clanker-task';
+    function clankerTaskPersistKey(login) {
+      return CLANKER_TASK_PERSIST_PREFIX + String(login || '');
+    }
+    function clankerTaskDomKey(login) {
+      return CLANKER_TASK_DOM_PREFIX + String(login || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
     // Task-driven sessions as the role row reads them: the hub sends an empty
     // role, the row shows CLANKER_TASK_ROLE in that slot.
     function agentTreeTaskRows(list) {
@@ -21963,7 +21981,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // the fold, and the row under it is the only one that person has. A
       // saved choice still wins.
       agentTreeUsers(taskAgents, '').forEach(function(u) {
-        const key = _clankerPersistKey(CLANKER_TASK_ROLE, u.login);
+        const key = clankerTaskPersistKey(u.login);
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, key)) clankerCollapsed[key] = false;
       });
       const clankerGroupHTML = function(group) {
@@ -22094,15 +22112,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               : '';
             // One DOM/persistence key per person+role: a group is the group,
             // whatever mix of transports its instances arrived by.
-            const domKey = _clankerDomKey(role, login);
-            const persistKey = _clankerPersistKey(role, login);
+            // A task-driven row has keys of its own (clankerTaskPersistKey).
+            const domKey = isTask ? clankerTaskDomKey(login) : _clankerDomKey(role, login);
+            const persistKey = isTask ? clankerTaskPersistKey(login) : _clankerPersistKey(role, login);
             // Absent means collapsed: an expanded row is an explicit choice.
             const isCollapsed = clankerCollapsed[persistKey] !== false;
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
-              ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              (isTask ? ' ' + CLANKER_TASK_DATA_ATTR + '="' + esc(login) + '"' : ' data-clanker-agent="' + esc(role + ':' + login) + '"') +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +

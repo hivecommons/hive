@@ -90,10 +90,11 @@ type clankerStatusRows struct {
 // writer is queued (and at once under the write lock). That froze every status
 // read and the liveness probe with it.
 func (s *Server) clankerStatusRows(now time.Time) clankerStatusRows {
-	agents := s.clankerRosterAgents(now)
+	// Both lists from one read of the hub, so a connection is in exactly one.
+	agents, taskAgents := s.clankerRosterBoth(now)
 	return clankerStatusRows{
 		agents:       agents,
-		taskAgents:   s.clankerTaskRosterAgents(now),
+		taskAgents:   taskAgents,
 		unregistered: s.unregisteredClankerRoles(now),
 		doctors:      s.contributeHub.ClankerDoctors(now),
 		rotation:     s.contributorRotationStatus(now, agents),

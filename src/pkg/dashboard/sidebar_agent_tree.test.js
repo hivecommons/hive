@@ -81,7 +81,7 @@ function helpers(storage) {
     'this.api = { agentTreeTaskRows, agentTreeUsers, agentTreeModel, agentTreeCountText, agentTreeNodeCollapsed,' +
     ' agentTreeSectionKey, agentTreeUserKey, agentTreeFoldsRead, agentTreeFoldSave, agentTreeSectionTip, agentTreeTotalTip,' +
     ' agentTreeUserNode, agentTreeSectionNode, agentTreeNodeHTML,' +
-    ' foldOver: AGENT_TREE_USER_FOLD_OVER, storageKey: AGENT_TREE_FOLDS_STORAGE_KEY, legacyKey: AGENT_TREE_FOLDS_LEGACY_KEY, taskRole: CLANKER_TASK_ROLE, labels: AGENT_TREE_SECTION_LABELS };',
+    ' foldOver: AGENT_TREE_USER_FOLD_OVER, storageKey: AGENT_TREE_FOLDS_STORAGE_KEY, legacyKey: AGENT_TREE_FOLDS_LEGACY_KEY, taskRole: CLANKER_TASK_ROLE, taskPersistKey: clankerTaskPersistKey, taskDomKey: clankerTaskDomKey, labels: AGENT_TREE_SECTION_LABELS };',
   ].join('\n'), ctx);
   return ctx.api;
 }
@@ -371,6 +371,51 @@ test('folds saved by the first build of the tree are still read, and move to the
   assert.doesNotThrow(() => helpers(storage).agentTreeFoldsRead());
 });
 
+test('a real role named "task" and a task-driven session of the same person never share a key', () => {
+  // The task row shows the word "task" where a role row shows its role. A
+  // hive can have a real role with that name; the two rows of one person
+  // must still have their own saved fold, element id and data key.
+  const storage = memoryStorage({ 'hive-sidebar-collapsed': JSON.stringify({ 'clanker:task:amy': false, 'clanker-task:amy': true }) });
+  const p = page({ storage });
+  p.win._lastClankerAgents = [relay('amy', 'task', 1)];
+  p.win._lastClankerTaskAgents = [session('amy', 2)];
+  p.render();
+  const body = p.body();
+  const taskAt = body.indexOf('data-agent-section="task"');
+  const roleRow = body.slice(body.indexOf('data-agent-section="role"'), taskAt);
+  const taskRow = body.slice(taskAt);
+  const attr = (text, name) => { const m = new RegExp(' ' + name + '="([^"]*)"').exec(text.slice(text.indexOf('oc-clanker-group-header'))); return m ? m[1] : null; };
+
+  // The role row keeps the keys every role row has.
+  assert.equal(attr(roleRow, 'data-clanker-agent'), 'task:amy');
+  assert.equal(attr(roleRow, 'data-clanker-group'), 'clanker:task:amy');
+  assert.equal(attr(roleRow, 'aria-controls'), 'oc-clanker-instances-task-amy');
+  // The task row has its own, and none that names a role.
+  assert.equal(attr(taskRow, 'data-clanker-task'), 'amy');
+  assert.equal(attr(taskRow, 'data-clanker-agent'), null, 'a task row is not a role:login pair');
+  assert.equal(attr(taskRow, 'data-clanker-group'), 'clanker-task:amy');
+  assert.equal(attr(taskRow, 'aria-controls'), 'oc-clanker-task-instances-amy');
+  // Each fold is its own: the role row was opened, the task row was folded.
+  assert.equal(attr(roleRow, 'aria-expanded'), 'true');
+  assert.equal(attr(taskRow, 'aria-expanded'), 'false');
+  // No element id is used twice.
+  const ids = (body.match(/ id="[^"]*"/g) || []);
+  assert.equal(new Set(ids).size, ids.length, 'duplicate ids: ' + ids);
+  assert.ok(ids.includes(' id="oc-clanker-instances-task-amy"') && ids.includes(' id="oc-clanker-task-instances-amy"'));
+
+  // No role name can produce a task row's keys: a role row's saved fold
+  // always starts "clanker:" and its element id "oc-clanker-instances-".
+  const h = helpers();
+  for (const role of ['task', 'task-driven', 'clanker-task', 'instances', '']) {
+    for (const login of ['amy', 'task', 'task:amy', '']) {
+      assert.notEqual('clanker:' + role + ':' + login, h.taskPersistKey(login));
+      assert.notEqual(('oc-clanker-instances-' + role + '-' + login).replace(/[^A-Za-z0-9_-]/g, '_'), h.taskDomKey(login));
+    }
+  }
+  assert.equal(h.taskPersistKey('amy'), 'clanker-task:amy');
+  assert.equal(h.taskDomKey('a.b c'), 'oc-clanker-task-instances-a_b_c');
+});
+
 test('the rendered tree has three headings with counts, a heading per person, and plain logins', () => {
   const p = page({ agents: many(3, i => ({ name: 'agent-' + i })) });
   p.win._lastClankerAgents = [].concat(many(2, i => relay('amy', 'scanner', i)), [relay('bob', 'reviewer', 1)]);
@@ -443,9 +488,9 @@ test('a task-driven session is drawn with the role row: task in the role slot, i
   assert.match(task, /<span class="oc-nav-text">task <span class="oc-clanker-owner">@amy<\/span><\/span>/);
   assert.match(task, /<span class="oc-clanker-count">×2<\/span>/);
   assert.match(task, /aria-label="Runs in a ClankeR">ClankeR<\/span>/);
-  assert.match(task, /data-clanker-agent="task:amy"/);
+  assert.match(task, /data-clanker-task="amy"/);
   // The hover does not speak of a role claim or a grant.
-  const tip = / data-clanker-agent="task:amy"[\s\S]*? title="([^"]*)"/.exec(task)[1];
+  const tip = / data-clanker-task="amy"[\s\S]*? title="([^"]*)"/.exec(task)[1];
   assert.match(tip, /connected without a role: it takes whatever task the hive offers/);
   assert.doesNotMatch(tip, /role claim|granted agent/);
   assert.match(tip, /working on: acme\/widgets#42 \(issue\)/);
@@ -476,7 +521,7 @@ test('a folded person builds no row markup; opening builds it; the choice is sav
   assert.match(userHeader(body, 'role', 'owner'), /aria-expanded="false"[\s\S]*\(39\)/);
   assert.match(userHeader(body, 'task', 'owner'), /aria-expanded="false"[\s\S]*\(14\)/);
   assert.doesNotMatch(body, /data-clanker-agent="scanner:owner"/, 'no row is built for a folded person');
-  assert.doesNotMatch(body, /data-clanker-agent="task:owner"/);
+  assert.doesNotMatch(body, /data-clanker-task="owner"/);
   assert.doesNotMatch(body, /c-owner-/, 'and none of the instance rows');
   assert.equal((body.match(/class="oc-clanker-instance"/g) || []).length, 1, 'only amy, who is open, has an instance row');
   // The folded heading still says what is under it.
@@ -488,7 +533,7 @@ test('a folded person builds no row markup; opening builds it; the choice is sav
   assert.match(userHeader(body, 'role', 'owner'), /aria-expanded="true"/);
   assert.match(body, /data-clanker-agent="scanner:owner"/);
   assert.match(body, /data-clanker-agent="reviewer:owner"/);
-  assert.doesNotMatch(body, /data-clanker-agent="task:owner"/, 'the task section keeps its own fold');
+  assert.doesNotMatch(body, /data-clanker-task="owner"/, 'the task section keeps its own fold');
   assert.equal(JSON.parse(p.storage.data['hive.dashboard.agentTreeFolds']).folds['agent-tree:user:role:owner'], false);
 
   // A reload (a new page on the same storage) keeps it open.
@@ -524,13 +569,13 @@ test('the queue-effect chips apply to the whole tree, and a heading says how man
   assert.doesNotMatch(body, /agent-tree:user:role:bob/, 'a person with no matching row is left out');
   // Task-driven sessions drain the queue, so the Drainers chip keeps them.
   assert.match(sectionHeader(body, 'task'), /\(2\)/);
-  assert.match(body, /data-clanker-agent="task:cat"/);
+  assert.match(body, /data-clanker-task="cat"/);
 
   p.state.filter = 'gates';
   body = p.render().body();
   assert.match(body, /data-clanker-agent="reviewer:amy"/);
   assert.match(sectionHeader(body, 'task'), /\(0 of 2\)/);
-  assert.doesNotMatch(body, /data-clanker-agent="task:cat"/);
+  assert.doesNotMatch(body, /data-clanker-task="cat"/);
 
   // Paused: only what Drain mode holds; a task-driven session is never held.
   p.state.filter = 'paused';

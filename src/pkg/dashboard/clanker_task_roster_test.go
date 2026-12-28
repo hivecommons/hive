@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -187,5 +188,60 @@ func TestClankerTaskAgentsTravelWithTheRosterAndStatus(t *testing.T) {
 	}
 	if agentRunnersSignature(with) == agentRunnersSignature(&AgentStatusPayload{}) {
 		t.Fatal("the runner signature ignores the task-driven list, so a session that left would not be sent")
+	}
+}
+
+// The role rows and the task-driven rows are served side by side (status,
+// the agent frame, the roster endpoint). They come from ONE pass over the
+// connections under one acquisition of the hub lock, so a connection is in
+// exactly one of the two lists; the pass answers exactly what the two
+// separate readers answer.
+func TestClankerRosterBothReadsRoleAndTaskRowsInOnePass(t *testing.T) {
+	s := rosterTestServer(t)
+	now := time.Now()
+
+	taskRelay(s, "conn-a", "alice", "c-alice", now, now.Add(-2*time.Minute))
+	taskRelay(s, "conn-b", "bob", "c-bob", now, now.Add(-time.Minute))
+	// Not listed anywhere: a stopped heartbeat, and a socket nobody signed in on.
+	taskRelay(s, "conn-quiet", "carol", "c-carol", now.Add(-2*wsHeartbeatTimeout), now.Add(-time.Hour))
+	taskRelay(s, "conn-anon", "", "", now, now)
+	rosterRelay(s, "conn-scanner", "scanner", now)
+
+	agents, taskAgents := s.clankerRosterBoth(now)
+	if want := s.clankerRosterAgents(now); !reflect.DeepEqual(agents, want) {
+		t.Fatalf("role rows from the single pass = %+v, want what the role reader answers: %+v", agents, want)
+	}
+	if want := s.clankerTaskRosterAgents(now); !reflect.DeepEqual(taskAgents, want) {
+		t.Fatalf("task rows from the single pass = %+v, want what the task reader answers: %+v", taskAgents, want)
+	}
+	if len(agents) != 1 || agents[0].Role != "scanner" {
+		t.Fatalf("role rows = %+v, want the one scanner", agents)
+	}
+	if len(taskAgents) != 2 {
+		t.Fatalf("task rows = %+v, want alice and bob", taskAgents)
+	}
+	for _, row := range taskAgents {
+		if row.Role != "" {
+			t.Fatalf("task row %+v carries a role", row)
+		}
+	}
+	for _, row := range agents {
+		if row.Role == "" {
+			t.Fatalf("role row %+v has no role: a task-driven session leaked into the role list", row)
+		}
+	}
+
+	// The same holds for the hub's own pair and for an empty hub.
+	hubAgents, hubTasks := s.contributeHub.ClankerAgentsAndTasks(now)
+	if !reflect.DeepEqual(hubAgents, s.contributeHub.ClankerAgents(now)) || !reflect.DeepEqual(hubTasks, s.contributeHub.ClankerTaskAgents(now)) {
+		t.Fatalf("hub pair = %+v / %+v, want the two readers' answers", hubAgents, hubTasks)
+	}
+	empty := rosterTestServer(t)
+	if a, tasks := empty.clankerRosterBoth(now); len(a) != 0 || len(tasks) != 0 {
+		t.Fatalf("empty hub = %+v / %+v, want no rows", a, tasks)
+	}
+	var none *Server
+	if a, tasks := none.clankerRosterBoth(now); a != nil || tasks != nil {
+		t.Fatalf("nil server = %+v / %+v, want nil lists", a, tasks)
 	}
 }

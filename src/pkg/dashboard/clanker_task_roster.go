@@ -37,45 +37,63 @@ func (h *ContributeWSHub) ClankerTaskAgents(now time.Time) []FrontendClankerAgen
 	if h == nil {
 		return nil
 	}
-	type run struct {
-		connID string
-		row    FrontendClankerAgent
-	}
-	var runs []run
+	var runs []clankerTaskRun
 	h.mu.RLock()
 	for id, c := range h.connections {
 		if c == nil {
 			continue
 		}
 		c.mu.Lock()
-		role := normalizeAgentRole(c.role)
-		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
-		login := ""
-		contributorID := ""
-		if c.profile != nil {
-			login = strings.TrimSpace(c.profile.GitHubUsername)
-			contributorID = strings.TrimSpace(c.profile.ContributorID)
-		}
-		items := relayClankerItemsLocked(c)
-		row := FrontendClankerAgent{
-			Login:         login,
-			Since:         clankerRosterTime(c.connectedAt),
-			ContributorID: contributorID,
-			Transport:     ClankerTransportRelay,
-			Items:         items,
-			LastSeen:      clankerRosterTime(c.lastPong),
-			State:         clankerRelayRowState(items, !c.modelPendingSince.IsZero()),
-			CLIBackend:    strings.TrimSpace(c.cliBackend),
-			RelayVersion:  strings.TrimSpace(c.relayVersion),
-		}
+		row, listed := clankerTaskRowLocked(c, now)
 		c.mu.Unlock()
-		if role != "" || !fresh || login == "" {
-			continue
+		if listed {
+			runs = append(runs, clankerTaskRun{connID: id, row: row})
 		}
-		runs = append(runs, run{connID: id, row: row})
 	}
 	h.mu.RUnlock()
+	return clankerTaskRowsOrdered(runs)
+}
 
+// clankerTaskRun is one task-driven connection on its way into the list.
+type clankerTaskRun struct {
+	connID string
+	row    FrontendClankerAgent
+}
+
+// clankerTaskRowLocked builds the task-driven row of one connection and
+// reports whether the connection belongs in the list: it declared no role,
+// is signed in and its heartbeat is fresh. The caller holds c.mu. It is the
+// one definition of a task-driven row, shared by ClankerTaskAgents and by
+// the single pass that reads both lists (clankerRosterRuns).
+func clankerTaskRowLocked(c *ContributorConnection, now time.Time) (FrontendClankerAgent, bool) {
+	role := normalizeAgentRole(c.role)
+	fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
+	login := ""
+	contributorID := ""
+	if c.profile != nil {
+		login = strings.TrimSpace(c.profile.GitHubUsername)
+		contributorID = strings.TrimSpace(c.profile.ContributorID)
+	}
+	if role != "" || !fresh || login == "" {
+		return FrontendClankerAgent{}, false
+	}
+	items := relayClankerItemsLocked(c)
+	return FrontendClankerAgent{
+		Login:         login,
+		Since:         clankerRosterTime(c.connectedAt),
+		ContributorID: contributorID,
+		Transport:     ClankerTransportRelay,
+		Items:         items,
+		LastSeen:      clankerRosterTime(c.lastPong),
+		State:         clankerRelayRowState(items, !c.modelPendingSince.IsZero()),
+		CLIBackend:    strings.TrimSpace(c.cliBackend),
+		RelayVersion:  strings.TrimSpace(c.relayVersion),
+	}, true
+}
+
+// clankerTaskRowsOrdered puts the collected task-driven rows in their served
+// order and numbers each person's sessions.
+func clankerTaskRowsOrdered(runs []clankerTaskRun) []FrontendClankerAgent {
 	// Deterministic order, including between two sessions of one person: the
 	// ordinal below must not shuffle between polls.
 	sort.Slice(runs, func(i, j int) bool {
@@ -104,12 +122,30 @@ func (h *ContributeWSHub) ClankerTaskAgents(now time.Time) []FrontendClankerAgen
 	return out
 }
 
-// clankerTaskRosterAgents is the live task-driven list every surface serves
-// (the roster endpoint, the status payload, the fast agent-status frame), so
-// they can not disagree about a row.
+// clankerTaskRosterAgents is the live task-driven list by itself. The
+// surfaces that serve it beside the role rows (the roster endpoint, the
+// status payload, the fast agent-status frame) read both from
+// clankerRosterBoth, one pass over the connections, so a connection that
+// declares or drops a role between two reads can not be in both lists or in
+// neither.
 func (s *Server) clankerTaskRosterAgents(now time.Time) []FrontendClankerAgent {
 	if s == nil {
 		return nil
 	}
 	return s.contributeHub.ClankerTaskAgents(now)
+}
+
+// clankerRosterBoth is the live roster in one read of the hub: the role rows
+// exactly as clankerRosterAgents serves them, and the task-driven rows
+// exactly as clankerTaskRosterAgents serves them, both taken from the same
+// pass over the connections under one acquisition of the hub lock.
+func (s *Server) clankerRosterBoth(now time.Time) (agents, taskAgents []FrontendClankerAgent) {
+	if s == nil {
+		return nil, nil
+	}
+	agents, taskAgents = s.contributeHub.ClankerAgentsAndTasks(now)
+	if len(agents) != 0 {
+		agents = reconcileClankerRosterWithLedger(agents, s.clankerLaneClaims().liveClaims())
+	}
+	return agents, taskAgents
 }

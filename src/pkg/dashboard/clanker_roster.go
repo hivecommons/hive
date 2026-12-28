@@ -416,11 +416,10 @@ type ClankerRosterResponse struct {
 
 // clankerRoster builds the roster answer at now.
 func (s *Server) clankerRoster(now time.Time) ClankerRosterResponse {
-	agents := s.clankerRosterAgents(now)
+	agents, taskAgents := s.clankerRosterBoth(now)
 	if agents == nil {
 		agents = []FrontendClankerAgent{}
 	}
-	taskAgents := s.clankerTaskRosterAgents(now)
 	if taskAgents == nil {
 		taskAgents = []FrontendClankerAgent{}
 	}
