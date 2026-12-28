@@ -8722,6 +8722,29 @@
               ],
               "default": "7d"
             }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "contributor",
+                "hive"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
           }
         ],
         "responses": {
@@ -25667,6 +25690,15 @@
             }
           },
           {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With filter=hive: only this hive agent's PRs."
+          },
+          {
             "name": "min_merged_prs",
             "in": "query",
             "required": false,
@@ -30059,7 +30091,7 @@
           "Contributors"
         ],
         "summary": "Assign a contributor's agent role",
-        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
+        "description": "Assigns (or clears, with agent_role=\"none\") a contributor's assigned agent role, for all of the contributor's relays or, with relay_key or session, for one relay. A role for all relays removes the single-relay roles. Owner-only, enforced in-handler via requireOwnerRole (issue #3011 — previously under-gated to read-write). The requested role must be on the server-side assignable allowlist; a role requiring an operator grant (roleClaimNeedsGrant) is refused unless the contributor already holds that grant (grants are issued separately via PUT .../agent-role-grants and are never auto-granted here).",
         "parameters": [
           {
             "name": "id",
@@ -30084,6 +30116,14 @@
                   "role": {
                     "type": "string",
                     "description": "Fallback field name if agent_role is empty"
+                  },
+                  "relay_key": {
+                    "type": "string",
+                    "description": "Set the role only for the connected relay with this relay_key in GET /api/contribute/fleet"
+                  },
+                  "session": {
+                    "type": "string",
+                    "description": "Set the role only for the relay with this session name; it may be offline"
                   }
                 }
               }
@@ -30106,6 +30146,10 @@
                     },
                     "effective_role": {
                       "type": "string"
+                    },
+                    "session": {
+                      "type": "string",
+                      "description": "The relay the role was set for; empty for all relays"
                     },
                     "agent_role_grants": {
                       "type": "array",
@@ -30132,6 +30176,9 @@
           },
           "404": {
             "description": "Contributor not found"
+          },
+          "409": {
+            "description": "The relay with this relay_key is no longer connected"
           },
           "500": {
             "description": "Failed to save"

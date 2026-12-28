@@ -28,7 +28,9 @@ verdict of its own, so a broken setup stays visible without splitting the
 ranking. Models that name no concrete model (`unknown`,
 `model-source-unknown`, `router-alias-unresolved`, `none`) are one
 **model not recorded** line, always Not enough data. The verdict depends
-on the window only: the summary ignores `sort`, `failures`, `rank_by`,
+on the window and on whose work is counted (`filter=all|hive|contributor`, and
+`agent=<name>` with `hive`; see "Whose work" in the repository's
+`docs/model-rankings.md`): the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
 sample and model-attributable failures.
 

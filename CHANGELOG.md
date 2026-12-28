@@ -11,6 +11,59 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.448.2)
+
+### Fixed
+
+- A contribute live-activity stream that ends because the browser went away now logs at Info instead of WARN, so routine disconnects no longer file an `unclassified_error_repeated` self-report; write failures and server-side teardowns still log at WARN ([#27563](https://github.com/hivecommons/hive/issues/27563)).
+
+## 2026-12-28 (v6.448.1)
+
+### Fixed
+
+- Starting a relay from an AI client with `hivectl mcp` no longer depends on the folder the client is open in. It uses hivectl's built-in launcher, so an old hive checkout in that folder cannot make the start fail; set `HIVE_JUSTFILE` for the server to use a checkout's launcher (#27565).
+
+## 2026-12-28 (v6.448.0)
+
+### Added
+
+- The time a worker may hold an issue with no pull request, commit or comment on it (`governor.claims.no_evidence_release_s`, 30 minutes by default) can now be set from Governor Config → Features → Issue claims and with the admin MCP `governor.feature_settings`; before, it needed an edit of the config file ([#27555](https://github.com/hivecommons/hive/issues/27555))
+
+## 2026-12-28 (v6.447.1)
+
+### Changed
+
+- `dedupe` now has a work lane, so `bin/clanker-run.sh --role dedupe` starts the lane worker like every other runnable role instead of a relay that was refused work: its cadence lane offers one consolidation turn when the role's own governor cadence (`24h` in the packs) is due, with the same claim, presence and scaling signal as the other roles. Scheduled `dedupe` jobs keep working unchanged ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+
+## 2026-12-28 (v6.447.0)
+
+### Added
+
+- Governor > PRs by model now has the same **All work / Hive agents / Contributor relays** choice as Operations > Most effective models, plus a list to pick one hive agent, and on both pages the Good / Mixed / Poor ratings follow it. **Hive agents** now counts only pull requests the hive's own agents opened, not every one without a contributor run, so you can compare models for your own agents (#27553).
+
+## 2026-12-28 (v6.446.0)
+
+### Added
+
+- Operations: the "Acting as" menu on a contributor card can now set the role of just that relay, or of all of the contributor's relays; before, choosing a role on one card changed every relay of that person (#27544).
+
+## 2026-12-28 (v6.445.5)
+
+### Fixed
+
+- Operations: the Tier, Acting as and + grant menus on a contributor card now stay open until you choose, instead of closing at the next 4-second refresh, and admin actions no longer add extra refresh loops (#27539).
+
+## 2026-12-28 (v6.445.4)
+
+### Changed
+
+- `bin/clanker-run.sh --role <issue role>` now starts quality, guide, architect and every other issue role on the lane worker, as it already did for the scanner, wherever that worker can confine the turn. Each lane worker, local or in a pod, follows the role's own policy (`<role>.md`, else `<role>-full.md`, from `HIVE_SCANNER_POLICY_DIR`) and no longer runs the scanner's policy under another role's name; a role with no policy of its own takes no issue rows ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+- Operations > Most effective models now says why each model is Good, Mixed or Poor, in one short line in the verdict's color, the same as Governor > PRs by model on the dashboard (#27531).
+
+### Fixed
+
+- The simple workflow no longer asks a person about a pull request while its last worker turn is still being handed to a relay; before, it could add `needs-human` one second before the relay that fixed it got the task ([#27535](https://github.com/hivecommons/hive/issues/27535)).
+
 ## 2026-12-28 (v6.445.3)
 
 ### Fixed
