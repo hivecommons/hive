@@ -1,0 +1,1 @@
+- An issue a worker reported as waiting on an outside event no longer asks the owner what to do next, and once its recheck date passes it goes back to workers instead of being parked with the old report ([#27548](https://github.com/hivecommons/hive/issues/27548)).
