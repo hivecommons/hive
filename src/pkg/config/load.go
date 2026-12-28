@@ -307,7 +307,7 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// Guard: the overlay must look like a full hive config (same check the
 	// entrypoint and validateSaveGuard apply) before we trust its agents.
 	if overlay.Project.Org == "" || len(overlay.Agents) == 0 {
-		return cfg, cfg.validateJobAffinities()
+		return cfg, cfg.validateAfterDashboardOverlay()
 	}
 	// Overlay agents win — they carry the reconciled pack-behavior fields.
 	//
@@ -399,7 +399,21 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 					cfg.recordAgentFilePause(name)
 				}
 				if fa.Sandbox != nil {
-					a.Sandbox = fa.Sandbox
+					// RejectInvalidAgentOverlays dropped a file whose sandbox
+					// block breaks the Quorum pod gate; carrying the block
+					// here would bring it back (#27251).
+					next := a
+					next.Sandbox = fa.Sandbox
+					if err := cfg.ValidateQuorumPodAgent(name, next); err != nil {
+						slog.Default().Error("config: per-agent file's sandbox block is not applied; the agent keeps its current sandbox settings",
+							"hive_id", cfg.HiveID,
+							"agent", name,
+							"file", fa.SourceFile(),
+							"error", err.Error(),
+						)
+					} else {
+						a.Sandbox = fa.Sandbox
+					}
 				}
 				if fa.HeadlessTurns != nil {
 					a.HeadlessTurns = fa.HeadlessTurns
@@ -426,7 +440,19 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	// block is intentionally NOT merged. The dashboard overlay is user-writable,
 	// so honoring its resolver policy would let a compromised overlay enable
 	// script/http execution. Keep this true if overlay merging is ever expanded.
-	return cfg, cfg.validateJobAffinities()
+	return cfg, cfg.validateAfterDashboardOverlay()
+}
+
+// validateAfterDashboardOverlay re-checks what the overlay can change after
+// loadWithOverrides validated the seed. The Quorum pod gate (#27251) is judged
+// again as a whole because the overlay's agent_sandbox block is adopted without
+// a check of its own and decides the sandbox of every agent, seed agents
+// included.
+func (c *Config) validateAfterDashboardOverlay() error {
+	if err := c.ValidateQuorumPodGate(); err != nil {
+		return fmt.Errorf("validating config with dashboard overlay %s applied: %w", DashboardOverlayFile, err)
+	}
+	return c.validateJobAffinities()
 }
 
 // adoptOperatorCadenceOverrides re-applies the dashboard overlay's

@@ -114,6 +114,10 @@ func TestValidateSandboxJobTransport(t *testing.T) {
 		{"runtime class", &SandboxJobConfig{RuntimeClassName: "kata-qemu"}, ""},
 		{"bad runtime class", &SandboxJobConfig{RuntimeClassName: "Kata VM"}, "runtime_class_name"},
 		{"overlong runtime class", &SandboxJobConfig{RuntimeClassName: strings.Repeat("a", maxRuntimeClassNameLen+1)}, "runtime_class_name"},
+		{"jobs namespace", &SandboxJobConfig{Namespace: "hive-jobs"}, ""},
+		{"bad jobs namespace", &SandboxJobConfig{Namespace: "Hive Jobs"}, "job.namespace"},
+		{"jobs namespace with a slash", &SandboxJobConfig{Namespace: "hive/jobs"}, "job.namespace"},
+		{"overlong jobs namespace", &SandboxJobConfig{Namespace: strings.Repeat("a", maxNamespaceNameLen+1)}, "job.namespace"},
 	} {
 		err := ValidateSandboxJobTransport(tc.job)
 		switch {
@@ -179,5 +183,25 @@ func TestSandboxJobAdmissionPolicy(t *testing.T) {
 	overrides := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{AdmissionPolicy: "warn"}}}
 	if got := overrides.SandboxJob(global).AdmissionPolicy; got != "warn" {
 		t.Errorf("overriding admission_policy = %q, want warn", got)
+	}
+}
+
+// TestSandboxJobNamespace (#27248): the namespace kick Jobs run in comes from
+// agent_sandbox.job only - a per-agent block cannot point its own Jobs
+// elsewhere, because the Role, the admission-policy annotations and the
+// claims a namespace needs are cluster setup.
+func TestSandboxJobNamespace(t *testing.T) {
+	global := AgentSandboxConfig{Job: &SandboxJobConfig{Namespace: "hive-jobs"}}
+	inherits := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{}}}
+	if got := inherits.SandboxJob(global).Namespace; got != "hive-jobs" {
+		t.Errorf("inherited job namespace = %q, want hive-jobs", got)
+	}
+	perAgent := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{Namespace: "elsewhere"}}}
+	if got := perAgent.SandboxJob(global).Namespace; got != "hive-jobs" {
+		t.Errorf("a per-agent job namespace = %q; the global one must win", got)
+	}
+	plain := &AgentConfig{}
+	if got := plain.SandboxJob(AgentSandboxConfig{}).Namespace; got != "" {
+		t.Errorf("job namespace without config = %q, want empty (hive's own)", got)
 	}
 }

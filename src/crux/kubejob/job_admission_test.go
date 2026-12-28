@@ -376,4 +376,40 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 			t.Errorf("request from %s denied; the policy must apply only to hive's service account", user)
 		}
 	}
+
+	// A Jobs namespace of its own (#27248): the annotation names hive's
+	// namespace, so hive's requests from there are checked (the probe is
+	// denied, a foreign Job is refused) and a same-named service account in
+	// the Jobs namespace is not hive's.
+	jobsNS := with(map[string]string{p + "hive-namespace": "hive"})
+	hiveElsewhere := "system:serviceaccount:hive:" + celTestSA
+	if !admittedIn(t, progs, jobsNS, hiveElsewhere, "CREATE", "jobs", claimJob, nil) {
+		t.Error("a Job from hive's annotated namespace: denied, want admitted")
+	}
+	if admittedIn(t, progs, jobsNS, hiveElsewhere, "CREATE", "jobs", foreign, nil) {
+		t.Error("a foreign Job from hive's annotated namespace: admitted, want denied")
+	}
+	if admittedIn(t, progs, jobsNS, hiveElsewhere, "CREATE", "jobs", probe, nil) {
+		t.Error("the admission probe from hive's annotated namespace was admitted")
+	}
+	if !admittedIn(t, progs, jobsNS, hive, "CREATE", "jobs", foreign, nil) {
+		t.Error("a request from the Jobs namespace's same-named service account must not be checked")
+	}
+
+	// An empty or blank annotation is treated as absent (#27641 review):
+	// hive is who it always was — this namespace's labelled service
+	// account — never system:serviceaccount::<sa>, which matches nothing
+	// while the namespace looks covered.
+	for name, value := range map[string]string{"empty": "", "blank": "  "} {
+		blankNS := with(map[string]string{p + "hive-namespace": value})
+		if !admittedIn(t, progs, blankNS, hive, "CREATE", "jobs", claimJob, nil) {
+			t.Errorf("a Job from hive with a %s hive-namespace annotation: denied, want admitted", name)
+		}
+		if admittedIn(t, progs, blankNS, hive, "CREATE", "jobs", foreign, nil) {
+			t.Errorf("a foreign Job from hive with a %s hive-namespace annotation: admitted, want denied", name)
+		}
+		if !admittedIn(t, progs, blankNS, hiveElsewhere, "CREATE", "jobs", foreign, nil) {
+			t.Errorf("with a %s hive-namespace annotation a request from another namespace's service account must not be checked", name)
+		}
+	}
 }

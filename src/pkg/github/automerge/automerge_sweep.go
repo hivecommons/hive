@@ -130,11 +130,11 @@ type Options struct {
 	// review pipeline and the dashboard read it too (#12962). nil records
 	// nothing.
 	RecordReviewHoldRelease ReviewHoldReleaseFunc
-	// ScanCommitClosingKeywords makes the merge-ready gate also read the
-	// commit messages on the head for closing keywords that name another
-	// pull request (hivecommons/hive#15025); the PR body is always read.
-	// It costs one commit-list read per merge-ready head. The hive turns it
-	// on; false leaves the commits unread.
+	// ScanCommitClosingKeywords makes the merge-ready gate also read the head's
+	// commit messages for closing keywords that name another pull request
+	// (hivecommons/hive#15025) or a held or parked issue (hivecommons/hive#27685).
+	// It costs one commit-list read per head, and one issue read per sweep for
+	// each number only a commit closes; false leaves the commits unread.
 	ScanCommitClosingKeywords bool
 	// HumanMergePinOnly returns the live, enabled
 	// auto_merge.human_merge_pin_only exception for an owner/repo (#16266).

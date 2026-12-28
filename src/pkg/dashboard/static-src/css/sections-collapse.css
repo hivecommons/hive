@@ -51,6 +51,77 @@
     .collapsed-with-headline .sec-headline,
     .collapsed-with-headline [data-collapsed-keep] { margin-top: var(--sp-0); margin-bottom: var(--sp-2); }
     .collapsed-with-headline .collapsed-control-hidden { display: none !important; }
+    /* Fixed-height sections and their resize bar (#27644): a section keeps a
+       stable body height — a recommended default, or the operator's saved
+       choice in --section-h — and scrolls inside it, so data arriving,
+       growing, shrinking or failing never changes the page layout. While a
+       self-rendering section is still empty the section itself holds the same
+       height behind a placeholder. */
+    [data-dashboard-section][data-section-resizable] > .section-body,
+    [data-dashboard-section][data-section-resizable] > .dash-card > .dash-card-body {
+      height: var(--section-h, 420px);
+      overflow-y: auto;
+    }
+    /* The monitor body is its own scroll box here, so its sticky bars stick to
+       the box, not below the navbar; the id outranks the phone layout's
+       overflow: clip, which would cut off every row past the fixed height. */
+    body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable] > .dash-card > .dash-card-body { --navbar-sticky-height: 0px; overflow-y: auto; }
+    /* That box's scrollbar goes in the card's padding, not out of the rows: at
+       1110px losing its width clipped the decision status text. */
+    @media (min-width: 641px) and (not (pointer: coarse)) {
+      body:not(.kiosk-mode):not(.ham-chromeless) #activity-monitor-section[data-section-resizable]:not(.collapsed) > .dash-card > .dash-card-body { scrollbar-gutter: stable; margin-inline-end: calc(-1 * var(--dash-card-padding)); }
+    }
+    /* With that offset gone, scrolling the bar into view would put it under the
+       page's fixed navbar; the section still has the real navbar height. No id
+       here: .ham-sticky lines must stay free of # (stage_tracker_actor_icon_test.go). */
+    #activity-monitor-section { --section-navbar-height: var(--navbar-sticky-height); }
+    [data-section-resizable] .ham-sticky { scroll-margin-top: var(--section-navbar-height); }
+    /* Body height plus the card around it: padding, borders, header and bar.
+       Keep 32px in step with .dash-card-header's min-height and 12px with
+       .section-resize's height. */
+    [data-dashboard-section][data-section-resizable][data-section-loading] {
+      height: calc(var(--section-h, 420px) + 2 * var(--dash-card-padding) + 2 * var(--line-width) + 32px + var(--dash-card-header-gap) + 12px + var(--sp-1));
+    }
+    [data-dashboard-section][data-section-loading] > .section-resize { display: none; }
+    [data-dashboard-section][data-section-loading]::after {
+      content: 'Loading…';
+      display: flex; align-items: center; justify-content: center;
+      height: 100%;
+      color: var(--muted); font-size: var(--fs-sm);
+      border: 1px dashed var(--line-subtle); border-radius: var(--r-lg);
+    }
+    [data-dashboard-section].collapsed > .section-body,
+    [data-dashboard-section].collapsed > .dash-card > .dash-card-body,
+    [data-dashboard-section].collapsed[data-section-loading] { height: auto; }
+    body.kiosk-mode #activity-monitor-section > .section-body,
+    body.kiosk-mode #activity-monitor-section > .dash-card > .dash-card-body,
+    body.ham-chromeless #activity-monitor-section > .section-body,
+    body.ham-chromeless #activity-monitor-section > .dash-card > .dash-card-body { height: auto; }
+    .section-resize {
+      position: relative;
+      height: 12px;
+      margin-top: var(--sp-1);
+      cursor: ns-resize;
+      touch-action: none;
+      border-radius: var(--r-pill);
+    }
+    .section-resize::after {
+      content: '';
+      display: block;
+      width: 3.5rem; height: 4px;
+      margin: 2px auto 0;
+      border-radius: var(--r-pill);
+      background: color-mix(in srgb, var(--muted) 40%, transparent);
+    }
+    /* A finger needs 44px: 12px bar plus 16px on each side. */
+    @media (pointer: coarse) {
+      .section-resize::before { content: ''; position: absolute; inset: -16px 0; }
+    }
+    .section-resize:hover::after, .section-resize:focus-visible::after { background: var(--accent); }
+    .section-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    [data-dashboard-section].collapsed > .section-resize { display: none; }
+    body.kiosk-mode .section-resize, body.ham-chromeless .section-resize { display: none; }
+    [data-dashboard-section].section-resizing { user-select: none; }
     #hive-dashboard-root > [data-dashboard-section] { margin-top: var(--sp-6) !important; margin-bottom: var(--sp-6) !important; }
     #hive-dashboard-root { --dash-card-padding: var(--sp-6); --dash-card-inner-padding: var(--sp-6); --dash-card-header-gap: var(--sp-4); --dash-section-header-gap: var(--sp-3); --dash-tile-gap: var(--sp-3); }
     .dash-card { background: var(--surface-1); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); padding: var(--dash-card-padding); box-shadow: var(--shadow-card); }

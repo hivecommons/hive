@@ -253,6 +253,16 @@ func (c *Config) validateAgentOverlay(name string, agent AgentConfig) error {
 	if err := validateAgentVariables(name, agent.Variables); err != nil {
 		return err
 	}
+	// The Quorum pod mode's gate (#27251): an overlay that would put this
+	// agent back into the hive pod is rejected, so the hive keeps booting
+	// with the base config's agent instead of adopting a config the whole-
+	// config gate would refuse. A removed agent's stale overlay is skipped by
+	// the merge, so it is not judged.
+	if !c.IsAgentRemoved(name) {
+		if err := c.ValidateQuorumPodAgent(name, agent); err != nil {
+			return err
+		}
+	}
 	return validateConnections(name, agent.Connections)
 }
 

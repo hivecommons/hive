@@ -256,6 +256,20 @@ shortcuts keep working with a hardware keyboard.
 
 The main dashboard layout is browser-local and display-only. Use the `⠿` grip in each top-level section header to drag a section, or focus the grip and press Space, Up/Down, then Space/Enter to drop; Escape cancels the keyboard move. The working order is auto-saved in `localStorage` as `hive.dashboard.layout`; ACMM-hidden sections keep their slots, feature-disabled sections are excluded, and the sidebar follows the saved order. Section collapse state, hidden sections, and repository card display tweaks are captured with saved layout presets; sidebar jumps temporarily peek collapsed sections open and restore them on the next different jump unless the operator manually keeps the section open. Open the GitHub avatar menu's **Layout** section to save the current working layout as a named preset (default **My layout**), apply/rename/delete up to five saved layouts, export/import a JSON layout, or **Reset layout to default**. Reset asks for confirmation, clears the working layout on this device, and offers a short undo toast. The avatar shows a small dot whenever the working layout differs from the last applied preset or default.
 
+## Resize sections
+
+Each dashboard section has a fixed height and scrolls inside it, so data that arrives, grows, shrinks or fails does not move the rest of the page. Every section starts at a recommended height. While **Governor**, **Tokens** or **Cost** is still loading, a **Loading…** placeholder of the same size holds its place. Collapsed sections, kiosk mode and the popped-out Activity monitor are not held to these heights.
+
+To change a section's height, use the bar on its bottom edge:
+
+- **Mouse or touch:** drag the bar and release it. Escape during the drag puts the old height back.
+- **Keyboard:** Tab to the bar, then press Up to make the section 40px taller or Down to make it 40px shorter.
+- **Reset:** double-click the bar to go back to the recommended height.
+
+Heights stay between 160px and 2400px. They are browser-local, stored per section in `localStorage` as `hive.dashboard.section-heights`, and survive reloads, restarts and upgrades. They are not part of saved layouts, layout export/import or **Reset layout to default**.
+
+**Audit log** has no such bar: its table is already a resizable scroll box with its own saved height, see [Audit Log](#audit-log).
+
 ## Arrange sidebar groups
 
 Each viewer can put the left sidebar's top-level groups (Dashboard, Collaborate, Agents, Resources, Intelligence, Pull requests, Usage, Troubleshooting, Help, Community and Filters) in any order and fold away the ones they rarely open. A group always moves whole: its heading and every link in it move together, no link ever changes group, and the main dashboard sections and agent rows keep their own order.
@@ -623,7 +637,7 @@ Project Inception is branded as powered by Spektacular with a linked header pill
 
 ## Audit Log
 
-The Audit Log viewport defaults to a taller resizable panel. Browser-local height changes are persisted in `localStorage` under `hive.audit.panel.height`; the entry cap/search controls remain in the card header area above the scrollable table. The collapsed **sensitive** badge is actionable: it opens the card, applies the visible **Sensitive only** filter for the same 24-hour window as the badge count, and jumps to the first sensitive row.
+The Audit Log viewport defaults to a taller resizable panel. Browser-local height changes are persisted in `localStorage` under `hive.audit.panel.height`, separately from the [section heights](#resize-sections), which do not apply to this card; the entry cap/search controls remain in the card header area above the scrollable table. The collapsed **sensitive** badge is actionable: it opens the card, applies the visible **Sensitive only** filter for the same 24-hour window as the badge count, and jumps to the first sensitive row.
 
 ## Hive Chat
 

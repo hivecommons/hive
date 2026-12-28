@@ -1,1 +1,0 @@
-- A fleet report recovery lookup that fails now backs off and warns once per fingerprint instead of retrying every cycle, and a suspended GitHub App installation is no longer filed as a hive defect ([#27475](https://github.com/hivecommons/hive/issues/27475)).

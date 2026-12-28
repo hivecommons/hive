@@ -259,6 +259,13 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Meetings.Validate(); err != nil {
 		return err
 	}
+	// The Quorum pod mode's gate over the whole config (#27251): refused
+	// here at boot and on every reload, and again by the save guard on
+	// every write, so nothing that can run a model CLI may share the hive
+	// pod with the token that creates the Quorum Job.
+	if err := c.ValidateQuorumPodGate(); err != nil {
+		return err
+	}
 	if err := c.validateMeetingsGatewayBackend(); err != nil {
 		return err
 	}
