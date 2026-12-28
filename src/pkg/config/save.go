@@ -55,6 +55,14 @@ func (c *Config) validateSaveGuard() error {
 		log.Printf("WARNING: config.Save() blocked — %v", err)
 		return err
 	}
+	// The Quorum pod mode's gate (#27251): while the mode is on, a write that
+	// would put anything that can run a model CLI back into the hive pod is
+	// refused here, with the setting at fault named in the error, instead of
+	// being persisted as a config the next boot would reject.
+	if err := c.ValidateQuorumPodGate(); err != nil {
+		log.Printf("WARNING: config.Save() blocked — %v", err)
+		return err
+	}
 	return nil
 }
 

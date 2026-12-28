@@ -197,6 +197,13 @@ func (s *Server) handleAgentCreate(w http.ResponseWriter, r *http.Request) {
 		s.logger.Info("prompt template saved for new agent", "agent", body.Name, "path", savePath)
 	}
 
+	// The Quorum pod mode's gate (#27251): a new agent that would run in the
+	// hive pod may not be created while the mode is on. Checked before
+	// anything is persisted.
+	if err := s.deps.Config.ValidateQuorumPodAgent(body.Name, agent); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := config.SaveAgentFile(agentsDir, body.Name, agent); err != nil {
 		s.logger.Error("failed to save agent file", "agent", body.Name, "error", err)
 		jsonError(w, "failed to save agent: "+err.Error(), http.StatusInternalServerError)

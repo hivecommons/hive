@@ -1017,6 +1017,15 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// The Quorum pod mode's gate (#27251): while it is on, an agent that
+	// would run in the hive pod may not be saved — every process there can
+	// read the token that creates the Quorum Job. Checked after every field
+	// edit above, like the launch_cmd check, so the save is judged on the
+	// final combination.
+	if err := s.deps.Config.ValidateQuorumPodAgent(name, agentCfg); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	prevAgents := make(map[string]config.AgentConfig, len(s.deps.Config.Agents))
 	for k, v := range s.deps.Config.Agents {

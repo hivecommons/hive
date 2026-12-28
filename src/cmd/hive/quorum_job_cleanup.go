@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/hivecommons/hive/crux/kubejob"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // quorumJobReapAuditAction is the audit-log action of one removed Quorum Job.
@@ -20,10 +21,18 @@ type quorumJobRemover interface {
 var newQuorumJobRemover = func() quorumJobRemover { return &kubejob.Launcher{} }
 
 // startLeftoverQuorumJobRemoval removes, in the background, the Quorum Jobs
-// left in hive's namespace with nothing to manage them (#27251). Quorum pod
-// mode (meetings.quorum.mode) does not exist yet, so it is off at every boot;
-// the change that adds it must not call this when the mode is pod.
-func startLeftoverQuorumJobRemoval(ctx context.Context, audit func(user, action, detail, agent string), logger *slog.Logger) {
+// left in hive's namespace with nothing to manage them (#27251). It runs at
+// every boot with the Quorum pod mode off; with the mode on
+// (meetings.quorum.mode pod, meetings enabled) it must not: the pod start's
+// takeover lists the hive-quorum-* Jobs itself, replaces the stale ones and
+// waits out a live manager's, so reaping here would race that start.
+func startLeftoverQuorumJobRemoval(ctx context.Context, cfg *config.Config, audit func(user, action, detail, agent string), logger *slog.Logger) {
+	if cfg != nil && cfg.Meetings.IsEnabled() && cfg.Meetings.QuorumPodMode() {
+		if logger != nil {
+			logger.Info("[meetings] leftover quorum job removal skipped: the quorum pod mode's start owns the hive-quorum-* jobs")
+		}
+		return
+	}
 	go removeLeftoverQuorumJobs(ctx, newQuorumJobRemover(), audit, logger)
 }
 

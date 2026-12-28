@@ -556,6 +556,33 @@ The hive image carries the pinned Quorum bundle at `/usr/local/lib/quorum/quorum
 
 An image built without the Quorum bundle (the `QUORUM_VERSION` build argument empty) logs that the bundle is missing and leaves meetings unavailable; set `meetings.quorum.binary` to a bundle you installed yourself.
 
+### Quorum in its own pod
+
+By default Quorum runs as a child process in the hive container, so it shares the hive uid, hive's files under `/data` and the pod's network namespace. On a Kubernetes spoke whose agents all run as sandbox Jobs, `meetings.quorum.mode: pod` runs Quorum instead as its own long-lived Job (`hive-quorum-<hive id>`) from hive's own image, and hive talks to it at the pod IP over the same shape of transport as the sandbox copy bridge: a per-Job bearer token, a per-Job Secret holding Quorum's credentials, and an ingress-only NetworkPolicy that admits hive's pod on the Quorum port. Design and decisions: [#27251](https://github.com/hivecommons/hive/issues/27251) (design record in [docs/rfc-27251-quorum-pod.md](../../docs/rfc-27251-quorum-pod.md)).
+
+The mode is opt-in and gated, and applies at boot like the other Quorum settings: turn it on and restart the hive. Hive starts the Quorum pod with a service-account token that can create Jobs, and that token is readable by every process in the hive pod, so the mode is refused — at boot, on every config reload, and on every settings write, with the setting at fault named in the error — while anything that can run a model CLI still runs in the hive pod:
+
+- every enabled agent must resolve to `sandbox.runtime: job` (a paused agent counts, and an agent is checked again when it is enabled);
+- `dashboard.sessions.enabled` must be false (sessions are on by default);
+- `runs.spektacular.hub_executor.enabled` must be false.
+
+`meetings.quorum.listen` and a non-default `meetings.quorum.binary` are also refused in pod mode (the pod's address and pinned command are hive's), as is turning the mode on anywhere but Kubernetes. The mode never falls back to the child process: if the gate, the admission check or the Job fails, meetings are unavailable and the log says why.
+
+Three things knowingly remain, each decided on [#27251](https://github.com/hivecommons/hive/issues/27251):
+
+- **Plain HTTP between hive and the Quorum pod.** The bearer token and meeting content cross the pod network unencrypted, protected by the ingress policy and the token, not by TLS. A NetworkPolicy does nothing on a network plugin that does not enforce it, and it does not encrypt; an operator who needs encryption can use a plugin that encrypts pod traffic. An operator who needs TLS must not turn the mode on.
+- **Quorum's four credentials in a per-Job Secret.** The Discord bot token, Vexa tenant key, transcription token and TTS token reach the pod through a Secret the Job owns, so anyone who can read Secrets in the namespace can read them while the Job exists — turn on encryption at rest. The Secret (and the Job and its policy) go when the Job goes: hive deletes it on shutdown, a restart of hive replaces it, and deleting hive's own pod takes it via the Job's owner reference.
+- **Tool-less CLI turns stay in the hive pod.** The reviewer, advisor, meetings-model and classifier CLIs run with no tools, so a bug in one of them is a remaining risk rather than a gate item.
+
+Before turning the mode on, the operator provides:
+
+1. both admission policies re-applied from `src/deploy/k8s/sandbox-job-admission.yaml` and `src/deploy/k8s/sandbox-job-copy-admission.yaml` — a copy from before the Quorum rules fails the mode's admission probe closed;
+2. the copy Role bound to hive's service account (it grants the `secrets` create verb the pod needs);
+3. the namespace label and annotations the Job admission policy requires;
+4. an egress rule from hive's pod to port 8477 where egress is denied by default, and the egress policy for Quorum itself, selecting the pod by the reserved label `hive.kubestellar.io/role: quorum` (hive never writes an egress rule; the operator owns Quorum's route, so Quorum can have one the hive pod does not).
+
+The gate protects the token only from the moment it holds: an agent that ran in the hive pod earlier could have copied the token, so restart the hive pod after moving the last agent to its Job, and use a short-lived projected token as `sandbox-job-rbac.yaml` describes. The gate checks the configured runtime, not that a backend works in a Job — a run on a real cluster is [#27251](https://github.com/hivecommons/hive/issues/27251)'s last open slice. Scheduling for the pod (`meetings.quorum.pod.resources`, `node_selector`, `tolerations`) is the operator's; the defaults are not measured.
+
 ### Discord
 
 Create a Discord application with a bot, invite it to your server with permission to connect and speak in voice channels, and paste the bot token in **Settings, Meetings** (or set `HIVE_MEETINGS_DISCORD_TOKEN`). Without a token Discord meetings are unavailable.
@@ -593,6 +620,10 @@ Every key has an environment override that wins over `hive.yaml`. The full list 
 | `meetings.enabled` | `false` | Turn meetings on. |
 | `meetings.quorum.binary` | `/usr/local/lib/quorum/quorum.mjs` | Quorum bundle (run through `node`) or executable. |
 | `meetings.quorum.listen` | `127.0.0.1:8765` | Loopback address for Quorum. |
+| `meetings.quorum.mode` | `child` | `child` runs Quorum in the hive container; `pod` runs it as its own Job on a Kubernetes spoke whose agents all run as sandbox Jobs (gated, see [Quorum in its own pod](#quorum-in-its-own-pod)). |
+| `meetings.quorum.pod.resources` | requests 500m CPU / 512Mi, limits 2 CPU / 1Gi | Quorum pod's resource requests and limits when the operator sets neither. Not measured. |
+| `meetings.quorum.pod.node_selector` | none | Node selector passed through to the Quorum pod. |
+| `meetings.quorum.pod.tolerations` | none | Tolerations passed through to the Quorum pod. |
 | `meetings.vexa.url` | none | Vexa gateway base URL. |
 | `meetings.vexa.api_key_file` | `/data/secrets/meetings_vexa_api_key` | Keystore-sealed tenant key file. |
 | `meetings.discord.token_file` | `/data/secrets/meetings_discord_token` | Keystore-sealed Discord bot token file. |
