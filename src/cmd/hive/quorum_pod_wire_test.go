@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/hivecommons/hive/crux/kubejob"
 	"github.com/hivecommons/hive/pkg/config"
@@ -177,26 +177,28 @@ func TestStartLeftoverQuorumJobRemovalSkippedInPodMode(t *testing.T) {
 	}
 	t.Cleanup(func() { newQuorumJobRemover = prev })
 
-	// Pod mode on: the pod start's takeover owns the hive-quorum-* Jobs, so
-	// the boot cleanup must stand down.
-	startLeftoverQuorumJobRemoval(context.Background(), quorumPodWireCfg(), nil, slog.New(slog.DiscardHandler))
-	// Child mode (the default), meetings off and no config still reap: only
-	// the three below may start the remover.
-	child := quorumPodWireCfg()
-	child.Meetings.Quorum.Mode = config.MeetingsQuorumModeChild
-	startLeftoverQuorumJobRemoval(context.Background(), child, nil, slog.New(slog.DiscardHandler))
-	off := quorumPodWireCfg()
-	off.Meetings.Enabled = false
-	startLeftoverQuorumJobRemoval(context.Background(), off, nil, slog.New(slog.DiscardHandler))
-	startLeftoverQuorumJobRemoval(context.Background(), nil, nil, slog.New(slog.DiscardHandler))
-
-	deadline := time.Now().Add(2 * time.Second)
-	for calls.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	// Give a wrongly spawned pod-mode goroutine time to land too.
-	time.Sleep(50 * time.Millisecond)
-	if got := calls.Load(); got != 3 {
-		t.Fatalf("the cleanup must run for every non-pod boot and stand down in pod mode (want 3, got %d)", got)
-	}
+	// synctest.Wait returns once every cleanup goroutine started in the bubble
+	// has finished, so a wrongly spawned pod-mode one is counted too.
+	synctest.Test(t, func(t *testing.T) {
+		logger := slog.New(slog.DiscardHandler)
+		// Pod mode on: the pod start's takeover owns the hive-quorum-* Jobs, so
+		// the boot cleanup must stand down.
+		startLeftoverQuorumJobRemoval(t.Context(), quorumPodWireCfg(), nil, logger)
+		synctest.Wait()
+		if got := calls.Load(); got != 0 {
+			t.Fatalf("the cleanup must stand down in pod mode, got %d removers", got)
+		}
+		// Child mode (the default), meetings off and no config still reap.
+		child := quorumPodWireCfg()
+		child.Meetings.Quorum.Mode = config.MeetingsQuorumModeChild
+		startLeftoverQuorumJobRemoval(t.Context(), child, nil, logger)
+		off := quorumPodWireCfg()
+		off.Meetings.Enabled = false
+		startLeftoverQuorumJobRemoval(t.Context(), off, nil, logger)
+		startLeftoverQuorumJobRemoval(t.Context(), nil, nil, logger)
+		synctest.Wait()
+		if got := calls.Load(); got != 3 {
+			t.Fatalf("the cleanup must run for every non-pod boot, want 3 removers, got %d", got)
+		}
+	})
 }
