@@ -234,6 +234,9 @@ const (
 	// sends for an offer outside its selected scope (the reload race). It is
 	// "not this contributor's work", never a failure.
 	taskDeclinedOutOfScope = "out_of_contributor_scope"
+	// taskDeclinedLocalCapacity is the relay's decline while its quota guard,
+	// the provider's quota refusal or an expired login holds new work.
+	taskDeclinedLocalCapacity = "local_capacity_guard"
 )
 
 // Reasons carried on a repo_scope_ack with accepted:false.
