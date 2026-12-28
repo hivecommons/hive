@@ -17,7 +17,8 @@
 # (#27248), annotate that namespace with
 # hivecommons.dev/sandbox-job-hive-namespace=<hive's namespace> too: hive's
 # requests then come from system:serviceaccount:<that namespace>:<sa>, and
-# the bridge rule below may name that namespace.
+# the bridge rule below may name that namespace. An empty or blank value is
+# treated as absent, exactly as no annotation at all.
 #
 # What it enforces on requests from that service account in that namespace:
 #  - Secrets: only CREATE of an Opaque Secret named hive-kick-*, labelled
@@ -32,7 +33,8 @@
 #    pods (no podSelector: {}, no ipBlock) on TCP 8477 with no endPort. A
 #    from-entry may also carry a namespaceSelector, but only
 #    kubernetes.io/metadata.name equal to the namespace hive runs in — the
-#    annotation above, else this namespace. UPDATE is denied.
+#    annotation above, else this namespace — and nothing else: no
+#    matchExpressions may ride along. UPDATE is denied.
 #  - Jobs: an UPDATE (the resume patch) only of a suspended Job named
 #    hive-kick-* with that label, that sets suspend to false and leaves the
 #    pod template unchanged.
@@ -73,12 +75,14 @@ spec:
         operations: ["UPDATE"]
         resources: ["jobs"]
   variables:
+    - name: annotatedHiveNamespace
+      expression: "has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : ''"
+    - name: hiveNamespace
+      expression: "variables.annotatedHiveNamespace != '' ? variables.annotatedHiveNamespace : namespaceObject.metadata.name"
     - name: hiveUser
-      expression: "'system:serviceaccount:' + (has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : namespaceObject.metadata.name) + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
+      expression: "'system:serviceaccount:' + variables.hiveNamespace + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
     - name: fromHive
       expression: "request.userInfo.username == variables.hiveUser"
-    - name: hiveNamespace
-      expression: "has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : namespaceObject.metadata.name"
     - name: target
       expression: "request.operation == 'DELETE' ? oldObject : object"
     - name: ownedName
@@ -108,7 +112,8 @@ spec:
              (!has(f.namespaceSelector) ||
               (has(f.namespaceSelector.matchLabels) && size(f.namespaceSelector.matchLabels) == 1 &&
                'kubernetes.io/metadata.name' in f.namespaceSelector.matchLabels &&
-               f.namespaceSelector.matchLabels['kubernetes.io/metadata.name'] == variables.hiveNamespace))) &&
+               f.namespaceSelector.matchLabels['kubernetes.io/metadata.name'] == variables.hiveNamespace &&
+               !has(f.namespaceSelector.matchExpressions)))) &&
            has(r.ports) && size(r.ports) > 0 && r.ports.all(p, has(p.port) && p.port == 8477 && !has(p.endPort) && (!has(p.protocol) || p.protocol == 'TCP')))))
       message: "a NetworkPolicy from hive's service account must deny ingress except from labelled pods, in the namespace hive runs in when one is annotated, on TCP 8477, and carry no egress rule"
     - expression: >-

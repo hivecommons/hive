@@ -299,6 +299,11 @@ func TestCopyAdmissionPolicyCEL(t *testing.T) {
 		"an extra label": func(f map[string]any) {
 			f["namespaceSelector"].(map[string]any)["matchLabels"].(map[string]any)["team"] = "x"
 		},
+		"matchExpressions alongside the pinned label": func(f map[string]any) {
+			f["namespaceSelector"].(map[string]any)["matchExpressions"] = []any{map[string]any{
+				"key": "k", "operator": "In", "values": []any{"v"},
+			}}
+		},
 		"no matchLabels": func(f map[string]any) {
 			f["namespaceSelector"] = map[string]any{"matchExpressions": []any{}}
 		},
@@ -320,6 +325,21 @@ func TestCopyAdmissionPolicyCEL(t *testing.T) {
 	allowAllCross := mutate(t, crossPolicy, func(m map[string]any) { specOf(m)["podSelector"] = map[string]any{} })
 	if !admittedIn(t, progs, nsAnn, hive, "CREATE", "networkpolicies", allowAllCross, nil) {
 		t.Error("a request from the Jobs namespace's same-named service account must not be checked")
+	}
+
+	// An empty or blank annotation is treated as absent (#27641 review):
+	// hive is who it always was, and the bridge rule may not name another
+	// namespace — never system:serviceaccount::<sa>, which matches nothing
+	// while the namespace looks covered.
+	blankAnn := map[string]string{"hivecommons.dev/sandbox-job-hive-namespace": " "}
+	if !admittedIn(t, progs, blankAnn, hiveElsewhere, "CREATE", "networkpolicies", crossPolicy, nil) {
+		t.Error("with a blank hive-namespace annotation a request from another namespace's service account must not be checked")
+	}
+	if admittedIn(t, progs, blankAnn, hive, "CREATE", "networkpolicies", crossPolicy, nil) {
+		t.Error("cross-namespace bridge rule with a blank hive-namespace annotation: admitted, want denied")
+	}
+	if !admittedIn(t, progs, blankAnn, hive, "CREATE", "networkpolicies", ingressOnly, nil) {
+		t.Error("a same-namespace policy with a blank hive-namespace annotation: denied, want admitted")
 	}
 
 	// Only hive's own service account is checked: the same allow-all policy

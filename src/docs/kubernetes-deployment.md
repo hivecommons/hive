@@ -123,8 +123,11 @@ For a hive that runs sandboxed kicks as Kubernetes Jobs, a cluster administrator
 `src/deploy/k8s/sandbox-job-admission.yaml` after annotating and labelling the namespace as its
 header describes; hive warns without it, and refuses Job kicks with `job.admission_policy: require`. Kick Jobs can
 also run in a namespace of their own (`agent_sandbox.job.namespace`), which needs the same Role, label and
-annotations there. See
-[Running sandboxed kicks as Kubernetes Jobs](sandbox-isolation.md#running-sandboxed-kicks-as-kubernetes-jobs).
+annotations there plus one the spoke namespace does not need: `hivecommons.dev/sandbox-job-hive-namespace`,
+naming the namespace this hive itself runs in, without which the admission policies identify no request as
+hive's and the pre-kick probe refuses the kick. See
+[Running sandboxed kicks as Kubernetes Jobs](sandbox-isolation.md#running-sandboxed-kicks-as-kubernetes-jobs),
+[Running kick Jobs in their own namespace](sandbox-isolation.md#running-kick-jobs-in-their-own-namespace).
 
 For a hive that runs sandboxed kicks as Kubernetes Jobs, pin the hive image by digest
 (`ghcr.io/hivecommons/hive@sha256:<digest>`) instead of a moving tag such as `:stable`, `:candidate` or `:latest`.

@@ -40,7 +40,9 @@
 #       agent_sandbox.job.namespace points the Jobs at a namespace of their
 #       own (#27248). hive's requests then come from
 #       system:serviceaccount:<that namespace>:<the labelled service account>.
-#       Absent means hive runs in this namespace, as before.
+#       Absent means hive runs in this namespace, as before, and so does an
+#       empty or blank value: the policy treats it as absent rather than
+#       identify hive as system:serviceaccount::<sa>, which matches nothing.
 #
 # Set them BEFORE you apply this policy to a labelled namespace; with no images
 # annotation every kick Job is denied:
@@ -90,8 +92,12 @@ spec:
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["jobs"]
   variables:
+    - name: annotatedHiveNamespace
+      expression: "has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : ''"
+    - name: hiveNamespace
+      expression: "variables.annotatedHiveNamespace != '' ? variables.annotatedHiveNamespace : namespaceObject.metadata.name"
     - name: hiveUser
-      expression: "'system:serviceaccount:' + (has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : namespaceObject.metadata.name) + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
+      expression: "'system:serviceaccount:' + variables.hiveNamespace + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
     - name: fromHive
       expression: "request.userInfo.username == variables.hiveUser"
     - name: notCreate
