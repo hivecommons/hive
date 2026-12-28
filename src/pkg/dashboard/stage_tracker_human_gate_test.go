@@ -17,6 +17,7 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_SETTLING"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_VISIBLE"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_FOLD_QUERY"),
+		jsConstLine(t, html, "STAGE_TRACKER_GATE_FIT_PX"),
 		jsConstBlock(t, html, "STAGE_TRACKER_GATE_VERBS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_ORDER"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_PR_ONLY"),
@@ -38,6 +39,7 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerNeedsHumanOnlyHtml"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbState"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbHtml"),
+		jsFunc(t, html, "stageTrackerHumanGateFitQuery"),
 		jsFunc(t, html, "stageTrackerHumanGateVisible"),
 		jsFunc(t, html, "stageTrackerHumanGateHtml"),
 	}, "\n")
@@ -330,5 +332,24 @@ assert.deepStrictEqual(menuVerbs(row), ['Let hive decide']);
 // the strip tier count, never a throw.
 delete window.matchMedia;
 assert.strictEqual(stageTrackerHumanGateVisible(), STAGE_TRACKER_GATE_VISIBLE);
+
+// Fixed-size sections (hivecommons/hive#27640): the box's stable scrollbar
+// narrows the monitor's rows by its width, so the pill crosses its fit line
+// (STAGE_TRACKER_GATE_FIT_PX) a scrollbar-width early and folds there too —
+// at 1110px boxed the three-verb pill's status segment, the pill's only flex
+// child without a content floor, clipped its icon padding instead
+// (hivecommons/hive#27671).
+globalThis.document = { documentElement: { classList: { contains: (c) => c === 'hive-sec-sized' } },
+  getElementById: () => ({ offsetWidth: 753, clientWidth: 743 }) };
+window.matchMedia = (q) => ({ matches: q === '(max-width: ' + (STAGE_TRACKER_GATE_FIT_PX + 10) + 'px)', addEventListener() {} });
+assert.strictEqual(stageTrackerHumanGateVisible(), 1, 'a boxed row a scrollbar-width over the fit line folds');
+row = stageTrackerRowHtml(three, stages, ctx);
+assert.deepStrictEqual(inlineVerbs(row), ['Approve as-is'], 'the boxed strip tier keeps one verb inline');
+assert.deepStrictEqual(menuVerbs(row), ['Let hive decide', 'Decide…'], 'the rest wait behind the …');
+// Without the boxed layout the same viewport keeps three verbs: only the
+// scrollbar moved the line.
+globalThis.document.documentElement.classList.contains = () => false;
+assert.strictEqual(stageTrackerHumanGateVisible(), STAGE_TRACKER_GATE_VISIBLE, 'an unboxed row at the same width does not fold');
+delete globalThis.document;
 `)
 }

@@ -41752,6 +41752,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_GATE_SETTLING = 'settling…';
     const STAGE_TRACKER_GATE_VISIBLE = 3;
     const STAGE_TRACKER_GATE_FOLD_QUERY = '(max-width: 1100px)';
+    // The strip tier's tightest width at which the three-verb pill still fits
+    // its cell: 1110px, the browser acceptance harness's tightest strip
+    // viewport, where it fits with no room to spare — the status segment is
+    // the pill's only flex child without a content floor (its word span has
+    // overflow: hidden), so a narrower row clips that segment's icon padding
+    // (hivecommons/hive#27671). Fixed-size dashboard sections (#27640)
+    // scroll inside a box whose stable scrollbar narrows the monitor's rows
+    // by its width, so the boxed pill crosses the fit line one scrollbar
+    // earlier and folds there too, the same way the stacked head folds
+    // below 1100px.
+    const STAGE_TRACKER_GATE_FIT_PX = 1110;
     // The phone sheet's title for the folded verbs, before the row's ref.
     const STAGE_TRACKER_GATE_SHEET_TITLE = 'More ways to settle';
     // Reason → verbs (their order on the pill is the labels table below). The same reason
@@ -42092,13 +42103,31 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // How many verbs ride inline: three on the strip tier; one on the
     // stacked head (≤ 1100px, which includes the phone card) so the pill
     // stays one line and leaves the title its room — the rest fold behind
-    // the … menu. Rows re-render when the viewport crosses the breakpoint.
+    // the … menu. Rows re-render when the viewport crosses a breakpoint.
+    // Just above the stacked head the three-verb pill only just fits, and a
+    // fixed-size section's scrollbar (see STAGE_TRACKER_GATE_FIT_PX) puts
+    // the boxed rows over that line a scrollbar-width early, so they fold
+    // too.
+    function stageTrackerHumanGateFitQuery() {
+      let px = STAGE_TRACKER_GATE_FIT_PX;
+      if (typeof document === 'object' && document.documentElement && document.documentElement.classList.contains('hive-sec-sized')) {
+        const section = document.getElementById('activity-monitor-section');
+        const gutter = section ? section.offsetWidth - section.clientWidth : 0;
+        if (gutter > 0) px += gutter;
+      }
+      return '(max-width: ' + px + 'px)';
+    }
     function stageTrackerHumanGateVisible() {
-      return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(STAGE_TRACKER_GATE_FOLD_QUERY).matches ? 1 : STAGE_TRACKER_GATE_VISIBLE;
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return STAGE_TRACKER_GATE_VISIBLE;
+      if (window.matchMedia(STAGE_TRACKER_GATE_FOLD_QUERY).matches) return 1;
+      if (window.matchMedia(stageTrackerHumanGateFitQuery()).matches) return 1;
+      return STAGE_TRACKER_GATE_VISIBLE;
     }
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       const mq = window.matchMedia(STAGE_TRACKER_GATE_FOLD_QUERY);
       if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', () => { if (typeof renderStageTracker === 'function') renderStageTracker(); });
+      const fitMq = window.matchMedia(stageTrackerHumanGateFitQuery());
+      if (fitMq && typeof fitMq.addEventListener === 'function') fitMq.addEventListener('change', () => { if (typeof renderStageTracker === 'function') renderStageTracker(); });
     }
     // Pure: the pill. '' when the row has no gate. The status segment is
     // the decision popover's trigger when the row carries a decision, else
