@@ -27,6 +27,10 @@ const (
 	// without an update before the issue is handed out as "finish this pull
 	// request" work. It is twice the draft-first settle default.
 	unfinishedDraftQuietFor = 30 * time.Minute
+	// forkDraftMaxWithhold is the longest a fork's draft withholds its issue
+	// for a takeover, counted from when the draft was opened. The draft's
+	// author can move updated_at at will, but not this.
+	forkDraftMaxWithhold = 24 * time.Hour
 	// unfinishedDraftRESTCaller tags the one pull request read.
 	unfinishedDraftRESTCaller = "hive:contribute_unfinished_draft"
 	// unfinishedDraftPromptHeading opens the section the assignment prompt
@@ -134,6 +138,7 @@ func unfinishedDraftFactsFromPR(pr *gh.PullRequest) unfinishedDraftFacts {
 		HeadRef:   pr.GetHead().GetRef(),
 		Body:      pr.GetBody(),
 		URL:       pr.GetHTMLURL(),
+		CreatedAt: pr.GetCreatedAt().Time,
 		UpdatedAt: pr.GetUpdatedAt().Time,
 	}
 	for _, label := range pr.Labels {
@@ -196,7 +201,8 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 	}
 	draft := &unfinishedDraft{Number: claim.PRNumber, URL: prURL, Branch: strings.TrimSpace(facts.HeadRef)}
 	if !isUnfinishedTaskDraft(repoFull, facts) {
-		if h.server.draftTakeoverPending(facts.UpdatedAt, now) {
+		// The sweep takes over no draft that is parked for a person.
+		if !hasLabelFold(facts.Labels, config.DefaultNeedsHumanLabel) && h.server.draftTakeoverPending(facts.CreatedAt, facts.UpdatedAt, now) {
 			return draft, unfinishedDraftTakeover, nil
 		}
 		return nil, unfinishedDraftNone, nil
@@ -211,12 +217,15 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 }
 
 // draftTakeoverPending reports whether the hive may still take over a
-// contributor's draft that last moved at movedAt: the longest wait of the
-// adoption clock, plus unfinishedDraftQuietFor for the sweep to stage it and a
-// worker to be given it. After that the issue is handed out again, so a draft
-// the hive never takes over cannot keep its issue from everybody. It is false
-// when the hive takes no draft over.
-func (s *Server) draftTakeoverPending(movedAt, now time.Time) bool {
+// contributor's draft that was opened at createdAt and last moved at movedAt:
+// the longest wait of automerge.DraftAdoption, plus unfinishedDraftQuietFor for
+// the sweep to stage it and a worker to be given it. After that the issue is
+// handed out again, so a draft the hive never takes over cannot keep its issue
+// from everybody. Neither can one that its author keeps moving:
+// forkDraftMaxWithhold, or that window when an operator set longer waits, ends
+// the hold however recent movedAt is. It is false when the hive takes no draft
+// over.
+func (s *Server) draftTakeoverPending(createdAt, movedAt, now time.Time) bool {
 	if s == nil || s.deps == nil || s.deps.Config == nil || movedAt.IsZero() {
 		return false
 	}
@@ -224,8 +233,13 @@ func (s *Server) draftTakeoverPending(movedAt, now time.Time) bool {
 	if !clock.Enabled || !s.deps.Config.Hub.DraftTakeoverEnabled() {
 		return false
 	}
-	wait := max(clock.GraceOnline, clock.AdoptAfterOffline, clock.AdoptAfterUnregistered)
-	return now.Sub(movedAt) < wait+unfinishedDraftQuietFor
+	// A heartbeat extends the offline wait by at most one more window.
+	wait := max(clock.GraceOnline, clock.GraceOffline, 2*clock.AdoptAfterOffline, clock.AdoptAfterUnregistered)
+	window := wait + unfinishedDraftQuietFor
+	if !createdAt.IsZero() && now.Sub(createdAt) >= max(forkDraftMaxWithhold, window) {
+		return false
+	}
+	return now.Sub(movedAt) < window
 }
 
 // unfinishedDraftTakeoverReason is the live-check refusal for an issue whose
