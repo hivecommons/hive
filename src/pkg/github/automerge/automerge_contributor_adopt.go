@@ -1307,6 +1307,19 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		c.info("stage labels: adoption due but blocked by label", "repo", obs.Display, "pr", obs.Number, "label", l)
 		return 0, nil
 	}
+	if l, readable := c.personParkLabel(ctx, obs); !readable {
+		// Who applied the park labels could not be read; adoption cannot be
+		// undone, so this pass adopts nothing and records nothing
+		// (hivecommons/hive#27407).
+		c.info("stage labels: adoption due but the park labels' authors are unreadable; deferred", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA)
+		return 0, nil
+	} else if l != "" {
+		// A `needs-human` or `do-not-merge/*` label a person applied parks
+		// the PR like a hold does, whoever asked for the adoption
+		// (hivecommons/hive#27407); the hive's own parks do not.
+		c.info("stage labels: adoption due but a person parked this PR; not adopting", "repo", obs.Display, "pr", obs.Number, "label", l)
+		return 0, nil
+	}
 	person := personAuthored(obs, policy)
 	if person && !forced {
 		// A person's own PR (hivecommons/hive#15202): no contributor hive
