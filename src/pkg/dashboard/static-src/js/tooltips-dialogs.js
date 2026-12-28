@@ -263,6 +263,7 @@
         case 'ocRemoveSidebarGroup': ocRemoveSidebarGroup(el.dataset.group); break;
         case 'ocToggleSidebarGroup': ocToggleSidebarGroup(el); break;
         case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;
+        case 'ocToggleAgentTreeNode': ocToggleAgentTreeNode(el); break;
         case 'ocClankerAuthorize': ocClankerAuthorize(el); break;
         case 'ocClankerBlock': ocClankerBlock(el); break;
         case 'switchConfigTab': switchConfigTab(el.dataset.tab || el.dataset.arg0); break;

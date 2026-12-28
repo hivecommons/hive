@@ -188,7 +188,7 @@ func (h *ContributeWSHub) RoleBreakdown() map[string]int {
 		role := c.role
 		c.mu.Unlock()
 		if role == "" {
-			role = "task-driven"
+			role = ClankerTaskDrivenRole
 		}
 		breakdown[role]++
 	}

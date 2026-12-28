@@ -6603,6 +6603,17 @@
                       "type": "integer",
                       "description": "Rows whose heartbeat and claim ledger disagree."
                     },
+                    "task_count": {
+                      "type": "integer",
+                      "description": "Number of rows in task_agents."
+                    },
+                    "task_agents": {
+                      "type": "array",
+                      "description": "The live task-driven sessions: relay connections that declared no role and take whatever task is offered, signed in and with a current heartbeat. Each row has the shape of an agents row with an empty role, plus cliBackend and relayVersion when the relay reported them. Listed apart from agents, so count and groups are unchanged by them. The status payload's clankerTaskAgents carries the same rows.",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
                     "groups": {
                       "type": "array",
                       "description": "One entry per role and login, with the number of rows agents carries for it.",

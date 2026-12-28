@@ -35,6 +35,14 @@ function extractConst(text, name) {
   return m[0];
 }
 
+// The "All agents" tree helpers (#27652) the shipped ocUpdateSidebarAgents
+// builds its sections with: one marked block of constants and functions.
+function agentTreeHelpers(text) {
+  const m = text.match(/\/\/ agent tree helpers begin\n([\s\S]*?)\/\/ agent tree helpers end/);
+  assert.ok(m, 'agent tree helpers not found');
+  return m[1];
+}
+
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -51,6 +59,7 @@ const FUNCS = [
   'clankerRosterClock', 'clankerRosterAge', 'clankerRosterFreshness', 'ocPollClankerRoster',
   'ocTickClankerRosterFreshness', 'ocStartClankerRosterPoll', '_clankerItemMetaHTML', '_clankerInstanceMetaHTML',
   '_clankerGroupKey', '_clankerSinceMs', '_clankerRowGroups', '_clankerItemsText', '_sidebarClankerAgents',
+  'clankerRosterTaskAgents', '_sidebarClankerTaskAgents',
   '_sidebarUnregisteredClankerRoles', '_clankerPersistKey', '_clankerDomKey', '_clankerSafeURL',
   '_clankerActiveItemURL', '_clankerActiveItemHTML', '_clankerInstanceHTML', '_sidebarDoctors',
   // The shipped ocUpdateSidebarAgents also renders the governor's cadence
@@ -121,6 +130,7 @@ function page(options) {
   vm.runInNewContext(['let _drainRowsDrained = false;'].concat(
     CONSTS.map(n => extractConst(html, n)),
     FUNCS.map(n => extractFunction(html, n)),
+    agentTreeHelpers(html),
     'const OC_NAV_AVATAR_PX = 18;',
     'this.api = { state: _clankerRoster, poll: ocPollClankerRoster, tick: ocTickClankerRosterFreshness, start: ocStartClankerRosterPoll,' +
     ' freshness: clankerRosterFreshness, clockOf: clankerRosterClock, age: clankerRosterAge, nowMs: clankerRosterNowMs,' +
