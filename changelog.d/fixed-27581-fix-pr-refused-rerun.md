@@ -1,1 +1,0 @@
-- A fix task now says that a `gh` refusal to re-run CI is final, and no longer asks for another PR comment when one already names the run.
