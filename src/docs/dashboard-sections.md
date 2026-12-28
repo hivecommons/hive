@@ -28,6 +28,16 @@ The tracker’s gold pill counts default-view **rows** (issues, except folded re
 
 Initial or unknown counts and route/filter redraws do not animate. After reconnection, feedback describes only the observed net numeric change, not whether an item was merged, closed or otherwise removed.
 
+### Section sizes and staying in place
+
+Every section is a box of a fixed height, and what it holds scrolls inside the box. Data loading, growing, shrinking or failing therefore never changes the height of the page, so the page does not move while you read it. A section that is still loading shows an empty placeholder of the same size.
+
+Each section has a recommended height, and the Hive activity monitor takes the height of the window. To change one, drag the bar on the section's bottom edge. With the keyboard, move to the bar with Tab and press the Down or Up arrow (hold Shift for bigger steps); Home is the smallest size. Double-click the bar, or press Enter on it, to return to the recommended height. Sizes are kept in this browser across reloads, restarts and upgrades, and **Reset layout** clears them. A collapsed section keeps its header-only height.
+
+A reload for any reason (the browser's own, a hive restart, a new version) returns to the same scroll position, the same place inside each section, and the same row in the Hive activity monitor. While the hive is restarting or still catching up, the dashboard keeps what it last showed and the connection chip reads **hive is starting**.
+
+For contributors: the scroller of a section is the section element itself (`#<section-id>[data-dashboard-section]`, for example `#activity-monitor-section`). To bring something inside a section into view, call `scrollIntoView()` on it; it scrolls the section and the page. A menu or popover that must not be clipped by the box is positioned `fixed` from `getBoundingClientRect()`, as the row menu is. Preferences of this kind are stored through `hivePrefs` (`static-src/js/dashboard-prefs.js`).
+
 ## Words used on this page
 
 These words have a special meaning in Hive. Each entry explains them again the first time it uses them.

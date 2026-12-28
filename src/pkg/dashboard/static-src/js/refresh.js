@@ -496,10 +496,14 @@
     // How far below the navbar to look for the block, nearest first.
     const DASHBOARD_BLOCK_PROBE_PX = [28, 120, 240];
     const DASHBOARD_BLOCK_PROBE_X_PX = 400;
-    function dashboardBlockAnchor(section) {
+    // fromY (optional) is the viewport y to look down from; the default is
+    // the bottom of the navbar. A fixed-size section passes the top of its
+    // own box (js/section-size.js).
+    function dashboardBlockAnchor(section, fromY) {
       if (!section || typeof document.elementFromPoint !== 'function') return null;
       const bar = document.getElementById('oc-topbar');
-      const from = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const navBottom = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+      const from = Number.isFinite(fromY) ? Math.max(fromY, navBottom) : navBottom;
       const sr = section.getBoundingClientRect();
       const x = sr.left + Math.min(sr.width / 2, DASHBOARD_BLOCK_PROBE_X_PX);
       for (let p = 0; p < DASHBOARD_BLOCK_PROBE_PX.length; p++) {
@@ -599,6 +603,24 @@
       // Row anchoring (#24050) is unaffected: an in-section refresh never holds
       // a navigation, so it still restores against the keyed row below.
       if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
+      // A reload is still on its way back to the stored place (js/page-place.js).
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return;
+      // Fixed-size sections (js/section-size.js): what moves inside a section
+      // is put back by scrolling that section (the view pin for the tracker,
+      // the section's own block anchor for the rest), and the window is only
+      // scrolled when the section's box itself moved, which is all that can
+      // still move it: a notice appearing above the sections.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) {
+        if (typeof hamViewPinActive === 'function' && hamViewPinActive()) hamViewPinApply();
+        if (anchor.el && anchor.el.isConnected && anchor.el.getClientRects().length) {
+          if (typeof sectionAnchorApply === 'function') sectionAnchorApply(anchor.el);
+          const delta = anchor.el.getBoundingClientRect().top - anchor.top;
+          if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+        } else if (Math.abs(window.scrollY - anchor.scrollY) >= 1) {
+          window.scrollTo(0, anchor.scrollY);
+        }
+        return;
+      }
       // A tracker row is on screen: the view pin (tracker-view-pin.js) is the
       // one owner of the scroll position. It holds the row against its own
       // remembered target, so applying this anchor too would count the same
@@ -706,8 +728,55 @@
       updateACMMChecklist(acmmChecklistLevel);
     });
 
+    // ── Hive restarting or still starting ─────────────────────────────
+    // The frame says when the hive is still starting
+    // (dashboardFrameStillStarting above, #27643): /api/status answers
+    // {"status":"initializing"} until its first evaluation, and then carries
+    // restartRefresh for as long as it serves the snapshot it restored from
+    // disk. That is remembered here between frames, with a dropped event
+    // stream, for what is not drawn from a status frame: the tracker's own
+    // poll (tracker-filter-fetch.js), the reload place (page-place.js) and
+    // the connection chip (hivecommons/hive#27640).
+    let _hiveInitializing = false;
+    let _hiveStreamDown = false;
+    // Pure: true while the hive is restarting or has not caught up yet.
+    function hiveWarmingState(initializing, streamDown, status) {
+      return !!initializing || !!streamDown || dashboardFrameStillStarting(status);
+    }
+    // Pure: a status frame carries its timestamp and sequence; anything
+    // without either, and without the lists every frame has, is not one.
+    function dashboardLooksLikeStatus(data) {
+      return !!data && typeof data === 'object' && (data.timestamp != null || data.statusSeq != null || Array.isArray(data.agents) || Array.isArray(data.repos));
+    }
+    function hiveWarmingUp() { return hiveWarmingState(_hiveInitializing, _hiveStreamDown, window._lastStatus); }
+    function hiveNoteStream(down) {
+      if (_hiveStreamDown === !!down) return;
+      _hiveStreamDown = !!down;
+      // A stream that dropped may be a hive going down: what state it comes
+      // back in is not known until it sends a status frame (render clears it).
+      if (down) _hiveInitializing = true;
+      hiveWarmingPaint();
+    }
+    // The connection chip says what the reader is looking at.
+    function hiveWarmingPaint() {
+      const conn = document.getElementById('conn');
+      if (!conn || _hiveStreamDown) return;
+      const starting = hiveWarmingUp();
+      const want = starting ? 'hive is starting' : 'live';
+      if (conn.getAttribute('data-conn-state') === want) return;
+      conn.setAttribute('data-conn-state', want);
+      conn.className = 'connection live';
+      conn.innerHTML = '<span class="dot-live">●</span> ' + want;
+      conn.title = starting ? 'The hive restarted and is still loading its data. The dashboard keeps showing what it had until the hive has caught up.' : '';
+    }
+
     function render(data) {
+      if (data && data.status === 'initializing') { _hiveInitializing = true; hiveWarmingPaint(); }
       if (!data || data.error || data.status === 'initializing') return;
+      // Not a status frame at all (an empty body from a gateway or a hive
+      // that is half up): drawing it would empty every section.
+      if (!dashboardLooksLikeStatus(data)) return;
+      _hiveInitializing = false;
       // ── Stale-snapshot guard (#4348) ──────────────────────────────────
       // Status payloads arrive from several racing sources (SSE pushes,
       // periodic refetches, post-action refreshStatus calls). Two drops:
@@ -757,6 +826,7 @@
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
       window._lastStatus = data;
       applyDashboardFeatureVisibility();
+      hiveWarmingPaint();
       // Getting-started gate and experience layer ride every status frame, so
       // a step finishing opens the dashboard without a reload and an ACMM
       // change re-resolves sections on the same tick.
@@ -867,16 +937,24 @@
               // Instant behavior (no animation on load), but still routed
               // through the settle loop: first-load layout shifts the most
               // (deferred sections, images, async fetches all land late).
+              // With fixed-size sections page-place.js keeps the place.
+              if (typeof dashboardPlaceOwns === 'function' && dashboardPlaceOwns()) return;
               if (typeof hamReloadPlaceOwns !== 'function' || !hamReloadPlaceOwns()) ocScrollToAgentDetail('instant');
             }
           });
         } else {
           // A reload that returns to the reader's place keeps that place
-          // (tracker-reload-place.js): the section they were in is only made
+          // (page-place.js with fixed-size sections, tracker-reload-place.js
+          // without): the section they were in is only made
           // active, and it wins over the section in the address, which is
           // the last section clicked in the sidebar, not where they were.
           const savedSection = (typeof hamReloadPlaceSection === 'function' && hamReloadPlaceSection()) || _ocSectionFromHash();
-          if (savedSection) {
+          if (typeof dashboardPlaceOwns === 'function' && dashboardPlaceOwns()) {
+            // Fixed-size sections: page-place.js holds the place, and the
+            // section it is anchored on is the one to make active.
+            const placedSection = dashboardPlaceSection() || savedSection;
+            if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
+          } else if (savedSection) {
             _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
           }
         }

@@ -1370,7 +1370,9 @@
       const card = (snap.key && grid) ? grid.querySelector(`.agent-card[data-agent="${agentCssEscape(snap.key)}"]`) : null;
       if (card && card.getClientRects().length) {
         const delta = card.getBoundingClientRect().top - snap.top;
-        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) window.scrollBy(0, delta);
+        // In a fixed-size section the cards scroll inside the section's box,
+        // not with the page (js/section-size.js).
+        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(card, delta); else window.scrollBy(0, delta); }
       } else if (window.scrollY !== snap.scrollY) {
         window.scrollTo(snap.scrollX, snap.scrollY);
       }
