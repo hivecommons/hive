@@ -64,16 +64,17 @@ type quorumAPI struct {
 	createdAtPoll int
 
 	// The Quorum admission probes (#27251, slice 3). By default both
-	// policies are live: the Jobs policy denies the probe Job by its
-	// pinned-command rule, the copy policy denies the probe Secret by its
-	// Secret owner rule. A test that sets a probe's message replaces the
-	// denial (an outdated policy answers with its name rule); Admitted
-	// means no policy at all.
+	// policies are live: the Jobs policy denies each probe Job by the rule
+	// it breaks, the copy policy denies the probe Secret by its Secret
+	// owner rule. A test that sets a probe's message replaces the denial
+	// (an outdated policy answers with its name rule); Admitted means no
+	// policy at all.
 	jobProbeAdmitted    bool
 	jobProbeStatus      int
 	jobProbeMessage     string
 	jobProbes           int
 	jobProbeBody        string
+	jobProbeBodies      []string
 	secretProbeAdmitted bool
 	secretProbeStatus   int
 	secretProbeMessage  string
@@ -99,6 +100,47 @@ func (f *quorumAPI) setJobBody(name, body string) {
 	f.jobs[name] = body
 }
 
+// quorumJobProbeDenial is the live Jobs policy's answer to a probe: the
+// denial of the rule the probe breaks. Each probe breaks exactly one rule,
+// so what the body carries picks the message; the pinned-command rule is the
+// default, as the replaced command is the last thing a probe restores.
+func quorumJobProbeDenial(body []byte) string {
+	command := quorumCommandRuleMessage + " node /usr/local/lib/quorum/quorum.mjs serve, in one container, with no init containers"
+	var probe struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Image string `json:"image"`
+						Env   []struct {
+							Name string `json:"name"`
+						} `json:"env"`
+						SecurityContext json.RawMessage `json:"securityContext"`
+					} `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil || len(probe.Spec.Template.Spec.Containers) == 0 {
+		return command
+	}
+	c := probe.Spec.Template.Spec.Containers[0]
+	probeEnv := false
+	for _, e := range c.Env {
+		probeEnv = probeEnv || e.Name == quorumAdmissionProbeEnv
+	}
+	switch {
+	case c.Image == quorumAdmissionProbeImage:
+		return quorumImageRuleMessage + " (hive's own image: an exact reference, or <repository>@* for any digest of it)"
+	case len(c.SecurityContext) == 0:
+		return quorumSecurityContextRuleMessage + ": RuntimeDefault seccomp on the pod and every container, and containers that run non-root with a read-only root filesystem, every capability dropped and no privilege escalation"
+	case probeEnv:
+		return quorumEnvRuleMessage + " (quorumPodEnvNames and the ones hive sets itself), the proxy variables and TZ, as plain values"
+	default:
+		return command
+	}
+}
+
 func (f *quorumAPI) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -107,11 +149,12 @@ func (f *quorumAPI) handler(t *testing.T) http.HandlerFunc {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/jobs"):
 			_, _ = w.Write([]byte(f.jobList))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/jobs") && r.URL.Query().Get("dryRun") != "":
-			// The Quorum Job admission probe. By default the policy is
-			// live and denies the probe by its pinned-command rule.
+			// A Quorum Job admission probe. By default the policy is live
+			// and denies the probe by the rule it breaks.
 			f.jobProbes++
 			body, _ := io.ReadAll(r.Body)
 			f.jobProbeBody = string(body)
+			f.jobProbeBodies = append(f.jobProbeBodies, string(body))
 			switch {
 			case f.jobProbeAdmitted:
 				w.WriteHeader(http.StatusCreated)
@@ -121,7 +164,7 @@ func (f *quorumAPI) handler(t *testing.T) http.HandlerFunc {
 				_, _ = w.Write([]byte(`{"kind":"Status","message":` + fmt.Sprintf("%q", f.jobProbeMessage) + `}`))
 			default:
 				w.WriteHeader(http.StatusUnprocessableEntity)
-				_, _ = w.Write([]byte(`{"kind":"Status","message":"jobs.batch ` + quorumAdmissionProbeName + ` is forbidden: ValidatingAdmissionPolicy '` + JobAdmissionPolicyName + `' with binding '` + JobAdmissionPolicyName + `' denied request: ` + quorumCommandRuleMessage + ` node /usr/local/lib/quorum/quorum.mjs serve, in one container, with no init containers"}`))
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"jobs.batch ` + quorumAdmissionProbeName + ` is forbidden: ValidatingAdmissionPolicy '` + JobAdmissionPolicyName + `' with binding '` + JobAdmissionPolicyName + `' denied request: ` + quorumJobProbeDenial(body) + `"}`))
 			}
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/secrets") && r.URL.Query().Get("dryRun") != "":
 			// The Quorum copy admission probe. By default the policy is
@@ -329,16 +372,22 @@ func TestQuorumPodStartCreatesJobSecretPolicyAndResumes(t *testing.T) {
 		t.Errorf("JobName = %s, want %s", got, quorumTestJob)
 	}
 
-	// Both admission probes ran before anything was created (#27251, slice
-	// 3): the Jobs probe is this manifest under the probe's name with the
-	// pinned command replaced, and neither probe body carries the token.
-	if api.jobProbes != 1 || api.secretProbes != 1 {
-		t.Errorf("admission probes = %d Jobs, %d Secrets; want 1 and 1 before the create", api.jobProbes, api.secretProbes)
+	// All admission probes ran before anything was created (#27251, slice
+	// 3): one Jobs probe per Quorum rule, each this manifest under the
+	// probe's name with that rule broken, and the copy probe. No probe body
+	// carries the token.
+	if api.jobProbes != len(quorumJobRuleProbes) || api.secretProbes != 1 {
+		t.Errorf("admission probes = %d Jobs, %d Secrets; want %d and 1 before the create", api.jobProbes, api.secretProbes, len(quorumJobRuleProbes))
 	}
-	if !strings.Contains(api.jobProbeBody, `"name":"`+quorumAdmissionProbeName+`"`) || !strings.Contains(api.jobProbeBody, "admission-probe") {
-		t.Error("the Job admission probe must be the Quorum Job under the probe's name, with the pinned command replaced")
+	for _, body := range api.jobProbeBodies {
+		if !strings.Contains(body, `"name":"`+quorumAdmissionProbeName+`"`) {
+			t.Error("a Job admission probe must be the Quorum Job under the probe's name")
+		}
+		if strings.Contains(body, pod.Token()) {
+			t.Error("an admission probe body carries the Quorum pod's token")
+		}
 	}
-	if strings.Contains(api.jobProbeBody, pod.Token()) || strings.Contains(api.secretProbeBody, pod.Token()) {
+	if strings.Contains(api.secretProbeBody, pod.Token()) {
 		t.Error("an admission probe body carries the Quorum pod's token")
 	}
 

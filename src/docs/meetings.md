@@ -580,7 +580,7 @@ Before turning the mode on, the operator provides:
 
 1. both admission policies re-applied from `src/deploy/k8s/sandbox-job-admission.yaml` and `src/deploy/k8s/sandbox-job-copy-admission.yaml` — a copy from before the Quorum rules fails the mode's admission probe closed;
 2. the copy Role bound to hive's service account (it grants the `secrets` create verb the pod needs);
-3. the namespace label and annotations the Job admission policy requires;
+3. the namespace label and annotations the Job admission policy requires — including `hivecommons.dev/sandbox-job-quorum-image`, which must name hive's own image (an exact digest reference, or `<repository>@*` for any digest of the repository); without it every Quorum Job is denied, so update it when hive's image digest changes;
 4. an egress rule from hive's pod to port 8477 where egress is denied by default, and the egress policy for Quorum itself, selecting the pod by the reserved label `hive.kubestellar.io/role: quorum` (hive never writes an egress rule; the operator owns Quorum's route, so Quorum can have one the hive pod does not).
 
 The gate protects the token only from the moment it holds: an agent that ran in the hive pod earlier could have copied the token, so restart the hive pod after moving the last agent to its Job, and use a short-lived projected token as `sandbox-job-rbac.yaml` describes. The gate checks the configured runtime, not that a backend works in a Job — a run on a real cluster is [#27251](https://github.com/hivecommons/hive/issues/27251)'s last open slice. Scheduling for the pod (`meetings.quorum.pod.resources`, `node_selector`, `tolerations`) is the operator's; the defaults are not measured.
