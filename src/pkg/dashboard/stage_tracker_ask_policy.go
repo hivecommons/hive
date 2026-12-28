@@ -71,6 +71,10 @@ type StageTrackerOutcome struct {
 	// (they are missing, stale or another head's): the chevron reads
 	// "checking" and the row offers no approval.
 	Checking bool `json:"checking,omitempty"`
+	// Unproven is true on a row that asks ahead of readiness (a security
+	// flag, a trust hold) while the checks on the current head are not known
+	// to be green: the row asks, and its chevron never reads "passed".
+	Unproven bool `json:"unproven,omitempty"`
 	// RunApproval is true when approving allows a workflow run only.
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary marks the one ask kept until the per-point check of requested
@@ -190,7 +194,11 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			// be green. An ask the rule itself makes ahead of readiness (a
 			// security flag, a trust hold) stays, without the word "passed".
 			stageTrackerWithholdPassed(it.Simple, ci, stageTrackerHeadCI(resp.Items, prs, key, *it), o.Asks())
-			it.Simple.Outcome.Checking = ci == askpolicy.CIUnknown
+			it.Simple.Outcome.Checking, it.Simple.Outcome.Unproven = ci == askpolicy.CIUnknown, o.Asks()
+			if !o.Asks() {
+				// The row said a person was owed; say what the hive is doing.
+				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
+			}
 		} else if !o.Asks() && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) && stageTrackerStillParked(*it) {
 			// The rule says nobody is asked, and the item is still parked on
 			// GitHub: no lane touches it until a person lifts the park. The

@@ -98,7 +98,7 @@
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (o.checking) said = 'checking';
-      else if (o.state === 'asks' && state.stage === 'Review' && state.needs_decision) said = 'passed';
+      else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
       const hover = o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];

@@ -5,6 +5,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 )
 
 // The "Let hive decide" dialog and the row are built from one answer
@@ -72,4 +73,56 @@ func (s *Server) delegatedPlanFromOutcome(repoFull string, number int, itemType 
 		Consequences: []string{},
 		Alternatives: []StageTrackerDecisionOption{},
 	}
+}
+
+// delegatedDecideRefusal is why "Let hive decide" is not run on an item: the
+// one rule does not ask a person about it, so there is nothing to decide. The
+// sentence is the preview's, naming the step the hive is on.
+func (s *Server) delegatedDecideRefusal(repoFull string, number int, itemType string) (string, bool) {
+	plan := s.delegatedPlanFromOutcome(repoFull, number, itemType)
+	if plan == nil {
+		return "", false
+	}
+	return plan.Summary, true
+}
+
+// plain is the plan as the dialog shows it: every sentence names people by
+// their bare login, never with an at-mention (hivecommons/hive#27736). It
+// returns a copy, so a cached plan is never written to.
+func (p *delegatedDecisionPlan) plain() delegatedDecisionPlan {
+	out := *p
+	strip := askpolicy.PlainLogins
+	each := func(in []string) []string {
+		if in == nil {
+			return nil
+		}
+		lines := make([]string, len(in))
+		for i, line := range in {
+			lines[i] = strip(line)
+		}
+		return lines
+	}
+	out.Summary, out.Why, out.Primary, out.Rationale = strip(p.Summary), strip(p.Why), strip(p.Primary), strip(p.Rationale)
+	out.RulePlain, out.Unchecked, out.SentinelFinding = strip(p.RulePlain), strip(p.Unchecked), strip(p.SentinelFinding)
+	out.Consequences, out.Notes = each(p.Consequences), each(p.Notes)
+	if p.Ladder != nil {
+		ladder := *p.Ladder
+		ladder.Decision, ladder.Reason, ladder.RuledOut = strip(ladder.Decision), strip(ladder.Reason), each(ladder.RuledOut)
+		out.Ladder = &ladder
+	}
+	if p.Saw != nil {
+		out.Saw = make([]delegatedecision.Fact, len(p.Saw))
+		for i, fact := range p.Saw {
+			fact.Value = strip(fact.Value)
+			out.Saw[i] = fact
+		}
+	}
+	if p.WhyNot != nil {
+		out.WhyNot = make([]delegatedecision.WhyNot, len(p.WhyNot))
+		for i, why := range p.WhyNot {
+			why.Because = strip(why.Because)
+			out.WhyNot[i] = why
+		}
+	}
+	return out
 }

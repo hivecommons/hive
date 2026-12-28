@@ -152,7 +152,8 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	// nothing for the hive to decide, and the dialog says what the hive is
 	// doing instead of proposing a decision of its own.
 	if plan := s.delegatedPlanFromOutcome(repoFull, number, itemType); plan != nil {
-		jsonResponse(w, plan)
+		out := plan.plain()
+		jsonResponse(w, &out)
 		return
 	}
 	// The gather must outlive a request whose budget runs out, so it never
@@ -242,7 +243,7 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	// pointer. The projection has its own, much shorter cache
 	// (delegatedActorsCacheTTL) because it must reflect a review that landed
 	// seconds ago, yet the prefetch and the click that follows share it.
-	out := *plan
+	out := plan.plain()
 	out.Clankers = s.delegatedActorsCached(repoFull, number, time.Now())
 	jsonResponse(w, &out)
 }
