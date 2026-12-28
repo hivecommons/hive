@@ -1271,7 +1271,7 @@ Hard rules:
   - Then run gh pr ready <n> --repo <owner/repo>, write nothing to the Outcome
     file and stop.
   - Use not_writable only when a change to the branch is still missing, or when
-    GitHub refuses one of these two commands. Name that command in the sentence.
+    one of these two commands is refused. Name that command in the sentence.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
