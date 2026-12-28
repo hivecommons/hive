@@ -11,7 +11,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
-	"github.com/hivecommons/hive/pkg/blocker"
+	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 )
 
 // A block the hive lifts by taking the step itself
@@ -56,23 +56,25 @@ const blockedOwnerStepPRReads = 3
 
 // blockedOwnerStepsTaken bounds the loop: the steps the sweep has taken for
 // one issue on one target (a head, a branch, a reason), so a worker
-// re-blocking with the same report, or a pass after a failed label removal,
-// does not take the same step on the same target twice in this process. A
-// new head, branch or reason re-arms it. Package-level like the sweep's
-// other memories: the hive rebuilds its client on App credential changes.
+// re-blocking with the same report does not take the same step on the same
+// target twice in this process. A new head, branch or reason re-arms it. A
+// step whose label removal failed is not remembered: the next pass repeats
+// it, bounded by the step's own path, and lifts the block. Package-level like
+// the sweep's other memories: the hive rebuilds its client on App credential
+// changes.
 var blockedOwnerStepsTaken sync.Map // "repo#issue|step|target" -> time.Time
 
-func blockedOwnerStepKey(repo string, number int, step blocker.HiveStep, target string) string {
+func blockedOwnerStepKey(repo string, number int, step itemblocker.HiveStep, target string) string {
 	return strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number) + "|" + string(step) + "|" + strings.ToLower(strings.TrimSpace(target))
 }
 
 // rememberBlockedOwnerStep records a taken step for the bound above.
-func rememberBlockedOwnerStep(repo string, number int, step blocker.HiveStep, target string) {
+func rememberBlockedOwnerStep(repo string, number int, step itemblocker.HiveStep, target string) {
 	blockedOwnerStepsTaken.Store(blockedOwnerStepKey(repo, number, step, target), time.Now())
 }
 
 // blockedOwnerStepWasTaken reports the bound's answer for this target.
-func blockedOwnerStepWasTaken(repo string, number int, step blocker.HiveStep, target string) bool {
+func blockedOwnerStepWasTaken(repo string, number int, step itemblocker.HiveStep, target string) bool {
 	_, seen := blockedOwnerStepsTaken.Load(blockedOwnerStepKey(repo, number, step, target))
 	return seen
 }
@@ -90,13 +92,13 @@ func resetBlockedOwnerStepsForTest() {
 // issue's comments wins (the structured ask); without one, the reason's own
 // phrasing is read (blocker.HiveStepFor). ok is false when the report names
 // no step of the hive's, or names a person-only thing.
-func blockedOwnerStepFor(reason string, bodies []string) (step blocker.HiveStep, args map[string]string, ok bool) {
+func blockedOwnerStepFor(reason string, bodies []string) (step itemblocker.HiveStep, args map[string]string, ok bool) {
 	for i := len(bodies) - 1; i >= 0; i-- {
-		if s, a, found := blocker.ParseStepRequest(bodies[i]); found {
+		if s, a, found := itemblocker.ParseStepRequest(bodies[i]); found {
 			return s, a, true
 		}
 	}
-	s, found := blocker.HiveStepFor(reason)
+	s, found := itemblocker.HiveStepFor(reason)
 	return s, nil, found
 }
 
@@ -120,7 +122,7 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 	taken := false
 	what := ""
 	switch step {
-	case blocker.HiveStepRerunCI, blocker.HiveStepRebase:
+	case itemblocker.HiveStepRerunCI, itemblocker.HiveStepRebase:
 		// The step is on the issue's covering pull request: resolve that
 		// first. Without one there is nothing to re-run or update, so the
 		// block keeps today's handling.
@@ -134,7 +136,7 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 		if blockedOwnerStepWasTaken(t.repo, t.number, step, target) {
 			return false
 		}
-		if step == blocker.HiveStepRerunCI {
+		if step == itemblocker.HiveStepRerunCI {
 			out, err := c.RerunNoChangeHead(ctx, t.repo, number, headSHA, author, blockedOwnerStepRerunMaxPerHead)
 			if err != nil {
 				logger.Warn("blocked sweep: owner-action re-run failed; keeping the block",
@@ -177,7 +179,7 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 			}
 			taken, what = true, fmt.Sprintf("#%d was updated from its base branch by the hive itself", number)
 		}
-	case blocker.HiveStepOpenPRFromBranch:
+	case itemblocker.HiveStepOpenPRFromBranch:
 		branch := ""
 		if args != nil {
 			branch = strings.TrimSpace(args["branch"])
@@ -206,11 +208,11 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 		target = branch
 		taken = true
 		what = fmt.Sprintf("the hive opened #%d from branch `%s` itself", out.Number, branch)
-	case blocker.HiveStepRedispatch:
+	case itemblocker.HiveStepRedispatch:
 		// The step is the re-offer itself: lifting `blocked` returns the
 		// issue to the queue, where the claim machinery offers it to a
 		// worker — the next one may have the permission this one lacked.
-		target = blocker.NormalizeReason(reason)
+		target = itemblocker.NormalizeReason(reason)
 		if blockedOwnerStepWasTaken(t.repo, t.number, step, target) {
 			return false
 		}
@@ -221,13 +223,15 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 	if !taken {
 		return false
 	}
-	rememberBlockedOwnerStep(t.repo, t.number, step, target)
 	if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock after an owner-action step failed",
 			"repo", t.repo, "issue", t.number, "step", string(step), "error", err)
 		return false
 	}
+	// Remembered only once the block is off: a pass after a failed label
+	// removal must still be able to lift it.
+	rememberBlockedOwnerStep(t.repo, t.number, step, target)
 	c.forgetBlockedOwner(t.repo, t.number)
 	note := blockedUnblockedMarker + "\nUnblocked: " + what +
 		". A worker reported this as needing a person (\"" + cleanBlockedOwnerReason(reason) +

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/blocker"
+	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -36,6 +36,8 @@ type ownerStepServer struct {
 	timeline string
 	// issue is what GET the issue itself answers (the title).
 	issue string
+	// failUnblocks is how many removals of `blocked` are refused first.
+	failUnblocks int
 	// noPR, when set, answers 404 on the covering PR read.
 	noPR bool
 }
@@ -64,6 +66,17 @@ func (s *ownerStepServer) start(t *testing.T) *httptest.Server {
 			s.mu.Unlock()
 			_, _ = io.WriteString(w, `{"id":9}`)
 		case r.Method == http.MethodDelete && r.URL.Path == "/repos/org/repo/issues/5/labels/blocked":
+			s.mu.Lock()
+			refuse := s.failUnblocks > 0
+			if refuse {
+				s.failUnblocks--
+			}
+			s.mu.Unlock()
+			if refuse {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, `{"message":"Validation Failed"}`)
+				return
+			}
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/9":
 			if s.noPR {
@@ -171,6 +184,28 @@ func TestTakeBlockedOwnerStepRerunsCI(t *testing.T) {
 	}
 }
 
+// A failed label removal does not strand the block: the next pass lifts it,
+// without re-running the jobs a second time.
+func TestTakeBlockedOwnerStepLiftsAfterFailedLabelRemoval(t *testing.T) {
+	s := &ownerStepServer{runs: failedRunListing, timeline: coveringPRTimeline, failUnblocks: 1}
+	c := newOwnerStepClient(t, s.start(t))
+	res := BlockedIssueResult{}
+	take := func() bool {
+		return c.takeBlockedOwnerStep(context.Background(),
+			blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
+			"a maintainer must rerun ci on GitHub", nil, &res, nil)
+	}
+	if take() || res.Errors != 1 || res.OwnerSteps != 0 {
+		t.Fatalf("first pass: res = %+v, want the failed removal reported and no step counted", res)
+	}
+	if !take() || res.OwnerSteps != 1 {
+		t.Fatalf("second pass: res = %+v, want the block lifted", res)
+	}
+	if n := strings.Count(s.joined(), "rerun-failed-jobs"); n != 1 {
+		t.Fatalf("jobs re-run %d times, want 1", n)
+	}
+}
+
 // What only a person can physically do stays a person's, whatever else the
 // report mentions.
 func TestTakeBlockedOwnerStepKeepsPersonOnlyBlocks(t *testing.T) {
@@ -199,7 +234,7 @@ func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {
 	s := &ownerStepServer{}
 	c := newOwnerStepClient(t, s.start(t))
 	res := BlockedIssueResult{}
-	bodies := []string{"working\n" + blocker.StepRequestMarker(blocker.HiveStepRedispatch)}
+	bodies := []string{"working\n" + itemblocker.StepRequestMarker(itemblocker.HiveStepRedispatch)}
 	ok := c.takeBlockedOwnerStep(context.Background(),
 		blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
 		"the queue is empty", bodies, &res, nil)
@@ -289,7 +324,7 @@ func TestTakeBlockedOwnerStepOpensPRFromBranch(t *testing.T) {
 	s := &ownerStepServer{timeline: `[]`, issue: `{"number":5,"title":"Fix the thing"}`}
 	c := newOwnerStepClient(t, s.start(t))
 	res := BlockedIssueResult{}
-	bodies := []string{"pushed\n" + blocker.StepRequestMarker(blocker.HiveStepOpenPRFromBranch, "branch", "fix/thing")}
+	bodies := []string{"pushed\n" + itemblocker.StepRequestMarker(itemblocker.HiveStepOpenPRFromBranch, "branch", "fix/thing")}
 	ok := c.takeBlockedOwnerStep(context.Background(),
 		blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
 		"the branch is pushed but I could not open the pull request", bodies, &res, nil)
@@ -342,7 +377,7 @@ func TestReconcileBlockedIssuesTakesOwnerStep(t *testing.T) {
 // anyone can write must not (the outside-event trust rule, #27558, applied to
 // step requests).
 func TestStepRequestCountsOnlyFromTrustedAuthors(t *testing.T) {
-	marker := blocker.StepRequestMarker(blocker.HiveStepRedispatch)
+	marker := itemblocker.StepRequestMarker(itemblocker.HiveStepRedispatch)
 	ownerMarker := BlockedOwnerMarker("waiting on a person with the permission")
 	type comment struct {
 		ID          int               `json:"id"`

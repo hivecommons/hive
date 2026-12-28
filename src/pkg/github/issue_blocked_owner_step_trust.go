@@ -3,7 +3,7 @@ package github
 import (
 	gh "github.com/google/go-github/v72/github"
 
-	"github.com/hivecommons/hive/pkg/blocker"
+	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 )
 
 // Who may ask the hive for a step in a comment (hivecommons/hive#27719).
@@ -24,7 +24,7 @@ import (
 func (c *Client) dropUntrustedStepRequests(repo string, number int, comments []*gh.IssueComment) []*gh.IssueComment {
 	keep := make([]*gh.IssueComment, 0, len(comments))
 	for _, cm := range comments {
-		if cm == nil || !blocker.HasStepRequest(cm.GetBody()) || c.outsideEventAuthorTrusted(cm) {
+		if cm == nil || !itemblocker.HasStepRequest(cm.GetBody()) || c.outsideEventAuthorTrusted(cm) {
 			keep = append(keep, cm)
 			continue
 		}
@@ -33,7 +33,7 @@ func (c *Client) dropUntrustedStepRequests(repo string, number int, comments []*
 				"repo", repo, "issue", number, "login", cm.GetUser().GetLogin(), "association", cm.GetAuthorAssociation())
 		}
 		redacted := *cm
-		redacted.Body = gh.Ptr(blocker.StripStepRequests(cm.GetBody()))
+		redacted.Body = gh.Ptr(itemblocker.StripStepRequests(cm.GetBody()))
 		keep = append(keep, &redacted)
 	}
 	return keep
