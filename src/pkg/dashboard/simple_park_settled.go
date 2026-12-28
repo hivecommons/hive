@@ -189,7 +189,8 @@ func simpleParkOtherQuestion(it StageTrackerItem) bool {
 			return true
 		}
 	}
-	return it.SentinelAlert
+	// A notice asks nobody anything; only a blocking alert is a question.
+	return stageTrackerSentinelHeld(it)
 }
 
 // simpleParkSentBack reports a pull request parked only by the simple

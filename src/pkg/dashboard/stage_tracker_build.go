@@ -165,6 +165,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
 			}
+			it.hiveSignedCommits, _, _ = rec.DCOHiveCommitsFor(it.Head)
 			it.FirstCommitAt = timePtr(rec.FirstCommitAt)
 			it.lastPushAt, it.lastProgressAt = rec.LastHeadChange(), rec.LastActivityAt
 		}
@@ -711,7 +712,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// approval-kind, decision-source filter the ownership pass does, so
 		// a changes_requested directive never clears the ask.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
-		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.FailingGatingChecks(), stageTrackerPersonReview(pr), !reviewerLane
+		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)

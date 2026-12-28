@@ -166,6 +166,29 @@ func TestRequiresHumanDefaultApproveOptIn(t *testing.T) {
 	}
 }
 
+func TestRequiresHumanDefaultApproveReadOnlyScopesOptIn(t *testing.T) {
+	t.Parallel()
+	if (DelegateDecisionConfig{}).RequiresHumanDefaultApproveReadOnlyScopesEnabled() {
+		t.Error("unset block must be off")
+	}
+	enabled := func(v bool) *bool { return &v }
+	// read_only_scopes alone is not enough: it extends the default-approve
+	// rule, so the rule itself must be on too (hivecommons/hive#27328).
+	if (DelegateDecisionConfig{RequiresHumanDefaultApprove: &RequiresHumanDefaultApproveConfig{ReadOnlyScopes: enabled(true)}}).RequiresHumanDefaultApproveReadOnlyScopesEnabled() {
+		t.Error("read_only_scopes without enabled must be off")
+	}
+	if (DelegateDecisionConfig{RequiresHumanDefaultApprove: &RequiresHumanDefaultApproveConfig{Enabled: enabled(true)}}).RequiresHumanDefaultApproveReadOnlyScopesEnabled() {
+		t.Error("enabled without read_only_scopes must be off")
+	}
+	var cfg DecisionsConfig
+	if err := yaml.Unmarshal([]byte("delegate:\n  requires_human_default_approve:\n    enabled: true\n    read_only_scopes: true\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Delegate.RequiresHumanDefaultApproveReadOnlyScopesEnabled() {
+		t.Fatal("enabled + read_only_scopes must turn it on")
+	}
+}
+
 func TestRequiresHumanDefaultApproveSoaks(t *testing.T) {
 	t.Parallel()
 	n, s := (DelegateDecisionConfig{}).RequiresHumanDefaultApproveSoaks()

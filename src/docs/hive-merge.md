@@ -4159,7 +4159,10 @@ marched toward merge. Every lane therefore also runs a **same-issue claim
 gate** before its trains are grouped: a candidate whose closing issue any
 other open PR of the repository also claims (`Fixes`/`Closes`/`Resolves`;
 a `Refs` line is not a claim; an adoption copy and the original it
-`Supersedes` are one change, not a pair) is held with lane reason
+`Supersedes` are one change, not a pair; a draft cannot merge, so it is not
+counted until it is marked ready — the answer is read fresh from the other
+PR and fails safe, so a rival that cannot be re-read still holds) is held
+with lane reason
 `merge-train:claim-conflict#<other>:<issue>/0:0/0:` and the log line
 `same-issue claim conflict undecided: #A vs #B` — in every lane, so
 **neither PR is admitted** while the conflict stands. The hive does not

@@ -39,7 +39,7 @@ func TestUserSessionPushSessionBranchAsksForWorkflowsAfterTheBundle(t *testing.T
 			t.Error("asked after the token was minted")
 		}
 		return true
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,21 +63,122 @@ func TestUserSessionPushSessionBranchWorkflowsTier(t *testing.T) {
 		f := newPushFixture(t)
 		scoper := &workflowTierScoper{}
 		f.r.cloneMinter = pushbroker.GitHubAppMinter{Auth: scoper}
-		_, tier, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, func() bool { return tc.workflows })
+		_, tier, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, func() bool { return tc.workflows }, nil)
 		if err != nil {
 			t.Fatalf("workflows=%v: %v", tc.workflows, err)
 		}
 		if tier != tc.wantTier {
 			t.Errorf("workflows=%v answered tier %q, want %q", tc.workflows, tier, tc.wantTier)
 		}
-		if len(scoper.tiers) != 1 {
-			t.Fatalf("workflows=%v minted %d tokens, want 1", tc.workflows, len(scoper.tiers))
+		want := []agentmode.TokenTier{tc.want}
+		if tc.workflows {
+			want = []agentmode.TokenTier{pushbroker.ReadOnlyTier, tc.want}
 		}
-		if scoper.tiers[0] != tc.want {
-			t.Errorf("workflows=%v minted tier %q, want %q", tc.workflows, scoper.tiers[0], tc.want)
+		if !slices.Equal(scoper.tiers, want) {
+			t.Errorf("workflows=%v minted tiers %v, want %v", tc.workflows, scoper.tiers, want)
 		}
 		f.assertNoTokenAnywhere(t)
 	}
+}
+
+func TestUserSessionPushSessionBranchRequiresWorkflowConfirmation(t *testing.T) {
+	const path = ".github/workflows/ci.yml"
+	for _, tc := range []struct {
+		name      string
+		confirmed *crux.UserSessionWorkflowConfirmation
+		wantPush  bool
+	}{
+		{"absent", nil, false},
+		{"stale head", &crux.UserSessionWorkflowConfirmation{Commit: strings.Repeat("a", 40), Files: []string{path}}, false},
+		{"missing path", &crux.UserSessionWorkflowConfirmation{Commit: testPushCommit}, false},
+		{"confirmed", &crux.UserSessionWorkflowConfirmation{Commit: testPushCommit, Files: []string{path}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPushFixture(t)
+			scoper := &workflowTierScoper{}
+			f.r.cloneMinter = pushbroker.GitHubAppMinter{Auth: scoper}
+			git := f.r.git
+			f.r.git = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+				if pushSubcommand(args) == "log" {
+					return []byte(path + "\x00"), nil
+				}
+				return git(ctx, dir, env, args...)
+			}
+			_, tier, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed, tc.confirmed)
+			_, pushed := f.call("push")
+			if tc.wantPush {
+				if err != nil || !pushed || tier != crux.UserSessionPushTierWorkflows || !slices.Equal(scoper.tiers, []agentmode.TokenTier{pushbroker.ReadOnlyTier, agentmode.TokenTierTrusted}) {
+					t.Fatalf("confirmed push: err=%v pushed=%v tier=%s minted=%v", err, pushed, tier, scoper.tiers)
+				}
+			} else {
+				var changes *crux.UserSessionWorkflowConfirmation
+				if !errors.As(err, &changes) || changes.Commit != testPushCommit || !slices.Equal(changes.Files, []string{path}) {
+					t.Fatalf("missing confirmation request: %v", err)
+				}
+				if pushed || !slices.Equal(scoper.tiers, []agentmode.TokenTier{pushbroker.ReadOnlyTier}) {
+					t.Fatalf("unconfirmed: pushed=%v minted=%v", pushed, scoper.tiers)
+				}
+			}
+			f.assertNoTokenAnywhere(t)
+		})
+	}
+}
+
+func TestUserSessionPushSessionBranchFailsClosedOnWorkflowInspectionError(t *testing.T) {
+	for _, sub := range []string{"ls-remote", "log"} {
+		f := newPushFixture(t)
+		scoper := &workflowTierScoper{}
+		f.r.cloneMinter = pushbroker.GitHubAppMinter{Auth: scoper}
+		git := f.r.git
+		f.r.git = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+			if pushSubcommand(args) == sub {
+				return nil, errors.New("cannot inspect changes")
+			}
+			return git(ctx, dir, env, args...)
+		}
+		_, _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed, nil)
+		if _, pushed := f.call("push"); err == nil || pushed || !slices.Equal(scoper.tiers, []agentmode.TokenTier{pushbroker.ReadOnlyTier}) {
+			t.Fatalf("%s failed: err=%v pushed=%v minted=%v", sub, err, pushed, scoper.tiers)
+		}
+		f.assertNoTokenAnywhere(t)
+	}
+}
+
+// Exercise Git's actual path and revision handling, including a move out of
+// the directory, an edit later reverted, and an already published change.
+func TestUserSessionWorkflowFiles(t *testing.T) {
+	w := newRealGitWorkspace(t)
+	origin := filepath.Join(w.dir, "origin")
+	const ref = "refs/heads/hive-session/abc"
+	const old = ".github/workflows/old.yml"
+	const added = ".github/workflows/build café.yml"
+	if err := os.MkdirAll(filepath.Join(origin, ".github/workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.commitFile(origin, old, "old\n")
+	repo := filepath.Join(w.dir, "session")
+	w.git(w.dir, "clone", "-q", origin, repo)
+	git := func(args ...string) ([]byte, error) {
+		return execUserSessionGit(context.Background(), repo, w.env, args...)
+	}
+	check := func(commit string, want []string) {
+		t.Helper()
+		files, err := sessionWorkflowFiles(git, nil, origin, ref, commit)
+		if err != nil || !slices.Equal(files, want) {
+			t.Fatalf("workflow files = %q, err=%v, want %q", files, err, want)
+		}
+	}
+	// A newer default branch outside the bundle must not cause a prompt.
+	w.commitFile(origin, old, "updated upstream\n")
+	check(w.commitFile(repo, "README", "ordinary change\n"), nil)
+	w.commitFile(repo, added, "new\n")
+	w.git(repo, "mv", old, "old.yml")
+	w.git(repo, "commit", "-qm", "move workflow")
+	w.commitFile(repo, added, "edited\n")
+	commit := w.commitFile(repo, added, "new\n")
+	check(commit, []string{added, old})
+	w.git(repo, "push", "-q", origin, "HEAD:"+ref)
+	check(w.commitFile(repo, "README", "more ordinary changes\n"), nil)
 }
 
 // GitHub's refusal alone does not tell the person what to do next.
@@ -91,7 +192,7 @@ func TestUserSessionPushSessionBranchExplainsWorkflowRefusal(t *testing.T) {
 		}
 		return git(ctx, dir, env, args...)
 	}
-	_, _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, nil)
+	_, _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, nil, nil)
 	if err == nil {
 		t.Fatal("a refused push reported success")
 	}
@@ -120,7 +221,7 @@ func TestUserSessionPushSessionBranchWorkflowsNeedsOwnBranch(t *testing.T) {
 		f.priv.failOn = tc.script
 		scoper := &workflowTierScoper{}
 		f.r.cloneMinter = pushbroker.GitHubAppMinter{Auth: scoper}
-		if _, _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed); err != nil {
+		if _, _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed, nil); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if len(scoper.tiers) != 1 || scoper.tiers[0] != agentmode.TokenTierContributor {
@@ -138,7 +239,7 @@ func TestUserSessionPushSessionBranchWorkflowsNeedsOwnBranch(t *testing.T) {
 // minted.
 func TestUserSessionPushSessionBranchWorkflowsCheck(t *testing.T) {
 	f := newPushFixture(t)
-	if _, _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed); err != nil {
+	if _, _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed, nil); err != nil {
 		t.Fatal(err)
 	}
 	org, name, err := splitUserSessionRepo(testWorkspaceRepo)
