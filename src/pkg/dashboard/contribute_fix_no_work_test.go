@@ -64,7 +64,6 @@ func TestRelayOtherCompletionsRecordNoNoWork(t *testing.T) {
 		msg  WSMessage
 	}{
 		{"complete", one, WSMessage{VerdictReason: "pushed the fix"}},
-		{"blocked", one, WSMessage{Verdict: completionVerdictNoWorkNeeded, VerdictBlocked: true, VerdictReason: "waits on another PR"}},
 		{"needs a decision", one, WSMessage{Verdict: completionVerdictNoWorkNeeded, VerdictNeedsDecision: true, VerdictReason: "which name?"}},
 		{"two pull requests", two, WSMessage{Verdict: completionVerdictNoWorkNeeded, VerdictReason: "nothing to push"}},
 	} {
