@@ -25,11 +25,11 @@ type fakePushRuntime struct {
 	commit string
 }
 
-func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows bool) (string, error) {
+func (f *fakePushRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows func() bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, [2]string{id, repo})
-	f.workflows = append(f.workflows, workflows)
+	f.workflows = append(f.workflows, workflows())
 	if f.err != nil {
 		return "", f.err
 	}

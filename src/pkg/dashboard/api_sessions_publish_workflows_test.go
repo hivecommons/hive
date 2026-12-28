@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -113,5 +114,45 @@ func TestSessionPublishNeverPushesWorkflowsForASharedSession(t *testing.T) {
 				t.Errorf("/publish-request on a %s session: workflows = %v, want [false]", tc.name, rt.workflows)
 			}
 		})
+	}
+}
+
+// midPushRuntime runs during after the publish handler called the push and
+// before the push asks for its tier.
+type midPushRuntime struct {
+	*publishRequestRuntime
+	during func()
+}
+
+func (m *midPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error) {
+	m.during()
+	return m.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows)
+}
+
+// A session shared while its publish is under way may already hold another
+// person's commit when the hive reads the branch, so the publish loses the
+// Workflows tier (#26983).
+func TestSessionPublishSharedDuringThePushLosesTheWorkflowsTier(t *testing.T) {
+	for name, publish := range map[string]func(*sessionTestEnv, string) int{
+		"/publish": func(e *sessionTestEnv, id string) int {
+			return e.publishReq(t, callerOwner, id, pushOnlyBody(), nil).Code
+		},
+		"/publish-request": func(e *sessionTestEnv, id string) int {
+			return e.publishRequestReq(t, callerOwner, id, `{"name":"plan"}`).Code
+		},
+	} {
+		e, _, base := newPublishRequestEnv(t, publishOn())
+		id := e.create(t, callerOwner, "spec")
+		e.s.deps.Sessions = &midPushRuntime{publishRequestRuntime: base, during: func() {
+			if rec := e.do(t, callerOwner, "PATCH", "/api/sessions/"+id, map[string]any{"shared": true}); rec.Code != http.StatusOK {
+				t.Errorf("%s: PATCH = %d %s, want 200", name, rec.Code, rec.Body.String())
+			}
+		}}
+		if code := publish(e, id); code != http.StatusCreated {
+			t.Fatalf("%s = %d, want 201", name, code)
+		}
+		if !slices.Equal(base.workflows, []bool{false}) {
+			t.Errorf("%s shared during the push: workflows = %v, want [false]", name, base.workflows)
+		}
 	}
 }

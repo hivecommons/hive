@@ -141,7 +141,9 @@ type sessionPublishClient interface {
 // reaches the session, and returns the commit pushed. The SessionRuntime
 // implements it when the hive can push (crux/agent.UserSessionRuntime).
 type sessionBranchPusher interface {
-	PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error)
+	// workflows is asked once the hive holds the commit it will push, so a
+	// share that lands while the push is under way still counts.
+	PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error)
 }
 
 // sessionMayPushWorkflows reports whether a publish may push changes under
@@ -151,7 +153,8 @@ type sessionBranchPusher interface {
 // could have been written while it was (#26983). A record from before
 // NeverShared was kept has no sharing history, so it is refused too. Any
 // session on the hive can also write the clone's branches, so the clone ledger
-// must show no session but owners' (api_sessions_clones.go).
+// must show no session but owners' (api_sessions_clones.go). rec may be older
+// than a share; the ledger is not, because a share is recorded there first.
 func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord, clones *sessionCloneLedger) bool {
 	return actor.owner && !rec.Shared && rec.NeverShared && clones.ownersOnly(rec.WorkspaceRepo, rec.ID)
 }
@@ -381,7 +384,7 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	if body.Push {
 		branch := sessionBranch(rec.ID)
 		var commit string
-		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, sessionMayPushWorkflows(actor, rec, st.clones)); err == nil {
+		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) }); err == nil {
 			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)

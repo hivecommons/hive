@@ -261,13 +261,16 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 // before anything runs.
 //
 // workflows lets the push carry changes under .github/workflows/: it mints a
-// trusted-tier token instead of a contributor one. The caller passes true only
-// for a hive owner publishing a session that was never shared, from a clone no
-// session but an owner's ever used. The runtime itself then refuses the tier
+// trusted-tier token instead of a contributor one. It returns true only for a
+// hive owner publishing a session that was never shared, from a clone no
+// session but an owner's ever used. It is asked once, when the hive already
+// holds the commit it will push: a session shared, or another person's session
+// started, before that is seen, and one after it cannot change the commit. Nil
+// means no. The runtime itself then refuses the tier
 // unless it can show the session's branch was moved only from its own worktree
 // (sessionBranchWorkflowsOwn); a refused tier falls back to the contributor
 // one.
-func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows bool) (string, error) {
+func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", err
 	}
@@ -347,13 +350,12 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	// 3. The Workflows tier needs more than the caller's say-so (see the top
 	//    of this file): the runtime refuses it unless it can show the branch
 	//    was moved only from the session's own worktree, and the push then continues at the contributor tier.
-	if workflows && !r.sessionBranchWorkflowsOwn(ctx, org, name, id, uid, branch, commit) {
-		workflows = false
-	}
+	//    The caller is asked only now that the commit is in the hive's hands.
+	trusted := workflows != nil && workflows() && r.sessionBranchWorkflowsOwn(ctx, org, name, id, uid, branch, commit)
 
 	// 4. Only now the token: minted, stored in the private directory, used
 	//    by one push of one fixed non-force refspec, removed.
-	if workflows {
+	if trusted {
 		// The trusted tier asks GitHub for `workflows: write`. The mint falls
 		// back to a token without it when the App lacks the permission.
 		minter = pushbroker.WithTier(minter, agentmode.TokenTierTrusted)

@@ -22,6 +22,31 @@ func (s *workflowTierScoper) ScopedTokenForRepos(_ context.Context, tier agentmo
 	return testPushToken, nil
 }
 
+func workflowsAllowed() bool { return true }
+
+// The caller's answer must cover everything the pushed commit can hold, so it
+// is asked only once the hive holds that commit, and before any token exists.
+func TestUserSessionPushSessionBranchAsksForWorkflowsAfterTheBundle(t *testing.T) {
+	f := newPushFixture(t)
+	asked := 0
+	_, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, func() bool {
+		asked++
+		if _, ok := f.call("rev-parse"); !ok {
+			t.Error("asked before the hive held the commit")
+		}
+		if len(f.minter.repos) != 0 {
+			t.Error("asked after the token was minted")
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 {
+		t.Errorf("asked %d times, want once", asked)
+	}
+}
+
 // Only the trusted tier asks GitHub for `workflows: write`, so a branch that
 // changes .github/workflows/ can be pushed only with a trusted-tier token.
 func TestUserSessionPushSessionBranchWorkflowsTier(t *testing.T) {
@@ -35,7 +60,7 @@ func TestUserSessionPushSessionBranchWorkflowsTier(t *testing.T) {
 		f := newPushFixture(t)
 		scoper := &workflowTierScoper{}
 		f.r.cloneMinter = pushbroker.GitHubAppMinter{Auth: scoper}
-		if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, tc.workflows); err != nil {
+		if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, func() bool { return tc.workflows }); err != nil {
 			t.Fatalf("workflows=%v: %v", tc.workflows, err)
 		}
 		if len(scoper.tiers) != 1 {
@@ -59,7 +84,7 @@ func TestUserSessionPushSessionBranchExplainsWorkflowRefusal(t *testing.T) {
 		}
 		return git(ctx, dir, env, args...)
 	}
-	_, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, false)
+	_, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, nil)
 	if err == nil {
 		t.Fatal("a refused push reported success")
 	}
@@ -88,7 +113,7 @@ func TestUserSessionPushSessionBranchWorkflowsNeedsOwnBranch(t *testing.T) {
 		f.priv.failOn = tc.script
 		scoper := &workflowTierScoper{}
 		f.r.cloneMinter = pushbroker.GitHubAppMinter{Auth: scoper}
-		if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, true); err != nil {
+		if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if len(scoper.tiers) != 1 || scoper.tiers[0] != agentmode.TokenTierContributor {
@@ -106,7 +131,7 @@ func TestUserSessionPushSessionBranchWorkflowsNeedsOwnBranch(t *testing.T) {
 // minted.
 func TestUserSessionPushSessionBranchWorkflowsCheck(t *testing.T) {
 	f := newPushFixture(t)
-	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, true); err != nil {
+	if _, err := f.r.PushSessionBranch(context.Background(), testSessionID, testWorkspaceRepo, workflowsAllowed); err != nil {
 		t.Fatal(err)
 	}
 	org, name, err := splitUserSessionRepo(testWorkspaceRepo)

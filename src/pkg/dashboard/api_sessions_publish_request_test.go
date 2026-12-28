@@ -51,11 +51,11 @@ func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, erro
 	return names, nil
 }
 
-func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows bool) (string, error) {
+func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows func() bool) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pushes = append(p.pushes, [2]string{id, repo})
-	p.workflows = append(p.workflows, workflows)
+	p.workflows = append(p.workflows, workflows())
 	if p.pushErr != nil {
 		return "", p.pushErr
 	}
