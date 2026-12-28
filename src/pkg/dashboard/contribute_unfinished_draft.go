@@ -45,6 +45,7 @@ type unfinishedDraftFacts struct {
 	Body      string
 	Labels    []string
 	URL       string
+	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
