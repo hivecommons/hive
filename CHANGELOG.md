@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.459.1)
+
+### Changed
+
+- A person's claim on an issue (a `/claim` comment, a self-assignment, a hand-applied `hive/claimed-by-human`, the dashboard or `hivectl`) is now released by the same limit as a worker's, `governor.claims.no_evidence_release_s` (30 minutes by default): with no comment, commit or pull request by the claimant inside the window the hive releases the claim, removes the claimant's own assignment, posts one plain comment and returns the issue to Actionable, and the row no longer asks "Release it?" ([#27689](https://github.com/hivecommons/hive/pull/27689)). A released claim stays released: the old comment, assignment or label no longer counts for any reader, and a new `/claim` claims again. An open pull request by the claimant keeps the claim, also one that only refers to the issue or that links an issue this one is blocked on, and claims already held when a hive gets the rule start their 30 minutes then, so none is released for silence before the upgrade.
+- The hive no longer asks the owner for a step it may take itself: it re-runs CI that was cut off (cancelled with nobody having chosen to cancel it, timed out or stale) with no worker asking, and where **Let hive decide** would only send a pull request back to be rebased or to get CI green it does that instead of putting `needs-human` on it, at most `auto_merge.ci_rerun.max_per_head` times per head. Each step is in the audit log and on the row as `auto_action`; `auto_merge.ci_rerun.before_asking: false` restores asking every time. A cancelled run is re-run only where GitHub's own annotations show it was cut off and name nobody who cancelled it, each step passes the write-back gate and is counted before it is taken, and where GitHub refuses the hive a re-run (the App lacks Actions write) the owner is still asked, since only a person can re-run.
+
 ## 2026-12-28 (v6.459.0)
 
 ### Added
