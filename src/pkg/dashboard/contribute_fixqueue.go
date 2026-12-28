@@ -248,7 +248,8 @@ const fixPRCIRetriggerRules = "\nCI infrastructure failures (runner shutdown or 
 	"(2) the repository's runner queue is not saturated — count only runs queued in the last 24 hours, because GitHub can leave a run that never started listed as queued for good (hivecommons/hive#25505): " +
 	"`gh api 'repos/{owner}/{repo}/actions/runs?status=queued&per_page=100' --jq '[.workflow_runs[] | select(((.run_started_at // .created_at) | fromdateiso8601) > (now - 86400))] | length'`; " +
 	"if it is 20 or more, do not re-run: report the PR as waiting on runners and stop. Never use the raw `total_count` for this check. " +
-	"If you cannot re-run (no permission), leave one PR comment naming the run and stop.\n" +
+	"If your gh refuses the re-run (`surface_allowlist` or `contributor_api_write`), you cannot re-run: do not try another route. " +
+	"If you cannot re-run (refused or no permission), leave one PR comment naming the run, unless a comment on this head already names it, and stop.\n" +
 	"If the PR is a layer of a GitHub native stack, never rebase, force-push or update-branch that one layer: GitHub re-stacks after a lower layer merges, or use `gh stack rebase` / `gh stack push` for the whole stack. A failure that also fails on a lower layer belongs to that lower layer.\n"
 
 // fixPRRefusedPushRule closes every fix-pr instruction
@@ -674,12 +675,18 @@ func (h *ContributeWSHub) fixRunsWhileChecksPending(repo string, number int, now
 	}
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
-			// The dispatch's head is the head the keep was granted for, and
-			// the PR's own head (ActivityHead, noted by the reporting pass
-			// before it reports) must still be it: a check running on a
-			// newer head is not the check the dispatch works on.
-			return strings.EqualFold(it.HeadSHA, hop.Head) &&
-				(rec.ActivityHead == "" || strings.EqualFold(it.HeadSHA, rec.ActivityHead))
+			// The dispatch must work on the PR's own head (ActivityHead,
+			// noted by the reporting pass before it reports): a check
+			// running on a newer head is not the check the dispatch works
+			// on. The hop's head can be older than both: a push at the same
+			// stage appends no hop, and a fix is also handed out while the
+			// PR already waits on a check. It stands in only when no
+			// activity was noted.
+			head := rec.ActivityHead
+			if head == "" {
+				head = hop.Head
+			}
+			return strings.EqualFold(it.HeadSHA, head)
 		}
 	}
 	return false

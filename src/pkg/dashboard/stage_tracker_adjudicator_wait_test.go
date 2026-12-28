@@ -63,8 +63,8 @@ func TestStageTrackerAdjudicatorWaitAsksNobody(t *testing.T) {
 	}
 	question := parked(200, reviewStateHumanDecision, &wait, "")
 	question.ReviewActivity.Blocker = "Is this route wanted?"
-	if s := consistencyApply(question).Items[0].Simple; !s.NeedsDecision || s.Why != "Is this route wanted?" {
-		t.Errorf("the review's own question: needs_decision=%v why %q, want it asked", s.NeedsDecision, s.Why)
+	if s := consistencyApply(question).Items[0].Simple; !s.NeedsDecision || s.wholeWhy() != "Is this route wanted?" {
+		t.Errorf("the review's own question: needs_decision=%v why %q, want it asked", s.NeedsDecision, s.wholeWhy())
 	}
 	mixed := parked(201, reviewStateHumanDecision, &wait, "")
 	mixed.ReviewActivity.Perspectives = []StageTrackerPerspective{{Name: "correctness", Verdict: reviewStateChangesRequested}}

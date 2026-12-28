@@ -1549,28 +1549,55 @@
         // becomes readable between listing and the write.
         immediate = 0;
       }
+      const body = { name: String(name).trim(), kind: kind };
+      if (immediate !== undefined) body.immediate_issues = immediate;
+      await sessionsPostPublish(s, body);
+    }
+    async function sessionsPostPublish(s, body) {
+      const id = s.id;
+      const kind = body.kind;
       const attempt = sessionsPublishAttemptId();
       try {
-        const body = { name: String(name).trim(), kind: kind, attempt: attempt };
-        if (immediate !== undefined) body.immediate_issues = immediate;
-        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', body);
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { ...body, attempt });
         sessionsPublishShow({ state: 'published', publish: data.publish || {} }, kind, '');
       } catch (e) {
+        let outcome;
         if (sessionsPublishDefinitive(e)) {
-          sessionsPublishShow({ state: e.data && e.data.publish ? sessionsPublishFailedState(e.data.publish) : 'failed', publish: e.data && e.data.publish, error: e.message }, kind, e.message);
+          const publish = e.data && e.data.publish;
+          outcome = { state: sessionsPublishFailedState(publish), publish, error: e.message };
+          if (e.status === 409) outcome.workflow_confirmation = e.data && e.data.workflow_confirmation;
+        } else {
+          outcome = await sessionsPublishResolve(id, attempt, s);
+          // With no HTTP status the POST may never have reached the hive's
+          // attempt record, so "unknown" proves nothing: say to check the repo.
+          if (outcome.state === 'unknown' && !(Number(e && e.status) > 0)) outcome = { state: 'pending' };
+        }
+        const changes = outcome.workflow_confirmation;
+        if (outcome.state === 'failed' && changes && Array.isArray(changes.files) && changes.files.length && changes.commit) {
+          if (body.confirm_workflows) {
+            showToast('The branch changed while you were reviewing it. Open Publish spec… again to review the changes.', 'error');
+            return;
+          }
+          const approved = await hiveConfirm({
+            title: 'Push workflow changes?',
+            message: 'Publishing to ' + s.workspace_repo + ' can start a workflow run on hive-session/' + id
+              + ' before review. Confirm the changes in commit ' + changes.commit + '.\n\n' + changes.files.join('\n'),
+            confirmLabel: 'Push and publish', cancelLabel: 'Cancel', danger: true, scrollBody: true
+          });
+          // The refusal pushed and filed nothing. Only an explicit approval
+          // starts another attempt, with the same spec, kind and issue count.
+          if (approved) await sessionsPostPublish(s, { ...body, confirm_workflows: changes });
           return;
         }
-        const outcome = await sessionsPublishResolve(id, attempt, s);
-        // With no HTTP status the POST may never have reached the hive's
-        // attempt record, so "unknown" proves nothing: say to check the repo.
-        sessionsPublishShow(outcome.state === 'unknown' && !(Number(e && e.status) > 0) ? { state: 'pending' } : outcome, kind, e.message, s);
+        sessionsPublishShow(outcome, kind, e.message, s);
       }
     }
     // A publish keeps running on the hive after its response is lost (a
     // gateway timeout, a dropped connection), so a failed POST is not a
     // failed publish (#23691). Each click sends a fresh attempt id; on a lost
     // response the dashboard reads that attempt's outcome from
-    // GET .../publish-attempts/{attempt} and never posts again.
+    // GET .../publish-attempts/{attempt}. Only a new, explicit confirmation
+    // after a definite refusal can start a second attempt.
     const SESSIONS_PUBLISH_RESOLVE_INTERVAL_MS = 5000;
     // Long enough to outlast the hive's own push-and-file bound (10 minutes).
     const SESSIONS_PUBLISH_RESOLVE_TRIES = 132;

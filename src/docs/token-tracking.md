@@ -66,10 +66,25 @@ and tracked stage by stage in
    that fail on output-shape drift. Shipped: `NewCCUsageSource` in
    `src/pkg/tokens/ccusage_source.go` and the `tokens.source` block (default
    `mode: current`). The source runs `ccusage <backend> session --json
-   --offline` with no shell, an explicit environment, a 60s timeout and a
-   16 MiB output bound; it refuses a binary that does not report the pinned
-   version, fails the whole report on any shape violation, and maps
-   `projectPath` through `AgentFromTmuxEnv`.
+   --offline --since <YYYYMMDD>` with no shell, an explicit environment, a
+   timeout and an output bound; it refuses a binary that does not report the
+   pinned version, fails the whole report on any shape violation, and maps
+   `projectPath` through `AgentFromTmuxEnv`. The timeout and the output bound
+   are `tokens.source.ccusage.timeout_seconds` (default 180, at most 900) and
+   `tokens.source.ccusage.max_output_mib` (default 64, at most 512): a scan
+   re-reads every transcript in the window and the pinned release prints
+   about 1 KiB of JSON per session, so a hive with tens of thousands of
+   sessions needs more than the 60 seconds and 16 MiB this source first
+   shipped with. The `--since` date is the UTC day Hive's own 30-day scan
+   window opens: ccusage keeps a whole session whose last activity is on or
+   after that day, as the scanners keep a whole transcript file by its
+   modification time, so both sides count the same window (ccusage's
+   boundary is a day, so it can include up to one more day). The only
+   environment added to what the caller passes is a fixed `PATH` (the
+   directory holding the binary, then the standard system directories),
+   because the npm-installed binary is a `#!/usr/bin/env node` launcher and
+   cannot find `node` without one; nothing is inherited from the hive
+   process.
 3. **Parallel-run diff.** Run existing scanners and ccusage side by side for
    overlapping sources, reporting structured deltas without changing budget
    input. Shipped: with `tokens.source.mode` `ccusage` or `hybrid`, the
@@ -92,11 +107,14 @@ and tracked stage by stage in
    under the shared home rather than the session-state tree Hive scans, and
    backends without a Hive scanner (goose, kilo, opencode, pi) also run
    against the shared home only, so those rows compare recording surfaces
-   until the stage-4 cutover decides otherwise. Hive's scanners also apply
-   their own recency windows and metering markers (codex usage before the
-   metering marker, for example, is dropped) that ccusage does not replicate;
-   those differences show up in the deltas and are part of what stage 4 must
-   read before cutting a backend over.
+   until the stage-4 cutover decides otherwise. Both sides read the same
+   30-day window (see step 2), but Hive's scanners also apply metering
+   markers (codex usage before the metering marker, for example, is dropped)
+   that ccusage does not replicate; those differences show up in the deltas
+   and are part of what stage 4 must read before cutting a backend over. A
+   backend whose row carries `error` instead of deltas has not been compared:
+   the message says whether the run timed out, printed more than the output
+   bound, or could not start.
 4. **Per-backend cutover.** Move one backend at a time to ccusage when the diff
    is understood; keep Bob on Hive's scanner until upstream coverage exists.
 

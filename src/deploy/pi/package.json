@@ -1,0 +1,10 @@
+{
+  "name": "hive-pi-lock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned pi dependency tree for the hive and contributor images. npm ci installs from this lockfile so a fresh publish of a pi dependency cannot break image builds.",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0"
+  }
+}

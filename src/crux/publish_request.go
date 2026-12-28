@@ -2,6 +2,7 @@ package crux
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -52,6 +53,43 @@ const (
 	// at publish time: publishing is the release, so no approval step stands
 	// between it and the hive.
 	UserSessionPublishKindFeature = "feature"
+)
+
+// UserSessionWorkflowConfirmation is the set of changes the owner must
+// approve in the HTTP request, never in the session's hand-over file. The
+// hive recomputes it from the private bundle on every attempt (#27675).
+type UserSessionWorkflowConfirmation struct {
+	Commit string   `json:"commit"`
+	Files  []string `json:"files"`
+}
+
+func (c *UserSessionWorkflowConfirmation) Error() string {
+	if len(c.Files) == 0 {
+		return "the branch changed while you were reviewing it, so open Publish spec again"
+	}
+	return "confirm the workflow files before publishing, since this push can start a workflow run before review"
+}
+
+// RequireConfirmation refuses an absent or stale approval, including when
+// the head or the set of outgoing files changed while the owner was deciding.
+func (c *UserSessionWorkflowConfirmation) RequireConfirmation(confirmed *UserSessionWorkflowConfirmation) error {
+	if confirmed == nil && len(c.Files) == 0 {
+		return nil
+	}
+	if confirmed == nil || confirmed.Commit != c.Commit || !slices.Equal(confirmed.Files, c.Files) {
+		return c
+	}
+	return nil
+}
+
+// The token tiers a session branch push can use.
+const (
+	// UserSessionPushTierWorkflows and UserSessionPushTierContributor name
+	// the token tier a pushed session branch went out with. The push log and
+	// the publish audit carry one of them, so a push that changed workflow
+	// files can be found afterwards (#26983).
+	UserSessionPushTierWorkflows   = "workflows"
+	UserSessionPushTierContributor = "contributor"
 )
 
 // NormaliseUserSessionPublishKind validates a request's kind. An absent kind

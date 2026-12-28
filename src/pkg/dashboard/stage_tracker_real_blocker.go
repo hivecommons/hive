@@ -7,6 +7,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // The row names the real blocker (hivecommons/hive#26372).
@@ -95,7 +96,7 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 		switch {
 		case it.Reason == stageengineprstage.StageReasonCIRerunRunning || it.ciUnsettled:
 			wait = noChangeWaitRunning
-		case it.ciRed && s.ciRerunEnabled():
+		case it.ciRed && s.noChangeRerunAllowed(*it):
 			wait = noChangeWaitRerun
 		case it.ciGreen:
 			// Green and nothing to change is a finished head, not a wait
@@ -122,8 +123,24 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 	}
 }
 
-func (s *Server) ciRerunEnabled() bool {
-	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.AutoMerge.CIRerun.IsEnabled()
+// noChangeRerunAllowed reports whether the stage pass re-runs the red runs on
+// this pull request once a worker reported its head as needing no change: the
+// re-run is not switched off (auto_merge.ci_rerun.enabled: false), and the
+// write-back gate would let it through. It is on by default
+// (hivecommons/hive#27632). The gate is asked what the re-run itself asks it
+// (github.Client.RerunNoChangeHead), without recording a refusal, so a row
+// never says the hive will re-run CI on a repository where it may not.
+func (s *Server) noChangeRerunAllowed(it StageTrackerItem) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil || !s.deps.Config.AutoMerge.CIRerun.NoChangeIsEnabled() {
+		return false
+	}
+	gh := s.deps.GHClient
+	if gh == nil {
+		return true
+	}
+	item := writeback.Item{Number: it.Number, IsPR: true, Author: it.Author,
+		HiveAuthored: it.Author != "" && gh.IsHiveAuthorLogin(it.Author), WorkerRequestedRerun: true}
+	return gh.WritebackGate().Decide(s.canonicalLaneRepo(it.Repo), item, writeback.KindCIRerun).Allowed
 }
 
 func stageTrackerConflictMover(it *StageTrackerItem) string {

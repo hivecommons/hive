@@ -2558,7 +2558,7 @@ members behind that its own merge will force to rebase (`forces_rebase_of`). `no
 line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
 will require this PR to rebase". The Activity Monitor draws it: a muted chip
 on the PR row (**head train · 2nd of 3**) whose hover is the note, and the
-per-train **Early merge trains** rail with the members in order, their
+per-train **PR overlap report** rail with the members in order, their
 heads, the rebases sibling merges caused, the time since the first head, the
 consolidation signal and the merged comparison
 ([#26260](https://github.com/hivecommons/hive/issues/26260)).
@@ -2673,9 +2673,15 @@ moved.
 not merge a member on its own (the lanes, the merge relay and the forge
 adapter all refuse; a relay request stays queued without spending an
 attempt), does not update a member's branch, and does not offer a member or
-the train pull request itself as rework or fix work. A push or a merge by a
+the train pull request itself as rework or fix work. On a repository Prow
+Tide merges, the [Prow self-satisfaction pass](#prow-merge-gate-self-satisfaction-lgtm--approved)
+applies no `lgtm` or `approved` label to any pull request on that base, the
+train pull request included, and logs the skip as `train-pr:open#<n>`: Tide
+would merge on those labels within the minute and void the train
+([#27654](https://github.com/hivecommons/hive/issues/27654)). A push or a merge by a
 person or another bot is outside its control and voids the train, and so
-does a person's own merge from the dashboard. The merge relay is held back
+does a person's own merge from the dashboard; a person's `/lgtm` and
+`/approve` still let Tide merge. The merge relay is held back
 for members only: when it merges another pull request on the same base, the
 base moves and the train is rebuilt.
 
@@ -2747,7 +2753,8 @@ landing would void the proof), exactly as they wait behind a front today.
 **Turning it on.** The seven settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
-pull request**, or through the owner-only settings API. A save applies on the
+pull request**, or through the owner-only settings API. The toggle reads
+"Merge trains: test a temporary combined branch before merging". A save applies on the
 merge lanes' next pass, with no restart, and is kept across restarts. For one
 repository and one base with two pull requests per train pull request:
 
@@ -2771,6 +2778,60 @@ pull requests wait behind it. And a merge on the base by anything else, for
 example a merge bot that acts on labels, voids it: the hive closes it and
 builds and tests it again from the new tip. On a base where such a bot merges
 often, a train pull request may never finish.
+
+**Is it on?** Three places answer from what the merge engine does, not from
+the saved switch ([#27656](https://github.com/hivecommons/hive/issues/27656)).
+The engine reports, on every lane pass, whether it serves a base with train
+pull requests, why not, and its batch size.
+
+- **Settings**, beside the toggle: `Now: off`, `Now: on, active for
+  owner/repo base` (with `testing #<n> now` while a batch is under test),
+  `Now: on, not yet picked up by the merge engine` until the engine has
+  passed over a covered base, `Now: on, not active for owner/repo base:
+  <reason>`, or, just after turning it off, `Now: off, the merge engine still
+  serves ...`. `GET /api/config/governor` carries the same as
+  `auto_merge.train_pull_request_live` (`state`, `text`).
+- **The Activity Monitor's merge train header** always names the mode:
+  `Merge train · one at a time · 8 PRs · front #7`, or `Merge train · tested
+  together on a temporary branch · batch of 2 · testing #7 + #8` with a
+  **combined CI run** link to the train pull request, or, on a served base
+  with no batch open, `Merge train · tested together on a temporary branch ·
+  no batch under test now · 3 PRs · front #7`.
+  The header ends in a small sparkline of the train's length over the last
+  24 hours, in a box of fixed size that is there before any data is, with the
+  trend as a word beside it (`↑ rising`, `↓ falling`, `→ flat`: now against
+  an hour ago). Its hover and text alternative read "Train length over 24h:
+  now 7, min 2, max 11, rising", and the hover adds the pull requests merged
+  in the repository in that time. The merge engine takes one sample per base
+  at most every 5 minutes on its lane pass (the front plus the pull requests
+  waiting behind it) and keeps 24 hours of them in
+  `merge-train-length.json` on the hive's volume, beside its other small
+  time series, so the chart survives restarts and upgrades.
+- **`GET /api/stage-tracker`** carries `merge_train_modes[]`, one entry per
+  repository and base with a pull request (`repo`, `base_ref`, `mode`:
+  `one-at-a-time`, `batch` or `batch-waiting`, `text`, and for a batch
+  `train_pr`, `members`, `batch_size`, `url`), and `train_batch` on each
+  pull request row that is a member of the batch under test. An entry whose
+  base the engine has sampled also carries `history`: `window_s`, `step_s`,
+  `n` (72 lengths, oldest first, `-1` where no sample fell), `now`, `min`,
+  `max`, `trend`, `merged`, `alt` and `title`, about half a kilobyte a base.
+  An entry whose base has a line of waiting pull requests and a file
+  comparison (`auto_merge.pr_overlap`) carries `overlap`: `members` (the
+  pull requests compared), `pending` (those whose file list is not read
+  yet), `total` (every file more than one of them changes) and `files`, the
+  first 30 as `{path, prs}`, the file most pull requests change first, then
+  by path. It is made from the file lists the merge lanes already read, with
+  no GitHub call, and costs about 80 bytes a file, at most about 3 KB a base.
+- **The header's pill is a button.** Hover, keyboard focus or a tap opens one
+  popover: the length summary on top, then "Files changed by more than one
+  PR in this train (N)" with one file per line, its full path and the pull
+  requests that change it, "and N more" past 30, or "No file is changed by
+  more than one PR in this train." The popover is fixed to the viewport, so
+  it moves nothing on the page; its list scrolls inside it; Escape, a scroll
+  of the page, a resize or a press away closes it. Before this, the page
+  showed how many files a train's pull requests share and never which: the
+  paths were in the payload (`head_overlap.with[].files`, the first five per
+  related pull request) and nothing drew them.
 
 ### Outside merge trains first
 
@@ -2949,6 +3010,9 @@ A PR is labelled only when all of these hold:
   re-arm it); a new push does;
 - it is older than the soak, and its current head is too, so a new push
   re-arms the pass only after another soak;
+- no [train pull request](#the-train-pull-request-one-pull-request-lands-a-train)
+  is open on its base: a merge by Tide would void the train that is being
+  tested ([#27654](https://github.com/hivecommons/hive/issues/27654));
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
 
 The write is recorded under the `self_satisfy_approval` write-back kind and
@@ -3559,11 +3623,25 @@ green. By default a person re-runs it. With `auto_merge.ci_rerun.enabled: true`
 the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
 through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
-attempt, so a restart does not reset it). The same switch lets it re-run the red
-runs on a head a worker released as `no_work_needed`. Turn it on under
+attempt, so a restart does not reset it). Turn it on under
 **Settings → Features → Auto-merge → Re-run red optional CI runs**, or with
 `ci_rerun_enabled` in the admin MCP's `auto_merge.update`. It applies on the
 next pass, without a restart.
+
+**A head a worker called "nothing to change" is re-run without that switch.**
+A worker that finds a red head needs no commit, because a check is a flake or
+needs a re-run, may not press "Re-run jobs" itself. The stage pass re-runs the
+red runs on that head, at most `max_per_head` times per run, unless
+`auto_merge.ci_rerun.enabled` is `false`
+([#27632](https://github.com/hivecommons/hive/issues/27632)). The worker asked
+for it, so the write-back gate does not ask for a review opt-in label on a pull
+request the hive did not open (`worker-requested-rerun`); the `ci_rerun` level,
+a paused repository, the repository mode and `own_only` still decide. Only runs
+that already ran on the head and ended `failure`, `timed_out` or `stale` are
+restarted: a run that waits for a maintainer's approval is never started this
+way, so a fork's first run stays a maintainer's to approve. A cancelled run is
+left alone. Once the re-runs are spent the pull request is parked with the run
+named, as below.
 
 A job's own `timeout-minutes` also ends the run `cancelled`. For an optional run
 that timed out or never got a runner (not on the `no_work_needed` path, which
@@ -4032,7 +4110,10 @@ marched toward merge. Every lane therefore also runs a **same-issue claim
 gate** before its trains are grouped: a candidate whose closing issue any
 other open PR of the repository also claims (`Fixes`/`Closes`/`Resolves`;
 a `Refs` line is not a claim; an adoption copy and the original it
-`Supersedes` are one change, not a pair) is held with lane reason
+`Supersedes` are one change, not a pair; a draft cannot merge, so it is not
+counted until it is marked ready — the answer is read fresh from the other
+PR and fails safe, so a rival that cannot be re-read still holds) is held
+with lane reason
 `merge-train:claim-conflict#<other>:<issue>/0:0/0:` and the log line
 `same-issue claim conflict undecided: #A vs #B` — in every lane, so
 **neither PR is admitted** while the conflict stands. The hive does not

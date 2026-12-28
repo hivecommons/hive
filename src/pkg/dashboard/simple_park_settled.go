@@ -23,23 +23,62 @@ import (
 // adjudicator to clear the head; this needs only that nothing is left to ask.
 
 // simpleCIRerunWait is how long a "nothing to change" report on a red head
-// waits for the bounded CI re-run (auto_merge.ci_rerun) before the owner is
-// asked. needs-human stops that re-run, so asking first would cancel it.
+// waits for the bounded CI re-run (auto_merge.ci_rerun) to start before the
+// owner is asked. needs-human stops that re-run, so asking first would cancel
+// it. Once CI ran again after the report, each re-run the head may still get
+// has as long (simpleCIRerunWaitFor), so the owner is not asked, and the label
+// not put on, in the middle of a re-run (hivecommons/hive#27632).
 const simpleCIRerunWait = time.Hour
+
+// simpleCIRerunOver reports a stage reason that says no re-run will come: the
+// re-runs are spent, only cancelled runs are left, or GitHub refused the hive
+// the re-run. The owner is then asked at once, not an hour later.
+func simpleCIRerunOver(reason string) bool {
+	return strings.HasPrefix(reason, prstage.StageReasonCIRerunExhaustedPrefix) ||
+		strings.HasPrefix(reason, prstage.StageReasonCIRerunCancelledPrefix) ||
+		reason == prstage.StageReasonUnauthorizedPrefix+prstage.UnauthorizedStepRerunCI
+}
+
+// simpleCIRerunStarted reports that CI ran on pr's listed head after a worker
+// reported it at reported: checks run now, or one started or ended since.
+func simpleCIRerunStarted(pr ghpkg.PullRequest, reported time.Time) bool {
+	if pr.CIChecksRunning {
+		return true
+	}
+	a := pr.CIActivity
+	if a == nil || !strings.EqualFold(a.Head, pr.HeadSHA) {
+		return false
+	}
+	return slices.ContainsFunc(a.Checks, func(c ghpkg.PRActivityCheck) bool { return c.Since != nil && c.Since.After(reported) })
+}
+
+// simpleCIRerunWaitFor is how long after the report the owner is not asked:
+// simpleCIRerunWait for the first re-run to start, and once CI ran again, as
+// long again for each of the maxPerHead re-runs.
+func simpleCIRerunWaitFor(started bool, maxPerHead int) time.Duration {
+	if !started {
+		return simpleCIRerunWait
+	}
+	return simpleCIRerunWait * time.Duration(1+max(maxPerHead, 0))
+}
 
 // simpleAwaitsCIRerun reports a head whose worker found nothing to change, whose
 // CI is red, and whose red runs the stage pass may still re-run by itself or is
 // re-running now.
 func (s *Server) simpleAwaitsCIRerun(it StageTrackerItem, now time.Time) bool {
-	if it.Kind != "pr" || !s.ciRerunEnabled() || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
+	if it.Kind != "pr" || !s.noChangeRerunAllowed(it) || simpleCIRerunOver(it.Reason) || escalation.HasNeedsHumanLabel(it.Labels) || simpleConflictsNow(it) {
 		return false
 	}
 	rec, ok := s.standingNoWork(s.clankerLaneClaims(), it.Repo, it.Number, it.Head)
-	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded || now.Sub(rec.At) >= simpleCIRerunWait {
+	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
 		return false
 	}
 	pr, listed := s.listedPR(s.canonicalLaneRepo(it.Repo), it.Number)
 	if !listed || !strings.EqualFold(pr.HeadSHA, it.Head) {
+		return false
+	}
+	started := it.Reason == prstage.StageReasonCIRerunRunning || simpleCIRerunStarted(pr, rec.At)
+	if now.Sub(rec.At) >= simpleCIRerunWaitFor(started, s.deps.Config.AutoMerge.CIRerun.EffectiveMaxPerHead()) {
 		return false
 	}
 	sig := clankerLaneHeadSignalsOf(pr)
@@ -148,7 +187,8 @@ func simpleParkOtherQuestion(it StageTrackerItem) bool {
 			return true
 		}
 	}
-	return it.SentinelAlert
+	// A notice asks nobody anything; only a blocking alert is a question.
+	return stageTrackerSentinelHeld(it)
 }
 
 // simpleParkSentBack reports a pull request parked only by the simple
