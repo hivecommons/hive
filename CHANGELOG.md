@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.2)
+
+### Fixed
+
+- **The report-only ccusage parallel run can now start, and fits a busy hive ([#26111](https://github.com/hivecommons/hive/issues/26111)).** With `tokens.source.mode` `ccusage` or `hybrid`, every backend in the parallel-run report showed a source failure (`env: 'node': No such file or directory`) instead of a comparison: the bundled ccusage is an npm launcher that looks `node` up on `PATH`, and Hive ran it with an environment that had none. Hive now adds a fixed `PATH` (the directory holding the binary, then the standard system directories); nothing is inherited from the hive process. Two more changes keep the comparison usable once it runs. ccusage is now asked for the same 30-day window Hive's scanners read (`--since`), so it no longer counts every older transcript still on disk and reports the difference as a delta. And the bounds of one scan are settings with larger defaults: `tokens.source.ccusage.timeout_seconds` (default 180, was a fixed 60) and `tokens.source.ccusage.max_output_mib` (default 64, was a fixed 16), because the pinned release prints about 1 KiB per session and a hive with more than roughly sixteen thousand sessions in the window overflowed the old bound. Totals and budget input are unchanged, and `tokens.source.mode` still defaults to `current`.
+- A dashboard reload now returns the reader to their place anywhere on the page, not only to an Activity Monitor row: the same section at the same scroll position is restored and held there while the page fills in after a restart or an upgrade, and the stored place wins over the section named in the address, which is the last one clicked in the sidebar ([#27645](https://github.com/hivecommons/hive/issues/27645)).
+
+### Security
+
+- Both sandbox admission policies now carry the rules the Quorum pod needs ([#27251](https://github.com/hivecommons/hive/issues/27251)): `src/deploy/k8s/sandbox-job-copy-admission.yaml` admits objects named `hive-quorum-*`, and `src/deploy/k8s/sandbox-job-admission.yaml` admits the Quorum Job only under pinned rules — one container running hive's pinned Quorum command with no hooks or probes, only hive's own volume mounts, a Secret volume naming the Job's own Secret, the reserved `hive.kubestellar.io/role: quorum` pod label (required on a Quorum Job, denied on every other, so a kick can never take Quorum's egress route), no host access whatever the namespace opted into, and only `QUORUM_*`, proxy and `TZ` environment as plain values. Hive probes both policies with a server-side dry run before it starts a Quorum pod, requiring each new rule's own denial message, so a policy from before this change fails closed instead of failing at the pod's first create; cluster administrators must re-apply both files. The Quorum pod mode itself stays unreachable until its config and gate land.
+
 ## 2026-12-28 (v6.453.1)
 
 ### Fixed
