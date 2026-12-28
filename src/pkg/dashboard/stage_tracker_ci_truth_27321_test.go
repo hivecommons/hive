@@ -379,8 +379,9 @@ func TestSpentRedHeadAsksWithTheFailingChecksNamed(t *testing.T) {
 	items := []StageTrackerItem{it}
 	s.stageTrackerApplyWorkerFindings(items, time.Now())
 	row, _ := stageTrackerResolveRow(items[0])
-	if row.Stage != simpleStagePR || row.Fact != simpleFactRed || !row.NeedsDecision || row.Why != want {
-		t.Fatalf("row = %+v, want %q · %q asking %q", row, simpleStagePR, simpleFactRed, want)
+	// A spent red head asks in the one state that may: stuck, on its red checks.
+	if row.Stage != simpleStagePR || row.Fact != simpleFactStuck || row.stuckOn != simpleFactRed || !row.NeedsDecision || row.Why != want {
+		t.Fatalf("row = %+v, want %q · %q on a red head asking %q", row, simpleStagePR, simpleFactStuck, want)
 	}
 }
 

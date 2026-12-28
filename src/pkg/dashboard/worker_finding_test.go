@@ -48,7 +48,7 @@ func TestOneWorkerReportSendsThePullRequestToNeedsDecision(t *testing.T) {
 			items := []StageTrackerItem{it}
 			s.stageTrackerApplyWorkerFindings(items, time.Now())
 			row, _ := stageTrackerResolveRow(items[0])
-			if !row.NeedsDecision || !strings.Contains(row.Why, tc.says) || row.Fact != simpleFactConflicts || !stageTrackerOffersDecision(items[0].DecisionNeeded) {
+			if !row.NeedsDecision || !strings.Contains(row.Why, tc.says) || row.Fact != simpleFactStuck || row.stuckOn != simpleFactConflicts || !stageTrackerOffersDecision(items[0].DecisionNeeded) {
 				t.Fatalf("row = %+v decision = %+v, want Needs decision with the finding", row, items[0].DecisionNeeded)
 			}
 			moved := it
