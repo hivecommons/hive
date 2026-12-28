@@ -43,7 +43,7 @@ func (c *Client) holdIssueByCommand(ctx context.Context, displayRepo, owner, rep
 	if err := c.EnsureIssueLabel(ctx, owner+"/"+repo, label, "8250df", "Hive dashboard hold: agents will not act on this item until an operator removes this label."); err != nil && c.logger != nil {
 		c.logger.Warn("unpark: could not ensure the hold label before /hive hold", "repo", displayRepo, "issue", number, "label", label, "error", err)
 	}
-	if err := c.AddLabels(ctx, owner+"/"+repo, number, []string{label}); err != nil {
+	if err := c.AddLabels(ctx, owner+"/"+repo, number, []string{label}); err != nil { // writeback:solicited follows a maintainer's `/hive hold` command
 		return false, fmt.Errorf("applying `%s` for /hive hold on %s/%s#%d: %w", label, owner, repo, number, err)
 	}
 	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
@@ -67,7 +67,7 @@ func renderUnparkHoldReply(actor, label, note string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Held: @%s put this on hold", actor)
 	if note != "" {
-		fmt.Fprintf(&b, " — %s", note)
+		fmt.Fprintf(&b, " - %s", note)
 	}
 	fmt.Fprintf(&b, ". `%s` is applied and agents stay off this item until a person removes that label. Parking labels and everything else are left exactly as they were; removing `%s` releases it.", label, label)
 	return b.String()
@@ -118,7 +118,7 @@ func (c *Client) closePRByCommand(ctx context.Context, displayRepo, owner, repo 
 	number := issue.GetNumber()
 	actor := safeGetLogin(candidate.GetUser())
 	closed := "closed"
-	if _, _, err := c.client.Issues.Edit(ctx, owner, repo, number, &gh.IssueRequest{State: &closed}); err != nil {
+	if _, _, err := c.client.Issues.Edit(ctx, owner, repo, number, &gh.IssueRequest{State: &closed}); err != nil { // writeback:solicited follows a maintainer's `/hive close` command
 		return false, fmt.Errorf("closing %s/%s#%d with `/hive close`: %w", owner, repo, number, err)
 	}
 	if err := c.StageFacts().Closed(ctx, c.IssueStageRef(owner+"/"+repo, number)); err != nil {
@@ -147,7 +147,7 @@ func renderPRClosedByCommandReply(actor, note string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Closed: @%s closed this pull request with `/hive close`", actor)
 	if note != "" {
-		fmt.Fprintf(&b, " — %s", note)
+		fmt.Fprintf(&b, " - %s", note)
 	}
 	b.WriteString(". The branch stays as it is; anyone with write access can reopen it or push to it again.")
 	return b.String()

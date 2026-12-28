@@ -792,7 +792,7 @@ func TestParkRecheckFactOnlyNoteKeepsLandingInsideTheProject(t *testing.T) {
 	}
 	wantNote(t, f.posted[0],
 		"- #633 was closed on 2026-10-04 by merged #635, which changed the lines this issue asks to change in `.github/workflows/build.yml` (the park reason names it).",
-		"**"+parkLandedClaim+" in #635.**", "`/fixed`")
+		"**"+parkLandedClaim+" in #635.**", "`/hive close`")
 	if got := parkRecheckLandedBy(f.posted[0]); got != "#635" {
 		t.Fatalf("landed marker = %q, want #635:\n%s", got, f.posted[0])
 	}

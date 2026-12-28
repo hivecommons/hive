@@ -22,7 +22,7 @@ func (c unparkCommand) RequestsIssueClose() bool {
 
 const unparkCloseDecisionReply = "Hive has not closed this issue: `/hive decision` records direction for agents, but does not execute close instructions. " +
 	"This decision has not been approved or queued for agents; the issue stays open and its parking labels are unchanged.\n\n" +
-	"To close it, reply `/hive close <note>` (the same close as the dashboard row's **Close**), or use the dashboard's Decide menu: " +
+	"To close it, reply `/hive close`, with a note after it if you want one (the same close as the dashboard row's **Close**), or use the dashboard's Decide menu: " +
 	"**Close as superseded** (`decide:close-superseded`) for superseded or duplicate work, " +
 	"or **Close as won't fix** (`decide:close-wontfix`). You can also close the issue directly on GitHub."
 

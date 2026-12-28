@@ -157,6 +157,7 @@ func TestSweepIssueUnparkCommandsHoldParkedIssue(t *testing.T) {
 // goes on there too.
 func TestSweepIssueUnparkCommandsHoldOnNotParkedIssue(t *testing.T) {
 	issue := parkedIssue(473, humanComment(53, "maintainer", "/hive hold"))
+	issue.CommentCount = 1
 	issue.Labels = []wireLabel{{Name: "kind/bug"}, {Name: stagelabels.Actionable.Label()}}
 	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
 	c := newTestClient(t, server, "org", []string{"repo"})
@@ -179,6 +180,7 @@ func TestSweepIssueUnparkCommandsHoldOnNotParkedIssue(t *testing.T) {
 // A drive-by comment without write access holds nothing.
 func TestSweepIssueUnparkCommandsHoldGates(t *testing.T) {
 	issue := parkedIssue(474, humanComment(54, "drive-by", "/hive hold"))
+	issue.CommentCount = 1
 	issue.Labels = []wireLabel{{Name: "kind/bug"}, {Name: stagelabels.Actionable.Label()}}
 	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"drive-by": "read"})
 	c := newTestClient(t, server, "org", []string{"repo"})

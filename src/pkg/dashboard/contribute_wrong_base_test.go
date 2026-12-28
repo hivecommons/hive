@@ -91,7 +91,7 @@ func TestWrongBaseVerdict_ParkCommentQuotesAgentReason(t *testing.T) {
 				wrongBaseParkMarker("ct-utah-1272"),
 				"@Karibhou's agent",
 				"The agent said: \u201ctesting \u2014 utah's AGENTS.md says all PRs target testing;",
-				"/hive decision",
+				"/hive note",
 			} {
 				if !strings.Contains(comment, want) {
 					t.Errorf("park comment missing %q: %q", want, comment)

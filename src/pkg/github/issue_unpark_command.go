@@ -2170,7 +2170,7 @@ func renderUnparkNotice(menu unparkMenu) string {
 
 func renderUnparkNoticeForPolicy(menu unparkMenu, releaseOnApprove bool) string {
 	return unparkNoticeMarker + "\n" + menu.unparkReplyBox("**What to reply**", releaseOnApprove) +
-		"\nOlder commands still work and are deprecated: `/fixed` (alias `/close`) closes like `/hive close`, `/hive done` reports an owner-only step done, and `/hive wait-for-run` leaves a self-closing workflow issue to its workflow. `/hive decision <text>` still records a note.\n\n" +
+		"\nOlder commands still work and are deprecated: `/fixed` (alias `/close`) closes like `/hive close`, and `/hive decision <text>` records a note like `/hive note`. `/hive help` lists the rest.\n\n" +
 		fmt.Sprintf("_Only a maintainer with write access can un-park; everything else is ignored. Full command reference: %s._", maintainerCommandsDocURL)
 }
 
@@ -2178,6 +2178,9 @@ func maintainerCommandReference() string {
 	return strings.Join([]string{
 		"Other commands:",
 		"- `/fixed` (deprecated: use `/hive close`): close an open issue after the reporter or a maintainer confirms the fix; on a parked issue a maintainer's `/fixed` also clears Hive's park labels.",
+		"- `/hive decision <text>` (deprecated: use `/hive note <text>`): send the issue back with a note. `/hive decision <option>` still picks a listed option.",
+		"- `/hive done` (deprecated): report that a step only the owner can do is done.",
+		"- `/hive wait-for-run [why]` (deprecated): leave a self-closing workflow issue to its workflow.",
 		"- `/reopen`: reopen a closed issue; limited to the reporter or write/maintain/admin.",
 		"- `/help-wanted`: add the `help wanted` label.",
 		"- `/good-first-issue`: add the `good first issue` label.",
