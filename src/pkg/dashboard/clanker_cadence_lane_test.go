@@ -543,6 +543,12 @@ func TestCadenceLaneMinimumHoldsEveryUnpacedRole(t *testing.T) {
 			if due || cadence.Refusal != refusalCadenceLaneMinInterval || cadence.NextAllowedAt == "" {
 				t.Fatalf("decision inside the minimum = due %v refusal %q next %q, want held by %q with a next turn time", due, cadence.Refusal, cadence.NextAllowedAt, refusalCadenceLaneMinInterval)
 			}
+			// The status payload shows that hold too, not a due turn.
+			rows := []FrontendClankerAgent{{Login: "alice", Role: "strategist", Transport: "external"}}
+			s.stampClankerRoleCadence(rows, time.Now().UTC())
+			if r := rows[0]; r.CadenceWait != refusalCadenceLaneMinInterval || r.NextAllowedAt != cadence.NextAllowedAt {
+				t.Fatalf("status row inside the minimum = %+v, want the lane's wait and next turn time", r)
+			}
 		})
 	}
 }

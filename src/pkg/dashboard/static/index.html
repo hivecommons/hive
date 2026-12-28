@@ -19854,6 +19854,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // 'info' (shown, not enforced) or '' (nothing to show).
     function roleCadenceState(c) {
       if (!c || !c.mode) return '';
+      // The cadence lane's own minimum holds a role no cadence paces, so it
+      // is a wait whether or not the class is enforced or a cadence is set.
+      if (c.refusal === 'cadence_lane_min_interval') return 'waiting';
       if (c.enforced !== true) return c.cadence ? 'info' : '';
       if (c.refusal === 'governor_paused') return 'paused';
       if (c.refusal === 'governor_cadence') return 'waiting';
@@ -19867,7 +19870,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!state) return '';
       if (state === 'paused') return 'paused by governor in ' + c.mode;
       if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
-      const base = c.cadence + ' in ' + c.mode;
+      const base = c.refusal === 'cadence_lane_min_interval' ? 'lane minimum' : c.cadence + ' in ' + c.mode;
       if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
       if (state === 'due') return base + ' · due now';
       return base + ' · not enforced';

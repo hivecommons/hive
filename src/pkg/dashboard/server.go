@@ -1410,9 +1410,10 @@ type FrontendClankerAgent struct {
 	// value ("30m", "pause", "" when no mode sets one) and CadenceSource the
 	// config key it came from. CadenceEnforced reports whether the hive
 	// holds the role to it (governor.clanker_cadence_classes). CadenceWait is
-	// why the role is not due ("governor_cadence", "governor_paused"), empty
-	// when a turn may start; NextAllowedAt is when the next one is due and
-	// LastTurnAt when the role's last turn started (both RFC3339).
+	// why the role is not due ("governor_cadence", "governor_paused",
+	// "cadence_lane_min_interval" on the cadence lane), empty when a turn may
+	// start; NextAllowedAt is when the next one is due and LastTurnAt when the
+	// role's last turn started (both RFC3339).
 	CadenceMode     string `json:"cadenceMode,omitempty"`
 	Cadence         string `json:"cadence,omitempty"`
 	CadenceSource   string `json:"cadenceSource,omitempty"`

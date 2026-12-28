@@ -397,7 +397,8 @@ type roleCadenceInfo struct {
 	// Drain mode is decided separately and wins.
 	Due bool `json:"due"`
 	// Refusal is why Due is false: governor_cadence, governor_paused or
-	// governor_cadence_invalid.
+	// governor_cadence_invalid, or cadence_lane_min_interval on the cadence
+	// lane.
 	Refusal string `json:"refusal,omitempty"`
 	// Reason is the sentence for Refusal, or for an unenforced cadence.
 	Reason string `json:"reason,omitempty"`
