@@ -2469,4 +2469,99 @@ case "$subcmd/$action" in
     _write_surface_refuse_direct "gh ${subcmd} ${action}" "$WRITE_SURFACE_RELAYS" ;;
 esac
 
+# ── `gh pr ready`: only a draft that is the hive's to finish (#27622) ──
+# Marking a draft ready puts it into review and on the merge path, so a worker
+# may do it only for a draft that _resolve_self_login's login opened: the hive
+# App's in a hive image, the contributor's own in a contributor image.
+# Two things never count as proof, because the worker can write both: a hive
+# mark in the body (`gh pr edit --body` works on other authors' pull requests)
+# and the relay's task file (HIVE_TASK_FILE). A relay handed another login's
+# draft reports what is owed.
+# Whoever opened it, a draft stays a draft while a label holds it for a person,
+# while it is draft-first (the hive's sweep marks it ready), and once the
+# analysis fact-check has written on it (review.analysis_factcheck.ready_policy
+# says who marks it ready). prow puts do-not-merge/work-in-progress on every
+# draft, so that one label holds nothing. A draft whose fact-check has not
+# written anything yet cannot be told from here; the worker's policy covers it.
+# `--undo` changes another author's pull request just as much, so the ownership
+# rule covers it; the holds do not, because back to draft is the safe direction.
+# A pull request that cannot be read is refused: unlike the cover check, the
+# safe answer here is to leave the pull request as it is.
+_PR_READY_FIELDS='number,url,state,isDraft,author,labels,body,comments,reviews'
+# The facts are joined with 0x1f because `read` merges neighbouring tabs, which
+# would drop an empty field and shift the ones after it.
+_PR_READY_FACTS='
+  def held: ascii_downcase | gsub("^\\s+|\\s+$"; "")
+    | . != "do-not-merge/work-in-progress"
+      and test("^(sentinel-alert|needs-human|ready-for-review|decision-needed|on-hold|hold(/.*)?|hive-pause/.*|do-not-merge(/.*)?)$");
+  (.body // "") as $body
+  | [ .state,
+      (.isDraft | tostring),
+      (.number | tostring),
+      (.url | split("/") | .[3:5] | join("/")),
+      (if .author.is_bot then (.author.login | ltrimstr("app/") | rtrimstr("[bot]")) + "[bot]" else .author.login end),
+      ($body | contains("<!-- hive:draft-first -->") | tostring),
+      ([$body, (.comments[]?.body), (.reviews[]?.body)] | any(. != null and contains("<!-- hive:factcheck")) | tostring),
+      ([.labels[]?.name | select(held)] | join(", "))
+    ] | join("\u001f")'
+
+# _hive_login_known: BOT_LOGIN_FILE names the hive App's login, so
+# _resolve_self_login answers with it.
+_hive_login_known() {
+  ! _contributor_mode && [[ -r "$BOT_LOGIN_FILE" ]] && grep -q '[^[:space:]]' "$BOT_LOGIN_FILE" 2>/dev/null
+}
+
+_pr_ready_check() {
+  local i arg selector="" repo="" pos=0 undo=false
+  for ((i=0; i<${#args[@]}; i++)); do
+    arg="${args[$i]}"
+    case "$arg" in
+      --undo|--undo=true) undo=true ;;
+      --undo=*) undo=false ;;
+      --repo|-R) i=$((i+1)); repo="${args[$i]:-}" ;;
+      --repo=*|-R=*) repo="${arg#*=}" ;;
+      -R?*) repo="${arg#-R}" ;;
+      -*) if gh_flag_takes_value "$arg"; then i=$((i+1)); fi ;;
+      *)
+        # The first two positionals are `pr` and `ready`.
+        pos=$((pos+1))
+        if [[ "$pos" -eq 3 ]]; then selector="$arg"; fi ;;
+    esac
+  done
+
+  local view=(pr view) facts=""
+  if [[ -n "$selector" ]]; then view+=("$selector"); fi
+  if [[ -n "$repo" ]]; then view+=(--repo "$repo"); fi
+  facts="$("$REAL_GH" "${view[@]}" --json "$_PR_READY_FIELDS" --jq "$_PR_READY_FACTS" 2>/dev/null </dev/null)" || facts=""
+  local state draft number full author draft_first factcheck held
+  IFS=$'\x1f' read -r state draft number full author draft_first factcheck held <<<"$facts" || true
+  if [[ -z "$state" || -z "$author" || ! "$number" =~ ^[0-9]+$ ]]; then
+    _deny pr_ready_unverified "could not read the pull request to check whose it is, so it stays as it is; name it as 'gh pr ready <number> --repo <owner/repo>' and try once more."
+  fi
+  # Nothing to change: gh says so itself.
+  if [[ "$state" != "OPEN" || "$draft" = "$undo" ]]; then return 0; fi
+
+  if ! $undo && [[ -n "$held" ]]; then
+    _deny pr_ready_held "${full}#${number} is held for a person (label: ${held}); leave it a draft and do not remove the label."
+  fi
+  if ! $undo && [[ "$draft_first" = "true" ]]; then
+    _deny pr_ready_held "${full}#${number} is a draft-first pull request; the hive marks it ready itself, leave it a draft."
+  fi
+  if ! $undo && [[ "$factcheck" = "true" ]]; then
+    _deny pr_ready_held "${full}#${number} is under the analysis fact-check, whose ready_policy says who marks it ready; leave it a draft."
+  fi
+
+  local self
+  self="$(_resolve_self_login 2>/dev/null || true)"
+  if [[ -n "$self" && "$(_lower "$author")" = "$(_lower "$self")" ]]; then return 0; fi
+  if [[ -z "$self" ]] || { [[ "$author" = *"[bot]" ]] && ! _contributor_mode && ! _hive_login_known; }; then
+    _deny pr_ready_unverified "could not tell whether ${full}#${number} by @${author} is the hive's or yours (this session's own GitHub login is not known); leave its draft state and its description alone and report what is still owed."
+  fi
+  _deny pr_ready_not_owned "${full}#${number} is @${author}'s pull request, not one this session's login opened; its author decides when it is ready. Leave its draft state and its description alone and report what is still owed."
+}
+
+if [[ "$subcmd/$action" = "pr/ready" ]]; then
+  _pr_ready_check
+fi
+
 exec "$REAL_GH" "$@"

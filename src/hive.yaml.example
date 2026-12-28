@@ -1773,6 +1773,13 @@ knowledge:
 #       version: "20.0.20"     # the binary must report exactly this version
 #       backends: [claude, copilot, codex, goose, pi, gemini, opencode, kilo]
 #       parallel_diff: [claude, copilot]
+#       # Bounds of one ccusage scan of one backend. A scan re-reads every
+#       # transcript in the 30-day window; one that runs longer than the
+#       # timeout or prints more than the output bound is a source failure
+#       # (shown in the parallel-run report), never partial usage. The values
+#       # shown are the defaults; the most allowed is 900 and 512.
+#       timeout_seconds: 180
+#       max_output_mib: 64
 
 # Data directories — all persistent state
 data:

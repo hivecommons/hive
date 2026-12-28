@@ -248,7 +248,8 @@ const fixPRCIRetriggerRules = "\nCI infrastructure failures (runner shutdown or 
 	"(2) the repository's runner queue is not saturated — count only runs queued in the last 24 hours, because GitHub can leave a run that never started listed as queued for good (hivecommons/hive#25505): " +
 	"`gh api 'repos/{owner}/{repo}/actions/runs?status=queued&per_page=100' --jq '[.workflow_runs[] | select(((.run_started_at // .created_at) | fromdateiso8601) > (now - 86400))] | length'`; " +
 	"if it is 20 or more, do not re-run: report the PR as waiting on runners and stop. Never use the raw `total_count` for this check. " +
-	"If you cannot re-run (no permission), leave one PR comment naming the run and stop.\n" +
+	"If your gh refuses the re-run (`surface_allowlist` or `contributor_api_write`), you cannot re-run: do not try another route. " +
+	"If you cannot re-run (refused or no permission), leave one PR comment naming the run, unless a comment on this head already names it, and stop.\n" +
 	"If the PR is a layer of a GitHub native stack, never rebase, force-push or update-branch that one layer: GitHub re-stacks after a lower layer merges, or use `gh stack rebase` / `gh stack push` for the whole stack. A failure that also fails on a lower layer belongs to that lower layer.\n"
 
 // fixPRRefusedPushRule closes every fix-pr instruction
