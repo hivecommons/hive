@@ -6,6 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -452,5 +453,39 @@ func TestStageTrackerIssueAsksOfferOnlyWhatMoves(t *testing.T) {
 	if !stageTrackerOffersDelegate(&StageTrackerDecision{Options: []StageTrackerDecisionOption{decisionDelegateOption(false, "")}}) ||
 		stageTrackerOffersDelegate(&StageTrackerDecision{Options: []StageTrackerDecisionOption{decisionOption(decisionActionDelegate, "Let hive decide", false, decisionWhyPersonOnly)}}) {
 		t.Error("\"Let hive decide\" is on offer exactly when the decision has it enabled")
+	}
+}
+
+// A pull request is listed under the lowest-numbered issue it closes. One it
+// only refers to is used only when it closes no listed issue: that issue has
+// work of its own, and its row may speak for another pull request.
+func TestStageTrackerPullRequestNestsUnderAnIssueItCloses(t *testing.T) {
+	build := func(links ...StageTrackerLinkedIssue) []StageTrackerItem {
+		return []StageTrackerItem{
+			{Repo: "acme/api", Kind: "issue", Number: 3, LinkedPRs: []StageTrackerLinkedPR{{Number: 8}}},
+			{Repo: "acme/api", Kind: "issue", Number: 5, LinkedPRs: []StageTrackerLinkedPR{{Number: 8}}},
+			{Repo: "acme/api", Kind: "issue", Number: 6, LinkedPRs: []StageTrackerLinkedPR{{Number: 8}}},
+			{Repo: "acme/api", Kind: "pr", Number: 8, Head: consistencyHead, Stage: trackerNumberNeedsDecision, LinkedIssues: links},
+		}
+	}
+	refs := func(n int) StageTrackerLinkedIssue {
+		return StageTrackerLinkedIssue{Number: n, State: "open", Via: github.PRLinkViaRefs}
+	}
+	closes := func(n int) StageTrackerLinkedIssue { return StageTrackerLinkedIssue{Number: n, State: "open"} }
+	for _, tc := range []struct {
+		name  string
+		links []StageTrackerLinkedIssue
+		want  int
+	}{
+		{"refers to #3, closes #5 and #6", []StageTrackerLinkedIssue{refs(3), closes(5), closes(6)}, 5},
+		{"closes #6 only", []StageTrackerLinkedIssue{refs(3), refs(5), closes(6)}, 6},
+		{"closes all three", []StageTrackerLinkedIssue{closes(3), closes(5), closes(6)}, 3},
+		{"refers to all three", []StageTrackerLinkedIssue{refs(3), refs(5), refs(6)}, 3},
+	} {
+		items := build(tc.links...)
+		stageTrackerResolveLinkedPRs(items, func(string, int) bool { return true })
+		if got := items[3].NestedUnder; got != tc.want {
+			t.Errorf("%s: nested under #%d, want #%d", tc.name, got, tc.want)
+		}
 	}
 }
