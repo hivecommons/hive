@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -121,5 +123,24 @@ func TestRecordOperatorIssueDecisionRefusesUnparkedAndPRs(t *testing.T) {
 	}
 	if len(rec.added[9])+len(rec.added[10])+len(rec.posted[9])+len(rec.posted[10]) != 0 {
 		t.Fatalf("refused decisions must write nothing, got added=%v/%v posted=%v/%v", rec.added[9], rec.added[10], rec.posted[9], rec.posted[10])
+	}
+}
+
+// A failed operator decision puts the park back. With the one rule enforced
+// (hivecommons/hive#27691) the restore must still write `needs-human`: it
+// re-spells a park that stood, and dropping it would leave the issue
+// un-parked after a decision that did not complete.
+func TestRollbackOperatorDecisionRestoresNeedsHumanUnderTheOneRule(t *testing.T) {
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{parkedIssue(7)}, map[string]string{"maintainer": "write"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetOneRule(OneRuleHooks{Mode: func() string { return config.OneRuleModeEnforce }, Settings: askpolicy.DefaultSettings})
+
+	cause := errors.New("the reply could not be posted")
+	err := c.rollbackOperatorDecision(context.Background(), "org/repo", 7, nil, []string{issueNeedsHumanLabel}, cause)
+	if !errors.Is(err, cause) {
+		t.Fatalf("rollback must return the cause, got %v", err)
+	}
+	if got := strings.Join(rec.added[7], ","); !strings.Contains(got, issueNeedsHumanLabel) {
+		t.Fatalf("the rollback did not restore %s under the enforced rule, added %v", issueNeedsHumanLabel, rec.added[7])
 	}
 }

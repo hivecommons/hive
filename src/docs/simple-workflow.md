@@ -157,3 +157,5 @@ Each time the hive starts offering a parked head this way it logs one line: `par
 - One contributor's worker may push to another contributor's branch in the same repository.
 - Rebasing every train member at once makes some rebases go stale when a sibling merges.
 - A relay that loses its connection past its claim may find another worker on the same issue.
+
+The rule for when the hive asks a person at all, and what it does instead, is in [one-decision-rule.md](one-decision-rule.md).

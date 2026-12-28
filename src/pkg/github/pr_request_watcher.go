@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/sessiontaint"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 )
 
 // PRRequestDir is where agents drop PR-open requests. An agent pushes its branch
@@ -759,7 +760,15 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 			holdLabels = reporterTrustHoldLabels()
 			reporter.OwnsNeedsHuman = !res.AlreadyExisted
 		}
-		if lerr := c.AddLabels(ctx, req.Repo, res.Number, holdLabels); lerr != nil {
+		// A label among these that parks the pull request on a person is
+		// written only when the one rule admits it (hivecommons/hive#27691).
+		// A reporter-trust or self-authorization hold is the
+		// outside-contributor ask: the owner admits the person first.
+		holdCtx := WithParkIntent(ctx, ParkIntent{
+			Producer: "pr-open-hold",
+			Facts:    askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, AuthorHold: selfAuth.Held || reporter.Held},
+		})
+		if lerr := c.AddLabels(holdCtx, req.Repo, res.Number, holdLabels); lerr != nil {
 			// A missing hold label is a policy failure, not a cosmetic one. Keep
 			// the request queued: the next bounded retry deduplicates the existing
 			// PR and reapplies the label instead of silently declaring success.

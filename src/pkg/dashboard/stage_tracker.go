@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/actortrail"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -100,6 +101,12 @@ type StageTrackerResponse struct {
 	// Consistency counts the contradicting signals resolved while building
 	// this payload (stage_tracker_consistency.go).
 	Consistency StageTrackerConsistency `json:"consistency"`
+	// Health is the one-line summary at the top of the activity monitor: how
+	// many rows are moving, wait for the owner (by kind), wait on something
+	// else, and are stuck. It is counted from the same answer each row is
+	// drawn from (stageTrackerApplyAskPolicy), so the line and the rows
+	// cannot disagree. nil when decisions.one_rule.mode is off.
+	Health *askpolicy.Health `json:"health,omitempty"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.

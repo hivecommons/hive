@@ -22854,6 +22854,50 @@ test('#12376 markIssueBlocked applies needs-human for a person-gate and blocked 
   } finally { console.log = log; teardown(relay); }
 });
 
+// hivecommons/hive#27719: a blocked verdict whose content is "X needs doing
+// and I may not do it", where X is one of the hive's own automatic steps, is
+// not a person's to answer. The relay keeps it on the blocked + owner-action
+// path (the hive's blocked sweep takes the step itself and lifts the block),
+// never the needs-human one, even when the reason also says a maintainer must
+// act — that is exactly the phrasing a step ask uses.
+test('#27719 isHiveStepBlockedReason keeps a step ask off the needs-human path', () => {
+  const relay = loadRelay({});
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    for (const r of [
+      'a maintainer must rerun ci on GitHub',
+      'the workflow failed once; someone has to re-trigger the workflow',
+      'the branch must be rebased and I may not push',
+      '/retest',
+      'the branch is pushed but I could not open the pull request',
+      're-dispatch this to a worker that can push <!-- hive:request step=redispatch -->',
+    ]) {
+      assert.ok(relay.isHiveStepBlockedReason(r), `step: ${r}`);
+      const before = relay.__commands.length;
+      relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, r);
+      const edits = relay.__commands.slice(before).filter(c => /gh issue edit/.test(c));
+      assert.strictEqual(edits.length, 1, `one label call for ${r}: ${JSON.stringify(edits)}`);
+      assert.ok(edits[0].includes(`'${relay.BLOCKED_WORKFLOW_LABEL}'`), `${r}: expected the blocked label in ${edits[0]}`);
+      assert.ok(!edits[0].includes(`'${relay.NEEDS_HUMAN_LABEL}'`), `${r}: did not expect needs-human in ${edits[0]}`);
+      assert.ok(relay.__commands.slice(before).some(c => c.includes('kind=owner-action')), `${r}: the owner-action marker carries the reason for the sweep`);
+    }
+    // A person-only ask keeps the needs-human path, and so does a plain wait.
+    for (const r of [
+      PERSON_BLOCKED_REASON,
+      'a maintainer must approve the workflow run for this fork, then re-run ci',
+      'the owner must add the NPM_TOKEN secret',
+      'a maintainer must add the NPM_TOKEN secret <!-- hive:request step=rerun-ci -->',
+      'I rebased; a maintainer must decide on the OWNERS change',
+      'I rebased the branch; a maintainer must review the OWNERS change',
+      're-run the failed job, then a maintainer must review the OWNERS change',
+      BLOCKED_REASON,
+    ]) {
+      assert.ok(!relay.isHiveStepBlockedReason(r), `not a step: ${r}`);
+    }
+  } finally { console.log = log; teardown(relay); }
+});
+
 // ── hivecommons/hive#14832: an environment-failure verdict is not a completion ──
 //
 // On Ubuntu's AppArmor user-namespace restriction every Bash call inside

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/stallfallback"
 )
@@ -202,6 +204,10 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 	case stallfallback.NeedsHuman:
 		// Same order as Adopt: the label write is idempotent, the comment is
 		// not, so the comment goes last (see the note above the switch).
+		// A spent stall budget is the stuck state, not a question
+		// (hivecommons/hive#27691): the label takes the item out of the
+		// lanes and the adjudicator sees it first.
+		ctx = ghpkg.WithParkIntent(ctx, ghpkg.ParkIntent{Producer: "stall-fallback", Facts: stallFallbackFacts(it), Tried: askpolicy.StepsSpent()})
 		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{config.DefaultNeedsHumanLabel}); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
 			return fmt.Errorf("adding the needs-human label: %w", err)
 		}
@@ -241,4 +247,14 @@ func stallFallbackComment(stall stallfallback.Stall, what string) string {
 	return fmt.Sprintf(
 		"Stalled on `%s` for %d cycle(s) (budget %d): %s. %s, and this item will not return to the same stage on the same reason again.",
 		stall.Class, stall.Cycles, stall.Budget, stall.Outcome, what)
+}
+
+// stallFallbackFacts is what the park gate is told about an item whose stall
+// budget is spent: a worker could not move it.
+func stallFallbackFacts(it StageTrackerItem) askpolicy.Facts {
+	kind := askpolicy.KindIssue
+	if it.Kind == "pr" {
+		kind = askpolicy.KindPR
+	}
+	return askpolicy.Facts{Kind: kind, Author: askpolicy.TrustHive, CI: askpolicy.CIRed, WorkerFailed: true}
 }

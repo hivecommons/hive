@@ -10,6 +10,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -369,6 +370,16 @@ func workflowHandoffParker(ctx context.Context, cfg *config.Config, ghClient *gi
 		}
 		cctx, cancel := context.WithTimeout(ctx, claimsGitHubTimeout)
 		defer cancel()
+		// The dispatch retries are spent: under the one rule
+		// (hivecommons/hive#27691) that is the stuck state, not a question.
+		cctx, _, admitted := gh.ParkForPerson(cctx, repo, number, github.ParkIntent{
+			Producer: "workflow-handoff",
+			Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true},
+			Tried:    askpolicy.StepsSpent(),
+		})
+		if !admitted {
+			return nil
+		}
 		if err := gh.AddLabels(cctx, repo, number, []string{escalation.NeedsHumanLabel}); err != nil { // writeback:solicited the bound workflow model handed this item to the hive
 			return fmt.Errorf("adding %s: %w", escalation.NeedsHumanLabel, err)
 		}

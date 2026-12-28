@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
@@ -533,6 +534,16 @@ func (s *Server) deliverAdjudicationVerdict(ctx context.Context, repo string, nu
 		}
 	}
 	if len(v.AddLabels) > 0 {
+		// The adjudicator has ruled, so the hand-off to it is spent too: a
+		// ruling that still leaves the item to a person is the stuck state
+		// (hivecommons/hive#27691).
+		tried := askpolicy.StepsSpent()
+		tried[askpolicy.StepEscalate] = askpolicy.DefaultEscalateLimit
+		ctx = github.WithParkIntent(ctx, github.ParkIntent{
+			Producer: "adjudication-ruling",
+			Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true},
+			Tried:    tried,
+		})
 		if err := gh.AddLabels(ctx, repo, number, v.AddLabels); err != nil {
 			return fmt.Errorf("%w: adding %s: %w", errAdjudicationLabelsFailed, strings.Join(v.AddLabels, ", "), err)
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
@@ -63,12 +64,22 @@ func kickNoProgressParker(ctx context.Context, client func() *github.Client, log
 					continue
 				}
 				seen[key] = struct{}{}
-				if err := gh.AddLabels(pctx, ref.Repo, ref.Number, []string{escalation.NeedsHumanLabel}); err != nil { // writeback:gated
+				// Kicks that moved nothing: the hive's steps are spent, which
+				// is the stuck state, not a question (hivecommons/hive#27691).
+				itemCtx, _, admitted := gh.ParkForPerson(pctx, ref.Repo, ref.Number, github.ParkIntent{
+					Producer: "kick-no-progress",
+					Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true},
+					Tried:    askpolicy.StepsSpent(),
+				})
+				if !admitted {
+					continue
+				}
+				if err := gh.AddLabels(itemCtx, ref.Repo, ref.Number, []string{escalation.NeedsHumanLabel}); err != nil { // writeback:gated
 					if logger != nil {
 						logger.Warn("no-progress ledger: needs-human label failed", "item", key, "error", err)
 					}
 				}
-				if err := gh.CreateIssueComment(pctx, ref.Repo, ref.Number, body); err != nil { // writeback:gated
+				if err := gh.CreateIssueComment(itemCtx, ref.Repo, ref.Number, body); err != nil { // writeback:gated
 					if logger != nil {
 						logger.Warn("no-progress ledger: park comment failed", "item", key, "error", err)
 					}
