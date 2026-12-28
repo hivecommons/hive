@@ -2698,6 +2698,18 @@
     .ham-train-spark { display: inline-block; flex: none; width: 72px; height: 14px; margin-left: var(--sp-2); vertical-align: middle; overflow: hidden; }
     .ham-train-spark svg { display: block; width: 72px; height: 14px; }
     .ham-train-trend { display: inline-block; flex: none; width: 9ch; margin-left: var(--sp-1); white-space: nowrap; overflow: hidden; vertical-align: middle; color: var(--muted); }
+    button.ham-train-chip { font-family: inherit; background: none; margin: 0; cursor: pointer; }
+    button.ham-train-chip:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: var(--sp-1); }
+    .ham-train-spark svg { pointer-events: none; }
+    .ham-train-pop { position: fixed; z-index: 9000; box-sizing: border-box; width: max-content; max-width: min(56em, calc(100vw - 2 * var(--sp-3))); max-height: min(28em, calc(100vh - 2 * var(--sp-4))); overflow-y: auto; padding: var(--sp-2) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
+    .ham-train-pop:focus { outline: none; }
+    .ham-train-pop-length { color: var(--muted); margin-bottom: var(--sp-2); }
+    .ham-train-pop-head { font-weight: 600; margin-bottom: var(--sp-1); }
+    .ham-train-pop-files { list-style: none; margin: 0; padding: 0; }
+    .ham-train-pop-files li { display: flex; gap: var(--sp-3); justify-content: space-between; align-items: baseline; white-space: nowrap; }
+    .ham-train-pop-path { font-family: var(--font-mono, monospace); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
+    .ham-train-pop-prs { flex: none; color: var(--muted); font-size: var(--fs-xs); }
+    .ham-train-pop-more, .ham-train-pop-none { color: var(--muted); margin-top: var(--sp-1); }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) calc(var(--ham-tab-w) + var(--sp-5)); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -32407,9 +32419,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
           const rest = t.size + ' PRs · front #' + t.front;
-          const head = typeof stageTrackerMergeTrainHead === 'function'
-            ? stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest) : { text: 'Merge train · ' + rest, link: '', spark: '' };
-          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc(head.text)}${head.link}${head.spark}</span></div>` });
+          const icon = stageTrackerTrainIconHtml('ham-train-icon');
+          const pill = typeof stageTrackerMergeTrainHead === 'function'
+            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest), icon)
+            : `<span class="ham-train-chip">${icon} ${esc('Merge train · ' + rest)}</span>`;
+          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row">${pill}</div>` });
         }
         out.push(rowOf(e, i, t ? ' ham-train' + (!next || next.key !== t.key ? ' ham-train-last' : '') : ''));
       });
@@ -35452,8 +35466,52 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const svg = drawn ? renderSparkline(null, values, { width: STAGE_TRACKER_TRAIN_SPARK_W, height: STAGE_TRACKER_TRAIN_SPARK_H, min: 0,
         label: 'Train length', ariaLabel: String(h.alt || ''), title: String(h.title || h.alt || ''), id: 'train-length:' + m.repo + '|' + m.base_ref, wrapper: false }) : '';
       const trend = values.length ? STAGE_TRACKER_TRAIN_TRENDS[h.trend] || '' : '';
-      return `<span class="ham-train-spark"${h && (h.title || h.alt) ? ` title="${esc(h.title || h.alt)}"` : ' aria-hidden="true"'}>${svg}</span>`
-        + `<span class="ham-train-trend"${values.length && h.alt ? ` aria-label="${esc(h.alt)}"` : ' aria-hidden="true"'}>${esc(trend)}</span>`;
+      // No hover of its own: the pill's popover leads with the same summary
+      // (stageTrackerMergeTrainPopHtml), so two hovers never fight on one
+      // pill; the pill's label carries it for a screen reader.
+      return `<span class="ham-train-spark" aria-hidden="true">${svg}</span><span class="ham-train-trend" aria-hidden="true">${esc(trend)}</span>`;
+    }
+    // The pill's popover (hivecommons/hive#27656): the length summary, then
+    // the files more than one pull request of the train changes
+    // (merge_train_modes[].overlap), one per line with the pull requests
+    // that change it. Opening and closing it is tracker-train-pop.js; this
+    // file only makes its words.
+    const STAGE_TRACKER_TRAIN_POP_FILES = 30;
+    const STAGE_TRACKER_TRAIN_POP_NONE = 'No file is changed by more than one PR in this train.';
+    function stageTrackerMergeTrainKey(m) {
+      return String((m && m.repo) || '').toLowerCase() + '|' + String((m && m.base_ref) || '');
+    }
+    // Pure: what a screen reader hears for the pill: the mode, the size of
+    // the line, how many files more than one member changes, and the length
+    // summary.
+    function stageTrackerMergeTrainLabel(m, text) {
+      const o = m && m.overlap;
+      const parts = o ? ['Merge train', String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || 'Merge train').replace(/ · /g, ', ')];
+      if (m && m.history && m.history.alt) parts.push(String(m.history.alt));
+      return parts.filter(Boolean).join(', ');
+    }
+    // Pure: the popover's content for a mode entry.
+    function stageTrackerMergeTrainPopHtml(m) {
+      const h = m && m.history, o = m && m.overlap;
+      const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
+      let body;
+      if (!o) {
+        body = `<div class="ham-train-pop-none">The files this train's pull requests share are not known here.</div>`;
+      } else {
+        const files = (Array.isArray(o.files) ? o.files : []).filter(f => f && f.path).slice(0, STAGE_TRACKER_TRAIN_POP_FILES);
+        const total = Math.max(Number(o.total) || 0, files.length);
+        const rows = files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc((Array.isArray(f.prs) ? f.prs : []).map(n => '#' + Number(n)).join(' '))}</span></li>`).join('');
+        body = `<div class="ham-train-pop-head">Files changed by more than one PR in this train (${total})</div>`
+          + (total ? `<ul class="ham-train-pop-files">${rows}</ul>` + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
+            : `<div class="ham-train-pop-none">${esc(STAGE_TRACKER_TRAIN_POP_NONE)}</div>`)
+          + (Number(o.pending) > 0 ? `<div class="ham-train-pop-more">The file lists of ${Number(o.pending)} of its ${Number(o.members)} pull requests are not read yet.</div>` : '');
+      }
+      return `<div class="ham-train-pop" role="dialog" aria-label="Merge train: length and shared files" tabindex="-1">${top}${body}</div>`;
+    }
+    // Pure: the pill as a button that owns the popover, then the batch link
+    // (a link cannot sit inside a button). icon is the train icon's html.
+    function stageTrackerMergeTrainPillHtml(head, icon) {
+      return `<button type="button" class="ham-train-chip ham-train-pop-trigger" data-ham-train-pop="${esc(head.key)}" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(head.label)}">${icon} ${esc(head.text)}${head.spark}</button>${head.link}`;
     }
     // Pure: a merge train header's words, for a batch under test the link to
     // the train pull request where its combined CI run reports, and the
@@ -35462,7 +35520,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerMergeTrainHead(repo, base, rest) {
       const m = stageTrackerMergeTrainMode(repo, base);
       const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH;
-      return { text: 'Merge train · ' + m.text + (!batch && rest ? ' · ' + rest : ''),
+      const text = 'Merge train · ' + m.text + (!batch && rest ? ' · ' + rest : '');
+      return { text, key: stageTrackerMergeTrainKey({ repo, base_ref: base }), label: stageTrackerMergeTrainLabel(m, text),
         spark: stageTrackerMergeTrainSparkHtml(m),
         link: batch && /^https:\/\//.test(String(m.url || ''))
           ? ` <a class="ham-train-link" href="${esc(m.url)}" target="_blank" rel="noopener" data-stop="1">${esc(STAGE_TRACKER_TRAIN_BATCH_LINK)}</a>` : '' };
@@ -35643,6 +35702,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerPreparationRendered = new Map();
       _stageTrackerPreparationNow = nowMs;
       _stageTrackerMergeTrainModes = data && Array.isArray(data.merge_train_modes) ? data.merge_train_modes : [];
+      if (typeof stageTrackerTrainPopWire === 'function') stageTrackerTrainPopWire();
       _stageTrackerPreparationInline = data && Array.isArray(data.items)
         ? stageTrackerPreparationVisualModel(data, listedRows, pageRows, stages)
         : [{ queue: { state: 'unavailable', message: 'Waiting for a current tracker snapshot' }, members: [], unverified: [] }];
@@ -35700,11 +35760,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const front = q.owner && q.owner.state !== 'inactive'
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
-      const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null) }
+      const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: 'Merge train, unavailable' }
         : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + front);
-      const text = head.text + (continuation ? ' · continuation' : '');
+      head.text += continuation ? ' · continuation' : '';
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}${head.link}${head.spark}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head">${stageTrackerMergeTrainPillHtml(head, stageTrackerTrainIconHtml('ham-train-icon', 'Merge train'))}${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header
@@ -35810,6 +35870,118 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const shown = _stageTrackerPreparationRendered.get(stageTrackerPreparationKey(item.repo, p.number));
       return !!(shown && item.head === shown.head && p.head_sha === shown.ticketHead && p.state === shown.ticketState
         && p.role === shown.role && (!item.base_ref || item.base_ref === shown.base));
+    }
+    // The merge train pill's popover (hivecommons/hive#27656): the train's
+    // length summary and the files more than one of its pull requests
+    // changes. The words are tracker-preparation.js's
+    // (stageTrackerMergeTrainPopHtml); this file opens and closes it. It
+    // opens on hover, on keyboard focus and on a tap, and closes on Escape,
+    // on a scroll, on a resize and on a press away.
+    const STAGE_TRACKER_TRAIN_POP_LEAVE_MS = 250;
+    const STAGE_TRACKER_TRAIN_POP_PRESS_FOCUS_MS = 1500;
+    const STAGE_TRACKER_TRAIN_POP_MARGIN = 8;
+    var _stageTrackerTrainPop = null;
+    var _stageTrackerTrainPopWired = false;
+    function stageTrackerTrainPopTrigger(key) {
+      if (typeof document === 'undefined' || !key) return null;
+      for (const b of document.querySelectorAll('.ham-train-pop-trigger')) if (b.dataset.hamTrainPop === key) return b;
+      return null;
+    }
+    function stageTrackerTrainPopClose(refocus) {
+      const p = _stageTrackerTrainPop;
+      if (!p) return;
+      _stageTrackerTrainPop = null;
+      clearTimeout(p.timer);
+      document.removeEventListener('pointerdown', p.onAway, true);
+      document.removeEventListener('keydown', p.onKey, true);
+      window.removeEventListener('resize', p.onAway);
+      window.removeEventListener('scroll', p.onAway, true);
+      if (p.el.parentNode) p.el.parentNode.removeChild(p.el);
+      const trig = stageTrackerTrainPopTrigger(p.key);
+      if (trig) trig.setAttribute('aria-expanded', 'false');
+      if (refocus && trig && typeof trig.focus === 'function') {
+        trig._hamTrainRefocus = true;
+        try { trig.focus({ preventScroll: true }); } finally { trig._hamTrainRefocus = false; }
+      }
+    }
+    // Open the popover under its pill. It is fixed to the viewport and
+    // appended to the body, so it changes neither the header's size nor the
+    // page's scroll position. Hover opens it unpinned; focus or a tap pins it.
+    function stageTrackerTrainPopOpen(trigger, pin) {
+      const key = trigger && trigger.dataset ? trigger.dataset.hamTrainPop : '';
+      if (!key) return;
+      if (_stageTrackerTrainPop && _stageTrackerTrainPop.key === key) {
+        if (pin) _stageTrackerTrainPop.pinned = true;
+        clearTimeout(_stageTrackerTrainPop.timer);
+        return;
+      }
+      stageTrackerTrainPopClose(false);
+      const m = _stageTrackerMergeTrainModes.find(e => stageTrackerMergeTrainKey(e) === key) || null;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = stageTrackerMergeTrainPopHtml(m);
+      const el = tpl.content.firstElementChild;
+      document.body.appendChild(el);
+      const r = trigger.getBoundingClientRect(), gap = STAGE_TRACKER_TRAIN_POP_MARGIN;
+      const left = Math.max(gap, Math.min(r.left, window.innerWidth - el.offsetWidth - gap));
+      const below = r.bottom + gap / 2, fits = below + el.offsetHeight + gap <= window.innerHeight;
+      el.style.setProperty('left', left + 'px');
+      el.style.setProperty('top', Math.max(gap, fits ? below : r.top - el.offsetHeight - gap / 2) + 'px');
+      trigger.setAttribute('aria-expanded', 'true');
+      const p = { el, key, pinned: !!pin, timer: 0 };
+      p.onAway = e => {
+        if (e.target && e.target.nodeType === 1 && el.contains(e.target)) return; // its own list scrolls inside it
+        if (e.type === 'pointerdown' && e.target.closest && e.target.closest('.ham-train-pop-trigger') === stageTrackerTrainPopTrigger(key)) return;
+        stageTrackerTrainPopClose(false);
+      };
+      p.onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stageTrackerTrainPopClose(true); } };
+      el.addEventListener('pointerenter', () => clearTimeout(p.timer));
+      el.addEventListener('pointerleave', () => stageTrackerTrainPopLeave());
+      document.addEventListener('pointerdown', p.onAway, true);
+      document.addEventListener('keydown', p.onKey, true);
+      window.addEventListener('resize', p.onAway);
+      window.addEventListener('scroll', p.onAway, true);
+      _stageTrackerTrainPop = p;
+    }
+    // The pointer left the pill or the popover: close after a beat unless it
+    // is pinned or the pointer is back over either. Rows are drawn again on
+    // every poll, so the pill is looked up afresh by its key.
+    function stageTrackerTrainPopLeave() {
+      const p = _stageTrackerTrainPop;
+      if (!p || p.pinned) return;
+      clearTimeout(p.timer);
+      p.timer = setTimeout(() => {
+        const q = _stageTrackerTrainPop;
+        if (!q || q.pinned) return;
+        const trig = stageTrackerTrainPopTrigger(q.key);
+        if (q.el.matches(':hover') || (trig && trig.matches(':hover'))) { stageTrackerTrainPopLeave(); return; }
+        stageTrackerTrainPopClose(false);
+      }, STAGE_TRACKER_TRAIN_POP_LEAVE_MS);
+    }
+    // One set of delegated listeners for every pill the page draws. A press
+    // focuses the pill before its click lands; that focus leaves the opening
+    // to the click, so a tap does not open and close in one gesture.
+    function stageTrackerTrainPopWire() {
+      if (_stageTrackerTrainPopWired || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+      _stageTrackerTrainPopWired = true;
+      const pill = e => (e.target && e.target.closest ? e.target.closest('.ham-train-pop-trigger') : null);
+      let pressed = null;
+      document.addEventListener('pointerover', e => { const b = pill(e); if (b && e.pointerType !== 'touch') stageTrackerTrainPopOpen(b, false); });
+      document.addEventListener('pointerout', e => { if (pill(e)) stageTrackerTrainPopLeave(); });
+      document.addEventListener('pointerdown', e => { const b = pill(e); pressed = b ? { b, at: Date.now() } : null; });
+      document.addEventListener('focusin', e => {
+        const b = pill(e);
+        if (!b || b._hamTrainRefocus) return;
+        if (pressed && pressed.b === b && Date.now() - pressed.at < STAGE_TRACKER_TRAIN_POP_PRESS_FOCUS_MS) return;
+        stageTrackerTrainPopOpen(b, true);
+      });
+      document.addEventListener('click', e => {
+        const b = pill(e);
+        pressed = null;
+        if (!b) return;
+        e.preventDefault();
+        if (_stageTrackerTrainPop && _stageTrackerTrainPop.key === b.dataset.hamTrainPop && _stageTrackerTrainPop.pinned) { stageTrackerTrainPopClose(false); return; }
+        stageTrackerTrainPopOpen(b, true);
+      });
     }
     /* ---- "Most progressed first" ------------------------------------------
        The Sort menu's order by the stage a row resolved to (item.simple.stage,

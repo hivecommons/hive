@@ -49,6 +49,10 @@ type StageTrackerMergeTrainMode struct {
 	// History is the train's length over time, for the header's sparkline;
 	// absent until the engine has sampled the base.
 	History *StageTrackerTrainHistory `json:"history,omitempty"`
+	// Overlap is the files more than one pull request of the base's line
+	// changes, for the header's hover; absent where the hive has no line or
+	// no comparison for the base.
+	Overlap *StageTrackerTrainOverlap `json:"overlap,omitempty"`
 }
 
 // mergeTrainModeOf turns the engine's report for one base into the mode.

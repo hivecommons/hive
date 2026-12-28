@@ -388,9 +388,11 @@
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
           const rest = t.size + ' PRs · front #' + t.front;
-          const head = typeof stageTrackerMergeTrainHead === 'function'
-            ? stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest) : { text: 'Merge train · ' + rest, link: '', spark: '' };
-          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc(head.text)}${head.link}${head.spark}</span></div>` });
+          const icon = stageTrackerTrainIconHtml('ham-train-icon');
+          const pill = typeof stageTrackerMergeTrainHead === 'function'
+            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest), icon)
+            : `<span class="ham-train-chip">${icon} ${esc('Merge train · ' + rest)}</span>`;
+          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row">${pill}</div>` });
         }
         out.push(rowOf(e, i, t ? ' ham-train' + (!next || next.key !== t.key ? ' ham-train-last' : '') : ''));
       });

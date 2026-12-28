@@ -2809,6 +2809,23 @@ pull requests, why not, and its batch size.
   base the engine has sampled also carries `history`: `window_s`, `step_s`,
   `n` (72 lengths, oldest first, `-1` where no sample fell), `now`, `min`,
   `max`, `trend`, `merged`, `alt` and `title`, about half a kilobyte a base.
+  An entry whose base has a line of waiting pull requests and a file
+  comparison (`auto_merge.pr_overlap`) carries `overlap`: `members` (the
+  pull requests compared), `pending` (those whose file list is not read
+  yet), `total` (every file more than one of them changes) and `files`, the
+  first 30 as `{path, prs}`, the file most pull requests change first, then
+  by path. It is made from the file lists the merge lanes already read, with
+  no GitHub call, and costs about 80 bytes a file, at most about 3 KB a base.
+- **The header's pill is a button.** Hover, keyboard focus or a tap opens one
+  popover: the length summary on top, then "Files changed by more than one
+  PR in this train (N)" with one file per line, its full path and the pull
+  requests that change it, "and N more" past 30, or "No file is changed by
+  more than one PR in this train." The popover is fixed to the viewport, so
+  it moves nothing on the page; its list scrolls inside it; Escape, a scroll
+  of the page, a resize or a press away closes it. Before this, the page
+  showed how many files a train's pull requests share and never which: the
+  paths were in the payload (`head_overlap.with[].files`, the first five per
+  related pull request) and nothing drew them.
 
 ### Outside merge trains first
 
