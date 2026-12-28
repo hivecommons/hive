@@ -232,7 +232,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			if req.Kind == claims.KindContributor {
 				// The same skip decision as the relay's live gate, with the
 				// author trust the forge read derived (hivecommons/hive#20885).
-				if label, ok := cfg.Hub.MatchContributeSkipLabelFor(result.Labels, result.AuthorTrusted); ok {
+				if label, ok := cfg.HubView().MatchContributeSkipLabelFor(result.Labels, result.AuthorTrusted); ok {
 					return "contribute skip label: " + label, nil
 				}
 			}

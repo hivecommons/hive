@@ -68,7 +68,7 @@ func simpleParked(it StageTrackerItem) bool {
 
 // simpleParkedFixEnabled resolves hub.simple_parked_fix.
 func (s *Server) simpleParkedFixEnabled() bool {
-	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.SimpleParkedFixEnabled()
+	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().SimpleParkedFixEnabled()
 }
 
 // simpleParkedFix names the one mechanical job a parked pull request is offered

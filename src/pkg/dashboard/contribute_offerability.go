@@ -53,9 +53,9 @@ func (h *ContributeWSHub) newAdmissionLadder(now time.Time, repos []FrontendRepo
 	if h != nil && h.server != nil && h.server.deps != nil {
 		lc.cfg = h.server.deps.Config
 		if lc.cfg != nil {
-			lc.disabledRepo = lc.cfg.Hub.DisabledRepos
-			lc.held = queueHoldSet(lc.cfg.Hub.ContributeQueueHold)
-			lc.holdReasons = lc.cfg.Hub.ContributeQueueHoldReasons
+			lc.disabledRepo = lc.cfg.HubView().DisabledRepos
+			lc.held = queueHoldSet(lc.cfg.HubView().ContributeQueueHold)
+			lc.holdReasons = lc.cfg.HubView().ContributeQueueHoldReasons
 		}
 		lc.sweep = h.newAdmissionSweep()
 	}
@@ -308,7 +308,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 	lane, _ := issue["lane"].(string)
 	assignees := stringSliceFromAny(issue["assignees"])
 	if lc.cfg != nil {
-		hub := lc.cfg.Hub
+		hub := lc.cfg.HubView()
 		if decision := rejectingContributorFilter(hub, repo.Full, title, author, labels, issueAuthorTrustedFromMap(issue)); !decision.Admitted() {
 			w := withheldFilterItem(cand, decision)
 			return admissionOutcome{withheld: &w}

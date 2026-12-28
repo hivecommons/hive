@@ -62,7 +62,7 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	// rolls the upgrade out automatically, so offering a manual button is
 	// redundant and confusing.
 	if s.deps != nil && s.deps.Config != nil {
-		resp["autoUpgrade"] = s.deps.Config.Hub.AutoUpgrade
+		resp["autoUpgrade"] = s.deps.Config.HubView().AutoUpgrade
 	}
 	// Auto-update health (#6765): the on-PVC upgrade marker survives the
 	// restarts an upgrade causes, so its presence at runtime means the last
@@ -214,8 +214,8 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	enabled := false
 	period := ""
 	if s.deps != nil && s.deps.Config != nil {
-		enabled = s.deps.Config.Hub.AutoUpgrade
-		period = s.deps.Config.Hub.AutoUpgradeMode
+		enabled = s.deps.Config.HubView().AutoUpgrade
+		period = s.deps.Config.HubView().AutoUpgradeMode
 	}
 	var behindPtr *int
 	if cb, ok := resp["commitsBehind"].(int); ok {
@@ -853,7 +853,7 @@ func (s *Server) handleSelfUpgrade(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	hubURL := s.deps.Config.Hub.URL
+	hubURL := s.deps.Config.HubView().URL
 	hiveID := s.deps.Config.HiveID
 	if hubURL == "" || hiveID == "" {
 		s.rememberDashboardUpgradeState(dashboardUpgradeState{
@@ -1016,7 +1016,7 @@ func (s *Server) handleReleaseChannelSwitch(w http.ResponseWriter, r *http.Reque
 		jsonError(w, "channel must be stable, candidate, or edge", http.StatusBadRequest)
 		return
 	}
-	hubURL := strings.TrimRight(s.deps.Config.Hub.URL, "/")
+	hubURL := strings.TrimRight(s.deps.Config.HubView().URL, "/")
 	hiveID := s.deps.Config.HiveID
 	if hubURL == "" || hiveID == "" {
 		jsonError(w, "hub URL or hive ID not configured", http.StatusBadRequest)
@@ -1107,5 +1107,5 @@ func (s *Server) releaseChannelSelectorAvailable(st ReleaseChannelStatus) bool {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return false
 	}
-	return strings.TrimSpace(s.deps.Config.Hub.URL) != "" && strings.TrimSpace(s.deps.Config.HiveID) != ""
+	return strings.TrimSpace(s.deps.Config.HubView().URL) != "" && strings.TrimSpace(s.deps.Config.HiveID) != ""
 }

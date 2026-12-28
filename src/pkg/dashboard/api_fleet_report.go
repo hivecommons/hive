@@ -138,7 +138,7 @@ func (s *Server) FleetReportSpokeURL() string {
 	if v := fleetreport.NormalizeSpokeURL(cfg.Dashboard.PublicURL); v != "" {
 		return v
 	}
-	return fleetreport.NormalizeSpokeURL(cfg.Hub.DashboardURL)
+	return fleetreport.NormalizeSpokeURL(cfg.HubView().DashboardURL)
 }
 
 // FleetReportRepos is the owner/repo list a self-report may name: the
