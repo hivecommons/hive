@@ -581,7 +581,7 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 
 | Variable | Required | Default | Purpose |
 |---|---:|---|---|
-| `HIVE_MEETINGS_ENABLED` | No | `meetings.enabled` (off) | Turns meetings on: hive starts the Quorum child and can join live meetings. Accepts `1/true/yes/on` and `0/false/no/off`. |
+| `HIVE_MEETINGS_ENABLED` | No | `meetings.enabled` (off) | Turns meetings on: hive starts Quorum (a child process by default, its own pod with `meetings.quorum.mode: pod`) and can join live meetings. Accepts `1/true/yes/on` and `0/false/no/off`. |
 | `HIVE_MEETINGS_QUORUM_BINARY` | No | `/usr/local/lib/quorum/quorum.mjs` | Quorum bundle (run through `node` when it ends in `.mjs` or `.js`) or executable. Overrides `meetings.quorum.binary`. |
 | `HIVE_MEETINGS_QUORUM_LISTEN` | No | `127.0.0.1:8765` | Loopback address Quorum listens on (passed as `QUORUM_LISTEN`). Non-loopback values are rejected. |
 | `HIVE_MEETINGS_QUORUM_MODE` | No | `child` | `child` runs Quorum in the hive container; `pod` runs it as its own Job on a Kubernetes spoke whose agents all run as sandbox Jobs (gated; see [meetings.md](meetings.md#quorum-in-its-own-pod)). Overrides `meetings.quorum.mode`. |
