@@ -116586,14 +116586,13 @@ function burnAreaChart() {
       return undefined;
     }
 
-    // A value is judged only where the comparison cannot mislead: switches
-    // and numbers. Text and lists are normalised by the server (trimmed,
-    // sorted, "3m" stored as "3m0s"), so for them the server's own report of
-    // unapplied fields is the evidence.
+    // A value is judged only where the comparison cannot mislead: switches.
+    // Text and lists are normalised by the server (trimmed, sorted, "3m"
+    // stored as "3m0s") and some numbers are read back in another unit than
+    // they are sent in, so for those the server's own answer is the evidence:
+    // it refuses a save that did not land and reports fields it did not apply.
     function settingsComparable(v) {
-      if (typeof v === 'boolean') return v;
-      if (typeof v === 'number' && isFinite(v)) return v;
-      return undefined;
+      return typeof v === 'boolean' ? v : undefined;
     }
 
     // settingsUnmoved reports whether a sent value changed nothing: the

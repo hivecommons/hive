@@ -41,9 +41,17 @@ type settingsSwitch struct {
 	// the key: on for a control written "x !== false", off for "x ? 'on'".
 	// A boolean left out of the read (omitempty) is drawn by this rule.
 	absentOn bool
+	// readKey is the property the control's own expression reads when that
+	// is not the key it saves ("f.customersAvatars" drawn, saved as
+	// "customersAvatarsEnabled"); "" when the expression names no property.
+	readKey string
 }
 
 func (sw settingsSwitch) String() string { return sw.section + "." + sw.key }
+
+// settingsSwitchReadPattern takes the first property a control's "on"
+// expression reads: ${f.customersAvatars ? 'on' : ”} gives customersAvatars.
+var settingsSwitchReadPattern = regexp.MustCompile(`config-toggle-switch \$\{\(*\s*[A-Za-z_]+\.([A-Za-z_0-9]+)\s*(?:\?|===|!==|\))`)
 
 var settingsSwitchPattern = regexp.MustCompile(`data-action="toggleConfigSwitch"[^>]*?data-section="([^"$]+)"[^>]*?data-key="([^"$]+)"`)
 
@@ -74,6 +82,9 @@ func settingsSwitchesFromSource(t *testing.T) []settingsSwitch {
 			tag := text[strings.LastIndex(text[:loc[0]], "<")+1 : loc[0]]
 			sw := settingsSwitch{file: filepath.Base(f), section: m[1], key: m[2],
 				absentOn: strings.Contains(tag, "!== false") || strings.Contains(tag, "=== false ? ''")}
+			if read := settingsSwitchReadPattern.FindStringSubmatch(tag); read != nil && read[1] != sw.key {
+				sw.readKey = read[1]
+			}
 			id := fmt.Sprintf("%v/%s", settingsAgentModules[sw.file], sw)
 			if seen[id] {
 				continue
@@ -162,17 +173,19 @@ func settingsServer(t *testing.T) *Server {
 	// saved file would make the next load take the "no hub configured"
 	// branch, which also resets hub.is_public.
 	s.deps.Config.Hub.URL = "https://hub.example.test"
+	// The contributor hub's background loops read the config without a lock
+	// while a handler writes it. These tests write settings in a tight loop
+	// and, for the boot reader, replace the whole config between reads, so
+	// the loops are stopped first.
+	s.CloseContributeHub()
 	return s
 }
 
 // settingsBootReader is a server used only to read a config loaded from
-// disk. Its background loops are stopped first, so replacing its config
-// between reads races with nothing.
+// disk.
 func settingsBootReader(t *testing.T) *Server {
 	t.Helper()
-	s := settingsServer(t)
-	s.CloseContributeHub()
-	return s
+	return settingsServer(t)
 }
 
 // settingsShown is what the page would draw for the switch: its value in
@@ -181,6 +194,9 @@ func settingsBootReader(t *testing.T) *Server {
 // not a boolean under that key.
 func settingsShown(s *Server, route settingsRoute, sw settingsSwitch) (val, ok bool) {
 	val, present, ok := settingsReadBool(s, route, sw.key)
+	if ok && !present && sw.readKey != "" {
+		val, present, ok = settingsReadBool(s, route, sw.readKey)
+	}
 	if ok && !present {
 		return sw.absentOn, true
 	}
@@ -261,10 +277,15 @@ const (
 // TestSettingsSwitchesRoundTrip until it is fixed or listed here; an entry
 // that no longer applies fails it too, so the list cannot go stale.
 var settingsSwitchesNotRoundTripped = map[string]string{
-	"agent:general.sandboxEnabled": "refused with a reason until a sandbox image is configured; the page shows the refusal",
-	"dashboard.github_sign_in":     "refused with a reason while the hive has no hub sign-in link: turning it off would lock everyone out",
-	"features.rossoctlEnabled":     "refused with a reason until rossoctl.control_url is set in the same save",
-	"native-queue.enabled":         "refused with a reason until repositories and base pairs are sent in the same save",
+	"agent:general.sandboxEnabled":       "refused with a reason until a sandbox image is configured; the page shows the refusal",
+	"dashboard.github_sign_in":           "refused with a reason while the hive has no hub sign-in link: turning it off would lock everyone out",
+	"features.rossoctlEnabled":           "refused with a reason until rossoctl.control_url is set in the same save",
+	"native-queue.enabled":               "refused with a reason until repositories and base pairs are sent in the same save",
+	"decisions-delegate.llm_enabled":     "the page does not send this key: decisionsDelegateSaveBody turns it into llm.enabled, and the handler refuses any other field by name",
+	"labels.stage_enabled":               "drawn from governor.labels.stage in another block of the settings read, not from a labels object: this table cannot read it back by name",
+	"labels.stage_adoption_enabled":      "as labels.stage_enabled",
+	"labels.stage_nudge_enabled":         "as labels.stage_enabled",
+	"labels.stage_stalled_require_quiet": "as labels.stage_enabled",
 }
 
 // roundTripSettingsSwitch flips one switch through the page's save path and

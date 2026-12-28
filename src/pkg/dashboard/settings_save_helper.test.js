@@ -53,7 +53,7 @@ test('a value that moved, a value the server normalised and an unreadable one ar
   assert.strictEqual(page.settingsUnmoved(true, false, false), true, 'a switch that stayed');
   assert.strictEqual(page.settingsUnmoved(false, true, true), true, 'a switch turned off that stayed on');
   assert.strictEqual(page.settingsUnmoved(true, true, true), false, 'a switch that was already there');
-  assert.strictEqual(page.settingsUnmoved(5, 3, 3), true, 'a number that stayed');
+  assert.strictEqual(page.settingsUnmoved(5, 180, 180), false, 'a number is never judged: it may be read back in another unit');
   assert.strictEqual(page.settingsUnmoved('3m', '3m0s', '3m0s'), false, 'text is never judged: the server normalises it');
   assert.strictEqual(page.settingsUnmoved(true, undefined, undefined), false, 'a key the read does not carry');
   assert.strictEqual(page.settingsUnmoved({ enabled: false }, { enabled: true, x: 1 }, { enabled: true, x: 1 }), true, 'a nested switch that stayed');
