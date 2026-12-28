@@ -22,7 +22,7 @@ func TestStageTrackerLoneParkedIssueAsksWhenItsDraftDoesNot(t *testing.T) {
 	if !issue.Simple.NeedsDecision || !issue.WaitingOnYou {
 		t.Fatalf("parked issue: needs_decision=%v waiting_on_you=%v, want true and true", issue.Simple.NeedsDecision, issue.WaitingOnYou)
 	}
-	if s := issue.Simple; s.PR != 0 || s.Stage != simpleStageActionable || s.Why != "Review the workflow edit, or make it yourself?" {
+	if s := issue.Simple; s.PR != 0 || s.Stage != simpleStageActionable || s.Why != simpleWhyIssueParked || s.WhyFull != "Review the workflow edit, or make it yourself?" {
 		t.Errorf("parked issue = %+v, want its own state and question", *s)
 	}
 	if w := resp.WaitingOnHuman; w.Count != 1 || w.Items[0].Number != 814 {
@@ -58,7 +58,7 @@ func TestStageTrackerHandedOffPRAtFixingAsksAPerson(t *testing.T) {
 	if !pr.Simple.NeedsDecision || !pr.WaitingOnYou {
 		t.Fatalf("handed-off pull request: needs_decision=%v waiting_on_you=%v, want true and true", pr.Simple.NeedsDecision, pr.WaitingOnYou)
 	}
-	if s := pr.Simple; s.Stage != simpleStageReview || s.Why != adjudicatorHandoffReason {
+	if s := pr.Simple; s.Stage != simpleStageReview || s.Why != simpleWhyDefault || s.WhyFull != adjudicatorHandoffReason {
 		t.Errorf("handed-off pull request = %+v, want Review with the hand-off reason", *s)
 	}
 	if w := resp.WaitingOnHuman; w.Count != 1 || w.Items[0].Number != 7 {
