@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.449.3)
+
+### Fixed
+
+- A hive whose GitHub App installation is suspended no longer files its own failed "cleared" fleet-report comments as a hive defect; only the installation owner can lift the suspension, so the warning stays in local logs while other refusals are still reported ([#27489](https://github.com/hivecommons/hive/issues/27489)).
+
 ## 2026-12-28 (v6.449.2)
 
 ### Fixed
