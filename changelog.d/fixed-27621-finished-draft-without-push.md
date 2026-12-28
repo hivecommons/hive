@@ -1,0 +1,1 @@
+- A worker now finishes a complete draft pull request by adding its results and marking it ready, even when it may not push to the branch, and an issue with a hive task's open draft is no longer parked as left without a pull request ([#27621](https://github.com/hivecommons/hive/issues/27621)).
