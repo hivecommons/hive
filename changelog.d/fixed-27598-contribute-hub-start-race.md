@@ -1,1 +1,0 @@
-- The contributor hub now starts its background loops only after the dashboard server holds it, closing a data race in which an early cleanup tick could read the hub while it was still being assigned ([#27598](https://github.com/hivecommons/hive/issues/27598)).
