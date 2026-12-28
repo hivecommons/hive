@@ -49167,7 +49167,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     window.setGovernorPRModelsColumnSort = setGovernorPRModelsColumnSort;
 
     function governorPRModelPRsKey(windowName, model) {
-      return `${normalizeGovernorPRModelsWindowName(windowName)}${governorPRModelsSourceQuery()}\u0000${model}`;
+      const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+      return `${normalizeGovernorPRModelsWindowName(windowName)}${source}\u0000${model}`;
     }
 
     async function loadGovernorPRModelPRs(model, windowName = govPRModelsWindow) {
@@ -49176,7 +49177,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (govPRModelPRsLoading[key] || govPRModelPRsCache[key]) return;
       govPRModelPRsLoading[key] = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${governorPRModelsSourceQuery()}&model=${encodeURIComponent(model)}`);
+        const source = typeof governorPRModelsSourceQuery === 'function' ? governorPRModelsSourceQuery() : '';
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${source}&model=${encodeURIComponent(model)}`);
         const data = res.ok ? await res.json() : null;
         govPRModelPRsCache[key] = data && Array.isArray(data.prs)
           ? { prs: data.prs, truncated: !!data.prs_truncated }
