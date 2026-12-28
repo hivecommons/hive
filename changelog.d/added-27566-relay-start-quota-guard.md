@@ -1,0 +1,1 @@
+- `hivectl relay start --quota-guard off` turns the quota guard off for the relays it starts, and `ask` or `pause` turn it on. An AI client that uses `hivectl mcp` can do the same with the `quota_guard` input of `relay_start`, so a relay is not stuck on `quota_unmeasurable` because the client lacks your shell's settings (#27566).
