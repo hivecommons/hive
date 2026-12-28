@@ -14,6 +14,13 @@ const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
 
+// The dashboard's preference helper as shipped (js/dashboard-prefs.js), over
+// the given storage: the tree keeps its folds through it.
+const PREFS_SRC = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'dashboard-prefs.js'), 'utf8');
+function prefsOn(storage) {
+  return new Function('window', PREFS_SRC + '\nreturn hivePrefs;')({ localStorage: storage, sessionStorage: storage });
+}
+
 // Values built inside the vm context belong to another realm, so they are
 // compared by value.
 function sameValue(actual, expected, message) {
@@ -59,9 +66,11 @@ function memoryStorage(initial) {
 
 // The helper block alone, for the pure functions.
 function helpers(storage) {
+  storage = storage || memoryStorage();
   const ctx = {
     esc,
-    localStorage: storage || memoryStorage(),
+    localStorage: storage,
+    hivePrefs: prefsOn(storage),
     safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (e) { return d; } },
     avatarImg: src => '<img class="oc-avatar" src="' + src + '">',
     ghAvatarURL: (login, px) => 'https://avatars.example/' + login + '?s=' + px,
@@ -72,7 +81,7 @@ function helpers(storage) {
     'this.api = { agentTreeTaskRows, agentTreeUsers, agentTreeModel, agentTreeCountText, agentTreeNodeCollapsed,' +
     ' agentTreeSectionKey, agentTreeUserKey, agentTreeFoldsRead, agentTreeFoldSave, agentTreeSectionTip, agentTreeTotalTip,' +
     ' agentTreeUserNode, agentTreeSectionNode, agentTreeNodeHTML,' +
-    ' foldOver: AGENT_TREE_USER_FOLD_OVER, storageKey: AGENT_TREE_FOLDS_STORAGE_KEY, taskRole: CLANKER_TASK_ROLE, labels: AGENT_TREE_SECTION_LABELS };',
+    ' foldOver: AGENT_TREE_USER_FOLD_OVER, storageKey: AGENT_TREE_FOLDS_STORAGE_KEY, legacyKey: AGENT_TREE_FOLDS_LEGACY_KEY, taskRole: CLANKER_TASK_ROLE, labels: AGENT_TREE_SECTION_LABELS };',
   ].join('\n'), ctx);
   return ctx.api;
 }
@@ -185,6 +194,7 @@ function page(options) {
     window: win,
     document,
     localStorage: storage,
+    hivePrefs: prefsOn(storage),
     esc,
     escapeHtml: esc,
     safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (e) { return d; } },
@@ -318,20 +328,47 @@ test('sections start open; a person starts folded only past the threshold; a sav
 test('a fold is saved through the two persistence functions and read back after a reload', () => {
   const storage = memoryStorage({ 'hive-sidebar-collapsed': JSON.stringify({ 'my group': true }) });
   const h = helpers(storage);
-  assert.equal(h.storageKey, 'hive-sidebar-collapsed');
+  assert.equal(h.storageKey, 'hive.dashboard.agentTreeFolds');
   const key = h.agentTreeUserKey('task', 'dana');
   h.agentTreeFoldSave(key, true);
   h.agentTreeFoldSave(h.agentTreeSectionKey('role'), false);
-  // A second page on the same browser storage reads the same choices, and
-  // the menu's other saved folds are untouched.
+  // A second page on the same browser storage reads the same choices.
   const again = helpers(storage).agentTreeFoldsRead();
-  assert.equal(again[key], true);
-  assert.equal(again[h.agentTreeSectionKey('role')], false);
-  assert.equal(again['my group'], true);
+  sameValue(again, { [key]: true, [h.agentTreeSectionKey('role')]: false });
+  // They are a dashboard preference, with a version, under their own key;
+  // the menu's other saved folds are neither read as tree folds nor touched.
+  sameValue(JSON.parse(storage.data['hive.dashboard.agentTreeFolds']), { v: 1, folds: { [key]: true, [h.agentTreeSectionKey('role')]: false } });
+  sameValue(JSON.parse(storage.data['hive-sidebar-collapsed']), { 'my group': true });
   // Unreadable storage is "nothing saved", never a throw.
   const broken = helpers({ getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } });
   sameValue(Object.assign({}, broken.agentTreeFoldsRead()), {});
   assert.doesNotThrow(() => broken.agentTreeFoldSave(key, true));
+});
+
+test('folds saved by the first build of the tree are still read, and move to the new key on the next save', () => {
+  // The first build kept the tree's folds inside the menu's shared object.
+  const storage = memoryStorage({ 'hive-sidebar-collapsed': JSON.stringify({
+    'my group': true, 'clanker:scanner:amy': true,
+    'agent-tree:section:hive': true, 'agent-tree:user:role:amy': false,
+  }) });
+  const h = helpers(storage);
+  assert.equal(h.legacyKey, 'hive-sidebar-collapsed');
+  // Read old: only the tree's own entries, with nothing written yet.
+  sameValue(h.agentTreeFoldsRead(), { 'agent-tree:section:hive': true, 'agent-tree:user:role:amy': false });
+  assert.equal(storage.data['hive.dashboard.agentTreeFolds'], undefined);
+  // Write new: the next fold is saved under the new key, with the old
+  // choices beside it, and the old object is left exactly as it was.
+  const before = storage.data['hive-sidebar-collapsed'];
+  h.agentTreeFoldSave('agent-tree:section:hive', false);
+  sameValue(JSON.parse(storage.data['hive.dashboard.agentTreeFolds']).folds, { 'agent-tree:section:hive': false, 'agent-tree:user:role:amy': false });
+  assert.equal(storage.data['hive-sidebar-collapsed'], before);
+  // From then on the new key wins over the same heading in the old one.
+  sameValue(helpers(storage).agentTreeFoldsRead(), { 'agent-tree:section:hive': false, 'agent-tree:user:role:amy': false });
+  // A stored value of another shape or version is ignored, not trusted.
+  storage.data['hive.dashboard.agentTreeFolds'] = JSON.stringify({ v: 99, folds: { 'agent-tree:section:hive': true } });
+  assert.equal(helpers(storage).agentTreeFoldsRead()['agent-tree:section:hive'], true, 'the old key still answers');
+  storage.data['hive.dashboard.agentTreeFolds'] = '{not json';
+  assert.doesNotThrow(() => helpers(storage).agentTreeFoldsRead());
 });
 
 test('the rendered tree has three headings with counts, a heading per person, and plain logins', () => {
@@ -452,7 +489,7 @@ test('a folded person builds no row markup; opening builds it; the choice is sav
   assert.match(body, /data-clanker-agent="scanner:owner"/);
   assert.match(body, /data-clanker-agent="reviewer:owner"/);
   assert.doesNotMatch(body, /data-clanker-agent="task:owner"/, 'the task section keeps its own fold');
-  assert.equal(JSON.parse(p.storage.data['hive-sidebar-collapsed'])['agent-tree:user:role:owner'], false);
+  assert.equal(JSON.parse(p.storage.data['hive.dashboard.agentTreeFolds']).folds['agent-tree:user:role:owner'], false);
 
   // A reload (a new page on the same storage) keeps it open.
   const reloaded = page({ storage: p.storage });

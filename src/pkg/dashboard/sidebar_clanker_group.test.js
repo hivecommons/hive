@@ -15,6 +15,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
+
+// The dashboard's preference helper as shipped (js/dashboard-prefs.js), over
+// the given storage: the agent tree keeps its folds through it.
+const PREFS_SRC = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'dashboard-prefs.js'), 'utf8');
+function prefsOn(storage) {
+  return new Function('window', PREFS_SRC + '\nreturn hivePrefs;')({ localStorage: storage, sessionStorage: storage });
+}
 const source = fs.readFileSync(path.join(__dirname, 'static-src', 'js', 'sidebar.js'), 'utf8');
 
 function extractFunction(text, name) {
@@ -76,6 +83,7 @@ function render(clankerAgents, options) {
     window: win,
     document: { getElementById: id => el(id) },
     localStorage: { getItem(k) { return k === 'hive-sidebar-collapsed' && options.collapsed ? JSON.stringify(options.collapsed) : null; }, setItem() {} },
+    hivePrefs: prefsOn({ getItem(k) { return k === 'hive-sidebar-collapsed' && options.collapsed ? JSON.stringify(options.collapsed) : null; }, setItem() {} }),
     esc,
     escapeHtml: esc,
     safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (e) { return d; } },

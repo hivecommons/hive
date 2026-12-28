@@ -21470,29 +21470,42 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // ── Fold persistence: the ONE place the tree's folded state is stored ──
-    // Two functions and one key. The state lives in the browser's
-    // localStorage, in the hive-sidebar-collapsed object the menu's other
-    // folds already use, so it survives reloads and hive restarts on this
-    // browser profile. To keep it somewhere else (a per-user store on the
-    // hive), replace the bodies of these two functions and nothing else.
-    const AGENT_TREE_FOLDS_STORAGE_KEY = 'hive-sidebar-collapsed';
+    // Two functions and one key. The state is a dashboard preference of this
+    // browser, kept through hivePrefs (js/dashboard-prefs.js) beside the
+    // section sizes, so it survives reloads and hive restarts on this browser
+    // profile and storage that is denied or full never throws. To keep it
+    // somewhere else (a per-user store on the hive), replace the bodies of
+    // these two functions and nothing else.
+    const AGENT_TREE_FOLDS_STORAGE_KEY = 'hive.dashboard.agentTreeFolds';
+    const AGENT_TREE_FOLDS_VERSION = 1;
+    // Where the first build of the tree kept its folds: inside the object the
+    // menu's other folds use. Read for one release so nobody's tree springs
+    // back open on the upgrade, never written; the first fold saved after the
+    // upgrade carries the old choices into the new key.
+    const AGENT_TREE_FOLDS_LEGACY_KEY = 'hive-sidebar-collapsed';
 
     // Every saved fold: { "<node key>": true when folded, false when open }.
+    // A choice in the new key wins over the same heading in the old one.
     function agentTreeFoldsRead() {
-      try {
-        const saved = safeJsonParse(localStorage.getItem(AGENT_TREE_FOLDS_STORAGE_KEY) || '{}', {});
-        return saved && typeof saved === 'object' ? saved : {};
-      } catch (_) {
-        return {};
-      }
+      const folds = {};
+      const take = from => {
+        if (!from || typeof from !== 'object') return;
+        Object.keys(from).forEach(key => {
+          if (key.indexOf(AGENT_TREE_PERSIST_PREFIX) === 0) folds[key] = from[key] === true;
+        });
+      };
+      take(hivePrefs.get(AGENT_TREE_FOLDS_LEGACY_KEY, null));
+      const stored = hivePrefs.get(AGENT_TREE_FOLDS_STORAGE_KEY, null);
+      if (stored && typeof stored === 'object' && stored.v === AGENT_TREE_FOLDS_VERSION) take(stored.folds);
+      return folds;
     }
 
-    // Saves one heading's state and returns the whole saved object.
+    // Saves one heading's state and returns every saved fold.
     function agentTreeFoldSave(key, collapsed) {
-      const saved = agentTreeFoldsRead();
-      saved[String(key)] = !!collapsed;
-      try { localStorage.setItem(AGENT_TREE_FOLDS_STORAGE_KEY, JSON.stringify(saved)); } catch (_) {}
-      return saved;
+      const folds = agentTreeFoldsRead();
+      folds[String(key)] = !!collapsed;
+      hivePrefs.set(AGENT_TREE_FOLDS_STORAGE_KEY, { v: AGENT_TREE_FOLDS_VERSION, folds: folds });
+      return folds;
     }
 
     // A saved choice wins; without one the heading takes its default.
