@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.458.0)
+
+### Added
+
+- **"All agents" lists the Clanker sessions that run on tasks, and folds into three sections with a heading per person** ([#27652](https://github.com/hivecommons/hive/issues/27652)). A contributor session that connects without a role takes whatever task the hive offers, but it had no row anywhere in the left menu. The list is now a tree with a count on every heading: Hive agents, ClankeRs as agents and ClankeRs with tasks, the last two grouped under each person's avatar and login, with the task sessions drawn by the same row as the role instances ("task" where the role goes, the held item where the work goes). Every heading folds and remembers its state, a person with more than 12 instances starts folded and builds no rows until opened, the Producers, Drainers, Checkers and Paused chips apply to the whole tree, and rows that did not change stay in place on each poll. `/api/status` carries the sessions as `clankerTaskAgents` and `GET /api/clankers/roster` as `task_agents` with `task_count`.
+
+### Changed
+
+- Every dashboard section is now a box of a fixed height whose content scrolls inside it, with a drag bar on its bottom edge to resize it (kept per browser), so data loading, growing, shrinking or failing no longer moves the page, and a reload for any reason (browser, restart, upgrade) returns to the same scroll position, the same place inside each section and the same Activity Monitor row ([#27640](https://github.com/hivecommons/hive/issues/27640)).
+
+### Fixed
+
+- Settings no longer shows "Configuration saved" for a change that was not stored: every settings write is answered as an error unless it was read back from the config file the hive starts from, a save is refused while the hive is restarting or another instance is running, and the page reads the settings back after each save and names what was not saved. Turning log compression off in Settings now survives a restart (hivecommons/hive#27678).
+- The rule every kick carries against finding work with `gh search` now says that a keyword search for an existing issue or PR before filing one is allowed unless the agent's policy forbids it, so trajectory review no longer has a reason to pause an agent for a duplicate check its own policy asks for. ([#27722](https://github.com/hivecommons/hive/issues/27722))
+- A worker repairing what a reviewer asked for keeps its task and push key when the pull request's checks finish, instead of being dropped while a second worker gets the same commit ([#27737](https://github.com/hivecommons/hive/issues/27737)).
+
 ## 2026-12-28 (v6.457.0)
 
 ### Added
