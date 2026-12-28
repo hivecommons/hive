@@ -98,8 +98,11 @@ chmod 3770 -- "$gd"`
 // userSessionWorktreeOwnScript (run as root) hands the hive-made, empty
 // worktree directory to the session: $1 the directory, $2 the session uid, $3
 // the sessions gid, $4 the hive's own uid. Its parents are hive-owned and
-// writable by nobody else; a symlink at the name fails closed. A directory the
-// session already owns (a resume) is left alone, and one owned by anybody else
+// writable by nobody else; a symlink at the name fails closed. The directory is
+// closed to every other uid, the sessions group included: a file another
+// session put in it would be committed as this session's own (#26983). A
+// directory the session already owns (a resume) is closed again, which also
+// closes one an earlier release left group-writable; one owned by anybody else
 // but the hive is refused, so root never hands a directory from one session to
 // another.
 const userSessionWorktreeOwnScript = `set -e
@@ -107,10 +110,11 @@ d=$1; u=$2; g=$3; h=$4
 [ ! -L "$d" ]
 [ -d "$d" ]
 o=$(stat -c %u -- "$d")
-if [ "$o" = "$u" ]; then exit 0; fi
-[ "$o" = "$h" ]
-chown -- "$u:$g" "$d"
-chmod 2770 -- "$d"`
+if [ "$o" != "$u" ]; then
+  [ "$o" = "$h" ]
+  chown -- "$u:$g" "$d"
+fi
+chmod 2700 -- "$d"`
 
 // userSessionWorktreeGit defines what the worktree scripts share. g is the git
 // every one of them runs: the root-owned clone is marked safe for this one
@@ -137,34 +141,54 @@ owned() {
 // session's worktree of the clone: $1 the clone, $2 the worktree dir, $3 the
 // session branch. Every existence check runs here, as the session uid,
 // because the hive's own uid can see inside neither the root:<gid> 2770 clone
-// nor the session's 2770 worktree. A clone without .git is reported, not
+// nor the session's 2700 worktree. A clone without .git is reported, not
 // guessed at. A worktree that is already there (a resume, or a start after a
 // restart) is left as it is when it is the session's own, and refused
-// otherwise. A fresh one is added under umask 022 with
+// otherwise.
+//
+// A fresh one is added under umask 022 with
 // core.sharedRepository=0644, so its entry under worktrees/ is never
 // group-writable (not even between its creation and its checkout), and gets
 // an empty config.worktree of its own (git keeps that file's mode when it
-// rewrites it). The branch is created at the clone's HEAD, or reused when a
+// rewrites it).
+//
+// The entry is then closed to every other uid (0700, also on a
+// resume): the clone's sharedRepository=group makes git write the entry's
+// index and its HEAD reflog group-writable on the first commit, and the
+// Workflows tier rests on nobody else having written either
+// (userSessionPushWorkflowsCleanScript). Other sessions' git skips an entry it
+// cannot read. The setting itself has to stay: overriding it for one worktree
+// would also close the object, ref and reflog directories that worktree adds
+// to the clone, and lock the other sessions out of them.
+//
+// The branch is created at the clone's HEAD, or reused when a
 // removal kept it. Stale entries are pruned first so a kept branch whose
 // worktree vanished can be checked out again (best effort: another session's
-// entry is not ours to prune).
+// entry is not ours to prune). Nobody watched a kept branch while it had no
+// worktree, so its new HEAD reflog does not start at its creation, which keeps
+// it off the Workflows tier.
 const userSessionWorktreeAddScript = `set -e
 clone=$1; ws=$2; b=$3
 ` + userSessionWorktreeGit + `
 if [ ! -d "$clone/.git" ]; then echo "` + userSessionWorktreeCloneGoneLine + `"; exit 0; fi
 if [ -e "$ws/.git" ] || [ -L "$ws/.git" ]; then
   owned || { echo "hive: $ws/.git is not this session's worktree of $clone" >&2; exit 1; }
+  chmod 0700 -- "$a"
   exit 0
 fi
 umask 022
 g -C "$clone" worktree prune 2>/dev/null || true
+kept=
 if g -C "$clone" show-ref --verify --quiet "refs/heads/$b"; then
   g -c core.sharedRepository=0644 -C "$clone" worktree add "$ws" "$b"
+  kept=1
 else
   g -c core.sharedRepository=0644 -C "$clone" worktree add -b "$b" "$ws" HEAD
 fi
 owned
+chmod 0700 -- "$a"
 : > "$a/config.worktree"
+if [ -n "$kept" ]; then rm -f -- "$a/logs/HEAD"; fi
 echo "` + userSessionWorktreeAddedLine + `"`
 
 // userSessionWorktreeRemoveScript (run as the worktree's owner uid:sessions
@@ -303,7 +327,7 @@ func (r *UserSessionRuntime) SecureWorkspaces() {
 // traverse-only parents, root hands it to the session uid, and the session
 // uid runs `git worktree add` (userSessionWorktreeAddScript). Whether the
 // worktree is already there is decided by that script, as the session uid:
-// the hive's own uid cannot look inside the session's 2770 directory. No
+// the hive's own uid cannot look inside the session's 2700 directory. No
 // second clone is ever made. The caller holds workspaceMu.
 func (r *UserSessionRuntime) ensureWorktree(id string, uid int, org, name, clone string) (string, error) {
 	ws := userSessionWorktreeDir(id, org, name)
