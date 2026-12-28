@@ -7,6 +7,7 @@ dashboard.onboarding.reclaim_deadline # provisioner-stamped (HIVE_PROVISIONED_AT
 dashboard.skins.lock_layout # Layouts tab disables per-device picks when set; no control to set it yet (#23021 follow-up)
 dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+agent_sandbox.job.admission_policy # TODO #27248 (Job admission policy check; edited in hive.yaml, Settings control pending)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].values[] # TODO #18809
@@ -130,6 +131,7 @@ agents.<key>.role # TODO #11854
 agents.<key>.sandbox.enabled # TODO #11854
 agents.<key>.sandbox.env_allowlist[] # TODO #11854
 agents.<key>.sandbox.image # TODO #11854
+agents.<key>.sandbox.job.admission_policy # TODO #27248 (Job admission policy check; edited in hive.yaml, Settings control pending)
 agents.<key>.sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agents.<key>.sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
 agents.<key>.sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].values[] # TODO #18809
