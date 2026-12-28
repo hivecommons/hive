@@ -11,6 +11,68 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.452.2)
+
+### Fixed
+
+- A hive no longer files a fleet self-report when the Forgejo or GitLab close-on-merge sweep times out listing merged pull requests; the next sweep lists them again, while other list failures are still reported (#27609).
+
+## 2026-12-28 (v6.452.1)
+
+### Fixed
+
+- Discord issue intake now reconnects after a bot token rotation, and after a fatal gateway close it reports off with the reason until the token or a setting changes, instead of claiming to be on while messages go unfiled ([#27617](https://github.com/hivecommons/hive/issues/27617)).
+
+## 2026-12-28 (v6.452.0)
+
+### Added
+
+- The dashboard Meetings section now links to the Desktop companion token page for owner and read-write users while meetings are enabled, so Quorum Companion users can find where to create their pairing token ([#27612](https://github.com/hivecommons/hive/issues/27612)).
+
+## 2026-12-28 (v6.451.1)
+
+### Fixed
+
+- The stall fallback no longer parks a pull request for a person while a named required check still runs or waits for a runner. A check that has not moved for 2 hours still reaches a person ([#27601](https://github.com/hivecommons/hive/issues/27601)).
+
+## 2026-12-28 (v6.451.0)
+
+### Added
+
+- Enrolled external agents can now list, claim, heartbeat, submit and release Hive tasks through `POST /api/contribute/mcp/tools` when `contribute.external_agent_join` is on, in the hive's public repositories only and with the trust policy checked before every GitHub write. The queue and the trust policy now apply the same tier, claim-cap and security-label rules, `needs-human` issues are refused for every tier, and nothing an agent writes (notes, summaries or the PR URL) can @mention anyone from the claim-ledger comment the hive's App posts ([#27370](https://github.com/hivecommons/hive/issues/27370)).
+
+### Changed
+
+- docs: fix the surgery watchdog runbook for a hive at 0 replicas (#27604)
+
+### Fixed
+
+- The contributor hub now starts its background loops only after the dashboard server holds it, closing a data race in which an early cleanup tick could read the hub while it was still being assigned ([#27598](https://github.com/hivecommons/hive/issues/27598)).
+
+## 2026-12-28 (v6.450.2)
+
+### Fixed
+
+- A person's pull request on a `renovate/` branch is no longer re-run as a bot's, and `governor.labels.stage.adoption.ask_wait` gives the `maintainer_policy: ask` question its own deadline (`"0"` waits for an answer). Bot re-runs still need `auto_merge.ci_rerun.enabled` (off by default) and the `ci_rerun` write-back label rule ([#27407](https://github.com/hivecommons/hive/issues/27407)).
+
+## 2026-12-28 (v6.450.1)
+
+### Fixed
+
+- A hive no longer files a fleet self-report when reading a pull request's CI or mergeability from a Forgejo forge times out; the pull request stays "CI unknown" and is read again on the next pass, while other read failures are still reported (#27593).
+
+## 2026-12-28 (v6.450.0)
+
+### Added
+
+- The monitoring component now alerts (`HiveNotificationAuthRejected`) when the Discord bot's token or channel permissions are rejected for 5 minutes, so Discord chat commands no longer stop working unnoticed. The Slack, Telegram and Matrix bots are not covered (#27590).
+
+## 2026-12-28 (v6.449.4)
+
+### Fixed
+
+- Hive now always starts Quorum with `QUORUM_JOIN_NOTICE=off`, as a child process and as a pod, overriding any inherited value, so when hive moves to Quorum 0.8.0, which posts a join notice of its own by default, meeting participants still get only the notice configured in `meetings.consent_text` ([#27499](https://github.com/hivecommons/hive/issues/27499)).
+
 ## 2026-12-28 (v6.449.3)
 
 ### Fixed

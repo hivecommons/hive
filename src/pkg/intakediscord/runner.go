@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -50,10 +51,11 @@ type Runner struct {
 	fingerprint string
 	ledger      *issueintake.Ledger
 	ledgerPath  string
-	failed      string
-	cancel      context.CancelFunc
-	done        chan struct{}
-	lastState   string
+	// failed is the fingerprint the gateway refused for good.
+	failed    string
+	cancel    context.CancelFunc
+	done      chan struct{}
+	lastState string
 }
 
 // NewRunner fills in the production defaults.
@@ -120,20 +122,19 @@ func (r *Runner) Reconcile(ctx context.Context) {
 		r.stopWithState("off: " + err.Error())
 		return
 	}
-	// The settings hold no secrets (the token is read above), so their
-	// digest is a safe restart signal: any change to the bindings,
-	// operators, ledger or intents reconnects with the new shape.
-	fp := settingsFingerprint(st)
+	// Any change to the bindings, operators, ledger, intents or the token
+	// itself reconnects with the new shape.
+	sum := sha256.Sum256([]byte(token))
+	fp := settingsFingerprint(st) + "|" + hex.EncodeToString(sum[:8])
 	r.mu.Lock()
-	same := fp == r.fingerprint
+	same, failed := fp == r.fingerprint, fp == r.failed
 	r.mu.Unlock()
-	if same {
+	if same || failed {
 		return
 	}
 	r.stop()
 	ledger, err := r.openLedger(st.StoreFile)
 	if err != nil {
-		r.failed = err.Error()
 		r.stopWithState("off: " + err.Error())
 		return
 	}
@@ -159,19 +160,6 @@ func (r *Runner) Reconcile(ctx context.Context) {
 	}, self)
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		intents := discord.IntentGuilds | discord.IntentGuildMessages
-		for _, b := range bindings(st) {
-			if b.AllMessages {
-				intents |= discord.IntentMessageContent
-				break
-			}
-		}
-		if err := r.opts.Connect(runCtx, token, intents, func(ev discord.GatewayEvent) { handler.OnEvent(runCtx, ev) }); err != nil && runCtx.Err() == nil {
-			r.opts.Logger.Error("intake discord: gateway ended", "error", err)
-		}
-	}()
 	r.mu.Lock()
 	r.fingerprint = fp
 	r.ledger = ledger
@@ -181,6 +169,32 @@ func (r *Runner) Reconcile(ctx context.Context) {
 	r.failed = ""
 	r.mu.Unlock()
 	r.state("on: " + fmt.Sprintf("%d channel(s)", len(st.Channels)))
+	// Started after the running state is recorded, so a refusal that comes
+	// back at once is not overwritten by it.
+	go func() {
+		defer close(done)
+		intents := discord.IntentGuilds | discord.IntentGuildMessages
+		for _, b := range bindings(st) {
+			if b.AllMessages {
+				intents |= discord.IntentMessageContent
+				break
+			}
+		}
+		err := r.opts.Connect(runCtx, token, intents, func(ev discord.GatewayEvent) { handler.OnEvent(runCtx, ev) })
+		var fatal *discord.GatewayFatalError
+		switch {
+		case errors.As(err, &fatal):
+			r.opts.Logger.Warn("intake discord: gateway refused the bot; fix the token or intents, then change the token or the settings to retry",
+				"close_code", fatal.Code)
+			r.mu.Lock()
+			r.failed, r.cancel, r.done, r.fingerprint = fp, nil, nil, ""
+			r.mu.Unlock()
+			r.state("off: " + fatal.Error())
+			cancel()
+		case err != nil && runCtx.Err() == nil:
+			r.opts.Logger.Error("intake discord: gateway ended", "error", err)
+		}
+	}()
 }
 
 // openLedger reuses the open ledger while the path is unchanged.
@@ -196,21 +210,25 @@ func (r *Runner) openLedger(path string) (*issueintake.Ledger, error) {
 }
 
 // stop closes the gateway, if any.
+// The lock is not held while waiting: the gateway goroutine takes it when
+// Discord refuses the bot.
 func (r *Runner) stop() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.cancel != nil {
-		r.cancel()
-		<-r.done
-		r.cancel = nil
-		r.done = nil
+	cancel, done := r.cancel, r.done
+	r.cancel, r.done, r.fingerprint = nil, nil, ""
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
 	}
-	r.fingerprint = ""
 }
 
 // stopWithState stops and records why.
 func (r *Runner) stopWithState(state string) {
 	r.stop()
+	r.mu.Lock()
+	r.failed = ""
+	r.mu.Unlock()
 	r.state(state)
 }
 
@@ -233,9 +251,6 @@ func (r *Runner) state(state string) {
 func (r *Runner) State() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.failed != "" {
-		return "off: " + r.failed
-	}
 	return r.lastState
 }
 

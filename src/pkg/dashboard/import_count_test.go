@@ -171,8 +171,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// report side (automerge's leftReviewPendingAfterPendingCheck) uses and
 	// a removal that report asks for is never re-kept
 	// (hivecommons/hive#27141); already a transitive dependency via
-	// pkg/stageengine.
-	const maxDashboardInternalImports = 102
+	// pkg/stageengine, plus pkg/contributorqueue, pkg/contributortrust and
+	// pkg/contributorusage, the claim queue, trust policy and usage states
+	// that POST /api/contribute/mcp/tools joins to the enrollments the
+	// dashboard owns (hivecommons/hive#27370).
+	const maxDashboardInternalImports = 105
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

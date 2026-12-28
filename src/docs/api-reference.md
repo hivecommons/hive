@@ -18,7 +18,7 @@ History point limits, timestamp cutoffs, incremental cost reads and ETag/304 beh
 | Packs and ACMM | [`api-reference/packs-and-acmm.md`](api-reference/packs-and-acmm.md) | 18 |
 | Cost, tokens, telemetry | [`api-reference/cost-tokens-telemetry.md`](api-reference/cost-tokens-telemetry.md) | 16 |
 | Knowledge | [`api-reference/knowledge.md`](api-reference/knowledge.md) | 56 |
-| Contribute | [`api-reference/contribute.md`](api-reference/contribute.md) | 92 |
+| Contribute | [`api-reference/contribute.md`](api-reference/contribute.md) | 96 |
 | Nous / strategy lab | [`api-reference/nous.md`](api-reference/nous.md) | 25 |
 | Inception | [`api-reference/inception.md`](api-reference/inception.md) | 14 |
 | Beads | [`api-reference/beads.md`](api-reference/beads.md) | 5 |

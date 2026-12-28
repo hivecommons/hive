@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/discord"
 	"github.com/hivecommons/hive/pkg/github"
@@ -33,6 +34,8 @@ type runnerHarness struct {
 	settings  config.IntakeDiscordSettings
 	filer     issueintake.Filer
 	tokenErr  error
+	token     string
+	fatal     bool
 	connects  int
 	stopped   int
 	intents   int
@@ -40,7 +43,7 @@ type runnerHarness struct {
 }
 
 func newRunnerHarness() (*runnerHarness, *Runner) {
-	h := &runnerHarness{connected: make(chan struct{}, 4)}
+	h := &runnerHarness{token: "token", connected: make(chan struct{}, 4)}
 	r := NewRunner(RunnerOptions{
 		Settings: func() config.IntakeDiscordSettings {
 			h.mu.Lock()
@@ -58,7 +61,7 @@ func newRunnerHarness() (*runnerHarness, *Runner) {
 			if h.tokenErr != nil {
 				return "", h.tokenErr
 			}
-			return "token", nil
+			return h.token, nil
 		},
 		OpenLedger: func(path string) (*issueintake.Ledger, error) { return issueintake.OpenLedger("") },
 		NewClient:  func(string) Client { return &runnerClient{} },
@@ -66,8 +69,12 @@ func newRunnerHarness() (*runnerHarness, *Runner) {
 			h.mu.Lock()
 			h.connects++
 			h.intents = intents
+			fatal := h.fatal
 			h.mu.Unlock()
 			h.connected <- struct{}{}
+			if fatal {
+				return &discord.GatewayFatalError{Code: 4014}
+			}
 			<-ctx.Done()
 			h.mu.Lock()
 			h.stopped++
@@ -249,5 +256,64 @@ func TestRunnerReconcileIsIdempotentForSameSettings(t *testing.T) {
 	r.Reconcile(context.Background())
 	if c, _ := h.counts(); c != 1 {
 		t.Fatalf("connects = %d after a redundant reconcile, want 1", c)
+	}
+}
+
+// A new token in the same file reconnects with unchanged settings.
+func TestRunnerReconnectsOnTokenRotation(t *testing.T) {
+	h, r := newRunnerHarness()
+	h.mu.Lock()
+	h.settings = intakeOn(false)
+	h.filer = runnerFiler{}
+	h.mu.Unlock()
+	r.Reconcile(context.Background())
+	<-h.connected
+	h.mu.Lock()
+	h.token = "rotated"
+	h.mu.Unlock()
+	r.Reconcile(context.Background())
+	<-h.connected
+	defer r.stop()
+	if c, stopped := h.counts(); c != 2 || stopped != 1 {
+		t.Fatalf("connects=%d stopped=%d, want a reconnect on a token rotation", c, stopped)
+	}
+}
+
+// A fatal gateway close reports off and is not retried until the token or
+// the settings change.
+func TestRunnerStaysOffAfterFatalGatewayClose(t *testing.T) {
+	for name, change := range map[string]func(h *runnerHarness){
+		"token":    func(h *runnerHarness) { h.token = "rotated" },
+		"settings": func(h *runnerHarness) { h.settings = intakeOn(true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, r := newRunnerHarness()
+			h.mu.Lock()
+			h.settings = intakeOn(false)
+			h.filer = runnerFiler{}
+			h.fatal = true
+			h.mu.Unlock()
+			r.Reconcile(context.Background())
+			<-h.connected
+			testutil.EventuallyEveryFunc(t, 2*time.Second, 10*time.Millisecond, func() bool {
+				return strings.HasPrefix(r.State(), "off: ")
+			}, func() string {
+				return "state = " + r.State() + ", want off after a fatal close"
+			})
+			r.Reconcile(context.Background())
+			if c, _ := h.counts(); c != 1 {
+				t.Fatalf("connects = %d, want no retry of a refused bot", c)
+			}
+			h.mu.Lock()
+			h.fatal = false
+			change(h)
+			h.mu.Unlock()
+			r.Reconcile(context.Background())
+			<-h.connected
+			defer r.stop()
+			if state := r.State(); !strings.HasPrefix(state, "on: ") {
+				t.Fatalf("state = %q, want on after a change", state)
+			}
+		})
 	}
 }

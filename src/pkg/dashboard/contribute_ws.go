@@ -2428,7 +2428,12 @@ const defaultYankReason = "yanked by operator (released + reassigned)"
 // the clanker can return to the issue once the TTL elapses if nothing else is available.
 const yankSelfExcludeSeconds = 60
 
-func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
+// newContributeWSHub builds a hub with its persisted state loaded and no
+// background loop running; start launches them. A caller that publishes the
+// hub on its Server does so between the two (startContributeHub), because the
+// loops read it back from there. NewContributeWSHub is both steps in one, for
+// callers that do not publish it.
+func newContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 	if logger == nil {
 		if server != nil && server.logger != nil {
 			logger = server.logger
@@ -2500,11 +2505,6 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 	// reconnect, so an in-flight task survives the restart instead of being revoked
 	// out from under a working agent.
 	hub.loadLeases()
-	standbyCtx, standbyCancel := context.WithCancel(context.Background())
-	hub.standbyReconcileCancel = standbyCancel
-	hub.standbyReconcileDone = make(chan struct{})
-	go hub.standbyReconcileLoop(standbyCtx)
-	go hub.cleanupLoop()
 	return hub
 }
 
@@ -7884,7 +7884,7 @@ func (h *ContributeWSHub) cleanupLoop() {
 		stageTicker.Stop()
 		<-stageDone
 	}()
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(cleanupTickInterval())
 	defer ticker.Stop()
 	for {
 		select {
@@ -7892,6 +7892,9 @@ func (h *ContributeWSHub) cleanupLoop() {
 			return
 		case <-ticker.C:
 			h.tickLeaseLifecycle(time.Now())
+			if hook := cleanupAfterLeaseTick.Load(); hook != nil {
+				(*hook)(h)
+			}
 
 			// #8380: lapse worker claims on the same cadence so their GitHub
 			// labels come off and the issue returns to the offer pool.

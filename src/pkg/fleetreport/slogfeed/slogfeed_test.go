@@ -2662,6 +2662,50 @@ func TestPRGateRereadTimeoutStaysInLog(t *testing.T) {
 	}
 }
 
+// #27593: a forge CI read that times out leaves the PR "CI unknown" (fail
+// closed) and the next enumeration pass reads it again; it is not a hive defect.
+func TestForgePRStateReadTimeoutStaysInLog(t *testing.T) {
+	const msg = "forge enumeration: could not read pull request CI or mergeability; leaving it unknown"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "guinea-pig", "pr", 13188, "error",
+			errors.New(`forgejo: commit statuses guinea-pig@abc: Get "https://forge.example/api/v1/repos/o/r/commits/abc/status": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("forge CI read timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "guinea-pig", "pr", 13188, "error",
+		"forgejo: commit statuses guinea-pig@abc: unexpected status 500 Internal Server Error")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout forge read failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #27609: a forge merged-PR list that times out is retried by the next
+// close-on-merge sweep; it is not a hive defect.
+func TestForgeMergedListTimeoutStaysInLog(t *testing.T) {
+	const msg = "forgejo close-on-merge: listing merged pull requests failed"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "guinea-pig", "error",
+			errors.New(`forgejo: list closed pull requests guinea-pig: request to /repos/o/r/pulls: Get "https://forge.example/api/v1/repos/o/r/pulls?state=closed": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("forge merged-PR list timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "guinea-pig", "error",
+		"forgejo: list closed pull requests guinea-pig: unexpected status 500 Internal Server Error")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout list failure must stay reportable, observed %+v", *seen)
+	}
+}
+
 // #19407: an unresolved-conversation refusal of the native enqueue is a normal not-ready state.
 func TestUnresolvedConversationsSkipLogsWithoutFleetReport(t *testing.T) {
 	const refusal = "effect outcome uncertain, reconciliation required: graphql: UNPROCESSABLE: Pull request All comments must be resolved."
