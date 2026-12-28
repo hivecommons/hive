@@ -282,10 +282,13 @@ test('agent-status bursts do not rebuild hidden cost and agent tables', async ()
   const source = { addEventListener(event, fn) { assert.equal(event, 'agent-status'); handler = fn; } };
   new Function('window', 'source', 'noteSSEFrame', 'noteAgentNowUpdate', 'ocUpdateSidebarAgents',
     '_ocSelectedAgent', 'ocRenderAgentDetail', 'applyPinOverrides', 'dashboardRenderSection',
-    '_dropdownOpen', '_configModalOpen', 'renderAgents', '_lastCost', 'renderCost',
+    'dashboardWarmupHoldSection', '_dropdownOpen', '_configModalOpen', 'renderAgents', '_lastCost', 'renderCost',
     'ocUpdateFocusedState', 'applyACMMVisibility', 'refreshWelcomeAutoChecks',
     html.slice(begin, end),
   )(e.window, source, noop, noop, noop, null, noop, noop, e.api.dashboardRenderSection,
+    // The warm-up hold (#27643) consults the frame; these bursts are from a
+    // ready hive, so the section renders as usual.
+    () => false,
     false, false, () => agents++, {}, () => costs++, noop, noop, noop);
   for (let i = 0; i < 10; i++) handler({ data: JSON.stringify({ agents: [{ name: 'worker-' + i }] }) });
   assert.equal(agents, 0);
