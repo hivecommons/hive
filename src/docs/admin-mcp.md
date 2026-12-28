@@ -1735,6 +1735,11 @@ refuses any other role.
   health → Shared-CI recovery). Turning it off stops the shared-CI rerun
   attempts and their notes, for example on a hive whose App has no Actions
   write; turning it on is named in the preview's widening disclosure.
+- `governor.feature_settings` also takes `claimsNoEvidenceRelease`
+  (`governor.claims.no_evidence_release_s`, Settings → Features → Work intake &
+  issue lifecycle → Release after no work): a duration from `5m` to `24h`, blank
+  for the default (30m), or `off`. A saved change applies at once, also to
+  claims already held.
 - `governor.feature_settings` also takes Ask Hive's `askEnabled` (`ask.enabled`)
   and `askMode` (`ask.mode`: `off`, `hub` or `direct`), the controls on
   Settings → Features → Ask Hive. Its preview names turning Ask on (`askEnabled: true`, or `askMode` `hub` or
