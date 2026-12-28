@@ -469,9 +469,12 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			}
 			// A "blocked" report on an issue the board already shows waiting for
 			// an open issue or pull request asks nobody: the hive offers the
-			// issue again when that is done (hivecommons/hive#27312).
+			// issue again when that is done (hivecommons/hive#27312). The same
+			// goes for an outside event, which nobody in the project can bring
+			// about (hivecommons/hive#27483).
 			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) &&
-				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) {
+				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) &&
+				!(rec.Blocked && it.BlockedOutsideReason != "" && !stageTrackerOutsideWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
 			}

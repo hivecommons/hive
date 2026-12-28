@@ -1664,6 +1664,9 @@ func liftBlockedDeadline(ctx context.Context, client *Client, t blockedIssueTarg
 	if noted {
 		return
 	}
+	// A worker's "blocked" report from before the date is answered by it, as by
+	// a blocker that closed; a report written after the date still stands.
+	client.noteBlockerClosedAt(t.repo, t.number, t.recheckAfter)
 	if err := client.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
