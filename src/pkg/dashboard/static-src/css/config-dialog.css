@@ -489,6 +489,7 @@
     .cmp-banner strong { color: var(--text); }
     .cmp-banner-detail { color: var(--muted); margin-top: var(--sp-2); }
     .settings-save-note-error { color: var(--red); }
+    .settings-writes-blocked button, .settings-writes-blocked input, .settings-writes-blocked select, .settings-writes-blocked textarea, .settings-writes-blocked .config-toggle-switch { pointer-events: none; opacity: 0.55; }
     .settings-save-note-restart, .settings-save-note-readonly { color: var(--yellow); }
     ul.cmp-banner-detail { margin: var(--sp-2) 0 0 var(--sp-5); }
     .cmp-framework { display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-3) var(--sp-0); cursor: pointer; }

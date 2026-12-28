@@ -5106,6 +5106,7 @@
     .cmp-banner strong { color: var(--text); }
     .cmp-banner-detail { color: var(--muted); margin-top: var(--sp-2); }
     .settings-save-note-error { color: var(--red); }
+    .settings-writes-blocked button, .settings-writes-blocked input, .settings-writes-blocked select, .settings-writes-blocked textarea, .settings-writes-blocked .config-toggle-switch { pointer-events: none; opacity: 0.55; }
     .settings-save-note-restart, .settings-save-note-readonly { color: var(--yellow); }
     ul.cmp-banner-detail { margin: var(--sp-2) 0 0 var(--sp-5); }
     .cmp-framework { display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-3) var(--sp-0); cursor: pointer; }
@@ -116387,6 +116388,8 @@ function burnAreaChart() {
     var SETTINGS_STATUS_POLL_MS = 5000;
     var SETTINGS_WRITE_BANNER_ID = 'config-write-banner';
     var SETTINGS_NOTE_CLASS = 'settings-save-note';
+    var SETTINGS_BLOCKED_CLASS = 'settings-writes-blocked';
+    var SETTINGS_ANY_SECTION = '*';
     var SETTINGS_HTTP_BAD_REQUEST = 400;
     var SETTINGS_HTTP_CONFLICT = 409;
     var SETTINGS_HTTP_SERVER_ERROR = 500;
@@ -116400,7 +116403,8 @@ function burnAreaChart() {
 
     var _settingsSave = {
       loaded: null,        // deep copy of the settings as last read from the server
-      report: null,        // the save in progress: { unapplied: {section: [field]}, keepEdits: bool }
+      report: null,        // the footer save in progress: { unapplied: {section: [field]}, keepEdits: bool }
+      chains: {},          // path -> the last write to it, so writes to one path run in turn
       notSaved: {},        // 'section\u0000key' -> reason, shown on the control
       restartPending: {},  // 'section\u0000key' -> true, saved this session, needs a restart
       status: null,        // settings_write block of the last settings read
@@ -116442,11 +116446,14 @@ function burnAreaChart() {
       if (typeof document === 'undefined') return;
       var msg = settingsWriteBlockedMessage();
       var banner = document.getElementById(SETTINGS_WRITE_BANNER_ID);
+      var body = document.getElementById('config-body');
+      // Sections with their own Save button have no footer button to turn
+      // off: while saves are blocked every control in the dialog is.
+      if (body) body.classList.toggle(SETTINGS_BLOCKED_CLASS, !!msg);
       if (!msg) {
         if (banner) banner.remove();
         return;
       }
-      var body = document.getElementById('config-body');
       if (!body || !body.parentNode) return;
       if (!banner) {
         banner = document.createElement('div');
@@ -116518,33 +116525,14 @@ function burnAreaChart() {
       _settingsSave.notSaved = {};
     }
 
-    // settingsSaveFetch returns the fetch every request of one section's save
-    // goes through. The response is handed back untouched; on the way the
-    // helper notes the fields the server did not apply, a hive that is
-    // restarting, and whether the failure was a refused value (the edit
-    // stays in the form to be corrected) or a save that did not land (the
-    // form goes back to what is stored).
+    // settingsSaveFetch returns the fetch every request of one section's
+    // footer save goes through. It is the page-wide settings write path
+    // (settingsFetch, below) with the section named, so what the server did
+    // not apply is recorded against that section and the footer's own
+    // read-back (settingsVerifySaved) does the comparing.
     function settingsSaveFetch(section) {
-      return async function(url, opts) {
-        var res = await globalThis.fetch(url, opts);
-        var method = ((opts && opts.method) || 'GET').toUpperCase();
-        if (method === 'GET' || !_settingsSave.report) return res;
-        var unapplied = (res.headers && res.headers.get && res.headers.get(SETTINGS_UNAPPLIED_HEADER)) || '';
-        if (unapplied) {
-          var list = _settingsSave.report.unapplied[section] || (_settingsSave.report.unapplied[section] = []);
-          unapplied.split(',').forEach(function(f) { f = f.trim(); if (f) list.push(f); });
-        }
-        if (!res.ok) {
-          var refusedValue = res.status >= SETTINGS_HTTP_BAD_REQUEST && res.status < SETTINGS_HTTP_SERVER_ERROR && res.status !== SETTINGS_HTTP_CONFLICT;
-          if (refusedValue) _settingsSave.report.keepEdits = true;
-          var body = null;
-          try { body = await res.clone().json(); } catch (e) { /* non-JSON body */ }
-          if (body && body.code === SETTINGS_CODE_RESTARTING) {
-            settingsApplyWriteStatus({ writable: false, code: body.code, message: body.error || SETTINGS_RESTARTING_MESSAGE });
-            settingsSyncSaveGuard();
-          }
-        }
-        return res;
+      return function(url, opts) {
+        return globalThis.fetch(url, Object.assign({}, opts || {}, { __settingsFooter: section }));
       };
     }
 
@@ -116553,6 +116541,9 @@ function burnAreaChart() {
     function settingsControlEl(section, key) {
       if (typeof document === 'undefined' || typeof CSS === 'undefined' || !CSS.escape) return null;
       var s = CSS.escape(String(section)), k = CSS.escape(String(key));
+      if (section === SETTINGS_ANY_SECTION) {
+        return document.querySelector('#config-body [data-key="' + k + '"], #config-body [data-arg1="' + k + '"], #config-body [name="' + k + '"]');
+      }
       return document.querySelector(
         '#config-body [data-section="' + s + '"][data-key="' + k + '"], ' +
         '#config-body [data-arg0="' + s + '"][data-arg1="' + k + '"]');
@@ -116573,7 +116564,7 @@ function burnAreaChart() {
         text = text.replace(/\s+/g, ' ').trim();
         if (text) return text;
       }
-      return section + ': ' + key;
+      return section === SETTINGS_ANY_SECTION ? String(key) : section + ': ' + key;
     }
 
     function settingsStoredValue(data, section, key) {
@@ -116586,26 +116577,88 @@ function burnAreaChart() {
       return undefined;
     }
 
-    // A value is judged only where the comparison cannot mislead: switches.
-    // Text and lists are normalised by the server (trimmed, sorted, "3m"
-    // stored as "3m0s") and some numbers are read back in another unit than
-    // they are sent in, so for those the server's own answer is the evidence:
-    // it refuses a save that did not land and reports fields it did not apply.
-    function settingsComparable(v) {
-      return typeof v === 'boolean' ? v : undefined;
+    var SETTINGS_DURATION_RE = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/;
+    var SETTINGS_DURATION_PART_RE = /(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)/g;
+    var SETTINGS_DURATION_NS = { ns: 1, us: 1e3, 'µs': 1e3, ms: 1e6, s: 1e9, m: 6e10, h: 3.6e12 };
+    // A number box can be read back in another unit than it is sent in
+    // (minutes sent, seconds stored). A sent value and a stored value that
+    // differ by exactly one of these factors are the same setting.
+    var SETTINGS_UNIT_RATIOS = [60, 1000, 3600, 86400, 1e6, 1e9, 6e10, 3.6e12];
+    // A secret is never read back as it was sent (it is masked or left out).
+    var SETTINGS_SECRET_KEY_RE = /key|token|secret|password|credential|private/i;
+    var SETTINGS_MASKED_RE = /^[•*●·]+$|\*{3}|•{2}/;
+
+    // settingsNorm brings a sent value and a stored value to one form, the
+    // way the server does: text trimmed, a number in text read as a number,
+    // a Go duration read as its length ("3m" is "3m0s"), a list compared
+    // without regard to order or empty entries. undefined when the value is
+    // not one this comparison judges.
+    function settingsNorm(v) {
+      if (typeof v === 'boolean') return 'b:' + v;
+      if (typeof v === 'number') return isFinite(v) ? 'n:' + v : undefined;
+      if (typeof v === 'string') {
+        var t = v.trim();
+        if (t !== '' && isFinite(Number(t))) return 'n:' + Number(t);
+        if (SETTINGS_DURATION_RE.test(t)) {
+          var ns = 0, m;
+          SETTINGS_DURATION_PART_RE.lastIndex = 0;
+          while ((m = SETTINGS_DURATION_PART_RE.exec(t)) !== null) ns += Number(m[1]) * SETTINGS_DURATION_NS[m[2]];
+          return 'd:' + ns;
+        }
+        return 's:' + t;
+      }
+      if (Array.isArray(v)) {
+        var items = [];
+        for (var i = 0; i < v.length; i++) {
+          var n = settingsNorm(v[i]);
+          if (n === undefined) return undefined;
+          if (n !== 's:') items.push(n);
+        }
+        return 'l:' + items.sort().join('\u0001');
+      }
+      return undefined;
+    }
+
+    // settingsSameSetting: the sent value is what the hive already held, as
+    // far as a person would tell: equal once normalised, equal but for
+    // letter case, or the same number in another unit.
+    function settingsSameSetting(sent, held) {
+      var s = settingsNorm(sent), h = settingsNorm(held);
+      if (s === h) return true;
+      if (s === undefined || h === undefined) return true;
+      if (s.toLowerCase() === h.toLowerCase()) return true;
+      if (s.charAt(0) === 'n' && h.charAt(0) === 'n') {
+        var a = Number(s.slice(2)), b = Number(h.slice(2));
+        if (a !== 0 && b !== 0) {
+          for (var i = 0; i < SETTINGS_UNIT_RATIOS.length; i++) {
+            var r = SETTINGS_UNIT_RATIOS[i];
+            if (a * r === b || b * r === a) return true;
+          }
+        }
+      }
+      // An emptied text box and a zero are both "not set".
+      if ((s === 's:' && h === 'n:0') || (s === 'n:0' && h === 's:')) return true;
+      return false;
     }
 
     // settingsUnmoved reports whether a sent value changed nothing: the
     // stored value is what it was before the save, and that is not what was
-    // sent. An object is judged leaf by leaf.
+    // sent. Switches, numbers, text, selects and lists are all judged; an
+    // object is judged leaf by leaf. Anything the read does not carry, and a
+    // masked secret, is left alone: for those the server's own answer is the
+    // evidence.
     function settingsUnmoved(sent, before, after) {
       if (settingsIsObject(sent)) {
         if (!settingsIsObject(before) || !settingsIsObject(after)) return false;
-        return Object.keys(sent).some(function(k) { return settingsUnmoved(sent[k], before[k], after[k]); });
+        return Object.keys(sent).some(function(k) {
+          return !SETTINGS_SECRET_KEY_RE.test(k) && settingsUnmoved(sent[k], before[k], after[k]);
+        });
       }
-      var s = settingsComparable(sent), b = settingsComparable(before), a = settingsComparable(after);
+      if (before === undefined || after === undefined || before === null || after === null) return false;
+      if (typeof before === 'string' && SETTINGS_MASKED_RE.test(before)) return false;
+      var b = settingsNorm(before), a = settingsNorm(after), s = settingsNorm(sent);
       if (s === undefined || b === undefined || a === undefined) return false;
-      return s !== b && a === b;
+      return a === b && !settingsSameSetting(sent, before);
     }
 
     function settingsMarkNotSaved(section, key, why) {
@@ -116633,7 +116686,8 @@ function burnAreaChart() {
       _configState.data = fresh;
       _configState.dirty = {};
       _settingsSave.loaded = settingsClone(fresh);
-      settingsApplyWriteStatus(_configState.type === 'governor' ? (fresh || {}).settings_write : _settingsSave.status);
+      var freshStatus = (fresh || {}).settings_write;
+      settingsApplyWriteStatus(_configState.type === 'governor' && freshStatus !== undefined ? freshStatus : _settingsSave.status);
       _settingsSave.notSaved = notSaved;
       if (_configState.tab) renderConfigTab(_configState.tab);
     }
@@ -116767,6 +116821,214 @@ function burnAreaChart() {
         settingsAddNote(el, 'Read-only here. ' + (ro.reason || ''), 'readonly');
       });
     }
+
+    // ── One write path for every setting on the page ──
+    //
+    // The footer Save is one of about seventy places that write a setting.
+    // The others have their own button or save on a click: agent Channels,
+    // Tools and Connections, webhooks, the workflow editors, skills,
+    // variables, model gateways, the hive description, the sidebar layout,
+    // and more. Rather than teach each of them the contract, every settings
+    // write the page makes, from anywhere, goes through settingsFetch:
+    //
+    //   - the setting is read before the write and again after it, and the
+    //     two are compared with what was sent;
+    //   - a write the hive answered 2xx whose value did not move, or that
+    //     carried a field the hive does not know, is handed back to its
+    //     caller as a failed response that says "Not saved: <setting>", so
+    //     the caller's own error path runs and no success message is shown;
+    //   - the open Settings dialog is drawn again from what the hive holds;
+    //   - a refusal because the hive is restarting raises the banner.
+    //
+    // A section added later is covered without doing anything.
+    var SETTINGS_WRITE_PREFIX = '/api/config/';
+    var SETTINGS_HIVE_ID_PATH = '/api/hive-id';
+    // Settings saved outside /api/config/. The server's guard carries the
+    // same list (settingsWritePaths in settings_write_guard.go).
+    var SETTINGS_WRITE_PATHS = [
+      '/api/workflows',
+      '/api/task-workflows',
+      '/api/meetings/settings',
+      '/api/inbox/settings',
+      '/api/notifications/pr-events',
+      '/api/notifications/pr-prefs',
+    ];
+    // Routes under a settings path that change nothing.
+    var SETTINGS_ACTION_PATHS = [
+      '/api/workflows/compile',
+      '/api/workflows/simulate',
+      '/api/workflows/dispatch/retry',
+      '/api/task-workflows/validate',
+    ];
+    var SETTINGS_ACTION_SUFFIXES = ['/test', '/validate', '/discover', '/check-access', '/reset'];
+    var SETTINGS_CODE_NOT_STORED = 'settings_not_stored';
+    var SETTINGS_CODE_UNKNOWN_FIELD = 'settings_unknown_field';
+    var SETTINGS_SERVER_CODES = ['hive_restarting', 'settings_not_saved', 'settings_changed_on_disk'];
+    var SETTINGS_HTTP_UNPROCESSABLE = 422;
+    var SETTINGS_AGENT_SECTION_RE = /^\/api\/config\/agent\/([^/]+)\/([^/]+)$/;
+    var SETTINGS_GOVERNOR_SECTION_RE = /^\/api\/config\/governor\/([^/]+)$/;
+
+    // settingsWriteTarget says whether a request changes a setting, and
+    // which: { path, method }. null for everything else.
+    function settingsWriteTarget(url, opts) {
+      var method = String((opts && opts.method) || (url && url.method) || 'GET').toUpperCase();
+      if (method === 'GET' || method === 'HEAD') return null;
+      var href = typeof url === 'string' ? url : (url && (url.url || url.href)) || '';
+      var path = String(href);
+      var scheme = path.indexOf('://');
+      if (scheme !== -1) {
+        if (typeof location !== 'undefined' && path.indexOf(location.origin) !== 0) return null;
+        path = path.slice(path.indexOf('/', scheme + 3));
+      }
+      path = path.split('?')[0].split('#')[0];
+      if (SETTINGS_ACTION_PATHS.indexOf(path) !== -1) return null;
+      var isSetting = path.indexOf(SETTINGS_WRITE_PREFIX) === 0 || path === SETTINGS_HIVE_ID_PATH ||
+        SETTINGS_WRITE_PATHS.some(function(p) { return path === p || path.indexOf(p + '/') === 0; });
+      return isSetting ? { path: path, method: method } : null;
+    }
+
+    // settingsReaderFor finds where a written setting can be read back:
+    // the same path when it answers a GET, else the dialog read that holds
+    // the section. null when nothing does, and the write is then not
+    // compared (the server's own answer stands).
+    async function settingsReaderFor(base, path) {
+      async function get(p) {
+        try {
+          var res = await base(p);
+          if (!res || !res.ok) return null;
+          var data = await res.json();
+          return settingsIsObject(data) ? data : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      var agent = SETTINGS_AGENT_SECTION_RE.exec(path);
+      if (agent) {
+        var agentPath = '/api/config/agent/' + agent[1];
+        var read = async function() { var d = await get(agentPath); return d && settingsIsObject(d[agent[2]]) ? d[agent[2]] : null; };
+        var held = await read();
+        return held ? { before: held, read: read } : null;
+      }
+      var same = await get(path);
+      if (same) return { before: same, read: function() { return get(path); } };
+      var gov = SETTINGS_GOVERNOR_SECTION_RE.exec(path);
+      if (gov) {
+        var names = [gov[1], gov[1].replace(/-/g, '_')];
+        var readGov = async function() {
+          var d = await get('/api/config/governor');
+          if (!d) return null;
+          for (var i = 0; i < names.length; i++) if (settingsIsObject(d[names[i]])) return d[names[i]];
+          return null;
+        };
+        var heldGov = await readGov();
+        return heldGov ? { before: heldGov, read: readGov } : null;
+      }
+      return null;
+    }
+
+    // settingsFailedResponse is the answer handed to a caller whose write
+    // did not take: a real Response, not ok, with the message in the same
+    // place the hive puts its own errors.
+    function settingsFailedResponse(status, code, message, fields) {
+      return new Response(JSON.stringify({ ok: false, error: message, code: code, not_saved: fields || [] }), {
+        status: status, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    // settingsShowStoredAfterWrite draws the open Settings dialog again from
+    // what the hive holds, with a note on each control that was not saved.
+    function settingsShowStoredAfterWrite(keys, why) {
+      (keys || []).forEach(function(k) { settingsMarkNotSaved(SETTINGS_ANY_SECTION, k, why); });
+      if (typeof _configModalOpen === 'undefined' || !_configModalOpen || !_configState || _configState.isCreate || !_configState.type) return;
+      if (typeof loadConfigData !== 'function') return;
+      var notSaved = _settingsSave.notSaved;
+      var tab = _configState.tab;
+      loadConfigData(_configState.type, _configState.agent).then(function(current) {
+        if (!current || !_configModalOpen || _configState.loadError) return;
+        _settingsSave.notSaved = notSaved;
+        _configState.dirty = {};
+        if (tab) renderConfigTab(tab);
+      }).catch(function() { /* the dialog keeps what it shows */ });
+    }
+
+    function settingsKeyLabels(keys) {
+      return keys.map(function(k) { return settingsLabel(SETTINGS_ANY_SECTION, k); }).join(', ');
+    }
+
+    // settingsWriteOnce is one settings write, start to finish.
+    async function settingsWriteOnce(base, url, opts, target) {
+      var footerSection = opts && opts.__settingsFooter;
+      var body = null;
+      if (opts && typeof opts.body === 'string') {
+        try { body = JSON.parse(opts.body); } catch (e) { body = null; }
+      }
+      var isAction = SETTINGS_ACTION_SUFFIXES.some(function(sfx) { return target.path.slice(-sfx.length) === sfx; });
+      var compare = !footerSection && !isAction && (target.method === 'PUT' || target.method === 'PATCH') && settingsIsObject(body);
+      var reader = compare ? await settingsReaderFor(base, target.path) : null;
+
+      var res = await base(url, opts);
+
+      var unapplied = (res.headers && res.headers.get && res.headers.get(SETTINGS_UNAPPLIED_HEADER)) || '';
+      var unappliedList = unapplied.split(',').map(function(f) { return f.trim(); }).filter(Boolean);
+      if (footerSection && _settingsSave.report && unappliedList.length) {
+        var list = _settingsSave.report.unapplied[footerSection] || (_settingsSave.report.unapplied[footerSection] = []);
+        unappliedList.forEach(function(f) { list.push(f); });
+      }
+      if (!res.ok) {
+        var errBody = null;
+        try { errBody = await res.clone().json(); } catch (e) { /* non-JSON body */ }
+        var code = errBody && errBody.code;
+        if (footerSection && _settingsSave.report) {
+          var refusedValue = res.status >= SETTINGS_HTTP_BAD_REQUEST && res.status < SETTINGS_HTTP_SERVER_ERROR && res.status !== SETTINGS_HTTP_CONFLICT;
+          if (refusedValue) _settingsSave.report.keepEdits = true;
+        }
+        if (code === SETTINGS_CODE_RESTARTING) {
+          settingsApplyWriteStatus({ writable: false, code: code, message: errBody.error || SETTINGS_RESTARTING_MESSAGE });
+          settingsSyncSaveGuard();
+        }
+        // A save the hive refused for one of its own reasons is never
+        // silent, whatever the caller does with the response.
+        if (!footerSection && code && SETTINGS_SERVER_CODES.indexOf(code) !== -1) {
+          showToast(errBody.error || 'Not saved.', 'error', true);
+          if (code !== SETTINGS_CODE_RESTARTING) settingsShowStoredAfterWrite([], '');
+        }
+        return res;
+      }
+      if (footerSection) return res;
+      if (unappliedList.length) {
+        var unknownMsg = 'Not saved: ' + settingsKeyLabels(unappliedList) + '. This hive does not know ' + (unappliedList.length === 1 ? 'this setting' : 'these settings') + '.';
+        showToast(unknownMsg, 'error', true);
+        settingsShowStoredAfterWrite(unappliedList, 'Not saved: this hive does not know this setting.');
+        return settingsFailedResponse(SETTINGS_HTTP_UNPROCESSABLE, SETTINGS_CODE_UNKNOWN_FIELD, unknownMsg, unappliedList);
+      }
+      if (!reader) return res;
+      var after = await reader.read();
+      if (!after) return res;
+      var stuck = Object.keys(body).filter(function(k) {
+        return !SETTINGS_SECRET_KEY_RE.test(k) && settingsUnmoved(body[k], reader.before[k], after[k]);
+      });
+      if (!stuck.length) return res;
+      var stuckMsg = 'Not saved: ' + settingsKeyLabels(stuck) + '. The hive still holds the previous value.';
+      showToast(stuckMsg, 'error', true);
+      settingsShowStoredAfterWrite(stuck, 'Not saved: the hive still holds the previous value.');
+      return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_STORED, stuckMsg, stuck);
+    }
+
+    // settingsFetch is installed over fetch. Requests that are not settings
+    // writes pass straight through. Writes to one path run one after the
+    // other, so the read-back of one is not confused by the next.
+    var _settingsBaseFetch = globalThis.fetch;
+    function settingsFetch(url, opts) {
+      var target = settingsWriteTarget(url, opts);
+      if (!target) return _settingsBaseFetch.call(globalThis, url, opts);
+      var base = function(u, o) { return _settingsBaseFetch.call(globalThis, u, o); };
+      var prior = _settingsSave.chains[target.path] || Promise.resolve();
+      var run = prior.then(function() { return settingsWriteOnce(base, url, opts, target); },
+        function() { return settingsWriteOnce(base, url, opts, target); });
+      _settingsSave.chains[target.path] = run.then(function() {}, function() {});
+      return run;
+    }
+    globalThis.fetch = settingsFetch;
     // ── Linear agent (RFC #4492 Part 2) ─────────────────────────────────────
     // loadLinearAgentStatus paints install/workspace/session state from the
     // owner-only status endpoint into the Features tab's Linear Agent panel.

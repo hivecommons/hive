@@ -306,7 +306,7 @@ func (r noWorkVerdictRecord) suppressWindow() time.Duration {
 func (h *ContributeWSHub) configuredAlreadyDoneUnverifiedHold() time.Duration {
 	days := 30
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		days = h.server.deps.Config.Hub.ContributeAlreadyDoneHoldDaysOrDefault()
+		days = h.server.deps.Config.HubView().ContributeAlreadyDoneHoldDaysOrDefault()
 	}
 	return time.Duration(days) * 24 * time.Hour
 }

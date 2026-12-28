@@ -19,6 +19,8 @@ const makePage = (opts = {}) => {
   const rendered = [];
   const page = {
     console,
+    Response,
+    Promise,
     setTimeout: () => 1,
     clearTimeout: () => {},
     isFinite,
@@ -31,6 +33,7 @@ const makePage = (opts = {}) => {
     showToast: (msg, type) => toasts.push({ msg, type }),
     renderConfigTab: tab => rendered.push(tab),
     syncRepoSaveGuard: () => {},
+    loadConfigData: async () => true,
     fetch: opts.fetch || (async () => ({ ok: false, status: 500 })),
   };
   page.globalThis = page;
@@ -53,8 +56,22 @@ test('a value that moved, a value the server normalised and an unreadable one ar
   assert.strictEqual(page.settingsUnmoved(true, false, false), true, 'a switch that stayed');
   assert.strictEqual(page.settingsUnmoved(false, true, true), true, 'a switch turned off that stayed on');
   assert.strictEqual(page.settingsUnmoved(true, true, true), false, 'a switch that was already there');
-  assert.strictEqual(page.settingsUnmoved(5, 180, 180), false, 'a number is never judged: it may be read back in another unit');
-  assert.strictEqual(page.settingsUnmoved('3m', '3m0s', '3m0s'), false, 'text is never judged: the server normalises it');
+  assert.strictEqual(page.settingsUnmoved(5, 3, 3), true, 'a number that stayed');
+  assert.strictEqual(page.settingsUnmoved('5', 3, 3), true, 'a number typed in a text box that stayed');
+  assert.strictEqual(page.settingsUnmoved(5, 3, 5), false, 'a number that moved');
+  assert.strictEqual(page.settingsUnmoved(3, 180, 180), false, 'the same number in another unit (minutes sent, seconds held) is not a change');
+  assert.strictEqual(page.settingsUnmoved('3m', '3m0s', '3m0s'), false, 'the same duration written another way is not a change');
+  assert.strictEqual(page.settingsUnmoved('5m', '3m0s', '3m0s'), true, 'a duration that stayed');
+  assert.strictEqual(page.settingsUnmoved('5m', '3m0s', '5m0s'), false, 'a duration that moved');
+  assert.strictEqual(page.settingsUnmoved('  Alpha ', 'alpha', 'alpha'), false, 'text that differs only by case and spaces is not a change');
+  assert.strictEqual(page.settingsUnmoved('beta', 'alpha', 'alpha'), true, 'text that stayed');
+  assert.strictEqual(page.settingsUnmoved('', 'alpha', 'alpha'), true, 'text cleared that stayed');
+  assert.strictEqual(page.settingsUnmoved('beta', 'alpha', 'Beta'), false, 'text the server normalised still moved');
+  assert.strictEqual(page.settingsUnmoved(['b', 'a'], ['a', 'b'], ['a', 'b']), false, 'a list in another order is not a change');
+  assert.strictEqual(page.settingsUnmoved(['a', 'c'], ['a', 'b'], ['a', 'b']), true, 'a list that stayed');
+  assert.strictEqual(page.settingsUnmoved(['a', 'c', ''], ['a', 'b'], ['c', 'a']), false, 'a list that moved, compared without order or empty entries');
+  assert.strictEqual(page.settingsUnmoved('new-secret', '••••••', '••••••'), false, 'a masked secret is never judged');
+  assert.strictEqual(page.settingsUnmoved({ api_key: 'x', enabled: true }, { api_key: 'old', enabled: false }, { api_key: 'old', enabled: true }), false, 'a secret-named key is never judged');
   assert.strictEqual(page.settingsUnmoved(true, undefined, undefined), false, 'a key the read does not carry');
   assert.strictEqual(page.settingsUnmoved({ enabled: false }, { enabled: true, x: 1 }, { enabled: true, x: 1 }), true, 'a nested switch that stayed');
   assert.strictEqual(page.settingsUnmoved({ enabled: false }, { enabled: true }, { enabled: false }), false, 'a nested switch that moved');
@@ -151,4 +168,119 @@ test('a saved setting that needs a restart says so', () => {
   assert.match(toasts[0].msg, /^Saved, takes effect after restart: features: rossoctlEnabled\.$/);
   page.settingsNoteRestartRequired({ features: { planMatchEnabled: true } });
   assert.strictEqual(toasts.length, 1, 'a setting that applies at once gets no restart note');
+});
+
+// ── every other settings write on the page goes through the same path ──
+
+const ownSaveServer = (state, opts = {}) => async (url, init) => {
+  const method = (init && init.method) || 'GET';
+  if (method === 'GET') {
+    if (opts.noGet) return jsonRes({}, 404);
+    return jsonRes(JSON.parse(JSON.stringify(state.held)));
+  }
+  state.writes.push([method, url, init.body]);
+  if (opts.refuse) return jsonRes(opts.refuse.body, opts.refuse.status);
+  if (!opts.ignore) Object.assign(state.held, JSON.parse(init.body));
+  return jsonRes({ ok: true }, 200, opts.headers || {});
+};
+
+test('what counts as a settings write', () => {
+  const { page } = makePage();
+  const t = (url, method) => page.settingsWriteTarget(url, { method });
+  assert.ok(t('/api/config/governor/trajectory', 'PUT'));
+  assert.ok(t('/api/config/agent/scanner/channels?via=chat', 'PUT'));
+  assert.ok(t('/api/hive-id', 'PUT'));
+  assert.ok(t('/api/workflows/my-flow', 'DELETE'));
+  assert.ok(t('/api/task-workflows/settings', 'POST'));
+  assert.ok(t('/api/meetings/settings', 'POST'));
+  assert.strictEqual(t('/api/config/governor', 'GET'), null);
+  assert.strictEqual(t('/api/workflows/compile', 'POST'), null);
+  assert.strictEqual(t('/api/agents/scanner/kick', 'POST'), null);
+  assert.strictEqual(t('/api/status', 'POST'), null);
+});
+
+test('a section with its own Save: a stored value comes back as the hive answered', async () => {
+  const state = { held: { enabled: false, window: '3m0s' }, writes: [] };
+  const { page, toasts } = makePage({ fetch: ownSaveServer(state) });
+  const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ enabled: true, window: '5m' }) });
+  assert.strictEqual(res.ok, true);
+  assert.deepStrictEqual(toasts, []);
+  assert.strictEqual(state.writes.length, 1);
+});
+
+test('a section with its own Save: a 2xx whose value did not move is handed back as not saved', async () => {
+  const state = { held: { enabled: false, window: '3m0s' }, writes: [] };
+  const { page, toasts } = makePage({ fetch: ownSaveServer(state, { ignore: true }) });
+  const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ enabled: true, window: '3m' }) });
+  assert.strictEqual(res.ok, false, 'the caller sees a failed response, so its success message cannot run');
+  assert.strictEqual(res.status, 409);
+  const body = await res.json();
+  assert.strictEqual(body.code, 'settings_not_stored');
+  assert.deepStrictEqual(body.not_saved, ['enabled'], 'the duration written another way is not reported');
+  assert.match(body.error, /^Not saved: enabled\. The hive still holds the previous value\.$/);
+  assert.strictEqual(toasts.length, 1);
+  assert.strictEqual(toasts[0].type, 'error');
+});
+
+test('a section with its own Save: a field the hive does not know is handed back as not saved', async () => {
+  const state = { held: { enabled: false }, writes: [] };
+  const { page, toasts } = makePage({ fetch: ownSaveServer(state, { headers: { [SECTION_HEADERS]: 'enabeld' } }) });
+  const res = await page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ enabeld: true }) });
+  assert.strictEqual(res.status, 422);
+  assert.strictEqual((await res.json()).code, 'settings_unknown_field');
+  assert.match(toasts[0].msg, /^Not saved: enabeld\./);
+});
+
+test('an agent section is read back from the agent read', async () => {
+  const held = { channels: { slack: false } };
+  const calls = [];
+  const { page } = makePage({
+    fetch: async (url, init) => {
+      calls.push(((init && init.method) || 'GET') + ' ' + url);
+      if (!init || !init.method || init.method === 'GET') return url === '/api/config/agent/scanner' ? jsonRes(JSON.parse(JSON.stringify(held))) : jsonRes({}, 404);
+      return jsonRes({ ok: true });
+    },
+  });
+  const res = await page.fetch('/api/config/agent/scanner/channels', { method: 'PUT', body: JSON.stringify({ slack: true }) });
+  assert.strictEqual(res.status, 409, 'the handler changed nothing');
+  assert.deepStrictEqual(calls, ['GET /api/config/agent/scanner', 'PUT /api/config/agent/scanner/channels', 'GET /api/config/agent/scanner']);
+});
+
+test('a write that cannot be read back, a refused write and an action are left to the hive\'s answer', async () => {
+  const state = { held: {}, writes: [] };
+  const { page, toasts } = makePage({ fetch: ownSaveServer(state, { noGet: true, ignore: true }) });
+  const res = await page.fetch('/api/config/skills/my-skill', { method: 'PUT', body: JSON.stringify({ body: 'text' }) });
+  assert.strictEqual(res.ok, true);
+
+  const refused = makePage({ fetch: ownSaveServer({ held: { a: 1 }, writes: [] }, { refuse: { status: 400, body: { ok: false, error: 'a must be positive' } } }) });
+  const r2 = await refused.page.fetch('/api/config/governor/trajectory', { method: 'PUT', body: JSON.stringify({ a: -1 }) });
+  assert.strictEqual(r2.status, 400);
+  assert.deepStrictEqual(refused.toasts, [], 'the caller shows the hive\'s own reason');
+
+  const action = { held: { ok: false }, writes: [] };
+  const acted = makePage({ fetch: ownSaveServer(action, { ignore: true }) });
+  const r3 = await acted.page.fetch('/api/config/governor/litellm/test', { method: 'POST', body: JSON.stringify({ ok: true }) });
+  assert.strictEqual(r3.ok, true);
+  assert.deepStrictEqual(toasts, []);
+});
+
+test('a refusal because the hive is restarting is never silent and raises the banner', async () => {
+  const body = { ok: false, code: 'hive_restarting', error: 'The hive is restarting. Changes cannot be saved right now.' };
+  const { page, toasts } = makePage({ fetch: ownSaveServer({ held: { a: 1 }, writes: [] }, { refuse: { status: 503, body } }) });
+  const res = await page.fetch('/api/config/sidebar', { method: 'PUT', body: JSON.stringify({ a: 2 }) });
+  assert.strictEqual(res.status, 503);
+  assert.strictEqual(toasts.length, 1);
+  assert.strictEqual(toasts[0].msg, body.error);
+  assert.strictEqual(page.settingsWriteBlockedMessage(), body.error);
+});
+
+test('two writes to one path run in turn, so a quick second click is not read as a lost save', async () => {
+  const state = { held: { enabled: false }, writes: [] };
+  const { page, toasts } = makePage({ fetch: ownSaveServer(state) });
+  const put = v => page.fetch('/api/config/governor/attribution', { method: 'PUT', body: JSON.stringify({ enabled: v }) });
+  const [a, b] = await Promise.all([put(true), put(false)]);
+  assert.strictEqual(a.ok, true);
+  assert.strictEqual(b.ok, true);
+  assert.deepStrictEqual(toasts, []);
+  assert.strictEqual(state.held.enabled, false);
 });

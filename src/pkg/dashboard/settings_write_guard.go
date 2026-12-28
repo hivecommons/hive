@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // Settings write guard (hivecommons/hive#27678).
@@ -57,10 +58,39 @@ const (
 	settingsCodeNotSaved      = "settings_not_saved"
 
 	settingsRestartingMessage = "The hive is restarting. Changes cannot be saved right now."
+	settingsUpgradingMessage  = "The hive is being upgraded and is about to restart. Changes cannot be saved right now."
+
+	// settingsUpgradeBlockMax bounds how long an upgrade that is in progress
+	// keeps Settings read-only. An upgrade that has not restarted the hive
+	// by then has stalled (image still building, a roll that never came),
+	// and a stalled upgrade must not lock the operator out of Settings.
+	settingsUpgradeBlockMax = 15 * time.Minute
 
 	settingsWritePathPrefix = "/api/config/"
 	settingsHiveIDPath      = "/api/hive-id"
 )
+
+// settingsWritePaths are the settings that are saved outside /api/config/:
+// the workflow editors, the task workflow runner, and the meetings, inbox
+// and pull request notice settings. The page's save helper (config-save.js,
+// SETTINGS_WRITE_PATHS) carries the same list.
+var settingsWritePaths = []string{
+	"/api/workflows",
+	"/api/task-workflows",
+	"/api/meetings/settings",
+	"/api/inbox/settings",
+	"/api/notifications/pr-events",
+	"/api/notifications/pr-prefs",
+}
+
+// settingsActionPaths sit under a settings path and change nothing: they
+// compile, preview or run something.
+var settingsActionPaths = map[string]bool{
+	"/api/workflows/compile":        true,
+	"/api/workflows/simulate":       true,
+	"/api/workflows/dispatch/retry": true,
+	"/api/task-workflows/validate":  true,
+}
 
 // settingsWriteState is what one guarded request learns while it is served.
 type settingsWriteState struct {
@@ -204,14 +234,27 @@ func (s *Server) SetReloadConfigFromDiskFunc(fn func() error) {
 }
 
 // isSettingsWrite reports whether r changes a setting: any non-read method
-// under /api/config/, and the hive id.
+// under /api/config/, the hive id, and the settings saved elsewhere
+// (settingsWritePaths).
 func isSettingsWrite(r *http.Request) bool {
 	switch r.Method {
 	case http.MethodPut, http.MethodPatch, http.MethodPost, http.MethodDelete:
 	default:
 		return false
 	}
-	return strings.HasPrefix(r.URL.Path, settingsWritePathPrefix) || r.URL.Path == settingsHiveIDPath
+	path := r.URL.Path
+	if settingsActionPaths[path] {
+		return false
+	}
+	if strings.HasPrefix(path, settingsWritePathPrefix) || path == settingsHiveIDPath {
+		return true
+	}
+	for _, p := range settingsWritePaths {
+		if path == p || strings.HasPrefix(path, p+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // settingsWriteStatus is the "settings_write" block of GET
@@ -253,6 +296,9 @@ func (s *Server) settingsWriteBlocked() *settingsWriteBlock {
 	if shuttingDown {
 		return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsRestartingMessage}
 	}
+	if p := s.upgradeProgress(nil, time.Now()); upgradeBlocksSettings(p, time.Now()) {
+		return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsUpgradingMessage}
+	}
 	if s.audit != nil {
 		if peer, alive := s.audit.otherInstance(time.Now()); alive {
 			if s.logger != nil {
@@ -269,6 +315,27 @@ func (s *Server) settingsWriteBlocked() *settingsWriteBlock {
 		}
 	}
 	return nil
+}
+
+// upgradeBlocksSettings reports whether the upgrade the dashboard is already
+// showing (an announced roll, a drain, an image being pulled, a restart) is
+// far enough along that a settings save may be lost to the restart: the
+// replacement instance can read the config before the save lands. It is the
+// only way a running instance learns of a replacement that has not started
+// yet. An upgrade older than settingsUpgradeBlockMax no longer blocks.
+func upgradeBlocksSettings(p *spoke.UpgradeProgress, now time.Time) bool {
+	if p == nil {
+		return false
+	}
+	switch p.State {
+	case spoke.UpgradeStateDraining, spoke.UpgradeStatePulling, spoke.UpgradeStateRolling:
+	default:
+		return false
+	}
+	if started, err := time.Parse(time.RFC3339, p.StartedAt); err == nil && now.Sub(started) > settingsUpgradeBlockMax {
+		return false
+	}
+	return true
 }
 
 // settingsWriteStatus builds the status block for the Settings page.
@@ -314,6 +381,11 @@ func (s *Server) reloadConfigFromDisk(why string) {
 func (s *Server) guardSettingsWrites(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isSettingsWrite(r) {
+			if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, settingsWritePathPrefix) {
+				// A settings read is never answered from a cache: the page
+				// reads it to show what is stored.
+				w.Header().Set("Cache-Control", "no-store")
+			}
 			next.ServeHTTP(w, r)
 			return
 		}

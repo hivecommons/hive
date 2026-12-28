@@ -452,6 +452,13 @@ func (s *Server) handleAgentConfigGeneral(w http.ResponseWriter, r *http.Request
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
 	}
+	// The body is a free-form map, so a key this handler never reads would be
+	// dropped without a word and the save answered as done. Refuse it by name
+	// instead (agent_general_keys.go, hivecommons/hive#27678).
+	if unknown := unknownAgentGeneralKeys(body); len(unknown) > 0 {
+		jsonError(w, "unknown agent setting "+strings.Join(unknown, ", ")+": nothing was saved", http.StatusBadRequest)
+		return
+	}
 
 	// Chat config assist attribution (#19978): verified against the stored
 	// proposal, never taken from the query string alone.

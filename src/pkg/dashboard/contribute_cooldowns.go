@@ -51,12 +51,12 @@ func (h *ContributeWSHub) cooldownEnabled() bool {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return true
 	}
-	return !h.simpleWorkflow() && h.server.deps.Config.Hub.IsContributeCooldownEnabled()
+	return !h.simpleWorkflow() && h.server.deps.Config.HubView().IsContributeCooldownEnabled()
 }
 
 func (h *ContributeWSHub) configuredNeedsDecisionLabel() string {
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		return h.server.deps.Config.Hub.ContributeNeedsDecisionLabelOrDefault()
+		return h.server.deps.Config.HubView().ContributeNeedsDecisionLabelOrDefault()
 	}
 	return (config.HubConfig{}).ContributeNeedsDecisionLabelOrDefault()
 }
@@ -79,7 +79,7 @@ func (h *ContributeWSHub) configuredWithPRCooldown() time.Duration {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return completedTaskCooldownHours * time.Hour
 	}
-	return time.Duration(h.server.deps.Config.Hub.ContributeCooldownHoursOrDefault()) * time.Hour
+	return time.Duration(h.server.deps.Config.HubView().ContributeCooldownHoursOrDefault()) * time.Hour
 }
 
 // cooldownForLocked returns the cooldown duration to apply to key. Callers must

@@ -72,7 +72,7 @@ func activeContributeAnnouncementFromConfig(cfg *config.Config, now time.Time) *
 	if cfg == nil {
 		return nil
 	}
-	ann := cfg.Hub.ContributeAnnouncement
+	ann := cfg.HubView().ContributeAnnouncement
 	ann.Text = sanitizeContributeAnnouncementText(ann.Text)
 	if ann.Text == "" || strings.TrimSpace(ann.ID) == "" {
 		return nil
@@ -162,7 +162,7 @@ func (s *Server) handleContributeAnnouncement(w http.ResponseWriter, r *http.Req
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.deps.Config.Hub.ContributeAnnouncement = ann
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.ContributeAnnouncement = ann })
 	s.auditFromRequest(r, "config_governor_hub", auditDetail("section", "contribute_announcement"), "")
 	s.refreshAndPersist()
 	newAnnouncement := s.activeContributeAnnouncement()

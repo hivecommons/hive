@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // Settings round trip (hivecommons/hive#27678).
@@ -786,6 +787,207 @@ func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html is missing %q", want)
+		}
+	}
+}
+
+// TestHubSettingsSaveDoesNotRaceWithHubReaders: the hub settings handler
+// writes the hub block while the contributor hub's background loops read it.
+// The handler now publishes the block in one locked step (Config.SetHub) and
+// the loops read a locked copy (Config.HubView). Run under the race detector
+// this fails if either side goes back to touching Config.Hub directly.
+func TestHubSettingsSaveDoesNotRaceWithHubReaders(t *testing.T) {
+	s := newFullServer(t)
+	s.deps.Ctx = context.Background()
+	s.deps.Config.Hub.URL = "https://hub.example.test"
+	if s.contributeHub == nil {
+		t.Skip("this server has no contributor hub")
+	}
+	const saves = 40
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			_ = s.contributeHub.cooldownEnabled()
+			_ = s.contributeHub.configuredNeedsDecisionLabel()
+			_ = s.deps.Config.HubView().ContributeCooldownHoursOrDefault()
+		}
+	}()
+	for i := 0; i < saves; i++ {
+		on := i%2 == 0
+		rec := settingsGuarded(s, http.MethodPut, "/api/config/governor/hub", map[string]any{"contribute_cooldown_enabled": on})
+		if rec.Code != http.StatusOK {
+			close(done)
+			<-stopped
+			t.Fatalf("save %d: %d %s", i, rec.Code, rec.Body.String())
+		}
+		if got := s.deps.Config.HubView().IsContributeCooldownEnabled(); got != on {
+			close(done)
+			<-stopped
+			t.Fatalf("save %d: contribute_cooldown_enabled is %v after saving %v", i, got, on)
+		}
+	}
+	close(done)
+	<-stopped
+}
+
+// TestSettingsWriteRefusedWhileUpgradeInProgress: a running instance cannot
+// see a replacement that is still starting, but it does know when a roll has
+// been announced to it. From then on a save may be lost to the restart, so
+// it is refused and the page's read says why.
+func TestSettingsWriteRefusedWhileUpgradeInProgress(t *testing.T) {
+	s := settingsServer(t)
+	if st := s.settingsWriteStatus(); !st.Writable {
+		t.Fatalf("before any upgrade: %+v", st)
+	}
+	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "abc1234", Source: spoke.UpgradeSourceHub, Reason: "test"}, time.Now())
+	st := s.settingsWriteStatus()
+	if st.Writable || st.Code != settingsCodeRestarting || st.Message != settingsUpgradingMessage {
+		t.Fatalf("settings_write with a roll announced = %+v", st)
+	}
+	rec := settingsGuarded(s, http.MethodPut, "/api/config/auto-merge", map[string]any{"dependency_bot_adopt_enabled": true})
+	if rec.Code != http.StatusServiceUnavailable || settingsErrorCode(t, rec) != settingsCodeRestarting {
+		t.Errorf("save with a roll announced: %d %s", rec.Code, rec.Body.String())
+	}
+	if s.deps.Config.AutoMerge.DependencyBotAdopt.Enabled {
+		t.Error("a refused save changed the config in memory")
+	}
+}
+
+func TestUpgradeBlocksSettings(t *testing.T) {
+	now := time.Now()
+	at := func(d time.Duration) string { return now.Add(-d).UTC().Format(time.RFC3339) }
+	cases := []struct {
+		name string
+		p    *spoke.UpgradeProgress
+		want bool
+	}{
+		{"no upgrade", nil, false},
+		{"scheduled, nothing in flight", &spoke.UpgradeProgress{State: spoke.UpgradeStateScheduled}, false},
+		{"draining", &spoke.UpgradeProgress{State: spoke.UpgradeStateDraining, StartedAt: at(time.Minute)}, true},
+		{"pulling", &spoke.UpgradeProgress{State: spoke.UpgradeStatePulling, StartedAt: at(2 * time.Minute)}, true},
+		{"rolling", &spoke.UpgradeProgress{State: spoke.UpgradeStateRolling}, true},
+		{"back on the target", &spoke.UpgradeProgress{State: spoke.UpgradeStateVerifying}, false},
+		{"done", &spoke.UpgradeProgress{State: spoke.UpgradeStateDone}, false},
+		{"missed", &spoke.UpgradeProgress{State: spoke.UpgradeStateMissed}, false},
+		{"stalled past the bound", &spoke.UpgradeProgress{State: spoke.UpgradeStatePulling, StartedAt: at(settingsUpgradeBlockMax + time.Minute)}, false},
+	}
+	for _, tc := range cases {
+		if got := upgradeBlocksSettings(tc.p, now); got != tc.want {
+			t.Errorf("%s: upgradeBlocksSettings = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestSettingsWritePathsAreGuarded: the guard covers the settings saved
+// outside /api/config/ and leaves the routes that only check or run
+// something alone.
+func TestSettingsWritePathsAreGuarded(t *testing.T) {
+	cases := []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodPut, "/api/config/auto-merge", true},
+		{http.MethodGet, "/api/config/auto-merge", false},
+		{http.MethodPut, "/api/hive-id", true},
+		{http.MethodPut, "/api/workflows/my-flow", true},
+		{http.MethodPost, "/api/workflows", true},
+		{http.MethodPost, "/api/workflows/compile", false},
+		{http.MethodPost, "/api/workflows/simulate", false},
+		{http.MethodPost, "/api/task-workflows/settings", true},
+		{http.MethodPost, "/api/task-workflows/validate", false},
+		{http.MethodPost, "/api/meetings/settings", true},
+		{http.MethodPost, "/api/meetings/improve", false},
+		{http.MethodPost, "/api/inbox/settings", true},
+		{http.MethodPut, "/api/notifications/pr-prefs", true},
+		{http.MethodPost, "/api/agents/scanner/kick", false},
+		{http.MethodPut, "/api/workflowsx", false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if got := isSettingsWrite(req); got != tc.want {
+			t.Errorf("isSettingsWrite(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+	// The page's helper carries the same list.
+	html := indexHTML(t)
+	for _, p := range settingsWritePaths {
+		if !strings.Contains(html, "'"+p+"'") {
+			t.Errorf("the page's SETTINGS_WRITE_PATHS does not carry %q", p)
+		}
+	}
+}
+
+// TestAgentGeneralRefusesUnknownKeys: the agent General handler decodes a
+// free-form map; a key it does not read is refused by name and nothing is
+// saved.
+func TestAgentGeneralRefusesUnknownKeys(t *testing.T) {
+	s := settingsServer(t)
+	path := "/api/config/agent/" + settingsTestAgent + "/general"
+	before := s.deps.Config.Agents[settingsTestAgent].DisplayName
+	rec := settingsGuarded(s, http.MethodPut, path, map[string]any{"displayName": "Changed", "displayNme": "typo"})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "displayNme") {
+		t.Fatalf("unknown key: %d %s, want 400 naming the key", rec.Code, rec.Body.String())
+	}
+	if got := s.deps.Config.Agents[settingsTestAgent].DisplayName; got != before {
+		t.Errorf("a refused save changed the display name to %q", got)
+	}
+	if rec := settingsGuarded(s, http.MethodPut, path, map[string]any{"displayName": "Changed"}); rec.Code != http.StatusOK {
+		t.Errorf("known key: %d %s", rec.Code, rec.Body.String())
+	}
+	// Cadences: the handler already names an unknown mode.
+	rec = settingsGuarded(s, http.MethodPut, "/api/config/agent/"+settingsTestAgent+"/cadences", map[string]any{"not-a-mode": 60})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not-a-mode") {
+		t.Errorf("unknown cadence mode: %d %s, want 400 naming it", rec.Code, rec.Body.String())
+	}
+}
+
+var agentGeneralBodyKeyPattern = regexp.MustCompile(`body\["([A-Za-z_]+)"\]|\(body, "([A-Za-z_]+)"\)`)
+
+// TestAgentGeneralKeysCoverTheHandler reads the handler's source: every key
+// it takes from the body, and every key the page stages for the agent
+// General section, must be in the allow-list. Without this a field added to
+// the handler or the page would be refused by the handler's own list.
+func TestAgentGeneralKeysCoverTheHandler(t *testing.T) {
+	src, err := os.ReadFile("api_agent_config.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	start := strings.Index(text, "func (s *Server) handleAgentConfigGeneral(")
+	if start < 0 {
+		t.Fatal("handleAgentConfigGeneral not found")
+	}
+	end := strings.Index(text[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("end of handleAgentConfigGeneral not found")
+	}
+	found := 0
+	for _, m := range agentGeneralBodyKeyPattern.FindAllStringSubmatch(text[start:start+end], -1) {
+		key := m[1] + m[2]
+		found++
+		if !agentGeneralKeys[key] {
+			t.Errorf("handleAgentConfigGeneral reads %q, which agentGeneralKeys does not list: the handler would refuse its own field", key)
+		}
+	}
+	const minKeys = 30
+	if found < minKeys {
+		t.Fatalf("found %d body keys in handleAgentConfigGeneral, expected at least %d: the pattern no longer matches", found, minKeys)
+	}
+	for _, sw := range settingsSwitchesFromSource(t) {
+		if settingsAgentModules[sw.file] && sw.section == "general" && !agentGeneralKeys[sw.key] {
+			t.Errorf("the agent dialog saves general.%s, which agentGeneralKeys does not list", sw.key)
+		}
+	}
+	for _, f := range settingsFieldsFromSource(t) {
+		if settingsAgentModules[f.file] && f.section == "general" && !agentGeneralKeys[f.key] {
+			t.Errorf("the agent dialog saves general.%s, which agentGeneralKeys does not list", f.key)
 		}
 	}
 }
