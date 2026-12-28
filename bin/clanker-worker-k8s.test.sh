@@ -100,6 +100,11 @@ has "$lane3" '^  name: clanker-architect$' "a second role names its own objects"
 # (every source: no websocket shares its lane), so the manifest must not pin
 # the scanner's allowlist on it.
 hasnt "$lane3" 'HIVE_SCANNER_REST_SOURCES' "a non-scanner role keeps the worker's own default"
+# The worker resolves the role's OWN policy from the image's policy directory
+# (architect-full.md here), so the manifest names the directory, never the
+# scanner's policy file (hivecommons/hive#26319).
+has "$lane3" 'HIVE_SCANNER_POLICY_DIR' "the worker is pointed at the image's policy directory"
+hasnt "$lane3" 'policies/scanner\.md' "a non-scanner role is not pinned to the scanner's policy"
 
 # ── 3. reviewer: the farm's own loop, the verdict path ──────────────────────
 farm="$(gen reviewer lane)"

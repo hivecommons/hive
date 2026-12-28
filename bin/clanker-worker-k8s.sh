@@ -102,8 +102,10 @@
 # identity the agent commits as, ...) without touching this generator. A
 # model API key is NOT a ConfigMap key: a ConfigMap value is plain text, so
 # give the container an env[].valueFrom.secretKeyRef (or an envFrom
-# secretRef) entry instead. A role-specific policy for an issue role can be
-# mounted over /usr/local/share/hive/policies/scanner.md.
+# secretRef) entry instead. An issue role's turn follows the role's own
+# policy from /usr/local/share/hive/policies (scanner.md for the scanner,
+# <role>.md or <role>-full.md for the others, all shipped in the image); a
+# customised one can be mounted over that file.
 set -euo pipefail
 
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -376,8 +378,11 @@ YAML
               value: /var/run/clanker-worker/state
             - name: HIVE_SCANNER_LEDGER
               value: /var/run/clanker-worker/ledger
-            - name: HIVE_SCANNER_POLICY
-              value: ${IMAGE_POLICY_DIR}/scanner.md
+            # The worker picks the role's own policy from this directory
+            # (scanner.md, else <role>.md, else <role>-full.md); a role with
+            # none takes no issue rows (hivecommons/hive#26319).
+            - name: HIVE_SCANNER_POLICY_DIR
+              value: ${IMAGE_POLICY_DIR}
 YAML
     if [[ "$ROLE" == "scanner" ]]; then
       cat <<YAML

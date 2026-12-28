@@ -77,7 +77,8 @@
 #   scanner-worker.sh lane           print the lane the hive currently offers
 #   scanner-worker.sh serves-issues  exit 0 when this worker, as configured,
 #                                    takes issue_lane rows with a confined
-#                                    turn (bin/clanker-run.sh asks), else 1
+#                                    turn under the role's own policy
+#                                    (bin/clanker-run.sh asks), else 1
 #
 # Configuration (sourced in order, later wins):
 #   $HIVE_SCANNER_CONFIG (default ~/.config/hive/scanner-worker.env)
@@ -168,7 +169,17 @@
 #                                it, and stops the turn with outcome `covered`
 #                                instead of opening a duplicate
 #                                (bin/hive-pr-cover-gh.sh); `0` disables it.
-#   HIVE_SCANNER_POLICY          scanner policy handed to the agent
+#   HIVE_SCANNER_POLICY          policy handed to the agent for an item turn.
+#                                Default: the role's own policy from
+#                                HIVE_SCANNER_POLICY_DIR — scanner.md for the
+#                                scanner; for another issue role (quality,
+#                                guide, ...) <role>.md, else <role>-full.md.
+#                                A non-scanner role with neither file has no
+#                                policy of its own and takes no issue_lane
+#                                row by default: it never runs the scanner's
+#                                policy under another role's name.
+#   HIVE_SCANNER_POLICY_DIR      directory the default policy is read from
+#                                (default <checkout>/src/policies)
 #   HIVE_CLANKER_BROKER_URL      opt-in credential broker mode: the base URL of
 #                                bin/clanker-broker.js (http://host:port) run
 #                                with HIVE_BROKER_ROLE=scanner. The worker then
@@ -359,7 +370,41 @@ else
   RENEW_SEC="$(lane_claims_local_renew_sec "$CLAIM_TTL")"
 fi
 LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
-POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
+POLICY_DIR="${HIVE_SCANNER_POLICY_DIR:-$ROOT_DIR/src/policies}"
+
+# resolve_role_policy ROLE prints the policy an item turn of ROLE follows when
+# HIVE_SCANNER_POLICY does not name one: the role's own default template
+# (<role>.md), else its full-mode template (<role>-full.md) — the one-item
+# turn opens one pull request, and the prompt's hard rules narrow the
+# template to that. The scanner's is scanner.md. Prints nothing (exit 1) for a
+# non-scanner role with neither file: falling back to scanner.md would run
+# scanner behaviour under another role's name (hivecommons/hive#26319).
+resolve_role_policy() {
+  local role="$1" dir="$2" name
+  if [[ "$role" == "scanner" ]]; then
+    printf '%s' "$dir/scanner.md"
+    return 0
+  fi
+  for name in "$role.md" "$role-full.md"; do
+    if [[ -f "$dir/$name" ]]; then
+      printf '%s' "$dir/$name"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# ROLE_POLICY_OWN is 1 when POLICY is the role's own (named by hand, or
+# resolved from the role's templates), 0 when the role has none and POLICY is
+# only the scanner's as a placeholder for the pull-request adapters, which do
+# not read it.
+ROLE_POLICY_OWN=1
+if [[ -n "${HIVE_SCANNER_POLICY:-}" ]]; then
+  POLICY="$HIVE_SCANNER_POLICY"
+elif ! POLICY="$(resolve_role_policy "$ROLE" "$POLICY_DIR")"; then
+  POLICY="$POLICY_DIR/scanner.md"
+  ROLE_POLICY_OWN=0
+fi
 
 # log is SIGHUP-safe: it appends with an O_APPEND open on every call instead of
 # holding a pipe or a descriptor from the terminal that started it. A closed
@@ -524,6 +569,13 @@ if [[ "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
   else
     REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim,review_queue,adjudication_queue,ci_queue,cadence"
   fi
+fi
+# A role with no policy of its own (resolve_role_policy) drops issue_lane by
+# default as well, confined or not: an issue turn would otherwise follow the
+# scanner's policy under this role's name. Its pull-request adapters (CI,
+# adjudication, cadence, rework) read no policy and keep their sources.
+if [[ "$ROLE_POLICY_OWN" != "1" && "$REST_SOURCES_DEFAULT" == "*" ]]; then
+  REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim,review_queue,adjudication_queue,ci_queue,cadence"
 fi
 REST_SOURCES="${HIVE_SCANNER_REST_SOURCES:-$REST_SOURCES_DEFAULT}"
 # An operator who widens to every source by hand while no boundary surrounds
@@ -2049,10 +2101,12 @@ usage() {
 }
 
 # serves_issues: would this worker, as configured, claim issue_lane rows (public
-# issue text) AND run that turn behind a boundary? The launcher moves an issue
-# role off the sandboxed relay only on a yes. Reads no token and no hive.
+# issue text) with the role's own policy AND run that turn behind a boundary?
+# The launcher moves an issue role off the sandboxed relay only on a yes.
+# Reads no token and no hive.
 serves_issues() {
   local allow=",${REST_SOURCES//[[:space:]]/},"
+  [[ "$ROLE_POLICY_OWN" == "1" ]] || return 1
   [[ "$allow" == *",*,"* || "$allow" == *",${LANE_SOURCE_ISSUE},"* ]] || return 1
   [[ "$AGENT_SANDBOX" == "1" ]] || agent_turn_confined
 }
