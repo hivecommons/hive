@@ -18709,7 +18709,7 @@ function progressTick() {
     // see whether this is a question the agent was already told to answer
     // itself. At most once per task; everything below is unchanged and is what
     // runs on every later tick.
-    if (maybeSendAutonomyNudge(tmuxLines)) return;
+    if (maybeSendAutonomyNudge(tmuxLines) || resumeTaskOnRestagedLogin(tmuxLines)) return;
     // #7996: a login wall is blocked-on-human only while a human might turn
     // up. Unattended past the grace, it is an environment the CLI cannot work
     // in: hand the task back now (not at the 30-minute watchdog), keep the
@@ -20221,6 +20221,53 @@ function probeLoginHoldOrRestagedLogin() {
   }
   if (relaunchOnRestagedLogin()) return true;
   return probeLoginHold();
+}
+
+// ── A re-staged Claude login resumes the running task ───────────────────────
+// The host's login refresh revokes the access token the container's CLI is
+// using. A CLI that is mid-turn then stops at "OAuth token revoked · Please
+// run /login", although the launcher re-stages a valid token within a minute
+// (#22412). relaunchOnRestagedLogin above repairs the relay only after the
+// task has been failed; this runs on the progress tick, before that, and keeps
+// the task.
+//
+// Claude Code reads its credentials file again when the file changes, so the
+// CLI needs a new message, not a restart, and the conversation is kept. Each
+// version of the file is tried once (remembered on the function, across
+// tasks). If the wall comes back on the same version, the grace ticks run out
+// and the task fails into the login hold as before. The version tried here is
+// deliberately not shared with relaunchOnRestagedLogin.tried, so the hold can
+// still restart the CLI on it.
+function resumeTaskOnRestagedLogin(tmuxLines) {
+  if (!currentTask || !stagedClaudeAccessTokenOnly()) return false;
+  if (!paneShowsLoginRequiredError(tmuxLines.join('\n'))) return false;
+  if (paneHasPresentHuman()) return false;
+  const version = require('./lib/staged-claude-login.js').restagedLoginToTry(
+    stagedClaudeCredentialsPath(), Date.now(), resumeTaskOnRestagedLogin.tried || '');
+  if (version === '') return false;
+  // Spend the version before typing: a send that throws has still disturbed
+  // the pane, and must not be repeated on every tick.
+  resumeTaskOnRestagedLogin.tried = version;
+  console.warn(`Task ${currentTask.task_id} stopped at a login wall, and a usable ${BACKEND} login is staged on disk; asking ${BACKEND} to continue the task on it`);
+  try {
+    tmuxSendNudge('the login was renewed, so continue the task from where it stopped');
+  } catch (e) {
+    console.error(`Failed to ask ${BACKEND} to continue on the re-staged login: ${e.message}`);
+    return false;
+  }
+  // A new login gets the full grace before the relay stands down.
+  loginWallTicks = 0;
+  send({
+    type: 'task_progress',
+    seq: nextSeq(),
+    task_id: currentTask.task_id,
+    task_gen: currentTask.task_gen,
+    status: 'working',
+    summary: 'The claude login was renewed on the host; asked the agent to continue the task',
+    tmux_output: tmuxLines,
+    ...progressModelFields(),
+  });
+  return true;
 }
 
 // refreshRelayQuotaStatus rewrites the status file when the quota in it is no
