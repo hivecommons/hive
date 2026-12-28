@@ -53,7 +53,7 @@ func TestUnparkMenuReparkedOwnerStepRecommendsDone(t *testing.T) {
 	if strings.Contains(bullets, "/hive approve") {
 		t.Fatalf("/hive approve already answered this step and must not be offered again:\n%s", bullets)
 	}
-	if !strings.Contains(bullets, "`/hive decision <your instructions>`") {
+	if !strings.Contains(bullets, "`/hive note <your instructions>`") {
 		t.Fatalf("/hive decision stays available:\n%s", bullets)
 	}
 	if m.hasRecommendation {
