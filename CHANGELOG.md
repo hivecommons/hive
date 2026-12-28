@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.452.3)
+
+### Changed
+
+- Refreshed the model list-price table from OpenRouter (2 rows moved; list prices as of 2026-12-28); the Cost panel estimate now uses the new rates.
+
 ## 2026-12-28 (v6.452.2)
 
 ### Fixed
