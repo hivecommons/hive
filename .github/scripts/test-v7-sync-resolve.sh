@@ -306,8 +306,8 @@ EOF
 # v7's own release already consumed.
 case_changelog_fragments_kept() {
   new_repo "$WORK/frag" && cd "$WORK/frag"
-  # Two fragments on the shared base, so both lines inherit them.
   git checkout -q base
+  # Two fragments on the shared base, so both lines inherit them.
   mkdir -p changelog.d
   echo "- fixed: both lines still owe this note (#1)" > changelog.d/fixed-1-both.md
   echo "- fixed: v7's release consumes this one (#2)" > changelog.d/fixed-2-v7consumes.md
@@ -414,6 +414,9 @@ case_changelog_fragment_held_back_stays_out() {
   [ ! -e changelog.d/fixed-8-held.md ] \
     || { echo "a fragment the last sync held back was restored"; return 1; }
 }
+
+expect changelog-fragments-released-between-syncs ok case_changelog_fragments_released_between_syncs
+expect changelog-fragment-held-back-stays-out ok case_changelog_fragment_held_back_stays_out
 
 # v7 owns files beyond the import rewrite (the external-module adaptations).
 # When v6 edits the same regions the resolver must keep v7's side of those
@@ -856,9 +859,7 @@ expect resolves case_resolves
 expect no-merge-refused case_no_merge_refused
 expect unrelated-delete-refused case_unrelated_delete_refused
 expect v7-only-add-refused case_v7_only_add_refused
-expect changelog-fragments-kept ok case_changelog_fragments_kept
-expect changelog-fragments-released-between-syncs ok case_changelog_fragments_released_between_syncs
-expect changelog-fragment-held-back-stays-out ok case_changelog_fragment_held_back_stays_out
+expect changelog-fragments-kept case_changelog_fragments_kept
 expect v7-owned-conflict-kept case_v7_owned_conflict_kept
 expect unknown-go-adaptation-refused case_unknown_go_adaptation_refused
 expect stale-pin-diagnosed case_stale_pin_diagnosed
