@@ -33,6 +33,10 @@
       // scroll until it is done, and we must not fight it.
       if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
       if (typeof _ocScrollSettleCancel !== 'undefined' && _ocScrollSettleCancel) return true;
+      // A reload place is being put back (tracker-reload-place.js): it holds
+      // the window where the reader was until the page is populated or they
+      // scroll.
+      if (typeof hamReloadPlacePending === 'function' && hamReloadPlacePending()) return true;
       return false;
     }
 

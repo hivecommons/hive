@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Token-metering source modes (tokens.source.mode). The accepted design is
@@ -72,6 +73,56 @@ type CCUsageSourceConfig struct {
 	// so their deltas can be reported without changing totals. Each must also
 	// be in Backends.
 	ParallelDiff []string `yaml:"parallel_diff,omitempty" json:"parallel_diff,omitempty"`
+	// TimeoutSeconds bounds one ccusage scan of one backend. Zero or unset
+	// means DefaultCCUsageTimeoutSeconds; the most is MaxCCUsageTimeoutSeconds.
+	TimeoutSeconds int `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	// MaxOutputMiB bounds the report ccusage may print for one backend, in
+	// MiB; a larger report is a source failure. Zero or unset means
+	// DefaultCCUsageMaxOutputMiB; the most is MaxCCUsageMaxOutputMiB.
+	MaxOutputMiB int `yaml:"max_output_mib,omitempty" json:"max_output_mib,omitempty"`
+}
+
+// Bounds of one ccusage scan (tokens.source.ccusage.timeout_seconds and
+// max_output_mib). The defaults fit a hive whose 30-day transcript window is
+// several GiB and tens of thousands of sessions: a scan re-reads every
+// transcript in the window, and the pinned release prints roughly 1 KiB of
+// JSON per session. The maxima keep a typo from handing the parser an
+// unbounded run: the report is held in memory while it is parsed, and a scan
+// longer than the parallel run's five-minute cadence only delays the next one.
+const (
+	DefaultCCUsageTimeoutSeconds = 180
+	MaxCCUsageTimeoutSeconds     = 900
+	DefaultCCUsageMaxOutputMiB   = 64
+	MaxCCUsageMaxOutputMiB       = 512
+)
+
+// ScanTimeoutSeconds resolves timeout_seconds, defaulting when unset.
+func (c CCUsageSourceConfig) ScanTimeoutSeconds() int {
+	if c.TimeoutSeconds <= 0 {
+		return DefaultCCUsageTimeoutSeconds
+	}
+	return c.TimeoutSeconds
+}
+
+// ScanMaxOutputMiB resolves max_output_mib, defaulting when unset.
+func (c CCUsageSourceConfig) ScanMaxOutputMiB() int {
+	if c.MaxOutputMiB <= 0 {
+		return DefaultCCUsageMaxOutputMiB
+	}
+	return c.MaxOutputMiB
+}
+
+// bytesPerMiB converts max_output_mib to bytes.
+const bytesPerMiB = 1 << 20
+
+// ScanTimeout is ScanTimeoutSeconds as a duration.
+func (c CCUsageSourceConfig) ScanTimeout() time.Duration {
+	return time.Duration(c.ScanTimeoutSeconds()) * time.Second
+}
+
+// ScanMaxOutputBytes is ScanMaxOutputMiB in bytes.
+func (c CCUsageSourceConfig) ScanMaxOutputBytes() int {
+	return c.ScanMaxOutputMiB() * bytesPerMiB
 }
 
 // SourceMode resolves tokens.source.mode, defaulting to current.
@@ -118,6 +169,12 @@ func (c TokensConfig) ValidateSource() error {
 		if !listed[b] {
 			return fmt.Errorf("tokens.source.ccusage.parallel_diff: %q is not in tokens.source.ccusage.backends", b)
 		}
+	}
+	if cc.TimeoutSeconds < 0 || cc.TimeoutSeconds > MaxCCUsageTimeoutSeconds {
+		return fmt.Errorf("tokens.source.ccusage.timeout_seconds %d: want 1 to %d, or unset for the default %d", cc.TimeoutSeconds, MaxCCUsageTimeoutSeconds, DefaultCCUsageTimeoutSeconds)
+	}
+	if cc.MaxOutputMiB < 0 || cc.MaxOutputMiB > MaxCCUsageMaxOutputMiB {
+		return fmt.Errorf("tokens.source.ccusage.max_output_mib %d: want 1 to %d, or unset for the default %d", cc.MaxOutputMiB, MaxCCUsageMaxOutputMiB, DefaultCCUsageMaxOutputMiB)
 	}
 	return nil
 }

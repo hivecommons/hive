@@ -62,3 +62,18 @@ func TestCCUsageBackendListsAgree(t *testing.T) {
 		t.Fatalf("config and tokens ccusage backend lists have drifted:\n  %s", strings.Join(missing, "\n  "))
 	}
 }
+
+// TestCCUsageLimitDefaultsAgree is the same check for the scan bounds: the
+// defaults config documents and resolves for tokens.source.ccusage
+// (timeout_seconds, max_output_mib) must be the defaults a source built
+// without settings uses, so a hive that leaves the keys out runs with what
+// the docs say.
+func TestCCUsageLimitDefaultsAgree(t *testing.T) {
+	var unset config.CCUsageSourceConfig
+	if got, want := DefaultCCUsageTimeout, unset.ScanTimeout(); got != want {
+		t.Errorf("tokens.DefaultCCUsageTimeout = %s, config default = %s", got, want)
+	}
+	if got, want := DefaultCCUsageMaxOutput, unset.ScanMaxOutputBytes(); got != want {
+		t.Errorf("tokens.DefaultCCUsageMaxOutput = %d, config default = %d", got, want)
+	}
+}
