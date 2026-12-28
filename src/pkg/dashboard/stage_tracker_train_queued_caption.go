@@ -25,7 +25,8 @@ func stageTrackerApplyTrainQueuedCaption(it *StageTrackerItem) {
 	if it == nil || it.Kind != "pr" || stageByNumber(it.Stage) != stagelabels.ReviewPending {
 		return
 	}
-	if reason := strings.TrimSpace(it.Reason); !strings.HasPrefix(reason, basePreparationQueuedPrefix) && !strings.HasPrefix(reason, stageengineprstage.MergeTrainStackReasonPrefix) {
+	if reason := strings.TrimSpace(it.Reason); !strings.HasPrefix(reason, basePreparationQueuedPrefix) && !strings.HasPrefix(reason, stageengineprstage.MergeTrainStackReasonPrefix) &&
+		!stageTrackerWaitsForTrainSlot(*it) {
 		return
 	}
 	if !stageTrackerActivityOnHead(it, it.ReviewActivity) || it.ReviewActivity.State != "approved" {
