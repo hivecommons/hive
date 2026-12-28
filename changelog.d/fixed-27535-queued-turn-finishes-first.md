@@ -1,1 +1,0 @@
-- The simple workflow no longer asks a person about a pull request while its last worker turn is still being handed to a relay; before, it could add `needs-human` one second before the relay that fixed it got the task ([#27535](https://github.com/hivecommons/hive/issues/27535)).
