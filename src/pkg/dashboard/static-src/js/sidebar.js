@@ -1299,10 +1299,11 @@
         (active === null ? '' : ' "Contributors active" (' + active + ') counts people seen' + (window_ ? ' in the last ' + window_ : ' recently') + '.');
     }
 
-    function _agentTreeDisclosure(cls, persistKey, collapsed, bodyId, tip, extraAttrs, inner) {
+    function _agentTreeDisclosure(cls, persistKey, collapsed, bodyId, tip, tier, inner) {
       return '<button type="button" class="' + cls + (collapsed ? ' collapsed' : '') + '"' +
         ' data-action="ocToggleAgentTreeNode"' +
-        ' data-agent-tree-node="' + esc(persistKey) + '"' + (extraAttrs || '') +
+        ' data-agent-tree-node="' + esc(persistKey) + '"' +
+        ' data-ux-tier="' + esc(tier) + '"' +
         ' aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
         ' aria-controls="' + esc(bodyId) + '"' +
         ' title="' + esc(tip) + '">' +
@@ -1322,7 +1323,7 @@
         children: [
           {
             key: 'head',
-            html: _agentTreeDisclosure('oc-agent-section-header', section.persistKey, collapsed, bodyId, tip, ' data-ux-tier="beginner"',
+            html: _agentTreeDisclosure('oc-agent-section-header', section.persistKey, collapsed, bodyId, tip, 'beginner',
               '<span class="oc-nav-text">' + esc(section.label) + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(section)) + ')</span>'),
           },
@@ -1378,7 +1379,7 @@
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), ' data-ux-tier="intermediate"',
+              agentTreeUserTip(section, user), 'intermediate',
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
