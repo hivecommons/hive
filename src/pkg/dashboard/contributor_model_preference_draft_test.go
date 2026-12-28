@@ -70,12 +70,18 @@ func TestModelPreferenceStaleDraft(t *testing.T) {
 	})
 }
 
-// Nothing is kept for a relay that could not take the draft.
+// Nothing is kept for a relay that could not take the draft. Each case is a
+// subtest: two servers in one test share a claim ledger, and the second claim
+// is then answered "renewed".
 func TestModelPreferenceStaleDraftIsNotKeptInVain(t *testing.T) {
-	if body := staleDraftLaneClaim(t, false, fixAccessAllowed); body["status"] != "claimed" {
-		t.Errorf("the issue is not on offer: claim = %v, want claimed", body)
-	}
-	if body := staleDraftLaneClaim(t, true, fixAccessDenied); body["status"] != "claimed" {
-		t.Errorf("the relay cannot push the draft: claim = %v, want claimed", body)
-	}
+	t.Run("the issue is not on offer", func(t *testing.T) {
+		if body := staleDraftLaneClaim(t, false, fixAccessAllowed); body["status"] != "claimed" {
+			t.Fatalf("claim = %v, want claimed", body["status"])
+		}
+	})
+	t.Run("the relay cannot push the draft", func(t *testing.T) {
+		if body := staleDraftLaneClaim(t, true, fixAccessDenied); body["status"] != "claimed" {
+			t.Fatalf("claim = %v, want claimed", body["status"])
+		}
+	})
 }
