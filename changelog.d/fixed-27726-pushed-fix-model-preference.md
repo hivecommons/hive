@@ -1,0 +1,1 @@
+- When a relay finishes a fix, the next queued one now goes to the contributor's idle relay on the most preferred model instead of the one that answered a ping last, and the hand-out is listed with the others under Model preference ([#27726](https://github.com/hivecommons/hive/issues/27726)).
