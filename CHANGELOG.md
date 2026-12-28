@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.446.0)
+
+### Added
+
+- Operations: the "Acting as" menu on a contributor card can now set the role of just that relay, or of all of the contributor's relays; before, choosing a role on one card changed every relay of that person (#27544).
+
+## 2026-12-28 (v6.445.5)
+
+### Fixed
+
+- Operations: the Tier, Acting as and + grant menus on a contributor card now stay open until you choose, instead of closing at the next 4-second refresh, and admin actions no longer add extra refresh loops (#27539).
+
+## 2026-12-28 (v6.445.4)
+
+### Changed
+
+- `bin/clanker-run.sh --role <issue role>` now starts quality, guide, architect and every other issue role on the lane worker, as it already did for the scanner, wherever that worker can confine the turn. Each lane worker, local or in a pod, follows the role's own policy (`<role>.md`, else `<role>-full.md`, from `HIVE_SCANNER_POLICY_DIR`) and no longer runs the scanner's policy under another role's name; a role with no policy of its own takes no issue rows ([#26319](https://github.com/hivecommons/hive/issues/26319)).
+- Operations > Most effective models now says why each model is Good, Mixed or Poor, in one short line in the verdict's color, the same as Governor > PRs by model on the dashboard (#27531).
+
+### Fixed
+
+- The simple workflow no longer asks a person about a pull request while its last worker turn is still being handed to a relay; before, it could add `needs-human` one second before the relay that fixed it got the task ([#27535](https://github.com/hivecommons/hive/issues/27535)).
+
 ## 2026-12-28 (v6.445.3)
 
 ### Fixed

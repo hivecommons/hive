@@ -30,7 +30,7 @@ verdict of its own, so a broken setup stays visible without splitting the
 ranking. Models that name no concrete model (`unknown`,
 `model-source-unknown`, `router-alias-unresolved`, `none`) are one
 **model not recorded** line, always Not enough data. The verdict depends
-on the window only: the summary ignores `sort`, `failures`, `rank_by`,
+on the window and on [whose work](#whose-work) is counted: the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
 sample and model-attributable failures.
 
@@ -158,6 +158,24 @@ returns it unchanged.
 Operations > Most effective models show
 it on the row in the verdict's color, above `numbers`, which is the `reason`
 without the clauses that line already says.
+
+### Whose work
+
+**All work**, **Hive agents** and **Contributor relays** pick the pull
+requests that are counted, on both pages, in the table and in the verdicts
+(`filter=all|hive|contributor`; MCP `pr_models_read` and
+`effective_models_read` take the same `filter`).
+
+- **Hive agents** (`filter=hive`) is the view for choosing a model for the
+  hive's own agents. It counts a PR only when the hive's own record says one of
+  its agents opened it, so models are compared on the hive's own work. PRs that
+  people or relays opened without a recorded run are not counted. `agent=<name>`,
+  the agent list on the dashboard card, narrows it to one agent. The agents
+  share one GitHub account, so the one-contributor rule does not apply here.
+- **Contributor relays** (`filter=contributor`) counts PRs a verified
+  contributor run produced, with those runs.
+
+A PR that is neither is counted under All work only.
 
 ### Same contributor, different models
 
