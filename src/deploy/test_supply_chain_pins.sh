@@ -297,6 +297,42 @@ for df in "$DOCKERFILE" "$DOCKERFILE_CONTRIB"; do
   fi
 done
 
+# pi is installed the same way (#27712): on 2026-12-28 a package in pi's tree
+# (@aws-sdk/credential-provider-ini) was published minutes before the version
+# of credential-provider-login it requires, and every image build that
+# resolved the tree in between failed with ETARGET.
+for df in "$DOCKERFILE" "$DOCKERFILE_CONTRIB"; do
+  rel="${df#"$(dirname "$V2_DIR")"/}"
+  floating_pi="$(grep -nE '^[^#]*npm install [^#]*pi-coding-agent@' "$df" || true)"
+  if [ -n "$floating_pi" ]; then
+    fail "$rel installs pi via fresh npm install resolution" \
+         "found: $floating_pi"
+  else
+    pass "$rel installs pi without fresh npm install resolution"
+  fi
+
+  if grep -q 'COPY src/deploy/pi/package.json src/deploy/pi/package-lock.json /opt/hive/pi/' "$df" \
+     && grep -q 'npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi' "$df"; then
+    pass "$rel installs pi from the committed lockfile"
+  else
+    fail "$rel installs pi from the committed lockfile" \
+         "expected the COPY of src/deploy/pi/* and 'npm ci --prefix /opt/hive/pi'"
+  fi
+done
+
+# The pin in the lockfile and both ARGs must name one pi version; the image
+# builds check this too, this reports it without a build.
+pi_lock="$V2_DIR/deploy/pi/package-lock.json"
+pi_locked="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["packages"]["node_modules/@earendil-works/pi-coding-agent"]["version"])' "$pi_lock" 2>/dev/null || true)"
+pi_hub="$(grep -E '^ARG PI_VERSION=' "$DOCKERFILE" | head -1 | cut -d= -f2-)"
+pi_contrib="$(grep -E '^ARG PI_CODING_AGENT_VERSION=' "$DOCKERFILE_CONTRIB" | head -1 | cut -d= -f2-)"
+if [ -n "$pi_locked" ] && [ "$pi_locked" = "$pi_hub" ] && [ "$pi_locked" = "$pi_contrib" ]; then
+  pass "pi lockfile, PI_VERSION and PI_CODING_AGENT_VERSION agree ($pi_locked)"
+else
+  fail "pi lockfile, PI_VERSION and PI_CODING_AGENT_VERSION agree" \
+       "lockfile: '$pi_locked', PI_VERSION: '$pi_hub', PI_CODING_AGENT_VERSION: '$pi_contrib'"
+fi
+
 # The lockfile must not carry a cross-spawn with the command injection
 # advisories fixed in 7.1.1 (#26925).
 cline_lock="$V2_DIR/deploy/cline/package-lock.json"
