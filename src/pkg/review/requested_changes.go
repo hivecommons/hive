@@ -98,7 +98,8 @@ func (points RequestedChanges) Bind(answers RequestedChanges) RequestedChanges {
 	byID := make(map[string]RequestedChange, len(answers))
 	for _, answer := range answers {
 		if _, duplicate := byID[answer.ID]; duplicate {
-			answer = RequestedChange{}
+			byID[answer.ID] = RequestedChange{}
+			continue
 		}
 		byID[answer.ID] = answer
 	}
@@ -143,7 +144,7 @@ func (a *Aggregate) collectRequestedChanges(reports []PerspectiveReport) {
 			a.Verdict, a.MergeEligible, a.FixCycle = VerdictChangesRequested, false, true
 		}
 		if a.Verdict == VerdictChangesRequested {
-			a.BlockSummaries = append(a.BlockSummaries, fmt.Sprintf("Requested by %s: %s — %s", p.Reviewer, p.Point, p.Evidence))
+			a.BlockSummaries = append(a.BlockSummaries, fmt.Sprintf("Requested by %s: %s - %s", p.Reviewer, p.Point, p.Evidence))
 		}
 	}
 }
