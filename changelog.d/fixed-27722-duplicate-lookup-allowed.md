@@ -1,1 +1,0 @@
-- The rule every kick carries against finding work with `gh search` now says that a keyword search for an existing issue or PR before filing one is allowed unless the agent's policy forbids it, so trajectory review no longer has a reason to pause an agent for a duplicate check its own policy asks for. ([#27722](https://github.com/hivecommons/hive/issues/27722))
