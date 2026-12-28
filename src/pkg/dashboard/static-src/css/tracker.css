@@ -506,7 +506,7 @@
     .ham-badge-reroute { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); display: inline-flex; align-items: center; gap: var(--sp-1); }
     .ham-badge-reroute .ham-presence-dot { width: 0.5em; height: 0.5em; border-radius: var(--r-pill); background: var(--text-faint); flex: 0 0 auto; }
     .ham-badge-reroute.ham-reroute-online .ham-presence-dot { background: var(--status-ok); }
-    .ham-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--ham-visible-columns), minmax(0, 1fr)) 4em; gap: var(--sp-1); min-height: 18px; flex: 1 1 auto; min-width: 0; font-size: var(--fs-xs); --ham-notch: 8px; --ham-visible-columns: 7; --ham-chevron-text-lines: 1; --ham-chevron-line-height: 1.3; }
+    .ham-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--ham-visible-columns), minmax(0, 1fr)) 4em; gap: var(--sp-1); min-height: 18px; flex: 1 1 auto; min-width: 0; font-size: var(--fs-xs); --ham-notch: 8px; --ham-visible-columns: 7; --ham-chevron-text-lines: 1; --ham-chevron-line-height: 1.3; --ham-chevron-mark-gap: 7px; }
     .ham-seg { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 0 var(--sp-4) 0 var(--sp-5); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; clip-path: polygon(0 0, calc(100% - var(--ham-notch)) 0, 100% 50%, calc(100% - var(--ham-notch)) 100%, 0 100%, var(--ham-notch) 50%); }
     /* The concurrent CI / Review lanes are chevrons like every other stage
        (same clip-path, padding and height — the boxed card opt-out of
@@ -1832,7 +1832,7 @@
        bars on the lit PR in progress or Review chevron, on their own plate. The
        shapes are CSS (no hand-written chart markup; svg_ratchet_test.go):
        ::before is the dot or the left bar, ::after the right bar. */
-    .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--sp-1); border-radius: var(--r-pill); background: var(--surface-0); }
+    .ham-work-mark { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box; width: 14px; height: 14px; margin-left: var(--ham-chevron-mark-gap); border-radius: var(--r-pill); background: var(--surface-0); }
     .ham-work-mark::before { content: ''; display: block; box-sizing: border-box; border-radius: var(--r-pill); }
     /* A chevron's words, or their short form when they do not fit
        (stageTrackerChevronFitHtml). One line of a wrapping flex row: the short
@@ -1849,7 +1849,10 @@
     .ham-track-state .ham-ico { flex: 0 0 auto; }
     /* Who holds a Claimed row: the face stands after the words, a robot on the
        corner of a clanker's (stageTrackerClaimFaceHtml). */
-    .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-1); }
+    /* Whatever follows a chevron's words (a face, the working mark, the
+       security icon) stands one --ham-chevron-mark-gap after them, set once
+       on .ham-strip (hivecommons/hive#27631). */
+    .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--ham-chevron-mark-gap); }
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
     /* PR in progress and Review in the Simple row say it with the fill
@@ -1870,6 +1873,9 @@
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
     .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
+    /* The security icon after "Review · passed" on a row that waits for a
+       security sign-off (hivecommons/hive#27631). */
+    .ham-simple-security { flex: 0 0 auto; display: inline-flex; align-items: center; margin-left: var(--ham-chevron-mark-gap); }
     .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
     .ham-pr-group-issue > .ham-simple-why { order: 2; flex: 1 1 100%; }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
