@@ -134,6 +134,20 @@ func (l *sessionCloneLedger) share(repo, id string) error {
 	return l.change(repo, func(h *sessionCloneHistory) { h.Sessions[id] = false })
 }
 
+// usedByNonOwner records that someone who is not a verified hive owner used
+// session id: it is no longer an owner's alone, and never is again, the same
+// way a share is. A session the ledger does not know, or already records as
+// not an owner's alone, is left alone: no write, no error.
+func (l *sessionCloneLedger) usedByNonOwner(repo, id string) error {
+	l.mu.Lock()
+	ownerAlone := l.clones[repo] != nil && l.clones[repo].Sessions[id]
+	l.mu.Unlock()
+	if !ownerAlone {
+		return nil
+	}
+	return l.change(repo, func(h *sessionCloneHistory) { h.Sessions[id] = false })
+}
+
 // change applies fn to a copy of repo's history and keeps it only once it is
 // saved. A session without a workspace repository is recorded too: it can
 // write every clone.

@@ -25,7 +25,7 @@ type gatedPushRuntime struct {
 	release chan struct{}
 }
 
-func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error) {
+func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, string, error) {
 	close(g.started)
 	<-g.release
 	return g.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows)

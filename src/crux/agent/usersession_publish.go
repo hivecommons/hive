@@ -66,7 +66,22 @@ const (
 	// under the workspace root. Its leading dot keeps it apart from every
 	// <org> (userSessionRepoPartPattern never starts with one).
 	userSessionPushDirPrefix = ".hive-push-"
+
+	// UserSessionPushTierWorkflows and UserSessionPushTierContributor name
+	// the token tier a pushed session branch went out with. The push log and
+	// the publish audit carry one of them, so a push that changed workflow
+	// files can be found afterwards (#26983).
+	UserSessionPushTierWorkflows   = "workflows"
+	UserSessionPushTierContributor = "contributor"
 )
+
+// userSessionPushTierName maps the tier decision to its audit name.
+func userSessionPushTierName(workflows bool) string {
+	if workflows {
+		return UserSessionPushTierWorkflows
+	}
+	return UserSessionPushTierContributor
+}
 
 // userSessionWorkflowRefusalPattern matches GitHub's refusal of an App-token
 // push that changes .github/workflows/. It is the same pattern as pkg/github's
@@ -254,11 +269,12 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 
 // PushSessionBranch pushes session id's own hive-session/<id> branch of the
 // shared clone of repo to repo on its forge, hive-side (see the top of this
-// file), and returns the commit it pushed. It never force-pushes and pushes
-// no other ref; the target is always repo's own forge URL. Authorization
-// (the opt-in, who may ask, that repo is the session's own) is the caller's:
-// the dashboard's authorizeSessionPublish. Without a token minter it fails
-// before anything runs.
+// file), and returns the commit it pushed and the token tier the push used
+// (UserSessionPushTierWorkflows or UserSessionPushTierContributor). It never
+// force-pushes and pushes no other ref; the target is always repo's own forge
+// URL. Authorization (the opt-in, who may ask, that repo is the session's
+// own) is the caller's: the dashboard's authorizeSessionPublish. Without a
+// token minter it fails before anything runs.
 //
 // workflows lets the push carry changes under .github/workflows/: it mints a
 // trusted-tier token instead of a contributor one. It returns true only for a
@@ -272,34 +288,34 @@ func (b *userSessionTailBuffer) Write(p []byte) (int, error) {
 // show the session's branch was moved only from its own worktree
 // (sessionBranchWorkflowsOwn). A refused tier falls back to the contributor
 // one.
-func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error) {
+func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, string, error) {
 	if err := checkUserSessionID(id); err != nil {
-		return "", err
+		return "", "", err
 	}
 	org, name, err := splitUserSessionRepo(repo)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	repo = org + "/" + name
 	r.workspaceMu.Lock()
 	base, minter, err := r.workspaceRemote(repo)
 	r.workspaceMu.Unlock()
 	if err != nil {
-		return "", fmt.Errorf("session branch push for %s: %w", repo, err)
+		return "", "", fmt.Errorf("session branch push for %s: %w", repo, err)
 	}
 	if minter == nil {
-		return "", errors.New("this hive has no token minter to push a session branch with")
+		return "", "", errors.New("this hive has no token minter to push a session branch with")
 	}
 	if r.privStream == nil {
-		return "", errors.New("this hive cannot read a session branch")
+		return "", "", errors.New("this hive cannot read a session branch")
 	}
 	url := pushbroker.ForgeRepoURL(base, repo)
 	if url == "" {
-		return "", fmt.Errorf("no forge URL for %s", repo)
+		return "", "", fmt.Errorf("no forge URL for %s", repo)
 	}
 	uid, err := r.sessionUID(id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	branch := userSessionWorktreeBranch(id)
 	ref := "refs/heads/" + branch
@@ -309,25 +325,25 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	defer cancel()
 	work, err := os.MkdirTemp(userSessionWorkspaceRoot(), userSessionPushDirPrefix)
 	if err != nil {
-		return "", fmt.Errorf("creating the push directory: %w", err)
+		return "", "", fmt.Errorf("creating the push directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 	if err := os.Chmod(work, 0o700); err != nil {
-		return "", fmt.Errorf("securing the push directory: %w", err)
+		return "", "", fmt.Errorf("securing the push directory: %w", err)
 	}
 
 	// 1. The session uid bundles its own branch; no token exists yet.
 	bundle := filepath.Join(work, "session.bundle")
 	f, err := os.OpenFile(bundle, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return "", fmt.Errorf("creating the bundle file: %w", err)
+		return "", "", fmt.Errorf("creating the bundle file: %w", err)
 	}
 	stderr, err := r.privStream(ctx, userSessionSpec(uid), &userSessionCappedWriter{w: f, left: userSessionPushMaxBundleBytes}, "sh", "-c", userSessionPushBundleScript, "sh", userSessionWorkspaceDir(org, name), branch)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		return "", outputErr("bundling "+branch, err, stderr)
+		return "", "", outputErr("bundling "+branch, err, stderr)
 	}
 
 	// 2. The hive's own fresh repository takes exactly that ref from it.
@@ -337,15 +353,15 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 		return r.git(ctx, dir, env, append(append([]string{}, userSessionHiveGitArgs...), args...)...)
 	}
 	if out, err := hiveGit("", "init", "-q", "--bare", "--template=", "--", bare); err != nil {
-		return "", outputErr("git init", err, out)
+		return "", "", outputErr("git init", err, out)
 	}
 	if out, err := hiveGit(bare, "-c", "transfer.fsckObjects=true", "fetch", "-q", "--no-tags", "--", bundle, refspec); err != nil {
-		return "", outputErr("reading "+branch+" from the session's bundle", err, out)
+		return "", "", outputErr("reading "+branch+" from the session's bundle", err, out)
 	}
 	out, err := hiveGit(bare, "rev-parse", "--verify", "-q", ref+"^{commit}")
 	commit := strings.TrimSpace(string(out))
 	if err != nil || !userSessionCommitPattern.MatchString(commit) {
-		return "", fmt.Errorf("%s is not a commit in the session's bundle", branch)
+		return "", "", fmt.Errorf("%s is not a commit in the session's bundle", branch)
 	}
 	_ = os.Remove(bundle)
 
@@ -367,16 +383,16 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 		err = errors.New("empty token")
 	}
 	if err != nil {
-		return "", fmt.Errorf("minting a push token for %s: %w", repo, err)
+		return "", "", fmt.Errorf("minting a push token for %s: %w", repo, err)
 	}
 	line, err := pushbroker.CredentialStoreLine(base, token)
 	if err != nil {
-		return "", fmt.Errorf("push token for %s unusable: %w", repo, err)
+		return "", "", fmt.Errorf("push token for %s unusable: %w", repo, err)
 	}
 	cred := filepath.Join(work, userSessionWorkspaceCredPrefix+"push")
 	defer func() { _ = os.Remove(cred) }()
 	if err := os.WriteFile(cred, []byte(line), userSessionWorkspaceCredMode); err != nil {
-		return "", fmt.Errorf("writing the push credential file: %w", err)
+		return "", "", fmt.Errorf("writing the push credential file: %w", err)
 	}
 	out, err = hiveGit(bare, "-c", "credential.helper=", "-c", "credential.helper=store --file="+cred,
 		"push", "-q", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", "--", url, refspec)
@@ -386,8 +402,8 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 		if userSessionWorkflowRefusalPattern.Match(out) {
 			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared, this hive has never had a session but hive owners' and made its clone of the repository after it began recording them, the session's branch was moved only from its own clean worktree, and the hive's GitHub App has the Workflows: write permission. Commit or clean uncommitted work first, or push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
 		}
-		return "", err
+		return "", "", err
 	}
-	r.logger.Info("session branch pushed by the hive", "id", id, "repo", repo, "branch", branch, "commit", commit)
-	return commit, nil
+	r.logger.Info("session branch pushed by the hive", "id", id, "repo", repo, "branch", branch, "commit", commit, "tier", userSessionPushTierName(trusted))
+	return commit, userSessionPushTierName(trusted), nil
 }

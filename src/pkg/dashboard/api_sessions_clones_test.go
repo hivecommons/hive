@@ -197,6 +197,34 @@ func TestSessionCloneLedger(t *testing.T) {
 	}
 }
 
+// A use by someone who is not a verified hive owner ends an owner's-alone
+// entry for good, the same way a share does: neither a re-add nor a reload
+// undoes it.
+func TestSessionCloneLedgerUsedByNonOwner(t *testing.T) {
+	dir := t.TempDir()
+	l := openSessionCloneLedger(dir)
+	if err := l.add(cloneLedgerTestRepo, "a", true, true); err != nil {
+		t.Fatal(err)
+	}
+	// A session the ledger does not know is already not an owner's alone.
+	if err := l.usedByNonOwner(cloneLedgerTestRepo, "unknown"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.usedByNonOwner(cloneLedgerTestRepo, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if l.ownersOnly(cloneLedgerTestRepo, "a") {
+		t.Error("a session a non-owner used still counted as an owner's alone")
+	}
+	l = openSessionCloneLedger(dir)
+	if err := l.add(cloneLedgerTestRepo, "a", true, true); err != nil {
+		t.Fatal(err)
+	}
+	if l.ownersOnly(cloneLedgerTestRepo, "a") {
+		t.Error("a re-added session counted as an owner's alone again")
+	}
+}
+
 // A session in the store that the ledger does not know, from before it or from
 // a release without it that ran in between, takes the hive off the tier.
 func TestSessionCloneLedgerAdoptsUnknownSessions(t *testing.T) {

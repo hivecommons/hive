@@ -138,12 +138,14 @@ type sessionPublishClient interface {
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
 // its workspace clone to repo with a short-lived hive token that never
-// reaches the session, and returns the commit pushed. The SessionRuntime
-// implements it when the hive can push (crux/agent.UserSessionRuntime).
+// reaches the session, and returns the commit pushed and the token tier the
+// push used (agent.UserSessionPushTierWorkflows or
+// agent.UserSessionPushTierContributor). The SessionRuntime implements it
+// when the hive can push (crux/agent.UserSessionRuntime).
 type sessionBranchPusher interface {
 	// workflows is asked once the hive holds the commit it will push, so a
 	// share that lands while the push is under way still counts.
-	PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error)
+	PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (commit, tier string, err error)
 }
 
 // sessionMayPushWorkflows reports whether a publish may push changes under
@@ -159,10 +161,14 @@ func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord, clones *sess
 	return actor.owner && !rec.Shared && rec.NeverShared && clones.ownersOnly(rec.WorkspaceRepo, rec.ID)
 }
 
-// sessionPushedBranch is the branch a publish pushed.
+// sessionPushedBranch is the branch a publish pushed. Tier names the token
+// the push went out with (agent.UserSessionPushTierWorkflows or
+// ...Contributor), so a push that changed workflow files can be found
+// afterwards (#26983); it is empty for a pusher that does not say.
 type sessionPushedBranch struct {
 	Branch string `json:"branch"`
 	Commit string `json:"commit"`
+	Tier   string `json:"tier,omitempty"`
 }
 
 // sessionPublishIssue is one issue of the request: a title, a markdown body,
@@ -383,9 +389,9 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if body.Push {
 		branch := sessionBranch(rec.ID)
-		var commit string
-		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) }); err == nil {
-			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
+		var commit, tier string
+		if commit, tier, err = pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) }); err == nil {
+			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit, Tier: tier}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)
 		}
@@ -844,9 +850,9 @@ func (s *Server) postSessionPublishNote(ctx context.Context, gh sessionPublishCl
 }
 
 // auditSessionPublishResult writes the session_publish entry of a publish
-// that ran: the repository, the branch and commit pushed, the issues filed
-// and the outcome (published, partial when the branch, the RFC or some
-// children were published before an error, failed when nothing was).
+// that ran: the repository, the branch, commit and token tier pushed, the
+// issues filed and the outcome (published, partial when the branch, the RFC
+// or some children were published before an error, failed when nothing was).
 func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPublishResult, err error) {
 	rfc := ""
 	if res.RFC != nil {
@@ -866,6 +872,9 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 	}
 	if res.Push != nil {
 		detail = append(detail, "branch", res.Push.Branch, "commit", res.Push.Commit)
+		if res.Push.Tier != "" {
+			detail = append(detail, "tier", res.Push.Tier)
+		}
 	}
 	if err != nil {
 		detail = append(detail, "error", redactTokens(err.Error()))

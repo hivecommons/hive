@@ -876,8 +876,12 @@ importance:
   use `git config --worktree`), deleting a ref that is still in the clone's
   `packed-refs` fails (for example a remote-tracking branch that
   `git fetch --prune` drops; session branches are never packed), gc and
-  maintenance are off, submodules can't be initialised, and hooks only run
-  from a path the session names with `git config --worktree core.hooksPath`.
+  maintenance are off (a manual `git gc` or `git prune` from one session
+  still deletes objects that only another session's closed worktree entry
+  reaches — its index, detached `HEAD` or worktree reflog — because that
+  session's git can no longer see the entry), submodules can't be
+  initialised, and hooks only run from a path the session names with
+  `git config --worktree core.hooksPath`.
 - **Deleting a session never silently drops its work.** The removal script
   runs as the worktree's owner uid. It auto-saves anything uncommitted
   (untracked files included, ignored ones not) as a commit on the worktree's
@@ -1074,7 +1078,10 @@ importance:
   The token asks for GitHub's Workflows permission only when all of this
   holds; otherwise the push falls back to the contributor tier:
   - a hive owner publishes a session they created that was never shared (one
-    with no recorded sharing history counts as shared);
+    with no recorded sharing history counts as shared) and that no one but a
+    verified owner ever used: a use by anyone else — typing, uploading,
+    attaching a writable terminal, resuming — is recorded in the ledger the
+    same way a share is, before the use is allowed;
   - the hive has never had a session but hive owners'. All sessions share one
     group, so a session of any repository can write the branches of every
     clone, and an owner's session could start from, or merge, what another
@@ -1097,7 +1104,10 @@ importance:
     must run without a gap from the branch's creation to the commit being
     pushed, and each switch back to the branch must find it where the session
     left it. The worktree must also hold no file of another uid, and be on its
-    own branch with no uncommitted change to a tracked file.
+    own branch with no uncommitted change to a tracked file. A manual
+    `git pack-refs` packs the branch ref, which is then no loose file the
+    hive can read through one descriptor, so it takes the session off this
+    tier until its next commit makes the ref loose again.
 
   GitHub enforces the refusal of a contributor-tier push, not the hive: on another
   forge, such as Forgejo, what the push token may change is up to how the
@@ -1129,8 +1139,9 @@ outcome of the background start), `session_autostart` (how the startup auto-answ
 screens it answered), `session_closed`, `session_renamed`, `session_archived` (an archive or unarchive of a
 finished session; detail `archived=true` or `archived=false`), `session_input` and
 `session_upload` record the user and session id (never input text).
-`session_publish` records the user, session id, repository, the branch and
-commit pushed, the issues filed and the outcome (or the refused repository).
+`session_publish` records the user, session id, repository, the branch,
+commit and token tier pushed (`workflows` or `contributor`), the issues filed
+and the outcome (or the refused repository).
 `session_input` is written when a queued Send is actually typed into the pane,
 as the user who queued it, so attribution follows the sender, not the moment
 of delivery. `session_keyboard` records every keyboard hand-over (`from`,

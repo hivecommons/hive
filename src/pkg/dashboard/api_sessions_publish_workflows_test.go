@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // A publish may push .github/workflows/ changes only when the person asking
@@ -117,6 +120,41 @@ func TestSessionPublishNeverPushesWorkflowsForASharedSession(t *testing.T) {
 	}
 }
 
+// The ledger used to record owner status once, at create, and never to
+// downgrade it: an owner whose role was later changed to read-write keeps
+// the write role of a creator, so they can still use their private session,
+// and another owner's publish of it would have got the Workflows tier. Every
+// use by someone who is not a verified owner now takes the session off that
+// tier first, the same way a share does (#26983).
+func TestSessionPublishWorkflowsTierEndsWhenADemotedOwnerUsesTheSession(t *testing.T) {
+	demoted := sessionCaller{user: callerOwner.user, role: config.RoleReadWrite}
+	for name, use := range map[string]func(t *testing.T, e *sessionTestEnv, id string){
+		"input": func(t *testing.T, e *sessionTestEnv, id string) {
+			if rec := e.do(t, demoted, "POST", "/api/sessions/"+id+"/input", map[string]any{"text": "hi", "submit": true}); rec.Code != http.StatusAccepted {
+				t.Fatalf("input by the demoted creator = %d %s, want 202", rec.Code, rec.Body.String())
+			}
+		},
+		"resume": func(t *testing.T, e *sessionTestEnv, id string) {
+			e.rt.resume[id] = crux.UserSessionResume{SessionID: "abc", Command: "claude --resume abc"}
+			e.do(t, callerOwner, "DELETE", "/api/sessions/"+id, nil)
+			if rec := e.do(t, demoted, "POST", "/api/sessions/"+id+"/resume", nil); rec.Code != http.StatusAccepted {
+				t.Fatalf("resume by the demoted creator = %d %s, want 202", rec.Code, rec.Body.String())
+			}
+			e.waitSettled(t, id)
+			e.waitStartWorkerDone(t, id)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, p := newPushTestEnv(t, publishOn())
+			id := e.create(t, callerOwner, "spec")
+			use(t, e, id)
+			if ownerPublishWorkflows(t, e, p, id) {
+				t.Error("a session a demoted owner used got the Workflows tier")
+			}
+		})
+	}
+}
+
 // midPushRuntime calls its during func in the middle of a publish: the handler
 // has already called PushSessionBranch, but the push has not yet asked for its
 // tier.
@@ -125,7 +163,7 @@ type midPushRuntime struct {
 	during func()
 }
 
-func (m *midPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, error) {
+func (m *midPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, string, error) {
 	m.during()
 	return m.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows)
 }

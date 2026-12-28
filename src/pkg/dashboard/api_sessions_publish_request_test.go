@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/agent"
 )
 
 // Session publish request (hivecommons/hive#21786): the dashboard files the
@@ -51,15 +52,20 @@ func (p *publishRequestRuntime) ListPublishRequests(_, _ string) ([]string, erro
 	return names, nil
 }
 
-func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows func() bool) (string, error) {
+func (p *publishRequestRuntime) PushSessionBranch(_ context.Context, id, repo string, workflows func() bool) (string, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pushes = append(p.pushes, [2]string{id, repo})
-	p.workflows = append(p.workflows, workflows())
+	used := workflows()
+	p.workflows = append(p.workflows, used)
 	if p.pushErr != nil {
-		return "", p.pushErr
+		return "", "", p.pushErr
 	}
-	return publishTestCommit, nil
+	tier := agent.UserSessionPushTierContributor
+	if used {
+		tier = agent.UserSessionPushTierWorkflows
+	}
+	return publishTestCommit, tier, nil
 }
 
 func (p *publishRequestRuntime) pushCount() int {

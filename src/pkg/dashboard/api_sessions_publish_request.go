@@ -305,11 +305,11 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 	defer cancel()
 	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
 	branch := sessionBranch(rec.ID)
-	commit, err := pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) })
+	commit, tier, err := pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) })
 	if err != nil {
 		err = fmt.Errorf("pushing %s: %w", branch, err)
 	} else {
-		res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
+		res.Push = &sessionPushedBranch{Branch: branch, Commit: commit, Tier: tier}
 		pushed := res.Push
 		res, err = s.publishSessionIssues(ctx, gh, repo, sessionPublishLinkRef(rec.ID, pushed), rec.ID, s.dashboardActorFromRequest(r), plan)
 		res.Push = pushed

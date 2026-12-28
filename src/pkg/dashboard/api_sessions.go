@@ -1165,6 +1165,10 @@ func (s *Server) handleSessionInput(w http.ResponseWriter, r *http.Request) {
 
 // sessionForUse loads a running session the actor may type into, writing the
 // 404 (not visible), 403 (visible, not usable) or 409 (not running) itself.
+// Someone who is not a verified owner may use it (the writing creator of a
+// private session, any writer of a shared one): the clone ledger learns of
+// that before the use is allowed, the same way it learns of a share, so the
+// session stops counting as an owner's alone (#26983).
 func (s *Server) sessionForUse(w http.ResponseWriter, st *sessionStore, id string, actor sessionActor) (sessionRecord, bool) {
 	rec, found := st.get(id)
 	if !found || !canViewSession(actor, rec) {
@@ -1178,6 +1182,15 @@ func (s *Server) sessionForUse(w http.ResponseWriter, st *sessionStore, id strin
 	if rec.Status != sessionStatusRunning {
 		jsonError(w, "session is not running", http.StatusConflict)
 		return rec, false
+	}
+	if !actor.owner {
+		if err := st.clones.usedByNonOwner(rec.WorkspaceRepo, rec.ID); err != nil {
+			if s.logger != nil {
+				s.logger.Error("sessions: use refused", "id", rec.ID, "error", err)
+			}
+			jsonError(w, "could not save the session", http.StatusInternalServerError)
+			return rec, false
+		}
 	}
 	return rec, true
 }
@@ -1279,6 +1292,18 @@ func (s *Server) handleSessionResume(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonError(w, "could not save the session", http.StatusInternalServerError)
 		return
+	}
+	// Whoever resumes it is not a verified owner: the session is no longer an
+	// owner's alone, recorded before it starts again, the same way a share is
+	// (#26983).
+	if !actor.owner {
+		if err := st.clones.usedByNonOwner(rec.WorkspaceRepo, rec.ID); err != nil {
+			if s.logger != nil {
+				s.logger.Error("sessions: resume refused", "id", rec.ID, "error", err)
+			}
+			jsonError(w, "could not save the session", http.StatusInternalServerError)
+			return
+		}
 	}
 	// Whoever resumes the session holds its keyboard.
 	updated, found, err := st.updatePersisted(rec.ID, func(x *sessionRecord) {
