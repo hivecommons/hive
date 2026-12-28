@@ -26,7 +26,7 @@ func TestNeedsDecisionParkComment(t *testing.T) {
 	if !strings.HasPrefix(body, needsDecisionParkMarker("ct-projectbluefin/common-1605-1")) {
 		t.Fatalf("comment must open with the task marker:\n%s", body)
 	}
-	for _, want := range []string{"@j1mc's agent", "`stage/045-needs-decision`", "**Question:** " + parkReason1605, "`/hive decision <your instructions>`"} {
+	for _, want := range []string{"@j1mc's agent", "`stage/045-needs-decision`", "**Question:** " + parkReason1605, "`/hive note <your instructions>`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("comment lacks %q:\n%s", want, body)
 		}

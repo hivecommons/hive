@@ -1026,6 +1026,11 @@ func TestParseUnparkCommand(t *testing.T) {
 		{"/fixed", unparkCommandFixed, "", true},
 		{"/Fixed admin change made out-of-band\nthanks", unparkCommandFixed, "admin change made out-of-band", true},
 		{"/close", unparkCommandFixed, "", true},
+		{"/hive note drop the retry loop", unparkCommandDecision, "drop the retry loop", true},
+		{"/hive close", unparkCommandClose, "", true},
+		{"/hive close superseded by #12", unparkCommandClose, "superseded by #12", true},
+		{"/hive hold", unparkCommandHold, "", true},
+		{"/hive hold until the audit", unparkCommandHold, "until the audit", true},
 		{"> /fixed", unparkCommandNone, "", false},
 		{"thanks!\n/hive approve", unparkCommandNone, "", false},
 		{"/hive", unparkCommandNone, "", false},
@@ -1048,7 +1053,7 @@ func TestUnparkNoticeBodyListsIssueOptions(t *testing.T) {
 		}
 	}
 	plain := unparkNoticeBody("no options here")
-	if !strings.Contains(plain, "/hive decision <your instructions>") {
+	if !strings.Contains(plain, "/hive note <your instructions>") {
 		t.Fatalf("an issue with no options needs the free-text form:\n%s", plain)
 	}
 }
@@ -1100,6 +1105,9 @@ func TestRenderUnparkHelpReplyListsDocumentedCommands(t *testing.T) {
 	for _, want := range []string{
 		"/hive approve",
 		"/hive decision",
+		"/hive note",
+		"/hive close",
+		"/hive hold",
 		"/hive help",
 		"/fixed",
 		"/reopen",

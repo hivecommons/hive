@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.453.5)
+
+### Fixed
+
+- A worker that reports a red head as needing no change, because a check only needs a re-run, is now answered by the hive: it re-runs the failed jobs itself, at most `auto_merge.ci_rerun.max_per_head` times, without `needs-human` and without a review opt-in label, unless `auto_merge.ci_rerun.enabled` is `false`. A waiting pull request's row now carries what it waits for and until when (`simple.wait`, `simple.wait_until`, `simple.wait_overdue`), and a bot's pull request that is on offer to workers no longer also says the hive does not fix it ([#27632](https://github.com/hivecommons/hive/issues/27632)).
+- While a train pull request is open on a base, the Prow self-satisfaction pass no longer applies `lgtm` and `approved` to pull requests on that base, so Tide does not merge a member or a waiting pull request and throw the merge train away before its checks finish ([#27654](https://github.com/hivecommons/hive/issues/27654)).
+- A claimed issue's row now says what its holder has shown (working with the age of its last comment or commit, nothing yet with the time the claim is taken back, or quiet) instead of "work is about to start" for every claim, and an approved issue that was parked again or never left its park asks again instead of reading *Actionable, approved* while no worker is offered it ([#27658](https://github.com/hivecommons/hive/issues/27658)).
+
 ## 2026-12-28 (v6.453.4)
 
 ### Changed
