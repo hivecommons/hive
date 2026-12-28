@@ -511,6 +511,11 @@ type Result struct {
 	// (Observation.NoPushCapableFixer) on a settled red head. A NewlyEscala
 	// result with NoPusher is escalated for that reason, not for spent budget.
 	NoPusher bool
+	// RerunRefused is set when the settled red head is transient-triaged and
+	// the hive may not re-run its failed jobs (TransientRerunRefused). A
+	// NewlyEscala result with RerunRefused is escalated for that reason, not
+	// for spent budget.
+	RerunRefused bool
 	// BaseRedHold is set on the first pass that sees a head red only on
 	// checks that are also red on the base branch (Observation.BaseRedChecks
 	// covering every failing check). The caller posts BaseRedHoldCommentBody
@@ -841,7 +846,8 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 		// its own right.
 		exhausted := e.ReEngagements >= MaxReEngagements
 		noPusher := o.NoPushCapableFixer && !o.CIRunning
-		newly := !e.Escalated && (len(e.RedSHAs) >= threshold || exhausted || noPusher)
+		rerunRefused := o.TransientTriaged && !o.CIRunning && e.transientRerunForbidden(o.HeadSHA)
+		newly := !e.Escalated && (len(e.RedSHAs) >= threshold || exhausted || noPusher || rerunRefused)
 		if newly {
 			// Remember which checks were shared at escalation time so a later
 			// pass can un-park the PR by itself once the shared incident
@@ -857,6 +863,7 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 			ReEngagements: e.ReEngagements,
 			SharedChecks:  o.SharedChecks,
 			NoPusher:      noPusher,
+			RerunRefused:  rerunRefused,
 		}
 	}
 	// Prune PRs that left the open set (merged or closed) — but only once
@@ -1632,6 +1639,10 @@ type Evidence struct {
 	// ruled out; it makes the NoPusher wording actionable. nil renders the
 	// generic wording.
 	NoPusherDetail *NoPusherDetail
+	// RerunRefused selects the wording for an escalation raised because an
+	// agent traced the failure to infrastructure and the hive may not re-run
+	// the failed jobs.
+	RerunRefused bool
 	// DraftFixes are branches another agent pushed with a repair it could not
 	// open as a PR (hivecommons/hive#24923); they are offered ready to apply.
 	DraftFixes []DraftFix
@@ -1709,7 +1720,11 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 	attempts := ev.Attempts
 	var b strings.Builder
 	b.WriteString("## 🛑 Fix loop escalated — human attention needed\n\n")
-	if ev.NoPusher {
+	if ev.RerunRefused {
+		b.WriteString("**What I need from you:** re-run the failed checks listed below. ")
+		b.WriteString("A hive agent traced this failure to infrastructure, not to this change, so there is nothing to fix in the code. The hive tried to re-run the failed jobs itself, but GitHub does not allow its App to do that. ")
+		b.WriteString("If the checks pass, the hive removes the `" + NeedsHumanLabel + "` label by itself.\n\n")
+	} else if ev.NoPusher {
 		b.WriteString("This PR is red and no agent of this hive can push a fix to its branch: the agent that owns it runs in a mode whose credential cannot push contents, and no push-capable fixer agent is configured and enabled. ")
 		b.WriteString("Rather than re-dispatch rework that would be refused, the hive escalated it right away. Fix it by hand, or give the hive a push-capable fixer (`review.fixer_agent` / `review.fixer_fallback_agents`).\n\n")
 		writeNoPusherDetail(&b, ev.NoPusherDetail, ev.DraftFixes)
