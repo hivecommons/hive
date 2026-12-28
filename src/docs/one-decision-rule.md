@@ -105,6 +105,11 @@ has a red check of its own is still its own to fix. The window is the open
 pull requests as they stand: a head that goes green or is pushed leaves the
 count at once. The signature of a failure is the check's name.
 
+A check red on the base branch counts the same way with a single pull
+request: the base itself proves the failure is shared, so the hive files one
+`[shared-ci]` tracker for it (after the same 30-minute settle) and the pull
+request's wait reads that its base branch is red, naming that tracker.
+
 Opening exactly one fix task for the shared failure, and re-running the check
 on every waiting pull request when the fix merges, is tracked in
 hivecommons/hive#27711.
