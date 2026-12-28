@@ -1,6 +1,6 @@
 # Agent peer-awareness logging (pluk)
 
-Hive attaches [`pluk`](https://www.npmjs.com/package/@kubestellar/pluk) — an
+Hive attaches [`pluk`](https://www.npmjs.com/package/@hivecommons/pluk) — an
 external, per-agent output-capture layer — to every agent's tmux session. Pluk
 writes a structured JSONL event stream for that session, and other agents (or
 operators) can read it for read-only peer awareness without attaching to the
@@ -8,13 +8,13 @@ agent's tmux socket.
 
 This page documents what pluk is, the log format Hive's own code depends on,
 and how `hive-panes` uses it. It does not document pluk's internals — pluk is
-a separate npm package (`@kubestellar/pluk`), not part of this repo — only the
+a separate npm package (`@hivecommons/pluk`), not part of this repo — only the
 parts of its output that Hive code and scripts actually consume.
 
 ## What pluk is
 
 Pluk is installed in the container image as an npm global package
-(`@kubestellar/pluk`, pinned by `PLUK_VERSION` in `Dockerfile`). It is not a
+(`@hivecommons/pluk`, pinned by `PLUK_VERSION` in `Dockerfile`). It is not a
 Hive-authored component; Hive only shells out to it.
 
 When the agent manager creates a tmux session for an agent
@@ -22,12 +22,14 @@ When the agent manager creates a tmux session for an agent
 it to that session's pane with:
 
 ```
-PLUK_RUN_DIR=/var/run/pluk pluk watch <tmux-session> --cli=<backend> --include-raw [--patterns-dir=/opt/hive/pluk-patterns] >> <session-log>
+pluk watch <tmux-session> --cli=<backend> --include-raw [--patterns-dir=/opt/hive/pluk-patterns] >> <session-log>
 ```
 
 via `tmux pipe-pane`. `<backend>` is the agent's configured CLI backend
 (`claude`, `codex`, etc.), defaulting to `claude` when the backend is empty or
-is an inference backend. If the `pluk` binary is not on `PATH`, attachment is
+is an inference backend. The command deliberately does not export
+`PLUK_RUN_DIR`; see [Retention and rotation](#retention-and-rotation) for why.
+If the `pluk` binary is not on `PATH`, attachment is
 skipped silently — the agent still runs, it just has no peer-visible log.
 
 Pluk also exposes a `send` subcommand (`pluk send hive-<session>
@@ -69,7 +71,10 @@ Session names follow Hive's `hive-<agent-name>` convention (e.g.
 object, newline-delimited (JSONL), appended as the agent produces output.
 
 The file is written by a shell redirect, not by pluk. `pluk watch` classifies
-its stdin and prints events to stdout; it opens no file of its own. `tmux
+its stdin and prints events to stdout; it never writes the session log itself
+(since 0.13.0 it opens private stats snapshots under its own per-uid run dir,
+which Hive keeps off the shared log path — see
+[Retention and rotation](#retention-and-rotation)). `tmux
 pipe-pane` feeds the pane into that command's stdin but does nothing with its
 stdout, so the publisher invocation in `crux/agent/manager.go` has to end in
 `>> /var/run/pluk/logs/<session>.jsonl` for anything to be written at all. It
@@ -86,8 +91,15 @@ and agent UIDs differ, so the shared `node` group is what makes cross-agent
 reads work — leaving creation to the shell's `>>` would take whatever umask the
 pane shell carries and a tight one yields a log no peer can read.
 
-Nothing rotates or caps these files. `hive-panes` only ever reads the last 2000
-lines, so no consumer needs the history, but the files themselves grow for the life of the container.
+Nothing rotates or caps these files — not Hive, and deliberately not pluk
+either. pluk 0.13.0 grew a trim of its own, but it cannot be used here: every
+trim ends with an unconditional `chmod 0600` on the log, which strips the
+group-read cross-agent reads depend on, and it has no off switch (see
+[Retention and rotation](#retention-and-rotation)). The publisher invocation
+therefore does not export `PLUK_RUN_DIR`, so pluk's trim targets a per-uid
+run dir where no Hive log exists and the session log keeps the mode Hive set.
+`hive-panes` only ever reads the last 2000 lines, so no consumer needs the
+history, but the files themselves grow for the life of the container.
 
 The event envelope, as read by Hive's own code, is:
 
@@ -163,10 +175,24 @@ This repo does not implement rotation or a retention policy for
 `/var/run/pluk/logs/*.jsonl` — there is no cron, size cap, or truncation
 logic in `pkg/agent` or `src/deploy` for these files. `/var/run` is typically
 an in-memory or ephemeral filesystem inside the container, so logs do not
-outlive the agent's tmux session/container lifecycle, but within that
-lifetime the files grow unbounded from Hive's side. Any rotation behavior
-(e.g. size-based rollover) would come from pluk itself; check the installed
-`@kubestellar/pluk` version's own behavior if you need to reason about disk
+outlive the agent's tmux session/container lifecycle, and within that
+lifetime the files grow unbounded from Hive's side.
+
+pluk 0.13.0 does ship a trim (`PLUK_LOG_MAX_BYTES`, default 10 MiB, and
+`PLUK_LOG_KEEP_LINES`, default 5000), but Hive deliberately keeps it away
+from these logs. The trim ends with an unconditional `chmod 0600` on the file
+it trims, which strips the group-read that cross-agent `hive-panes` reads and
+the user-session jam's reader group depend on — and it has no off switch:
+`PLUK_LOG_MAX_BYTES` accepts only positive integers, and `0` falls back to
+the default. The pipe-pane command Hive builds therefore does not export
+`PLUK_RUN_DIR`: pluk's trim only touches
+`<run-dir>/logs/<session>.jsonl`, and without the export `watch` resolves a
+per-uid default run dir (`$XDG_RUNTIME_DIR/pluk`, else `/tmp/pluk-<uid>`)
+where no Hive log exists, so the trim never fires and the session log keeps
+the mode Hive set for the life of the session. If a future pluk release
+makes the trim preserve the file's mode, re-pointing `watch` at the hive run
+dir would bring the 10 MiB cap back. Check the installed
+`@hivecommons/pluk` version's own behavior if you need to reason about disk
 growth, since Hive does not manage it.
 
 ## Using peer awareness as an agent

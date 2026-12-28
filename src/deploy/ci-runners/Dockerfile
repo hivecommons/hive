@@ -34,18 +34,23 @@
 #
 # ── Base image ──────────────────────────────────────────────────────────────
 #
-# Default matches the live runners: job logs on 2026-09-16 report
-# `Current runner version: '2.337.0'` and a noble (Ubuntu 24.04) userspace,
+# Default matches the live runners: since 2026-12-25 they report
+# `Current runner version: '2.339.1'` on a noble (Ubuntu 24.04) userspace,
 # which is also what `apt-mirror-configmap.yaml` pins its suites to.
 #
 # Override if the deployment has moved on:
 #   docker build --build-arg RUNNER_BASE_IMAGE=... -f src/deploy/ci-runners/Dockerfile .
 #
-# Keep this in step with the runner version ARC is deploying. A mismatch is not
-# dangerous — ARC replaces the runner binary at registration when it is behind —
-# but drifting far enough that the Ubuntu RELEASE changes would invalidate the
-# `noble` suites written below, exactly as the README's #6648 caveat warns.
-ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.337.0-ubuntu-24.04
+# Keep this current with upstream actions/runner releases. Falling behind IS
+# dangerous: GitHub rejects runner versions it has deprecated, and the runner
+# scale set controller then tears the runner sets down until their spec
+# changes. v2.337.0 was rejected on 2026-12-25 and no self-hosted job started
+# for about three hours (#27017). `.github/workflows/ci-runner-version.yml`
+# opens an issue when this pin falls behind; the README's "CI queue grows and
+# no self-hosted job starts" runbook has the upgrade steps. Moving far enough
+# that the Ubuntu RELEASE changes would also invalidate the `noble` suites
+# written below, exactly as the README's #6648 caveat warns.
+ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04
 FROM ${RUNNER_BASE_IMAGE}
 
 ARG GITHUB_CLI_VERSION=2.108.0

@@ -109,9 +109,11 @@ source "${SCRIPT_DIR}/lib/knowledge-export.sh"
 # TTY — suitable for an unattended / future Kubernetes contributor (#2549).
 # Only the two literals are accepted; anything else falls back to interactive.
 CONTRIBUTOR_MODE="${CONTRIBUTOR_MODE:-interactive}"
-# cline and opencode run headless only: the relay has no pane classifier for
-# them (HEADLESS_ONLY_BACKENDS in contributor-relay.js).
-if [[ "${AGENT_BACKEND:-}" == "cline" || "${AGENT_BACKEND:-}" == "opencode" ]]; then CONTRIBUTOR_MODE="headless"; fi
+# cline, opencode and openhands run headless only: the relay has no pane
+# classifier for them. cline and opencode are listed in HEADLESS_ONLY_BACKENDS
+# in contributor-relay.js; openhands is not (the launchers force its mode), so
+# this entrypoint block is what makes openhands headless in the container.
+if [[ "${AGENT_BACKEND:-}" == "cline" || "${AGENT_BACKEND:-}" == "opencode" || "${AGENT_BACKEND:-}" == "openhands" ]]; then CONTRIBUTOR_MODE="headless"; fi
 if [[ "$CONTRIBUTOR_MODE" != "headless" ]]; then
   CONTRIBUTOR_MODE="interactive"
 fi
@@ -480,10 +482,10 @@ detect_cli() {
       # no credential at all, so the binary alone proves nothing. Probe the
       # credential the CLI itself documents: LLM_API_KEY (honoured with
       # --override-with-envs, which hive passes) or the persisted
-      # ~/.openhands/settings.json an interactive first run writes.
+      # ~/.openhands/agent_settings.json an interactive first run writes.
       if ! openhands --version &>/dev/null; then
         echo "NOT_AUTHED"
-      elif [[ -n "${LLM_API_KEY:-}" || -s "${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}/settings.json" ]]; then
+      elif [[ -n "${LLM_API_KEY:-}" || -s "${OPENHANDS_PERSISTENCE_DIR:-${HOME}/.openhands}/agent_settings.json" ]]; then
         echo "OK"
       else
         echo "NOT_AUTHED"
@@ -774,6 +776,10 @@ if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "
   exit 1
 fi
 
+# goose gets no --model flag: it reads GOOSE_MODEL. The relay reports
+# AGENT_MODEL to the hub first, so that is the model goose has to run.
+if [[ "$AGENT_BACKEND" == "goose" && -n "${AGENT_MODEL:-}" ]]; then GOOSE_MODEL="$AGENT_MODEL"; fi
+
 # Check the settings the CLI and relay will inherit before either starts.
 # Direct container and Kubernetes launches have no host preflight.
 export GOOSE_MODEL
@@ -889,6 +895,14 @@ mkdir -p /var/run/hive-metrics 2>/dev/null || true
 # and the hub also injects a per-task token over the WebSocket at dispatch
 # time (task_assign.github_token -> injectGhToken). Only git push needs this
 # helper, so an empty value must degrade rather than kill the container.
+#
+# Remote-task mode (hivecommons/hive#26330) skips the helper and the commit
+# identity entirely: this pod is the TRUSTED half of the split — it runs the
+# relay and no coding CLI, so nothing here pushes or commits, and the task
+# pod that does holds no credential to put in a helper (its wrapper disables
+# credential.helper on purpose). GH_TOKEN stays in this pod's environment for
+# the relay's own gh calls (the pre-task fork sync).
+if [[ "${HIVE_CONTRIBUTOR_REMOTE_TASKS:-}" != "1" ]]; then
 CRED_HELPER="${HOME}/.git-credential-hive"
 cat > "$CRED_HELPER" <<CRED
 #!/bin/sh
@@ -916,6 +930,21 @@ configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
 # (hivecommons/hive#26730).
 configure_container_commit_hook "${SCRIPT_DIR}/lib/contributor-commit-msg.sh" ||
   echo "WARNING: environment: the commit-msg hook could not be installed; commit trailers will not be checked (hivecommons/hive#26730)." >&2
+# The template above reaches only the clones made from here on. A clone left
+# in the workspace by an earlier run, and a repository that sets its own
+# core.hooksPath, are reached through the environment instead: the worker git
+# hooks remove a tool's or a model's Signed-off-by at commit time, refuse a
+# push that still carries one, and then run the repository's own hooks (the
+# template's included).
+if _hook_env="$(agent_git_hooks_env "${SCRIPT_DIR}/lib/agent-git-hook.sh")"; then
+  while IFS= read -r _kv; do
+    if [[ -n "$_kv" ]]; then export "${_kv?}"; fi
+  done <<< "$_hook_env"
+else
+  echo "WARNING: environment: the worker git hooks could not be installed; a clone made before this launch keeps its old hooks (hivecommons/hive#26730)." >&2
+fi
+unset _hook_env _kv
+fi
 
 # Disable Claude auto-updates inside container (no npm write permission)
 if [[ "$AGENT_BACKEND" == "claude" ]] && [[ -f "${HOME}/.claude.json" ]]; then
@@ -1064,6 +1093,44 @@ if [[ "$AGENT_BACKEND" == "litellm" || "$AGENT_BACKEND" == "claude" ]]; then
     *bypassPermissions*|*--dangerously-skip-permissions*) export SEED_CLAUDE_BYPASS_CONSENT=1 ;;
   esac
   seed_claude_config
+fi
+
+# seed_copilot_attribution turns off the Co-authored-by trailer the Copilot CLI
+# adds to the commits it makes, for an operator who set
+# HIVE_AGENT_STRIP_AI_COAUTHORS (hivecommons/hive#26730); by default that
+# trailer is welcome and nothing is written. The key is includeCoAuthoredBy
+# (boolean, default true) in the CLI's user settings file, settings.json
+# under COPILOT_HOME or ~/.copilot, per GitHub's "Copilot CLI configuration
+# directory" reference. Merged in only when absent, so an explicit value the
+# contributor staged wins, and an unreadable file is left untouched.
+seed_copilot_attribution() {
+  python3 - <<'COPILOTEOF' 2>/dev/null || true
+import json, os
+d = os.environ.get('COPILOT_HOME') or os.path.join(os.path.expanduser('~'), '.copilot')
+p = os.path.join(d, 'settings.json')
+settings = {}
+if os.path.exists(p):
+    try:
+        with open(p) as f:
+            settings = json.load(f)
+    except Exception:
+        raise SystemExit(0)
+    if not isinstance(settings, dict):
+        raise SystemExit(0)
+if 'includeCoAuthoredBy' in settings:
+    raise SystemExit(0)
+settings['includeCoAuthoredBy'] = False
+os.makedirs(d, exist_ok=True)
+tmp = p + '.tmp'
+with open(tmp, 'w') as f:
+    json.dump(settings, f, indent=2)
+os.chmod(tmp, 0o600)
+os.replace(tmp, p)
+COPILOTEOF
+}
+
+if [[ "$AGENT_BACKEND" == "copilot" ]] && strip_ai_coauthors_enabled; then
+  seed_copilot_attribution
 fi
 
 # Launch the interactive CLI and auto-dismiss its startup prompts — INTERACTIVE

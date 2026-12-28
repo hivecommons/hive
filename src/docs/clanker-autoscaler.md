@@ -159,8 +159,17 @@ stalled hive.
 A lane the hive *refuses* for a role is not a bad read. That role has no
 measurable demand and sits at its floor. The hive's role-work endpoint
 answers **HTTP 409 Conflict** for a role it has no lane for (unconfigured,
-disabled, or a lane-table-only role such as `strategist` or `redteam`), and
-400, 403 or 404 for the other refusals, so all four are "no demand". A
+disabled, or a role whose lane is `none`, such as `brainstorm` or
+`supervisor`), and 400, 403 or 404 for the other refusals, so all four are
+"no demand". A producer role with no item lane (`strategist`, `redteam`) is
+no longer among them: its lane is the cadence lane, which answers 200 with
+`offerable_total` 0 or 1 — one while the governor's cadence for the role (or,
+for a role the governor paces with nothing, the lane's own one-hour minimum)
+allows a turn to start — so the pool sizes at `busy + 1` while a turn is due
+and sinks to its busy workers (its floor when none are mid-item) while the
+cadence holds it; see [the cadence
+lane](clanker-hive-agent-roles.md#the-cadence-lane-a-producer-turn-as-one-lane-item).
+A
 refused lane is also never widened by `LANE_STAGE_TAKE_MAX`: the stage-tracker
 count is printed on the refused line, marked `seen but not used`, because
 workers of a role the hive will not serve a lane for can never claim it.
@@ -332,8 +341,17 @@ and stops well short of the busy workers.
 
 ### Producer gating
 
-The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the ConfigMap the
-producer CronJobs read, so issue production follows the merge rate.
+The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the
+`clanker-producer-config` ConfigMap, so issue production follows the merge
+rate. Only producer CronJobs that read that ConfigMap follow the republished
+cap: the CronJobs `bin/clanker-worker-k8s.sh` emits `envFrom` their own
+`clanker-<role>-config` ConfigMap, which carries the role's required
+`HIVE_URL`, `HIVE_PRODUCER_ROLE` and `HIVE_PRODUCER_REPOS` — do not replace
+that reference (the producer entry point exits without those settings). To
+let the autoscaler pace such a CronJob, add `clanker-producer-config` as a
+second `envFrom` entry after the role's own: the later source wins, so only
+`HIVE_PRODUCER_MAX_ISSUES` is overridden. Create that ConfigMap yourself (or
+mark the added reference `optional: true`); the generator does not emit it.
 
 | Knob | Default | Meaning |
 |---|---|---|
@@ -352,7 +370,12 @@ kubectl -n hive-clankers rollout restart deployment/clanker-autoscaler
 ```
 
 The base sets namespace `hive-clankers` and expects a Secret `clanker-secrets`
-with key `reviewer-token` there. `config.yaml` carries a placeholder
+with key `reviewer-token` there. The `clanker-<role>` Deployments it sizes come
+from the one worker manifest template,
+`HIVE_URL=... bin/clanker-worker-k8s.sh <role>` (see
+[Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md#on-kubernetes)),
+which emits exactly these names, labels and Secret mounts.
+`config.yaml` carries a placeholder
 `HIVE_URL`: patch it in an overlay, or apply `rbac.yaml` and the generated
 script ConfigMap and keep your own `clanker-autoscaler-config`. The script is
 mounted from a ConfigMap generated from `autoscaler.py` under a stable name, so

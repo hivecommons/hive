@@ -1248,6 +1248,9 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 			return AutoMergeSweepEvent{}, wait, nil
 		}
 		if c.requireCurrentBaseFor(owner+"/"+repo) && hgithub.IsUpdateBranchStaleHead(err) {
+			if c.prHeadOutOfSync(ctx, displayRepo, owner, repo, number, headSHA) {
+				return AutoMergeSweepEvent{}, autoMergeReasonHeadOutOfSync, nil
+			}
 			return AutoMergeSweepEvent{}, basePreparationPrefix + "snapshot-changed", nil
 		}
 		switch classifyUpdateBranchError(err, fork) {

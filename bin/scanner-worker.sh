@@ -11,22 +11,33 @@
 # hive's (GET /api/contribute/role-work and POST /api/contribute/role-work/
 # {claim,renew,release}), not a local review queue.
 #
-# TWO CHANNELS, KEPT DISJOINT. A scanner pod normally runs the contribution
-# relay too, and that websocket serves issues (selectTask) and the fix queue
+# ONE BOOK, TWO CONSUMERS. A scanner pod may run the contribution relay too,
+# and that websocket serves issues (selectTask) and the fix queue
 # (selectFixTask). The REST lane carries those SAME sources as well as the
 # ones ContributeWSHub.selectFixTask never serves: author-owned rework at
 # stage/072 (source `rework_author_owned`), the board's stage-070 fixing rows
 # (sources `fix_review`, `fix_conflict`, `fix_ci`) and the scanner's
-# stale-claim takeovers (source `stale_claim`) are reachable ONLY here. To
-# keep the two consumers from racing on one item, this worker claims only the
-# lane sources the websocket does NOT serve (plus the fixing sources, whose
-# board-derived rows the websocket never carries; where a fixing row is also
-# fix-queue work, the hub's one-PR-one-fixer guard keeps the channels from
-# double-pulling it). HIVE_SCANNER_REST_SOURCES is that allowlist and
-# defaults to `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`:
-# issue_lane stays on the websocket. An operator running this worker with no
-# relay can widen it to `*` (all lane sources) and the two channels collapse
-# into this one.
+# stale-claim takeovers (source `stale_claim`) are reachable ONLY here. The
+# hub's one-issue and one-PR-one-fixer rules decide a race on one item under
+# one lock, whichever channel the contenders came through (a claim on an item
+# a relay is working answers `held` by name, and a relay is never handed an
+# item a lane worker holds), so a fleet can be relays, workers or both and a
+# second consumer on the same queue costs a pass-over, never double work.
+# What still differs per channel is the sandbox, and only where no boundary
+# exists: the relay's local mode confines a turn on public issue text with
+# Claude Code's native OS sandbox, and this worker's default launch now does
+# the same (resolve_agent_sandbox below, hivecommons/hive#26319) — the same
+# posture `just contribute-hive claude local` gives the relay, granted on the
+# workspace, this worker's agent cwd, the build cache and this worker's state
+# directory. Inside the contributor container and in broker mode the
+# deployment is the boundary and the flags stay off. So for ROLE=scanner this
+# poll defaults to every source wherever the turn is confined (sandbox,
+# container, broker) and to the lane-only sources below where it is not (a
+# custom HIVE_SCANNER_AGENT_CMD, another binary, a host the sandbox cannot
+# run on, the operator's opt-out), leaving issue_lane to a relay pool there.
+# HIVE_SCANNER_REST_SOURCES widens or narrows it by hand either way. Every
+# other role's lane is served by this poll alone, so those roles default to
+# `*`.
 #
 # Priority is the hive's. The lane arrives already ranked, and this worker
 # keeps the hive's priority tiers (end_user, priority_tier) in ARRAY ORDER. It
@@ -85,20 +96,46 @@
 #                                never slower than a third of the hub lease
 #   HIVE_SCANNER_LANE_LIMIT      lane page size (default 50)
 #   HIVE_SCANNER_REST_SOURCES    comma-separated lane `source` values this REST
-#                                poll may claim. Default
+#                                poll may claim. Default for ROLE=scanner:
 #                                `rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim`
-#                                (rework, the board's stage-070 fixing rows and
-#                                the scanner's stale-claim takeovers — the
-#                                sources the websocket cannot serve); `*` means
-#                                every source (only for a pod with no relay).
-#                                Issue work stays on the websocket, and the
-#                                hub's one-PR-one-fixer guard keeps a fixing
-#                                row from being double-pulled.
+#                                (rework, the board's stage-070 fixing rows
+#                                and the scanner's stale-claim takeovers —
+#                                the sources the websocket cannot serve)
+#                                WHEN this worker's agent turn runs behind no
+#                                boundary (no sandbox, not the contributor
+#                                container, no broker), so issue work stays
+#                                on a relay pool beside this worker; `*`
+#                                (every source) when it does, because the
+#                                turn is then confined the way the relay's
+#                                local mode confines it and the two channels
+#                                collapse into this one. Every role other
+#                                than scanner defaults to `*` (no websocket
+#                                shares its lane).
+#   HIVE_SCANNER_AGENT_SANDBOX   `1` (default) launches the default agent
+#                                turn (no HIVE_SCANNER_AGENT_CMD, claude
+#                                binary, a host — not the contributor
+#                                container, not broker mode) with Claude
+#                                Code's native OS sandbox, the same posture
+#                                `just contribute-hive claude local` gives
+#                                the relay: filesystem writes confined to
+#                                HIVE_WORKSPACE_DIR, the worker's agent cwd,
+#                                the build cache and the worker's state
+#                                directory; host-state commands denied;
+#                                dontAsk. `0` keeps the launch exactly as it
+#                                was (and the scanner's source default
+#                                lane-only — unless the contributor container
+#                                or the broker is already the boundary, where
+#                                it stays every source). The relay local
+#                                mode's own escape hatch
+#                                HIVE_CLAUDE_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX=1
+#                                does the same.
 #   HIVE_SCANNER_REPOS           optional comma-separated allowlist of repos
 #                                (owner/name, or owner/* for every repository
 #                                of an owner, the spelling the credential
 #                                broker's HIVE_BROKER_REPOS uses) this worker
-#                                may claim from. Empty
+#                                may claim from. The cadence lane's turn item
+#                                is exempt: it is the role's turn, not one
+#                                repository's work. Empty
 #                                (default) means every repo in the lane. A
 #                                reviewer farm that hands over to this worker
 #                                passes its HIVE_REVIEWER_FARM_REPOS here.
@@ -136,8 +173,40 @@
 #                                `adjudicator` takes the adjudication lane: one
 #                                escalated pull request per turn, one verdict
 #                                (repair, de-escalate, recommend-close or
-#                                hand-off) delivered with the release. A role
+#                                hand-off) delivered with the release.
+#                                `ci-maintainer` takes the CI lane (ci_queue):
+#                                one red or unstable pull request per turn, one
+#                                fix pushed to its own head branch with the
+#                                worker's own login (the CI fix-turn adapter,
+#                                build_ci_prompt; the relay is never handed
+#                                this lane's work, so this worker is the
+#                                role's only shipped entry point). A producer
+#                                role the table gives no item lane
+#                                (`strategist`, `redteam`) takes the cadence
+#                                lane: the lane offers ONE turn item while the
+#                                governor's cadence for the role allows a
+#                                turn to start and nothing while it does not,
+#                                the claim IS the turn (the hive starts the
+#                                role's turn record and restarts its cadence
+#                                clock at the claim), and the release ends the
+#                                turn with the issues it filed (the produce
+#                                adapter, build_producer_prompt). A role
 #                                other than scanner claims every lane source.
+#   HIVE_SCANNER_PRODUCER_PROMPTS_DIR
+#                                produce turns only: the directory holding the
+#                                role's producer prompt template (<role>.md,
+#                                the @@ROLE@@/@@REPOS@@/@@REPO_OF_RUN@@/
+#                                @@MAX_ISSUES@@/@@USERNAME@@/@@HIVE_URL@@
+#                                substitutions bin/producer-entrypoint.sh
+#                                defines). Default /opt/clanker-prompts (or
+#                                HIVE_PRODUCER_PROMPTS_DIR when set).
+#   HIVE_PRODUCER_REPOS          produce turns only: the comma-separated
+#                                repositories the role's turns rotate across
+#                                (one per turn, even coverage). Required by
+#                                the producer prompt contract; a turn without
+#                                it runs on the template's own wording.
+#   HIVE_PRODUCER_MAX_ISSUES     produce turns only: the cap on issues one
+#                                turn files (default 2).
 #
 # The token is sent to curl through --config on stdin, never on the command
 # line, and is unset for the agent process. Nothing here writes it to a log.
@@ -159,6 +228,31 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # take a lower priority tier first).
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
+
+# The backend posture tables (claude_family_local_perm_flag_shell, the
+# container marker) and the local-sandbox probe the relay's local mode
+# preflights with — both consumed by resolve_agent_sandbox below.
+# shellcheck source=../config/backends.conf
+source "$ROOT_DIR/config/backends.conf"
+# shellcheck source=contributor-local-relay.sh
+source "$ROOT_DIR/bin/contributor-local-relay.sh"
+
+# The agent's own commit attribution (hivecommons/hive#26730). By default it
+# stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
+# an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
+# that turn its commit trailer and pull request footer off on its command
+# line, because a local worker's settings file is not the hive's to write:
+# agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude
+# binary and leaves it empty otherwise.
+# shellcheck source=bin/lib/git-identity.sh
+source "$ROOT_DIR/bin/lib/git-identity.sh"
+AGENT_ATTRIBUTION_ARGS=()
+agent_attribution_args() {
+  AGENT_ATTRIBUTION_ARGS=()
+  [[ "$(basename "$1")" == "claude" ]] || return 0
+  strip_ai_coauthors_enabled || return 0
+  AGENT_ATTRIBUTION_ARGS=(--settings "$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS")
+}
 
 CONFIG_FILE="${HIVE_SCANNER_CONFIG:-$HOME/.config/hive/scanner-worker.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
@@ -188,7 +282,9 @@ export HIVE_URL
 # role with a websocket relay beside it. Any other role with a pull-request
 # lane on role-work runs here too: an adjudicator (lane adjudication_queue)
 # gets the adjudication contract as its prompt and delivers its verdict with
-# the release (see build_adjudication_prompt and read_turn_outcome).
+# the release (see build_adjudication_prompt and read_turn_outcome), and a
+# ci-maintainer (lane ci_queue) gets the CI fix-turn contract and pushes the
+# fix itself (see build_ci_prompt).
 ROLE="${HIVE_SCANNER_ROLE:-scanner}"
 ROLE="$(printf '%s' "$ROLE" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '_')"
 # The broker serves one role's routes, and its GitHub write allowlist is the
@@ -226,8 +322,12 @@ COVER_FILE="$STATE/turn-cover"
 GH_SHIM_DIR="$STATE/gh-shim"
 PR_COVER_CHECK="${HIVE_SCANNER_PR_COVER_CHECK:-1}"
 # The lane `source` of an issue (a pull request row is rework or fix work,
-# which pushes to an existing head and opens nothing).
-LANE_SOURCE_ISSUE="issues"
+# which pushes to an existing head and opens nothing). The hive tags its
+# issue rows `issue_lane` (clankerLaneSourceIssue,
+# src/pkg/dashboard/api_clanker_role_work.go); an earlier spelling ("issues")
+# matched no row the hive sends, which left the pre-create cover check dead
+# against a live hive (hivecommons/hive#26319).
+LANE_SOURCE_ISSUE="issue_lane"
 AGENT_ENV=()
 HELD_SUMMARY_FILE="$STATE/held-summary"
 POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
@@ -246,21 +346,168 @@ else
 fi
 LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
 POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
-# Lane-only by default: the contribution websocket serves issues (selectTask)
-# and the fix queue (selectFixTask). Author-owned rework at stage/072, the
-# board's stage-070 fixing rows and the scanner's stale-claim takeovers are
-# the sources the websocket never carries, so they are the ones this poll
-# takes (the board-derived fixing rows share their `fix_*` source tags with
-# the fix queue the websocket does serve; the hub's one-PR-one-fixer guard
-# keeps even those from being handed to two workers). issue_lane stays on the
-# websocket: a second consumer racing the relay on a plain issue buys nothing.
-REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim"
-# Only the scanner shares its lane with a websocket relay. Every other role's
-# lane is served by this poll alone, so nothing is left out of it.
-if [[ "$ROLE" != "scanner" ]]; then
-  REST_SOURCES_DEFAULT="*"
+
+# log is SIGHUP-safe: it appends with an O_APPEND open on every call instead of
+# holding a pipe or a descriptor from the terminal that started it. A closed
+# terminal therefore cannot truncate the log or make the next write fail.
+# Defined before the sandbox resolution, which logs why it did not engage.
+log() {
+  local line
+  line="$(printf '%s [scanner-worker:%s] %s' "$(date '+%Y-%m-%dT%H:%M:%S')" "$WORKER_ID" "$*")"
+  printf '%s\n' "$line" || true
+  if [[ -n "${LOG_FILE:-}" ]]; then
+    printf '%s\n' "$line" >>"$LOG_FILE" 2>/dev/null || true
+  fi
+}
+
+# ── the agent turn's sandbox (hivecommons/hive#26319) ────────────────────────
+# The log lines this block writes are the worker's first: the log directory
+# is otherwise created by the run/start commands, after module load.
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+# The relay's local mode confines a turn on public issue text with Claude
+# Code's native OS sandbox; this worker's one-shot launch had none, which is
+# why bin/clanker-run.sh kept the issue roles on the relay and the scanner's
+# source default lane-only (hivecommons/hive#27099 review). When the DEFAULT
+# launch (no HIVE_SCANNER_AGENT_CMD) runs the claude binary on a host, every
+# turn now runs with the same posture `just contribute-hive claude local`
+# gives the relay, resolved once here: the native sandbox (writes confined to
+# the workspace, this worker's agent cwd, the build cache and this worker's
+# state directory — the outcome file, the cover record and the gh shim live
+# there), the host-state deny-list and dontAsk. Fail-safe by construction:
+# every reason not to confine leaves the launch exactly as it was and the
+# scanner's source default lane-only, with one log line saying why.
+AGENT_SANDBOX=0
+AGENT_SANDBOX_ARGS=()
+AGENT_SANDBOX_ENV=()
+
+# agent_turn_confined: a boundary this worker did not build still surrounds
+# the turn — the credential broker (src/docs/clanker-isolation.md) or the
+# contributor container (the root-owned marker src/Dockerfile.contributor
+# bakes in, read by codex_inside_contributor_container).
+agent_turn_confined() {
+  clanker_broker_enabled && return 0
+  codex_inside_contributor_container && return 0
+  return 1
+}
+
+# resolve_agent_sandbox sets AGENT_SANDBOX=1 and fills AGENT_SANDBOX_ARGS /
+# AGENT_SANDBOX_ENV when the default launch can run confined, and leaves both
+# empty otherwise. Never fatal: a worker that cannot confine its turns still
+# serves its lane-only default safely.
+resolve_agent_sandbox() {
+  AGENT_SANDBOX=0
+  AGENT_SANDBOX_ARGS=()
+  AGENT_SANDBOX_ENV=()
+  # A custom launch command is the operator's posture, whatever it is.
+  [[ -z "${HIVE_SCANNER_AGENT_CMD:-}" ]] || return 0
+  [[ "$(basename "${HIVE_SCANNER_AGENT_BIN:-claude}")" == "claude" ]] || return 0
+  # The broker and the contributor container are boundaries of their own;
+  # adding the native sandbox inside either would only add a way to fail.
+  clanker_broker_enabled && return 0
+  codex_inside_contributor_container && return 0
+  # The operator's opt-out, then the relay local mode's own escape hatch
+  # (config/backends.conf honours it inside the posture builder too).
+  case "$(printf '%s' "${HIVE_SCANNER_AGENT_SANDBOX:-1}" | tr '[:upper:]' '[:lower:]')" in
+    0|false|no|off) return 0 ;;
+  esac
+  is_truthy "${HIVE_CLAUDE_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX:-}" && return 0
+
+  # The three roots the posture grants — the same defaults the relay's local
+  # mode uses (Justfile contribute-hive local branch), so a host running both
+  # a relay and this worker shares one workspace and one build cache. The
+  # agent cwd is per worker: two instances never share a scratch directory.
+  HIVE_WORKSPACE_DIR="${HIVE_WORKSPACE_DIR:-$HOME/workspace}"
+  HIVE_AGENT_CWD="${HIVE_AGENT_CWD:-$STATE/agent-cwd}"
+  HIVE_AGENT_CACHE_DIR="${HIVE_AGENT_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hive/agent-build}"
+  if ! mkdir -p "$HIVE_WORKSPACE_DIR" "$HIVE_AGENT_CWD" "$HIVE_AGENT_CACHE_DIR" 2>/dev/null; then
+    log "agent sandbox off: cannot create the sandbox roots; the scanner default stays lane-only"
+    return 0
+  fi
+  # The turn's writable extras: the outcome line, the cover record and the
+  # cover-check gh shim all live under this worker's state directory, and a
+  # turn that cannot write its outcome would silently degrade to completed.
+  # Read by claude_family_local_perm_flag_shell in the sourced
+  # config/backends.conf — a file shellcheck cannot follow (the directive
+  # above names a path that does not resolve from the repo-root cwd the
+  # ratchet lints from), so the cross-file use is invisible to it.
+  # shellcheck disable=SC2034
+  HIVE_AGENT_SANDBOX_EXTRA_WRITE_ROOTS="$STATE"
+  # Build caches: every compiled toolchain writes under $HOME and $TMPDIR by
+  # default, which the sandbox denies — the same redirects the relay's local
+  # mode puts on its launch line, scoped to the agent's environment only.
+  AGENT_SANDBOX_ENV=(
+    "HIVE_WORKSPACE_DIR=$HIVE_WORKSPACE_DIR"
+    "HIVE_AGENT_CWD=$HIVE_AGENT_CWD"
+    "HIVE_AGENT_CACHE_DIR=$HIVE_AGENT_CACHE_DIR"
+    "GOCACHE=$HIVE_AGENT_CACHE_DIR/go-build"
+    "GOMODCACHE=$HIVE_AGENT_CACHE_DIR/go-mod"
+    "GOTMPDIR=$HIVE_AGENT_CACHE_DIR/tmp"
+    "TMPDIR=$HIVE_AGENT_CACHE_DIR/tmp"
+    "CCACHE_DIR=$HIVE_AGENT_CACHE_DIR/ccache"
+  )
+  mkdir -p "$HIVE_AGENT_CACHE_DIR/go-build" "$HIVE_AGENT_CACHE_DIR/go-mod" \
+    "$HIVE_AGENT_CACHE_DIR/tmp" "$HIVE_AGENT_CACHE_DIR/ccache" 2>/dev/null || true
+
+  # Claude Code hard-fails internally when its native sandbox cannot start,
+  # so a turn launched with the posture on a host that cannot run it would
+  # fail every time. Preflight the same way the relay's local mode does
+  # (dependency names on Linux, then one sandboxed no-op), before the first
+  # claim is taken.
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    local dep
+    for dep in bwrap socat; do
+      if ! command -v "$dep" >/dev/null 2>&1; then
+        log "agent sandbox off: $dep is not installed and Claude's native sandbox needs it; the scanner default stays lane-only (install bubblewrap and socat, or set HIVE_SCANNER_AGENT_SANDBOX=0 to run unconfined by design)"
+        return 0
+      fi
+    done
+    local probe_out
+    if ! probe_out="$(hive_local_sandbox_probe)"; then
+      # The probe prints the failure it saw (the relay's preflight logs it
+      # for the same reason): the host-level cause — the AppArmor
+      # user-namespace restriction on Ubuntu, a missing capability — is
+      # what the operator has to act on, and "a no-op failed" alone hides it.
+      log "agent sandbox off: a sandboxed no-op failed on this host, so every sandboxed turn would fail; the scanner default stays lane-only (use the contributor container, or set HIVE_SCANNER_AGENT_SANDBOX=0 to run unconfined by design); the probe reported: ${probe_out:-no output}"
+      return 0
+    fi
+  fi
+
+  local posture
+  if ! posture="$(claude_family_local_perm_flag_shell)"; then
+    log "agent sandbox off: the sandbox posture could not be built; the scanner default stays lane-only"
+    return 0
+  fi
+  # The _shell variant emits one shell-escaped line for a tmux send-keys
+  # consumer; eval parses it into argv with the quoting intact.
+  eval "AGENT_SANDBOX_ARGS=( $posture )"
+  AGENT_SANDBOX=1
+  log "agent sandbox on: every turn runs with Claude's native OS sandbox (writes confined to $HIVE_WORKSPACE_DIR, $HIVE_AGENT_CWD, $HIVE_AGENT_CACHE_DIR and $STATE)"
+}
+resolve_agent_sandbox
+
+# One book, one default where a boundary exists. The scanner is the only role
+# whose lane a websocket relay also serves, and the relay's local mode
+# confines its turns; wherever this worker's own turn is confined the same
+# way (sandbox on) or already behind a deployment boundary (container,
+# broker), every source is the default and the two channels collapse into
+# this one. With no boundary — a custom launch command, another binary, a
+# host the sandbox cannot run on, the operator's opt-out — the scanner's
+# default stays the lane-only list, leaving public issue text to a relay
+# pool: the hub's one-issue and one-fixer rules, not a client-side allowlist,
+# keep a relay and this worker off the same item either way.
+REST_SOURCES_DEFAULT="*"
+if [[ "$ROLE" == "scanner" && "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
+  REST_SOURCES_DEFAULT="rework_author_owned,fix_review,fix_conflict,fix_ci,stale_claim"
 fi
 REST_SOURCES="${HIVE_SCANNER_REST_SOURCES:-$REST_SOURCES_DEFAULT}"
+# An operator who widens to every source by hand while no boundary surrounds
+# the turn gets one warning, not a refusal: the pin is deliberate and may sit
+# in front of a boundary this worker cannot see (a custom launch command, a
+# disposable host).
+if [[ "$ROLE" == "scanner" && "$REST_SOURCES" == "*" ]] \
+  && [[ "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
+  log "HIVE_SCANNER_REST_SOURCES='*' with no boundary around this worker's agent turn: issue turns run unconfined on public issue text (a custom HIVE_SCANNER_AGENT_CMD may confine its own turns — this worker cannot see it)"
+fi
 # Optional comma-separated allowlist of owner/name repos (lane_rows).
 REPOS="${HIVE_SCANNER_REPOS:-}"
 # Presence heartbeat: announce each worker to the hive for its whole life, not
@@ -277,6 +524,10 @@ PRESENCE_WARNED=""
 
 CURRENT_REPO=""
 CURRENT_NUMBER=""
+# The claimed item's head, when it carries one (a CI item does): the release
+# keys a nothing-to-push report and a head_pushed settle on the head the
+# worker was handed.
+CURRENT_HEAD=""
 RENEW_PID=""
 AGENT_PID=""
 # http runs inside $(...) for every caller, so a shell variable it sets would
@@ -289,18 +540,6 @@ set_http_code() { printf '%s\n' "$1" >"$HTTP_CODE_FILE" 2>/dev/null || true; }
 # Every one-shot command that reads a code leaves the file behind; drop it on
 # exit. run_loop's own EXIT trap calls cleanup_worker, which removes it too.
 trap 'rm -f "$HTTP_CODE_FILE"' EXIT
-
-# log is SIGHUP-safe: it appends with an O_APPEND open on every call instead of
-# holding a pipe or a descriptor from the terminal that started it. A closed
-# terminal therefore cannot truncate the log or make the next write fail.
-log() {
-  local line
-  line="$(printf '%s [scanner-worker:%s] %s' "$(date '+%Y-%m-%dT%H:%M:%S')" "$WORKER_ID" "$*")"
-  printf '%s\n' "$line" || true
-  if [[ -n "${LOG_FILE:-}" ]]; then
-    printf '%s\n' "$line" >>"$LOG_FILE" 2>/dev/null || true
-  fi
-}
 
 # ── presence: the same registration the reviewer farm makes ─────────────────
 # The hive's "All agents" panel reads POST /api/contribute/worker-presence.
@@ -357,6 +596,12 @@ presence_item_file() { printf '%s/presence-%s.item' "$STATE" "$1"; }
 # The kind an adjudicator's item is announced with.
 PRESENCE_KIND_DEFAULT="issue"
 PRESENCE_KIND_ADJUDICATION="adjudication"
+# The kind a CI repair's item is announced with. Never "review": the hive
+# reads that as a review in flight.
+PRESENCE_KIND_CI="ci"
+# The kind a producer turn's item is announced with: the item is the role's
+# due turn, not an issue, a fix or a review.
+PRESENCE_KIND_TURN="turn"
 
 presence_set_item() { # <instance> <repo> <number> [kind]
   local f
@@ -514,16 +759,17 @@ lane_json() {
   http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT$ask"
 }
 
-# rest_source_allowed filters .items to the lane-only sources this poll owns.
+# rest_source_allowed filters .items to the sources this poll owns.
 # The jq program splits the allowlist on commas, trims each entry and keeps
 # items whose `.source` is listed. `*` keeps every source. An item with no
-# source is NOT assumed lane-only: the lane always tags its rows, and treating
-# an untagged row as ours would re-open the double-pull this filter closes.
+# source is NOT assumed ours: the lane always tags its rows, and treating
+# an untagged row as ours would claim rows the allowlist never named.
 # A `fix_*` row with no `.stage` is the fix queue's, not a board stage-070
-# row: the websocket serves it, and the issue-lane claim has no admission for
-# it (it answers not_in_lane), so a listed allowlist leaves it alone and only
-# `*` (a pod with no relay) takes it. The board-derived fixing rows always
-# carry their stage slug.
+# row: a listed allowlist names the board's fixing rows (which carry their
+# stage slug), so it leaves the fix queue's own rows to the websocket relay
+# that serves them; `*` takes them too, and the lane's claim admits them
+# under the fix queue's own dispatch restrictions
+# (claimInFixQueueLane, hivecommons/hive#27099).
 # shellcheck disable=SC2016 # the jq program must not expand in the shell
 REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allowed
   | .items[]?
@@ -559,7 +805,8 @@ lane_rows() {
   jq -r --arg allow "$REST_SOURCES" --arg repos "$REPOS" --arg me "$LANE_CLAIMS_INSTANCE" \
     "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.repo // "" | ascii_downcase) as $item_repo
     | ($repos | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $repo_allow
-    | select(($repo_allow | length) == 0 or ($repo_allow | index($item_repo)) != null
+    | select($source == "cadence"
+             or ($repo_allow | length) == 0 or ($repo_allow | index($item_repo)) != null
              or ($repo_allow | index(($item_repo | split("/") | .[0]) + "/*")) != null)
     | (.claimed_by // "") as $holder
     | (.claim_expires_at | lane_claim_expiry) as $expiry
@@ -606,6 +853,20 @@ store_held() {
 # The lane source of an adjudicator's items, and the four verdicts the hive
 # accepts for them on release.
 ADJUDICATION_SOURCE="adjudication_queue"
+
+# The lane source of a CI repair's items: the CI lane's rows carry it, the
+# same word as the lane kind.
+CI_SOURCE="ci_queue"
+
+# The lane source of a producer turn's item: the cadence lane's one row, the
+# same word as the lane kind. The row is the role's due turn.
+TURN_SOURCE="cadence"
+
+# The prompts directory a produce turn renders its template from, the same
+# contract bin/producer-entrypoint.sh reads.
+PRODUCER_PROMPTS_DIR="${HIVE_SCANNER_PRODUCER_PROMPTS_DIR:-${HIVE_PRODUCER_PROMPTS_DIR:-/opt/clanker-prompts}}"
+PRODUCER_REPOS="${HIVE_PRODUCER_REPOS:-}"
+PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
 
 # build_adjudication_prompt is the adjudication contract
 # (src/pkg/policies/defaults/reviewer-lane.md) for a farm worker. The
@@ -666,10 +927,181 @@ Exit 0 once the verdict line is written.
 PROMPT
 }
 
+# build_ci_prompt is the CI fix-turn adapter for the ci-maintainer role: the
+# hive handed this worker one red or unstable pull request from the CI lane
+# (clanker_ci_queue.go), and the result is the fix itself — a push to the
+# pull request's own head branch, with the worker's own login, whose failing
+# checks go green. The claim lends no credential and the hive records no
+# verdict: the only thing the agent reports is the outcome line (a push, or
+# why no push is coming), which the release carries and the hive acts on
+# (settle the item on a push, withhold the head on a nothing-to-push report).
+build_ci_prompt() { # <repo> <number> <title> <item-json> <lane-json>
+  local repo="$1" number="$2" title="$3" item="$4" lane_json="$5"
+  local head ci_state checks checks_url held stage stale
+  head="$(printf '%s' "$item" | jq -r '.head_sha // ""' 2>/dev/null || true)"
+  ci_state="$(printf '%s' "$item" | jq -r '.ci_state // ""' 2>/dev/null || true)"
+  checks="$(printf '%s' "$item" | jq -r '(.failing_checks // []) | join(", ")' 2>/dev/null || true)"
+  checks_url="$(printf '%s' "$item" | jq -r '.checks_url // ""' 2>/dev/null || true)"
+  held="$(printf '%s' "$item" | jq -r 'if .held == true then "yes" else "no" end' 2>/dev/null || true)"
+  stage="$(printf '%s' "$item" | jq -r '.stage // ""' 2>/dev/null || true)"
+  stale="$(printf '%s' "$lane_json" | jq -r 'if .snapshot_stale == true then "yes" else "no" end' 2>/dev/null || true)"
+  cat <<PROMPT
+You are the hive ci-maintainer running as a local Clanker worker.
+
+The hive handed you exactly one pull request whose checks are failing on its
+current head. Work this pull request and nothing else; the claim is held by
+this worker and released when your turn ends.
+
+Item: ${repo}#${number}
+Title: ${title:-unknown}
+Head: ${head:-unknown}
+CI state: ${ci_state:-unknown} (red = a required check failed; unstable = a check failed but none that the base branch requires)
+Failing checks: ${checks:-unknown}
+Checks: ${checks_url:-unknown}
+Held: ${held} (a person's merge gate: repair the red, never lift the hold)
+Stage: ${stage:-none}
+Outcome file: ${OUTCOME_FILE}
+
+The lane is built from the hive's last enumeration and may be behind (this
+page said snapshot_stale: ${stale}): re-check this pull request's head and its
+checks on the forge before you push, because the red you were handed may
+already be green or the head may have moved.
+
+Deliver the fix by pushing to the pull request's OWN head branch with your own
+login; the claim issues no credential and the hive lends no key:
+
+  gh pr checkout ${number}
+  ...diagnose from the failing checks' logs, fix, test...
+  git commit -s
+  git push
+
+Add commits on top of the branch; never force-push it, never open a second
+pull request for the same work, and never push to a branch this hive did not
+author.
+
+When you pushed, write ONE line to the Outcome file and stop:
+
+  pushed <one line: what you changed and why it turns the checks green>
+
+Do not wait for or poll CI after the push: the hive settles the item itself
+and the checks re-run on the forge.
+
+When no push is coming, write ONE line to the Outcome file instead and stop:
+
+  not_writable <what is owed>     you cannot push to this head (no write
+                                  right, a protected branch, a fork you
+                                  cannot write): say what it still needs
+  no_work_needed <one-line why>   the red needs no push: the head is already
+                                  green, or the failure is external,
+                                  transient, or the base branch's own
+  blocked <owner/repo>#<n> <why>  it waits on that open issue or pull request
+  superseded <owner/repo>#<n>     its change already landed through that
+                                  MERGED pull request (same base branch);
+                                  check EVERY commit of the branch against
+                                  the base tip before saying so
+
+The hive withholds a head you reported not_writable, no_work_needed or blocked
+on until that head moves (a no_work_needed head also when its checks end
+differently), so write the reason for a reader who has not seen this turn.
+
+Hard rules:
+- Work ONLY this item. Do not list, filter or redirect the lane; the hive owns
+  prioritisation and another worker has the next item.
+- Never merge, never approve, never close the pull request, and never lift or
+  add a hold label: a held pull request is offered on purpose, because its red
+  can be repaired while its hold is a person's decision about merging.
+- Respect the target repository's own AGENTS.md / CLAUDE.md, commit sign-off
+  (git commit -s) and branch rules.
+- Do not invent evidence: if you cannot verify something, say so.
+
+Exit 0 once the outcome line is written (or your push is done); exit non-zero
+for a failed turn.
+PROMPT
+}
+
+# build_producer_prompt is the produce turn adapter for a cadence-lane role:
+# the hive handed this worker the role's due turn (clanker_cadence_lane.go),
+# and the turn is one bounded producer run of the role's own prompt template
+# — the same template and substitutions bin/producer-entrypoint.sh renders
+# (HIVE_SCANNER_PRODUCER_PROMPTS_DIR/<role>.md). The claim IS the turn: the
+# hive started the role's turn record at the claim, and the release ends it
+# with the issues this turn filed, so the one thing the agent reports is the
+# outcome line naming them.
+build_producer_prompt() { # <repo> <number> <title> <item-json> <lane-json>
+  local repo="$1" number="$2" title="$3" item="$4" lane_json="$5"
+  local cadence mode template focus
+  cadence="$(printf '%s' "$lane_json" | jq -r '.cadence.cadence // "unknown"' 2>/dev/null || true)"
+  mode="$(printf '%s' "$lane_json" | jq -r '.cadence.mode // "unknown"' 2>/dev/null || true)"
+  template="$PRODUCER_PROMPTS_DIR/$ROLE.md"
+  focus="${PRODUCER_REPOS%%,*}"
+  # One repository per turn, even coverage across runs: indexed by epoch
+  # minute so each turn lands on the next repository (the rotation
+  # bin/producer-entrypoint.sh uses).
+  if [[ -n "$PRODUCER_REPOS" ]]; then
+    local -a repos
+    IFS=',' read -r -a repos <<<"$PRODUCER_REPOS"
+    focus="${repos[$(( $(date -u +%s) / 60 % ${#repos[@]} ))]}"
+  fi
+  cat <<PROMPT
+You are the hive ${ROLE} running as a local Clanker worker.
+
+The hive handed you exactly one producer turn: the governor's cadence for
+${ROLE} (${cadence:-unknown} in ${mode:-unknown} mode) allows a turn to start
+now, and the claim this worker holds IS that turn. Work the turn's mandate
+and nothing else.
+
+Item: ${repo}#${number}
+Title: ${title:-turn due}
+Focus repository: ${focus:-none configured}
+Issue cap: ${PRODUCER_MAX_ISSUES}
+Outcome file: ${OUTCOME_FILE}
+
+$(if [[ -r "$template" ]]; then
+  sed -e "s|@@ROLE@@|$ROLE|g" \
+      -e "s|@@REPOS@@|$PRODUCER_REPOS|g" \
+      -e "s|@@REPO_OF_RUN@@|${focus:-none}|g" \
+      -e "s|@@MAX_ISSUES@@|$PRODUCER_MAX_ISSUES|g" \
+      -e "s|@@USERNAME@@|${CONTRIBUTOR_USERNAME:-${HIVE_CONTRIBUTOR_USERNAME:-unknown}}|g" \
+      -e "s|@@HIVE_URL@@|$HIVE_URL|g" \
+      "$template"
+else
+  echo "WARNING: no producer prompt template at $template; set HIVE_SCANNER_PRODUCER_PROMPTS_DIR. Run one bounded turn of the role's ordinary producer mandate for the focus repository, filing at most ${PRODUCER_MAX_ISSUES} issue(s)."
+fi)
+
+Hard rules:
+- This is ONE turn: file at most ${PRODUCER_MAX_ISSUES} issue(s), then stop.
+- Follow the target repository's own AGENTS.md / CLAUDE.md and issue rules.
+- Do not invent evidence: if you cannot verify something, say so.
+- Never write a /hive command, never add or remove labels, never close or
+  merge anything: the turn files issues under your own identity, nothing else.
+
+When the turn ends, write ONE line to the Outcome file and stop:
+
+  filed <owner/repo#n> [<owner/repo#n> ...]   every issue this turn filed
+  none                                        nothing to file this turn
+
+Exit 0 once the outcome line is written; exit non-zero for a failed turn.
+PROMPT
+}
+
 build_prompt() {
-  local repo="$1" number="$2" title="$3" url="$4" lane="$5" source="${6:-}" stage="${7:-}"
+  local repo="$1" number="$2" title="$3" url="$4" lane="$5" source="${6:-}" stage="${7:-}" lane_json="${8:-}"
   if [[ "$source" == "$ADJUDICATION_SOURCE" ]]; then
     build_adjudication_prompt "$repo" "$number" "$title"
+    return
+  fi
+  if [[ "$source" == "$CI_SOURCE" ]]; then
+    local item
+    item="$(printf '%s' "$lane_json" | jq -c --arg repo "$repo" --argjson number "$number" \
+      'first(.items[]? | select((.repo // "") == $repo and .number == $number)) // empty' 2>/dev/null || true)"
+    build_ci_prompt "$repo" "$number" "$title" "$item" "$lane_json"
+    return
+  fi
+  if [[ "$source" == "$TURN_SOURCE" ]]; then
+    local item
+    item="$(printf '%s' "$lane_json" | jq -c --arg repo "$repo" --argjson number "$number" \
+      'first(.items[]? | select((.repo // "") == $repo and .number == $number)) // empty' 2>/dev/null || true)"
+    build_producer_prompt "$repo" "$number" "$title" "$item" "$lane_json"
     return
   fi
   cat <<PROMPT
@@ -694,6 +1126,8 @@ Hard rules:
 - Deliver the change as a pull request from the contributor identity, signed off
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
+- Sign off only as the committer (git commit -s does that); never add a
+  Signed-off-by line for a model or a tool.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - When Source is rework_author_owned, the item is a pull request in rework
@@ -720,6 +1154,31 @@ Hard rules:
     what is still owed to the Outcome file named above and stop: the hive
     takes the item off the lane and asks the owner with that sentence, so it
     stops offering this head to workers that cannot act on it.
+- When Source is fix_ci or fix_review, the item is a pull request the fix
+  queue returned for repair — its own checks failed, or its reviewer asked
+  for changes — not an issue. The claim issues no credential and the hive
+  lends no key: push with your own login or not at all, and never open a
+  second pull request for the same work. (For these two sources this bullet
+  is the rule on pushing to a branch someone else opened: the fix queue's
+  own dispatch carries a fix to the pull request's existing head exactly
+  this way.)
+  - You may push when this identity can write the pull request's head
+    branch (a branch in the pull request's own repository, or a fork that
+    allows edits from maintainers). Then work on the EXISTING pull request:
+    check out its head, diagnose from the failing checks' logs or the
+    review asks, fix, test, and push to that pull request's own head branch
+    with git commit -s. Add commits on top of the branch; never force-push
+    it. When the pull request is another contributor's, sign off only the
+    commits you add and never squash, rebase or rewrite the author's
+    commits or their Signed-off-by lines. CI infrastructure failures
+    (runner shutdown or lost, cancelled run, timeout before any step ran)
+    are not yours to fix with a commit: never push an empty, no-op or
+    amend-only commit to restart CI.
+  - When you may not push (a fork this identity cannot write, no write
+    right), push nothing and open no pull request: write `not_writable` and
+    a short sentence naming what is still owed to the Outcome file named
+    above and stop. The hive hands the row to a worker or relay that can
+    push it, so write the sentence for a reader who has not seen this turn.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
@@ -773,13 +1232,49 @@ run_agent() {
   # renewer and releases the claim.
   #
   # AGENT_ENV is the pre-create cover check's environment for a claimed issue
-  # (prepare_cover_check); empty for every other item.
+  # (prepare_cover_check); empty for every other item. AGENT_SANDBOX_ENV is
+  # the sandbox's roots and build-cache redirects (resolve_agent_sandbox),
+  # present only when the default launch runs confined.
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
     env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
       "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt" &
+    agent_attribution_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
+    local -a launch_args=()
+    if [[ "$AGENT_SANDBOX" == "1" ]]; then
+      launch_args=(${AGENT_SANDBOX_ARGS[@]+"${AGENT_SANDBOX_ARGS[@]}"})
+      if [[ ${#AGENT_ATTRIBUTION_ARGS[@]} -gt 0 ]]; then
+        # One --settings flag, not two: fold the attribution keys into the
+        # sandbox settings JSON instead of passing a second --settings the
+        # CLI may not layer. Idempotent — the folded keys are constants.
+        local i merged
+        for ((i = 0; i < ${#launch_args[@]}; i++)); do
+          if [[ "${launch_args[$i]}" == "--settings" && $((i + 1)) -lt ${#launch_args[@]} ]]; then
+            if merged="$(jq -cn --argjson s "${launch_args[$((i + 1))]}" \
+              '$s * {attribution:{commit:"",pr:""},includeCoAuthoredBy:false}' 2>/dev/null)"; then
+              launch_args[$((i + 1))]="$merged"
+            fi
+          fi
+        done
+      fi
+    else
+      launch_args=(${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"})
+    fi
+    # The sandbox grants the agent cwd as a writable root; a sandboxed turn
+    # starts there (the same cd the relay's local-mode pane does), so
+    # relative paths and scratch files land inside the boundary. exec keeps
+    # $! the launched process itself, not a wrapper subshell.
+    if [[ "$AGENT_SANDBOX" == "1" && -n "${HIVE_AGENT_CWD:-}" ]]; then
+      ( cd "$HIVE_AGENT_CWD" && exec env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+        ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+        "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
+        ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" ) &
+    else
+      env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+        ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+        "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
+        ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" &
+    fi
   fi
   AGENT_PID=$!
   printf '%s\n' "$AGENT_PID" >"$AGENT_PID_FILE" 2>/dev/null || true
@@ -808,11 +1303,12 @@ stop_agent() {
 
 # read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
 # and sets TURN_OUTCOME (completed, superseded, no_work_needed, not_writable,
-# blocked or an adjudicator's verdict), TURN_OUTCOME_ARG (the superseding
-# pull request, the reason or the verdict's evidence) and, for a hand-off,
-# TURN_OUTCOME_STEP (its next step). Anything else in the file, including
-# `superseded` with nothing named, is an ordinary completed turn: the hub acts
-# only on an outcome it can check.
+# blocked, a CI turn's pushed, a producer turn's filed, or an adjudicator's
+# verdict), TURN_OUTCOME_ARG
+# (the superseding pull request, the reason or the verdict's evidence) and,
+# for a hand-off, TURN_OUTCOME_STEP (its next step). Anything else in the
+# file, including `superseded` with nothing named, is an ordinary completed
+# turn: the hub acts only on an outcome it can check.
 read_turn_outcome() {
   local line="" word rest
   TURN_OUTCOME="completed"
@@ -831,8 +1327,20 @@ read_turn_outcome() {
       TURN_OUTCOME="superseded"
       TURN_OUTCOME_ARG="${rest%% *}"
       ;;
+    # A CI fix turn that pushed: the evidence is the turn's own words; the
+    # release settles the item at the head the worker was handed.
+    pushed)
+      TURN_OUTCOME="pushed"
+      TURN_OUTCOME_ARG="$rest"
+      ;;
     no_work_needed|not_writable|blocked)
       TURN_OUTCOME="$word"
+      TURN_OUTCOME_ARG="$rest"
+      ;;
+    # A producer turn's report: the issues it filed ("none" is the plain
+    # completed turn the default already answers).
+    filed)
+      TURN_OUTCOME="filed"
       TURN_OUTCOME_ARG="$rest"
       ;;
     # An adjudicator's verdict. A verdict with no evidence, or a hand-off
@@ -908,21 +1416,57 @@ read_cover_outcome() {
   fi
 }
 
+# count_filed_turn verifies the refs a producer turn reported it filed and
+# sets FILED_COUNT / VERIFIED_COUNT. Verification is best effort, the same
+# inline GH_TOKEN form bin/producer-entrypoint.sh uses: an unreadable ref is
+# counted as filed but unverified, never a failed turn.
+count_filed_turn() { # <refs: one argument, space-separated owner/repo#n refs>
+  FILED_COUNT=0
+  VERIFIED_COUNT=0
+  local ref repo num
+  for ref in $1; do
+    [[ "$ref" == *"#"* ]] || continue
+    FILED_COUNT=$((FILED_COUNT + 1))
+    repo="${ref%#*}"
+    num="${ref#*#}"
+    if command -v gh >/dev/null 2>&1 && GH_TOKEN="$TOKEN" gh issue view "$num" --repo "$repo" --json url >/dev/null 2>&1; then
+      VERIFIED_COUNT=$((VERIFIED_COUNT + 1))
+    else
+      log "UNVERIFIED $ref (gh issue view failed)"
+    fi
+  done
+}
+
 release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
   local repo="$1" number="$2" outcome="$3" arg="${4:-}" step="${5:-}" verdict=0
+  local head="$CURRENT_HEAD"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
+  CURRENT_HEAD=""
   case "$outcome" in
-    superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
-    no_work_needed|not_writable|blocked) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" "" "" "$head" ;;
+    # A CI fix that pushed: released as an ordinary completed turn with the
+    # head_pushed reason and the head the worker was handed, so the hive
+    # settles the item (it is not re-offered while the checks re-run) and the
+    # settlement lifts when the head moves.
+    pushed) lane_claims_release "$repo" "$number" completed "" "head_pushed" "" "$head" ;;
+    no_work_needed|not_writable|blocked) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" "" "$head" ;;
     covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
+    # A producer turn: the claim was the turn, so the release ends it. The
+    # refs the agent reported are verified here and carried on the release
+    # (issues_filed / issues_verified), which the hive records on the role's
+    # turn record.
+    filed)
+      count_filed_turn "$arg"
+      lane_claims_release "$repo" "$number" completed "" "filed=$FILED_COUNT verified=$VERIFIED_COUNT" "" "" "$FILED_COUNT" "$VERIFIED_COUNT"
+      ;;
     # An adjudication verdict: the hive records it on the pull request before
     # it frees the claim.
     repair|de-escalate|recommend-close|hand-off)
       verdict=1
       lane_claims_release "$repo" "$number" "$outcome" "" "$arg" "$step"
       ;;
-    *) lane_claims_release "$repo" "$number" "$outcome" ;;
+    *) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
   esac
   if [[ "$verdict" == "1" && ( "$LANE_CLAIM_STATUS" == "already_ruled" || "$LANE_CLAIM_STATUS" == "item_gone" ) ]]; then
     # The head already has a verdict, or the pull request closed during the
@@ -1062,19 +1606,22 @@ one_cycle() {
     log "lane empty: 0 items offered; polling again in ${POLL_SEC}s"
     return 0
   fi
-  # The lane also carries the sources the websocket relay already serves
-  # (issue_lane and the fix-queue half of fix_ci/fix_review). Only this
-  # poll's lane-only sources (HIVE_SCANNER_REST_SOURCES, default rework,
-  # board-derived fixing rows and stale claims) are ours; the rest stay
-  # untouched here so the two channels never double-pull.
+  # The lane may carry sources this poll's allowlist
+  # (HIVE_SCANNER_REST_SOURCES; the scanner's default is every source
+  # wherever its turn is confined and the lane-only list where it is not —
+  # see resolve_agent_sandbox above) narrows out — issue work left to a
+  # websocket relay pool beside this worker. The hub's one-issue and
+  # one-fixer rules keep the two channels from double-pulling whatever the
+  # allowlist says.
   rows="$(lane_rows "$(lane_claims_order <<<"$lane")")"
   candidates="$(printf '%s' "$rows" | grep -c . 2>/dev/null || true)"
   [[ -n "$candidates" ]] || candidates=0
   if [[ "$candidates" == "0" ]]; then
-    # Nothing in this page belongs to this channel. Do not call it an empty
-    # lane: the lane does have work, it is just the websocket's.
+    # Nothing in this page belongs to this poll's allowlist. Do not call it
+    # an empty lane: the lane does have work, it is just not this worker's
+    # (a narrowed HIVE_SCANNER_REST_SOURCES or HIVE_SCANNER_REPOS).
     rm -f "$HELD_SEEN_FILE" "$HELD_SUMMARY_FILE" 2>/dev/null || true
-    log "lane offered $total item(s), none in the REST-only sources ($REST_SOURCES)${REPOS:+ and allowed repos ($REPOS)}; issue work stays on the websocket; polling again in ${POLL_SEC}s"
+    log "lane offered $total item(s), none in this worker's source allowlist ($REST_SOURCES)${REPOS:+ or allowed repos ($REPOS)}; polling again in ${POLL_SEC}s"
     return 0
   fi
 
@@ -1190,6 +1737,12 @@ one_cycle() {
 
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
+  # The head the item carried, read from the lane's own row for it: a CI item
+  # names the head its checks failed on, and the release keys the turn's
+  # report on that head. The claim answer's row is not trusted for it (an
+  # older hive answers none), the listing is.
+  CURRENT_HEAD="$(printf '%s' "$lane" | jq -r --arg repo "$chosen_repo" --argjson number "$chosen_number" \
+    'first(.items[]? | select((.repo // "") == $repo and .number == $number)) | .head_sha // ""' 2>/dev/null || true)"
   # The lease heartbeat: a third of the lifetime the hub granted when it is
   # the authority, else the local TTL's third. An explicit RENEW_SEC is
   # clamped to the hub's third, never left slower than the lease.
@@ -1197,12 +1750,26 @@ one_cycle() {
   renew_sec="$(lane_claims_heartbeat_sec "$RENEW_SEC" "$RENEW_SEC_EXPLICIT" "$hub_claimed" "$LANE_CLAIM_JSON")"
   log "claimed $chosen_repo#$chosen_number${chosen_title:+ ($chosen_title)} from lane '${chosen_lane:-scanner}' source '${chosen_source:-unknown}'; renewing every ${renew_sec}s"
 
+  # A produce turn needs its role's prompt template; without one the turn
+  # cannot run, the same refusal bin/producer-entrypoint.sh gives. The
+  # cadence clock restarted at the claim, so the retry waits for the next
+  # interval instead of firing every poll.
+  if [[ "$chosen_source" == "$TURN_SOURCE" && ! -r "$PRODUCER_PROMPTS_DIR/$ROLE.md" ]]; then
+    log "no producer prompt for $ROLE at $PRODUCER_PROMPTS_DIR/$ROLE.md (set HIVE_SCANNER_PRODUCER_PROMPTS_DIR); releasing the turn"
+    release_claim "$chosen_repo" "$chosen_number" failed "no producer prompt for $ROLE in $PRODUCER_PROMPTS_DIR"
+    return 0
+  fi
+
   # Announce the claimed item at once; the presence loop keeps it fresh and
   # clears it when the turn ends. This is the registration the reviewer farm
   # sends, so a scanner runner is listed in "All agents" even with no relay.
   local presence_kind="$PRESENCE_KIND_DEFAULT"
   if [[ "$chosen_source" == "$ADJUDICATION_SOURCE" ]]; then
     presence_kind="$PRESENCE_KIND_ADJUDICATION"
+  elif [[ "$chosen_source" == "$CI_SOURCE" ]]; then
+    presence_kind="$PRESENCE_KIND_CI"
+  elif [[ "$chosen_source" == "$TURN_SOURCE" ]]; then
+    presence_kind="$PRESENCE_KIND_TURN"
   fi
   presence_set_item "${ROLE}-${WORKER_ID}" "$chosen_repo" "$chosen_number" "$presence_kind"
   presence_beat "${ROLE}-${WORKER_ID}"
@@ -1214,7 +1781,7 @@ one_cycle() {
   rm -f "$OUTCOME_FILE" 2>/dev/null || true
   prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
   local turn_prompt
-  turn_prompt="$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")"
+  turn_prompt="$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage" "$lane")"
   if clanker_broker_enabled; then
     turn_prompt+=$'\n\n'"$(clanker_broker_scanner_prompt_note)"
   fi

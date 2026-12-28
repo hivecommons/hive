@@ -1,0 +1,1 @@
+- Splitting one finding into one child issue per repository works again: the relay no longer refuses a child as a duplicate because a child in another repository has the same title or file paths ([#27224](https://github.com/hivecommons/hive/issues/27224)).

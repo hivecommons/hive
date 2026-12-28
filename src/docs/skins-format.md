@@ -115,6 +115,7 @@ Per-surface (`spoke`, `hub`, `widget`) map of form-factor blocks. Form factors: 
 | `hide` | `[]string` | Section IDs to hide; cannot include `overview-section` (`SKIN-LAYOUT-003`) or always-visible items (`SKIN-LAYOUT-004`) |
 | `collapse` | `[]string` | Section IDs to start collapsed |
 | `only` | `bool` | If true, `order` is the complete list for this device |
+| `pin` | `[]string` | Section IDs the skin keeps on screen past the experience layer's level and tier matrix (role and feature gates unchanged); cannot repeat a section (`SKIN-LAYOUT-008`) or name one the same block hides (`SKIN-LAYOUT-009`) |
 | `spans` | `map[string]string` | Section → `full` / `half` / `third` (desktop, wide, tv only) |
 | `regions` | `map[string][]string` | Region (`main`, `aside`, `ticker`) → section IDs |
 | `widgets` | `map[string]Widget` | Widget key (e.g., `overview.kpis`) → widget choice |

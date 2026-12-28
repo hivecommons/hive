@@ -42,6 +42,17 @@
 #     scans). Taking v6's side of their conflicts reset those adaptations on
 #     every sync, and they had to be re-applied by hand four times (#25247).
 #     v6's changes outside the conflicting hunks still merge.
+#   - changelog.d/** is v7's release-notes backlog, not v6 content to reset:
+#     v6's releases consume fragments (compile them into CHANGELOG.md and
+#     delete them) while v7 has not compiled them yet, so the forward-merge
+#     carries v6's deletion and v7 silently loses notes it still owes — the
+#     docs-currency review of #26961 found exactly that, and e4ca0342ce
+#     restored thirteen fragments by hand. Every fragment v7's tree still
+#     carries is kept (and restored when the merge deleted it); v7's own
+#     releases compile them and drop them then. A fragment v7's release
+#     already consumed is allowed to stay deleted even while v6 still has it.
+#     A fragment v6 both added and released between two syncs never existed
+#     on v7, so it is restored from v6's history instead (#27408).
 #
 # Every other conflicted file takes v6's side. That discards v7's side, which
 # is only ever v6's older content plus the rewrite above; the rewrite below
@@ -256,15 +267,52 @@ if [ -e "${RETIRED_DIR}" ] || [ -n "$(git ls-files -- "${RETIRED_DIR}")" ]; then
 fi
 git rm -q -f --ignore-unmatch -- "${RETIRED_WORKFLOW}" 2>/dev/null || true
 
+# v6's releases consume changelog.d fragments (compile them into CHANGELOG.md
+# and delete them) while v7 has not compiled them yet, so the forward-merge
+# carries v6's deletion and v7 silently loses release notes it still owes
+# (the docs-currency review of #26961; e4ca0342ce restored thirteen fragments
+# by hand after exactly that). Keep every fragment v7's tree still carries:
+# v7's own releases compile them and drop them then. HEAD is still v7's
+# pre-merge tip here, so this restores the fragment byte-identical.
+while IFS="$(printf '\t')" read -r status path rest; do
+  [ "${status}" = D ] || continue
+  case "${path}" in
+    changelog.d/*) git checkout HEAD -- "${path}" ;;
+  esac
+done <<<"$(git diff --name-status HEAD -- changelog.d/)"
+
+# A fragment v6 added and released since the last sync never reached v7, so
+# HEAD has no copy to restore. Take the text v6 released from the parent of
+# the first-parent commit that deleted it. Only a deletion that also changed
+# CHANGELOG.md is a release (a revert drops the note for good), and a path
+# v7's own history already touched is v7's to keep or release.
+while IFS= read -r path; do
+  [ -n "${path}" ] || continue
+  case "${path}" in
+    changelog.d/*.md) ;;
+    *) continue ;;
+  esac
+  [ ! -e "${path}" ] || continue
+  ! git cat-file -e "${theirs}:${path}" 2>/dev/null || continue
+  [ -z "$(git log -1 --format=%H "${base}..HEAD" -- "${path}")" ] || continue
+  released="$(git log -1 --first-parent -m --diff-filter=D --format=%H \
+    "${base}..${theirs}" -- "${path}")"
+  [ -n "${released}" ] || continue
+  ! git diff --quiet "${released}^1" "${released}" -- CHANGELOG.md || continue
+  git checkout "${released}^1" -- "${path}"
+done <<<"$(git log --first-parent -m --diff-filter=D --name-only --format= \
+  "${base}..${theirs}" -- changelog.d/ | sort -u)"
+
 # --- 2. Pin everything the merge touched back to v6's content --------------
 #
 # A 3-way merge can combine two sides into content neither has (two v6-origin
 # additions at different offsets, for example). v7's tree is v6's tree, so any
 # path that is not a Crux-specific file goes back to exactly v6's version. A
 # path that exists only on v7 is content the resolver cannot re-apply, so it
-# refuses unless it is Crux documentation. v7-owned paths (V7_KEEP, or the
-# Crux-naming non-Go files) keep the merge result instead: their v7 side is
-# the adaptation itself, not something the rewrite can re-apply.
+# refuses unless it is Crux documentation or a changelog.d fragment v7 still
+# owes a release note for. v7-owned paths (V7_KEEP, or the Crux-naming non-Go
+# files) keep the merge result instead: their v7 side is the adaptation
+# itself, not something the rewrite can re-apply.
 
 reset_paths=()
 while IFS="$(printf '\t')" read -r status path rest; do
@@ -272,6 +320,11 @@ while IFS="$(printf '\t')" read -r status path rest; do
   case "${status}" in
     A)
       v7_owned "${path}" && continue
+      # A changelog.d fragment is v7's release-notes backlog, restored above
+      # or carried from a hand restore (#26961); keep it, do not refuse it.
+      case "${path}" in
+        changelog.d/*) continue ;;
+      esac
       # v7 added a file v6 does not have. That is v7-only content the resolver
       # cannot re-apply, so refuse instead of deleting it.
       die "v7-only addition outside the Crux externalization: ${path}"
@@ -415,7 +468,11 @@ while IFS="$(printf '\t')" read -r status path rest; do
   case "${status}" in
     D)
       case "${path}" in
-        "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}"|"${RETIRED_RATCHET}") ;;
+        # A fragment v7's own release already consumed while v6 still carries
+        # it: the deletion is the release mechanism working, not content loss
+        # (v7's CHANGELOG.md has the note).
+        "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}"|"${RETIRED_RATCHET}"|\
+        changelog.d/*) ;;
         *) unexpected="${unexpected}${status} ${path}"$'\n' ;;
       esac
       ;;
@@ -423,6 +480,7 @@ while IFS="$(printf '\t')" read -r status path rest; do
       v7_owned "${path}" && continue
       case "${path}" in
         *.go) ;;
+        changelog.d/*) ;;
         "${GO_MOD}"|"src/go.sum"|"${GO_WORK}"|"src/go.work.sum"|\
         "${ALLOWLIST}"|"${RELEASE_LINES}"|"${GOVERNANCE}"|"${V2_TESTS}") ;;
         *) unexpected="${unexpected}${status} ${path}"$'\n' ;;

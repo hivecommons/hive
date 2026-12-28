@@ -49,6 +49,10 @@ type LaneMergeRequest struct {
 	// sweeps list open PRs only, so no path calls in for such a front again.
 	// The lane never merges, enqueues or writes to GitHub here.
 	ReleaseGoneFronts bool
+	// ReadFront asks the lane which pull request holds the front of Repo and
+	// Branch (Number unset); the answer is LaneMergeResult.FrontPR. The lane
+	// changes nothing and does not call GitHub.
+	ReadFront bool
 }
 
 // LaneMergeResult is what the lane did. Reason is set for every no-merge.
@@ -61,6 +65,9 @@ type LaneMergeResult struct {
 	// MergeError preserves the merge API failure while the lane holds the front.
 	// Callers may use it to surface permission failures requiring human action.
 	MergeError error
+	// FrontPR answers a ReadFront request: the pull request at the front of
+	// the lane, 0 when the lane is empty.
+	FrontPR int
 }
 
 // Merged reports whether the lane merged the pull request.

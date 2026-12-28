@@ -292,6 +292,10 @@
       const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
       const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
       _stageTrackerViewSig = viewSig;
+      // A view change is the viewer's own: the pin holds rows across data
+      // refreshes only, and must not chase a row to wherever a new sort or
+      // filter put it.
+      if (viewChanged && typeof hamViewPinDrop === 'function') hamViewPinDrop();
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};

@@ -1,0 +1,1 @@
+- The admin MCP's `stage_tracker_read` takes every sort of the Activity Monitor and its Group menu, so anything the monitor can show can also be asked over MCP ([#27195](https://github.com/hivecommons/hive/issues/27195)).

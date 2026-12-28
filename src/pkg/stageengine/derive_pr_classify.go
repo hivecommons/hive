@@ -348,7 +348,10 @@ var stageNeedsHumanReasons = map[string]bool{
 	autoMergeReasonSentinelDecision:   true,
 	autoMergeReasonIntentUnauthorized: true, autoMergeReasonIntentEvidence: true,
 	autoMergeReasonWorkflowPermission: true, autoMergeReasonForkWorkflowUpdate: true,
-	"approval-desk-withheld": true, "author-permission-missing": true, "fork-non-member": true,
+	// GitHub shows an older commit than the branch has. No retry cures it:
+	// a person closes and reopens the pull request.
+	prstage.AutoMergeReasonHeadOutOfSync: true,
+	"approval-desk-withheld":             true, "author-permission-missing": true, "fork-non-member": true,
 	"label:needs-human": true, "exempt-label": true,
 	autoMergeReasonNoAppBotLogin: true, "self-authorization-hold-released": true,
 	// GitHub refused the merge for a reason no retry cures: branch
@@ -530,11 +533,16 @@ func forkWorkflowUpdateHeldAtAuthor(o stageObservation, pass *PRPassFacts) bool 
 // (070 / 071 / 072). A fork-workflow-update 085 park whose branch update is
 // all an agent author owes (forkWorkflowUpdateToAuthor) goes to its fixing
 // stage (072) under that reason; pass (nil reads as empty) carries what the
-// pass read beside the kind. Every other opinion is returned unchanged.
+// pass read beside the kind. A contributor's draft has no stage until the
+// takeover clock runs out on it (pass.DraftTakeover); then it reads 072, where
+// the adoption acts. Every other opinion is returned unchanged.
 func SplitByAuthorKind(verdict stageVerdict, obs stageObservation, pass *PRPassFacts) stageVerdict {
 	if verdict.Stage == stagelabels.NeedsAuthor || verdict.Stage == stagelabels.ReturnedToContributor {
 		verdict.Stage = FixingStage(obs)
 		return verdict
+	}
+	if !verdict.Terminal && verdict.Stage == stagelabels.None && obs.Reason == "draft" && pass != nil && pass.DraftTakeover {
+		return stageVerdict{Stage: stagelabels.ReturnedToContributor, Rank: stageRankOwned, Reason: stagelabels.LaneReasonDraftIdle}
 	}
 	if verdict.Terminal || verdict.Stage != stagelabels.NeedsDecision || verdict.Reason != "" || !forkWorkflowUpdateToAuthor(obs, pass) {
 		return verdict

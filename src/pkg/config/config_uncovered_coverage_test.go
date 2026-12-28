@@ -613,6 +613,15 @@ func TestValidateTools(t *testing.T) {
 		{"rule invalid action", &ToolsConfig{Rules: []ToolRule{{Pattern: "foo", Action: "maybe"}}}, true},
 		{"rule valid allow", &ToolsConfig{Rules: []ToolRule{{Pattern: "foo", Action: "allow"}}}, false},
 		{"rule valid deny", &ToolsConfig{Rules: []ToolRule{{Pattern: "foo", Action: "deny"}}}, false},
+		{"allow valid names", &ToolsConfig{Allow: []string{"Read", "Edit", "Bash", "Grep", "WebFetch"}}, false},
+		{"allow empty entry", &ToolsConfig{Allow: []string{"Read", "  "}}, true},
+		{"allow mcp tool rejected", &ToolsConfig{Allow: []string{"mcp__github__get_issue"}}, true},
+		{"allow rule pattern rejected", &ToolsConfig{Allow: []string{"Bash(git status:*)"}}, true},
+		{"allow default rejected", &ToolsConfig{Allow: []string{"default"}}, true},
+		{"allow default case variant rejected", &ToolsConfig{Allow: []string{"Read", "Default"}}, true},
+		{"allow default upper rejected", &ToolsConfig{Allow: []string{"DEFAULT"}}, true},
+		{"allow non-identifier rejected", &ToolsConfig{Allow: []string{"Read; rm -rf"}}, true},
+		{"allow with preset and rules valid", &ToolsConfig{Preset: "advisory", Allow: []string{"Read"}, Rules: []ToolRule{{Pattern: "mcp__github__delete_*", Action: "deny"}}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

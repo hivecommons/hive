@@ -239,18 +239,18 @@ assert.deepEqual(agentTileReplicaInfo({ name: 'other', replicaBase: 'adjudicator
 for (const [kind, render] of [['navbar', agentNavbarTileHtml], ['collapsed', agentCollapsedTileHtml]]) {
   const copy = render(replica, now, {});
   assert.ok(copy.includes('<span class="agent-tile-name agent-tile-name--replica"><span class="agent-tile-name-base">adjudicator</span><span class="agent-tile-replica">·2</span></span>'), kind + ' replica name: ' + copy);
-  assert.ok(copy.includes('title="adjudicator · replica 2 of 2 '), kind + ' replica title: ' + copy);
-  assert.ok(copy.includes('aria-label="adjudicator · replica 2 of 2 '), kind + ' replica aria-label: ' + copy);
+  assert.ok(copy.includes('title="adjudicator · replica 2 of 2\n'), kind + ' replica title: ' + copy);
+  assert.ok(copy.includes('aria-label="adjudicator · replica 2 of 2\n'), kind + ' replica aria-label: ' + copy);
 
   const reviewHead = render(head, now, {});
   assert.ok(reviewHead.includes('<span class="agent-tile-name-base">reviewer</span><span class="agent-tile-replica">·fast-1</span>'), kind + ' review head name: ' + reviewHead);
-  assert.ok(reviewHead.includes('title="reviewer · fast-1 '), kind + ' review head title: ' + reviewHead);
+  assert.ok(reviewHead.includes('title="reviewer · fast-1\n'), kind + ' review head title: ' + reviewHead);
 
   for (const [agent, name] of [[base, 'adjudicator'], [solo, 'reviewer']]) {
     const plain = render(agent, now, {});
     assert.ok(plain.includes('<span class="agent-tile-name">' + name + '</span>'), kind + ' plain name: ' + plain);
-    assert.ok(plain.includes('title="' + name + ' '), kind + ' plain title: ' + plain);
-    assert.ok(plain.includes('aria-label="' + name + ' '), kind + ' plain aria-label: ' + plain);
+    assert.ok(plain.includes('title="' + name + '\n'), kind + ' plain title: ' + plain);
+    assert.ok(plain.includes('aria-label="' + name + '\n'), kind + ' plain aria-label: ' + plain);
     assert.ok(!plain.includes('replica'), kind + ' plain tile must carry no replica marker: ' + plain);
     assert.ok(!plain.includes('·'), kind + ' plain tile must carry no marker dot: ' + plain);
   }

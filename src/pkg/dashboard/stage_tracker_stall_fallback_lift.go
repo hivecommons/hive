@@ -143,7 +143,7 @@ func (s *Server) liftStallFallbackNeedsHuman(ctx context.Context, it StageTracke
 		return false
 	}
 	s.stageStoreOrShared().NoteStallFallback(stagelabels.Key(it.Repo, it.Number), rec.StallReason, rec.StallHead,
-		stagelabels.StallActionNeedsHumanLifted, rec.StallCycles, rec.StallAt)
+		stagelabels.StallActionNeedsHumanLifted, "", rec.StallCycles, rec.StallAt)
 	actor := s.delegateHiveID()
 	if s.audit != nil {
 		s.audit.LogRecord(actor, auditStallFallbackLift, auditDetail(

@@ -501,7 +501,7 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 		if !ai.Record.EnteredAt.IsZero() {
 			pr.Since = ai.Record.EnteredAt.UTC().Format(time.RFC3339)
 		}
-		if stale && ai.Record.NudgeCount > 0 {
+		if stale && ai.Record.TakeoverClock().Started {
 			pr.State = FleetReworkStateAdopting
 		}
 		pending[ai.Key] = pr

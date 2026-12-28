@@ -322,6 +322,40 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 	return canPush, true
 }
 
+// fixQueueRowClaimableBy reports whether login, a REST lane worker's verified
+// identity, may be handed fix-queue row repo#number: it re-reads, for that
+// login alone, the dispatch restrictions takeableFixes enforces when the
+// relay path serves the same row. A login the hub push-held from the
+// repository or the pull request is refused, and so is a login that cannot
+// push the branch with its own credential: the claim lends no key, so a REST
+// claim is always an own-login push or nothing (a relay may still be lent a
+// key where hub.contribute_fix_lent_push allows it; the nil connection here
+// makes fixTakeFor answer own-or-no). An empty login — no verified identity
+// to check for — refuses nothing, exactly as hiveAuthoredReworkPushRefusal
+// does. The read may reach GitHub; it runs before the claim's exclusion lock.
+func (h *ContributeWSHub) fixQueueRowClaimableBy(ctx context.Context, login, repo string, number int) bool {
+	if h == nil || strings.TrimSpace(login) == "" {
+		return true
+	}
+	repo = h.canonicalRepoKey(strings.TrimSpace(repo))
+	now := time.Now()
+	if _, isHeld := h.contributorRepoPushHeldLogin(login, repo, now); isHeld {
+		// The worker's login is push-held from this repository; another
+		// worker's or a relay's may still push the fix.
+		return false
+	}
+	if _, isHeld := h.contributorPushHeldLogin(login, repo, number, now); isHeld {
+		return false
+	}
+	author := ""
+	if rec, ok := h.stageStoreOrShared().Get(fixqueue.Key(repo, number)); ok {
+		author = rec.Author
+	}
+	ctx, cancel := context.WithTimeout(ctx, fixPRStateTimeout)
+	defer cancel()
+	return h.fixTakeFor(ctx, nil, login, repo, number, author) != fixTakeNo
+}
+
 // takeableFixes returns how target's relay may take each queued PR, keyed by
 // fixqueue.Item.Key(); a PR it may not take is absent. The rules, in order:
 //
@@ -343,12 +377,20 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
 // access caches make that cheap.
 func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []fixqueue.Item) map[string]fixTake {
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
+	return h.takeableFixesCtx(ctx, target, items)
+}
+
+// takeableFixesCtx is takeableFixes under the caller's deadline: the rework
+// across-roles probe asks it once per idle preferred relay, so one shared
+// deadline keeps a slow forge from stretching a dispatch pass by as many
+// budgets as there are relays.
+func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *ContributorConnection, items []fixqueue.Item) map[string]fixTake {
 	if target == nil || target.profile == nil || len(items) == 0 {
 		return nil
 	}
 	login := target.profile.GitHubUsername
-	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
-	defer cancel()
 	now := time.Now()
 	var takeable map[string]fixTake
 	take := func(key string, t fixTake) {
@@ -395,7 +437,13 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
 			author = rec.Author
 		}
-		if t := h.fixTakeFor(ctx, target, login, repo, it.Number, author); t != fixTakeNo {
+		t := h.fixTakeFor(ctx, target, login, repo, it.Number, author)
+		if t == fixTakeLent && it.Cause.Signature == finishDraftReason {
+			// A lent key pushes the branch and nothing else: the worker could
+			// neither mark the draft ready nor close it.
+			continue
+		}
+		if t != fixTakeNo {
 			take(it.Key(), t)
 		}
 	}

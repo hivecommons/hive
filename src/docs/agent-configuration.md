@@ -481,6 +481,7 @@ Three optional blocks replace hardcoded behavior with declarations:
       - type: kick               # kick is the only supported type (see below)
     tools:                       # tool permissions. Omit = the mode field governs.
       preset: issues-only        # advisory | issues-only | issues-prs | full
+      allow: [Read, Edit, Bash, Grep, Glob]  # built-in tool allowlist (see below)
       rules:                     # per-tool allow/deny overrides on top of the preset
         - pattern: "mcp__github__create_issue"
           action: allow
@@ -498,6 +499,17 @@ Three optional blocks replace hardcoded behavior with declarations:
 ```
 
 Presets map onto modes (`advisory` denies issue and PR creation, `issues-only` denies PRs, `issues-prs` and `full` deny nothing), and an explicit `allow` rule overrides a preset `deny`.
+
+#### Built-in tool allowlist (`tools.allow`)
+
+`tools.allow` is the launch-side allowlist ([#26696](https://github.com/hivecommons/hive/issues/26696)): when it is set, the agent's CLI starts with **only** the built-in tools it names, and every built-in tool it does not name is absent from the session. An agent whose list leaves out `WebFetch`, `Write` or `Task` cannot fetch a web page, write a file or spawn a subagent, whatever its policy file says it may — a list that keeps `Bash` can still run commands (see the caveat below).
+
+- **Claude backend only** (and the inference backends that launch through it): the list is passed to the CLI as `--tools`, a removal that still holds under `--dangerously-skip-permissions` — allow rules in a settings file would not. Other backends (copilot, codex, agy, …) have no equivalent flag and ignore the list.
+- **Fail-closed by construction.** A name the CLI does not know is never enabled, so a typo narrows the agent instead of widening it. Config validation still rejects entries that would silently mean something else: `mcp__…` names (MCP tools are not governed by `--tools` — use `tools.rules` or `connections`), rule patterns like `Bash(git status:*)` (those belong in `tools.rules`), and `default` (which would restore the CLI's full default set; omit `allow` for that).
+- **Empty or omitted** keeps the CLI's default tool set. Nothing changes for existing configurations.
+- An allowlist composes with `preset` and `rules`: the preset and deny rules still govern the tools that remain.
+
+What an allowlist cannot do on its own: it removes tools, but a remaining `Bash` can still run any command, including a `gh api` the policy text forbids. Hold a lane to its kick on the GitHub side with [`read_surface.block_issue_listing`](policy-enforcement.md#blocking-issue-listing-for-a-lane), [`read_surface.block_pr_listing`](policy-enforcement.md#blocking-pull-request-listing-for-a-lane) and [`write_surface.enforce`](github-write-surface.md#enforcing-the-write-surface); see [policy-enforcement.md](policy-enforcement.md) for which policy rules the runtime enforces and which are advice.
 
 #### MCP connections
 
@@ -1223,7 +1235,7 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
 
-The class also decides what a contributor relay holding the role is handed. A relay whose role is `produces` and has no work lane (for example `redteam` or `strategist`; see the lane column in [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md)) is never given issue or pull request fix work, pulled or pushed: its turns come from its own cadence, so a request for work is answered at once with `task_unavailable`, reason `agent_role_no_work_lane` and a message beginning "nothing due". To let such a role take fix work, set `agents.<name>.queue_effect: resolves`; it is then no longer a producer and is offered fixes like any other relay ([#26207](https://github.com/hivecommons/hive/issues/26207)). Such a relay is idle in the coverage sense: after the two-minute window described under `contributor_first` below it stops covering its role, so its presence alone never withholds the resident agent's kicks. A role that is not a producer but still gets `agent_role_no_work_lane` — the selector refuses a lane to any role whose work is not issues, for example `ci-maintainer` — is answered by that refusal instead and counts as idle the same way.
+The class also decides what a contributor relay holding the role is handed. A relay whose role is `produces` and has no item lane to claim from (for example `redteam` or `strategist`, whose lane is the cadence lane: its one item is the role's due turn, which a lane worker claims, never the websocket selector; see the lane column in [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md)) is never given issue or pull request fix work, pulled or pushed: its turns come from its own cadence, so a request for work is answered at once with `task_unavailable`, reason `agent_role_no_work_lane` and a message beginning "nothing due". To let such a role take fix work, set `agents.<name>.queue_effect: resolves`; it is then no longer a producer and is offered fixes like any other relay ([#26207](https://github.com/hivecommons/hive/issues/26207)). Such a relay is idle in the coverage sense: after the two-minute window described under `contributor_first` below it stops covering its role, so its presence alone never withholds the resident agent's kicks. A role that is not a producer but still gets `agent_role_no_work_lane` — the selector refuses a lane to any role whose work is not issues, for example `ci-maintainer` — is answered by that refusal instead and counts as idle the same way.
 
 A mode can then set cadences for a whole category in one line with `policies`:
 

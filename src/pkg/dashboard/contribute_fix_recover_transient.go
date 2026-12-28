@@ -25,7 +25,7 @@ func (h *ContributeWSHub) reworkNeedsOnlyRerun(repo string, number int, rec stag
 			if pr.Number != number || !strings.EqualFold(h.canonicalRepoKey(pr.Repo), want) {
 				continue
 			}
-			return pr.TransientCITriaged && (rec.NudgeHead == "" || strings.EqualFold(rec.NudgeHead, pr.HeadSHA))
+			return pr.TransientCITriaged && (rec.TakeoverClock().Head == "" || strings.EqualFold(rec.TakeoverClock().Head, pr.HeadSHA))
 		}
 	}
 	return false

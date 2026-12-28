@@ -288,6 +288,11 @@ type clankerRoleWorkItem struct {
 	RebaseOnly bool `json:"rebase_only,omitempty"`
 	// CIOnly is the same for its red checks alone (hub.simple_parked_fix).
 	CIOnly bool `json:"ci_only,omitempty"`
+	// FinishDraft marks the hive's own draft that nothing has moved for
+	// hub.pr_wait_own_draft_idle: the job is to finish it and mark it ready,
+	// or to close it when its work is already merged; the title starts with
+	// the ask (hivecommons/hive#27329).
+	FinishDraft bool `json:"finish_draft,omitempty"`
 	// residentFixer marks a row whose claimed_by is the hive's resident
 	// fixer (markResidentFixerHolders), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.
@@ -395,6 +400,12 @@ type clankerRoleWorkResponse struct {
 	// (hivecommons/hive#26131).
 	Refusal string             `json:"refusal,omitempty"`
 	Drain   *producerDrainInfo `json:"drain,omitempty"`
+	// Cadence is the governor's decision for the role, present on the
+	// cadence lane (clanker_cadence_lane.go): its effective cadence in the
+	// current mode, whether a turn is due, when the next one is, and the
+	// role's last turn. The lane's Refusal names the same decision's code
+	// while it holds the role.
+	Cadence *roleCadenceInfo `json:"cadence,omitempty"`
 	// Snapshot staleness, set on the CI lane, which is served from the last
 	// stored enumeration rather than a live forge read.
 	clankerLaneSnapshotMeta
@@ -429,7 +440,11 @@ type clankerRoleClaimRequest struct {
 	// capacity bounds one instance. Optional: a caller that sends none keeps
 	// today's one-holder-per-login behaviour.
 	Instance string `json:"instance,omitempty"`
-	Outcome  string `json:"outcome,omitempty"`
+	// Model is the model the worker runs, on a claim: its place in
+	// hub.contribute_model_preference. Optional; without it the worker comes
+	// after every listed model. It admits and rejects nobody.
+	Model   string `json:"model,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
 	// Reason is the releasing relay's own account of how the task ended, on a
 	// release: "head_pushed" when the agent pushed a head, "no_head" when it
 	// finished without one, or any short free-form note. It is recorded, and
@@ -447,6 +462,12 @@ type clankerRoleClaimRequest struct {
 	// whose outcome is "superseded" (clanker_lane_no_work.go). The hive
 	// verifies it; it never closes on this field alone.
 	SupersededBy string `json:"superseded_by,omitempty"`
+	// IssuesFiled / IssuesVerified are the cadence lane's turn accounting
+	// (clanker_cadence_lane.go): how many issues the released turn filed and
+	// verified, recorded on the role's turn record. Every other lane ignores
+	// them.
+	IssuesFiled    int `json:"issues_filed,omitempty"`
+	IssuesVerified int `json:"issues_verified,omitempty"`
 }
 
 // clankerLaneClaimStore is the per-server in-memory claim registry. One item
@@ -1102,8 +1123,12 @@ func (st *clankerLaneClaimStore) Release(role, repo string, number int, holder s
 // moves or the settle window lapses, the lane does not offer it again. That is
 // the "CI takes over" half of the contract — the item belongs to CI/review
 // from the push to the next failure, not back to the relay that just pushed.
-// A release with no head (or an unrecognised reason) is recorded but never
-// settled, so the work is offered again on the next poll.
+// A release with no head, an unrecognised reason, or a word that says no push
+// is coming (clankerLaneReleaseSaysNoPush) is recorded but never settled, so
+// the work is offered again on the next poll — a nothing-to-push report is a
+// withhold the lane names and lifts on new information about the head
+// (clanker_lane_no_work.go), not a settlement, which would drop the row
+// silently.
 //
 // The last result reports whether the release was recorded and whether it
 // settled the item.
@@ -1133,9 +1158,17 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	delete(st.deadHolders, key)
 	headSHA = strings.TrimSpace(headSHA)
 	reason = strings.TrimSpace(reason)
-	// not_writable says the worker pushed nothing, whatever head_sha a client
-	// sends beside it: it never settles (hivecommons/hive#25999 review).
-	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown && reason != clankerLaneReleaseNotWritable)
+	// Any nothing-to-push word says the worker pushed nothing, whatever
+	// head_sha a client sends beside it: it never settles
+	// (hivecommons/hive#25999 review, which ruled not_writable; the same holds
+	// for the outcome words the lane worker releases beside a head —
+	// no_work_needed, superseded and blocked all describe a turn that ended
+	// without a push, and a superseded report the forge check refuses must
+	// stay on offer, not vanish for a settle window). The word is read from
+	// the outcome as well as the reason, because the lane worker releases
+	// these as the outcome with its sentence as the reason, and the head
+	// beside them keys the nothing-to-push record, not a settlement.
+	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && !clankerLaneReleaseSaysNoPush(reason) && !clankerLaneReleaseSaysNoPush(outcome))
 	if settled {
 		if st.settled == nil {
 			st.settled = map[string]clankerLaneSettlement{}
@@ -1156,6 +1189,26 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	})
 	st.persistLocked()
 	return "released", nil, settled
+}
+
+// clankerLaneReleaseSaysNoPush reports whether word is a spelling that says no
+// push is coming: the relay's three reasons (the turn ended without a head,
+// the forge could not be read to say, the branch cannot be written) and the
+// lane worker's four outcome words (not_writable, no_work_needed, superseded,
+// blocked). The worker's not_writable is spelled exactly like the relay's
+// branch-cannot-be-written reason (clankerLaneReleaseNotWritable), so that one
+// case covers both fields. Whichever field of a release carries one, the head
+// beside it belongs to a nothing-to-push record — a withhold the lane names
+// and lifts on new information about the head — never to a settlement, which
+// drops the row from the lane with no reason shown until the settle window
+// lapses.
+func clankerLaneReleaseSaysNoPush(word string) bool {
+	switch strings.TrimSpace(word) {
+	case clankerLaneReleaseNoHead, clankerLaneReleaseHeadUnknown, clankerLaneReleaseNotWritable,
+		clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeSuperseded, clankerLaneOutcomeBlocked:
+		return true
+	}
+	return false
 }
 
 // recordReleaseLocked appends one release record, keeping the newest
@@ -1808,10 +1861,20 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.Total = resp.LaneTotal
 		resp.ActionableTotal = resp.LaneTotal
 	case clankerLaneCIQueue:
-		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
-		resp.LaneTotal = resp.Total
-		resp.OfferableTotal = resp.Total
-		resp.ActionableTotal = resp.Total
+		var withheld []clankerRoleWorkWithheld
+		resp.Items, withheld, resp.OfferableTotal, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
+		resp.Withheld = withheld
+		resp.LaneTotal = resp.OfferableTotal + len(withheld)
+		resp.Total = resp.LaneTotal
+		resp.ActionableTotal = resp.LaneTotal
+	case clankerLaneCadence:
+		// "Turn due" as a lane item (clanker_cadence_lane.go): one item
+		// while the governor's cadence allows a turn to start, zero while
+		// it holds the role, and the decision carried either way. Drain
+		// mode was decided before this switch and wins, exactly as for
+		// every other lane.
+		s.serveCadenceLane(w, &resp)
+		return
 	case clankerLaneIssues:
 		// Served from the role's shared snapshot (clanker_lane_snapshot.go):
 		// the lane is built at most once per clankerLaneSnapshotTTL, not once
@@ -1836,7 +1899,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// what makes its contributor count in the round-robin. `sources`
 		// names the lane sources it takes (default: all of them).
 		q := r.URL.Query()
-		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), time.Now())
+		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), q.Get("model"), time.Now())
 	}
 	jsonResponse(w, resp)
 }
@@ -2006,6 +2069,20 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 			continue
 		}
 		queued[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)] = true
+		if it.Cause.Signature == authorDirectionReason {
+			// The author's recorded direction waits for the author's own
+			// relay or worker (contribute_author_direction.go): the relay
+			// dispatch path refuses it to every other login
+			// (takeableFixes), so the lane withholds it from workers the
+			// same way instead of offering a row the claim refuses. The
+			// author's own claim still lands (claimInFixQueueLane).
+			withheld = append(withheld, clankerWithheldRow(AdmissionWithheldItem{
+				Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL,
+				Reason:    withheldReasonAuthorDirection,
+				ClaimedBy: it.Owner,
+			}))
+			continue
+		}
 		if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.HeadSHA, it.Title, it.URL); held {
 			// A fixer already found nothing to push on this head
 			// (hivecommons/hive#25979): named, not offered again.
@@ -2495,9 +2572,10 @@ func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role stri
 // login is the verified caller. The reviewer lane's admission depends on it
 // (a reviewer is not offered its own PR, or a repository its verdict grant
 // does not cover), so the claim must be decided for the same caller the
-// listing was. withheld names the reviewer lane's reason when the item is in
-// the queue but withheld from this caller; it is empty for an item that is
-// simply not there, and for every other lane.
+// listing was. withheld names the lane's reason when the item is there but
+// withheld: the reviewer lane's code for this caller, the CI lane's
+// nothing-to-push code, or an author-owned rework row's. It is empty for an
+// item that is simply not there.
 //
 // known is false when the lane could not be READ rather than read as empty:
 // there is no status snapshot yet, the rework tracker build failed, or the
@@ -2521,12 +2599,19 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		// The CI queue is read from the stored enumeration (the same
 		// snapshot the gone decision's first half already judged), so an
 		// empty answer here is a positive one.
-		canonicalRepo, inLane = s.claimInCIQueueLane(repo, number)
-		return canonicalRepo, "", inLane, true, nil
+		canonicalRepo, withheld, inLane = s.claimInCIQueueLane(repo, number)
+		return canonicalRepo, withheld, inLane, true, nil
 	case clankerLaneAdjudication:
 		return s.claimInAdjudicationLane(repo, number, time.Now())
+	case clankerLaneCadence:
+		// The cadence lane's one item is the role's due turn
+		// (clanker_cadence_lane.go): in the lane while a turn is due or a
+		// live claim holds it, which is also what keeps the gone-item sweep
+		// off a running turn's claim.
+		canonicalRepo, inLane, known = s.claimInCadenceLane(role, repo, number)
+		return canonicalRepo, "", inLane, known, nil
 	}
-	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, role, repo, number)
+	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, login, role, repo, number)
 	if !inLane {
 		// An author-owned rework row the lane withholds answers with the
 		// code its withheld row carries, as the reviewer lane does, so a
@@ -2734,21 +2819,31 @@ func (s *Server) sharedReviewQueueSnapshot() (reviewQueueSnapshotResult, error) 
 // last enumeration stored (not a live forge read). A PR whose newer
 // enumeration shows it green is no longer a candidate, so the claim is
 // refused rather than handed out; inside one enumeration cycle the PR is
-// still claimable, which the role doc states.
-func (s *Server) claimInCIQueueLane(repo string, number int) (string, bool) {
+// still claimable, which the role doc states. A head a worker reported
+// nothing-to-push on is refused the same way: the listing withholds it, and
+// the claim must not hand out what the listing names. withheld is then the
+// code its withheld row carries; it is empty for a PR that is not in the lane.
+func (s *Server) claimInCIQueueLane(repo string, number int) (canonicalRepo, withheld string, inLane bool) {
 	want := normalizeClankerLaneRepo(repo)
+	claims := s.clankerLaneClaims()
 	for _, c := range s.clankerCIQueueCandidates() {
 		if c.pr.Number == number && laneRepoMatches(c.repo, want) {
-			return c.repo, true
+			if rec, standing := s.standingNoWork(claims, c.repo, c.pr.Number, c.pr.HeadSHA); standing {
+				return c.repo, rec.withheldReason(), false
+			}
+			return c.repo, "", true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
-// claimInIssueLane is the issue lane's half of claimInLane. known is false
-// when the lane could not be read: there is no status snapshot yet, or the
-// rework tracker the author-owned half reads could not be built.
-func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number int) (string, bool, bool) {
+// claimInIssueLane is the issue lane's half of claimInLane. login is the
+// claiming worker's verified identity: the fix queue's own rows re-read, for
+// that login alone, the dispatch restrictions the relay path enforces on
+// them. known is false when the lane could not be read: there is no status
+// snapshot yet, or the rework tracker the author-owned half reads could not
+// be built.
+func (s *Server) claimInIssueLane(ctx context.Context, login, role, repo string, number int) (string, bool, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -2789,7 +2884,95 @@ func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number
 	// An author-owned rework PR is in the lane without being an actionable
 	// issue: the fix list carries it (contribute_author_owned_lane.go), so the
 	// claim must be accepted here too instead of answering not_in_lane.
-	return s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
+	canonical, admitted, known := s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
+	if admitted {
+		return canonical, true, true
+	}
+	// The fix queue's own rows (fix_ci/fix_review with no stage) are listed
+	// to this lane like every other source, so a claim of one must land too:
+	// without this rung a lane worker that listed the row was answered
+	// not_in_lane on every poll and never took it, while only the relay's
+	// selectFixTask served it (hivecommons/hive#27099).
+	if canonical, ok := s.claimInFixQueueLane(ctx, login, role, repo, number); ok {
+		return canonical, true, true
+	}
+	if !known {
+		// The rework tracker could not be read: the lane's answer is unknown
+		// rather than empty, exactly as the author-owned rung reported it.
+		return "", false, false
+	}
+	return "", false, true
+}
+
+// claimInFixQueueLane re-reads the fix queue's own half of the issue lane at
+// CLAIM time and reports whether repo#number is a row the lane lists from the
+// fix queue itself (a fix_ci/fix_review row with no stage, the half the
+// websocket's selectFixTask also serves to relays). The board's 070 rows keep
+// their own admission above (claimInFixingLane), and a pull request the board
+// already offers or withholds is excluded here by the same key
+// clankerIssueLaneItems excludes it with, so the listing and the claim agree
+// on every row. login is the claiming worker: the rung also re-reads, for
+// that login alone, the dispatch restrictions the relay path enforces on the
+// same rows (takeableFixes) — a row the login is push-held from or cannot
+// push with its own credential is not admitted, because the claim lends no
+// key, and a row carrying the author's recorded direction is admitted to its
+// author alone — unless a fixer already reported nothing to push on its head,
+// which the relay path refuses the author too (takeableFixes). It returns the
+// canonical repository spelling the fix queue carries.
+func (s *Server) claimInFixQueueLane(ctx context.Context, login, role, repo string, number int) (string, bool) {
+	hub := s.contributeHub
+	if hub == nil {
+		return "", false
+	}
+	want := normalizeClankerLaneRepo(repo)
+	fixingItems, fixingWithheld := s.clankerFixingLaneItems(ctx, role)
+	queued := make(map[string]bool, len(fixingItems)+len(fixingWithheld))
+	for _, it := range fixingItems {
+		queued[clankerLaneClaimKey(role, it.Repo, it.Number)] = true
+	}
+	for _, w := range fixingWithheld {
+		queued[clankerLaneClaimKey(role, w.Repo, w.Number)] = true
+	}
+	items, fixWithheld := s.clankerFixLaneItems(ctx, role)
+	for _, it := range clankerFixQueueItemsExcluding(items, queued) {
+		if it.Number == number && laneRepoMatches(it.Repo, want) {
+			if !hub.fixQueueRowClaimableBy(ctx, login, it.Repo, it.Number) {
+				return "", false
+			}
+			return it.Repo, true
+		}
+	}
+	// A directed row the listing withholds from workers generally
+	// (withheldReasonAuthorDirection) is still the author's own to claim: the
+	// relay path offers it to the author's relay alone
+	// (contribute_fix_push_access.go), so the claim admits the author and
+	// nobody else, under the same push rule as every other row.
+	for _, w := range fixWithheld {
+		if w.Reason != withheldReasonAuthorDirection || w.Number != number || !laneRepoMatches(w.Repo, want) {
+			continue
+		}
+		if queued[clankerLaneClaimKey(role, w.Repo, w.Number)] {
+			continue
+		}
+		if !strings.EqualFold(w.ClaimedBy, login) {
+			return "", false
+		}
+		// The listing withholds a directed row before its nothing-to-push
+		// check runs (clankerFixLaneItems names the direction first), but
+		// the relay path applies that check to the author's own row too
+		// (takeableFixes → laneNoWorkWithheld), so the claim re-reads it
+		// here: a head a fixer already reported nothing to push on
+		// (hivecommons/hive#25979) is not the author's to take back through
+		// the lane either (hivecommons/hive#27099 review).
+		if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), w.Repo, w.Number, s.lanePRHead(ctx, w.Repo, w.Number), "", ""); held {
+			return "", false
+		}
+		if !hub.fixQueueRowClaimableBy(ctx, login, w.Repo, w.Number) {
+			return "", false
+		}
+		return w.Repo, true
+	}
+	return "", false
 }
 
 // canonicalLaneRepo resolves a caller's repo spelling to the status snapshot's
@@ -2865,6 +3048,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		}
 		if lane.Kind == clankerLaneAdjudication && !known {
 			reason = adjudicationLaneNotWrittenReason
+		}
+		if lane.Kind == clankerLaneCadence {
+			// Either the item is not the turn item, or the cadence moved
+			// under the listing (a turn started in between, or the lane's
+			// own minimum spacing now holds an unpaced role): the lane's
+			// decision says which and when the next turn is due.
+			reason = "item is not the cadence lane's turn item"
+			if due, cadence := s.cadenceLaneDecision(role, time.Now().UTC()); !due {
+				reason = cadence.Reason
+			}
 		}
 		extra := map[string]any{
 			"role": role, "repo": req.Repo, "number": req.Number,
@@ -2950,6 +3143,24 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		})
 		return
 	}
+	// The issue lane's turn item may read GitHub — the rework's across-roles
+	// probe asks, per idle preferred relay, the same push question the
+	// hand-out asks — so it is built here, before the exclusion lock below
+	// is taken: under that lock a slow forge would stall every lane claim
+	// and fix booking for as long as there are relays to ask (the review
+	// lane's item reads no forge and is built under the lock as before). A
+	// renewal of the caller's own claim asks no turn, so its item is not
+	// built. The live claim is read here with the item, so a claim that
+	// lapses between the two is answered as the renewal it began as.
+	holder := laneClaimHolder(username, req.Instance)
+	var reworkItem rotationItem
+	reworkRotated := false
+	if lane.Kind == clankerLaneIssues {
+		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
+			reworkRotated = true
+			reworkItem = s.laneRotationItem(r.Context(), role, req.Model, canonicalRepo, req.Number)
+		}
+	}
 	// One PR, one fixer, whichever channel it came through
 	// (hivecommons/hive#25978). A fixing claim is refused as held, by name,
 	// while a relay is working the same pull request from the fix queue or
@@ -2960,7 +3171,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// different kind of work and is not checked. The lock is released when
 	// the handler returns: the answer it writes last is a small buffered
 	// JSON body, not a wait on the client.
-	fixer, viaFixQueue, unlockFixers := s.lockLaneFixClaim(lane.Kind, role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance))
+	fixer, viaFixQueue, unlockFixers := s.lockLaneFixClaim(lane.Kind, role, canonicalRepo, req.Number, holder)
 	defer unlockFixers()
 	if fixer != nil {
 		unlockFixers()
@@ -2997,7 +3208,6 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// multiply the grant's cap by minting instance strings.
 	limit := s.clankerLaneCapacity(username, role)
 	fleetLimit := s.clankerGrantMaxRunners(username, role)
-	holder := laneClaimHolder(username, req.Instance)
 	// WHO may take it (hivecommons/hive#26265). The lane has no server-side
 	// "who is next" of its own: every worker lists the same rows and the
 	// first claim used to win, so the login with the most workers took
@@ -3010,18 +3220,20 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	var turnItem rotationItem
 	turn := rotationVerdict{}
 	rotated := false
-	if lane.Kind == clankerLaneIssues || lane.Kind == clankerLaneReviewQueue {
+	if lane.Kind == clankerLaneReviewQueue {
 		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
 			rotated = true
-			if lane.Kind == clankerLaneReviewQueue {
-				// A review is never kept for the pull request's author
-				// (hivecommons/hive#26271).
-				turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
-			} else {
-				turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
-			}
-			turn = s.laneRotationVerdict(role, username, turnItem, time.Now())
+			// A review is never kept for the pull request's author
+			// (hivecommons/hive#26271).
+			turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
+			turn = s.laneRotationVerdict(role, username, req.Model, turnItem, time.Now())
 		}
+	} else if reworkRotated {
+		// The issue lane's item was built before the exclusion lock was
+		// taken, with the live claim read that decided it is a hand-out.
+		rotated = true
+		turnItem = reworkItem
+		turn = s.laneRotationVerdict(role, username, req.Model, turnItem, time.Now())
 	}
 	if turn.Withheld {
 		extra := map[string]any{
@@ -3042,7 +3254,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// rotation above decides whose turn it is (upstream #26265).
 	claim, status, blocked, running, fleetCapped := s.takeLaneClaim(r.Context(), claims, lane, role, canonicalRepo, req.Number, holder, limit, username, fleetLimit)
 	if rotated && status == "claimed" {
-		s.laneRotationGranted(role, username, holder, turnItem, turn.Continuity, time.Now())
+		s.laneRotationGranted(role, username, holder, req.Model, req.Number, turnItem, turn.Continuity, time.Now())
 		if s.simpleWorkflow() {
 			// Booked outside the exclusion lock: it reads the tracker.
 			unlockFixers()
@@ -3082,6 +3294,14 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// reviewer and CI lanes record their results elsewhere and are not
 		// counted.
 		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
+	}
+	if status == "claimed" && lane.Kind == clankerLaneCadence {
+		// The claim IS the turn's start (clanker_cadence_lane.go): the
+		// cadence clock restarts here, exactly as it does for an allowed
+		// producer-allowed answer, and the worker quotes the turn id back
+		// if it reports the turn itself.
+		turn := s.noteCadenceTurnStarted(role, username, time.Now().UTC())
+		extra["turn_id"] = turn.TurnID
 	}
 	writeClaimResult(w, status, claim, blocked, extra)
 }
@@ -3170,6 +3390,12 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		adjudicated = delivered
 	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
+	if status == "released" && releaseLane.Kind == clankerLaneCadence {
+		// The release ends the turn the claim started
+		// (clanker_cadence_lane.go): the outcome becomes the turn's status
+		// and the worker's issue counts are recorded on it.
+		s.finishCadenceTurnOnRelease(role, req.Outcome, req.IssuesFiled, req.IssuesVerified, time.Now().UTC())
+	}
 	extra := map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
 		"outcome": strings.TrimSpace(req.Outcome),
@@ -3194,6 +3420,10 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 	switch lane := releaseLane; lane.Kind {
 	case clankerLaneAdjudication:
 		extra["result_path"] = "this release: outcome repair, de-escalate, recommend-close or hand-off, with the evidence in reason (and next_step for hand-off)"
+	case clankerLaneCadence:
+		// The turn's own record is the result path: the release's outcome
+		// and issue counts close the turn the claim started.
+		extra["result_path"] = "this release: the turn's outcome and issue counts, recorded on the role's turn record"
 	case clankerLaneReviewQueue:
 		extra["result_path"] = "/api/contribute/review-verdict"
 	case clankerLaneCIQueue:
@@ -3301,8 +3531,12 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 	case clankerLaneAdjudication:
 		return s.adjudicationLaneDemand(time.Now())
 	case clankerLaneCIQueue:
-		_, total, _ := s.clankerCIQueueItems(role, 1)
-		return total
+		_, _, offerable, _ := s.clankerCIQueueItems(role, 1)
+		return offerable
+	case clankerLaneCadence:
+		// One item while a turn is due, zero while the cadence holds the
+		// role: the same signal the listing's offerable_total carries.
+		return s.cadenceLaneOfferable(role, time.Now())
 	case clankerLaneIssues:
 		// The whole lane, not a page of one: the count rides the warning's
 		// reason ("N item(s) are waiting in its lane"), so a capped page

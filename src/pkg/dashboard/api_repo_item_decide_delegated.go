@@ -1071,13 +1071,14 @@ func delegatedAdvisoryChecklist(labels []string, body string) *delegatedecision.
 }
 
 // delegatedAdoptionGraceElapsed reads the stage store: adoption at the PR's
-// nudged head came due and the engine held it (hivecommons/hive#15038).
+// waiting head came due and the engine held it (hivecommons/hive#15038).
 func (s *Server) delegatedAdoptionGraceElapsed(repoFull string, number int) bool {
 	rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repoFull, number))
-	if !ok || rec.NudgeHead == "" {
+	if !ok {
 		return false
 	}
-	return rec.AdoptionBlocked(rec.NudgeHead) != ""
+	head := rec.TakeoverClock().Head
+	return head != "" && rec.AdoptionBlocked(head) != ""
 }
 
 // delegatedSentinelReason is the sentinel reason the decider and its comment
@@ -1182,13 +1183,15 @@ func delegatedHeadCIOf(labels []string, summary ghpkg.CommitChecksSummary) deleg
 // clears it, as latestTrustedHumanReview reads it; only a maintainer's
 // (owner, member, collaborator) request blocks the merge. The hive's own
 // review is the swarm's verdict, read from the review artifact instead.
-func (s *Server) delegatedChangesRequestedBy(ctx context.Context, api *gh.Client, owner, repoName string, number int) ([]string, error) {
+// onOlder is the part of by whose change request names a commit that is not
+// head.
+func (s *Server) delegatedChangesRequestedBy(ctx context.Context, api *gh.Client, owner, repoName string, number int, head string) (by, onOlder []string, err error) {
 	latest := map[string]*gh.PullRequestReview{}
 	opts := &gh.ListOptions{PerPage: 100}
 	for {
 		reviews, resp, err := api.PullRequests.ListReviews(ctx, owner, repoName, number, opts)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, rv := range reviews {
 			login := strings.TrimSpace(rv.GetUser().GetLogin())
@@ -1204,7 +1207,6 @@ func (s *Server) delegatedChangesRequestedBy(ctx context.Context, api *gh.Client
 		}
 		opts.Page = resp.NextPage
 	}
-	var by []string
 	for _, rv := range latest {
 		login := rv.GetUser().GetLogin()
 		if !strings.EqualFold(rv.GetState(), "CHANGES_REQUESTED") || s.deps.GHClient.IsHiveAuthorLogin(login) {
@@ -1213,10 +1215,13 @@ func (s *Server) delegatedChangesRequestedBy(ctx context.Context, api *gh.Client
 		switch strings.ToUpper(rv.GetAuthorAssociation()) {
 		case "OWNER", "MEMBER", "COLLABORATOR":
 			by = append(by, login)
+			if commit := strings.TrimSpace(rv.GetCommitID()); commit != "" && !strings.EqualFold(commit, strings.TrimSpace(head)) {
+				onOlder = append(onOlder, login)
+			}
 		}
 	}
 	sort.Strings(by)
-	return by, nil
+	return by, onOlder, nil
 }
 
 // gatherDelegatedRecordedPark reads what the stage engine recorded about

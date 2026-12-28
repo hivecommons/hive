@@ -1,0 +1,1 @@
+- Fleet reports the hub files for a hive outside the report repository's organization keep their labels, so a review-stall report stays parked for an owner and closes when the hive recovers, and its review queue depth counts the heads waiting for a reviewer instead of saying 0 ([#27467](https://github.com/hivecommons/hive/issues/27467)).

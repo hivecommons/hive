@@ -49,6 +49,9 @@ type preparationAPI struct {
 	// headSide adds fields (merge_base_commit, files) to the answer for a
 	// base...head compare spec.
 	headSide map[string]map[string]any
+	// branchTips is each head branch's tip. A pull request whose branch is
+	// listed here has every update-branch refused as a stale head.
+	branchTips map[string]string
 }
 
 func preparationPR(number int, base, head string) *gh.PullRequest {
@@ -119,7 +122,8 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 			case "update-branch":
 				var opts gh.PullRequestBranchUpdateOptions
 				_ = json.NewDecoder(r.Body).Decode(&opts)
-				if opts.GetExpectedHeadSHA() != api.prs[n].GetHead().GetSHA() {
+				_, refused := api.branchTips[api.prs[n].GetHead().GetRef()]
+				if refused || opts.GetExpectedHeadSHA() != api.prs[n].GetHead().GetSHA() {
 					w.WriteHeader(http.StatusUnprocessableEntity)
 					write(map[string]string{"message": "expected_head_sha does not match"})
 					return
@@ -144,6 +148,9 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 				t.Errorf("unexpected pull request %s", r.URL.Path)
 				w.WriteHeader(http.StatusNotFound)
 			}
+		case "git":
+			// GET /repos/acme/widget/git/ref/heads/<branch>
+			write(map[string]any{"ref": "refs/heads/" + path[len(path)-1], "object": map[string]string{"sha": api.branchTips[path[len(path)-1]]}})
 		case "compare":
 			if files, ok := api.baseDelta[path[4]]; ok {
 				write(map[string]any{"status": "ahead", "ahead_by": 1, "total_commits": 1, "files": files})

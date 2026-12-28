@@ -13,9 +13,9 @@
 # pin to the ported commit, regenerate NOTICE.
 #
 # Contract: run from the repository root with the resolved v6 -> v7 merge
-# still in progress (MERGE_HEAD = origin/v6), after the caller's
-# `go get github.com/hivecommons/crux@main` and failed `go build ./...` in
-# src/. $1 is the captured go build output. Exit 0: the failure is the
+# still in progress (MERGE_HEAD = origin/v6), after the caller pinned crux
+# main's tip (v7-sync-pin-crux.sh) and `go build ./...` failed in src/.
+# $1 is the captured go build output. Exit 0: the failure is the
 # stale-pin class; a markdown report naming the undefined Crux symbols, the
 # v6 src/crux commits since the pinned version, and the port / pin / NOTICE
 # recipe is written to stdout. Exit 1 (EXIT_NOT_STALE): the failure is
@@ -191,8 +191,8 @@ done < "${WORK}/errors.tsv"
 
 # --- 2. Which v6 src/crux commits are un-ported? ---------------------------
 #
-# The pin (bumped to crux main by the caller's `go get @main` before the
-# build) names a hivecommons/crux commit. Port commits carry the v6 subject
+# The pin (bumped to crux main's tip by the caller before the build) names a
+# hivecommons/crux commit. Port commits carry the v6 subject
 # (the PR-reference suffix differs), and the retired mirror's sync commits
 # named the hive sha directly, so either maps the pin to the v6 src/crux
 # commit it was cut from; everything after that in v6's src/crux is the
@@ -267,7 +267,7 @@ write_report() {
   fi
   echo ''
   if [ "${count}" -eq 0 ]; then
-    echo "**No un-ported v6 \`src/crux\` commits were found after the pinned commit.** The symbols may have landed on \`hivecommons/crux\` main after \`go get @main\` resolved (the module proxy caches); re-run the sync before porting anything."
+    echo "**No un-ported v6 \`src/crux\` commits were found after the pinned commit.** The symbols may have landed on \`hivecommons/crux\` main after this run pinned it; re-run the sync before porting anything."
   else
     echo "**v6 \`src/crux\` commits since the pinned version (${count})** - the delta to port:"
     echo ''
@@ -426,7 +426,7 @@ apply_cycle() {
       echo "The post-resolve build failed on Crux API, but the v6 \`src/crux\` delta turned out to be already on \`${CRUX_REPO}\` main (ported by hand or by an earlier run; the pin-to-delta mapping cannot see that), so no port PR was opened and nothing was pushed to \`${CRUX_REPO}\`:"
       echo ''
       echo "- \`${CRUX_REPO}\` main tip: \`${ported_sha:0:12}\`"
-      echo "- v7 pin: \`${pinned_new}\` (re-bumped to that commit; \`go get crux@main\` had resolved a stale version through the module proxy)"
+      echo "- v7 pin: \`${pinned_new}\` (re-bumped to that commit)"
       echo "- NOTICE regenerated from the new module graph"
       echo ''
       echo "The v7 sync PR pins main's tip, so it builds without a port PR. Nothing needs merging first."

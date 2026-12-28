@@ -340,7 +340,7 @@ func (s *Server) holdAdjudicatedStall(repo string, number int, head string, now 
 		return
 	}
 	for _, reason := range stallfallback.PersonReasons(rec, head) {
-		store.NoteStallFallback(key, reason, head, stagelabels.StallActionNeedsHumanLifted,
+		store.NoteStallFallback(key, reason, head, stagelabels.StallActionNeedsHumanLifted, "",
 			stallfallback.Cycles(rec.History, reason, head), now)
 	}
 }

@@ -332,13 +332,13 @@ const ClosesOnNextRunReason = "Its workflow closes it after the next run passes.
 // ClosesOnNextRunWaits reports whether a self-closing workflow issue
 // (Issue.ClosesOnNextRun) waits on its workflow's next run: claim is a
 // merged pull request and the issue's author has not commented since it
-// merged. A reference-only claim (`Refs #N`, `Part of #N`) never waits: it
-// landed part of the work, so the next run has no whole fix to confirm. An
+// merged. A reference-only claim (`Refs #N`, `Part of #N`) waits too: the
+// next run, not the wording, says whether that was the whole fix. An
 // author comment after the merge is the workflow saying the run failed
 // again, so the issue is work again. The merge instant falls back on
 // when the claim was first seen for a claim that does not record it.
 func ClosesOnNextRunWaits(closesOnNextRun bool, authorCommentedAt time.Time, claim IssueClaim) bool {
-	if !closesOnNextRun || !claim.MergedPR || claim.Reference {
+	if !closesOnNextRun || !claim.MergedPR {
 		return false
 	}
 	at := claim.MergedAt
@@ -499,8 +499,8 @@ func settledRetained(c IssueClaim, now time.Time) bool {
 // stronger evidence than "this is about it"), and within each tier a
 // hive-authored PR outranks an external one — the #3768 precedence rule, which
 // exists so the agent-side filter can never be blinded by an external PR racing
-// the map. Equal ranks let the later claim win, matching the pre-#3980 behavior
-// of a plain map assignment.
+// the map. Equal ranks let the later claim win, except between merged
+// references, where the latest merge wins (olderMergedReference).
 //
 // Within each evidential tier an OPEN PR outranks a MERGED one (#6867): an
 // open PR means someone is actively on the issue right now — the more current
@@ -535,6 +535,15 @@ func claimRank(c IssueClaim) int {
 		rank++
 	}
 	return rank
+}
+
+// olderMergedReference reports that c and existing are merged `Refs #N` claims
+// of one rank and c merged first. Partial work lands one pull request after
+// another, and the issue's claim must stand for the latest one. The scan lists
+// the newest first, so "the later insert wins" kept the oldest
+// (hivecommons/hive#27290).
+func olderMergedReference(c, existing IssueClaim) bool {
+	return c.MergedPR && c.Reference && claimRank(c) == claimRank(existing) && c.MergedAt.Before(existing.MergedAt)
 }
 
 // Key identifies the issue a claim covers.
@@ -1776,7 +1785,7 @@ func (l *ClaimLedger) insertLocked(c IssueClaim) {
 			l.claims[key] = c
 			return
 		}
-		if claimRank(c) < claimRank(existing) {
+		if claimRank(c) < claimRank(existing) || olderMergedReference(c, existing) {
 			l.rememberDisplacedLocked(key, c, existing)
 			return
 		}
@@ -2826,7 +2835,10 @@ func filterClaimedIssues(result *ActionableResult, ledger *ClaimLedger, redStale
 			// workflow's next run, not on an agent's verification
 			// (hivecommons/hive#21670). An unanswered release owner step is
 			// checked first: the next run may not pass until the owner acts.
-			if ClosesOnNextRunWaits(issue.ClosesOnNextRun, issue.AuthorCommentedAt, claim) {
+			// An owner direction newer than a reference-only pull request says
+			// what is left, so that issue is work now.
+			directed := claim.Reference && issue.UnparkDecision != "" && claim.PredatesDirection(issue.UnparkDecisionAt)
+			if !directed && ClosesOnNextRunWaits(issue.ClosesOnNextRun, issue.AuthorCommentedAt, claim) {
 				suppressed++
 				appendRepoWorkIssueDetail(result, issue, ClosesOnNextRunBucket, ClosesOnNextRunReason)
 				if logger != nil {

@@ -403,7 +403,7 @@ board's counts (`open_issues`, `open_prs`, `needs_human`, `on_hold`, `waiting_on
 Filters are applied in `pkg/adminmcp` after the read, so the stage counts always describe the
 whole board: `repo`, `kind`, `number` (the item itself), `q` (the monitor's search box — a
 number matches the item or a linked pull request or issue by number, other text matches
-titles, as `tracker-filter.js` does), `stage`, `needs_human`, `on_hold` and `waiting_on_you`.
+titles, as `tracker-filter.js` does), `stage`, `needs_human`, `on_hold`, `waiting_on_you`, and the toolbar filters in `tools_stage_tracker_filters.go`, each the Go twin of its rule in `tracker-filter.js`.
 `view=summary` (the default) keeps the fields a row shows — stage, reason and caption, wait
 kind, decision question and options, linked items, blocker, hold, Sentinel state
 (`sentinel_alert`, `sentinel_notice`, `sentinel_reason`), merge gate, last operator action;

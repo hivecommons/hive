@@ -22,11 +22,11 @@ func TestContributorTaskPromptIncludesStandingUnparkDecision(t *testing.T) {
 
 	t.Run("prompt builder", func(t *testing.T) {
 		ref := worksource.Ref{Repo: "projectbluefin/media-writer", Number: 487, SourceType: "github"}
-		plain := buildTaskPromptForContributorWithHints(ref, "Upstream watch scope", false, "", taskPromptRepoHints{})
+		plain := buildTaskPromptForContributorWithHints(ref, "Upstream watch scope", nil, false, "", taskPromptRepoHints{})
 		if strings.Contains(plain, "A maintainer decided this issue:") {
 			t.Fatalf("plain prompt must not include a maintainer decision:\n%s", plain)
 		}
-		withDecision := buildTaskPromptForContributorWithHints(ref, "Upstream watch scope", false, "", taskPromptRepoHints{UnparkDecision: decision})
+		withDecision := buildTaskPromptForContributorWithHints(ref, "Upstream watch scope", nil, false, "", taskPromptRepoHints{UnparkDecision: decision})
 		if !strings.Contains(withDecision, wantLine) {
 			t.Fatalf("prompt missing maintainer decision line %q:\n%s", wantLine, withDecision)
 		}

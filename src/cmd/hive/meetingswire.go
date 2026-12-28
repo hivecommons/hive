@@ -30,8 +30,7 @@ import (
 type quorumSupervisor interface {
 	Start(ctx context.Context) error
 	Stop()
-	BaseURL() string
-	Token() string
+	Endpoint() (baseURL, token string)
 }
 
 // newQuorumSupervisor is the constructor seam; tests replace it.
@@ -71,6 +70,11 @@ func meetingsQuorumOptions(ctx context.Context, m config.MeetingsConfig, logger 
 		TranscribeToken: transcribeToken,
 		TTSURL:          m.TTSURLOrEmpty(),
 		TTSToken:        ttsToken,
+		// The service models (meetings.transcribe_model and
+		// meetings.tts_model) are empty unless set, so Quorum keeps its
+		// own defaults (hivecommons/hive#27113).
+		TranscribeModel: m.TranscribeModelOrEmpty(),
+		TTSModel:        m.TTSModelOrEmpty(),
 		// Discord speaks in the persona's voice by default.
 		TTSVoice: m.Persona.Resolve().Voice,
 		Logger:   logger,
@@ -133,7 +137,7 @@ func wireMeetingsManager(cfg *config.Config, sup quorumSupervisor, audit func(us
 	}
 	mgr, err := meetings.NewManager(meetings.Options{
 		Store:       store,
-		Quorum:      meetings.NewClient(sup.BaseURL(), sup.Token(), nil),
+		Quorum:      meetings.NewClientFunc(sup.Endpoint, nil),
 		BotName:     cfg.Meetings.BotNameOrDefault(),
 		ConsentText: cfg.Meetings.ConsentTextOrDefault(),
 		// The companion consent notice variant (meetings.companion_consent):

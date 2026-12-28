@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -478,6 +479,46 @@ func TestPRFiledForHelpWorkTargets(t *testing.T) {
 		if want := map[bool]string{false: "o/other#7", true: ""}[release]; err != nil || target != want {
 			t.Errorf("released=%v: target=%q err=%v, want %q", release, target, err, want)
 		}
+	}
+}
+
+// hivecommons/hive#27005: a PR can name several issues its agent filed for
+// help. PRFiledForHelpTarget returns only the first — enough to refuse a
+// request — while PRFiledForHelpMarks returns every one, in text order, for
+// the merge gate that decides per target whether to stand down.
+func TestPRFiledForHelpMarks_EveryMarkedTarget(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "open", "body": FiledForHelpMarker("scanner"), "created_at": "2026-12-01T00:00:00Z"})
+		case "/repos/o/r/issues/9":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 9, "state": "open", "body": FiledForHelpMarker("scanner"), "created_at": "2026-12-01T00:00:00Z"})
+		case "/repos/o/r/issues/11":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 11, "state": "open"})
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer api.Close()
+	c := claimValidationClient(t, api)
+	marks, err := PRFiledForHelpMarks(context.Background(), c.client, "o/r", "Fixes #7\nRefs #9, #11", func() string { return "scanner" }, nil)
+	if err != nil {
+		t.Fatalf("PRFiledForHelpMarks: %v", err)
+	}
+	var targets []string
+	for _, m := range marks {
+		targets = append(targets, m.Target)
+		if m.Filer != "scanner" || m.Issue == nil || m.Issue.GetNumber() == 0 {
+			t.Errorf("mark %s: filer=%q issue=%v, want scanner and the read issue", m.Target, m.Filer, m.Issue)
+		}
+	}
+	if want := []string{"o/r#7", "o/r#9"}; !slices.Equal(targets, want) {
+		t.Errorf("marks = %v, want %v (the unmarked #11 never appears)", targets, want)
+	}
+	// The singular keeps its first-only contract.
+	target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", "Fixes #7\nRefs #9", func() string { return "scanner" }, nil)
+	if err != nil || target != "o/r#7" {
+		t.Errorf("PRFiledForHelpTarget: target=%q err=%v, want o/r#7", target, err)
 	}
 }
 

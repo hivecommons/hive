@@ -131,16 +131,14 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	case approvedBy == "" && verdict != nil && strings.TrimSpace(verdict.DecisionQuestion) != "":
 		d.AskedBy = decisionAskedByReviewer
 		d.Question = strings.TrimSpace(verdict.DecisionQuestion)
-		if !verdict.RecordedAt.IsZero() {
-			t := verdict.RecordedAt
-			d.Since = &t
+		if first := verdict.FirstRecorded(); !first.IsZero() {
+			d.Since = &first
 		}
 	case verdict != nil && verdict.RedundantOf > 0:
 		d.AskedBy = decisionAskedByReviewer
 		d.Question = "A reviewer found this PR's change already on the base through #" + strconv.Itoa(verdict.RedundantOf) + ". Close it as superseded, or give direction?"
-		if !verdict.RecordedAt.IsZero() {
-			t := verdict.RecordedAt
-			d.Since = &t
+		if first := verdict.FirstRecorded(); !first.IsZero() {
+			d.Since = &first
 		}
 	case selfHold != nil:
 		// The hive held the PR itself (hivecommons/hive#15020): say so,
@@ -183,9 +181,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	case approvedBy == "" && verdict != nil && decisionFirstNonEmpty(verdict.HumanSummaries) != "":
 		d.AskedBy = decisionAskedByReviewer
 		d.Question = "A reviewer handed this to a person: " + decisionFirstNonEmpty(verdict.HumanSummaries)
-		if !verdict.RecordedAt.IsZero() {
-			t := verdict.RecordedAt
-			d.Since = &t
+		if first := verdict.FirstRecorded(); !first.IsZero() {
+			d.Since = &first
 		}
 	case approvedBy == "" && reviewerDeferred:
 		d.AskedBy = decisionAskedByReviewer

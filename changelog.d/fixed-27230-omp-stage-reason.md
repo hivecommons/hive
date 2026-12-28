@@ -1,0 +1,1 @@
+- `hivectl relay start` with Oh My Pi now says which sign-in has ended and to run `/login` again, in place of only `could not stage … exit status 1` ([#27230](https://github.com/hivecommons/hive/issues/27230)).

@@ -1,0 +1,1 @@
+- A changes-requested review now answers a pull request the hive parked after its worker turns ran out: the hive takes its own `needs-human` off and offers the pull request to workers again, instead of ignoring the review. ([#27396](https://github.com/hivecommons/hive/issues/27396))

@@ -61,6 +61,17 @@ attempted:
 Both the agent/UID/`CanMerge` check and this target-binding check must pass
 before the merge is attempted.
 
+**A pull request parked on a person is refused.** The watcher reads the PR's
+live labels and refuses the request while it wears `needs-human`,
+`stage/085-needs-decision` or `stage/045-needs-decision`, whoever authored it
+and however green it is. The refusal is terminal: nothing is retried and no
+branch update is pushed. A person releases the park by lifting the label,
+directly or through the [maintainer commands](maintainer-commands.md), and a
+new request is then judged as usual. A `needs-human` PR is also left out of
+the merge-eligible list; a red or conflicting one is still reported as such,
+so that its author can repair it
+([#27116](https://github.com/hivecommons/hive/issues/27116)).
+
 **The hive does not force-merge.** GitHub still enforces whatever write
 permissions, branch protection, rulesets, required reviews, allowed merge
 methods, and required checks apply to the App token. A PR GitHub refuses fails
@@ -988,8 +999,9 @@ gate, no Actions write permission, or no failed run to re-run; the comment
 says the re-run was not allowed, with the reason). On a bot PR `ci_rerun`
 needs the opt-in label, like every write-back kind on an item the hive did not
 open, unless `writeback.kinds.ci_rerun.unlabeled_min_level` lets it reach
-unlabeled PRs at your level. Bot PRs never get fix kicks; this re-run is the
-only repair the hive tries on them.
+unlabeled PRs at your level. Bot PRs never get fix kicks; this re-run and the
+opt-in `auto_merge.ci_rerun` re-runs described below are the only CI repairs the
+hive tries on them.
 
 A stranded Dependabot PR (behind its base, with a head commit Dependabot did
 not write) is handed to a person instead of being asked to rebase: Dependabot
@@ -1736,7 +1748,11 @@ A front that yielded rejoins **behind the other ready members** while its
 yield is younger than `front_green_within` and its head is the one it
 yielded at; a pull request parked for a person therefore does not take the
 slot back from one that can use it, and takes it only when nobody else is
-waiting. A new head clears that. It does not lose its age: the order among
+waiting. After that time it stands in line as if it had been opened when it yielded:
+every ready member opened before that has its turn first, and none opened
+later passes it. Its priority class does not count while that lasts, so two
+priority items cannot keep the slot between them; a priority item that has not
+yielded still leads. A new head clears that. The order among
 ready members is one comparator (`preparationTicketLess` in
 `automerge_merge_train_front.go`), the priority class first, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
@@ -2080,8 +2096,9 @@ evaluation recorded for that exact head to the verdict (`ci_reporting_stall`),
 and the dashboard puts the ask in the your-turn inbox (`ci_reporting_stalled`),
 on the Overview card's Other reason row and in the Activity monitor's Waiting
 on you list, naming the check, run and attempt and the `gh run rerun` command
-for the job. It reads only that observation, never reason text. Hive-authored,
-trusted-bot and trusted-author PRs do not take this path. That is display only:
+for the job. It reads only that observation, never reason text. A
+hive-authored, trusted-bot or trusted-author PR whose verdict is eligible
+gets the same ask while its CI reads pending. That is display only:
 the stage, the gates and the verdict's bucket, state and reason are unchanged,
 and the hive still re-runs nothing. Do not rerun all CI or rebase to hide reporting failure.
 The existing filesystem mutation ledger only serializes users sharing that
@@ -2247,6 +2264,19 @@ holds, change requests, DCO, soak, human-merge paths, release holds) is asked
 on the pull request's own head exactly as before; only "does the branch
 contain the base tip" is answered by the ref instead.
 
+**The front that prepared the base still merges first.** The [base refresh's
+front order](#base-refresh-on-the-merge-train-one-refresh-owner-no-ready-work-blockade)
+is unchanged: a green, reviewed front holding the base's refresh slot — a
+pull request the stack cannot serve, such as a fork's — merges before the
+stack's members, and `auto_merge.merge_train.front_max_passes` still bounds
+how many may pass it. A member proven in the stack waits for that front with
+the ordinary `base-refresh:queued-behind#<front>` reason, so merging it does
+not send the front back for another refresh and CI run. As without the
+setting, a member that shares no build-affecting file with the front may still
+merge past it until that limit is reached, and the wait ends 30 minutes after
+the front's refresh. The queued lane follows the same order for the members it
+has in the stack, and its merges count toward the limit.
+
 **One stack per base.** Pull requests that share no files stand in the same
 stack. Two stacks side by side on one base would void each other: the first
 merge of either changes the tree the other was built on. Order is the priority
@@ -2262,6 +2292,7 @@ that are ready.
 | GitHub requires branches to be up to date | No. GitHub judges the pull request's head, and a result on another ref does not change that. One refresh at a time, as before |
 | GitHub's native merge queue handles the base | No. Use the [native queue](native-merge-queue.md); it does this itself |
 | The hive's serialized lane, or rebase merges | No |
+| A pull request a trusted merger queued for auto-merge (the queued lane) | Yes, when the lane is not the serialized one. It takes its place in the stack like any other member, because each of its merges would otherwise void the stack; the queue's own gates (the merger's approval of the exact head, the self-merge ban, holds) are still asked on the pull request's own head |
 | A pull request from a fork | No, that pull request is refreshed on its own turn. A push to a branch of the repository runs its workflows with the repository's secrets, which a fork's code must not get |
 | A pull request that changes workflow files the App may not push | No, that pull request is refreshed on its own turn |
 | No current-base rule at all | No. There is nothing to replace |
@@ -3317,7 +3348,10 @@ A PR merges through this tier only when all of the following hold:
   contradiction, so the hive reports it on its own dashboard as a config
   error (alert `config-review-verdict-without-dispatch`) at boot, after
   every `hive.yaml` reload and after every config save, naming both
-  settings and the fix; the held rows read "waiting for a review that is
+  settings and the fix, but only while the lane evaluates some repository
+  (auto-merge on for it, or switched off at L6 and staged observe-only):
+  below ACMM level 6 the lane skips every repository and holds nothing, so
+  the alert stays down there (hivecommons/hive#27108); the held rows read "waiting for a review that is
   switched off" with the same fix, and the review-stall fleet report keeps
   firing until the pair is resolved. Neither setting is changed for the
   owner (hivecommons/hive#25484). A `requires_human` verdict a
@@ -3527,11 +3561,7 @@ that timed out or never got a runner (not on the `no_work_needed` path, which
 leaves every cancelled run alone), the hive re-runs it like a `timed_out` one,
 but only when GitHub's annotation on every cancelled job says the job exceeded
 its maximum execution time *and* the job ran at least the `timeout-minutes` its
-workflow gives it. A job whose `timeout-minutes` is an expression rather than a
-plain number (`timeout-minutes: ${{ matrix.timeout }}`) cannot be read, so a
-run of that job stays with a person as well; only that job is given up on, and
-the workflow's other jobs keep their limits, so runs without it are still
-re-run. A person's cancel or a concurrency group leaves no such
+workflow gives it. A person's cancel or a concurrency group leaves no such
 annotation, and a job's own code can print one with the same words, but it
 cannot stretch the span GitHub records for the job without limit: the runner
 enforces `timeout-minutes`, and a person's cancel stops a job before its limit
@@ -3551,7 +3581,7 @@ run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
-"nothing to change" is re-run this way only in the case below, and the hive never pushes a commit
+"nothing to change" is re-run this way only in the two cases below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old
 one. To let an optional workflow's result not matter, list it in
 `ignore_workflows`.
@@ -3561,15 +3591,31 @@ find a runner for a job, it cancels the job, writes the annotation "The job was
 not acquired by Runner of type hosted even after multiple attempts" on it, and
 ends the run `failure`. Nobody cancelled that run and none of its code ran. With
 `auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of
-such a run, within the same `max_per_head` bound, when every job of the run that
+such a run, up to 8 times (or `max_per_head`, if that is higher), when every job of the run that
 neither passed, was skipped nor ended `neutral` is `cancelled`, has no runner
-and no steps, and carries that annotation. A run on the same head that timed
-out or ended `stale` is re-run with it, within the same bound. Any other
+and no steps, and carries that annotation. The first re-run starts at once; each
+later one waits until 3 hours after the last attempt ended, because a shortage
+of a runner type can last for hours. The row reads `ci-rerun:running` while it
+waits. A run on the same head that timed out or ended `stale` is re-run with it,
+within the `max_per_head` bound. Any other
 `failure` run on the head stops it, because that one needs a fix. Where GitHub
 refuses this re-run, or the write-back gate is closed, the row stays a failed
 optional run (`ci-failed-run:`) for a person and is not parked as
 `unauthorized:rerun-ci`: a refusal can be answered before the hive has read the jobs, so
 it cannot tell a never-got-a-runner run from a real failure.
+
+**Another bot's red pull request is re-run too.** The hive pushes nothing to a
+pull request a dependency bot or a workflow opened, and the bot does not read
+its CI, so a network error left it red until the bot's next run. With
+`auto_merge.ci_rerun.enabled: true` the stage pass re-runs the failed jobs of its
+red runs, required or optional, at most `max_per_head` times each
+([#27329](https://github.com/hivecommons/hive/issues/27329)). It covers dependency
+bots, `auto_merge.trusted_bot_authors` and the logins `review.bot_authors` names
+exactly, not a bot's pull request the hive adopted. Cancelled runs are left
+alone. If the head is still red after that, the row stays red and waits for the
+bot's next run; it is not parked at 085 for it. On a bot's pull request the
+write-back kind `ci_rerun` needs the opt-in label unless
+`writeback.kinds.ci_rerun.unlabeled_min_level` is set.
 
 **A required check no job produces is named.** An approved head that has waited
 `auto_merge.ci_rerun.required_check_report_grace` for a required check, with

@@ -53,9 +53,11 @@ const fixStaleHeadMoved = "head-moved"
 //
 // "" means the reason holds, is not a conflict reason (which this check does
 // not re-judge), or the PR could not be read; the dispatch then goes on as
-// before.
+// before. The hive's own stale draft (finishDraftReason) is stale too once it
+// moved or is no longer a draft (hivecommons/hive#27329).
 func (h *ContributeWSHub) fixReasonStale(ctx context.Context, it fixqueue.Item) string {
-	if _, ok := automerge.ConflictReasonHolds(it.Cause.Signature, "", nil); !ok {
+	finishDraft := it.Cause.Signature == finishDraftReason
+	if _, ok := automerge.ConflictReasonHolds(it.Cause.Signature, "", nil); !ok && !finishDraft {
 		return ""
 	}
 	pr, err := h.fixPRRead(ctx, it.Repo, it.Number)
@@ -68,6 +70,15 @@ func (h *ContributeWSHub) fixReasonStale(ctx context.Context, it fixqueue.Item) 
 		return ""
 	}
 	if pr == nil {
+		return ""
+	}
+	if finishDraft {
+		switch {
+		case !strings.EqualFold(pr.GetHead().GetSHA(), it.HeadSHA):
+			return fixStaleHeadMoved
+		case !pr.GetDraft():
+			return "draft-finished"
+		}
 		return ""
 	}
 	if holds, _ := automerge.ConflictReasonHolds(it.Cause.Signature, it.HeadSHA, pr); holds {

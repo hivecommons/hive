@@ -140,7 +140,10 @@ change.
 All progress chevrons are one text line tall. A chevron too narrow for its words
 shows their short form instead (`stageTrackerChevronShort`): *Open · blocked*
 becomes *Blocked*. The styles choose between the two (`.ham-chevron-fit`), so no
-script measures. Words without a short form end in an ellipsis. The caption, with
+script measures. Words without a short form end in an ellipsis. The Simple row is
+the exception: its one lit chevron has no icon and no short form, and its column
+is as wide as its words and the worker's face, while the icon-only columns share
+the rest. The caption, with
 its reserved icons, is centred in the chevron both horizontally and vertically. Icons have reserved
 space clear of the chevron points. Full details
 remain in the native title and/or shared hover/focus tooltip portal; links and

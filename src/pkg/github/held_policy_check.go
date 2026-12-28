@@ -58,3 +58,15 @@ func withoutHeldPolicyChecks(labels, red []string) []string {
 	}
 	return rest
 }
+
+// IsPolicyVerdictCheck reports a check that is a merge policy's verdict on the
+// pull request and not a test of its code: the merge gate contexts
+// (IsMergeGateContext: Prow's tide and enforce-guardrails, the DCO gate) and
+// native-queue-policy, with or without needs-human. Such a check is red for a
+// reason no "make CI green" push answers, so its red alone never makes a head
+// read "CI red" where the base branch requires no check by name
+// (hivecommons/hive#27321). HeldPolicyChecks is the narrower list that is also
+// left out of the tally while needs-human is on.
+func IsPolicyVerdictCheck(name string) bool {
+	return IsMergeGateContext(name) || strings.EqualFold(strings.TrimSpace(name), NativeQueuePolicyCheck)
+}

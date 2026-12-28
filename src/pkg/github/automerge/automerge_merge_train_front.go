@@ -238,12 +238,33 @@ func (c *Engine) preparationCooling(st *basePreparation, now time.Time) func(pre
 	}
 }
 
+// preparationYieldMemory is how long a yield is remembered. It only bounds the
+// store: a yield also goes when its pull request merges or leaves the base.
+const preparationYieldMemory = 24 * time.Hour
+
+// preparationTurn is cand as the train order reads it. One that gave the slot
+// up at its current head stands in line as if it had been opened at that
+// moment: every member opened before that has its turn first, and none opened
+// later passes it. Without it the two oldest members that cannot merge in time
+// took turns with the slot, and nobody behind them ever had it. Its priority
+// class has had its turn too: the class is compared before the opening time, so
+// two priority members would still take turns ahead of every ordinary one
+// (hivecommons/hive#27404).
+func preparationTurn(st *basePreparation, cand preparationCandidate) preparationCandidate {
+	if y, ok := st.Yields[cand.Number]; ok && y.Head == cand.Head && y.At.After(cand.Created) {
+		cand.Created = y.At
+		cand.Priority = mergeTrainClassOrdinary
+	}
+	return cand
+}
+
 // preparationOrderWaiting puts the waiting tickets in the one train order.
 // The sort is stable, so tickets the order does not tell apart stay as they
 // arrived.
 func (c *Engine) preparationOrderWaiting(st *basePreparation, now time.Time) {
 	cooling := c.preparationCooling(st, now)
 	slices.SortStableFunc(st.Waiting, func(a, b preparationCandidate) int {
+		a, b = preparationTurn(st, a), preparationTurn(st, b)
 		switch {
 		case preparationTicketLess(a, b, cooling):
 			return -1
@@ -255,11 +276,10 @@ func (c *Engine) preparationOrderWaiting(st *basePreparation, now time.Time) {
 }
 
 // preparationNoteYield records that number gave the slot up at head, and
-// drops the records of pull requests that are no longer in the line.
+// drops the records older than preparationYieldMemory.
 func (c *Engine) preparationNoteYield(st *basePreparation, number int, head, reason string, now time.Time) {
-	window := c.mergeTrainFrontGreenWithin()
 	for n, y := range st.Yields {
-		if now.Sub(y.At) >= window {
+		if now.Sub(y.At) >= preparationYieldMemory {
 			delete(st.Yields, n)
 		}
 	}

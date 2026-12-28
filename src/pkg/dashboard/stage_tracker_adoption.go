@@ -37,7 +37,8 @@ type StageTrackerAdoption struct {
 	// BlockedBy is the hold reason ("author-is-maintainer"), "" when the
 	// engine holds nothing.
 	BlockedBy string `json:"blocked_by,omitempty"`
-	// Since is when the author was first nudged at this head.
+	// Since is when the author was first nudged at this head, or when a draft,
+	// whose author is not nudged, last moved.
 	Since *time.Time `json:"since,omitempty"`
 	// Nudges counts the nudges sent for the head.
 	Nudges int `json:"nudges"`
@@ -66,7 +67,8 @@ type StageTrackerAdoption struct {
 	QueuedBy string `json:"queued_by,omitempty"`
 	// AutoAdoptAt is when the engine's predicate (automerge.AutoAdoption)
 	// adopts this head on its own, while its clock runs and nothing holds
-	// it; AutoDue is true once it has fired (the next sweep adopts).
+	// it, or when an unanswered maintainer_policy: ask question ends in the
+	// adoption; AutoDue is true once it has fired (the next sweep adopts).
 	AutoAdoptAt *time.Time `json:"auto_adopt_at,omitempty"`
 	AutoDue     bool       `json:"auto_due,omitempty"`
 	// AuthorClanker is true when the row's author is a clanker identity.
@@ -185,15 +187,16 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		out.Text = stageTrackerAdoptionText(it.Author, *out, now)
 		return out
 	}
-	if rec.NudgeCount == 0 || rec.NudgeStart().IsZero() {
+	started := rec.TakeoverClock()
+	if !started.Started || started.Since.IsZero() {
 		return nil
 	}
-	if it.Head != "" && rec.NudgeHead != "" && rec.NudgeHead != it.Head {
-		// The head moved since the nudge: the 072 clock restarts on the
+	if it.Head != "" && started.Head != "" && started.Head != it.Head {
+		// The head moved since the clock started: the 072 clock restarts on the
 		// next sweep; nothing to say about adoption yet.
 		return nil
 	}
-	since := rec.NudgeStart()
+	since := started.Since
 	out := &StageTrackerAdoption{Author: it.Author, Since: &since, Nudges: rec.NudgeCount, Policy: policy}
 	if presence != nil && it.Author != "" {
 		if p, ok := presence(it.Author); ok {
@@ -212,7 +215,7 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 	out.PoolOffered = poolOffered
 	head := it.Head
 	if head == "" {
-		head = rec.NudgeHead
+		head = rec.TakeoverClock().Head
 	}
 	if by := rec.AdoptionBlocked(head); by != "" {
 		out.Due, out.BlockedBy = true, by
@@ -220,6 +223,15 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		if by == stagelabels.AdoptBlockedAuthorMaintainer && policy == config.AdoptionMaintainerPolicyAsk {
 			out.Action = decisionActionAdopt
 			out.ReleaseAction = decisionActionReleaseQueue
+			// Unanswered, the question ends in the takeover it asked about.
+			var p automerge.ContributorPresence
+			hasPresence := false
+			if presence != nil && it.Author != "" {
+				p, hasPresence = presence(it.Author)
+			}
+			if at, ok := automerge.AskTakeoverAt(rec, head, clock.AdoptionClock, p, hasPresence); ok && clock.Enabled {
+				out.AutoAdoptAt, out.AutoDue = &at, !now.Before(at)
+			}
 		}
 	} else if forkRefused {
 		// The engine declined this fork head: it cannot push to the fork's
@@ -264,7 +276,7 @@ func stageTrackerAdoptionFillPresence(a *StageTrackerAdoption, author string, pr
 func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) bool {
 	head := it.Head
 	if head == "" {
-		head = rec.NudgeHead
+		head = rec.TakeoverClock().Head
 	}
 	return rec.ForkRehomeRefused(head)
 }
@@ -608,6 +620,9 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 	switch {
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer && a.Policy == config.AdoptionMaintainerPolicyAsk:
 		text += " — adopt?"
+		if a.AutoAdoptAt != nil {
+			text += " " + stageTrackerAskTakeoverText(*a.AutoAdoptAt, now)
+		}
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer:
 		text += " — maintainer-owned: automatic adoption is disabled by maintainer_policy=never"
 	case a.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused:
@@ -620,6 +635,15 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		text += " — hive adopts it in " + stageTrackerShortDuration(max(a.AutoAdoptAt.Sub(now), time.Minute)) + " unless a new head lands" + stageTrackerAdoptionNeverHedge(a, " or")
 	}
 	return text
+}
+
+// stageTrackerAskTakeoverText says what an unanswered maintainer_policy: ask
+// question ends in, and when.
+func stageTrackerAskTakeoverText(at, now time.Time) string {
+	if !at.After(now) {
+		return "With no answer, the hive adopts it on the next sweep"
+	}
+	return "With no answer, the hive adopts it in " + stageTrackerShortDuration(max(at.Sub(now), time.Minute))
 }
 
 // poolOfferedAdoptionText is the wording of a row the shared worker lane offers.

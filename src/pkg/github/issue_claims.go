@@ -466,6 +466,55 @@ func (c *Client) HasLiveIssueClaim(repo string, number int, now time.Time) (live
 	return false, true
 }
 
+// IssueClaimHeldForPR reports whether the only claim on repo#number is the one
+// the hub keeps for pull request prRepo#prNumber itself: a relay finished the
+// issue with that pull request, and its claim (with the hive/claimed-by-human
+// label) stays until the pull request closes (claims.Ledger.HoldForPR).
+//
+// The merge gates use it to tell a pull request's own claim from someone
+// else's, so every doubt is false: no ledger, claims off, no App identity, a
+// claim that is not a relay's, one with no pull request or another one
+// recorded, or a person's own claim on the issue (an assignment, a claim
+// comment, a hand-applied label). The person's claim is read fresh, not from
+// the verdict cache, and a failed read is returned as an error, on which the
+// caller must not merge.
+func (c *Client) IssueClaimHeldForPR(ctx context.Context, repo string, number int, prRepo string, prNumber int, now time.Time) (bool, error) {
+	if c == nil || c.client == nil || c.issueClaimLedger == nil || number <= 0 || prNumber <= 0 || !c.labelsAsApp() {
+		return false, nil
+	}
+	if c.issueClaimLedgerReady != nil && !c.issueClaimLedgerReady() {
+		return false, nil
+	}
+	if enabled, _ := c.issueClaimsSetting(); !enabled {
+		return false, nil
+	}
+	owner, name := c.splitRepo(repo)
+	prOwner, prName := c.splitRepo(prRepo)
+	holder := ""
+	// Both ledger spellings, as in HasLiveIssueClaim: a second claim under
+	// the other one is someone else's unless it names the same pull request.
+	for _, key := range []string{owner + "/" + name, name} {
+		claim, ok := c.issueClaimLedger(key, number)
+		if !ok || !claim.Live(now) {
+			continue
+		}
+		heldOwner, heldName := c.splitRepo(claim.PRRepo)
+		if claim.Kind != string(claims.KindContributor) || claim.PRNumber != prNumber || heldName == "" ||
+			!strings.EqualFold(heldOwner, prOwner) || !strings.EqualFold(heldName, prName) {
+			return false, nil
+		}
+		holder = claim.Identity
+	}
+	if holder == "" {
+		return false, nil
+	}
+	person, err := c.readHumanClaim(ctx, repo, number, holder, true)
+	if err != nil {
+		return false, err
+	}
+	return person.Reason == "", nil
+}
+
 // LiveClaim returns the claim carried on the issue if it is still live at
 // now. It is the one reader every consumer of the ClaimedBy/ClaimExpiresAt
 // pair should use, so "live" has a single definition.

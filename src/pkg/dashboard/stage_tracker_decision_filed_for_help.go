@@ -64,8 +64,10 @@ func decisionForFiledForHelp(it StageTrackerItem, held bool) *StageTrackerDecisi
 
 // decisionForFiledForHelpPR is the popover of a PR parked at 085 because the
 // agent that opened it filed the issue it works on for outside help
-// (stageTrackerApplyFiledForHelpPR). Approving the PR does not release it:
-// only the marker on the issue does.
+// (stageTrackerApplyFiledForHelpPR). The merge gate holds the PR while
+// someone else has taken the issue. It releases it once nobody has, once the
+// marker on the issue is removed (hivecommons/hive#26992), or once a person
+// approves the PR's current head (hivecommons/hive#27011).
 func decisionForFiledForHelpPR(it StageTrackerItem, held bool) *StageTrackerDecision {
 	filer := strings.TrimSpace(it.FiledForHelp)
 	ref := "#" + strconv.Itoa(it.FiledForHelpIssue)
@@ -77,7 +79,7 @@ func decisionForFiledForHelpPR(it StageTrackerItem, held bool) *StageTrackerDeci
 		return d
 	}
 	d.Question = filer + ", which opened this PR, filed " + ref + " without claiming it, so the hive holds this PR for someone else. Let " + filer + " work on " + ref + "?"
-	d.Blocker = "Approving the PR does not release it: the merge gate waits until " + ref + " no longer carries the filed-for-help marker."
+	d.Blocker = "The merge gate holds this PR while someone else has taken " + ref + ". It lets the PR through once nobody has, once the filed-for-help marker is removed, or once a person approves the PR's current head."
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
 	}

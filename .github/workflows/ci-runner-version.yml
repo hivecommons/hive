@@ -1,0 +1,106 @@
+name: CI runner version
+
+# Daily: is the actions/runner version pinned in the checked-in runner image
+# falling behind upstream (#27017)? GitHub rejects runner versions it has
+# deprecated, and the runner scale set controller then tears every runner set
+# down until its spec changes. On 2026-12-25 that stopped every self-hosted
+# job for about three hours; the pin (v2.337.0) was four months old and
+# nothing compared it with upstream.
+#
+# .github/scripts/check-ci-runner-version.py does the work:
+#   - pin: the runner version in the `image:` lines and the Dockerfile base
+#     under src/deploy/ci-runners/ (the oldest, if they disagree);
+#   - upstream: the published, non-prerelease actions/runner releases, read
+#     with the job's own GITHUB_TOKEN. No repository secrets are used;
+#   - alert: the pin is more than HIVE_CI_RUNNER_MAX_MINOR_LAG minor versions
+#     behind the newest release (default 1), or a newer release has been out
+#     for more than HIVE_CI_RUNNER_MAX_BEHIND_DAYS days (default 21).
+# On an alert it opens ONE issue (found by its exact title) with the upgrade
+# steps and edits it in place afterwards; when the pin is inside the threshold
+# again it closes that issue. A failed lookup fails the run and leaves the
+# issue as it was.
+#
+# GitHub-hosted on purpose: this must keep running when the self-hosted pool
+# is the thing that is down. Scheduled workflows only run from the default
+# branch, so the pin checked is the default branch's.
+#
+# On a pull_request touching this machinery or the pinned files the selftest
+# job runs the hermetic tests and a dry run against the live release list; it
+# has read-only permissions and opens nothing. No `branches:` filter, so this
+# workflow stays outside the release-line guard's pinned/unpinned
+# classification, like ci-runner-image.yml.
+#
+# Set the repository variable HIVE_CI_RUNNER_VERSION_GUARD=off to pause it.
+
+on:
+  schedule:
+    # Off the top of the hour (GitHub drops scheduled runs in the busiest slot).
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the verdict and the issue text only; do not open, edit or close the issue'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/ci-runner-version.yml'
+      - '.github/scripts/check-ci-runner-version.py'
+      - '.github/scripts/test-ci-runner-version.py'
+      - 'src/deploy/ci-runners/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-runner-version-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'check' }}
+  cancel-in-progress: false
+
+jobs:
+  selftest:
+    name: hermetic tests and dry run
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Hermetic tests (no network)
+        run: python3 .github/scripts/test-ci-runner-version.py
+      - name: Dry run against the live release list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_RUNNER_MAX_MINOR_LAG: ${{ vars.HIVE_CI_RUNNER_MAX_MINOR_LAG }}
+          CI_RUNNER_MAX_BEHIND_DAYS: ${{ vars.HIVE_CI_RUNNER_MAX_BEHIND_DAYS }}
+        run: python3 -I .github/scripts/check-ci-runner-version.py --dry-run
+
+  check:
+    name: compare the pinned runner version with upstream
+    if: github.event_name != 'pull_request' && vars.HIVE_CI_RUNNER_VERSION_GUARD != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            src/deploy/ci-runners
+          persist-credentials: false
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Interpolated through env, never the shell line (zizmor: code injection).
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '' }}
+          CI_RUNNER_MAX_MINOR_LAG: ${{ vars.HIVE_CI_RUNNER_MAX_MINOR_LAG }}
+          CI_RUNNER_MAX_BEHIND_DAYS: ${{ vars.HIVE_CI_RUNNER_MAX_BEHIND_DAYS }}
+        run: |
+          set -euo pipefail
+          args=()
+          [ "$DRY_RUN" = "1" ] && args=(--dry-run)
+          python3 -I .github/scripts/check-ci-runner-version.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

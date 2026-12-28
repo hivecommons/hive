@@ -337,16 +337,16 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 	if len(admissionLane) > 0 {
 		stackLane = admissionLane[0]
 	}
+	if reason := c.preparationOwnerHoldsSuccessor(ctx, owner, repo, baseBranch, number); reason != "" {
+		// Asked before the stack gate, so a member proven in the stack waits too: merging
+		// past a front that is green and reviewed on its refresh makes it stale again.
+		return AutoMergeSweepEvent{}, reason, true, nil
+	}
 	if reason, handled, err := c.mergeTrainStackGate(ctx, owner, repo, baseBranch, number, headSHA, pr, stackLane, !branchUpdateAllowed); handled {
 		// auto_merge.merge_train.stack (default off): a passed ref whose tree
 		// is what this merge lands stands in for "the head contains the base
 		// tip". Nothing is pushed to the pull request.
 		return AutoMergeSweepEvent{}, reason, reason != "" || err != nil, err
-	}
-	if reason := c.preparationOwnerHoldsSuccessor(ctx, owner, repo, baseBranch, number); reason != "" {
-		// A preparation owner already green and reviewed on its refresh
-		// merges first; overtaking it would make it stale again.
-		return AutoMergeSweepEvent{}, reason, true, nil
 	}
 	cmp, _, err := c.gh.Repositories.CompareCommits(hgithub.WithRESTCaller(ctx, "hive:automerge_current_base"), owner, repo, baseBranch, headSHA, &gh.ListOptions{PerPage: 1})
 	if err != nil {

@@ -432,7 +432,21 @@ capped at 256 KiB.
    informational notice for a trusted author (no alert label, not a merge
    gate), so a blocking alert and a notice can be told apart in both views.
    - Filters (all optional): `repo`, `kind`, `number`, `q` (the monitor's search
-     box), `stage`, `needs_human`, `on_hold`, `waiting_on_you`.
+     box), `stage`, `needs_human`, `on_hold`, `waiting_on_you`, and the rest of
+     the monitor's toolbar: `stages` (stage chips), `labels`, `author_kind`,
+     `filed_by`, `needs_attention`, `starred` (your own stars), `your_turn`,
+     `decisions` and `age` (Since).
+     They test one item at a time: a pull request the monitor draws on its
+     issue's row is an item of its own here.
+   - `opened_since` keeps items opened since an RFC 3339 time or within a
+     duration (`24h`, `7d`). `sort` is `furthest` (the default), `progress`,
+     `waiting`, `newest`, `number`, `finisher` or `column` (with `column`), and
+     `dir` reverses it. `sort: newest` with `opened_since: 24h` lists what is new.
+   - `group` (`repo` or `contributor`) keeps each group's items together,
+     largest group first, and adds `groups[]` with the count and the
+     needs-attention count of each.
+   - Each item has `created_at`, `first_commit_at` (pull requests) and
+     `stage_chip`, the one stage chip it is in.
    - `view` is `summary` or `full`; `recent` adds the items merged or closed in
      the last 30 minutes (for a longer window, `merged_prs_read`); `offset`
      pages.
@@ -569,7 +583,11 @@ The sections:
   `until`, `reason`, `saved_count`, `set_by`, `set_at`, `producers`, and
   `exempt`),
   `upstream_watch`, `linear_agent`,
-  `compliance_status`, `classifier_stats`, `watchdog_activity`.
+  `compliance_status`, `classifier_stats`, `watchdog_activity`,
+  `model_preference` (who is offered contributor work first: the groups, the
+  waiting workers with their model and group, the items kept for one of them,
+  and the last 50 hand-outs; group 1 is the most preferred, 0 is a model in no
+  group).
 - **PR notifications:** `pr_notifications` spans the three endpoints the
   panel reads and nests each answer: `events` (the hive-wide switch and
   tuning, owner only), `prefs` (your own per-event channels, repo, stage,
@@ -1812,7 +1830,8 @@ only.
   one workflow run (0 is the default, 2), and
   `ci_rerun_required_check_report_grace` is a duration (`"0s"` turns the
   missing-check rule off). Turning the re-runs on, or allowing more of them, is
-  named as widening. The preview does not check that the GitHub App has Actions
+  named as widening. It also covers red runs on another bot's pull request.
+  The preview does not check that the GitHub App has Actions
   write, which the re-runs need.
 - **Entries you do not name are kept.** The endpoint replaces each list and
   map it is sent, so the preview reads the current settings and sends the
@@ -2317,6 +2336,11 @@ and reasoning effort floor (Governor → Hub) through the owner-only
   `model_request_url` to set an absolute HTTP or HTTPS request link, or
   pass `""` to restore the default link. Both settings affect the notice
   only.
+- Use `model_preference` to replace the order in which models are offered
+  work: one group per entry, the most preferred first, patterns separated by
+  spaces. `[]` clears it. The preview lists which recent models fall in which
+  group. It applies at the next hand-out and admits or rejects nobody. Read
+  the result with `settings_read` section `model_preference`.
 - The preview reads `settings_read` section `governor` and shows each field
   before and after. It says when a change has no effect: an allowlist with
   `reject_unknown_models` off rejects nobody. It lists display names that

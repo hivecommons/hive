@@ -17,11 +17,11 @@ func TestTaskPromptDraftFirstOffIsUnchanged(t *testing.T) {
 		t.Fatalf("off hint changed:\n got %q\nwant %q", got, legacy)
 	}
 	ref := worksource.Ref{Repo: "acme/widget", Number: 1, SourceType: "github"}
-	off := buildTaskPromptForContributorWithHints(ref, "t", true, "", taskPromptRepoHints{})
+	off := buildTaskPromptForContributorWithHints(ref, "t", nil, true, "", taskPromptRepoHints{})
 	if !strings.Contains(off, legacy) || strings.Contains(off, "draft-first") {
 		t.Fatalf("off prompt lost the ready rule or mentions draft-first:\n%s", off)
 	}
-	on := buildTaskPromptForContributorWithHints(ref, "t", true, "", taskPromptRepoHints{DraftFirst: true})
+	on := buildTaskPromptForContributorWithHints(ref, "t", nil, true, "", taskPromptRepoHints{DraftFirst: true})
 	if strings.Contains(on, legacy) || !strings.Contains(on, "gh pr create --draft") {
 		t.Fatalf("draft-first prompt must ask for a draft and drop the ready rule:\n%s", on)
 	}

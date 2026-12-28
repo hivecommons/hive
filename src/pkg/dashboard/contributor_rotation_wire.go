@@ -1,13 +1,16 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -86,17 +89,21 @@ func (s *Server) contributorRotationStore() *contributorRotation {
 	return s.rotation
 }
 
-// rotationConfig reads the live settings: whether the round-robin is on, and
-// its two bounds.
+// rotationConfig reads the live settings and whether the turn-keeper is in use:
+// the round-robin is on, or a model preference is set. The simple workflow
+// switches the round-robin off and keeps the preference.
 func (s *Server) rotationConfig() (rotationSettings, bool) {
 	cfg := s.laneConfig()
 	if cfg == nil {
 		return rotationSettings{}, false
 	}
+	shared := cfg.Contribute.ContributorRoundRobinEnabled()
 	return rotationSettings{
 		TurnPassAfter:    cfg.Contribute.EffectiveRoundRobinTurnPassAfter(),
 		ContinuityWindow: cfg.Contribute.EffectiveRoundRobinContinuityWindow(),
-	}, cfg.Contribute.ContributorRoundRobinEnabled()
+		ModelPreference:  cfg.Hub.ContributeModelPreference,
+		PreferenceOnly:   !shared,
+	}, shared || len(cfg.Hub.ContributeModelPreference) > 0
 }
 
 // rotationRetryAfter is how soon an idle worker should ask again while other
@@ -115,6 +122,9 @@ func rotationWithheldSentence(v rotationVerdict) string {
 	if v.Reason == rotationWithheldContinuity {
 		return "kept for contributor " + v.For + ", who opened this pull request or last worked it and has a worker waiting" + until
 	}
+	if v.Reason == rotationWithheldModel {
+		return "kept for a worker on a model this hive prefers: " + v.For + " has one waiting" + until
+	}
 	return "another contributor's turn: new work is shared in turn across contributors, and this item is reserved for " + v.For + ", who has a worker waiting" + until
 }
 
@@ -122,6 +132,25 @@ func rotationWithheldSentence(v rotationVerdict) string {
 // rotationPriorityItem's answer: a priority item is never kept for a turn.
 func rotationIssueItem(repo, key string, urgent bool) rotationItem {
 	return rotationItem{Key: key, Repo: repo, Source: clankerLaneSourceIssue, Urgent: urgent}
+}
+
+// rotationOtherRoles lists the other roles with a worker on a more preferred
+// model than rank that could take this issue: every relay with no role, and a
+// role whose lane is the issue lane and holds the issue. It runs outside the
+// turn-keeper's lock, because the role match reads the stage store.
+func (s *Server) rotationOtherRoles(role string, rank int, repo string, issue map[string]any) []string {
+	if s == nil || issue == nil {
+		return nil
+	}
+	matcher := &ContributeWSHub{server: s}
+	var out []string
+	for _, other := range s.contributorRotationStore().rolesAhead(role, rank) {
+		if other == "" || (resolveClankerLane(s.laneConfig(), other).Kind == clankerLaneIssues &&
+			matcher.issueMatchesAgentRole(other, repo, issue)) {
+			out = append(out, other)
+		}
+	}
+	return out
 }
 
 // rotationPriorityItem asks the hive's ONE priority-items classifier
@@ -174,12 +203,53 @@ func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item, prio *g
 	return item
 }
 
+// rotationReworkAcrossRoles adds to a pull request's rework the other roles
+// with a more preferred model than rank, and which of their idle relays could
+// push the fix. A lane whose items are issues lists every returned pull
+// request; a relay with no role is served from the fix queue only, so it
+// counts when the item is queued. It may read GitHub (takeableFixes): call it
+// outside the turn-keeper's lock. ctx bounds every read the probe makes, so
+// one deadline covers a whole pass of them; a relay not read in time counts
+// as unable to push, exactly as a PR not read in time counts as untakeable.
+func (h *ContributeWSHub) rotationReworkAcrossRoles(ctx context.Context, item *rotationItem, role string, rank int, it fixqueue.Item, queued bool) {
+	cfg := h.server.laneConfig()
+	for _, other := range h.server.contributorRotationStore().rolesAhead(role, rank) {
+		if (other == "" && queued) || (other != "" && resolveClankerLane(cfg, other).Kind == clankerLaneIssues) {
+			item.OtherRoles = append(item.OtherRoles, other)
+		}
+	}
+	if cfg == nil || len(item.OtherRoles) == 0 {
+		return
+	}
+	var ahead []*ContributorConnection
+	h.mu.RLock()
+	for _, c := range h.connections {
+		c.mu.Lock()
+		model, other := c.model, normalizeAgentRole(c.role)
+		c.mu.Unlock()
+		if slices.Contains(item.OtherRoles, other) && config.ModelPreferenceRank(model, cfg.Hub.ContributeModelPreference) < rank {
+			ahead = append(ahead, c)
+		}
+	}
+	h.mu.RUnlock()
+	item.OtherWorkers = map[string]bool{}
+	for _, c := range ahead {
+		if relaySupportsFixPR(c) && fixTargetIdle(c) && len(h.takeableFixesCtx(ctx, c, []fixqueue.Item{it})) > 0 {
+			item.OtherWorkers[relayRotationWorker(c)] = true
+		}
+	}
+}
+
 // ── Relay path ──────────────────────────────────────────────────────────────
 
 // relayRotationPass is what one `ready` carries through selection.
 type relayRotationPass struct {
 	// role is the lane the connection asked on.
 	role string
+	// model is what the connection runs, and rank its place in the hive's
+	// model preference.
+	model string
+	rank  int
 	// asked: the worker-level gates passed and the connection is waiting.
 	asked bool
 	// withheld counts candidates kept from this ready for another
@@ -235,7 +305,10 @@ func (h *ContributeWSHub) rotationRelayBegin(c *ContributorConnection) *relayRot
 		return nil
 	}
 	pass := &relayRotationPass{role: normalizeAgentRole(c.role)}
+	_, cfg := h.rotationOn(c)
 	c.mu.Lock()
+	pass.model = c.model
+	pass.rank = config.ModelPreferenceRank(c.model, cfg.ModelPreference)
 	c.rotationPass = pass
 	c.mu.Unlock()
 	return pass
@@ -282,7 +355,7 @@ func (h *ContributeWSHub) rotationRelayAskFor(c *ContributorConnection, sources 
 	if rot == nil || pass == nil {
 		return
 	}
-	ask := rotationAsk{Role: pass.role, Worker: relayRotationWorker(c), Login: relayRotationLogin(c), Sources: sources}
+	ask := rotationAsk{Role: pass.role, Worker: relayRotationWorker(c), Login: relayRotationLogin(c), Sources: sources, Rank: pass.rank, Model: pass.model}
 	if sources == nil && !relaySupportsFixPR(c) {
 		ask.Sources = []string{clankerLaneSourceIssue}
 	}
@@ -316,6 +389,7 @@ func (h *ContributeWSHub) rotationRelayVerdict(c *ContributorConnection, item ro
 	if rot == nil || pass == nil {
 		return rotationVerdict{}
 	}
+	cfg.AskerRank = pass.rank
 	v := rot.Decide(pass.role, relayRotationLogin(c), item, cfg, now)
 	if v.Withheld {
 		if pass.withheld == 0 {
@@ -341,6 +415,16 @@ func (h *ContributeWSHub) rotationRelayGrant(c *ContributorConnection, item rota
 	}
 	pass.grant = rot.Grant(pass.role, relayRotationWorker(c), relayRotationLogin(c), item, continuity, now)
 	pass.granted = true
+}
+
+// rotationUnkeep ends what is kept of an issue the live check refused.
+func (h *ContributeWSHub) rotationUnkeep(key string) {
+	if h == nil || h.server == nil {
+		return
+	}
+	if _, on := h.server.rotationConfig(); on {
+		h.server.contributorRotationStore().Unkeep(key)
+	}
 }
 
 // rotationRelaySettle closes the rotation's record of one `ready` once its
@@ -372,6 +456,9 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *re
 		// Whatever it was handed (new work in turn, or a fix its own queue
 		// held), the connection is no longer idle.
 		rot.Forget(pass.role, worker)
+		if len(cfg.ModelPreference) > 0 && result.Type == "task_assign" {
+			h.server.logPreferredHandOut(pass.role, result.Repo, result.Number, relayRotationLogin(c), pass.model, pass.rank)
+		}
 		return result
 	}
 	if !pass.asked {
@@ -391,7 +478,7 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *re
 	// of the same answer: the rework queue is that relay's whole world, and
 	// it left it empty-handed too (hivecommons/hive#26265 review).
 	rot.Declined(pass.role, worker)
-	if pass.withheld > 0 || rot.ShouldAskSoon(pass.role, relayRotationLogin(c), cfg.TurnPassAfter, now) {
+	if pass.withheld > 0 || len(cfg.ModelPreference) > 0 || rot.ShouldAskSoon(pass.role, relayRotationLogin(c), cfg.TurnPassAfter, now) {
 		// Ask again inside the turn bound instead of backing off: an item
 		// reserved for this contributor is only worth something if one of
 		// its workers comes back for it in time.
@@ -424,16 +511,23 @@ func (h *ContributeWSHub) issueHeldByAnyone(key string, now time.Time) bool {
 }
 
 // rotationIssueVerdictFor is the selection pass's question for one issue
-// candidate.
-func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, urgent bool, now time.Time) rotationVerdict {
-	return h.rotationRelayVerdict(c, rotationIssueItem(repo, ref.Key(), urgent), now)
+// candidate. issue is its record in the enumeration.
+func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, issue map[string]any, urgent bool, now time.Time) rotationVerdict {
+	item := rotationIssueItem(repo, ref.Key(), urgent)
+	if rot, _ := h.rotationOn(c); rot != nil {
+		if pass := c.rotationPassRef(); pass != nil {
+			item.OtherRoles = h.server.rotationOtherRoles(pass.role, pass.rank, repo, issue)
+		}
+	}
+	return h.rotationRelayVerdict(c, item, now)
 }
 
 // withoutTurnWithheldFixes drops, from what a relay could take at a `ready`,
 // the queued fixes that are another contributor's turn or still kept for the
 // pull request's own contributor.
 func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection, takeable map[string]fixTake, queued []fixqueue.Item) map[string]fixTake {
-	if len(takeable) == 0 || target.rotationPassRef() == nil {
+	pass := target.rotationPassRef()
+	if len(takeable) == 0 || pass == nil {
 		return takeable
 	}
 	if rot, _ := h.rotationOn(target); rot == nil {
@@ -442,6 +536,12 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 	role := normalizeAgentRole(target.role)
 	now := time.Now()
 	prio := h.server.priorityClassifier()
+	// One deadline bounds every across-roles probe this pass makes, as
+	// takeableFixes bounds its own: the pass runs under fixDispatchMu, so a
+	// fresh budget per item and relay would let a slow forge hold the hub's
+	// fix dispatch for as many budgets as there are pairs.
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
 	for _, it := range queued {
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
@@ -451,7 +551,9 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 			// nobody else could take the turn.
 			continue
 		}
-		if h.rotationRelayVerdict(target, h.rotationFixItem(role, it, prio), now).Withheld {
+		item := h.rotationFixItem(role, it, prio)
+		h.rotationReworkAcrossRoles(ctx, &item, role, pass.rank, it, true)
+		if h.rotationRelayVerdict(target, item, now).Withheld {
 			delete(takeable, it.Key())
 		}
 	}
@@ -479,7 +581,7 @@ func (h *ContributeWSHub) rotationRelayGrantFixes(target *ContributorConnection,
 // clankerRoleWorkRotation is what a lane page tells its caller about the
 // round-robin.
 type clankerRoleWorkRotation struct {
-	// Enabled is contribute.contributor_round_robin.
+	// Enabled is contribute.contributor_round_robin, or a model preference.
 	Enabled bool `json:"enabled"`
 	// Turn is the contributor whose turn it is: the waiting contributor
 	// served least recently. Empty when nobody is waiting.
@@ -533,8 +635,9 @@ func laneRotationSources(raw string) []string {
 // laneRotationAsk registers a lane worker's listing as an ask and returns the
 // rotation block of the page. A listing without an instance is not an ask:
 // the hive cannot tell that worker's polls from its login's others.
-func (s *Server) laneRotationAsk(role, login, instance, sources string, now time.Time) *clankerRoleWorkRotation {
-	return s.laneRotationAskFor(role, login, instance, laneRotationSources(sources), nil, now)
+// model is what the worker says it runs; empty when it sends none.
+func (s *Server) laneRotationAsk(role, login, instance, sources, model string, now time.Time) *clankerRoleWorkRotation {
+	return s.laneRotationAskFor(role, login, instance, laneRotationSources(sources), nil, model, s.modelPreferenceRank(model), now)
 }
 
 // laneReviewRotationAsk is laneRotationAsk for the reviewer lane
@@ -551,12 +654,12 @@ func (s *Server) laneReviewRotationAsk(role, login, instance string, now time.Ti
 		ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, repo, cfg.ManagedRepos())
 		return ok
 	}
-	return s.laneRotationAskFor(role, login, instance, nil, granted, now)
+	return s.laneRotationAskFor(role, login, instance, nil, granted, "", 0, now)
 }
 
 // laneRotationAskFor is the shared body of the two asks. sources nil means
 // every lane source; repo nil means every repository.
-func (s *Server) laneRotationAskFor(role, login, instance string, sources []string, repo func(string) bool, now time.Time) *clankerRoleWorkRotation {
+func (s *Server) laneRotationAskFor(role, login, instance string, sources []string, repo func(string) bool, model string, rank int, now time.Time) *clankerRoleWorkRotation {
 	cfg, on := s.rotationConfig()
 	if !on {
 		return nil
@@ -576,7 +679,7 @@ func (s *Server) laneRotationAskFor(role, login, instance string, sources []stri
 			// max_runners: not an idle worker that could take anything.
 			rot.Forget(role, worker)
 		} else {
-			rot.Ask(rotationAsk{Role: role, Worker: worker, Login: login, Sources: sources, Repo: repo, Polls: true}, now)
+			rot.Ask(rotationAsk{Role: role, Worker: worker, Login: login, Sources: sources, Repo: repo, Polls: true, Rank: rank, Model: model}, now)
 			out.Waiting = true
 		}
 	}
@@ -605,11 +708,14 @@ func (s *Server) laneWorkerCannotClaim(role, login, holder string) bool {
 	return fleet > 0 && claims.CountByLogin(role, login) >= fleet
 }
 
-// laneRotationItem is a lane item as the rotation reads it: an actionable
-// issue, or else a pull request described by its stage record.
-func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
+// laneRotationItem is a lane item as the rotation reads it for a worker on
+// model: an actionable issue, or else a pull request described by its stage
+// record. A rework's across-roles probe may read GitHub: call it outside the
+// fixer exclusion lock (see the role-work claim).
+func (s *Server) laneRotationItem(ctx context.Context, role, model, repo string, number int) rotationItem {
 	key := fixqueue.Key(repo, number)
 	isIssue, urgent := false, false
+	issueRepo, issueRecord := "", map[string]any(nil)
 	prio := s.priorityClassifier()
 	s.statusMu.RLock()
 	status := s.status
@@ -623,6 +729,7 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 			forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
 				if ref.Number == number {
 					isIssue = true
+					issueRepo, issueRecord = r.Full, issue
 					key = ref.Key()
 					urgent = s.rotationPriorityItem(prio, r.Full, number, stringSliceFromAny(issue["labels"]), actionableIssueRankFromMap(issue).EndUser)
 				}
@@ -630,7 +737,9 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 		}
 	}
 	if isIssue {
-		return rotationIssueItem(repo, key, urgent)
+		item := rotationIssueItem(repo, key, urgent)
+		item.OtherRoles = s.rotationOtherRoles(role, s.modelPreferenceRank(model), issueRepo, issueRecord)
+		return item
 	}
 	author, since := "", time.Time{}
 	if s.contributeHub != nil {
@@ -639,7 +748,17 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 		}
 	}
 	// A claim names only the pull request: a star is what can mark it here.
-	return s.rotationReworkItem(role, repo, number, author, since, s.rotationPriorityItem(prio, repo, number, nil, false))
+	item := s.rotationReworkItem(role, repo, number, author, since, s.rotationPriorityItem(prio, repo, number, nil, false))
+	if hub := s.contributeHub; hub != nil {
+		// The head the lanes list, so the probe's nothing-to-push check can
+		// lift a record the pull request has moved off (takeableFixes reads
+		// it per relay; a claim that names no head keeps every record).
+		it := fixqueue.Item{Repo: repo, Number: number, Author: author, HeadSHA: s.lanePRHead(ctx, repo, number)}
+		probeCtx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+		defer cancel()
+		hub.rotationReworkAcrossRoles(probeCtx, &item, role, s.modelPreferenceRank(model), it, hub.fixQueueHolds(it.Key()))
+	}
+	return item
 }
 
 // laneReviewRotationItem is a reviewer-lane head as the rotation reads it
@@ -663,21 +782,45 @@ func (s *Server) reviewRotationItem(prio *ghpkg.PriorityItemClassifier, repo str
 	}
 }
 
-// laneRotationVerdict asks whether login may claim an issue-lane item now.
-func (s *Server) laneRotationVerdict(role, login string, item rotationItem, now time.Time) rotationVerdict {
+// laneRotationVerdict asks whether a worker of login on model may claim an
+// issue-lane item now.
+func (s *Server) laneRotationVerdict(role, login, model string, item rotationItem, now time.Time) rotationVerdict {
 	cfg, on := s.rotationConfig()
 	if !on {
 		return rotationVerdict{}
 	}
+	cfg.AskerRank = config.ModelPreferenceRank(model, cfg.ModelPreference)
 	return s.contributorRotationStore().Decide(role, login, item, cfg, now)
 }
 
 // laneRotationGranted books a claim the lane granted.
-func (s *Server) laneRotationGranted(role, login, holder string, item rotationItem, continuity bool, now time.Time) {
-	if _, on := s.rotationConfig(); !on {
+func (s *Server) laneRotationGranted(role, login, holder, model string, number int, item rotationItem, continuity bool, now time.Time) {
+	cfg, on := s.rotationConfig()
+	if !on {
 		return
 	}
 	s.contributorRotationStore().Grant(role, "lane:"+holder, login, item, continuity, now)
+	if len(cfg.ModelPreference) > 0 && item.Source != rotationSourceReview {
+		s.logPreferredHandOut(role, item.Repo, number, login, model, config.ModelPreferenceRank(model, cfg.ModelPreference))
+	}
+}
+
+// modelPreferenceRank is model's place in the hive's model preference.
+func (s *Server) modelPreferenceRank(model string) int {
+	cfg, _ := s.rotationConfig()
+	return config.ModelPreferenceRank(model, cfg.ModelPreference)
+}
+
+// logPreferredHandOut records which model got an item while a model preference
+// is set, in the log and for GET /api/config/model-preference. rank counts from 0, the most preferred group.
+func (s *Server) logPreferredHandOut(role, repo string, number int, login, model string, rank int) {
+	s.logger.Info("[contribute] work handed out by model preference",
+		"role", role, "repo", repo, "number", number, "login", login, "model", model, "rank", rank)
+	cfg, _ := s.rotationConfig()
+	s.contributorRotationStore().noteHandOut(modelPreferenceHandOut{
+		At: time.Now().UTC().Format(time.RFC3339), Role: role, Repo: repo, Number: number, Login: login,
+		Model: model, Group: modelPreferenceGroup(rank, len(cfg.ModelPreference)),
+	})
 }
 
 // ── Status payload ──────────────────────────────────────────────────────────
@@ -685,7 +828,7 @@ func (s *Server) laneRotationGranted(role, login, holder string, item rotationIt
 // FrontendContributorRotation is the round-robin as the dashboard reads it on
 // the status payload, beside clankerAgents (the "All agents" rows).
 type FrontendContributorRotation struct {
-	// Enabled is contribute.contributor_round_robin.
+	// Enabled is contribute.contributor_round_robin, or a model preference.
 	Enabled bool `json:"enabled"`
 	// TurnPassAfterS and ContinuityWindowS are the two bounds in seconds.
 	TurnPassAfterS    int `json:"turnPassAfterS"`

@@ -77,11 +77,23 @@ type Boundary struct {
 // DefaultStuckAfter, and the automerge fork ok-to-test label calls plain
 // Execute with no expiry of its own, so its Unknown op stayed refused and
 // reported forever (hivecommons/hive#22958).
+//
+// Review submissions are listed because both review_submit callers (the
+// auto-merge self-approval and the review relay) already run them through
+// effects.ExecuteReconciling with effects.DefaultUnresolvedTTL and an
+// observing reconciler (observeReviewSubmit), so an Unknown review the
+// caller's next attempt would settle on its own was nevertheless reported
+// stuck at DefaultStuckAfter — thirty minutes inside the caller's own TTL —
+// and filed a fleet issue for a condition the boundary clears by itself
+// (hivecommons/hive#27122). A retry after expiry re-observes external state
+// first: a review that actually landed is reconciled Applied and replays as
+// idempotent success, so the expiry cannot duplicate it.
 func DefaultUnresolvedTTLs() map[string]time.Duration {
 	return map[string]time.Duration{
 		effects.KindIssueCreate:   effects.DefaultUnresolvedTTL,
 		effects.KindIssueComment:  effects.DefaultUnresolvedTTL,
 		effects.KindLabelMutation: effects.DefaultUnresolvedTTL,
+		effects.KindReviewSubmit:  effects.DefaultUnresolvedTTL,
 	}
 }
 

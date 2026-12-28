@@ -43,11 +43,17 @@ runner-lost	annotation	The self-hosted runner lost communication with the server
 # node (#10234, 2026-10-02): "Found in cache" then an empty go path, a copyfile
 # ENOENT into the cache, or npm/node/go vanishing from PATH mid-job. #11175
 # (2026-10-09) added setup-go's rm -rf of the cache dir losing to a sibling
-# job's copy (ENOTEMPTY on rmdir).
+# job's copy (ENOTEMPTY on rmdir). #27018 (2026-12-25, run 51814953888) added
+# a later shape: the clobbered cache dir has no bin/go, so `go` falls through
+# to the older Go baked into the runner image, and setup-go's GOTOOLCHAIN=local
+# (set so `go` never downloads a toolchain) then makes every `go mod download`
+# fail on the go.work minimum. The go.mod sibling of the same message is
+# matched too: with GOWORK=off the same wrong-binary-on-PATH cause prints it.
 toolcache-clobbered	step	^##\[error\]Command failed:\s+version$
 toolcache-clobbered	step	ENOENT: no such file or directory, copyfile .* -> '/mnt/toolcache/
 toolcache-clobbered	step	ENOTEMPTY: directory not empty, rmdir '/mnt/toolcache/
 toolcache-clobbered	step	: (npm|node|go): command not found$
+toolcache-clobbered	step	^go: go\.(?:work|mod) requires go >= \d[0-9a-z.]* \(running go \d[0-9a-z.]*; GOTOOLCHAIN=local\)$
 runner-lost	annotation	The runner has received a shutdown signal
 test-list-empty	step	^##\[error\]go test -list produced no test functions
 test-list-empty	silent-step	\bgo test\b.*\s-list\b

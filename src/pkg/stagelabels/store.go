@@ -74,6 +74,14 @@ type Record struct {
 	StallCycles int       `json:"stall_cycles,omitempty"`
 	StallAction string    `json:"stall_action,omitempty"`
 	StallAt     time.Time `json:"stall_at,omitempty"`
+	// StallOutcome is the worker report's outcome a simple-workflow
+	// StallAction "needs-human" park asked about, as the dashboard's
+	// clankerLaneOutcome* value the park recorded with itself. The settled
+	// lift reads it to tell a finding a new green head answers (no work
+	// needed, unmoved, not writable) from one only a person can (superseded,
+	// blocked). Empty on every other fallback and on records written before
+	// the field existed.
+	StallOutcome string `json:"stall_outcome,omitempty"`
 	// StallActionsByReason maps every reason class that has already spent
 	// its fallback on StallHead to the action it ran, so alternating reasons
 	// on one commit cannot re-run a finished handoff. It lives for the
@@ -733,6 +741,22 @@ type Record struct {
 	// and what bounds a relay that keeps coming back. omitzero, so a PR with
 	// no direction persists exactly the bytes it did before.
 	AuthorDirection AuthorDirection `json:"author_direction,omitzero"`
+	// AdoptAskedHead / AdoptAskedAt / AdoptAskAnswered are the question
+	// maintainer_policy: ask puts to the owner about this head, when it was
+	// put, and whether the owner answered with something other than Adopt
+	// (adoption_ask.go, hivecommons/hive#27329).
+	AdoptAskedHead   string    `json:"adopt_asked_head,omitempty"`
+	AdoptAskedAt     time.Time `json:"adopt_asked_at,omitzero"`
+	AdoptAskAnswered bool      `json:"adopt_ask_answered,omitempty"`
+	// DraftTakeoverHead is the head of a contributor's draft the takeover
+	// clock ran out on (draft_takeover.go, hivecommons/hive#27329).
+	// DraftMovedAt is when that draft last moved, and DraftAuthorOnline
+	// whether its author's relay was online when the clock ran out. They are
+	// not the Nudge* fields because nobody was nudged; read either through
+	// TakeoverClock.
+	DraftTakeoverHead string    `json:"draft_takeover_head,omitempty"`
+	DraftMovedAt      time.Time `json:"draft_moved_at,omitzero"`
+	DraftAuthorOnline bool      `json:"draft_author_online,omitempty"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or
@@ -2983,8 +3007,10 @@ func (r Record) StallFallbackFor(reason, head string) (string, bool) {
 // reason's class on head at cycles. It is the ledger pkg/stallfallback reads
 // to perform a fallback once per reason and head: the per-reason map keeps
 // every reason class that has spent its fallback on the recorded head, while
-// the scalar fields describe the latest entry.
-func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, now time.Time) {
+// the scalar fields describe the latest entry. outcome is the worker
+// report's outcome a simple-workflow needs-human park asked about, kept as
+// Record.StallOutcome; every other caller passes "".
+func (s *Store) NoteStallFallback(key, reason, head, action, outcome string, cycles int, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.items[key]
@@ -3014,6 +3040,7 @@ func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, 
 	r.StallHead = head
 	r.StallCycles = cycles
 	r.StallAction = strings.TrimSpace(action)
+	r.StallOutcome = strings.TrimSpace(outcome)
 	r.StallAt = now
 	r.StallActionsByReason = actions
 	s.items[key] = r

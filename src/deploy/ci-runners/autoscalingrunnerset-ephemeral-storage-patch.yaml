@@ -24,7 +24,7 @@ spec:
               actions.github.com/scale-set-namespace: arc-v2-hive
       initContainers:
         - name: stage-runner
-          image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-1
+          image: ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3
           command:
             - bash
             - -c

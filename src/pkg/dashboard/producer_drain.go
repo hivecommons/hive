@@ -65,8 +65,9 @@ type producerAllowedResponse struct {
 	Allowed bool   `json:"allowed"`
 	// Refusal is the machine-readable code for allowed=false:
 	// "producer_drain", "governor_cadence", "governor_paused",
-	// "governor_cadence_invalid", "agent_role_not_permitted" or
-	// "identity_unknown".
+	// "governor_cadence_invalid", "turn_claimed" (a lane worker holds the
+	// role's due turn, hivecommons/hive#26319), "agent_role_not_permitted"
+	// or "identity_unknown".
 	Refusal string `json:"refusal,omitempty"`
 	// Exemption is "drain_exempt" when Drain mode is on and the turn is
 	// allowed because the role is on governor.drain_exempt_roles.
@@ -348,6 +349,22 @@ func (s *Server) handleContributeProducerAllowed(w http.ResponseWriter, r *http.
 		s.noteProducerAsk(resp, username, now)
 		jsonResponse(w, resp)
 		return
+	}
+	// hivecommons/hive#26319 step 5: a role whose lane is the cadence lane
+	// may also be run by a lane worker, and the due turn is that worker's
+	// claim. Refuse here while the claim is live, so the scheduled entry
+	// point and a lane worker of the same role cannot both run one due turn;
+	// the release frees the claim and the next tick may ask again. This sits
+	// after the Drain refusal (Drain mode is decided first) and before the
+	// cadence refusal, because the claim itself restarted the cadence clock:
+	// a live claim always reads as "not due" before it reads as "claimed".
+	if resolveClankerLane(cfg, role).Kind == clankerLaneCadence {
+		if claim, held := s.cadenceTurnClaimHeld(role); held {
+			refuseProducerAllowedTurnClaimed(&resp, claim)
+			s.noteProducerAsk(resp, username, now)
+			jsonResponse(w, resp)
+			return
+		}
 	}
 	if cadence.Enforced && !cadence.Due {
 		resp.Refusal, resp.Reason, resp.NextAllowedAt = cadence.Refusal, cadence.Reason, cadence.NextAllowedAt

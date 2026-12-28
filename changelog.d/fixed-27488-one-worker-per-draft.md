@@ -1,0 +1,1 @@
+- A draft pull request left by an ended task is no longer given to two workers at once, one fixing the draft and one working its issue, and an issue the live check refuses keeps its place for a preferred model instead of going to an unlisted one (#27488).

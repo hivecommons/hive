@@ -223,7 +223,8 @@ func (s *Server) ContributorCoolOffReason(repo string, number int) (string, bool
 // OnReleased hook) the forge marker and labels — and the drop is counted
 // toward the flap cool-off. The lease itself stays, so a relay that does
 // come back inside leaseTTL can still resume; the resume re-asserts the
-// claim (contribute_ws.go) if nobody took the issue meanwhile.
+// claim (contribute_ws.go) if nobody took the issue meanwhile, and returns
+// the vanished-worker turn this release booked (workflow_simple.go).
 func (h *ContributeWSHub) releaseContributorClaimOnDisconnect(c *ContributorConnection, task *WSTaskAssign, now time.Time) {
 	if h == nil || c == nil || task == nil {
 		return
@@ -234,7 +235,9 @@ func (h *ContributeWSHub) releaseContributorClaimOnDisconnect(c *ContributorConn
 	}
 	h.clearLeaseClaim(identityOf(c), task.TaskID)
 	if h.releaseClaimForLeaseRevision(identityOf(c), key, claimReleaseReasonDisconnect, nil) > 0 {
-		h.simpleBookVanishedTurn(key, now)
+		if bookedAt := h.simpleBookVanishedTurn(key, now); !bookedAt.IsZero() {
+			h.noteLeaseDisconnectTurn(identityOf(c), task.TaskID, bookedAt)
+		}
 	}
 	if co, tripped := h.noteContributorDrop(contributorFlapKey(contributorFlapIdentity(c), key), now); tripped {
 		username := ""

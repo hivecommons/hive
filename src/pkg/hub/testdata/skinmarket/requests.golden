@@ -1,0 +1,146 @@
+{
+  "notes": "Writes the docs storefront makes (src/lib/skins/session.ts), replayed in order by TestSkinMarketplaceGoldenWrites in src/pkg/hub/skinmarket_golden_test.go on the catalogue the read goldens show. session is the signed-in hub user: the browser carries that user's hub session cookie (credentials: \"include\") and its own Origin, neither of which the storefront code sets. X-Hive-CSRF is the csrf value session.golden hands that user. Bundle digests and signatures are normalized to <normalized>.",
+  "requests": [
+    {
+      "name": "publish",
+      "session": "alice",
+      "method": "POST",
+      "path": "/api/marketplace/skins",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Hive-CSRF": "ca22e9be7272647b2ac0e3ed0664121e0e785c8efdc29371b45c992f6026fe5a"
+      },
+      "body": {
+        "apiVersion": "skins.hivecommons.dev/v1",
+        "kind": "Skin",
+        "metadata": {
+          "id": "alice/night-shift",
+          "name": "Night Shift",
+          "version": "1.0.0",
+          "description": "Low-glare palette for late shifts.",
+          "author": "alice",
+          "license": "CC-BY-4.0",
+          "tags": [
+            "minimal"
+          ],
+          "surfaces": [
+            "spoke"
+          ]
+        },
+        "spec": {
+          "theme": {
+            "id": "night-shift",
+            "name": "Night Shift",
+            "tokens": {
+              "--accent": "#7aa2f7",
+              "--surface-0": "#0f1117",
+              "--surface-2": "#171a23",
+              "--text": "#e6e9f2",
+              "--text-muted": "#8b93a7"
+            }
+          }
+        }
+      },
+      "status": 201,
+      "response": {
+        "created": true,
+        "entry": {
+          "id": "alice/night-shift",
+          "owner": "alice",
+          "slug": "night-shift",
+          "version": "1.0.0",
+          "name": "Night Shift",
+          "description": "Low-glare palette for late shifts.",
+          "author": "alice",
+          "license": "CC-BY-4.0",
+          "tags": [
+            "minimal"
+          ],
+          "surfaces": [
+            "spoke"
+          ],
+          "dark": false,
+          "tier": "community",
+          "channels": [
+            "edge"
+          ],
+          "digest": "sha256:<normalized>",
+          "signature": "<normalized>",
+          "publishedAt": "2026-12-01T12:00:00Z",
+          "publishedBy": "alice",
+          "downloads": 0,
+          "installs": 0,
+          "active": 0,
+          "ratingsSum": 0,
+          "ratings": 0,
+          "votes": 0,
+          "reports": 0
+        },
+        "published": "alice/night-shift@1.0.0"
+      }
+    },
+    {
+      "name": "rate",
+      "session": "alice",
+      "method": "PUT",
+      "path": "/api/marketplace/skins/clubanderson/honey-amp/rating",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Hive-CSRF": "ca22e9be7272647b2ac0e3ed0664121e0e785c8efdc29371b45c992f6026fe5a"
+      },
+      "body": {
+        "stars": 4,
+        "review": "Warm and readable."
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "vote",
+      "session": "alice",
+      "method": "PUT",
+      "path": "/api/marketplace/skins/clubanderson/honey-amp/vote",
+      "headers": {
+        "X-Hive-CSRF": "ca22e9be7272647b2ac0e3ed0664121e0e785c8efdc29371b45c992f6026fe5a"
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "unvote",
+      "session": "alice",
+      "method": "DELETE",
+      "path": "/api/marketplace/skins/clubanderson/honey-amp/vote",
+      "headers": {
+        "X-Hive-CSRF": "ca22e9be7272647b2ac0e3ed0664121e0e785c8efdc29371b45c992f6026fe5a"
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "report",
+      "session": "alice",
+      "method": "POST",
+      "path": "/api/marketplace/skins/clubanderson/honey-amp/report",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Hive-CSRF": "ca22e9be7272647b2ac0e3ed0664121e0e785c8efdc29371b45c992f6026fe5a"
+      },
+      "body": {
+        "version": "1.0.0",
+        "reason": "Uses a trademarked logo."
+      },
+      "status": 200,
+      "response": {
+        "hidden": false,
+        "report": "451bbe009212fe9c"
+      }
+    }
+  ]
+}

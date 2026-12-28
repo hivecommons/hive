@@ -66,8 +66,9 @@ type RelayStatusV1 struct {
 	// Hives lists each hive the relay serves with the longest it holds a
 	// paused task for this relay (#24846 H12).
 	Hives []RelayHiveV1 `json:"hives,omitempty" yaml:"hives,omitempty"`
-	// Tasks lists every task the relay holds, keyed by id: the primary task
-	// and each parallel fix session (#24846 H13). Task stays the primary.
+	// Tasks lists every task the relay holds, keyed by id: the primary task or
+	// the relay's own review round, and each parallel fix session (#24846 H13).
+	// Task stays the primary.
 	Tasks []RelayHeldTaskV1 `json:"tasks,omitempty" yaml:"tasks,omitempty"`
 	// Intake is set while the relay takes no new tasks, rework included, from
 	// every hive or from the named ones (#24846 H9).
@@ -96,6 +97,11 @@ type RelayQuotaV1 struct {
 	Source         string   `json:"source" yaml:"source"`
 	LeftPercent    *float64 `json:"left_percent" yaml:"left_percent"`
 	ReservePercent *float64 `json:"reserve_percent" yaml:"reserve_percent"`
+	// State is the reading's own state: "available", "unknown", "stale" or
+	// "unprovisioned". Cause says why LeftPercent is null and is empty when it
+	// is a number. Both are empty for a relay that predates them.
+	State string `json:"state,omitempty" yaml:"state,omitempty"`
+	Cause string `json:"cause,omitempty" yaml:"cause,omitempty"`
 }
 
 // RelayTaskV1 is the task the relay currently holds.
@@ -110,8 +116,9 @@ type RelayTaskV1 struct {
 	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
 }
 
-// RelayHeldTaskV1 is one row of the relay's task table. Role is "primary" or
-// "parallel_fix"; State is "running" or "paused".
+// RelayHeldTaskV1 is one row of the relay's task table. Role is "primary",
+// "parallel_fix" or "review_round" (the relay's own review of its open pull
+// requests, with no Hive, Repo or Number); State is "running" or "paused".
 type RelayHeldTaskV1 struct {
 	ID           string `json:"id" yaml:"id"`
 	Role         string `json:"role" yaml:"role"`
