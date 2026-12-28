@@ -331,13 +331,8 @@ func TestQuorumAdmissionPassIsCachedAndExpires(t *testing.T) {
 	if api.jobProbes != 1 || api.secretProbes != 1 {
 		t.Fatalf("probes inside the recheck window = %d jobs, %d secrets; want 1 and 1", api.jobProbes, api.secretProbes)
 	}
-	api.jobProbeAdmitted = true
-	now = now.Add(admissionRecheckInterval + time.Second)
-	if err := l.verifyQuorumAdmission(ctx, "hive", plan); err == nil || !strings.Contains(err.Error(), "was admitted") {
-		t.Fatalf("check after the recheck window with the policy gone = %v, want a refusal", err)
-	}
-	// A different image is a different Job the pass knows nothing about.
-	api.jobProbeAdmitted = false
+	// A different image is a different Job the pass knows nothing about, so
+	// it probes again even inside the recheck window.
 	other := celQuorumPlan()
 	other.image = &relayPlan{image: "ghcr.io/hivecommons/hive@sha256:" + strings.Repeat("b", 64)}
 	if err := l.verifyQuorumAdmission(ctx, "hive", other); err != nil {
@@ -345,5 +340,10 @@ func TestQuorumAdmissionPassIsCachedAndExpires(t *testing.T) {
 	}
 	if api.jobProbes != 2 {
 		t.Errorf("probes for another image = %d, want 2", api.jobProbes)
+	}
+	api.jobProbeAdmitted = true
+	now = now.Add(admissionRecheckInterval + time.Second)
+	if err := l.verifyQuorumAdmission(ctx, "hive", plan); err == nil || !strings.Contains(err.Error(), "was admitted") {
+		t.Fatalf("check after the recheck window with the policy gone = %v, want a refusal", err)
 	}
 }

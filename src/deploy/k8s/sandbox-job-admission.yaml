@@ -211,7 +211,7 @@ spec:
          variables.hooks.all(h, (!has(h.httpGet) || !has(h.httpGet.host) || h.httpGet.host == '') && (!has(h.tcpSocket) || !has(h.tcpSocket.host) || h.tcpSocket.host == '')))
       message: "a sandbox Job may not set a host on a probe or lifecycle hook"
     - expression: >-
-        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        !variables.fromHive || variables.notCreate || variables.isQuorum ||
         variables.podVolumes.all(v, has(v.emptyDir) ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName in variables.okClaims) ||
           (has(v.hostPath) && 'hostPath' in variables.optIns))
@@ -226,7 +226,7 @@ spec:
         (has(variables.podSpec.automountServiceAccountToken) && variables.podSpec.automountServiceAccountToken == false)
       message: "a sandbox Job must set automountServiceAccountToken: false unless the namespace annotation hivecommons.dev/sandbox-job-allow lists automountServiceAccountToken (a Quorum Job always must)"
     - expression: >-
-        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        !variables.fromHive || variables.notCreate || variables.isQuorum ||
         variables.allContainers.all(c,
           (!has(c.envFrom) || c.envFrom.all(e, has(e.secretRef) && !has(e.configMapRef) && e.secretRef.name in variables.okSecrets)) &&
           (!has(c.env) || c.env.all(e, !has(e.valueFrom) || (!has(e.valueFrom.configMapKeyRef) &&
@@ -250,7 +250,7 @@ spec:
           i.endsWith('@*') ? c.image.startsWith(i.substring(0, size(i) - 1) + 'sha256:') : c.image == i))
       message: "a sandbox Job may only run the images in the namespace annotation hivecommons.dev/sandbox-job-images (exact references, or <repository>@* for any digest)"
     - expression: >-
-        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        !variables.fromHive || variables.notCreate || variables.isQuorum ||
         ((!has(object.spec.manualSelector) || object.spec.manualSelector == false) &&
          'app.kubernetes.io/managed-by' in variables.podLabels && variables.podLabels['app.kubernetes.io/managed-by'] == 'hive-kubejob' &&
          'hive.kubestellar.io/job' in variables.podLabels && variables.podLabels['hive.kubestellar.io/job'] == object.metadata.name &&
