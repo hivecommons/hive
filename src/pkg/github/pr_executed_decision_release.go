@@ -163,3 +163,7 @@ func (c *Client) headFirstSeenAt(ctx context.Context, owner, repo, sha string) (
 	}
 	return first, !first.IsZero(), nil
 }
+
+func (c *Client) clearApprovedDecisionPark(ctx context.Context, repo string, pr *gh.PullRequest, labels []string) []string {
+	return labels
+}
