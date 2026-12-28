@@ -1144,3 +1144,10 @@ hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see reg
 integration_orchestration.lock_stale_after # journal file lock tuning, yaml and PUT /api/config/integration-orchestration only; the dialog keeps the stored value on save (#26101)
 integration_orchestration.lock_wait # journal file lock tuning, yaml and PUT /api/config/integration-orchestration only; the dialog keeps the stored value on save (#26101)
 evidence.ruling_audit # report-only checked-ruling audit of verdict citations; on by default with the bundles, yaml-only switch (#26175)
+meetings.quorum.pod.node_selector.<key> # config-only: scheduling for the Quorum pod (meetings.quorum.mode pod, #27251), read at boot; edited in hive.yaml, not a Settings control yet
+meetings.quorum.pod.resources.limits.<key> # see meetings.quorum.pod.node_selector.<key>
+meetings.quorum.pod.resources.requests.<key> # see meetings.quorum.pod.node_selector.<key>
+meetings.quorum.pod.tolerations[].effect # see meetings.quorum.pod.node_selector.<key>
+meetings.quorum.pod.tolerations[].key # see meetings.quorum.pod.node_selector.<key>
+meetings.quorum.pod.tolerations[].operator # see meetings.quorum.pod.node_selector.<key>
+meetings.quorum.pod.tolerations[].value # see meetings.quorum.pod.node_selector.<key>

@@ -579,6 +579,7 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 		Effective: map[string]string{
 			"meetings.quorum.binary":                     m.QuorumBinary(),
 			"meetings.quorum.listen":                     m.QuorumListen(),
+			"meetings.quorum.mode":                       m.QuorumModeOrDefault(),
 			"meetings.transcribe_url":                    m.TranscribeURLOrEmpty(),
 			"meetings.tts_url":                           m.TTSURLOrEmpty(),
 			"meetings.transcribe_model":                  m.TranscribeModelOrEmpty(),
