@@ -460,7 +460,7 @@ someone re-runs it. The shared-CI rerun sweep
 - It then posts one comment, *Shared-CI incident #N closed — re-running
   `<check>`* (for an open incident: *#N (still open; `<check>` has passed on
   the base branch since it was filed) is over*; for a base update: *…
-  closed through a build-file change — merging the base … instead of
+  closed through a build-file change: merging the base … instead of
   re-running*), carrying `<!-- hive-shared-ci-rerun-<n> -->` and
   `<!-- hive-shared-ci-lifted-<n> -->`; either marker keeps the PR to one
   re-run per incident. A PR with nothing red on its

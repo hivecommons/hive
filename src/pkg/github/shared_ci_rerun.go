@@ -579,8 +579,8 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 		}
 	}
 	body := renderSharedCIRerunComment(incidents, recovered, sha, rerun)
-	if _, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, pr.GetNumber(), &gh.IssueComment{Body: &body}); err != nil {
-		return event, false, fmt.Errorf("stamping shared-CI rerun marker on %s#%d: %w", repo, pr.GetNumber(), err)
+	if err := c.stampSharedCIMarkerComment(ctx, repo, owner, repoName, pr.GetNumber(), body); err != nil {
+		return event, false, err
 	}
 	markSeen()
 	for _, incident := range incidents {
@@ -675,10 +675,23 @@ func (c *Client) trySharedCIBaseRefresh(ctx context.Context, repo, owner, repoNa
 		return SharedCIRerunEvent{}, false, nil
 	}
 	body := renderSharedCIBaseUpdateComment(incidents, fixPR, sha, baseSHA)
-	if _, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, pr.GetNumber(), &gh.IssueComment{Body: &body}); err != nil {
-		return SharedCIRerunEvent{}, false, fmt.Errorf("stamping shared-CI base-update marker on %s#%d: %w", repo, pr.GetNumber(), err)
+	if err := c.stampSharedCIMarkerComment(ctx, repo, owner, repoName, pr.GetNumber(), body); err != nil {
+		return SharedCIRerunEvent{}, false, err
 	}
 	return SharedCIRerunEvent{Repo: repo, Number: pr.GetNumber(), HeadSHA: sha, Incidents: incidents, BaseUpdated: true}, true, nil
+}
+
+// stampSharedCIMarkerComment posts the once-per-incident marker comment on a
+// pull request this sweep acted on, whatever wording the action took: the
+// re-run comment and the base-update comment are the same record (the rerun
+// and lifted markers), so they share this single direct comment write — the
+// one pkg/writeback's ratchet baselines for this file. A new posting site
+// would be a new unsolicited GitHub write.
+func (c *Client) stampSharedCIMarkerComment(ctx context.Context, repo, owner, repoName string, number int, body string) error {
+	if _, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, number, &gh.IssueComment{Body: &body}); err != nil {
+		return fmt.Errorf("stamping shared-CI marker on %s#%d: %w", repo, number, err)
+	}
+	return nil
 }
 
 // renderSharedCIBaseUpdateComment is the branch-update comment for incidents
@@ -696,7 +709,7 @@ func renderSharedCIBaseUpdateComment(incidents []int, fixPR int, sha, baseSHA st
 	if fixPR > 0 {
 		closedBy = " by #" + strconv.Itoa(fixPR)
 	}
-	fmt.Fprintf(&b, "Shared-CI incident %s closed%s through a build-file change — merging the base (up to `%s`) into `%s` instead of re-running: a re-run reuses the merge ref the failed run already computed, so the fix reaches this pull request only through a new head.\n\n",
+	fmt.Fprintf(&b, "Shared-CI incident %s closed%s through a build-file change: merging the base (up to `%s`) into `%s` instead of re-running, because a re-run reuses the merge ref the failed run already computed, so the fix reaches this pull request only through a new head.\n\n",
 		strings.Join(refs, ", "), closedBy, shortSHA(baseSHA), shortSHA(sha))
 	fmt.Fprintln(&b, "_The deferral to that incident is lifted; Hive acts on a PR at most once per incident and the new head's checks are this PR's verdict._")
 	return b.String()
