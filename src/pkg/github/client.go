@@ -3215,6 +3215,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		labels, reporterTrustReason := c.reconcileReporterTrustSignal(ctx, repo, pr, labels)
 		labels = c.clearReleasedReporterTrustNeedsHuman(ctx, repo, pr.GetNumber(), labels)
 		labels = c.clearExecutedDecisionNeedsHuman(ctx, repo, pr, labels)
+		labels = c.clearApprovedDecisionPark(ctx, repo, pr, labels)
 		attrMeta, hasAttr := ParseAttributionTrailer(pr.GetBody())
 		runKey, planRef := ParseRunTrailers(pr.GetBody())
 		headRef, _, _ := prHeadOrigin(pr)

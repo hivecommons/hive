@@ -164,6 +164,72 @@ func (c *Client) headFirstSeenAt(ctx context.Context, owner, repo, sha string) (
 	return first, !first.IsZero(), nil
 }
 
+// clearApprovedDecisionPark lifts a decision park the hive wrote once a
+// trusted merger approved the current head after it, as the PR's reply options
+// promise. It needs both `needs-human` and `stage/085-needs-decision`, and
+// fails closed: a held PR, a `needs-human` anyone but the hive applied, a
+// standing change request, an approval that is untrusted, older than the park
+// or on another head, a refused write-back or a failed read keeps the labels.
+// `needs-human` is the ask and the stage label is derived from it, so the
+// approval is dated against `needs-human`.
 func (c *Client) clearApprovedDecisionPark(ctx context.Context, repo string, pr *gh.PullRequest, labels []string) []string {
+	if c == nil || pr == nil || c.mergeReviewHoldReleaser == nil || c.appBotLogin == "" || HasHoldLabel(labels) ||
+		!hasExactLabel(labels, issueNeedsHumanLabel) || !hasExactLabel(labels, PRNeedsDecisionStageLabel) {
+		return labels
+	}
+	owner, name := c.splitRepo(repo)
+	number, head := pr.GetNumber(), strings.TrimSpace(prHeadSHA(pr))
+	if head == "" {
+		return labels
+	}
+	events, err := c.listIssueLabelEvents(ctx, owner, name, number)
+	if err != nil {
+		return labels
+	}
+	parked, ok := lastLabeledEvent(events, issueNeedsHumanLabel)
+	if !ok || parked.At.IsZero() || !c.isHiveAccount(parked.Actor) {
+		return labels
+	}
+	latest := map[string]*gh.PullRequestReview{}
+	opts := &gh.ListOptions{PerPage: 100}
+	for {
+		reviews, resp, err := c.client.PullRequests.ListReviews(ctx, owner, name, number, opts)
+		if err != nil {
+			return labels
+		}
+		for _, r := range reviews {
+			switch r.GetState() {
+			case "APPROVED", "CHANGES_REQUESTED", "DISMISSED":
+				if c.isHumanAuthor(r.GetUser()) {
+					latest[strings.ToLower(r.GetUser().GetLogin())] = r
+				}
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	approved := false
+	for _, r := range latest {
+		if r.GetState() == "CHANGES_REQUESTED" {
+			return labels
+		}
+		if r.GetState() == "APPROVED" && r.GetCommitID() == head &&
+			r.GetSubmittedAt().Time.After(parked.At) && c.mergeReviewHoldReleaser(r.GetUser().GetLogin()) {
+			approved = true
+		}
+	}
+	if !approved {
+		return labels
+	}
+	repoRef := owner + "/" + name
+	if d := c.WritebackAllowed(repoRef, c.sentinelWritebackItem(pr), writeback.KindNeedsDecisionComment, ""); !d.Allowed {
+		return labels
+	}
+	lifted, _, _ := c.liftPRDecisionParkLabels(ctx, repoRef, number, head, labels)
+	for _, label := range lifted {
+		labels = removeIssueLabel(labels, label)
+	}
 	return labels
 }
