@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/ext"
 	"gopkg.in/yaml.v3"
 
 	"github.com/hivecommons/hive/crux/sandbox/substratebridge"
@@ -41,11 +42,12 @@ type admissionPolicy struct {
 
 // loadAdmissionPrograms compiles every validation of the policy, with its
 // variables inlined, against object, oldObject, request and namespaceObject.
-func loadAdmissionPrograms(t *testing.T) []cel.Program {
+// No variable name may be a prefix of another: they are inlined as text.
+func loadAdmissionPrograms(t *testing.T, path string) []cel.Program {
 	t.Helper()
-	raw, err := os.ReadFile(copyAdmissionPolicyPath)
+	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		t.Skipf("%s not present (crux tested outside the hive tree)", copyAdmissionPolicyPath)
+		t.Skipf("%s not present (crux tested outside the hive tree)", path)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +56,7 @@ func loadAdmissionPrograms(t *testing.T) []cel.Program {
 	for _, doc := range strings.Split(string(raw), "\n---\n") {
 		var p admissionPolicy
 		if err := yaml.Unmarshal([]byte(doc), &p); err != nil {
-			t.Fatalf("parse %s: %v", copyAdmissionPolicyPath, err)
+			t.Fatalf("parse %s: %v", path, err)
 		}
 		if p.Kind == "ValidatingAdmissionPolicy" {
 			policy = p
@@ -68,6 +70,8 @@ func loadAdmissionPrograms(t *testing.T) []cel.Program {
 		cel.Variable("oldObject", cel.DynType),
 		cel.Variable("request", cel.DynType),
 		cel.Variable("namespaceObject", cel.DynType),
+		// split, trim and substring, which Kubernetes offers to policies too.
+		ext.Strings(),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +144,19 @@ func integral(v any) any {
 // failurePolicy: Fail does.
 func admitted(t *testing.T, progs []cel.Program, user, op, resource string, object, oldObject any) bool {
 	t.Helper()
+	return admittedIn(t, progs, nil, user, op, resource, object, oldObject)
+}
+
+// admittedIn is admitted in a namespace that carries annotations.
+func admittedIn(t *testing.T, progs []cel.Program, annotations map[string]string, user, op, resource string, object, oldObject any) bool {
+	t.Helper()
+	nsMeta := map[string]any{
+		"name":   celTestNamespace,
+		"labels": map[string]any{"hivecommons.dev/service-account": celTestSA},
+	}
+	if annotations != nil {
+		nsMeta["annotations"] = annotations
+	}
 	vars := map[string]any{
 		"object":    asObject(t, object),
 		"oldObject": asObject(t, oldObject),
@@ -149,10 +166,7 @@ func admitted(t *testing.T, progs []cel.Program, user, op, resource string, obje
 			"namespace": celTestNamespace,
 			"resource":  map[string]any{"resource": resource},
 		},
-		"namespaceObject": map[string]any{"metadata": map[string]any{
-			"name":   celTestNamespace,
-			"labels": map[string]any{"hivecommons.dev/service-account": celTestSA},
-		}},
+		"namespaceObject": map[string]any{"metadata": nsMeta},
 	}
 	for _, prg := range progs {
 		out, _, err := prg.Eval(vars)
@@ -183,7 +197,7 @@ func specOf(m map[string]any) map[string]any {
 // a cluster, admits every object hive actually sends on both transports and
 // denies the abuses it claims to block.
 func TestCopyAdmissionPolicyCEL(t *testing.T) {
-	progs := loadAdmissionPrograms(t)
+	progs := loadAdmissionPrograms(t, copyAdmissionPolicyPath)
 	hive := "system:serviceaccount:" + celTestNamespace + ":" + celTestSA
 	plan := &copyPlan{token: "t", hiveLabels: map[string]string{"app": "hive"}}
 

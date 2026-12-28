@@ -114,10 +114,10 @@
     "CacheWritePerMTok": 2.5
   },
   "deepseek-chat": {
-    "InputPerMTok": 0.32,
-    "OutputPerMTok": 0.89,
+    "InputPerMTok": 0.2574,
+    "OutputPerMTok": 1.0287,
     "CacheReadPerMTok": 0.07,
-    "CacheWritePerMTok": 0.32
+    "CacheWritePerMTok": 0.2574
   },
   "deepseek-r1": {
     "InputPerMTok": 0.55,
@@ -332,7 +332,7 @@
   "gpt-5-mini": {
     "InputPerMTok": 0.25,
     "OutputPerMTok": 2,
-    "CacheReadPerMTok": 0.025,
+    "CacheReadPerMTok": 0.03,
     "CacheWritePerMTok": 0.25
   },
   "gpt-6-astra": {

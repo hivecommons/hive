@@ -61,6 +61,11 @@ type fakeAPI struct {
 	probeMessage          string            // the probe's refusal message instead of the policy's denial
 	probes                int               // dry-run admission probes received
 	probeBody             string
+	jobProbeAdmitted      bool // the dry-run Job admission probe is admitted (no policy)
+	jobProbeStatus        int  // with jobProbeMessage: that probe's refusal status
+	jobProbeMessage       string
+	jobProbes             int // dry-run Job admission probes received
+	jobProbeBody          string
 	patchDenied           bool   // the SelfSubjectAccessReview for patch on jobs answers not allowed
 	reviewErr             int    // when >0, the SelfSubjectAccessReview fails with this status
 	reviews               int    // SelfSubjectAccessReviews received
@@ -185,6 +190,23 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 			f.deletes = append(f.deletes, r.URL.Path)
 			f.policyDeleted = true
 			_, _ = w.Write([]byte(`{"kind":"Status","status":"Success"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/jobs") && r.URL.Query().Get("dryRun") != "":
+			// The Job admission probe (#27248). By default the policy is live
+			// and denies it.
+			f.jobProbes++
+			body, _ := io.ReadAll(r.Body)
+			f.jobProbeBody = string(body)
+			switch {
+			case f.jobProbeAdmitted:
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(body)
+			case f.jobProbeMessage != "":
+				w.WriteHeader(f.jobProbeStatus)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":` + strconv.Quote(f.jobProbeMessage) + `}`))
+			default:
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"jobs.batch \"hive-job-admission-probe\" is forbidden: ValidatingAdmissionPolicy 'hive-sandbox-jobs' with binding 'hive-sandbox-jobs' denied request: hive's service account may only touch Jobs named hive-kick-*"}`))
+			}
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/jobs"):
 			if f.createErr > 0 {
 				w.WriteHeader(f.createErr)
@@ -320,6 +342,7 @@ func newLauncher(srv *httptest.Server, opts Options) *Launcher {
 	// A closed test server's port can be reused by the next one, so a pass
 	// cached for an earlier test must not answer a later test's probe.
 	copyAdmissionVerified.Clear()
+	jobAdmissionVerified.Clear()
 	claimGrantChecked.Clear()
 	claimGrantWarned.Clear()
 	return &Launcher{
