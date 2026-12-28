@@ -63,7 +63,7 @@ func TestStageTrackerSecuritySignOffReadsPassed(t *testing.T) {
 	// A reviewer who asked for changes is never worded "passed", whatever the
 	// security perspective said beside it.
 	changes := asked("passing", reviewVerdictRequiresHuman, reviewStateChangesRequested, "approve")
-	if s := consistencyApply(changes).Items[0].Simple; s.Security || s.Fact != simpleFactChangesRequested {
+	if s := consistencyApply(changes).Items[0].Simple; s.Security || s.Fact != simpleFactChangesRequested || s.Approve != "" {
 		t.Errorf("a requested change beside a security question = %+v, want \"changes requested\" and no mark", *s)
 	}
 }

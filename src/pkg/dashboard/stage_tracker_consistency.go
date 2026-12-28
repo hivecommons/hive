@@ -446,48 +446,6 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 	}
 }
 
-// stageTrackerDrawNestedAsks makes sure the pill and buttons of a pull request
-// that needs a decision are drawn on some row, and returns the indices of the
-// ones no row can draw. A pull request listed under an issue is not a row
-// itself: the issue's row speaks for it. One that names several issues is
-// listed under the lowest-numbered of them, and stageTrackerRidePR leaves its
-// decision to that issue's row. When that row speaks for a different pull
-// request, nothing drew the decision (hivecommons/hive#27631), so the one
-// other issue row that speaks for it asks instead. Two or more such rows are
-// drawn as a group whose heading is the pull request's own state.
-func stageTrackerDrawNestedAsks(items []StageTrackerItem) []int {
-	rows := map[int]bool{}
-	for _, i := range stageTrackerRowIndices(items) {
-		rows[i] = true
-	}
-	var undrawn []int
-	for i := range items {
-		pr := &items[i]
-		if pr.Kind != "pr" || pr.Simple == nil || !pr.Simple.NeedsDecision || rows[i] {
-			continue
-		}
-		var riders []*StageTrackerItem
-		for j := range items {
-			it := &items[j]
-			if rows[j] && it.Kind == "issue" && it.Repo == pr.Repo && it.Simple != nil && it.Simple.PR == pr.Number {
-				riders = append(riders, it)
-			}
-		}
-		switch {
-		case len(riders) == 0:
-			undrawn = append(undrawn, i)
-		case len(riders) >= stageTrackerPRGroupMin:
-		case riders[0].Simple.Own || riders[0].Simple.NeedsDecision:
-			// Its own hold, or it asks already.
-		default:
-			ask := *pr.Simple
-			ask.PR = pr.Number
-			riders[0].Simple = &ask
-		}
-	}
-	return undrawn
-}
-
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
 // follow the resolved rows. An issue riding its PR is added only for a question
 // of its own: the PR's own row carries the PR's wait.
@@ -787,76 +745,6 @@ func simpleReviewFact(it StageTrackerItem, review StageTrackerActivity, question
 		return simpleFactAsksPerson
 	}
 	return simpleFactPassed
-}
-
-// stageTrackerKeepUnmergeableOutOfReview makes a row that asks say what stands
-// between its head and a merge, and stops it offering the merge
-// (hivecommons/hive#27631). A head that conflicts with its base reads "PR in
-// progress · conflicts" even when it is parked on a person, as a red one reads
-// "PR in progress · red" (stageTrackerKeepRedInPR): the chevron and the ask
-// then say the same thing. And the lead button is withheld while the head
-// cannot merge: it conflicts, a check on it is red, or its review asked for
-// changes. "Let hive decide" and the row menu stay.
-func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review StageTrackerActivity, pr, red, conflict, terminal bool) {
-	if !pr || terminal || !out.NeedsDecision || out.Marker != "" {
-		return
-	}
-	if conflict && (out.Stage == simpleStageReview || out.Stage == simpleStageMerge) {
-		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
-	}
-	if conflict || red || review.State == reviewStateChangesRequested {
-		out.Approve = ""
-	}
-}
-
-// stageTrackerReviewVocabulary gives a finished review one of two words,
-// whoever is asked: "passed", or "changes requested" when the review or one of
-// its perspectives asked for changes. A verdict that left the decision to a
-// person is "passed" too: the pill says a person is asked, and reviewAsks keeps
-// the fact for the code that needs it. A pull request that asks before its
-// review ended (a gate ahead of the review parked it) says so, "not started"
-// or "not finished", so the chevron never reads as a review still on its way.
-//
-// It then marks the row whose review found nothing to change and that waits
-// for a security sign-off: the security check flagged the head, or the
-// review's security perspective handed it to a person. The page draws a
-// security icon after "passed", so every such row reads the same.
-//
-// It runs last, after stageTrackerKeepRedInPR, so a head with a red check is
-// never worded "passed" or marked.
-func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivity, out *StageTrackerSimple) {
-	changes := review.State == reviewStateChangesRequested
-	security := false
-	for _, p := range review.Perspectives {
-		switch {
-		case p.Verdict == reviewStateChangesRequested || p.Verdict == reviewVerdictReject:
-			changes = true
-		case p.Verdict == reviewVerdictRequiresHuman && strings.EqualFold(strings.TrimSpace(p.Name), reviewPerspectiveSecurity):
-			security = true
-		}
-	}
-	if out.Fact == simpleFactAsksPerson {
-		out.reviewAsks, out.Fact = true, simpleFactPassed
-		if changes {
-			out.Fact = simpleFactChangesRequested
-		}
-	}
-	if it.Kind != "pr" || !out.NeedsDecision || out.Marker != "" || out.Stage != simpleStageReview {
-		return
-	}
-	if out.Fact == "" {
-		switch {
-		case changes:
-			out.Fact = simpleFactChangesRequested
-		case review.State == reviewStateApproved || review.State == reviewStateHumanDecision:
-			out.Fact = simpleFactPassed
-		case review.PerspectivesDone > 0:
-			out.Fact = simpleFactNotFinished
-		default:
-			out.Fact = simpleFactNotStarted
-		}
-	}
-	out.Security = out.Fact == simpleFactPassed && (security || stageTrackerSentinelHeld(it))
 }
 
 // simpleStageFor is the column of a stage before any signal outranks it.
