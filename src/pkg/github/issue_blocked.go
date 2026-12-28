@@ -1664,6 +1664,9 @@ func liftBlockedDeadline(ctx context.Context, client *Client, t blockedIssueTarg
 	if noted {
 		return
 	}
+	// A worker's "blocked" report from before the date is answered by it, as by
+	// a blocker that closed; a report written after the date still stands.
+	client.noteBlockerClosedAt(t.repo, t.number, t.recheckAfter)
 	if err := client.unblockIssue(ctx, t.repo, t.number); err != nil {
 		res.Errors++
 		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
@@ -1763,7 +1766,8 @@ type blockedSweepScan struct {
 // blockedSweepComments reads the issue's comments once: the newest
 // blocked-on marker of either form (the scanner's blocked note carries
 // one), though a relay's repeat of its worker's outside-event marker
-// does not count, and, when recheckAfter is set, whether the unblocked
+// does not count, nor does an outside-event marker of an untrusted author
+// (dropUntrustedOutsideEvents), and, when recheckAfter is set, whether the unblocked
 // note for that deadline or a soak-evidence comment is already there.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
@@ -1772,6 +1776,7 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	if err != nil {
 		return scan, err
 	}
+	comments = c.dropUntrustedOutsideEvents(repo, number, comments)
 	var passed string
 	if !recheckAfter.IsZero() {
 		passed = "deadline " + recheckAfter.UTC().Format(time.RFC3339) + " passed"

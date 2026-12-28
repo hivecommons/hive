@@ -499,20 +499,17 @@ capped at 256 KiB.
    Arguments:
    - `window` is `7d` (default), `30d` or `all`.
    - `days` is 0-365 (default 7), and 0 reads every recorded run.
-   - `filter` (`effective_models_read` only) is `all` (default), `hive` or
+   - `filter` (`pr_models_read`, both views, and `effective_models_read`) is `all` (default), `hive` or
      `contributor`, the panel's All work / Hive agents / Contributor relays
      chips:
      - `hive` keeps the PRs the hive's own agents opened, which have no
-       contributor runs;
+       contributor runs; `agent` keeps one of those agents;
      - `contributor` keeps only the PRs a verified contributor run produced.
-
-     `pr_models_read` always reads `all`, which joins contributor run stats to
-     every PR of a model.
    - `view` (`pr_models_read` only) is `detailed` (default, the full card
      payload) or `summary`: the verdict summary the Governor card shows by
      default, one row per model and setup with a Good / Mixed / Poor / Not
      enough data verdict, a one-line reason and at most five numbers. It
-     depends on the window only and is the same answer as the dashboard card
+     depends on `window`, `filter` and `agent` only and is the same answer as the dashboard card
      and Operations > Most effective models (`docs/model-rankings.md`,
      "Verdicts"). `limit` and `offset` then page `rows`.
 
@@ -1738,6 +1735,11 @@ refuses any other role.
   health → Shared-CI recovery). Turning it off stops the shared-CI rerun
   attempts and their notes, for example on a hive whose App has no Actions
   write; turning it on is named in the preview's widening disclosure.
+- `governor.feature_settings` also takes `claimsNoEvidenceRelease`
+  (`governor.claims.no_evidence_release_s`, Settings → Features → Work intake &
+  issue lifecycle → Release after no work): a duration from `5m` to `24h`, blank
+  for the default (30m), or `off`. A saved change applies at once, also to
+  claims already held.
 - `governor.feature_settings` also takes Ask Hive's `askEnabled` (`ask.enabled`)
   and `askMode` (`ask.mode`: `off`, `hub` or `direct`), the controls on
   Settings → Features → Ask Hive. Its preview names turning Ask on (`askEnabled: true`, or `askMode` `hub` or
@@ -2382,14 +2384,19 @@ the saved state after a successful write.
 
 `dashboard.effective_models` changes **Settings → Dashboard → Model effectiveness
 rank** through the owner-only `PUT /api/config/dashboard`. Pass one or more of
-`min_merged_prs` and `min_runs` (0–1000), or `half_life_days` (0–365). Only named
-fields are saved. Zero uses the environment or default for the minimums and
+`min_merged_prs` and `min_runs` (0–1000), `half_life_days` (0–365), or
+`router_aliases` (an object of router alias to model). Only named fields are
+saved. `router_aliases` replaces the whole list, so send the aliases to keep too;
+`{}` clears it. Read the saved list with `settings_read` section `dashboard`.
+Zero uses the environment or default for the minimums and
 disables recency weighting for detailed ranking scores.
 
 The preview shows the saved settings and verdict changes on the same data for
 the 7-day, 30-day and all-time windows. A positive effective `min_runs` keeps
 hive-agent-only rows unranked because they have no contributor runs. Changing
 `half_life_days` affects detailed scores, not the Good/Mixed/Poor verdicts.
+The preview shows the saved and proposed `router_aliases`, but does not project
+the verdict changes they cause.
 `write_confirm` refuses if the ranking settings changed after the preview,
 then reads back the saved values.
 

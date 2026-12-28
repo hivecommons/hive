@@ -32,6 +32,9 @@ type StageTrackerActivity struct {
 	Blocker    string     `json:"blocker,omitempty"`
 	URL        string     `json:"url,omitempty"`
 	Active     bool       `json:"active,omitempty"`
+	// askedQuestion is reviewDeciderQuestion of the head's verdict: the only
+	// text that may name who is asked. Blocker can be a reviewer's summary.
+	askedQuestion string
 	// Check counts on the current head for the CI track (hivecommons/hive#16484):
 	// over the required checks when branch protection is known, otherwise
 	// over every check run observed on the head. ChecksTotal == 0 means no
@@ -969,7 +972,7 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 		out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
 	case review.VerdictRequiresHuman:
 		out.State, out.Caption = "human_decision", "Review findings · carried from "+from+" · needs owner sign-off"
-		out.Blocker = agg.DecisionQuestion
+		out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(&agg)
 		if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(agg) {
 			out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
 		}
@@ -1182,7 +1185,7 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 				if trackerAggregateSignOffOnly(*agg) {
 					out.Caption = "Waiting on a human approver · reviewer verified, needs sign-off"
 				}
-				out.Blocker = agg.DecisionQuestion
+				out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(agg)
 				if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(*agg) {
 					out.Blocker = stageTrackerFixerExhaustedSummary(agg)
 				}

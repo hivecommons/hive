@@ -71,7 +71,7 @@ type Client struct {
 	// source answers where Quorum is now. It is asked on every call, because
 	// a Quorum in its own pod changes address and token with every
 	// replacement (#27251).
-	source func() (base, token string)
+	source func() (base, token string, live context.Context)
 	http   *http.Client
 
 	nextID atomic.Int64
@@ -87,20 +87,51 @@ type Client struct {
 type endpoint struct {
 	base  string
 	token string
+	// live ends when this Quorum does. Nil never ends.
+	live context.Context
+}
+
+// errQuorumGone: the Quorum a request was for has stopped. A request that was
+// already sent may have taken effect, so unlike errSessionExpired it is never
+// retried.
+var errQuorumGone = errors.New("quorum stopped")
+
+// bind returns ctx limited to this Quorum's life, so a request never waits on,
+// or is sent to, an address that may by now belong to another pod (#27251). A
+// request cut short this way fails with errQuorumGone, the context's cause, not
+// as the caller's own cancellation. The caller must call done.
+func (ep endpoint) bind(ctx context.Context) (bound context.Context, done func()) {
+	bound, cancel := context.WithCancelCause(ctx)
+	if ep.live == nil {
+		return bound, func() { cancel(nil) }
+	}
+	if ep.live.Err() != nil {
+		// AfterFunc would cancel from another goroutine, too late to keep the
+		// request from being sent.
+		cancel(errQuorumGone)
+	}
+	unhook := context.AfterFunc(ep.live, func() { cancel(errQuorumGone) })
+	return bound, func() {
+		unhook()
+		cancel(nil)
+	}
 }
 
 // NewClient returns a client for base (http://127.0.0.1:8765) with the
 // per-boot bearer token. A nil hc uses a client without a timeout and
 // without a proxy; calls are bounded by their context.
 func NewClient(base, token string, hc *http.Client) *Client {
-	return NewClientFunc(func() (string, string) { return base, token }, hc)
+	return NewClientFunc(func() (string, string, context.Context) { return base, token, nil }, hc)
 }
 
 // NewClientFunc is NewClient for a Quorum whose address and token can change.
-// source returns the current pair; it is called for every request, must be
-// safe for concurrent use and must not call back into the client. When the
-// pair changes, the client opens a new MCP session on the next call.
-func NewClientFunc(source func() (base, token string), hc *http.Client) *Client {
+// source returns the current pair and a context that ends when that Quorum
+// stops (nil for one that never does); it is called for every request, must be
+// safe for concurrent use, must return the same context for the same Quorum and
+// must not call back into the client. When what it returns changes, the client
+// opens a new MCP session on the next call. When the context ends, requests and
+// event streams still open to that Quorum fail at once.
+func NewClientFunc(source func() (base, token string, live context.Context), hc *http.Client) *Client {
 	if hc == nil {
 		hc = &http.Client{Transport: noProxyTransport()}
 	}
@@ -109,8 +140,8 @@ func NewClientFunc(source func() (base, token string), hc *http.Client) *Client 
 
 // current returns where Quorum is now.
 func (c *Client) current() endpoint {
-	base, token := c.source()
-	return endpoint{base: strings.TrimRight(base, "/"), token: token}
+	base, token, live := c.source()
+	return endpoint{base: strings.TrimRight(base, "/"), token: token, live: live}
 }
 
 // newRequest builds an authorized request for path on the Quorum at ep.
@@ -150,8 +181,11 @@ var errSessionExpired = errors.New("mcp session expired")
 
 // post sends one MCP message to the Quorum at ep, the one the caller's session
 // was opened on. If Quorum has moved since, nothing is sent and the caller gets
-// errSessionExpired.
+// errSessionExpired. If that Quorum stops before it has answered, the caller
+// gets errQuorumGone.
 func (c *Client) post(ctx context.Context, ep endpoint, body any, wantID int64, beforeDispatch func() error) (json.RawMessage, error) {
+	ctx, done := ep.bind(ctx)
+	defer done()
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -180,6 +214,9 @@ func (c *Client) post(ctx context.Context, ep endpoint, body any, wantID int64, 
 	}
 	if inited {
 		req.Header.Set(mcpVersionHeader, mcpProtocolVersion)
+	}
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("quorum: %w", context.Cause(ctx))
 	}
 	if beforeDispatch != nil {
 		if err := beforeDispatch(); err != nil {
@@ -571,8 +608,12 @@ func (c *Client) Delete(ctx context.Context, nativeID string) error {
 // (the stream that carries Discord `/hive join` requests); afterSeq > 0
 // replays buffered segment and chat events after that seq first. It
 // returns nil when fn stopped it, ErrStreamGone on 404, and an error
-// otherwise (including a clean end of stream, so callers reconnect).
+// otherwise (including a clean end of stream and a Quorum that stopped, so
+// callers reconnect).
 func (c *Client) Events(ctx context.Context, nativeID string, afterSeq int64, fn func(Event) bool) error {
+	ep := c.current()
+	ctx, done := ep.bind(ctx)
+	defer done()
 	q := url.Values{}
 	if nativeID != "" {
 		q.Set("meeting_id", nativeID)
@@ -584,7 +625,7 @@ func (c *Client) Events(ctx context.Context, nativeID string, afterSeq int64, fn
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	req, err := c.current().newRequest(ctx, http.MethodGet, path, nil)
+	req, err := ep.newRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return err
 	}

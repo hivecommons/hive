@@ -16,6 +16,7 @@ const (
 	DenyReasonWriteSurfaceEnforced = "write_surface_enforce"
 	DenyReasonIssueListing         = "issue_listing"
 	DenyReasonPRListing            = "pr_listing"
+	DenyReasonUnlistedRepo         = "unlisted_repo_read"
 	DenyReasonLinear               = "linear_policy"
 	DenyReasonGraphQLMutation      = "graphql_mutation"
 	DenyReasonGraphQL              = "graphql_denied"

@@ -77,6 +77,7 @@ type governorPRModelsResponse struct {
 	SplitRows *governorPRModelSplitRows `json:"split_rows,omitempty"`
 	// Applied dimension filters and segmentation breakdowns (#24046).
 	effectiveModelsQueryFilter
+	modelStatsSource
 	Segments *effectiveModelsSegments `json:"segments,omitempty"`
 }
 
@@ -394,10 +395,10 @@ type governorPRModelAgentBucket struct {
 
 func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	// The verdict summary (#22628): the window alone decides it, so the
-	// dashboard, Operations and MCP read the same verdicts.
+	// The verdict summary (#22628): only the window and whose work is counted
+	// decide it, so the dashboard, Operations and MCP read the same verdicts.
 	if prModelsSummaryRequested(r.URL.Query()) {
-		_ = json.NewEncoder(w).Encode(s.prModelsVerdictSummary(r.URL.Query().Get("window")))
+		_ = json.NewEncoder(w).Encode(s.prModelsVerdictSummary(r.URL.Query()))
 		return
 	}
 	resp, attributed, runs := s.buildGovernorPRModels(r.URL.Query())
@@ -441,20 +442,25 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	attributed = enrichEffectiveModelPRs(attributed, runs, artifact, pauses, now)
 	// A superseded PR and its replacement count as one PR (#24969).
 	attributed, moved := foldGovernorPRModelSupersededChains(attributed, actionable.PRs.Items)
+	source := s.modelStatsSourceFor(q, runs)
+	moved, _ = source.apply(moved, nil, window, now)
+	source.Agents = nil
+	attributed, runs = source.apply(attributed, runs, window, now)
 	qf := parseEffectiveModelsQueryFilter(q)
 	attributed, runs = filterEffectiveModelPRsAndRuns(attributed, runs, qf)
 	moved, _ = filterEffectiveModelPRsAndRuns(moved, nil, qf)
 	resp := aggregateGovernorPRModels(attributed, window, now)
 	resp.effectiveModelsQueryFilter = qf
+	resp.modelStatsSource = source
 	resp.Coverage = cov
 	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), now)
 	applyGovernorPRModelMovedPRs(&resp, moved, now)
 	resp.FixerQueue = s.governorFixerQueue()
 	resp.FailureAttribution = attribution
-	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution, opts)
+	effective, sample := rankEffectiveModels(resp, attributed, runs, source.Filter, sample, attribution, opts)
 	order := normalizeEffectiveModelsSort(q.Get("sort"))
-	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
-	resp.Segments = buildEffectiveModelsSegments(attributed, runs, window, effectiveModelsFilterAll, now)
+	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, source.Filter, now), order)
+	resp.Segments = buildEffectiveModelsSegments(attributed, runs, window, source.Filter, now)
 	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
@@ -466,9 +472,9 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	// /api/contribute/effective-models serves as executor_comparison, and
 	// the split view when ?group_by=model_effort_config (#22318).
 	resp.RankBy, resp.HalfLife, resp.GroupBy = opts.RankBy, effectiveModelsHalfLifeString(opts.HalfLife), opts.GroupBy
-	resp.ConfigComparison = effectiveModelsConfigCompare(aggregateEffectiveConfigurations(attributed, runs, window, effectiveModelsFilterAll, sample, now, attribution), sample)
+	resp.ConfigComparison = effectiveModelsConfigCompare(aggregateEffectiveConfigurations(attributed, runs, window, source.Filter, sample, now, attribution), sample)
 	if opts.GroupBy == effectiveModelsGroupModelEffortConfig {
-		ranked, insufficient := effectiveModelsSplitRows(attributed, runs, window, effectiveModelsFilterAll, sample, now, attribution, opts)
+		ranked, insufficient := effectiveModelsSplitRows(attributed, runs, window, source.Filter, sample, now, attribution, opts)
 		resp.SplitRows = &governorPRModelSplitRows{Ranked: ranked, Insufficient: insufficient}
 	}
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()

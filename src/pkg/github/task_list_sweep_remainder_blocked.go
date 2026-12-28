@@ -18,7 +18,9 @@ package github
 // existing `blocked` signal on the issue: the `blocked` label plus one comment
 // carrying a `<!-- hive:blocked-on issue=… -->` (or `pr=…`) marker per open
 // blocker. ReconcileBlockedIssues then holds it while any is open and lifts
-// it, with the usual unblocked note, once all of them are settled.
+// it, with the usual unblocked note, once all of them are settled. An open
+// blocker that is itself blocked on this issue is skipped: each would wait
+// for the other (hivecommons/hive#27503).
 //
 // People win: once any comment on the issue names a blocker with a
 // blocked-on marker (a person's or the hive's own earlier placement), the
@@ -32,6 +34,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -168,6 +171,28 @@ func renderPartialRemainderBlockedComment(blockers []openRemainderBlocker) strin
 	return b.String()
 }
 
+// remainderBlockerWaitsOn reports that blocker, an open issue or pull request
+// of owner/name, is itself blocked on repo#number. Blocking repo#number on it
+// as well would make each wait for the other, and neither block could ever
+// lift. The newest blocked-on comment decides, as in ReconcileBlockedIssues; a
+// marker in the blocker's text counts when no comment has one.
+func (c *Client) remainderBlockerWaitsOn(ctx context.Context, owner, name string, blocker *gh.Issue, repo string, number int) (bool, error) {
+	if !labelPresent(issueLabelNames(blocker.Labels), BlockedLabel) {
+		return false, nil
+	}
+	scan, err := c.blockedSweepComments(ctx, owner+"/"+name, blocker.GetNumber(), time.Time{})
+	if err != nil {
+		return false, err
+	}
+	refs, _ := scan.namedBlockers(blocker.GetBody())
+	for _, r := range refs {
+		if r.number == number && strings.EqualFold(r.repo, repo) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // tryBlockPartialRemainder blocks a hive/partially-addressed issue whose
 // remainder waits on open issues or pull requests (see the file comment).
 // refs are the merged PRs that addressed it; comments are the issue's.
@@ -201,6 +226,16 @@ func (c *Client) tryBlockPartialRemainder(ctx context.Context, owner, repo strin
 			return fmt.Errorf("reading remainder blocker %s for %s#%d: %w", ref, fullRepo, number, err)
 		}
 		if issue == nil || issue.GetState() != "open" {
+			continue
+		}
+		waits, err := c.remainderBlockerWaitsOn(ctx, bOwner, bRepo, issue, fullRepo, number)
+		if err != nil {
+			return fmt.Errorf("reading what remainder blocker %s of %s#%d waits on: %w", ref, fullRepo, number, err)
+		}
+		if waits {
+			if c.logger != nil {
+				c.logger.Info("task-list sweep: named blocker already waits on this issue; not blocking it", "repo", fullRepo, "issue", number, "blocker", ref.String())
+			}
 			continue
 		}
 		open = append(open, openRemainderBlocker{ref: ref, isPR: issue.IsPullRequest()})
