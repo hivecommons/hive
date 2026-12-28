@@ -53,9 +53,11 @@ The contributor MCP queue (`src/pkg/contributorqueue`,
 [#25286](https://github.com/hivecommons/hive/issues/25286)) plans the stage
 moves an external agent's tool calls imply (claim, submit, release, park) and
 refuses any edge the issue graph below does not draw, but it performs them
-only through its `Store`. That `Store` is not wired yet; whatever implements
-it must route each `stage/*` write through `stagelabels.Enforce` like the
-claim hooks above, so the single-writer rule still holds. The queue's ledger
+only through its `Store`. The hive's `Store`
+(`src/pkg/github/contributor_store.go`) hands each `stage/*` write to the one
+stage writer, which enforces it through `stagelabels.Enforce`, so the
+single-writer rule still holds. It never moves an issue parked at
+`stage/045-needs-decision`. The queue's ledger
 comment also carries a
 `<!-- hive:claim who=<sponsor>/<name> kind=contributor at=<RFC3339> until=<RFC3339> -->`
 record, which the issue reconciler reads like any other claim marker, so the
