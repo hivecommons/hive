@@ -755,6 +755,12 @@ type StageAdoptionConfig struct {
 	// AdoptionMaintainerPolicyNever is the pre-#14524 rule: the hive never
 	// takes a maintainer's PR over and releases any adoption of one.
 	MaintainerPolicy string `yaml:"maintainer_policy,omitempty"`
+	// AskWait is how long the maintainer_policy: ask question stays open
+	// before the hive adopts, counted from when it was asked
+	// (hivecommons/hive#27407). Unset or invalid reads as the wait the author
+	// got (after_offline, after_unregistered or contributor_grace_*); "0" sets
+	// no deadline, so the hive waits for an answer.
+	AskWait string `yaml:"ask_wait,omitempty"`
 	// CloseSuperseded says when a supersede adoption closes a clanker- or
 	// hive-authored original once the hive's copy carries its commits
 	// (hivecommons/hive#15526 sat open as "Adopted → #15574 · superseded"
@@ -869,6 +875,22 @@ func (c StageAdoptionConfig) EffectiveAfterOffline() time.Duration {
 // EffectiveAfterUnregistered parses AfterUnregistered (default 15m).
 func (c StageAdoptionConfig) EffectiveAfterUnregistered() time.Duration {
 	return parseDurationOr(c.AfterUnregistered, DefaultAdoptAfterUnregistered)
+}
+
+// AdoptionAskWaitForever is EffectiveAskWait's value for ask_wait "0".
+const AdoptionAskWaitForever time.Duration = -1
+
+// EffectiveAskWait parses AskWait: 0 means the author's own waits,
+// AdoptionAskWaitForever means the question has no deadline.
+func (c StageAdoptionConfig) EffectiveAskWait() time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(c.AskWait))
+	switch {
+	case err != nil || d < 0:
+		return 0
+	case d == 0:
+		return AdoptionAskWaitForever
+	}
+	return d
 }
 
 // DefaultPersonTakeoverGrace is governor.labels.stage.adoption.person_grace's
