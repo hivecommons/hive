@@ -283,7 +283,7 @@ func (s *Server) buildTriageSnapshot(ctx context.Context) triageSnapshot {
 	// so this card adds no lookup of its own.
 	var hubCfg config.HubConfig
 	if s.deps != nil && s.deps.Config != nil {
-		hubCfg = s.deps.Config.HubView()
+		hubCfg = s.deps.Config.Hub
 	}
 	adm := s.contributeHub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
 	withheldByKey := make(map[string]AdmissionWithheldItem, len(adm.withheld))

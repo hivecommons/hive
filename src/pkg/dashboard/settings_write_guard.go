@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -83,16 +86,38 @@ var settingsWritePaths = []string{
 	"/api/notifications/pr-prefs",
 }
 
-// settingsActionPaths sit under a settings path and change nothing: they
-// compile, preview or run something.
-var settingsActionPaths = map[string]bool{
-	"/api/workflows/compile":       true,
-	"/api/workflows/simulate":      true,
-	"/api/task-workflows/validate": true,
+// settingsActionRoutes sit under a settings path and are not settings
+// writes: they compile, preview, import or run something. A workflow
+// dispatch, a task workflow run and its cancel, rerun, resume and step
+// approval, and the token-authenticated run hooks must never be refused
+// because the hive is about to restart, nor have their answer replaced: a
+// caller that retries would start the run twice. The page's helper
+// (config-save.js, SETTINGS_ACTION_ROUTES) carries the same patterns.
+var settingsActionRoutes = []*regexp.Regexp{
+	regexp.MustCompile(`^/api/workflows/(compile|simulate|yaml|dispatch|import|ingest(/.*)?)$`),
+	regexp.MustCompile(`^/api/workflows/[^/]+/[^/]+/simulate$`),
+	regexp.MustCompile(`^/api/task-workflows/validate$`),
+	regexp.MustCompile(`^/api/task-workflows/hooks/`),
+	regexp.MustCompile(`^/api/task-workflows/[^/]+/runs(/.*)?$`),
+}
+
+func isSettingsAction(path string) bool {
+	for _, re := range settingsActionRoutes {
+		if re.MatchString(path) {
+			return true
+		}
+	}
+	return false
 }
 
 // settingsWriteState is what one guarded request learns while it is served.
 type settingsWriteState struct {
+	// goroutine is the goroutine serving the request. A handler saves on
+	// its own goroutine, so a save made on it belongs to this request and a
+	// save made anywhere else (another request, a background persist) does
+	// not.
+	goroutine uint64
+
 	mu      sync.Mutex
 	saves   int
 	saveErr error
@@ -131,14 +156,16 @@ func settingsWriteStateFrom(ctx context.Context) *settingsWriteState {
 }
 
 // settingsWriteRuntime is the guard's per-server state: the guarded requests
-// being served right now. A config save made while one is in flight is
-// recorded against it. No lock is held across a handler, so a handler that
-// calls another settings route in-process cannot deadlock; with two guarded
-// requests in flight a failed save is recorded against both, which errs
-// towards "not saved".
+// being served right now. A config save is recorded against the request
+// whose goroutine made it (noteSettingsSave). No lock is held across a
+// handler, so a handler that calls another settings route in-process cannot
+// deadlock.
 type settingsWriteRuntime struct {
 	mu     sync.Mutex
 	active map[*settingsWriteState]struct{}
+	// upgradeSeenAt is when this process first saw the upgrade that is
+	// blocking saves; zero while none is.
+	upgradeSeenAt time.Time
 }
 
 func (rt *settingsWriteRuntime) begin(st *settingsWriteState) {
@@ -183,16 +210,38 @@ func (s *Server) settingsWriteRuntime() *settingsWriteRuntime {
 	return s.deps.settingsWrite
 }
 
-// noteSettingsSave records the outcome of a config save for the guarded
-// requests in flight, if any, and returns err unchanged. saveConfigWith
-// passes every save a handler makes through it.
+// noteSettingsSave records the outcome of a config save against the guarded
+// request that made it, and returns err unchanged. saveConfigWith passes
+// every save a handler makes through it. The request is found by goroutine:
+// a save that failed in some other request, or in a background persist,
+// must not turn this request's answer into "not saved".
 func (s *Server) noteSettingsSave(err error) error {
 	if rt := s.settingsWriteRuntime(); rt != nil {
+		me := currentGoroutineID()
 		for _, st := range rt.inFlight() {
-			st.noteSave(err)
+			if st.goroutine == me {
+				st.noteSave(err)
+			}
 		}
 	}
 	return err
+}
+
+const goroutineStackPrefix = "goroutine "
+
+// currentGoroutineID reads the running goroutine's id from the first line of
+// its stack ("goroutine 123 [running]:"). Zero when it cannot be read, which
+// matches no request.
+func currentGoroutineID() uint64 {
+	var buf [64]byte
+	line := string(buf[:runtime.Stack(buf[:], false)])
+	line = strings.TrimPrefix(line, goroutineStackPrefix)
+	if end := strings.IndexByte(line, ' '); end > 0 {
+		if id, err := strconv.ParseUint(line[:end], 10, 64); err == nil {
+			return id
+		}
+	}
+	return 0
 }
 
 // decodeSettingsBody is decodeBody's decode step. For a settings write it
@@ -242,7 +291,7 @@ func isSettingsWrite(r *http.Request) bool {
 		return false
 	}
 	path := r.URL.Path
-	if settingsActionPaths[path] {
+	if isSettingsAction(path) {
 		return false
 	}
 	if strings.HasPrefix(path, settingsWritePathPrefix) || path == settingsHiveIDPath {
@@ -295,7 +344,7 @@ func (s *Server) settingsWriteBlocked() *settingsWriteBlock {
 	if shuttingDown {
 		return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsRestartingMessage}
 	}
-	if p := s.upgradeProgress(nil, time.Now()); upgradeBlocksSettings(p, time.Now()) {
+	if s.upgradeBlocksSettingsNow(time.Now()) {
 		return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsUpgradingMessage}
 	}
 	if s.audit != nil {
@@ -335,6 +384,28 @@ func upgradeBlocksSettings(p *spoke.UpgradeProgress, now time.Time) bool {
 		return false
 	}
 	return true
+}
+
+// upgradeBlocksSettingsNow applies upgradeBlocksSettings to the upgrade the
+// dashboard is showing, and bounds it a second way: by how long this process
+// has seen that upgrade in progress. An upgrade that carries no start time
+// would otherwise block for as long as it is shown.
+func (s *Server) upgradeBlocksSettingsNow(now time.Time) bool {
+	blocks := upgradeBlocksSettings(s.upgradeProgress(nil, now), now)
+	rt := s.settingsWriteRuntime()
+	if rt == nil {
+		return blocks
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if !blocks {
+		rt.upgradeSeenAt = time.Time{}
+		return false
+	}
+	if rt.upgradeSeenAt.IsZero() {
+		rt.upgradeSeenAt = now
+	}
+	return now.Sub(rt.upgradeSeenAt) <= settingsUpgradeBlockMax
 }
 
 // settingsWriteStatus builds the status block for the Settings page.
@@ -393,7 +464,7 @@ func (s *Server) guardSettingsWrites(next http.Handler) http.Handler {
 			return
 		}
 
-		st := &settingsWriteState{}
+		st := &settingsWriteState{goroutine: currentGoroutineID()}
 		rec := newSettingsResponseBuffer()
 		rt := s.settingsWriteRuntime()
 		if rt == nil {

@@ -33,7 +33,7 @@ func (s *Server) contributeQueueControls() map[string]any {
 	hold := []string{}
 	reasons := []map[string]string{}
 	if s.deps != nil && s.deps.Config != nil {
-		hub := s.deps.Config.HubView()
+		hub := s.deps.Config.Hub
 		order = append(order, hub.ContributeQueueOrder...)
 		hold = append(hold, hub.ContributeQueueHold...)
 		for _, key := range hub.ContributeQueueHold {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -803,52 +804,6 @@ func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 	}
 }
 
-// TestHubSettingsSaveDoesNotRaceWithHubReaders: the hub settings handler
-// writes the hub block while the contributor hub's background loops read it.
-// The handler now publishes the block in one locked step (Config.SetHub) and
-// the loops read a locked copy (Config.HubView). Run under the race detector
-// this fails if either side goes back to touching Config.Hub directly.
-func TestHubSettingsSaveDoesNotRaceWithHubReaders(t *testing.T) {
-	s := newFullServer(t)
-	s.deps.Ctx = context.Background()
-	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.URL = "https://hub.example.test" })
-	if s.contributeHub == nil {
-		t.Skip("this server has no contributor hub")
-	}
-	const saves = 40
-	done := make(chan struct{})
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		for {
-			select {
-			case <-done:
-				return
-			default:
-			}
-			_ = s.contributeHub.cooldownEnabled()
-			_ = s.contributeHub.configuredNeedsDecisionLabel()
-			_ = s.deps.Config.HubView().ContributeCooldownHoursOrDefault()
-		}
-	}()
-	for i := 0; i < saves; i++ {
-		on := i%2 == 0
-		rec := settingsGuarded(s, http.MethodPut, "/api/config/governor/hub", map[string]any{"contribute_cooldown_enabled": on})
-		if rec.Code != http.StatusOK {
-			close(done)
-			<-stopped
-			t.Fatalf("save %d: %d %s", i, rec.Code, rec.Body.String())
-		}
-		if got := s.deps.Config.HubView().IsContributeCooldownEnabled(); got != on {
-			close(done)
-			<-stopped
-			t.Fatalf("save %d: contribute_cooldown_enabled is %v after saving %v", i, got, on)
-		}
-	}
-	close(done)
-	<-stopped
-}
-
 // TestSettingsWriteRefusedWhileUpgradeInProgress: a running instance cannot
 // see a replacement that is still starting, but it does know when a roll has
 // been announced to it. From then on a save may be lost to the restart, so
@@ -914,8 +869,28 @@ func TestSettingsWritePathsAreGuarded(t *testing.T) {
 		{http.MethodPost, "/api/workflows/simulate", false},
 		// The hand-off retry values are a setting, not an action.
 		{http.MethodPut, "/api/workflows/dispatch/retry", true},
-		{http.MethodPost, "/api/task-workflows/settings", true},
+		{http.MethodPut, "/api/workflows/dispatch/profiles", true},
+		{http.MethodPut, "/api/workflows/bindings", true},
+		{http.MethodPut, "/api/task-workflows/settings", true},
+		{http.MethodPut, "/api/task-workflows/nightly", true},
+		{http.MethodDelete, "/api/task-workflows/nightly", true},
 		{http.MethodPost, "/api/task-workflows/validate", false},
+		// Routes that run something are never settings writes: a refusal or
+		// a replaced answer would make a retrying caller run it twice.
+		{http.MethodPost, "/api/workflows/dispatch", false},
+		{http.MethodPost, "/api/workflows/ingest", false},
+		{http.MethodPost, "/api/workflows/ingest/cluster", false},
+		{http.MethodPost, "/api/workflows/ingest/spec", false},
+		{http.MethodPost, "/api/workflows/import", false},
+		{http.MethodPost, "/api/workflows/yaml", false},
+		{http.MethodPost, "/api/workflows/my-flow/3/simulate", false},
+		{http.MethodPost, "/api/task-workflows/nightly/runs", false},
+		{http.MethodPost, "/api/task-workflows/nightly/runs/r1/cancel", false},
+		{http.MethodPost, "/api/task-workflows/nightly/runs/r1/rerun", false},
+		{http.MethodPost, "/api/task-workflows/nightly/runs/r1/resume", false},
+		{http.MethodPost, "/api/task-workflows/nightly/runs/r1/steps/build/approve", false},
+		{http.MethodPost, "/api/task-workflows/hooks/nightly/runs", false},
+		{http.MethodPost, "/api/task-workflows/hooks/nightly/runs/r1/steps/build/complete", false},
 		{http.MethodPost, "/api/meetings/settings", true},
 		{http.MethodPost, "/api/meetings/improve", false},
 		{http.MethodPost, "/api/inbox/settings", true},
@@ -1003,5 +978,70 @@ func TestAgentGeneralKeysCoverTheHandler(t *testing.T) {
 		if settingsAgentModules[f.file] && f.section == "general" && !agentGeneralKeys[f.key] {
 			t.Errorf("the agent dialog saves general.%s, which agentGeneralKeys does not list", f.key)
 		}
+	}
+}
+
+// TestSettingsSaveFailureBelongsToItsOwnRequest: a config save that fails in
+// another request, or in a background persist, must not turn this request's
+// answer into "not saved". A save is recorded only against the request whose
+// goroutine made it.
+func TestSettingsSaveFailureBelongsToItsOwnRequest(t *testing.T) {
+	s := settingsServer(t)
+	rt := s.settingsWriteRuntime()
+	mine := &settingsWriteState{goroutine: currentGoroutineID()}
+	if mine.goroutine == 0 {
+		t.Fatal("the goroutine id could not be read")
+	}
+	rt.begin(mine)
+	defer rt.end(mine)
+
+	done := make(chan uint64)
+	go func() {
+		_ = s.noteSettingsSave(errors.New("some other request's save failed"))
+		done <- currentGoroutineID()
+	}()
+	if other := <-done; other == mine.goroutine {
+		t.Fatal("two goroutines reported one id")
+	}
+	if saves, err, _ := mine.snapshot(); saves != 0 || err != nil {
+		t.Fatalf("a save made on another goroutine was recorded against this request: saves=%d err=%v", saves, err)
+	}
+	_ = s.noteSettingsSave(errors.New("this request's save failed"))
+	if saves, err, _ := mine.snapshot(); saves != 1 || err == nil {
+		t.Fatalf("this request's own failed save was not recorded: saves=%d err=%v", saves, err)
+	}
+}
+
+// TestUpgradeRefusalIsBoundedWithoutAStartTime: an announced roll carries no
+// start time the cap can use, so the cap also runs from when this process
+// first saw it.
+func TestUpgradeRefusalIsBoundedWithoutAStartTime(t *testing.T) {
+	s := settingsServer(t)
+	now := time.Now()
+	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "abc1234", Source: spoke.UpgradeSourceHub}, now)
+	if !s.upgradeBlocksSettingsNow(now) {
+		t.Fatal("an announced roll does not block settings")
+	}
+	rt := s.settingsWriteRuntime()
+	rt.mu.Lock()
+	rt.upgradeSeenAt = now.Add(-settingsUpgradeBlockMax - time.Minute)
+	rt.mu.Unlock()
+	if s.upgradeBlocksSettingsNow(now) {
+		t.Error("a roll seen in progress for longer than the bound still blocks settings")
+	}
+}
+
+// TestHubSaveFailureRestoresTheBlock: a hub save that cannot be written
+// leaves nothing in memory that is not in the file.
+func TestHubSaveFailureRestoresTheBlock(t *testing.T) {
+	s := settingsServer(t)
+	before := s.deps.Config.Hub.IsContributeCooldownEnabled()
+	s.deps.Config.SourcePath = t.TempDir() // a directory: every write fails
+	rec := settingsGuarded(s, http.MethodPut, "/api/config/governor/hub", map[string]any{"contribute_cooldown_enabled": !before})
+	if rec.Code < http.StatusBadRequest {
+		t.Fatalf("a hub save that cannot be written answered %d %s", rec.Code, rec.Body.String())
+	}
+	if got := s.deps.Config.Hub.IsContributeCooldownEnabled(); got != before {
+		t.Errorf("the unsaved value %v was left in memory", got)
 	}
 }

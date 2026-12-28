@@ -123,7 +123,7 @@ func (h *ContributeWSHub) reworkAcceptWindow() time.Duration {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return config.DefaultReworkAcceptWindow
 	}
-	return h.server.deps.Config.HubView().EffectiveReworkAcceptWindow()
+	return h.server.deps.Config.Hub.EffectiveReworkAcceptWindow()
 }
 
 // claimReworkEligible reports whether c is a claim kind the rework call may

@@ -164,7 +164,7 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 		// A role an operator permitted for ClankeRs whose agent has since been
 		// removed is an orphan, not a typo: say so, so the refusal names what
 		// changed instead of calling a once-valid role unknown.
-		if clankerAgent && cfg.HubView().ClankerAgentRoleSet()[role] {
+		if clankerAgent && cfg.Hub.ClankerAgentRoleSet()[role] {
 			_, reason := cfg.ClankerAgentAllowedOnHive(c.profile.GitHubUsername, role)
 			return false, reason
 		}
@@ -178,7 +178,7 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 		return false, fmt.Sprintf("agent role %q is disabled", role)
 	}
 	if clankerAgent {
-		if ok, reason := cfg.HubView().ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
+		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
 			return false, reason
 		}
 		// The grant may also cap how many runners this login has on this
@@ -190,7 +190,7 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 		if reason := h.clankerRunnerCapReason(c.profile.GitHubUsername, role, c); reason != "" {
 			return false, reason
 		}
-	} else if !cfg.HubView().IsContributeRoleDelegatable(role) {
+	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {
 		return false, fmt.Sprintf("agent role %q is not enabled for contributor delegation", role)
 	}
 	tier := normalizeAgentRole(c.profile.TrustTier)
@@ -300,7 +300,7 @@ func (h *ContributeWSHub) clankerRunnerCapReason(login, role string, self *Contr
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return ""
 	}
-	limit := h.server.deps.Config.HubView().ClankerAgentGrantMaxRunners(login, role)
+	limit := h.server.deps.Config.Hub.ClankerAgentGrantMaxRunners(login, role)
 	if limit <= 0 {
 		return ""
 	}
@@ -314,7 +314,7 @@ func (h *ContributeWSHub) clankerRunnerCapReasonLocked(login, role string, self 
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return ""
 	}
-	limit := h.server.deps.Config.HubView().ClankerAgentGrantMaxRunners(login, role)
+	limit := h.server.deps.Config.Hub.ClankerAgentGrantMaxRunners(login, role)
 	if limit <= 0 {
 		return ""
 	}
@@ -477,13 +477,13 @@ func (h *ContributeWSHub) hiveDoctorClaimAllowed(c *ContributorConnection, role 
 	}
 	cfg := h.server.deps.Config
 	if clankerAgent {
-		if ok, reason := cfg.HubView().ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
+		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
 			return false, reason
 		}
 		if reason := h.clankerRunnerCapReason(c.profile.GitHubUsername, role, c); reason != "" {
 			return false, reason
 		}
-	} else if !cfg.HubView().IsContributeRoleDelegatable(role) {
+	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {
 		return false, fmt.Sprintf("agent role %q is not enabled for contributor delegation", role)
 	}
 	tier := normalizeAgentRole(c.profile.TrustTier)

@@ -230,7 +230,7 @@ func (s *Server) draftTakeoverPending(createdAt, movedAt, now time.Time) bool {
 		return false
 	}
 	clock := s.stageTrackerAdoptionClock()
-	if !clock.Enabled || !s.deps.Config.HubView().DraftTakeoverEnabled() {
+	if !clock.Enabled || !s.deps.Config.Hub.DraftTakeoverEnabled() {
 		return false
 	}
 	// A heartbeat extends the offline wait by at most one more window.

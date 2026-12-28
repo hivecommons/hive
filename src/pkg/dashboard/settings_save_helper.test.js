@@ -284,3 +284,64 @@ test('two writes to one path run in turn, so a quick second click is not read as
   assert.deepStrictEqual(toasts, []);
   assert.strictEqual(state.held.enabled, false);
 });
+
+test('routes that run something are not settings writes', () => {
+  const { page } = makePage();
+  const t = (url, method) => page.settingsWriteTarget(url, { method });
+  for (const url of [
+    '/api/workflows/dispatch', '/api/workflows/ingest', '/api/workflows/ingest/cluster', '/api/workflows/import',
+    '/api/workflows/yaml', '/api/workflows/my-flow/3/simulate',
+    '/api/task-workflows/nightly/runs', '/api/task-workflows/nightly/runs/r1/cancel', '/api/task-workflows/nightly/runs/r1/rerun',
+    '/api/task-workflows/nightly/runs/r1/resume', '/api/task-workflows/nightly/runs/r1/steps/build/approve',
+    '/api/task-workflows/hooks/nightly/runs', '/api/task-workflows/hooks/nightly/runs/r1/steps/build/complete',
+  ]) assert.strictEqual(t(url, 'POST'), null, url);
+  assert.ok(t('/api/workflows/dispatch/retry', 'PUT'), 'the hand-off retry values are a setting');
+  assert.ok(t('/api/workflows/dispatch/profiles', 'PUT'));
+  assert.ok(t('/api/task-workflows/nightly', 'PUT'));
+});
+
+test('a value the hive took and normalised back to what it held is reported as saved as, not as lost', async () => {
+  // The hive strips the trailing slash: the stored value does not move.
+  const held = { url: 'https://example.test', limit: 100 };
+  const { page, toasts } = makePage({
+    fetch: async (url, init) => {
+      if (!init || !init.method || init.method === 'GET') return jsonRes(JSON.parse(JSON.stringify(held)));
+      return jsonRes({ url: 'https://example.test', limit: 100 }); // the hive's answer carries what it stored
+    },
+  });
+  const res = await page.fetch('/api/config/governor/hub', { method: 'PUT', body: JSON.stringify({ url: 'https://example.test/', limit: 500 }) });
+  assert.strictEqual(res.ok, true, 'the save is not turned into a failure');
+  assert.strictEqual(toasts.length, 1);
+  assert.strictEqual(toasts[0].type, 'warning');
+  assert.match(toasts[0].msg, /url saved as https:\/\/example\.test; limit saved as 100\./);
+});
+
+test('text that did not move, with no answer from the hive carrying it, is still not saved', async () => {
+  const state = { held: { topic: 'alpha' }, writes: [] };
+  const { page } = makePage({ fetch: ownSaveServer(state, { ignore: true }) });
+  const res = await page.fetch('/api/config/governor/notifications', { method: 'PUT', body: JSON.stringify({ topic: 'beta' }) });
+  assert.strictEqual(res.status, 409);
+  assert.deepStrictEqual((await res.json()).not_saved, ['topic']);
+});
+
+test('the footer Save: a switch that stayed is not saved; text the hive holds in its own form is reported, not failed', async () => {
+  const fresh = { hub: { enabled: false, url: 'https://example.test' }, settings_write: { writable: true, read_only: [] } };
+  const { page, toasts } = makePage({ fetch: async () => jsonRes(fresh) });
+  page.settingsNoteLoaded('governor', { hub: { enabled: false, url: 'https://example.test' } });
+  page.settingsSaveBegin();
+  assert.strictEqual(await page.settingsVerifySaved({ hub: { url: 'https://example.test/x/' } }), true);
+  assert.strictEqual(toasts.length, 1);
+  assert.strictEqual(toasts[0].type, 'warning');
+  assert.match(toasts[0].msg, /^The hive holds its own value for: hub: url \(https:\/\/example\.test\)/);
+  page.settingsSaveBegin();
+  assert.strictEqual(await page.settingsVerifySaved({ hub: { enabled: true } }), false);
+});
+
+test('an agent dialog read leaves a restart block up; the governor read lifts it', () => {
+  const { page } = makePage();
+  page.settingsApplyWriteStatus({ writable: false, code: 'hive_restarting', message: 'The hive is restarting. Changes cannot be saved right now.' });
+  page.settingsNoteLoaded('agent', { general: {} });
+  assert.notStrictEqual(page.settingsWriteBlockedMessage(), '', 'an agent read says nothing about the hive being able to save');
+  page.settingsNoteLoaded('governor', { settings_write: { writable: true, read_only: [] } });
+  assert.strictEqual(page.settingsWriteBlockedMessage(), '');
+});

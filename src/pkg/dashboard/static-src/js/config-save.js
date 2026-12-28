@@ -59,7 +59,11 @@
     function settingsNoteLoaded(type, data) {
       _settingsSave.loaded = settingsClone(data);
       _settingsSave.notSaved = {};
-      settingsApplyWriteStatus(type === 'governor' ? (data || {}).settings_write : null);
+      // Only the governor read carries the hive's write status. An agent
+      // read says nothing about it, so a block that is up stays up (the poll
+      // lifts it).
+      if (type === 'governor') settingsApplyWriteStatus((data || {}).settings_write);
+      else settingsRenderWriteBanner();
     }
 
     // settingsWriteBlockedMessage is why a save cannot be accepted right now,
@@ -123,12 +127,13 @@
     // blocked, so the poll ends by itself.
     function settingsStatusPollTick() {
       _settingsSave.pollTimer = 0;
-      if (!_configModalOpen || _configState.type !== 'governor') return;
-      fetch('/api/config/governor').then(function(res) {
+      // Whatever dialog is open (or none): the governor read carries the
+      // hive's write status, and a block raised by one refused save must be
+      // lifted for an agent dialog as well.
+      _settingsBaseFetch.call(globalThis, '/api/config/governor').then(function(res) {
         if (!res.ok) return null;
         return res.json();
       }).then(function(data) {
-        if (!_configModalOpen || _configState.type !== 'governor') return;
         var st = data && data.settings_write;
         if (!data || (st && st.writable === false)) {
           if (st) settingsApplyWriteStatus(st);
@@ -136,14 +141,31 @@
           settingsSyncSaveGuard();
           return;
         }
+        settingsApplyWriteStatus(st || null);
+        settingsSyncSaveGuard();
+        if (typeof _configModalOpen === 'undefined' || !_configModalOpen || !_configState.type || _configState.isCreate) return;
         var hadEdits = Object.keys(_configState.dirty || {}).length > 0;
-        _configState.data = data;
-        _configState.dirty = {};
-        settingsNoteLoaded('governor', data);
-        if (_configState.tab) renderConfigTab(_configState.tab);
-        showToast(hadEdits
-          ? 'The hive can save again. The settings were read again; changes that were not saved have to be made again.'
-          : 'The hive can save again. The settings were read again.', hadEdits ? 'warning' : 'info');
+        var announce = function() {
+          showToast(hadEdits
+            ? 'The hive can save again. The settings were read again; changes that were not saved have to be made again.'
+            : 'The hive can save again. The settings were read again.', hadEdits ? 'warning' : 'info');
+        };
+        if (_configState.type === 'governor') {
+          _configState.data = data;
+          _configState.dirty = {};
+          settingsNoteLoaded('governor', data);
+          if (_configState.tab) renderConfigTab(_configState.tab);
+          announce();
+          return;
+        }
+        // An agent dialog: its own read is taken again before any edit.
+        var tab = _configState.tab;
+        loadConfigData(_configState.type, _configState.agent).then(function(current) {
+          if (!current || !_configModalOpen || _configState.loadError) return;
+          _configState.dirty = {};
+          if (tab) renderConfigTab(tab);
+          announce();
+        }).catch(function() { /* the dialog keeps what it shows */ });
       }).catch(function() {
         // Still restarting: ask again on the next tick.
         settingsStartStatusPoll();
@@ -276,24 +298,66 @@
       return false;
     }
 
-    // settingsUnmoved reports whether a sent value changed nothing: the
-    // stored value is what it was before the save, and that is not what was
-    // sent. Switches, numbers, text, selects and lists are all judged; an
-    // object is judged leaf by leaf. Anything the read does not carry, and a
-    // masked secret, is left alone: for those the server's own answer is the
-    // evidence.
-    function settingsUnmoved(sent, before, after) {
+    var SETTINGS_UNMOVED_HARD = 'hard';
+    var SETTINGS_UNMOVED_SOFT = 'soft';
+
+    // settingsUnmovedKind judges a sent value against the stored value
+    // before and after the save. '' when it moved, or was what the hive
+    // already held, or cannot be judged (the read does not carry it, a
+    // masked secret). Otherwise the stored value is what it was and that is
+    // not what was sent:
+    //   hard  a switch. There is nothing to normalise: it was not saved.
+    //   soft  text, a number or a list. The hive may have taken the value
+    //         and brought it back to what it held (a trailing slash
+    //         dropped, a duplicate removed, a number clamped, 0 read as
+    //         "use the default"), so this alone is not proof of a lost save.
+    // An object is judged leaf by leaf; one hard leaf makes it hard.
+    function settingsUnmovedKind(sent, before, after) {
       if (settingsIsObject(sent)) {
-        if (!settingsIsObject(before) || !settingsIsObject(after)) return false;
-        return Object.keys(sent).some(function(k) {
-          return !SETTINGS_SECRET_KEY_RE.test(k) && settingsUnmoved(sent[k], before[k], after[k]);
+        if (!settingsIsObject(before) || !settingsIsObject(after)) return '';
+        var kind = '';
+        Object.keys(sent).forEach(function(k) {
+          if (SETTINGS_SECRET_KEY_RE.test(k)) return;
+          var leaf = settingsUnmovedKind(sent[k], before[k], after[k]);
+          if (leaf === SETTINGS_UNMOVED_HARD || (leaf && !kind)) kind = leaf;
         });
+        return kind;
       }
-      if (before === undefined || after === undefined || before === null || after === null) return false;
-      if (typeof before === 'string' && SETTINGS_MASKED_RE.test(before)) return false;
+      if (before === undefined || after === undefined || before === null || after === null) return '';
+      if (typeof before === 'string' && SETTINGS_MASKED_RE.test(before)) return '';
       var b = settingsNorm(before), a = settingsNorm(after), s = settingsNorm(sent);
-      if (s === undefined || b === undefined || a === undefined) return false;
-      return a === b && !settingsSameSetting(sent, before);
+      if (s === undefined || b === undefined || a === undefined) return '';
+      if (a !== b || settingsSameSetting(sent, before)) return '';
+      return typeof sent === 'boolean' && typeof before === 'boolean' ? SETTINGS_UNMOVED_HARD : SETTINGS_UNMOVED_SOFT;
+    }
+
+    function settingsUnmoved(sent, before, after) {
+      return settingsUnmovedKind(sent, before, after) !== '';
+    }
+
+    // settingsShown is a stored value in words, for a message.
+    function settingsShown(v) {
+      if (Array.isArray(v)) return v.length ? v.join(', ') : 'empty';
+      if (v === '' || v === null || v === undefined) return 'empty';
+      return String(v);
+    }
+
+    var SETTINGS_TOAST_DEDUPE_MS = 500;
+
+    // settingsToastOnce shows a message unless the caller of the write has
+    // shown it already. A section's own error path usually repeats the
+    // reason it was handed ("Failed to update X: <reason>"); this waits a
+    // moment and stays quiet when a message carrying the same reason is up,
+    // so a failure is announced once, and always at least once.
+    function settingsToastOnce(msg, type) {
+      if (typeof document === 'undefined') { showToast(msg, type, true); return; }
+      setTimeout(function() {
+        var shown = false;
+        document.querySelectorAll('#toast-container .toast').forEach(function(t) {
+          if ((t.textContent || '').indexOf(msg) !== -1) shown = true;
+        });
+        if (!shown) showToast(msg, type, true);
+      }, SETTINGS_TOAST_DEDUPE_MS);
     }
 
     function settingsMarkNotSaved(section, key, why) {
@@ -335,6 +399,7 @@
       var before = _settingsSave.loaded;
       var fresh = await settingsReadBack();
       var labels = [];
+      var kept = [];
       var seen = {};
       function flag(section, key, why) {
         var id = settingsControlId(section, key);
@@ -353,13 +418,20 @@
           if (!fresh || !before) return;
           var was = settingsStoredValue(before, section, key);
           var now = settingsStoredValue(fresh, section, key);
-          if (settingsUnmoved(values[key], was, now)) flag(section, key, 'Not saved: the hive still holds the previous value.');
+          var kind = settingsUnmovedKind(values[key], was, now);
+          if (kind === SETTINGS_UNMOVED_HARD) flag(section, key, 'Not saved: the hive still holds the previous value.');
+          else if (kind === SETTINGS_UNMOVED_SOFT) kept.push(settingsLabel(section, key) + ' (' + settingsShown(now) + ')');
         });
       });
       if (labels.length) {
         showToast('Not saved: ' + labels.join(', ') + '. The form now shows what the hive holds.', 'error', true);
         if (fresh) settingsShowStored(fresh);
         return false;
+      }
+      if (kept.length) {
+        // Not a failure: the hive answered the save and holds its own form
+        // of the value. Say what it holds instead of a bare "saved".
+        showToast('The hive holds its own value for: ' + kept.join(', ') + '. It may have adjusted what you entered.', 'warning', true);
       }
       if (!fresh) {
         showToast('The settings could not be read back to confirm the save. Open Settings again to check the values before relying on them.', 'warning', true);
@@ -488,11 +560,17 @@
       '/api/notifications/pr-events',
       '/api/notifications/pr-prefs',
     ];
-    // Routes under a settings path that change nothing.
-    var SETTINGS_ACTION_PATHS = [
-      '/api/workflows/compile',
-      '/api/workflows/simulate',
-      '/api/task-workflows/validate',
+    // Routes under a settings path that are not settings writes: they
+    // compile, preview, import or run something (a workflow dispatch, a task
+    // workflow run and its cancel, rerun, resume and step approval, the run
+    // hooks). The server's guard carries the same patterns
+    // (settingsActionRoutes in settings_write_guard.go).
+    var SETTINGS_ACTION_ROUTES = [
+      /^\/api\/workflows\/(compile|simulate|yaml|dispatch|import|ingest(\/.*)?)$/,
+      /^\/api\/workflows\/[^/]+\/[^/]+\/simulate$/,
+      /^\/api\/task-workflows\/validate$/,
+      /^\/api\/task-workflows\/hooks\//,
+      /^\/api\/task-workflows\/[^/]+\/runs(\/.*)?$/,
     ];
     var SETTINGS_ACTION_SUFFIXES = ['/test', '/validate', '/discover', '/check-access', '/reset'];
     var SETTINGS_CODE_NOT_STORED = 'settings_not_stored';
@@ -515,7 +593,7 @@
         path = path.slice(path.indexOf('/', scheme + 3));
       }
       path = path.split('?')[0].split('#')[0];
-      if (SETTINGS_ACTION_PATHS.indexOf(path) !== -1) return null;
+      if (SETTINGS_ACTION_ROUTES.some(function(re) { return re.test(path); })) return null;
       var isSetting = path.indexOf(SETTINGS_WRITE_PREFIX) === 0 || path === SETTINGS_HIVE_ID_PATH ||
         SETTINGS_WRITE_PATHS.some(function(p) { return path === p || path.indexOf(p + '/') === 0; });
       return isSetting ? { path: path, method: method } : null;
@@ -623,7 +701,7 @@
         // A save the hive refused for one of its own reasons is never
         // silent, whatever the caller does with the response.
         if (!footerSection && code && SETTINGS_SERVER_CODES.indexOf(code) !== -1) {
-          showToast(errBody.error || 'Not saved.', 'error', true);
+          settingsToastOnce(errBody.error || 'Not saved.', 'error');
           if (code !== SETTINGS_CODE_RESTARTING) settingsShowStoredAfterWrite([], '');
         }
         return res;
@@ -631,21 +709,39 @@
       if (footerSection) return res;
       if (unappliedList.length) {
         var unknownMsg = 'Not saved: ' + settingsKeyLabels(unappliedList) + '. This hive does not know ' + (unappliedList.length === 1 ? 'this setting' : 'these settings') + '.';
-        showToast(unknownMsg, 'error', true);
+        settingsToastOnce(unknownMsg, 'error');
         settingsShowStoredAfterWrite(unappliedList, 'Not saved: this hive does not know this setting.');
         return settingsFailedResponse(SETTINGS_HTTP_UNPROCESSABLE, SETTINGS_CODE_UNKNOWN_FIELD, unknownMsg, unappliedList);
       }
       if (!reader) return res;
       var after = await reader.read();
       if (!after) return res;
-      var stuck = Object.keys(body).filter(function(k) {
-        return !SETTINGS_SECRET_KEY_RE.test(k) && settingsUnmoved(body[k], reader.before[k], after[k]);
+      var hard = [], soft = [];
+      Object.keys(body).forEach(function(k) {
+        if (SETTINGS_SECRET_KEY_RE.test(k)) return;
+        var kind = settingsUnmovedKind(body[k], reader.before[k], after[k]);
+        if (kind === SETTINGS_UNMOVED_HARD) hard.push(k);
+        else if (kind === SETTINGS_UNMOVED_SOFT) soft.push(k);
       });
-      if (!stuck.length) return res;
-      var stuckMsg = 'Not saved: ' + settingsKeyLabels(stuck) + '. The hive still holds the previous value.';
-      showToast(stuckMsg, 'error', true);
-      settingsShowStoredAfterWrite(stuck, 'Not saved: the hive still holds the previous value.');
-      return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_STORED, stuckMsg, stuck);
+      if (soft.length) {
+        // The hive's own answer decides a value it may have normalised: when
+        // the answer carries the setting and it is what the hive now holds,
+        // the save was taken and brought to that form.
+        var echo = null;
+        try { echo = await res.clone().json(); } catch (e) { echo = null; }
+        var echoed = soft.filter(function(k) {
+          return settingsIsObject(echo) && echo[k] !== undefined && settingsNorm(echo[k]) !== undefined && settingsNorm(echo[k]) === settingsNorm(after[k]);
+        });
+        if (echoed.length) {
+          showToast(echoed.map(function(k) { return settingsLabel(SETTINGS_ANY_SECTION, k) + ' saved as ' + settingsShown(after[k]); }).join('; ') + '.', 'warning', true);
+        }
+        soft.forEach(function(k) { if (echoed.indexOf(k) === -1) hard.push(k); });
+      }
+      if (!hard.length) return res;
+      var stuckMsg = 'Not saved: ' + settingsKeyLabels(hard) + '. The hive still holds the previous value.';
+      settingsToastOnce(stuckMsg, 'error');
+      settingsShowStoredAfterWrite(hard, 'Not saved: the hive still holds the previous value.');
+      return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_STORED, stuckMsg, hard);
     }
 
     // settingsFetch is installed over fetch. Requests that are not settings

@@ -38,7 +38,7 @@ func (s *Server) handleUpgradePause(w http.ResponseWriter, r *http.Request) {
 		}
 		payload, _ = json.Marshal(body)
 	}
-	hubURL := strings.TrimRight(s.deps.Config.HubView().URL, "/")
+	hubURL := strings.TrimRight(s.deps.Config.Hub.URL, "/")
 	hiveID := s.deps.Config.HiveID
 	if hubURL == "" || hiveID == "" {
 		jsonError(w, "hub URL or hive ID not configured", http.StatusBadRequest)

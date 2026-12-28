@@ -2158,7 +2158,9 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := s.deps.Config
-	hub := cfg.HubView() // staged copy: published in one locked step below (#27678)
+	// The block as it was, to put back whole if the save fails: nothing is
+	// left in memory that is not in the file (hivecommons/hive#27678).
+	prevHub := cfg.Hub
 	// The scalar hub keys are validated before any field is applied.
 	applyHubSettings, err := body.hubSettingsBody.prepare(body.ContributeAnnouncement)
 	if err != nil {
@@ -2190,7 +2192,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	// save, BEFORE any field is applied, rather than accept-and-revert; the
 	// Hub tab renders the field read-only for the same reason, this is the
 	// API-level guard.
-	if body.DashboardURL != nil && strings.TrimSpace(*body.DashboardURL) != hub.DashboardURL && s.hubOwnsDashboardURL() {
+	if body.DashboardURL != nil && strings.TrimSpace(*body.DashboardURL) != cfg.Hub.DashboardURL && s.hubOwnsDashboardURL() {
 		jsonError(w, "hub.dashboard_url is owned by the hub on this spoke and is set from its heartbeat; to serve the dashboard from a different host set dashboard.public_url instead", http.StatusConflict)
 		return
 	}
@@ -2217,89 +2219,89 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.Enabled != nil {
-		hub.Enabled = *body.Enabled
+		cfg.Hub.Enabled = *body.Enabled
 	}
 	if body.URL != "" {
-		hub.URL = body.URL
+		cfg.Hub.URL = body.URL
 	}
 	if body.DashboardURL != nil {
-		hub.DashboardURL = strings.TrimSpace(*body.DashboardURL)
+		cfg.Hub.DashboardURL = strings.TrimSpace(*body.DashboardURL)
 	}
 	if body.SnapshotURL != nil {
-		hub.SnapshotURL = snapshotURL
+		cfg.Hub.SnapshotURL = snapshotURL
 	}
 	if body.IsPublic != nil {
-		hub.IsPublic = *body.IsPublic
+		cfg.Hub.IsPublic = *body.IsPublic
 	}
 	if body.AutoSnapshot != nil {
-		hub.AutoSnapshot = *body.AutoSnapshot
+		cfg.Hub.AutoSnapshot = *body.AutoSnapshot
 	}
 	if body.SnapshotFrameAncestors != nil {
 		cfg.Dashboard.SnapshotFrameAncestors = snapshotFrameAncestors
 	}
 	if body.AutoUpgrade != nil {
-		hub.AutoUpgrade = *body.AutoUpgrade
+		cfg.Hub.AutoUpgrade = *body.AutoUpgrade
 	}
 	if body.ContributeSuspended != nil {
-		hub.ContributeSuspended = *body.ContributeSuspended
+		cfg.Hub.ContributeSuspended = *body.ContributeSuspended
 	}
 	if body.ContributeWallEnabled != nil {
-		hub.ContributeWallEnabled = *body.ContributeWallEnabled
+		cfg.Hub.ContributeWallEnabled = *body.ContributeWallEnabled
 	}
 	if body.ContributeTitlesMode != nil {
-		hub.ContributeTitlesMode = *body.ContributeTitlesMode
+		cfg.Hub.ContributeTitlesMode = *body.ContributeTitlesMode
 	}
 	if body.ContributeAuthorsMode != nil {
-		hub.ContributeAuthorsMode = *body.ContributeAuthorsMode
+		cfg.Hub.ContributeAuthorsMode = *body.ContributeAuthorsMode
 	}
 	if body.ContributeLabelsMode != nil {
-		hub.ContributeLabelsMode = *body.ContributeLabelsMode
+		cfg.Hub.ContributeLabelsMode = *body.ContributeLabelsMode
 	}
 	if body.ContributeAllowLabels != nil {
-		hub.ContributeAllowLabels = body.ContributeAllowLabels
+		cfg.Hub.ContributeAllowLabels = body.ContributeAllowLabels
 	}
 	if body.ContributeDenyLabels != nil {
-		hub.ContributeDenyLabels = body.ContributeDenyLabels
+		cfg.Hub.ContributeDenyLabels = body.ContributeDenyLabels
 	}
 	if body.ContributeSkipLabels != nil {
-		hub.ContributeSkipLabels = (config.HubConfig{ContributeSkipLabels: body.ContributeSkipLabels, ContributeNeedsDecisionLabel: hub.ContributeNeedsDecisionLabel}).ContributeSkipLabelPatterns()
+		cfg.Hub.ContributeSkipLabels = (config.HubConfig{ContributeSkipLabels: body.ContributeSkipLabels, ContributeNeedsDecisionLabel: cfg.Hub.ContributeNeedsDecisionLabel}).ContributeSkipLabelPatterns()
 	}
 	if body.ContributeNeedsDecisionLabel != nil {
-		previous := hub.ContributeNeedsDecisionLabelOrDefault()
+		previous := cfg.Hub.ContributeNeedsDecisionLabelOrDefault()
 		v := strings.TrimSpace(*body.ContributeNeedsDecisionLabel)
 		if previous != v {
-			hub.ContributeSkipLabels = withoutExactLabel(hub.ContributeSkipLabels, previous)
+			cfg.Hub.ContributeSkipLabels = withoutExactLabel(cfg.Hub.ContributeSkipLabels, previous)
 			if previous == config.DefaultNeedsDecisionLabel {
 				// The retired spellings ride along with the default
 				// (hivecommons/hive#12683); a custom label replaces them too.
 				for _, legacy := range config.LegacyNeedsDecisionLabels {
-					hub.ContributeSkipLabels = withoutExactLabel(hub.ContributeSkipLabels, legacy)
+					cfg.Hub.ContributeSkipLabels = withoutExactLabel(cfg.Hub.ContributeSkipLabels, legacy)
 				}
 			}
-			if len(hub.ContributeSkipLabels) == 0 {
-				hub.ContributeSkipLabels = []string{"blocked"}
+			if len(cfg.Hub.ContributeSkipLabels) == 0 {
+				cfg.Hub.ContributeSkipLabels = []string{"blocked"}
 			}
 		}
-		hub.ContributeNeedsDecisionLabel = &v
-		hub.ContributeSkipLabels = hub.ContributeSkipLabelPatterns()
+		cfg.Hub.ContributeNeedsDecisionLabel = &v
+		cfg.Hub.ContributeSkipLabels = cfg.Hub.ContributeSkipLabelPatterns()
 	}
 	if body.ContributeDenyTitles != nil {
-		hub.ContributeDenyTitles = body.ContributeDenyTitles
+		cfg.Hub.ContributeDenyTitles = body.ContributeDenyTitles
 	}
 	if body.ContributeDenyAuthors != nil {
-		hub.ContributeDenyAuthors = body.ContributeDenyAuthors
+		cfg.Hub.ContributeDenyAuthors = body.ContributeDenyAuthors
 	}
 	if body.ContributeAllowModels != nil {
-		hub.ContributeAllowModels = body.ContributeAllowModels
+		cfg.Hub.ContributeAllowModels = body.ContributeAllowModels
 	}
 	if body.ContributeRejectUnknownModels != nil {
-		hub.ContributeRejectUnknownModels = *body.ContributeRejectUnknownModels
+		cfg.Hub.ContributeRejectUnknownModels = *body.ContributeRejectUnknownModels
 	}
 	if body.ContributeModelPreference != nil {
-		hub.ContributeModelPreference = modelPreference
+		cfg.Hub.ContributeModelPreference = modelPreference
 	}
 	if body.ContributeAcceptedModelNames != nil {
-		hub.ContributeAcceptedModelNames = config.NormalizeContributeAcceptedModelNames(body.ContributeAcceptedModelNames)
+		cfg.Hub.ContributeAcceptedModelNames = config.NormalizeContributeAcceptedModelNames(body.ContributeAcceptedModelNames)
 	}
 	if body.ContributeModelRequestURL != nil {
 		u, err := config.NormalizeContributeModelRequestURL(*body.ContributeModelRequestURL)
@@ -2307,7 +2309,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		hub.ContributeModelRequestURL = u
+		cfg.Hub.ContributeModelRequestURL = u
 	}
 	if body.ContributeMinReasoningEffort != nil {
 		floor, err := config.NormalizeContributeMinReasoningEffort(*body.ContributeMinReasoningEffort)
@@ -2315,31 +2317,31 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		hub.ContributeMinReasoningEffort = floor
+		cfg.Hub.ContributeMinReasoningEffort = floor
 	}
 	if body.ContributeRejectUnknownEffort != nil {
-		hub.ContributeRejectUnknownEffort = *body.ContributeRejectUnknownEffort
+		cfg.Hub.ContributeRejectUnknownEffort = *body.ContributeRejectUnknownEffort
 	}
 	if body.ContributeRepoFilters != nil {
-		hub.ContributeRepoFilters = body.ContributeRepoFilters
-		hub.NormalizeContributeRepoFilters()
+		cfg.Hub.ContributeRepoFilters = body.ContributeRepoFilters
+		cfg.Hub.NormalizeContributeRepoFilters()
 	}
 	if body.ContributeSkipAssignedToOthers != nil {
-		hub.ContributeSkipAssignedToOthers = *body.ContributeSkipAssignedToOthers
+		cfg.Hub.ContributeSkipAssignedToOthers = *body.ContributeSkipAssignedToOthers
 	}
 	// Cooldown toggle: store the client's on/off intent as a non-nil pointer so it
 	// is round-tripped exactly (nil would default back to enabled). A client that
 	// omits the field leaves the current value untouched.
 	if body.ContributeCooldownEnabled != nil {
 		v := *body.ContributeCooldownEnabled
-		hub.ContributeCooldownEnabled = &v
+		cfg.Hub.ContributeCooldownEnabled = &v
 	}
 	// Cooldown period (hours): stored as-is; the config resolver
 	// (ContributeCooldownHoursOrDefault) clamps to the valid range at read time and
 	// applyDefaults clamps any persisted value, so a stray input can never park an
 	// issue forever. A client sending 0 means "use the default".
 	if body.ContributeCooldownHours != nil {
-		hub.ContributeCooldownHours = *body.ContributeCooldownHours
+		cfg.Hub.ContributeCooldownHours = *body.ContributeCooldownHours
 	}
 	if body.ContributeMaxParallelFixes != nil {
 		cfg.Contribute.MaxParallelFixes = *body.ContributeMaxParallelFixes
@@ -2348,7 +2350,7 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		cfg.Contribute.MinFocusWindow = strings.TrimSpace(*body.ContributeMinFocusWindow)
 	}
 	if body.ContributeDelegatableRoles != nil {
-		hub.ContributeDelegatableRoles = normalizeContributeDelegatableRoles(body.ContributeDelegatableRoles)
+		cfg.Hub.ContributeDelegatableRoles = normalizeContributeDelegatableRoles(body.ContributeDelegatableRoles)
 	}
 	// Clanker-run hive agents. Both dimensions are saved independently and
 	// neither defaults to anything: an operator who clears every tick or
@@ -2364,11 +2366,11 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		prevClankerGrants []config.ClankerAgentGrant
 	)
 	if body.ClankerAgentRoles != nil || body.ClankerAgentGrants != nil {
-		roles := hub.ClankerAgentRoles
+		roles := cfg.Hub.ClankerAgentRoles
 		if body.ClankerAgentRoles != nil {
 			roles = body.ClankerAgentRoles
 		}
-		grants := hub.ClankerAgentGrants
+		grants := cfg.Hub.ClankerAgentGrants
 		if body.ClankerAgentGrants != nil {
 			grants = body.ClankerAgentGrants
 		}
@@ -2377,30 +2379,30 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		clankerTouched = true
-		prevClankerRoles = hub.ClankerAgentRoles
-		prevClankerGrants = hub.ClankerAgentGrants
+		prevClankerRoles = cfg.Hub.ClankerAgentRoles
+		prevClankerGrants = cfg.Hub.ClankerAgentGrants
 		if body.ClankerAgentRoles != nil {
-			hub.ClankerAgentRoles = normalizeClankerAgentRoles(roles)
+			cfg.Hub.ClankerAgentRoles = normalizeClankerAgentRoles(roles)
 		}
 		if body.ClankerAgentGrants != nil {
-			hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
+			cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
 		}
 	}
 	// The adjudicator's needs-human lift is its own switch: it is never
 	// implied by the role tick or a grant above, and it is audited by name.
-	prevAdjudicatorLifts := hub.ClankerAdjudicatorLiftsNeedsHuman
+	prevAdjudicatorLifts := cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman
 	if body.ClankerAdjudicatorLiftsNeedsHuman != nil {
-		hub.ClankerAdjudicatorLiftsNeedsHuman = *body.ClankerAdjudicatorLiftsNeedsHuman
+		cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman = *body.ClankerAdjudicatorLiftsNeedsHuman
 	}
 	oldAnnouncement := s.activeContributeAnnouncement()
 	announcementTouched := body.ContributeAnnouncement != nil
 	if body.ContributeAnnouncement != nil {
-		ann, err := sanitizeContributeAnnouncement(*body.ContributeAnnouncement, hub.ContributeAnnouncement, requestUser(r), time.Now())
+		ann, err := sanitizeContributeAnnouncement(*body.ContributeAnnouncement, cfg.Hub.ContributeAnnouncement, requestUser(r), time.Now())
 		if err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		hub.ContributeAnnouncement = ann
+		cfg.Hub.ContributeAnnouncement = ann
 	}
 	oldHelpLinks := s.contributeHelpLinks()
 	helpLinksTouched := body.ContributeHelpLinks != nil
@@ -2413,22 +2415,22 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		cfg.Contribute.HelpLinks = links
 	}
 	if body.DisabledRepos != nil {
-		hub.DisabledRepos = s.normalizeHubDisabledReposForWrite(body.DisabledRepos)
+		cfg.Hub.DisabledRepos = s.normalizeHubDisabledReposForWrite(body.DisabledRepos)
 	}
 	if body.DisabledTiers != nil {
-		hub.DisabledTiers = body.DisabledTiers
+		cfg.Hub.DisabledTiers = body.DisabledTiers
 	}
 	if body.TierLimits != nil {
-		hub.TierLimits = body.TierLimits
+		cfg.Hub.TierLimits = body.TierLimits
 	}
 	// Normalize any client-supplied filter mode to a valid value (unknown/empty
 	// -> deny), so a bad payload can't leave a mode that silently changes
 	// enforcement in an unexpected way.
-	hub.ContributeTitlesMode = config.NormalizeFilterMode(hub.ContributeTitlesMode)
-	hub.ContributeAuthorsMode = config.NormalizeFilterMode(hub.ContributeAuthorsMode)
-	hub.ContributeLabelsMode = config.NormalizeFilterMode(hub.ContributeLabelsMode)
-	hub.NormalizeContributeRepoFilters()
-	applyHubSettings(&hub)
+	cfg.Hub.ContributeTitlesMode = config.NormalizeFilterMode(cfg.Hub.ContributeTitlesMode)
+	cfg.Hub.ContributeAuthorsMode = config.NormalizeFilterMode(cfg.Hub.ContributeAuthorsMode)
+	cfg.Hub.ContributeLabelsMode = config.NormalizeFilterMode(cfg.Hub.ContributeLabelsMode)
+	cfg.Hub.NormalizeContributeRepoFilters()
+	applyHubSettings(&cfg.Hub)
 	// Persist synchronously and report a failure. The old async, error-
 	// discarding save answered 200 even when config.Save refused the write
 	// (a validation guard, a layer file changed under the save, an unwritable
@@ -2436,15 +2438,12 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	// saw "updated" and an unchanged read-back. A hive with no writable source
 	// still saves nothing (saveConfig is a no-op there), which is the same
 	// in-memory-only behaviour its tests rely on.
-	cfg.SetHub(hub)
 	if err := s.saveConfig(); err != nil {
-		cfg.UpdateHub(func(h *config.HubConfig) {
-			if clankerTouched {
-				h.ClankerAgentRoles = prevClankerRoles
-				h.ClankerAgentGrants = prevClankerGrants
-			}
-			h.ClankerAdjudicatorLiftsNeedsHuman = prevAdjudicatorLifts
-		})
+		cfg.Hub = prevHub
+		if clankerTouched {
+			cfg.Hub.ClankerAgentRoles = prevClankerRoles
+			cfg.Hub.ClankerAgentGrants = prevClankerGrants
+		}
 		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

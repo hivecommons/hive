@@ -58,7 +58,7 @@ type EmailInView struct {
 // dashboard URL for it, else the host the dashboard is reached on.
 func (s *Server) emailInHost(r *http.Request) string {
 	if s.deps != nil && s.deps.Config != nil {
-		if u, err := url.Parse(strings.TrimSpace(s.deps.Config.HubView().DashboardURL)); err == nil && u.Hostname() != "" {
+		if u, err := url.Parse(strings.TrimSpace(s.deps.Config.Hub.DashboardURL)); err == nil && u.Hostname() != "" {
 			return strings.ToLower(u.Hostname())
 		}
 	}

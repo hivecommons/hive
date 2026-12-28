@@ -16,7 +16,7 @@ func (s *Server) contributeModelNotice() config.ContributeModelNotice {
 		return config.ContributeModelNotice{}
 	}
 	cfg := s.deps.Config
-	return cfg.HubView().ContributeModelNotice(acmmKnowledgePrimaryRepo(cfg))
+	return cfg.Hub.ContributeModelNotice(acmmKnowledgePrimaryRepo(cfg))
 }
 
 // modelRejection is the auth_failed message for a model the hive does not

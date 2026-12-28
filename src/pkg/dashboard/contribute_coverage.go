@@ -643,7 +643,7 @@ func (c *ContributorConnection) busyElsewhereLocked() bool {
 // work, whatever role it holds.
 func (h *ContributeWSHub) contributionsSuspended() bool {
 	return h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil &&
-		h.server.deps.Config.HubView().ContributeSuspended
+		h.server.deps.Config.Hub.ContributeSuspended
 }
 
 // ContributorRoleCoverage is the eval cycle's entry point to RoleCoverage. It

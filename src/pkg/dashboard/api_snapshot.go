@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Server) handleSnapshotAPI(w http.ResponseWriter, r *http.Request) {
-	if s.deps == nil || s.deps.Config == nil || !s.deps.Config.HubView().AutoSnapshot {
+	if s.deps == nil || s.deps.Config == nil || !s.deps.Config.Hub.AutoSnapshot {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"snapshots not enabled"}`))
@@ -43,8 +43,8 @@ func (s *Server) handleSnapshotFrameAncestors(w http.ResponseWriter, r *http.Req
 
 func (s *Server) handleSnapshotPage(w http.ResponseWriter, r *http.Request) {
 	hubURL := "https://hive.hivecommons.dev"
-	if s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().URL != "" {
-		hubURL = s.deps.Config.HubView().URL
+	if s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.URL != "" {
+		hubURL = s.deps.Config.Hub.URL
 	}
 
 	cfg := s.deps.Config
@@ -99,7 +99,7 @@ func (s *Server) handleSnapshotPage(w http.ResponseWriter, r *http.Request) {
 	html := string(data)
 	dashURL := ""
 	if s.deps != nil && s.deps.Config != nil {
-		dashURL = s.deps.Config.HubView().DashboardURL
+		dashURL = s.deps.Config.Hub.DashboardURL
 	}
 	if dashURL != "" {
 		html = strings.ReplaceAll(html, `href="`+dashURL, `href="/snapshot`)

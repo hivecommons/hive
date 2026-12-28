@@ -4778,10 +4778,10 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if h.server != nil {
 		announcement = h.server.activeContributeAnnouncement()
 		if h.server.deps != nil && h.server.deps.Config != nil {
-			needsDecisionLabel = h.server.deps.Config.HubView().ContributeNeedsDecisionLabelOrDefault()
+			needsDecisionLabel = h.server.deps.Config.Hub.ContributeNeedsDecisionLabelOrDefault()
 			managedRepos = qualifiedManagedRepos(h.server.deps.Config)
 			// Check relay version against configured floor.
-			minRelayVersion := h.server.deps.Config.HubView().ContributeMinRelayVersion
+			minRelayVersion := h.server.deps.Config.Hub.ContributeMinRelayVersion
 			if RelayVersionBelowFloor(declared.RelayVersion, minRelayVersion) {
 				relayVersionFloorWarning = fmt.Sprintf("Your relay version %q is below this hub's minimum required version %q. Please update your relay to the latest release.", declared.RelayVersion, minRelayVersion)
 				h.logger.Info("[contribute-ws] relay below version floor",
@@ -5145,8 +5145,8 @@ func (h *ContributeWSHub) QualifiedStandbyCounts(lanes []string, laneItems map[s
 		return nil
 	}
 	cfg := h.server.deps.Config
-	tiers := standbyTierMapFromConfig(cfg.HubView().StandbyModelTiers)
-	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
+	tiers := standbyTierMapFromConfig(cfg.Hub.StandbyModelTiers)
+	itemTiers := standbyItemTiersFromConfig(cfg.Hub.StandbyItemTiers)
 	out := make(map[string]int, len(lanes))
 	now := time.Now()
 	h.mu.RLock()
@@ -5179,7 +5179,7 @@ func (h *ContributeWSHub) QualifiedStandbyCounts(lanes []string, laneItems map[s
 			suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
 			candidate := standbypkg.Candidate{
 				Contributor: conn.profile.GitHubUsername,
-				Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
+				Approved:    cfg.Hub.IsStandbyContributorApproved(conn.profile.GitHubUsername),
 				Suspended:   suspended,
 				Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
 				Config:      candidateConfig,
@@ -7802,7 +7802,7 @@ func (h *ContributeWSHub) checkModelAllowed(model string) (bool, []string) {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return true, nil
 	}
-	cfg := h.server.deps.Config.HubView()
+	cfg := h.server.deps.Config.Hub
 	if len(cfg.ContributeAllowModels) == 0 {
 		return true, nil
 	}
@@ -7829,7 +7829,7 @@ func (h *ContributeWSHub) checkEffortAllowed(backend, effort string) (bool, stri
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return true, ""
 	}
-	cfg := h.server.deps.Config.HubView()
+	cfg := h.server.deps.Config.Hub
 	floor := cfg.ContributeMinReasoningEffort
 	if config.ReasoningEffortRank(floor) < 0 {
 		return true, ""

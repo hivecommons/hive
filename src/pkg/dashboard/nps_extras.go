@@ -97,7 +97,7 @@ func (s *Server) npsStatusExtras(resp *npsStatusResponse) {
 	if s.deps == nil || s.deps.Config == nil {
 		return
 	}
-	resp.Timing = npsTimingFromConfig(s.deps.Config.HubView().EffectiveNPSTiming())
+	resp.Timing = npsTimingFromConfig(s.deps.Config.Hub.EffectiveNPSTiming())
 	resp.GA4MeasurementID = config.NPSGA4MeasurementID()
 	if repo := s.npsDetractorIssueRepo(); repo != "" {
 		resp.DetractorIssue = &npsDetractorIssueStatus{
@@ -144,7 +144,7 @@ func (s *Server) npsDetractorIssueRepo() string {
 	if !s.npsEnabled() || s.npsIssueFilerFor() == nil {
 		return ""
 	}
-	return s.deps.Config.HubView().NPSDetractorIssueRepo()
+	return s.deps.Config.Hub.NPSDetractorIssueRepo()
 }
 
 // npsIssueRequest is the browser's body for POST /api/feedback/nps/issue.

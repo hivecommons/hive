@@ -144,8 +144,8 @@ func (s *Server) evalJudgeEnabled() bool {
 func (s *Server) evalJudgeConfig() evalJudgeConfig {
 	cfg := evalJudgeConfig{Endpoint: evalJudgeEndpoint()}
 	if s != nil && s.deps != nil && s.deps.Config != nil {
-		cfg.Model = s.deps.Config.HubView().EffectiveEvalJudgeModel()
-		cfg.MaxPerDay = s.deps.Config.HubView().EffectiveEvalJudgeMaxPerDay()
+		cfg.Model = s.deps.Config.Hub.EffectiveEvalJudgeModel()
+		cfg.MaxPerDay = s.deps.Config.Hub.EffectiveEvalJudgeMaxPerDay()
 	}
 	if cfg.Model == "" {
 		cfg.Model = strings.TrimSpace(os.Getenv("HIVE_EVAL_JUDGE_MODEL"))

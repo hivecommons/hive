@@ -56,7 +56,7 @@ func (s *Server) ownDraftIdleAfter() (time.Duration, bool) {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return config.DefaultPRWaitOwnDraftIdle, true
 	}
-	return s.deps.Config.HubView().PRWaitOwnDraftIdleAfter()
+	return s.deps.Config.Hub.PRWaitOwnDraftIdleAfter()
 }
 
 // stageTrackerQuietSince is when the row last moved: the newest of its last

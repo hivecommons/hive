@@ -46,7 +46,7 @@ var simpleReworkStages = []int{
 
 // simpleWorkflow reports whether this hive follows the simple workflow.
 func (s *Server) simpleWorkflow() bool {
-	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().SimpleWorkflow()
+	return s != nil && s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.SimpleWorkflow()
 }
 
 func (h *ContributeWSHub) simpleWorkflow() bool {

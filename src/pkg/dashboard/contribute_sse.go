@@ -470,7 +470,7 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 	// in-flight exclusions above, so a pinned issue that is no longer actionable was
 	// never collected and is simply absent (stale keys are skipped, not resurrected).
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		applyQueueOrder(out, h.server.deps.Config.HubView().ContributeQueueOrder)
+		applyQueueOrder(out, h.server.deps.Config.Hub.ContributeQueueOrder)
 	}
 
 	// Cap AFTER ordering so the operator's pinned items are guaranteed to survive the

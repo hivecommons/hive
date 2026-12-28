@@ -225,7 +225,7 @@ func requireSignedInRole(w http.ResponseWriter, r *http.Request) bool {
 func (s *Server) mailAddress(r *http.Request) string {
 	host := ""
 	if s.deps != nil && s.deps.Config != nil {
-		if u, err := url.Parse(strings.TrimSpace(s.deps.Config.HubView().DashboardURL)); err == nil {
+		if u, err := url.Parse(strings.TrimSpace(s.deps.Config.Hub.DashboardURL)); err == nil {
 			host = u.Hostname()
 		}
 	}

@@ -278,5 +278,5 @@ func (s *Server) contributeAuditShareRequest() string {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return ""
 	}
-	return s.deps.Config.HubView().ContributeAuditShareRequestOrNone()
+	return s.deps.Config.Hub.ContributeAuditShareRequestOrNone()
 }

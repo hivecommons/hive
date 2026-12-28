@@ -202,7 +202,7 @@ func (h *ContributeWSHub) actionableAgeMinutes() map[string]int {
 	}
 	var disabledRepos []string
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		disabledRepos = h.server.deps.Config.HubView().DisabledRepos
+		disabledRepos = h.server.deps.Config.Hub.DisabledRepos
 	}
 	for _, repo := range status.Repos {
 		if config.RepoMatchesAny(repo.Full, repo.Name, disabledRepos) {

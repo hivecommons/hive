@@ -77,7 +77,7 @@ func contributeSkipLabelFor(hub config.HubConfig, subject contributeSkipSubject)
 // contributeSkipLabel is contributeSkipLabelFor with the hub's live config.
 func (h *ContributeWSHub) contributeSkipLabel(subject contributeSkipSubject) (string, bool) {
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		return contributeSkipLabelFor(h.server.deps.Config.HubView(), subject)
+		return contributeSkipLabelFor(h.server.deps.Config.Hub, subject)
 	}
 	return contributeSkipLabelFor(config.HubConfig{}, subject)
 }
@@ -85,7 +85,7 @@ func (h *ContributeWSHub) contributeSkipLabel(subject contributeSkipSubject) (st
 // contributeSkipLabel is contributeSkipLabelFor with the server's live config.
 func (s *Server) contributeSkipLabel(subject contributeSkipSubject) (string, bool) {
 	if s != nil && s.deps != nil && s.deps.Config != nil {
-		return contributeSkipLabelFor(s.deps.Config.HubView(), subject)
+		return contributeSkipLabelFor(s.deps.Config.Hub, subject)
 	}
 	if s != nil && s.contributeHub != nil {
 		return s.contributeHub.contributeSkipLabel(subject)

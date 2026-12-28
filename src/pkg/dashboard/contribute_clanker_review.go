@@ -245,7 +245,7 @@ func (h *ContributeWSHub) offerClankerReviewTaskInTurn(c *ContributorConnection,
 	if cfg == nil || h.server == nil {
 		return h.taskUnavailable(taskUnavailableHubNotReady)
 	}
-	if cfg.HubView().ContributeSuspended {
+	if cfg.Hub.ContributeSuspended {
 		return h.taskUnavailable(taskUnavailableContributionSuspended)
 	}
 	repoScope := acknowledgedRepoScope(c)

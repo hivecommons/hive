@@ -165,7 +165,7 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 	}
 	grants := make(map[string][]string, len(profiles))
 	limits := map[string]map[string]int{}
-	for _, grant := range cfg.HubView().ClankerAgentGrants {
+	for _, grant := range cfg.Hub.ClankerAgentGrants {
 		login := strings.ToLower(strings.TrimSpace(grant.Login))
 		role := strings.ToLower(strings.TrimSpace(grant.Role))
 		if login == "" || role == "" {
@@ -182,7 +182,7 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 	for login := range grants {
 		sort.Strings(grants[login])
 	}
-	permitted := normalizeClankerAgentRoles(cfg.HubView().ClankerAgentRoles)
+	permitted := normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles)
 	floors := make(map[string]string, len(permitted))
 	for _, role := range permitted {
 		floors[role] = config.ClankerAgentRoleFloor(role)

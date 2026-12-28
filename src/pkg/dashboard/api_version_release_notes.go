@@ -232,10 +232,10 @@ func (s *Server) fetchHubReleaseNotes(ctx context.Context, from, toSHA string) (
 		Sections: []releasenotes.Section{},
 		Source:   "unavailable",
 	}
-	if s == nil || s.deps == nil || s.deps.Config == nil || strings.TrimSpace(s.deps.Config.HubView().URL) == "" {
+	if s == nil || s.deps == nil || s.deps.Config == nil || strings.TrimSpace(s.deps.Config.Hub.URL) == "" {
 		return resp, false
 	}
-	hubURL := strings.TrimRight(strings.TrimSpace(s.deps.Config.HubView().URL), "/") + "/api/saas/release-notes"
+	hubURL := strings.TrimRight(strings.TrimSpace(s.deps.Config.Hub.URL), "/") + "/api/saas/release-notes"
 	u, err := url.Parse(hubURL)
 	if err != nil {
 		resp.Error = "hub release notes URL invalid: " + err.Error()
