@@ -6037,10 +6037,11 @@ onEl('clanker-list','change',function(e){
     return;
   }
   if(controlRole==='agent-role'){
-    var cidRole=sel.getAttribute('data-cid'),acting=sel.value||'none';
-    fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_role:acting})})
+    var cidRole=sel.getAttribute('data-cid'),picked=clankerRoleChoice(sel.value,sel.getAttribute('data-relay-key')),acting=picked.agent_role;
+    var onWhich=' - '+sel.options[sel.selectedIndex].parentNode.label;
+    fetch('/api/contributors/'+encodeURIComponent(cidRole)+'/agent-role',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(picked)})
       .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
-      .then(function(x){if(x.ok){toast(acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting),true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
+      .then(function(x){if(x.ok){toast((acting==='none'?'Acting as general work':(acting==='unassigned'?'Relay decides its own role at its next connect':'Acting as '+acting))+onWhich,true);opsPoll();}else{toast((x.d&&x.d.error)||'Failed to set acting role',false);opsPoll();}})
       .catch(function(){toast('Failed to set acting role',false);opsPoll();});
     return;
   }
@@ -6300,6 +6301,13 @@ function syncAssignableAgentRoles(policy){
   });
   adminAssignableAgentRoles=out.sort();
 }
+// clankerRoleChoice turns an "Acting as" option into the request body: a
+// "relay:" option is for the relay on this card, any other for all relays.
+function clankerRoleChoice(value,relayKey){
+  var v=value||'none';
+  if(v.indexOf('relay:')!==0)return {agent_role:v};
+  return {agent_role:v.slice(6),relay_key:relayKey};
+}
 function clankerActingAsControl(c,cid){
   var current=String(c.role||'').trim().toLowerCase();
   var assigned=String(c.assigned_agent_role||'').trim().toLowerCase();
@@ -6307,11 +6315,23 @@ function clankerActingAsControl(c,cid){
   if(current&&roles.indexOf(current)<0)roles.push(current);
   if(assigned&&assigned!=='none'&&roles.indexOf(assigned)<0)roles.push(assigned);
   roles.sort();
-  var opts='<option value="unassigned"'+(!assigned?' selected':'')+'>relay decides</option>'+
-    '<option value="none"'+(assigned==='none'?' selected':'')+'>none (general work)</option>'+
-    roles.map(function(r){return '<option value="'+esc(r)+'"'+(r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  var own=!!c.relay_role_assigned,same=c.same_name_relays|0;
+  var all='<option value="unassigned"'+(!own&&!assigned?' selected':'')+'>relay decides</option>'+
+    '<option value="none"'+(!own&&assigned==='none'?' selected':'')+'>none (general work)</option>'+
+    roles.map(function(r){return '<option value="'+esc(r)+'"'+(!own&&r===assigned?' selected':'')+'>'+esc(r)+'</option>';}).join('');
+  // A role for one relay is stored under the relay's name, so a relay without
+  // a name gets only the choices for all relays.
+  var one='';
+  if(c.relay_key&&same>0){
+    one='<optgroup label="'+(same>1?'These '+same+' relays (same name)':'This relay only')+'">'+
+      [['unassigned','relay decides'],['none','none (general work)']].concat(roles.map(function(r){return [r,r];})).map(function(o){
+        return '<option value="relay:'+esc(o[0])+'"'+(own&&o[0]===(assigned||'unassigned')?' selected':'')+'>'+esc(o[1])+'</option>';
+      }).join('')+'</optgroup>';
+  }
+  var opts=one+'<optgroup label="All relays of '+esc(c.github_username||'this contributor')+'">'+all+'</optgroup>';
   var tip=c.role_mismatch||'Owner assignment takes effect on the next task request and never rewrites the current in-flight task.';
-  return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-role="agent-role">'+opts+'</select>';
+  return '<select class="hv-btn btn-secondary btn-sm admin-act" title="'+esc(tip)+'" data-cid="'+cid+'" data-relay-key="'+esc(c.relay_key||'')+'" data-role="agent-role">'+opts+'</select>'+
+    '<span class="clanker-sub">'+(!own?'all relays':(same>1?'these '+same+' relays':'this relay only'))+'</span>';
 }
 function clankerAgentRoleGrantControl(c,cid){
   var grants=(c.agent_role_grants||[]).map(function(r){return String(r||'').trim().toLowerCase();}).filter(Boolean);
