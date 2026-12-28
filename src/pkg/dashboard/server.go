@@ -1408,11 +1408,11 @@ type FrontendClankerAgent struct {
 	// (hivecommons/hive#26195), the Clanker counterpart of a hive agent
 	// row's cadence. CadenceMode is the governor mode, Cadence the effective
 	// value ("30m", "pause", "" when no mode sets one) and CadenceSource the
-	// config key it came from. CadenceEnforced reports whether the hive
-	// holds the role to it (governor.clanker_cadence_classes). CadenceWait is
-	// why the role is not due ("governor_cadence", "governor_paused"), empty
-	// when a turn may start; NextAllowedAt is when the next one is due and
-	// LastTurnAt when the role's last turn started (both RFC3339).
+	// config key it came from. CadenceEnforced reports whether the hive holds
+	// it (governor.clanker_cadence_classes, or its cadence lane). CadenceWait is
+	// why the role is not due (roleCadenceInfo.Refusal), empty when a turn
+	// may start; NextAllowedAt is when the next one is due and LastTurnAt
+	// when the role's last turn started (both RFC3339).
 	CadenceMode     string `json:"cadenceMode,omitempty"`
 	Cadence         string `json:"cadence,omitempty"`
 	CadenceSource   string `json:"cadenceSource,omitempty"`
@@ -2591,6 +2591,8 @@ func (s *Server) Start() error {
 	// granted permissions with the set the enabled features need and raise the
 	// per-permission banners.
 	s.StartAppPermissionPreflight(followCtx)
+	// Contributor MCP: return lapsed external agent claims to the queue.
+	s.StartExternalAgentReaper(followCtx)
 	err = srv.Serve(ln)
 	// Serve returning means the listener is gone (or refused to serve). A pod
 	// whose HTTP server died must not keep advertising readiness.

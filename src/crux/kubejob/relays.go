@@ -231,6 +231,11 @@ func (p selfPod) hiveImage() string {
 			return img
 		}
 	}
+	return p.specImage()
+}
+
+// specImage is the hive container's image as the pod spec writes it.
+func (p selfPod) specImage() string {
 	containers := p.Spec.Containers
 	for i := range containers {
 		if containers[i].Name == hiveContainerName {

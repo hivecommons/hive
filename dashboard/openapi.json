@@ -25162,6 +25162,111 @@
         }
       }
     },
+    "/api/contribute/mcp/tools": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Refuse an event-stream probe on the contributor MCP",
+        "description": "The contributor MCP is one JSON-RPC request per POST and serves no event stream, so a client that probes with GET is told so.",
+        "responses": {
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "405": {
+            "description": "Method not allowed; use POST"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Contributor MCP: work Hive tasks as an enrolled external agent",
+        "description": "Opt-in (contribute.external_agent_join). Streamable-HTTP MCP, one JSON-RPC 2.0 request per POST: initialize, ping, tools/list and tools/call. Authorization: Bearer <hive_contrib_ token> issued by the poll endpoint. Tools: list_tasks, whoami, usage_status, claim_task, heartbeat, submit_work, release_task, report_blocked, report_usage; write tools accept dry_run. Every call is checked by the trust policy before anything is written to GitHub. A refused tool call is a 200 whose result has isError true. See docs/contributor-mcp.md.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "properties": {
+                  "jsonrpc": {
+                    "type": "string",
+                    "enum": [
+                      "2.0"
+                    ]
+                  },
+                  "id": {
+                    "description": "Request id; absent on a notification"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "jsonrpc": {
+                      "type": "string"
+                    },
+                    "id": {},
+                    "result": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Notification accepted"
+          },
+          "400": {
+            "description": "Not a single JSON-RPC 2.0 request"
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "413": {
+            "description": "Request body too large"
+          },
+          "429": {
+            "description": "Rate limit exceeded, or too many failed credentials from this address"
+          }
+        }
+      }
+    },
     "/api/contributors/mcp/join": {
       "get": {
         "tags": [

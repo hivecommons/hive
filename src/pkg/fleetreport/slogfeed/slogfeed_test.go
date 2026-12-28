@@ -392,6 +392,46 @@ func TestSelfReportUpstreamWriteFailureFeedClass(t *testing.T) {
 	}
 }
 
+// #27489: several conditions clearing at once on a hive whose App installation
+// is suspended each log one terminal WARN. That is the installation owner's to
+// lift and stays in local logs; any other refusal keeps its class.
+func TestSelfReportClearedCommentSuspendedInstallation(t *testing.T) {
+	const msg = "fleet report: cleared comment failed; giving up"
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"suspended installation", `reading fleet report issue: Get "https://api.github.com/repos/hivecommons/hive/issues/1": getting app token: creating installation token: POST https://api.github.com/app/installations/1/access_tokens: 403 This installation has been suspended []`, ""},
+		{"no write access", "POST https://api.github.com/repos/hivecommons/hive/issues/1/comments: 403 Resource not accessible by integration []", fleetreport.ClassSelfReportClearedFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			for _, fp := range []string{"fp-1", "fp-2", "fp-3", "fp-4", "fp-5", "fp-6"} {
+				logger.Warn(msg, "fingerprint", fp, "issue", 1, "attempts", 1, "error", errors.New(tc.err))
+			}
+			if n := strings.Count(out.String(), "\n"); n != 6 {
+				t.Fatalf("wrapped handler saw %d records, want 6", n)
+			}
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("suspended installation produced observations: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 6 {
+				t.Fatalf("observations = %d, want 6", len(*seen))
+			}
+			for _, o := range *seen {
+				if o.class != tc.class {
+					t.Fatalf("class = %q, want %q", o.class, tc.class)
+				}
+			}
+		})
+	}
+}
+
 func TestUnauthorizedLoginRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const msg = "device-flow login rejected: user not authorized for this hive"
@@ -2619,6 +2659,50 @@ func TestPRGateRereadTimeoutStaysInLog(t *testing.T) {
 		"error", "GET https://api.github.com/repos/hivecommons/hive/pulls/26035: 404 Not Found []")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout pr-gate re-read failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #27593: a forge CI read that times out leaves the PR "CI unknown" (fail
+// closed) and the next enumeration pass reads it again; it is not a hive defect.
+func TestForgePRStateReadTimeoutStaysInLog(t *testing.T) {
+	const msg = "forge enumeration: could not read pull request CI or mergeability; leaving it unknown"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "guinea-pig", "pr", 13188, "error",
+			errors.New(`forgejo: commit statuses guinea-pig@abc: Get "https://forge.example/api/v1/repos/o/r/commits/abc/status": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("forge CI read timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "guinea-pig", "pr", 13188, "error",
+		"forgejo: commit statuses guinea-pig@abc: unexpected status 500 Internal Server Error")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout forge read failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #27609: a forge merged-PR list that times out is retried by the next
+// close-on-merge sweep; it is not a hive defect.
+func TestForgeMergedListTimeoutStaysInLog(t *testing.T) {
+	const msg = "forgejo close-on-merge: listing merged pull requests failed"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "guinea-pig", "error",
+			errors.New(`forgejo: list closed pull requests guinea-pig: request to /repos/o/r/pulls: Get "https://forge.example/api/v1/repos/o/r/pulls?state=closed": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("forge merged-PR list timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "guinea-pig", "error",
+		"forgejo: list closed pull requests guinea-pig: unexpected status 500 Internal Server Error")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout list failure must stay reportable, observed %+v", *seen)
 	}
 }
 

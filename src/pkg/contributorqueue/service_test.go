@@ -1111,6 +1111,70 @@ func TestSubmitRefusesAnotherReposIssueLink(t *testing.T) {
 	}
 }
 
+// The PR URL in everything the hive writes back is the canonical URL GitHub
+// served, not the agent's raw string: ParsePullRequestURL checks scheme, user,
+// host and path only, so a query or fragment in the raw URL could otherwise
+// carry an @mention into the ledger comment the hive's App posts.
+func TestSubmitWritesTheCanonicalPRURL(t *testing.T) {
+	st := newStore(actionable(1))
+	s, _ := newService(st, Options{})
+	ctx := context.Background()
+	ref := Ref{repo, 1}
+	canonical := "https://github.com/" + repo + "/pull/9"
+	raw := canonical + "?x= @myorg/oncall#mention"
+	st.prs[raw] = PullRequest{Repo: repo, Number: 9, URL: canonical, Title: "fix", Body: "Fixes #1", State: "open", Author: "hanthor"}
+	mustClaim(t, s, muse, ref)
+	sub, err := s.Submit(ctx, muse, ref, raw, "", "")
+	if err != nil {
+		t.Fatalf("submit err = %v", err)
+	}
+	if sub.PRURL != canonical {
+		t.Errorf("submission PR URL = %q, want the canonical %q", sub.PRURL, canonical)
+	}
+	ledger := st.ledger(ref)
+	if !strings.Contains(ledger, canonical) {
+		t.Errorf("ledger = %q, want the canonical PR URL in it", ledger)
+	}
+	if strings.Contains(ledger, "@myorg") || strings.Contains(ledger, "?x=") || strings.Contains(ledger, "#mention") {
+		t.Errorf("ledger = %q carries the agent's raw PR URL", ledger)
+	}
+}
+
+// The hive's App posts the ledger comment, so no text an agent supplies may
+// notify anyone from it: not a claim note, and not a submit's summary or tests.
+func TestLedgerDefusesAgentMentions(t *testing.T) {
+	for _, status := range []ledgerStatus{statusClaimed, statusHeartbeat, statusBlocked, statusReleased} {
+		body := ledgerBody("a/b", t0, t0.Add(time.Hour), status, "ask @myorg/oncall, or `@kellyaa`")
+		if strings.Contains(body, "@") || !strings.Contains(body, "myorg") || !strings.Contains(body, "kellyaa") {
+			t.Errorf("%s ledger = %q, want the names kept and no mention", status, body)
+		}
+	}
+
+	// Three backticks closed on the same line are an inline span, not a
+	// fence, so the mention after them is live.
+	if body := ledgerBody("a/b", t0, t0.Add(time.Hour), statusBlocked, "``` x ``` @myorg/oncall"); strings.Contains(body, "@") || !strings.Contains(body, "myorg") {
+		t.Errorf("ledger = %q, want no mention after an inline span", body)
+	}
+	// Defusing the first mention of a chain must not expose the next.
+	if body := ledgerBody("a/b", t0, t0.Add(time.Hour), statusBlocked, "ask @a@b@victim"); strings.Contains(body, "@") || !strings.Contains(body, "victim") {
+		t.Errorf("ledger = %q, want no mention left of a chain", body)
+	}
+
+	st := newStore(actionable(1))
+	s, _ := newService(st, Options{})
+	ref := Ref{repo, 1}
+	prURL := "https://github.com/" + repo + "/pull/9"
+	st.prs[prURL] = PullRequest{Repo: repo, Number: 9, URL: prURL, Title: "fix", Body: "Fixes #1", State: "open", Author: "hanthor"}
+	mustClaim(t, s, muse, ref)
+	if _, err := s.Submit(context.Background(), muse, ref, prURL, "cc @myorg/oncall", "run by @kellyaa"); err != nil {
+		t.Fatalf("submit err = %v", err)
+	}
+	ledger := st.ledger(ref)
+	if strings.Contains(ledger, "@") || !strings.Contains(ledger, "myorg") || !strings.Contains(ledger, "kellyaa") {
+		t.Errorf("ledger = %q, want the names kept and no mention", ledger)
+	}
+}
+
 // A claim is ordered against a person's by the marker's own start instant, not
 // by comment position: the hive edits one long-lived ledger comment in place,
 // so a person claiming mid-hold keeps an older index than the agent's ledger.

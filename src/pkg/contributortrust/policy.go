@@ -92,7 +92,7 @@ const (
 	LabelApprovedDirection = "approved-direction"
 	// LabelNeedsTriage marks an issue nobody has triaged yet.
 	LabelNeedsTriage = "needs-triage"
-	// LabelNeedsHuman marks an issue reserved for people.
+	// LabelNeedsHuman marks an issue reserved for people; no tier may claim it.
 	LabelNeedsHuman = "needs-human"
 )
 
@@ -229,6 +229,9 @@ type Request struct {
 	RemoveLabels []string
 	// Note is the agent's free-text note, if any.
 	Note string
+	// DryRun asks for a rehearsal of this one call: when the action passes
+	// every check the decision is a dry-run, as if Policy.DryRun were on.
+	DryRun bool
 	// Now is the decision time; time.Now when zero.
 	Now time.Time
 }
@@ -246,7 +249,8 @@ type Decision struct {
 	// mode it stays true and DryRun says not to write.
 	Allowed bool
 	// DryRun is true when the action passed every check but the policy is
-	// in dry-run mode: record it, write nothing.
+	// in dry-run mode or the request asked for a rehearsal: record it,
+	// write nothing.
 	DryRun bool
 	// Reason explains a refusal.
 	Reason string
@@ -309,7 +313,7 @@ func (p *Policy) Authorize(r Request) Decision {
 			// Rate-limit refusals already counted in the limiter.
 			p.Limiter.Penalize(r.key(), now)
 		}
-	case p.DryRun:
+	case p.DryRun || r.DryRun:
 		d.Allowed = true
 		d.DryRun = true
 	default:
@@ -454,25 +458,57 @@ func (p *Policy) checkClaim(r Request, note string) string {
 	if limit := p.Caps.ClaimCap(r.Tier); r.ActiveClaims >= limit {
 		return fmt.Sprintf("claim cap reached: %s tier holds at most %d open claim(s)", r.Tier, limit)
 	}
-	sensitive := hasLabel(r.IssueLabels, LabelNeedsHuman)
-	for _, l := range securityLabels {
-		sensitive = sensitive || hasLabel(r.IssueLabels, l)
+	if ReservedForPeople(r.IssueLabels) {
+		return "needs-human issues are reserved for people; no tier may claim one"
 	}
-	if sensitive && !r.Tier.MayClaimSensitive() {
-		return fmt.Sprintf("needs-human and security issues need the %s tier", TierMaintainerSponsored)
+	if securityMarked(r.IssueLabels) && !r.Tier.MayClaimSecurity() {
+		return fmt.Sprintf("security issues need the %s tier", TierMaintainerSponsored)
 	}
-	if hasLabel(r.IssueLabels, LabelNeedsTriage) {
-		if !r.Tier.MayClaimNeedsTriage() {
-			return fmt.Sprintf("needs-triage issues need the %s tier", TierMaintainerSponsored)
-		}
-		if strings.TrimSpace(note) == "" {
-			return "a needs-triage claim needs a note saying why the issue is ready to work"
-		}
+	if hasLabel(r.IssueLabels, LabelNeedsTriage) && !r.Tier.MayClaimNeedsTriage() {
+		return fmt.Sprintf("needs-triage issues need the %s tier", TierMaintainerSponsored)
+	}
+	if ClaimNeedsNote(r.IssueLabels) && strings.TrimSpace(note) == "" {
+		return "a needs-triage claim needs a note saying why the issue is ready to work"
 	}
 	if r.Tier.ApprovedDirectionOnly() && !hasLabel(r.IssueLabels, LabelApprovedDirection) {
 		return fmt.Sprintf("%s tier may only claim issues labelled %s", r.Tier, LabelApprovedDirection)
 	}
 	return ""
+}
+
+// ReservedForPeople reports whether an issue with these labels is waiting on
+// a person (needs-human), so no tier may claim it.
+func ReservedForPeople(issueLabels []string) bool {
+	return hasLabel(issueLabels, LabelNeedsHuman)
+}
+
+// ClaimNeedsNote reports whether a claim on an issue with these labels needs
+// a note saying why the issue is ready to work.
+func ClaimNeedsNote(issueLabels []string) bool {
+	return hasLabel(issueLabels, LabelNeedsTriage)
+}
+
+// RequiredTier is the lowest tier that may claim an issue with these labels.
+// It is the same rule Authorize applies to claim_task, exported so the claim
+// queue (pkg/contributorqueue) lists and claims by it instead of keeping its
+// own. It does not cover ReservedForPeople, which refuses every tier.
+func RequiredTier(issueLabels []string) Tier {
+	switch {
+	case securityMarked(issueLabels), hasLabel(issueLabels, LabelNeedsTriage):
+		return TierMaintainerSponsored
+	case hasLabel(issueLabels, LabelApprovedDirection):
+		return TierNewcomer
+	}
+	return TierContributor
+}
+
+func securityMarked(issueLabels []string) bool {
+	for _, l := range securityLabels {
+		if hasLabel(issueLabels, l) {
+			return true
+		}
+	}
+	return false
 }
 
 func firstProtected(labels []string) (string, bool) {

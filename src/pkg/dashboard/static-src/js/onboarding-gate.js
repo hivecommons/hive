@@ -294,18 +294,22 @@
     function hiveOnboardingGateOpen() {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = false;
-      window.hiveOnboardingGateOpen = true;
+      // The gate owns the first screen; the Getting Started dialog would
+      // duplicate the same steps on top of it. Close it only on the way in:
+      // every gated status frame lands here, and a guide opened from the Help
+      // menu after that must stay open.
+      if (!window.hiveOnboardingGateActive && typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
+      // Not named after this function: the script is one classic <script>, so
+      // window.hiveOnboardingGateOpen would overwrite it.
+      window.hiveOnboardingGateActive = true;
       document.body.classList.add('onboarding-gate-open');
       hiveOnboardingGateApplyFirstTimeSkin();
       hiveOnboardingGateStartReclaimTimer();
-      // The gate owns the first screen; the Getting Started dialog would
-      // duplicate the same steps on top of it.
-      if (typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
     }
     function hiveOnboardingGateClose(wasGated) {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = true;
-      window.hiveOnboardingGateOpen = false;
+      window.hiveOnboardingGateActive = false;
       document.body.classList.remove('onboarding-gate-open');
       hiveOnboardingGateStopReclaimTimer();
       hiveOnboardingGateRemoveFirstTimeSkin();
