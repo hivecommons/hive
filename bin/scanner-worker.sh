@@ -1231,7 +1231,7 @@ Hard rules:
     in place of SHA) and says in a few sentences what is still owed on this
     head and that this hive could not push it. Never post a second comment on
     the same head, and never repeat proposed patches an earlier comment
-    already carries. Then write `not_writable` and a short sentence naming
+    already carries. Then write not_writable and a short sentence naming
     what is still owed to the Outcome file named above and stop: the hive
     takes the item off the lane and asks the owner with that sentence, so it
     stops offering this head to workers that cannot act on it.
@@ -1256,10 +1256,22 @@ Hard rules:
     are not yours to fix with a commit: never push an empty, no-op or
     amend-only commit to restart CI.
   - When you may not push (a fork this identity cannot write, no write
-    right), push nothing and open no pull request: write `not_writable` and
+    right), push nothing and open no pull request: write not_writable and
     a short sentence naming what is still owed to the Outcome file named
     above and stop. The hive hands the row to a worker or relay that can
     push it, so write the sentence for a reader who has not seen this turn.
+- A finished draft needs no push. When the item is a draft pull request in the
+  target repository, its current head has every change the issue asks for, and
+  all that is missing is its description or the ready-for-review mark, finish it
+  even when you may not push:
+  - Take every result from a finished CI run on the current head, and read it in
+    that run's job logs. Never copy a result you did not check there.
+  - Add the missing section with gh pr edit <n> --repo <owner/repo> --body-file
+    <file>. Keep the rest of the description.
+  - Then run gh pr ready <n> --repo <owner/repo>, write nothing to the Outcome
+    file and stop.
+  - Use not_writable only when a change to the branch is still missing, or when
+    GitHub refuses one of these two commands. Name that command in the sentence.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
