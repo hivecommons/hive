@@ -118,6 +118,7 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 	for _, base := range bases {
 		key := trainPRSessionKey(plan.owner, plan.repo, base)
 		c.publishTrainServing(plan.owner, plan.repo, base)
+		c.recordTrainLength(plan.owner, plan.repo, base)
 		if !policy.baseAllowed(full, base) {
 			if c.trainPRSessionFor(key) != nil {
 				c.info("train pull request: the setting no longer covers the base; releasing the members of the open one", "repo", plan.displayRepo, "base", base)

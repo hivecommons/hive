@@ -18,14 +18,36 @@
       return _stageTrackerMergeTrainModes.find(m => m && String(m.repo || '').toLowerCase() === r && m.base_ref === base)
         || { mode: 'one-at-a-time', text: STAGE_TRACKER_TRAIN_ONE_AT_A_TIME };
     }
-    // Pure: a merge train header's words and, for a batch under test, the
-    // link to the train pull request where its combined CI run reports. rest
-    // is the count and front of a one-at-a-time train ("8 PRs · front #7");
-    // a batch names its own members instead.
+    // The header's sparkline: the train's length over the last day
+    // (merge_train_modes[].history, hivecommons/hive#27656), so a reader sees
+    // whether the line is growing or draining. Its box has a fixed size and
+    // is drawn before any data exists, so the header never changes width or
+    // height when the chart appears or updates; the trend is also a word.
+    const STAGE_TRACKER_TRAIN_SPARK_W = 72, STAGE_TRACKER_TRAIN_SPARK_H = 14;
+    const STAGE_TRACKER_TRAIN_SPARK_NO_SAMPLE = -1;
+    const STAGE_TRACKER_TRAIN_TRENDS = { rising: '↑ rising', falling: '↓ falling', flat: '→ flat' };
+    // Pure: the fixed-size sparkline box and trend word of a mode entry. The
+    // chart is the dashboard's own renderSparkline; the server's alt is its
+    // text alternative and its title the hover.
+    function stageTrackerMergeTrainSparkHtml(m) {
+      const h = m && m.history;
+      const values = h && Array.isArray(h.n) ? h.n.map(Number).filter(v => Number.isFinite(v) && v > STAGE_TRACKER_TRAIN_SPARK_NO_SAMPLE) : [];
+      const drawn = values.length > 0 && typeof renderSparkline === 'function';
+      const svg = drawn ? renderSparkline(null, values, { width: STAGE_TRACKER_TRAIN_SPARK_W, height: STAGE_TRACKER_TRAIN_SPARK_H, min: 0,
+        label: 'Train length', ariaLabel: String(h.alt || ''), title: String(h.title || h.alt || ''), id: 'train-length:' + m.repo + '|' + m.base_ref, wrapper: false }) : '';
+      const trend = values.length ? STAGE_TRACKER_TRAIN_TRENDS[h.trend] || '' : '';
+      return `<span class="ham-train-spark"${h && (h.title || h.alt) ? ` title="${esc(h.title || h.alt)}"` : ' aria-hidden="true"'}>${svg}</span>`
+        + `<span class="ham-train-trend"${values.length && h.alt ? ` aria-label="${esc(h.alt)}"` : ' aria-hidden="true"'}>${esc(trend)}</span>`;
+    }
+    // Pure: a merge train header's words, for a batch under test the link to
+    // the train pull request where its combined CI run reports, and the
+    // length sparkline. rest is the count and front of a one-at-a-time train
+    // ("8 PRs · front #7"); a batch names its own members instead.
     function stageTrackerMergeTrainHead(repo, base, rest) {
       const m = stageTrackerMergeTrainMode(repo, base);
       const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH;
       return { text: 'Merge train · ' + m.text + (!batch && rest ? ' · ' + rest : ''),
+        spark: stageTrackerMergeTrainSparkHtml(m),
         link: batch && /^https:\/\//.test(String(m.url || ''))
           ? ` <a class="ham-train-link" href="${esc(m.url)}" target="_blank" rel="noopener" data-stop="1">${esc(STAGE_TRACKER_TRAIN_BATCH_LINK)}</a>` : '' };
     }
@@ -262,11 +284,11 @@
       const front = q.owner && q.owner.state !== 'inactive'
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
-      const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '' }
+      const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null) }
         : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + front);
       const text = head.text + (continuation ? ' · continuation' : '');
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}${head.link}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}${head.link}${head.spark}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header

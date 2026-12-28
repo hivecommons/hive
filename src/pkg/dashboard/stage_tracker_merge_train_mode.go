@@ -46,6 +46,9 @@ type StageTrackerMergeTrainMode struct {
 	Members   []int  `json:"members,omitempty"`
 	BatchSize int    `json:"batch_size,omitempty"`
 	URL       string `json:"url,omitempty"`
+	// History is the train's length over time, for the header's sparkline;
+	// absent until the engine has sampled the base.
+	History *StageTrackerTrainHistory `json:"history,omitempty"`
 }
 
 // mergeTrainModeOf turns the engine's report for one base into the mode.

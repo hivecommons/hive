@@ -1901,3 +1901,9 @@
     .ham-pr-group-issue > .ham-notes { order: 2; flex: 1 1 100%; }
     .ham-pr-group-marks { flex: 0 0 auto; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
     .ham-star.ham-star-sign { display: inline-flex; align-items: center; justify-content: center; opacity: 1; color: var(--amber); cursor: default; }
+    /* The merge train header's length sparkline (hivecommons/hive#27656). Both
+       boxes have a fixed size and are drawn before any data exists, so the
+       header keeps its width and height when the chart appears or updates. */
+    .ham-train-spark { display: inline-block; flex: none; width: 72px; height: 14px; margin-left: var(--sp-2); vertical-align: middle; overflow: hidden; }
+    .ham-train-spark svg { display: block; width: 72px; height: 14px; }
+    .ham-train-trend { display: inline-block; flex: none; width: 9ch; margin-left: var(--sp-1); white-space: nowrap; overflow: hidden; vertical-align: middle; color: var(--muted); }

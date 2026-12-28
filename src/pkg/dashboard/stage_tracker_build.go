@@ -848,7 +848,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
 	resp.MergeTrainStacks = s.stageTrackerMergeTrainStacks(now)
-	resp.MergeTrainModes = s.stageTrackerMergeTrainModes(resp.Items)
 	preparationState := s.stageTrackerPRStateResolver(nil, resp.Merged24h)
 	resp.BasePreparation = s.stageTrackerPreparation(resp.Items, now, func(repo string, number int) string {
 		for _, merged := range resp.Merged24h {
@@ -866,6 +865,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		return ""
 	})
+	resp.MergeTrainModes = s.stageTrackerMergeTrainModes(resp.Items)
+	stageTrackerAttachTrainHistory(resp.MergeTrainModes, resp.BasePreparation, resp.Merged24h, now)
 	unclaimedPRs := s.stageTrackerLinkUnclaimedPRs(resp.Items, qualifyRepo)
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]

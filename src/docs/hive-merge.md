@@ -2791,11 +2791,24 @@ pull requests, why not, and its batch size.
   **combined CI run** link to the train pull request, or, on a served base
   with no batch open, `Merge train · tested together on a temporary branch ·
   no batch under test now · 3 PRs · front #7`.
+  The header ends in a small sparkline of the train's length over the last
+  24 hours, in a box of fixed size that is there before any data is, with the
+  trend as a word beside it (`↑ rising`, `↓ falling`, `→ flat`: now against
+  an hour ago). Its hover and text alternative read "Train length over 24h:
+  now 7, min 2, max 11, rising", and the hover adds the pull requests merged
+  in the repository in that time. The merge engine takes one sample per base
+  at most every 5 minutes on its lane pass (the front plus the pull requests
+  waiting behind it) and keeps 24 hours of them in
+  `merge-train-length.json` on the hive's volume, beside its other small
+  time series, so the chart survives restarts and upgrades.
 - **`GET /api/stage-tracker`** carries `merge_train_modes[]`, one entry per
   repository and base with a pull request (`repo`, `base_ref`, `mode`:
   `one-at-a-time`, `batch` or `batch-waiting`, `text`, and for a batch
   `train_pr`, `members`, `batch_size`, `url`), and `train_batch` on each
-  pull request row that is a member of the batch under test.
+  pull request row that is a member of the batch under test. An entry whose
+  base the engine has sampled also carries `history`: `window_s`, `step_s`,
+  `n` (72 lengths, oldest first, `-1` where no sample fell), `now`, `min`,
+  `max`, `trend`, `merged`, `alt` and `title`, about half a kilobyte a base.
 
 ### Outside merge trains first
 
