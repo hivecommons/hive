@@ -295,6 +295,9 @@ while IFS= read -r path; do
   [ ! -e "${path}" ] || continue
   ! git cat-file -e "${theirs}:${path}" 2>/dev/null || continue
   [ -z "$(git log -1 --format=%H "${base}..HEAD" -- "${path}")" ] || continue
+  # On the merge base, so an earlier sync already merged this note and v7 left
+  # it out. The log above cannot show that: it simplifies the merge away.
+  ! git cat-file -e "${base}:${path}" 2>/dev/null || continue
   released="$(git log -1 --first-parent -m --diff-filter=D --format=%H \
     "${base}..${theirs}" -- "${path}")"
   [ -n "${released}" ] || continue

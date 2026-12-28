@@ -388,6 +388,33 @@ case_changelog_fragments_released_between_syncs() {
     || { echo "the fragment v7's release consumed was resurrected"; return 1; }
 }
 
+# A sync can leave a v6 note out on purpose, because v7 does not carry the
+# fix yet (#27408 held back two). It is on the next merge base, so v6 releasing
+# it later must not bring it back: v7's release notes would claim the fix.
+case_changelog_fragment_held_back_stays_out() {
+  new_repo "$WORK/frag-held" && cd "$WORK/frag-held"
+  git checkout -q v6
+  mkdir -p changelog.d
+  echo "- fixed: held back on v7 (#8)" > changelog.d/fixed-8-held.md
+  git add -A && git commit -qm "v6 adds fixed-8"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+  git rm -q -f changelog.d/fixed-8-held.md
+  git commit -qm "sync v6, holding fixed-8 back"
+  git checkout -q v6
+  git rm -q changelog.d/fixed-8-held.md
+  echo "- v6 release" >> CHANGELOG.md
+  echo "// v6 edit" >> src/crux/agent/m.go
+  git add -A && git commit -qm "release v6"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+
+  [ ! -e changelog.d/fixed-8-held.md ] \
+    || { echo "a fragment the last sync held back was restored"; return 1; }
+}
+
 # v7 owns files beyond the import rewrite (the external-module adaptations).
 # When v6 edits the same regions the resolver must keep v7's side of those
 # conflict hunks instead of taking v6's, while v6's changes outside the
@@ -831,6 +858,7 @@ expect unrelated-delete-refused case_unrelated_delete_refused
 expect v7-only-add-refused case_v7_only_add_refused
 expect changelog-fragments-kept ok case_changelog_fragments_kept
 expect changelog-fragments-released-between-syncs ok case_changelog_fragments_released_between_syncs
+expect changelog-fragment-held-back-stays-out ok case_changelog_fragment_held_back_stays_out
 expect v7-owned-conflict-kept case_v7_owned_conflict_kept
 expect unknown-go-adaptation-refused case_unknown_go_adaptation_refused
 expect stale-pin-diagnosed case_stale_pin_diagnosed
