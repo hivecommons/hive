@@ -142,7 +142,8 @@ func TestFreshnessRulesAreCounted(t *testing.T) {
 // restored from disk is served until the first enumeration; its rows read
 // "checking" until one of their own facts was observed after the restore,
 // and a listing the restore window itself outdates reads checking whatever
-// verified it.
+// verified it — save a webhook re-read of the item, which re-read the open
+// state itself.
 func TestRestoredRowsReadCheckingUntilVerified(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	restored := now.Add(-3 * time.Minute)
@@ -177,15 +178,21 @@ func TestRestoredRowsReadCheckingUntilVerified(t *testing.T) {
 			t.Fatalf("row %d checking = %v, want %v: %+v", i, resp.Items[i].Simple.Checking, w, *resp.Items[i].Simple)
 		}
 	}
-	// A listing past its own limit reads checking even on a verified row:
-	// the open state itself is a stale fact.
+	// A listing past its own limit reads checking even on a verified row
+	// whose open state nothing re-read: the CI reading verifies the head,
+	// not the item's own state, so the listing is the stale fact. A webhook
+	// re-read of the item re-reads that state, so the row it patched stays
+	// current on the same listing.
 	old := freshnessAt(now, now.Add(-40*time.Minute))
 	old.restoredAt = restored
 	old.patchedAt[github.ItemPatchKey("acme/api", 4, true)] = now.Add(-time.Minute)
-	resp = &StageTrackerResponse{Items: []StageTrackerItem{rows[3]}, freshness: old}
+	resp = &StageTrackerResponse{Items: []StageTrackerItem{rows[1], rows[3]}, freshness: old}
 	stageTrackerApplyFreshness(resp)
 	if !resp.Items[0].Simple.Checking {
-		t.Fatalf("a row on a listing past its limit does not read checking: %+v", *resp.Items[0].Simple)
+		t.Fatalf("a row verified by a head reading on a listing past its limit does not read checking: %+v", *resp.Items[0].Simple)
+	}
+	if resp.Items[1].Simple.Checking {
+		t.Fatalf("a row a webhook re-read patched after the listing reads checking: %+v", *resp.Items[1].Simple)
 	}
 }
 
