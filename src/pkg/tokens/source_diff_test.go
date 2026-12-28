@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 type fakeDiffSource struct {
@@ -269,20 +271,17 @@ func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
 	}
 }
 
+// sourceDiffIdleTimeout bounds the wait for a background parallel run.
+const sourceDiffIdleTimeout = 10 * time.Second
+
 // waitSourceDiffIdle waits for a background parallel run to finish.
 func waitSourceDiffIdle(t *testing.T, c *Collector) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	testutil.Eventually(t, sourceDiffIdleTimeout, func() bool {
 		c.diff.mu.Lock()
-		running := c.diff.running
-		c.diff.mu.Unlock()
-		if !running {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("the parallel run did not finish")
+		defer c.diff.mu.Unlock()
+		return !c.diff.running
+	}, "the parallel run did not finish")
 }
 
 // hotSwitchCollector is a collector whose claude tree ccusage can follow.

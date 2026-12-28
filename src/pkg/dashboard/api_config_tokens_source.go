@@ -31,8 +31,8 @@ import (
 // so nothing saved here changes a total or budget input.
 
 const (
-	auditConfigTokensSource = "config_tokens_source" // #nosec G101 -- an audit action name about token usage metering, not a credential.
-	tokensSourceConfigPath  = "/api/config/tokens/source"
+	auditConfigTokensSource = "config_tokens_source"      // #nosec G101 -- an audit action name about token usage metering, not a credential.
+	tokensSourceConfigPath  = "/api/config/tokens/source" // #nosec G101 -- a route path about token usage metering, not a credential.
 )
 
 func (s *Server) registerTokensSourceRoutes() {
