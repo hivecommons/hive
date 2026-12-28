@@ -70,11 +70,12 @@ else is a row below):
 | Agents not on `runtime: job` | `agents.<name>.sandbox` | Refuse pod mode. |
 | User sessions: interactive CLIs with tools | `dashboard.sessions.enabled` (on by default) | Refuse pod mode unless off. |
 | Spektacular hub executor: a CLI working in a checkout | `runs.spektacular.hub_executor.enabled` | Refuse pod mode unless off. |
+| Meeting research agents (`research-1..N`): added to the runtime when meetings are on, never in `agents` | `meetings.research_pool_size` | Do not start them in pod mode. The pool needs a running agent and reads findings from its pane, so they cannot be Jobs yet. |
 | Reviewer and advisor turns through the Claude CLI | `governor.reviewer_backend`, `advisor.backend` | Allow. Launched with no tools. |
 | Meetings model through an agent backend | `meetings.llm` | Allow. Launched with no tools. |
 | Classifier through a CLI | the ioscan classifier | Allow. Launched with no tools. |
 
-The last three read untrusted text, but have no tool to open a file with.
+The last three rows read untrusted text, but have no tool to open a file with.
 Allowing them accepts a bug in those CLIs as a remaining risk, and the
 documentation should say so.
 

@@ -15,6 +15,11 @@ func TestMeetingsResearchView(t *testing.T) {
 	if v := meetingsResearchViewOf(on, nil); v.Wired || !strings.HasPrefix(v.Warning, "No research agent available: this hive has no research pool") {
 		t.Fatalf("no pool: %+v", v)
 	}
+	pod := on
+	pod.Quorum.Mode = config.MeetingsQuorumModePod
+	if v := meetingsResearchViewOf(pod, nil); v.Wired || !strings.Contains(v.Warning, "meetings.quorum.mode is pod") {
+		t.Fatalf("pod mode must name the setting that turns research off: %+v", v)
+	}
 	none := func() MeetingsResearchStatus {
 		return MeetingsResearchStatus{Agents: []string{"research-1", "research-2"}, BaseAgent: "scanner"}
 	}

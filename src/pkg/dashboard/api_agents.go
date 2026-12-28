@@ -590,6 +590,10 @@ func (s *Server) addDefinedAgent(name string, agentCfg config.AgentConfig, promp
 	if _, exists := s.deps.Config.Agents[name]; exists {
 		return http.StatusConflict, fmt.Errorf("agent already exists: %s", name)
 	}
+	// The Quorum pod mode's gate (#27251), before anything is persisted.
+	if err := s.deps.Config.ValidateQuorumPodAgent(name, agentCfg); err != nil {
+		return http.StatusBadRequest, err
+	}
 
 	// Save prompt template if provided
 	if promptTemplate != "" {

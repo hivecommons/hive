@@ -39,12 +39,13 @@ func (c *Config) quorumPodGateActive() bool {
 // agent that would run in the hive pod may be configured, because every
 // process in the hive pod can read the token that creates the Quorum Job.
 // name is the agent's config name and next its config after the write (an
-// agent that does not exist yet is checked the same way). A removed
-// (tombstoned) or disabled agent passes: it runs nothing until it is enabled,
-// and enabling it goes through this check. nil means the write may proceed,
+// agent that does not exist yet is checked the same way). A disabled agent
+// passes: it runs nothing until it is enabled, and enabling it goes through
+// this check. A removed (tombstoned) name gets no pass, because writing an
+// agent under it is what brings it back. nil means the write may proceed,
 // including whenever pod mode is off.
 func (c *Config) ValidateQuorumPodAgent(name string, next AgentConfig) error {
-	if !c.quorumPodGateActive() || c.IsAgentRemoved(name) || !AgentEnabledByConfigDefault(next) {
+	if !c.quorumPodGateActive() || !AgentEnabledByConfigDefault(next) {
 		return nil
 	}
 	if next.SandboxEnabled(c.AgentSandbox) && next.SandboxRuntime(c.AgentSandbox) == SandboxRuntimeJob {
@@ -64,6 +65,9 @@ func (c *Config) ValidateQuorumPodGate() error {
 		return nil
 	}
 	for _, name := range sortedAgentNames(c.Agents) {
+		if c.IsAgentRemoved(name) {
+			continue
+		}
 		if err := c.ValidateQuorumPodAgent(name, c.Agents[name]); err != nil {
 			return err
 		}

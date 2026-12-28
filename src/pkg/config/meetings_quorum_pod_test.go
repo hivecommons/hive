@@ -104,6 +104,11 @@ func TestValidateQuorumPodGateAgents(t *testing.T) {
 	if err := removed.ValidateQuorumPodGate(); err != nil {
 		t.Fatalf("a tombstoned agent must pass: %v", err)
 	}
+	// Writing an agent under the removed name lifts the tombstone, so the
+	// per-agent check must judge it.
+	if err := removed.ValidateQuorumPodAgent("ghost", AgentConfig{}); err == nil {
+		t.Fatal("re-adding a removed agent that would run in the hive pod must be refused")
+	}
 }
 
 func TestValidateQuorumPodGateSessions(t *testing.T) {
