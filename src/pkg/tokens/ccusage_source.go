@@ -18,21 +18,25 @@ import (
 // plan" step 2; hivecommons/hive#26111 stage 2). It reads one backend by
 // running the pinned, bundled ccusage binary as
 //
-//	ccusage <backend> session --json --offline
+//	ccusage <backend> session --json --offline --since <YYYYMMDD>
 //
-// and maps each session into the same SessionSummary rows Hive's scanners
-// produce. It is behind tokens.source.mode, which defaults to current, and its
+// where the date opens the same 30-day window Hive's scanners read
+// (ccusageSince), and maps each session into the same SessionSummary rows
+// Hive's scanners produce. It is behind tokens.source.mode, which defaults to
+// current, and its
 // only caller is the report-only parallel run (stage 3, source_diff.go), whose
 // results are never merged into the collector's totals.
 //
 // Subprocess hardening, per the design's security section:
 //   - no shell: the binary is exec'd directly with fixed arguments, and only
-//     the backend name (checked against a fixed list) varies;
+//     the backend name (checked against a fixed list) and the window date
+//     (computed from the clock) vary;
 //   - --offline always, so metering adds no network egress or live pricing;
 //   - the binary must report the pinned version before its output is used;
 //   - a timeout, and a bounded stdout and stderr;
-//   - an explicit environment (HOME and NO_COLOR only by default), so the
-//     hive's credentials and proxies are not handed to the parser;
+//   - an explicit environment (HOME and NO_COLOR by default, plus a fixed
+//     PATH so the launcher finds its interpreter), so the hive's credentials
+//     and proxies are not handed to the parser;
 //   - any non-zero exit, oversize output or parse failure fails the whole
 //     source: no partial success.
 //
@@ -51,19 +55,38 @@ type ccusageSource struct {
 
 	// run executes the binary; tests replace it. Nil means runCCUsage.
 	run func(ctx context.Context, path string, args, env []string, limit int) ([]byte, error)
+	// now is the clock the --since date is computed from; tests replace it.
+	// Nil means time.Now.
+	now func() time.Time
 	// versionOK records that the binary reported the pinned version, so the
 	// check runs once per source instead of once per scan.
 	versionOK bool
 }
 
 const (
-	// ccusageTimeout bounds one ccusage invocation.
-	ccusageTimeout = 60 * time.Second
-	// ccusageMaxOutput bounds ccusage's stdout. A session report far past this
-	// is a runaway, not usage.
-	ccusageMaxOutput = 16 << 20
+	// DefaultCCUsageTimeout bounds one ccusage scan (the version check plus
+	// the session report) unless tokens.source.ccusage.timeout_seconds says
+	// otherwise. A report re-reads every transcript in the window, which on a
+	// busy hive is several GiB on a network volume.
+	DefaultCCUsageTimeout = 180 * time.Second
+	// DefaultCCUsageMaxOutput bounds ccusage's stdout unless
+	// tokens.source.ccusage.max_output_mib says otherwise. The pinned release
+	// prints roughly 1 KiB of JSON per session, so this admits a report of
+	// about sixty thousand sessions; one far past it is a runaway, not usage.
+	DefaultCCUsageMaxOutput = 64 << 20
 	// ccusageMaxStderr bounds the stderr kept for the error message.
 	ccusageMaxStderr = 4 << 10
+	// ccusageSystemPath is the fixed interpreter search path handed to the
+	// binary when its environment names none. The npm-installed ccusage is a
+	// `#!/usr/bin/env node` launcher: with no PATH at all, env searches only
+	// its built-in default (/bin:/usr/bin) and cannot find a node installed
+	// under /usr/local/bin, so every run fails before ccusage starts. The
+	// directory holding the binary is searched first, because npm puts the
+	// launcher next to the node that installed it. Nothing is inherited from
+	// the hive process.
+	ccusageSystemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	// ccusageSinceLayout is the date format of ccusage's --since argument.
+	ccusageSinceLayout = "20060102"
 )
 
 // ccusageCommands maps a Hive backend to its focused ccusage subcommand. It
@@ -82,11 +105,12 @@ var ccusageCommands = map[string]string{
 
 // NewCCUsageSource returns the ccusage Source for one backend. path must be
 // the absolute path of the bundled binary and version its exact pinned
-// release. env is the complete environment the binary runs with; nil means
-// HOME (from this process) and NO_COLOR only. The parallel run instead passes
-// the per-backend data-directory variables (CLAUDE_CONFIG_DIR, CODEX_HOME or
+// release. env is the environment the binary runs with; nil means HOME (from
+// this process) and NO_COLOR only. The parallel run instead passes the
+// per-backend data-directory variables (CLAUDE_CONFIG_DIR, CODEX_HOME or
 // GEMINI_DATA_DIR) naming the same trees Hive's scanners read, plus that
-// shared home as HOME — see sourceDiffEnv.
+// shared home as HOME — see sourceDiffEnv. An env without a PATH entry gets
+// the fixed one from ccusageExecEnv when the binary runs.
 func NewCCUsageSource(backend, path, version string, env []string) (Source, error) {
 	if _, ok := ccusageCommands[backend]; !ok {
 		return nil, fmt.Errorf("ccusage: backend %q has no ccusage adapter", backend)
@@ -106,9 +130,45 @@ func NewCCUsageSource(backend, path, version string, env []string) (Source, erro
 		path:    path,
 		version: version,
 		env:     env,
-		timeout: ccusageTimeout,
-		limit:   ccusageMaxOutput,
+		timeout: DefaultCCUsageTimeout,
+		limit:   DefaultCCUsageMaxOutput,
 	}, nil
+}
+
+// setLimits replaces the scan timeout and the stdout bound. A zero or
+// negative value keeps the current one.
+func (s *ccusageSource) setLimits(timeout time.Duration, maxOutput int) {
+	if timeout > 0 {
+		s.timeout = timeout
+	}
+	if maxOutput > 0 {
+		s.limit = maxOutput
+	}
+}
+
+// ccusageExecEnv returns env with a fixed PATH appended when env names none:
+// the directory holding the binary, then ccusageSystemPath. An env that
+// already carries PATH is returned unchanged.
+func ccusageExecEnv(env []string, binary string) []string {
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			return env
+		}
+	}
+	out := make([]string, 0, len(env)+1)
+	out = append(out, env...)
+	return append(out, "PATH="+filepath.Dir(binary)+":"+ccusageSystemPath)
+}
+
+// ccusageSince is the --since date for a scan at now: the UTC day the Hive
+// scanners' window (maxSessionAgeDays) opens. ccusage keeps a whole session
+// whose last activity is on or after that day, which is how the scanners
+// treat a transcript file by its modification time, so both sides count the
+// same window instead of ccusage counting every transcript still on disk.
+// The boundary is a day, not an instant: ccusage can include up to one more
+// day of sessions than the scanners.
+func ccusageSince(now time.Time) string {
+	return now.UTC().Add(-maxSessionAgeDays * 24 * time.Hour).Format(ccusageSinceLayout)
 }
 
 func (s *ccusageSource) Name() string { return s.backend }
@@ -127,10 +187,15 @@ func (s *ccusageSource) Scan() (*AggregateSummary, error) {
 	if run == nil {
 		run = runCCUsage
 	}
+	now := s.now
+	if now == nil {
+		now = time.Now
+	}
+	env := ccusageExecEnv(s.env, s.path)
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
 	if !s.versionOK {
-		out, err := run(ctx, s.path, []string{"--version"}, s.env, ccusageMaxStderr)
+		out, err := run(ctx, s.path, []string{"--version"}, env, ccusageMaxStderr)
 		if err != nil {
 			return nil, fmt.Errorf("ccusage %s: version check: %w", s.backend, err)
 		}
@@ -139,7 +204,8 @@ func (s *ccusageSource) Scan() (*AggregateSummary, error) {
 		}
 		s.versionOK = true
 	}
-	out, err := run(ctx, s.path, []string{ccusageCommands[s.backend], "session", "--json", "--offline"}, s.env, s.limit)
+	args := []string{ccusageCommands[s.backend], "session", "--json", "--offline", "--since", ccusageSince(now())}
+	out, err := run(ctx, s.path, args, env, s.limit)
 	if err != nil {
 		return nil, fmt.Errorf("ccusage %s: %w", s.backend, err)
 	}

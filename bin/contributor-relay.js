@@ -2366,7 +2366,7 @@ function ownsGitHubCredential(env = process.env) {
 // (hivecommons/hive#26397): an old hub ignores the token, a new one lends the
 // rework a push key or leaves it queued instead of handing out work the relay
 // could never push.
-const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
+const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1', 'work_question_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 // Remote-task mode (#26330) runs every CLI in a task pod, so the
@@ -10442,9 +10442,12 @@ function headlessProgressTick(task) {
 // literal path before the agent ever sees the variable. The quoted shell
 // commands work identically with a literal path.
 const WORKSPACE_DIR_VARIABLE = /\$\{?HIVE_WORKSPACE_DIR\}?/g;
+function workNoteFile() {
+  return require('./lib/work-answer.js').noteFile(activeWorkspaceDir, TASK_FILE);
+}
 function resolveTaskPrompt(task) {
   const prompt = task.prompt || `Work on ${task.kind} ${taskDisplay(task)}: ${task.title || ''}`;
-  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, activeWorkspaceDir);
+  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, activeWorkspaceDir).replace(/\$HIVE_WORK_NOTE\b/g, () => workNoteFile());
   if (task.forge === 'forgejo') {
     const withCache = resolved.replace(/\$\{HIVE_FORGEJO_TOKEN_CACHE\}/g, shellQuote(FORGEJO_TOKEN_CACHE));
     const branch = forgejoTaskBranch(task);
@@ -19546,6 +19549,28 @@ function handleMessage(data, hub) {
       receiveFixPushCredential(hub, msg);
       break;
 
+    case 'work_question': {
+      // The hive sees no sign of work on this task and asks before it takes
+      // the task away. Answer at once with facts; the agent is not interrupted.
+      if (!currentTask || currentTaskHub() !== hub || currentTask.task_id !== msg.task_id) break;
+      const { readNote, buildWorkAnswer } = require('./lib/work-answer.js');
+      const headless = CONTRIBUTOR_MODE === MODE_HEADLESS;
+      let commit = '';
+      try {
+        const dir = taskCheckoutDir(currentTask.repo);
+        if (dir) commit = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim();
+      } catch (_) { /* no checkout yet: answer without a commit */ }
+      const { note, noteMtimeMs } = readNote(workNoteFile());
+      sendTo(hub, {
+        type: 'work_answer', seq: msg.seq, task_id: currentTask.task_id, task_gen: currentTask.task_gen,
+        work_answer: buildWorkAnswer({
+          nowMs: Date.now(), taskStartedMs: Date.parse(currentTaskStartedAt) || 0,
+          lastChangeMs: headless ? 0 : lastPaneChangeAt, paneLines: headless ? [] : captureTmuxLines(200),
+          commit, note: redactTokens(note), noteMtimeMs,
+        }),
+      });
+      break;
+    }
     case 'pr_open_ask_result': {
       // hivecommons/hive#26375: the hub's answer to this relay's pr_open_ask.
       // Correlated by seq; a result nothing waits for is dropped.

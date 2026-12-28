@@ -838,8 +838,15 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
-		c.forgetBlockedOwner(t.repo, t.number)
-		c.forgetBlockedOutside(t.repo, t.number)
+		// Forget a remembered reason only on a pass that could tell: it read
+		// the comments, or the body itself carries the marker. A pass that
+		// failed to read them, or ran out of lookups, knows nothing new, and
+		// forgetting there turned a recorded reason into "nobody recorded
+		// why" (hivecommons/hive#27631).
+		if scanned || !IsBareBlockedReason(t.reason) {
+			c.forgetBlockedOwner(t.repo, t.number)
+			c.forgetBlockedOutside(t.repo, t.number)
+		}
 		if !ok {
 			// No tracked PR, no deadline, no ops-tracking: a review-backlog
 			// item the hive blocked with no marker is a bug (a blocked

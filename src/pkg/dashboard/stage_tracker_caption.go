@@ -967,7 +967,7 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		}
 		return head, "anyone"
 	case stagelabels.Claimed:
-		return joinClause("Claimed; work is about to start", clause), "claimant"
+		return joinClause(stageTrackerClaimedCaption, clause), "claimant"
 	case stagelabels.PRInProgress:
 		return joinClause("An agent has a PR under way; not yet opened", clause), "hive"
 	case stagelabels.CoveredByPR:
