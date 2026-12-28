@@ -1,0 +1,1 @@
+- The sandbox admission policies in `src/deploy/k8s` must now be byte-identical to the copies the pinned crux module tests, so a policy edit cannot ship without its CEL being evaluated; change the policy in hivecommons/crux first, then bump the pin ([#27734](https://github.com/hivecommons/hive/issues/27734)).
