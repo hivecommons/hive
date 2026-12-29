@@ -595,9 +595,11 @@ func TestRestartedIssueShowsAReadPR(t *testing.T) {
 		f := freshnessAt(now, restored)
 		f.restoredAt = restored
 		resp := &StageTrackerResponse{GeneratedAt: now, Items: []StageTrackerItem{issue, row}, freshness: f}
-		(&Server{}).stageTrackerApplyConsistency(resp)
-		if s := resp.Items[0].Simple; s.Unread || s.Checking || s.PR != 7 || s.Stage != simpleStageCI {
-			t.Fatalf("the issue reads %+v, want its pull request's CI", *s)
+		s := newTestServer()
+		s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+		s.stageTrackerApplyConsistency(resp)
+		if row := resp.Items[0].Simple; row.Unread || row.Checking || row.PR != 7 || row.Stage != simpleStageCI {
+			t.Fatalf("the issue reads %+v, want its pull request's CI", *row)
 		}
 		if resp.Restart == nil || resp.Restart.Unread != 0 || resp.Health.Moving != 1 {
 			t.Fatalf("restart = %+v, health = %+v, want nothing unread and one row moving", resp.Restart, resp.Health)

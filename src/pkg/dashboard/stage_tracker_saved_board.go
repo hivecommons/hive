@@ -382,9 +382,9 @@ func (f trackerFreshness) savedRowCurrent(row stageTrackerSavedRow, savedAt time
 	// fact. It says nothing about a hive that was down.
 	defaults := trackerFreshness{limits: stageTrackerFreshnessLimitsFor(nil)}
 	var openAt time.Time
-	// The item was read again and is what the row says it is.
+	// This process read the item again, and it is what the row says it is.
 	readAt := f.observedAt(live.Repo, live.Number, live.Kind == "pr")
-	unchanged := savedRowUnchanged(row.Item, live)
+	unchanged := !f.restoredAt.IsZero() && readAt.After(f.restoredAt) && savedRowUnchanged(row.Item, live)
 	for _, fact := range row.Facts {
 		if fact.Kind == freshnessKindOpen && unchanged && readAt.After(fact.At) {
 			fact.At = readAt
@@ -458,6 +458,7 @@ func (row stageTrackerSavedRow) restored() StageTrackerItem {
 	simple.RestoredFrom = &at
 	// After two restarts in a row the sentence is there already.
 	simple.Why, _, _ = strings.Cut(simple.Why, savedRowReadPrefix)
+	simple.Why = strings.TrimSpace(simple.Why)
 	if !simple.NeedsDecision && !simple.Blocked && simple.Marker == "" {
 		simple.Why = strings.TrimSpace(simple.Why + " " + savedRowReadPrefix + at.UTC().Format("15:04 UTC") + ".")
 	}
