@@ -41,6 +41,12 @@ type governorPRModelVerdictWhy struct {
 	// the row was compared with a baseline.
 	ScoreInterval    []float64 `json:"score_interval,omitempty"`
 	BaselineInterval []float64 `json:"baseline_interval,omitempty"`
+	// GoodAbove is the figure the whole ScoreInterval must be above for the
+	// row to be Good: the baseline's low bound at the sample size of all
+	// models together. ScoreText and GoodNeeds are the line the page shows.
+	GoodAbove float64 `json:"good_above,omitempty"`
+	ScoreText string  `json:"score_text,omitempty"`
+	GoodNeeds string  `json:"good_needs,omitempty"`
 	// Contributors and TopContributorShare are set when they took part.
 	Contributors        int     `json:"contributors,omitempty"`
 	TopContributorShare float64 `json:"top_contributor_share,omitempty"`
