@@ -11,6 +11,50 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.2)
+
+### Fixed
+
+- In the simple workflow a forward-merge pull request with a red sign-off on a commit it carries was still handed to fix workers when another check was red too, again after every rebuild of its branch, although a worker's push to that branch cannot make it mergeable. It is no longer offered as rework while that sign-off is red ([#27958](https://github.com/hivecommons/hive/issues/27958)).
+
+## 2026-12-29 (v6.462.1)
+
+### Fixed
+
+- A worker that reported blocked had its report thrown away when a draft, or a pull request opened just before the task, was credited to it: the run was booked as shipped and the issue was handed out again. The blocked report now stands ([#27924](https://github.com/hivecommons/hive/issues/27924)).
+
+## 2026-12-29 (v6.462.0)
+
+### Added
+
+- Activity monitor: every row now starts with a small provenance icon. Hover it, focus it with the keyboard or tap it to see who opened the item and who has worked on it, the same facts the "Let hive decide" dialog shows, which now also names who opened it ([#27916](https://github.com/hivecommons/hive/issues/27916)).
+
+## 2026-12-29 (v6.461.5)
+
+### Fixed
+
+- After a restart the activity monitor uses the hive's first listing as soon as it is in, says once that the hive restarted instead of "checking" on every row, and shows running agents as running while the first governor cycle is still working — with every manager-reported card fact (the next-kick line, the nudge counters, the watchdog conditions, the continuous stats), not just the state line, kept fresh while a cycle holds the config lock; kicks no longer wait for the advisory digest, and rows no longer turn to "checking" on a hive whose listings are further apart than the age limit (a fact read only with the listing, CI, review and claims included, now waits for the next one) ([#27873](https://github.com/hivecommons/hive/issues/27873)).
+
+## 2026-12-29 (v6.461.4)
+
+### Fixed
+
+- A worker's report that nothing needs pushing was dropped as soon as CI settled, even when the red checks it named had already failed, because another check was still running at the time. The same pull request was then handed to a second worker. Checks already red at that moment are no longer treated as new ([#27929](https://github.com/hivecommons/hive/issues/27929)).
+
+## 2026-12-29 (v6.461.3)
+
+### Fixed
+
+- A review that asked for changes with only low or info findings could be handed out as rework in the moment before the review aggregate read it, so a head that was then approved got a new commit and lost its reviews and checks; such a request is no longer shown or handed out as a block ([#27886](https://github.com/hivecommons/hive/issues/27886)).
+- No automerge lane, and not the merge relay, merges a change to an `ADOPTERS.md` until a person approves that exact head, whoever wrote it. Only the pass that adds `lgtm` and `approved` looked at this before, so a trusted author's change could land without anybody being asked (hivecommons/hive#27895).
+- A pull request that is out of a merge train because its review is not finished now says so. The log and the board called it a person's merge (hivecommons/hive#27895).
+- A contributor's pull request that every reviewer has approved no longer waits for the governor's next cycle, minutes later, before the merge lane sees the approval (hivecommons/hive#27895).
+- In the simple workflow a forward-merge pull request whose only problem was a red sign-off on a commit it carries was handed to a fix worker again after every rebuild of its branch, although no push can turn that sign-off green; it is no longer offered as rework, and a maintainer's merge is what it asks for ([#27899](https://github.com/hivecommons/hive/issues/27899)).
+
+### Security
+
+- 🔒 **A brokered worker drops its agent's permission prompts only in a task pod it has checked** ([#27906](https://github.com/hivecommons/hive/issues/27906)). `HIVE_CLANKER_AGENT_FULL_ACCESS=1`, which the brokered reviewer and scanner manifests set, was honored by any process that had it and a broker URL. The worker now also requires an in-cluster broker address, a Kubernetes pod, and a pass of the egress probe in that pod; otherwise the prompts stay on and it logs why. On a cluster that does not enforce NetworkPolicy the brokered default agent therefore no longer gets full access. The manifest generator also refuses a `HIVE_BROKER_HTTPS_PROXY` with a path, on which the broker would not start, and the reference now lists the four settings [#27861](https://github.com/hivecommons/hive/pull/27861) added.
+
 ## 2026-12-29 (v6.461.2)
 
 ### Fixed

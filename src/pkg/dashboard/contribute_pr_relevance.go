@@ -54,6 +54,32 @@ func unrelatedReportedPR(pr ghpkg.PRVerification, task *WSTaskAssign, assignedAt
 	return !prTextReferencesIssue(pr, task.Repo, task.Number)
 }
 
+// reportedPRBlockedReason is the PRVerification.Reason a completion's PR
+// carries after dropPRBesideBlocked downgraded it.
+const reportedPRBlockedReason = "PR predates the assignment and the worker reports blocked"
+
+// dropPRBesideBlocked downgrades a verified completion PR that was there
+// before the task when the worker reports blocked: a blocked worker did not
+// open it, even when GitHub's clock puts it within reportedPRAssignmentSkew
+// (hivecommons/hive#27924).
+func dropPRBesideBlocked(task *WSTaskAssign, pr ghpkg.PRVerification, reported string, assignedAt time.Time) ghpkg.PRVerification {
+	if reported != completionVerdictBlocked || !pr.Verified || pr.Merged || task == nil || task.Kind != "issue" {
+		return pr
+	}
+	if assignedAt.IsZero() || pr.CreatedAt.IsZero() || !pr.CreatedAt.Before(assignedAt) {
+		return pr
+	}
+	pr.Verified = false
+	pr.Reason = reportedPRBlockedReason
+	return pr
+}
+
+// blockedBesideDraft reports whether an issue task's worker left an unmerged
+// draft and reported blocked.
+func blockedBesideDraft(task *WSTaskAssign, pr ghpkg.PRVerification, reported string) bool {
+	return reported == completionVerdictBlocked && pr.Verified && pr.NeverMerges && !pr.Merged && task != nil && task.Kind == "issue"
+}
+
 // prIssueRefRE matches `#N`, `owner/repo#N` and `.../owner/repo/issues/N`
 // references, capturing the optional owner/repo and the number.
 var prIssueRefRE = regexp.MustCompile(`(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|(?:^|[^A-Za-z0-9_./-])#|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/)([0-9]+)`)
