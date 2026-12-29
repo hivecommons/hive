@@ -199,14 +199,14 @@ type Record struct {
 	// so far; AdoptReopenedAt / AdoptReopenedFrom record the last reopen
 	// and the copy that failed, so one original is reopened at most once
 	// per AdoptionReopenWindow.
-	SupersededClosedFirst bool `json:"superseded_closed_first,omitempty"`
+	SupersededClosedFirst bool      `json:"superseded_closed_first,omitempty"`
+	AdoptCopyRedHeads     []string  `json:"adopt_copy_red_heads,omitempty"`
+	AdoptReopenedAt       time.Time `json:"adopt_reopened_at,omitempty"`
+	AdoptReopenedFrom     int       `json:"adopt_reopened_from,omitempty"`
 	// CloseFirstHeld is true while a close-first close is owed: the
 	// write-back gate held it for a content reason (burst, duplicate, rate
-	// cap), so the original is still open and a later pass asks again.
-	CloseFirstHeld    bool      `json:"close_first_held,omitempty"`
-	AdoptCopyRedHeads []string  `json:"adopt_copy_red_heads,omitempty"`
-	AdoptReopenedAt   time.Time `json:"adopt_reopened_at,omitempty"`
-	AdoptReopenedFrom int       `json:"adopt_reopened_from,omitempty"`
+	// cap), so the original is still open and a later pass may ask again.
+	CloseFirstHeld bool `json:"close_first_held,omitempty"`
 	// AdoptCopyConflicting is set when the hive's copy (AdoptedBy) opened
 	// conflicting with its base because the contributor head could not be
 	// replayed onto it and the fixer's rebase-resolve episode owns the
@@ -3367,6 +3367,7 @@ func (s *Store) MarkSuperseded(key string, by int, open bool, now time.Time) {
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen = by, open
+	r.CloseFirstHeld = false
 	s.items[key] = r
 	s.dirty = true
 }

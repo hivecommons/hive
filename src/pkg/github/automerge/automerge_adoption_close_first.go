@@ -167,7 +167,7 @@ func closeFirstGateItem(obs stageObservation, policy StageLabelPolicy, supersedi
 // the keep-open path, where settleSuperseder closes it when the copy merges.
 // A write-back gate refusal writes nothing and leaves it on that path too,
 // except a content-layer hold (burst, duplicate, rate cap), which marks the
-// close as owed: retryHeldCloseFirst asks again once the copy poll runs.
+// close as owed: settleSuperseder asks again on its copy poll.
 func (c *Engine) closeSupersededOriginalFirst(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, superseding int, reason, forcedBy, fence string, now time.Time) (int, error) {
 	owner, repo, number := obs.Owner, obs.Repo, obs.Number
 	logArgs := []any{"repo", obs.Display, "pr", number, "head", obs.HeadSHA, "superseded_by", superseding, "reason", reason}

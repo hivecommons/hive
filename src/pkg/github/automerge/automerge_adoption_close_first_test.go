@@ -747,6 +747,30 @@ func TestAdoptionCloseFirstBurstHoldRetried(t *testing.T) {
 			t.Fatalf("note posted twice: %v", h.api.comments)
 		}
 	})
+	// What held at adoption no longer does: the owed close waits.
+	for _, tc := range []struct{ name, head, label string }{
+		{"a pushed-to original is not closed", "bbb", ""},
+		{"a held original is not closed", "aaa", "hold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, done := newCloseFirstHarness(t, closeFirstPolicy())
+			defer done()
+			adoptInBurst(h, h.installWritebackGate(&closeFirstGateState{}))
+			labels := append([]string{}, adoptedLabels...)
+			if tc.label != "" {
+				labels = append(labels, tc.label)
+			}
+			h.clock.advance(adoptCheckInterval)
+			h.observe(adoptPR(7, tc.head, labels...), "check-failing:unit")
+			rec := h.record()
+			if !rec.AdoptCheckedAt.Equal(h.clock.now()) {
+				t.Fatalf("copy not polled: %+v", rec)
+			}
+			if len(h.adopt.prEdits) != 0 || rec.SupersededClosedFirst || !rec.CloseFirstHeld {
+				t.Fatalf("original closed on retry: %v record = %+v", h.adopt.prEdits, rec)
+			}
+		})
+	}
 	t.Run("a policy refusal is not retried", func(t *testing.T) {
 		h, done := newCloseFirstHarness(t, closeFirstPolicy())
 		defer done()
