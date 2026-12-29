@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,7 +29,8 @@ import (
 // scanners re-glob the per-agent homes on every scan and agents get fresh
 // homes at launch, so that environment is rebuilt at every run
 // (scanSourceDiff), not frozen at boot: a home created after boot is read by
-// both sides instead of showing up as a current-only delta.
+// both sides instead of showing up as a current-only delta. Naming a tree
+// does not grant access to it, so each run checks Claude tree access too.
 
 // sourceDiffInterval spaces ccusage runs. The collector scans every 30s, but a
 // ccusage run re-reads every transcript, so the report refreshes on a slower
@@ -81,9 +83,24 @@ type BackendSourceDiff struct {
 	DeltaTotal int64             `json:"delta_total"`
 	ByAgent    []SourceDiffEntry `json:"by_agent,omitempty"`
 	ByModel    []SourceDiffEntry `json:"by_model,omitempty"`
-	// Error is set when the ccusage source failed; the totals then carry only
-	// the current side. A failed source is never partial success.
+	// Note explains differences in the inputs to a successful comparison.
+	Note string `json:"note,omitempty"`
+	// Error is set when the comparison failed; only the current side is known.
 	Error string `json:"error,omitempty"`
+}
+
+// MarshalJSON keeps an unavailable comparison distinct from a measured zero
+// on both the diagnostics and cost endpoints.
+func (d BackendSourceDiff) MarshalJSON() ([]byte, error) {
+	if d.Error != "" {
+		return json.Marshal(struct {
+			Backend string           `json:"backend"`
+			Current SourceDiffTotals `json:"current"`
+			Error   string           `json:"error"`
+		}{Backend: d.Backend, Current: d.Current, Error: d.Error})
+	}
+	type report BackendSourceDiff
+	return json.Marshal(report(d))
 }
 
 // SourceDiffReport is the operator-visible parallel-run report.
@@ -133,7 +150,7 @@ func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
 	}
 	sources := make(map[string]Source, len(s.ParallelDiff))
 	for _, b := range s.ParallelDiff {
-		env, err := c.sourceDiffEnv(b)
+		env, err := c.sourceDiffEnv(b, false)
 		if err != nil {
 			return err
 		}
@@ -186,14 +203,21 @@ func (c *Collector) SourceDiffEnabled() bool {
 //
 // HOME always names the shared home the session trees live under, never the
 // process's own. An empty list leaves the variable unset, so ccusage keeps
-// its HOME-default discovery under that shared home.
-func (c *Collector) sourceDiffEnv(backend string) ([]string, error) {
+// its HOME-default discovery under that shared home. SetSourceDiff validates
+// the layout only. Each background run also checks access, so permission
+// failures appear in that backend's report and can recover on the next run.
+func (c *Collector) sourceDiffEnv(backend string, checkAccess bool) ([]string, error) {
 	env := []string{"HOME=" + c.sourceDiffHome(), "NO_COLOR=1"}
 	switch backend {
 	case sourceClaude:
 		dirs, err := claudeConfigDirs(ClaudeSessionTrees(c.claudeSessionsDir))
 		if err != nil {
 			return nil, err
+		}
+		if checkAccess {
+			if err := checkClaudeDiffAccess(dirs); err != nil {
+				return nil, err
+			}
 		}
 		if len(dirs) > 0 {
 			env = append(env, "CLAUDE_CONFIG_DIR="+strings.Join(dirs, ","))
@@ -208,6 +232,23 @@ func (c *Collector) sourceDiffEnv(backend string) ([]string, error) {
 		}
 	}
 	return env, nil
+}
+
+// checkClaudeDiffAccess uses the scanner's own test for private trees
+// (#19307). The scanner can read those as their owner, but ccusage runs as
+// the hive server and silently skips them. Even one skipped tree invalidates
+// the comparison, including when the shared tree has sessions.
+func checkClaudeDiffAccess(dirs []string) error {
+	for _, dir := range dirs {
+		_, needsOwner, err := claudeTreeOwnerSpec(dir)
+		if err != nil {
+			return fmt.Errorf("ccusage claude: cannot check access to %q: %w", dir, err)
+		}
+		if needsOwner {
+			return fmt.Errorf("ccusage claude: the hive server cannot read %q; the Hive scanner reads this tree as its owner", dir)
+		}
+	}
+	return nil
 }
 
 // sourceDiffHome is the HOME handed to the ccusage binary: the shared home
@@ -320,13 +361,13 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 			cur = &AggregateSummary{}
 		}
 		bd := BackendSourceDiff{Backend: name, Current: diffTotals(cur)}
-		cc, err := c.scanSourceDiff(name, sources[name])
+		cc, err := c.scanSourceDiff(name, sources[name], cur)
 		if err != nil {
 			bd.Error = err.Error()
 			c.logger.Warn("ccusage parallel-run failed", "backend", name, "error", err)
 		} else {
-			if cc == nil {
-				cc = &AggregateSummary{}
+			if name == sourceCopilot {
+				bd.Note = "ccusage reads Copilot OTEL exports under the shared home. Hive reads session-state and captured usage."
 			}
 			bd.CCUsage = diffTotals(cc)
 			bd.DeltaTotal = bd.CCUsage.Total - bd.Current.Total
@@ -360,15 +401,32 @@ type sourceEnvSetter interface {
 // after SetSourceDiff are covered by the ccusage side too. Only the parallel
 // run scans these sources, one run at a time (diff.running), so updating the
 // env here does not race a scan.
-func (c *Collector) scanSourceDiff(name string, src Source) (*AggregateSummary, error) {
+func (c *Collector) scanSourceDiff(name string, src Source, current *AggregateSummary) (*AggregateSummary, error) {
 	if es, ok := src.(sourceEnvSetter); ok {
-		env, err := c.sourceDiffEnv(name)
+		env, err := c.sourceDiffEnv(name, true)
 		if err != nil {
 			return nil, err
 		}
 		es.setEnv(env)
 	}
-	return src.Scan()
+	cc, err := src.Scan()
+	if err != nil {
+		return nil, err
+	}
+	if cc == nil {
+		cc = &AggregateSummary{}
+	}
+	// A valid empty session array on an active backend can mean that
+	// ccusage saw none of Hive's inputs. Keep genuine idle runs comparable.
+	if current.TotalTokens > 0 && cc.SessionCount == 0 {
+		switch name {
+		case sourceClaude:
+			return nil, fmt.Errorf("ccusage claude: no sessions returned for %d Hive session rows with usage; check transcript access", current.SessionCount)
+		case sourceCopilot:
+			return nil, fmt.Errorf("ccusage copilot: no sessions returned from Copilot OTEL exports for %d Hive session rows with usage; Hive reads session-state and captured usage", current.SessionCount)
+		}
+	}
+	return cc, nil
 }
 
 // currentByBackend splits the collector's aggregate into one aggregate per

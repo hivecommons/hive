@@ -39,3 +39,27 @@ func TestReviewersOwnerQuestionIsNotRelayedToTheAuthor(t *testing.T) {
 		t.Fatalf("a reviewer's plain question: %+v ok=%v, want it handled as before", d, ok)
 	}
 }
+
+// Nothing the delegate shows or posts carries an at-mention
+// (hivecommons/hive#27736): a person is named, nobody is pinged.
+func TestDelegateOutputCarriesNoAtMention(t *testing.T) {
+	d := PlainDecision(Decision{
+		Text: "@sam: rebase onto the base branch on #7", Rationale: "asked by @lee",
+		Actions: []Action{{Kind: ActionCommentDecision, Text: "@sam: rebase"}, {Kind: ActionLink, Target: 3}},
+	})
+	if strings.Contains(d.Text+d.Rationale+d.Actions[0].Text, "@") || d.Text != "sam: rebase onto the base branch on #7" || d.Actions[1].Target != 3 {
+		t.Fatalf("decision = %+v", d)
+	}
+	in := Input{Repo: "acme/api", Number: 7, Kind: KindPR, Author: "sam", HumanAuthor: true, TrustedAuthor: true, Conflicting: true}
+	if d, ok := ReturnToAuthor(in); !ok || strings.Contains(d.Text, "@") || !strings.Contains(d.Text, "sam") {
+		t.Fatalf("a note to the author names them without a mention: %+v ok=%v", d, ok)
+	}
+	if d := Run(in); strings.Contains(d.Text+d.Rationale, "@") {
+		t.Fatalf("Run's output carries a mention: %+v", d)
+	}
+	for _, f := range in.Facts() {
+		if strings.Contains(f.Value, "@") {
+			t.Fatalf("a fact shown in the dialog carries a mention: %+v", f)
+		}
+	}
+}
