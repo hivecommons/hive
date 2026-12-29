@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,8 +101,18 @@ func workflowDiffSHA256(normalized string) string {
 // lastWorkflowDiffBlock returns the last complete fenced `diff` block in a
 // markdown body, normalised, or "".
 func lastWorkflowDiffBlock(body string) string {
+	blocks := workflowDiffBlocks(body)
+	if len(blocks) == 0 {
+		return ""
+	}
+	return blocks[len(blocks)-1]
+}
+
+// workflowDiffBlocks returns every complete, non-empty fenced `diff` block in
+// a markdown body, normalised, in order.
+func workflowDiffBlocks(body string) []string {
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
-	last := ""
+	var blocks []string
 	for i := 0; i < len(lines); i++ {
 		open := strings.TrimSpace(lines[i])
 		fence := workflowFenceRun(open)
@@ -122,10 +133,10 @@ func lastWorkflowDiffBlock(body string) string {
 			break
 		}
 		if d := normalizeWorkflowDiff(strings.Join(block, "\n")); d != "" {
-			last = d
+			blocks = append(blocks, d)
 		}
 	}
-	return last
+	return blocks
 }
 
 // workflowFenceRun returns the opening run of three or more backticks or
@@ -144,13 +155,8 @@ func workflowFenceRun(line string) string {
 	return line[:n]
 }
 
-// workflowDiffScopeRefusals is the hive's half of the #22004 scope guard,
-// mirroring the applier's: every path the diff names must sit under
-// .github/workflows/ without `..`, and binary patches and symlink or
-// submodule modes are refused. It returns one reason per refusal; none means
-// the diff is in scope.
-func workflowDiffScopeRefusals(diff string) []string {
-	var refusals []string
+// workflowDiffPaths returns each path the diff's headers name, once, in order.
+func workflowDiffPaths(diff string) []string {
 	seen := map[string]bool{}
 	var paths []string
 	addPath := func(p string) {
@@ -159,14 +165,7 @@ func workflowDiffScopeRefusals(diff string) []string {
 			paths = append(paths, p)
 		}
 	}
-	binary, linkMode := false, false
 	for _, line := range strings.Split(diff, "\n") {
-		switch {
-		case workflowDiffBinary.MatchString(line):
-			binary = true
-		case workflowDiffLinkMode.MatchString(line):
-			linkMode = true
-		}
 		if m := workflowDiffGitHeader.FindStringSubmatch(line); m != nil {
 			addPath(m[1])
 			addPath(m[2])
@@ -176,6 +175,49 @@ func workflowDiffScopeRefusals(diff string) []string {
 		}
 		if m := workflowDiffRename.FindStringSubmatch(line); m != nil {
 			addPath(m[1])
+		}
+	}
+	return paths
+}
+
+// workflowDiffNamesWorkflow reports whether any path in the diff mentions
+// .github/workflows/, in scope or not.
+func workflowDiffNamesWorkflow(diff string) bool {
+	for _, p := range workflowDiffPaths(diff) {
+		if strings.Contains(strings.ToLower(p), workflowApplyScope) {
+			return true
+		}
+	}
+	return false
+}
+
+// workflowDiffPathsUnclear reports whether where the diff lands cannot be
+// told: it names no readable path, or one with `..`.
+func workflowDiffPathsUnclear(diff string) bool {
+	paths := workflowDiffPaths(diff)
+	for _, p := range paths {
+		if strings.Contains(p, "..") {
+			return true
+		}
+	}
+	return len(paths) == 0
+}
+
+// workflowDiffScopeRefusals is the hive's half of the #22004 scope guard,
+// mirroring the applier's: every path the diff names must sit under
+// .github/workflows/ without `..`, and binary patches and symlink or
+// submodule modes are refused. It returns one reason per refusal; none means
+// the diff is in scope.
+func workflowDiffScopeRefusals(diff string) []string {
+	var refusals []string
+	paths := workflowDiffPaths(diff)
+	binary, linkMode := false, false
+	for _, line := range strings.Split(diff, "\n") {
+		switch {
+		case workflowDiffBinary.MatchString(line):
+			binary = true
+		case workflowDiffLinkMode.MatchString(line):
+			linkMode = true
 		}
 	}
 	if binary {
@@ -269,13 +311,20 @@ type workflowApplySource struct {
 
 // latestWorkflowDiff finds the most recent fenced diff in the issue body or
 // a comment posted before the approval (at; zero means no bound), skipping
-// the hive's own workflow-apply replies.
+// the hive's own workflow-apply replies. It reports false when the approval
+// is not about workflows: no diff names .github/workflows/ and the latest one
+// is clear about which other files it changes (hivecommons/hive#28249).
 func latestWorkflowDiff(issue *gh.Issue, comments []*gh.IssueComment, approvalID int64, at time.Time) (workflowApplySource, bool) {
 	var src workflowApplySource
-	found := false
-	if d := lastWorkflowDiffBlock(issue.GetBody()); d != "" {
-		src, found = workflowApplySource{diff: d, body: issue.GetBody(), url: issue.GetHTMLURL(), author: issue.GetUser()}, true
+	found, namesWorkflow := false, false
+	consider := func(next workflowApplySource) {
+		if d := lastWorkflowDiffBlock(next.body); d != "" {
+			next.diff = d
+			src, found = next, true
+		}
+		namesWorkflow = namesWorkflow || slices.ContainsFunc(workflowDiffBlocks(next.body), workflowDiffNamesWorkflow)
 	}
+	consider(workflowApplySource{body: issue.GetBody(), url: issue.GetHTMLURL(), author: issue.GetUser()})
 	for _, cm := range comments {
 		if cm == nil || cm.GetID() == approvalID || strings.Contains(cm.GetBody(), workflowApplyMarkerPrefix) {
 			continue
@@ -283,11 +332,9 @@ func latestWorkflowDiff(issue *gh.Issue, comments []*gh.IssueComment, approvalID
 		if !at.IsZero() && cm.GetCreatedAt().Time.After(at) {
 			continue
 		}
-		if d := lastWorkflowDiffBlock(cm.GetBody()); d != "" {
-			src, found = workflowApplySource{diff: d, body: cm.GetBody(), url: cm.GetHTMLURL(), id: cm.GetID(), author: cm.GetUser()}, true
-		}
+		consider(workflowApplySource{body: cm.GetBody(), url: cm.GetHTMLURL(), id: cm.GetID(), author: cm.GetUser()})
 	}
-	return src, found
+	return src, found && (namesWorkflow || workflowDiffPathsUnclear(src.diff))
 }
 
 // workflowApplyAnswered reports whether the hive already answered this
@@ -315,12 +362,12 @@ func (c *Client) isManagedRepo(full string) bool {
 
 // dispatchApprovedWorkflowDiff runs after a maintainer's approval of a parked
 // issue is accepted and before the park labels come off. An issue without a
-// fenced diff is untouched. Otherwise the hive answers the approval exactly
-// once, marked by key: a refusal listing why, a note that no applier is
-// installed or that the installed one is not the canonical blob, or the
-// dispatch itself with its audit line and reply. approval
-// is the approving comment, nil for a dashboard approval. An error means
-// nothing was answered and the caller should retry on a later pass.
+// workflow diff (see latestWorkflowDiff) is untouched. Otherwise the hive
+// answers the approval exactly once, marked by key: a refusal listing why, a
+// note that no applier is installed or that the installed one is not the
+// canonical blob, or the dispatch itself with its audit line and reply.
+// approval is the approving comment, nil for a dashboard approval. An error
+// means nothing was answered and the caller should retry on a later pass.
 func (c *Client) dispatchApprovedWorkflowDiff(ctx context.Context, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, approval *gh.IssueComment, approver string) error {
 	var at time.Time
 	var approvalID int64

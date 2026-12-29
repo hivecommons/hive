@@ -126,9 +126,12 @@ type forgeRequestRelay struct {
 	openPRs func(agent, repo string, issues []int, via string) (string, string)
 
 	// The push-branch, review and merge queues (forge_push_relay.go, #19916).
-	pushAuthz          github.PushBranchRequestAuthorizer
-	pushRemote         pushbroker.ForgeRemoteResolver
-	pushAudit          func(github.AuditRecord)
+	pushAuthz  github.PushBranchRequestAuthorizer
+	pushRemote pushbroker.ForgeRemoteResolver
+	pushAudit  func(github.AuditRecord)
+	// agentMeta resolves an agent's backend and model for those entries; nil
+	// records the agent name alone.
+	agentMeta          func(agent string) github.InvocationMeta
 	pushAppBotIdentity func() (int64, string)
 	pushDir            string
 	reviewDir          string
@@ -474,7 +477,7 @@ func (r *forgeRequestRelay) handlePR(ctx context.Context, path string) {
 	// (auditAuthorAgentForPR, #22074), exactly as the GitHub PR relay's entry
 	// does.
 	if r.pushAudit != nil {
-		r.pushAudit(github.AgentPRCreatedAuditRecord(req.Agent, req.Repo, ref.Number, ref.URL, ref.AlreadyExisted))
+		r.pushAudit(github.AgentPRCreatedAuditRecord(r.launchMeta(req.Agent), req.Repo, ref.Number, ref.URL, ref.AlreadyExisted))
 	}
 	if err != nil {
 		// Opened, but not held: say so, and never report it as a clean open.

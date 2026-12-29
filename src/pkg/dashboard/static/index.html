@@ -4218,6 +4218,10 @@
     .tl-busy { color: var(--yellow); }
     .tl-surge { color: var(--red); }
 
+    .hive-reconnect { position: fixed; top: var(--sp-4); left: 50%; transform: translateX(-50%); z-index: 1200; max-width: 92vw; padding: var(--sp-2) var(--sp-6); background: var(--panel); color: var(--text); border: 1px solid var(--yellow); border-radius: var(--r-pill); font-size: var(--fs-sm); white-space: nowrap; pointer-events: none; }
+    #hive-dashboard-load-error { margin: auto; max-width: 440px; padding: var(--sp-8); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); }
+    #hive-dashboard-load-error h2 { margin: 0 0 var(--sp-4); font-size: var(--fs-lg); }
+    #hive-dashboard-load-error p { margin: 0 0 var(--sp-6); font-size: var(--fs-sm); color: var(--muted); }
     .gov-matrix-wrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
     .mobile-table-hint { display: none; margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
     @media (max-width: 640px) {
@@ -95332,13 +95336,34 @@ function burnAreaChart() {
             setTimeout(function() {
               if (isEditableElement(document.activeElement)) return;
               document.removeEventListener('focusout', onFocusOut);
-              window.location.reload();
+              versionReloadWhenServed();
             }, 0);
           });
         }
         return;
       }
-      window.location.reload();
+      versionReloadWhenServed();
+    }
+    // Reload once, onto the new build. While pods swap, one address may still
+    // answer with the old page, or with a page whose script is not there: ask
+    // until the script served is another one. When it stays the same the build
+    // changed something else, and the page reloads all the same.
+    const VERSION_SERVED_ASK_MS = 5000;
+    const VERSION_SERVED_ASKS = 12;
+    var _versionReloading = false;
+    function versionReloadWhenServed() {
+      if (_versionReloading) return;
+      _versionReloading = true;
+      const script = document.getElementById('hive-dashboard-main-script');
+      if (!script || typeof window.hiveServedScript !== 'function') { window.location.reload(); return; }
+      let same = 0;
+      const ask = function() {
+        window.hiveServedScript().then(function(path) {
+          if (!String(script.src).endsWith(path) || ++same >= VERSION_SERVED_ASKS) window.location.reload();
+          else setTimeout(ask, VERSION_SERVED_ASK_MS);
+        }, function() { setTimeout(ask, VERSION_SERVED_ASK_MS); });
+      };
+      ask();
     }
     // Asked every VERSION_CHECK_INTERVAL_MS and when the event stream comes
     // back (sse-bootstrap.js): a page of another build reloads itself.
@@ -95459,13 +95484,20 @@ function burnAreaChart() {
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
       if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
-      if (_sseWasDown) { _sseWasDown = false; sseRecovered(); }
+      if (_sseWasDown) { _sseWasDown = false; sseReconnectLine(0); sseRecovered(); }
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
     }
     // The stream is back after it dropped or fell silent: the hive may have
     // restarted, on another build. Read the board, the status and the version
     // now instead of on their next ticks (hivecommons/hive#28040).
     var _sseWasDown = false;
+    // The line in the header while the stream is down. The first failure is not
+    // shown: a proxy that closed an idle stream is back at the next try.
+    var _sseFailures = 0;
+    function sseReconnectLine(failures) {
+      _sseFailures = failures;
+      if (typeof window.hiveReconnectLine === 'function') window.hiveReconnectLine(Math.max(0, failures - 1));
+    }
     function sseRecovered() {
       refreshStatus();
       if (_stageTracker) stageTrackerNudge();
@@ -95647,6 +95679,7 @@ function burnAreaChart() {
         // Ask the board once: with the hive gone the header says so now.
         if (!_sseWasDown && _stageTracker) stageTrackerNudge();
         _sseWasDown = true;
+        sseReconnectLine(_sseFailures + 1);
         if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;
