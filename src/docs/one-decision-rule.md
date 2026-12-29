@@ -190,9 +190,15 @@ request: the base itself proves the failure is shared, so the hive files one
 `[shared-ci]` tracker for it (after the same 30-minute settle) and the pull
 request's wait reads that its base branch is red, naming that tracker.
 
-Opening exactly one fix task for the shared failure, and re-running the check
-on every waiting pull request when the fix merges, is tracked in
-hivecommons/hive#27711.
+The tracker is the one fix task. Checks that fail on the same pull requests
+share one, and a different error in the same check gets its own after the first
+closes. When the fix closes the tracker, or its check passes on the base again,
+the hive re-runs the failed jobs on the waiting pull requests, a few per pass.
+If the fix changed the build files, the hive updates its own pull requests from
+their base instead. See
+[shared-CI tracking issues](operator-reference/sweeps-and-operations.md#shared-ci-tracking-issues-shared_ci_issues)
+and the
+[rerun sweep](operator-reference/sweeps-and-operations.md#shared-ci-rerun-sweep-shared_ci_rerun).
 
 ### Stuck
 
