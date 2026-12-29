@@ -1,0 +1,1 @@
+- Stopping the hive now waits for an in-flight activity-feed save to land before the contributor hub shuts down, so the last feed entries are persisted instead of recreating the contributors directory after the shutdown path believed it gone; the same window made a dashboard test fail its temp-directory cleanup on every re-run attempt (hivecommons/hive#28084).
