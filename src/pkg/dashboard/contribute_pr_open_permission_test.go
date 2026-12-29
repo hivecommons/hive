@@ -261,7 +261,12 @@ func TestAskPROpenPermission_UnreadableForgeKeepsReleasedClaimEnded(t *testing.T
 	if _, ok := l.Lookup(repo, number); ok {
 		t.Fatal("a released claim was recorded again")
 	}
-	_ = reason
+	// The refusal names the failed check and does not promise a retry: it
+	// reaches the agent through the wrapper's pr_open_claim_refused deny,
+	// which forbids retrying (hivecommons/hive#28202).
+	if !strings.Contains(reason, "could not check the claim") || strings.Contains(reason, "ask again") {
+		t.Fatalf("the unreadable-claim refusal should name the failed check without promising a retry: %q", reason)
+	}
 }
 
 func TestAskPROpenPermission_FailedRecordIsNotALapsedClaim(t *testing.T) {

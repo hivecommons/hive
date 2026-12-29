@@ -222,6 +222,11 @@ func (h *ContributeWSHub) recordContributorClaim(c *ContributorConnection, repoF
 		// lease was admitted already, and a restart hands tasks over without
 		// their claims. Record it unchecked; the next renewal that reaches the
 		// forge runs the full check, so a person's claim still preempts.
+		// Ledger.Claim invariant this guard rests on: a zero Outcome with an
+		// error is a failure before any decision — the admission check
+		// errored, or the request was invalid (ErrInvalid) — while a refusal
+		// comes back as err == nil with OutcomeRefused and never takes this
+		// path.
 		h.logger.Warn("[claims] contributor claim recorded without admission check", "repo", repoFull, "number", number, "holder", holder, "error", err)
 		req.SkipAdmission = true
 		res, err = l.Claim(req)

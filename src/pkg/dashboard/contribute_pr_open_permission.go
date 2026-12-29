@@ -120,8 +120,13 @@ func (h *ContributeWSHub) askPROpenPermission(c *ContributorConnection, repo str
 				claim, ok, unknown = h.regrantLapsedClaim(c, task)
 				if unknown {
 					// Could not record the claim: that is not a lapsed claim
-					// (hivecommons/hive#28202). The worker may ask again.
-					return false, fmt.Sprintf("the hive could not check the claim on %s#%d just now; ask again shortly", task.Repo, number)
+					// (hivecommons/hive#28202). The reason must not tell the
+					// worker to ask again: it reaches the agent only through
+					// the wrapper's pr_open_claim_refused deny, which forbids
+					// a retry and stops the task, and the hive opens the
+					// pull request from a pushed branch anyway
+					// (openPushedBranchPR).
+					return false, fmt.Sprintf("the hive could not check the claim on %s#%d just now", task.Repo, number)
 				}
 			}
 			if !ok {
