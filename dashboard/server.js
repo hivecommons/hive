@@ -7,6 +7,17 @@ const { WebSocketServer } = require('ws');
 
 const yaml = (() => { try { return require('js-yaml'); } catch (_) { return null; } })();
 
+// #28150: this module used to start listening, spawn its collector scripts
+// and register refresh intervals at require time, which made it impossible
+// to import from a test — the suites in test/ had to run hand-written mirror
+// apps plus regex guards over this file's source text. All of that startup
+// work now lives in startBackgroundWorkers()/startContributeServer() and
+// runs only when this file is executed directly (`node server.js`, as
+// bin/hive.sh and bin/hive-deploy.sh do); requiring it as a module builds
+// the Express app and its routes with no side effects beyond reading the
+// config and cache files (whose paths are env-overridable below).
+const IS_MAIN_MODULE = require.main === module;
+
 const app = express();
 app.use(express.json());
 
@@ -120,7 +131,9 @@ const LEGACY_DASHBOARD_AUTH_TOKEN = process.env.HIVE_DASHBOARD_TOKEN
   || ((runtimeConfig.dashboard || {}).auth_token)
   || '';
 const REFRESH_MS = 5000;
-const METRICS_DIR = '/var/run/hive-metrics';
+// Env-overridable so tests can point the server at temp directories (#28150);
+// GITHUB_CACHE_PATH below already followed this pattern.
+const METRICS_DIR = process.env.HIVE_METRICS_DIR || '/var/run/hive-metrics';
 const HISTORY_DIR = path.join(METRICS_DIR, 'history');
 const AGENT_METRICS_CACHE_FILE = path.join(METRICS_DIR, 'agent-metrics-cache.json');
 const HEALTH_CACHE_FILE = path.join(METRICS_DIR, 'health-cache.json');
@@ -154,8 +167,6 @@ function trackedInterval(fn, ms) {
   return id;
 }
 
-trackedInterval(reloadIssueToMerge, ISSUE_TO_MERGE_REFRESH_MS);
-
 // Cache for status data
 let statusCache = null;
 let lastFetch = 0;
@@ -179,13 +190,9 @@ let actionableCache = { issues: { items: [] }, prs: { items: [] } };
 let mergeEligibleCache = { merge_eligible: [], not_ready: [] };
 try { actionableCache = JSON.parse(fs.readFileSync(ACTIONABLE_FILE, 'utf8')); } catch (_) {}
 try { mergeEligibleCache = JSON.parse(fs.readFileSync(MERGE_ELIGIBLE_FILE, 'utf8')); } catch (_) {}
-trackedInterval(() => {
-  try { actionableCache = JSON.parse(fs.readFileSync(ACTIONABLE_FILE, 'utf8')); } catch (_) {}
-  try { mergeEligibleCache = JSON.parse(fs.readFileSync(MERGE_ELIGIBLE_FILE, 'utf8')); } catch (_) {}
-}, ACTIONABLE_REFRESH_MS);
 
 // GitHub API rate limit alerts — read from gh-rate-check.sh output every 30s
-const GH_RATE_LIMITS_FILE = '/var/run/hive-metrics/gh_rate_limits.json';
+const GH_RATE_LIMITS_FILE = path.join(METRICS_DIR, 'gh_rate_limits.json');
 const GH_RATE_REFRESH_MS = 30000; // 30 seconds
 function fetchGhRateLimits() {
   try {
@@ -202,8 +209,6 @@ function fetchGhRateLimits() {
     }
   } catch (_) { /* file missing or malformed — keep stale cache */ }
 }
-fetchGhRateLimits();
-trackedInterval(fetchGhRateLimits, GH_RATE_REFRESH_MS);
 
 // GitHub auth health + rate limit — check every 60s
 const GH_AUTH_CHECK_MS = 60000;
@@ -212,7 +217,7 @@ let ghAuthLastChecked = null;
 let ghAuthIdentity = null;
 
 // Detect GH auth identity at startup — App vs personal account
-(function detectGhIdentity() {
+function detectGhIdentity() {
   const appId = process.env.GH_APP_ID
     || ((projectConfig.github_app || {}).app_id)
     || '';
@@ -226,7 +231,7 @@ let ghAuthIdentity = null;
       ? { type: 'personal', label: login }
       : { type: 'unknown', label: 'unknown' };
   });
-})();
+}
 
 function checkGhAuth() {
   execFile('bash', ['-c', 'gh api rate_limit --jq \'{ limit: .rate.limit, used: .rate.used, remaining: .rate.remaining, reset: .rate.reset }\' 2>&1'], { timeout: 15000 }, (err, stdout, stderr) => {
@@ -252,8 +257,6 @@ function checkGhAuth() {
     if (!was && ghAuthOk) console.log('gh auth recovered (limit=' + limit + ')');
   });
 }
-checkGhAuth();
-trackedInterval(checkGhAuth, GH_AUTH_CHECK_MS);
 
 // Fetch CI pass rate + binary health checks every 60s
 function fetchHealthChecks() {
@@ -268,8 +271,6 @@ function fetchHealthChecks() {
     }
   });
 }
-fetchHealthChecks();
-trackedInterval(fetchHealthChecks, 300000);  // every 5 min (REST API)
 
 // Fetch token usage from JSONL session files every 60s
 let tokenCache = {};
@@ -290,9 +291,7 @@ function fetchTokens() {
     }
   });
 }
-fetchTokens();
 const TOKEN_REFRESH_MS = 60000;
-trackedInterval(fetchTokens, TOKEN_REFRESH_MS);
 
 // Fetch per-agent metrics every 5 min — cache to disk so rate-limit failures don't blank indicators
 function fetchAgentMetrics() {
@@ -312,8 +311,6 @@ function fetchAgentMetrics() {
     }
   });
 }
-fetchAgentMetrics();
-trackedInterval(fetchAgentMetrics, 300000);  // every 5 min (REST API)
 
 // Centralized GitHub API collector — runs once, writes cache read by governor + dashboard
 function fetchGitHubCache() {
@@ -321,9 +318,7 @@ function fetchGitHubCache() {
     if (err) console.error('api-collector.sh failed:', err.message);
   });
 }
-fetchGitHubCache();
 const API_COLLECTOR_INTERVAL_MS = 300000;
-trackedInterval(fetchGitHubCache, API_COLLECTOR_INTERVAL_MS);
 
 // Fetch agent summaries from ~/.hive/<agent>_status.txt on every status refresh cycle
 let _summaryInFlight = false;
@@ -340,8 +335,6 @@ function fetchSummaries() {
     }
   });
 }
-fetchSummaries();
-trackedInterval(fetchSummaries, REFRESH_MS);
 
 // Fetch live agent activity from Claude Code JSONL session files
 let _activityInFlight = false;
@@ -356,8 +349,6 @@ function fetchActivity() {
     }
   });
 }
-fetchActivity();
-trackedInterval(fetchActivity, REFRESH_MS);
 
 // Historical data — keep last 12 hours of snapshots (30s intervals = ~1440 points)
 const MAX_HISTORY = 1440;
@@ -417,10 +408,6 @@ function persistSnapshot() {
     fs.writeFileSync(HISTORY_FILE, JSON.stringify(persistentHistory));
   } catch (e) { console.error('Failed to persist history:', e.message); }
 }
-// Persist every 15 min
-trackedInterval(persistSnapshot, PERSIST_INTERVAL_MS);
-// Also persist on startup after first fetch
-setTimeout(persistSnapshot, 10000);
 
 let _fetchInFlight = false;
 function fetchStatus() {
@@ -654,13 +641,9 @@ function fetchStatus() {
   });
 }
 
-// Background refresh loop — fast (agents only, no GH API calls)
-trackedInterval(fetchStatus, REFRESH_MS);
-fetchStatus();
-
 // Repo data — read from centralized api-collector cache (no additional GH API calls)
 const REPO_REFRESH_MS = 60000;
-const GITHUB_CACHE_PATH = path.join(process.env.HIVE_METRICS_DIR || '/var/run/hive-metrics', 'github-cache.json');
+const GITHUB_CACHE_PATH = path.join(METRICS_DIR, 'github-cache.json');
 function enrichReposWithActionable() {
   if (!statusCache || !statusCache.repos) return;
   const issues = (actionableCache.issues || {}).items || [];
@@ -690,8 +673,6 @@ function fetchRepoStatus() {
     }
   } catch (_) {}
 }
-trackedInterval(fetchRepoStatus, REPO_REFRESH_MS);
-fetchRepoStatus();
 
 // Serve static files
 app.use(express.static(__dirname));
@@ -716,8 +697,6 @@ function refreshGitVersion() {
     });
   });
 }
-refreshGitVersion();
-trackedInterval(refreshGitVersion, GIT_VERSION_REFRESH_MS);
 
 app.get('/api/version', (_req, res) => res.json(gitVersionCache));
 
@@ -1415,7 +1394,7 @@ function deriveCli(launchCmd) {
 }
 
 const GH_WRAPPER_PATH = '/usr/local/bin/gh';
-const RESTRICTIONS_DIR = '/etc/hive/restrictions';
+const RESTRICTIONS_DIR = process.env.HIVE_RESTRICTIONS_DIR || '/etc/hive/restrictions';
 const STATS_DIR = '/etc/hive/stats';
 
 // ── Per-agent configurable stats ─────────────────────────────────────────────
@@ -2278,8 +2257,8 @@ app.post('/api/chat', async (req, res) => {
 
 // ── Nous (Experiment Lab) API endpoints ──────────────────────────────────────
 const NOUS_CAMPAIGN_PATH = process.env.NOUS_CAMPAIGN_PATH || '/etc/hive/nous-campaign.yaml';
-const NOUS_OVERLAY_PATH = '/etc/hive/governor-experiment.env';
-const NOUS_STATE_DIR = '/var/run/nous';
+const NOUS_OVERLAY_PATH = process.env.NOUS_OVERLAY_PATH || '/etc/hive/governor-experiment.env';
+const NOUS_STATE_DIR = process.env.NOUS_STATE_DIR || '/var/run/nous';
 const NOUS_LEDGER_PATH = path.join(NOUS_STATE_DIR, 'ledger.jsonl');
 const NOUS_PRINCIPLES_PATH = path.join(NOUS_STATE_DIR, 'principles.json');
 const NOUS_PENDING_PATH = path.join(NOUS_STATE_DIR, 'pending-experiment.json');
@@ -2615,11 +2594,8 @@ function shutdown(signal) {
   _intervals.forEach(clearInterval);
   process.exit(0);
 }
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
-
 // ── Contribute-Hive: Remote contributor management ─────────────────────────
-const CONTRIBUTORS_DIR = '/etc/hive/contributors';
+const CONTRIBUTORS_DIR = process.env.HIVE_CONTRIBUTORS_DIR || '/etc/hive/contributors';
 const CONTRIBUTORS_METRICS_FILE = path.join(METRICS_DIR, 'contributors.json');
 const CONTRIBUTOR_RESTRICTIONS_FILE = path.join(RESTRICTIONS_DIR, 'contributor-default.json');
 const TOKEN_MINT_SCRIPT = path.join(HIVE_REPO_DIR, 'bin', 'gh-app-token.sh');
@@ -2688,8 +2664,6 @@ function persistContributorMetrics() {
     fs.writeFileSync(CONTRIBUTORS_METRICS_FILE, JSON.stringify({ active, updated_at: new Date().toISOString() }, null, 2));
   } catch (_) {}
 }
-
-trackedInterval(persistContributorMetrics, REFRESH_MS);
 
 function selectTaskForContributor(profile) {
   const tier = profile.trust_tier;
@@ -3007,14 +2981,6 @@ just contribute-hive</pre>
   }
 });
 
-// Cleanup expired OAuth states every 5 minutes
-trackedInterval(() => {
-  const now = Date.now();
-  for (const [state, data] of CONTRIBUTOR_OAUTH_STATES) {
-    if (now - data.created > CONTRIBUTOR_OAUTH_STATE_TTL_MS) CONTRIBUTOR_OAUTH_STATES.delete(state);
-  }
-}, 300000);
-
 // Direct API registration (fallback for headless/CLI use)
 app.post('/api/contribute/register', (req, res) => {
   const { github_username } = req.body;
@@ -3051,7 +3017,7 @@ app.get('/api/contribute/status', (_req, res) => {
 });
 
 // ── Hive Federation: Project onboarding & discovery ─────────────────────────
-const HIVE_REGISTRY_DIR = '/etc/hive/federation';
+const HIVE_REGISTRY_DIR = process.env.HIVE_FEDERATION_DIR || '/etc/hive/federation';
 const HIVE_REGISTRY_FILE = path.join(HIVE_REGISTRY_DIR, 'registry.json');
 
 function loadHiveRegistry() {
@@ -3236,207 +3202,291 @@ app.get('/api-docs', (_req, res) => {
 });
 
 // WebSocket server for contributor agents
-const server = app.listen(PORT, BIND_HOST, () => {
-  console.log(`🐝 Hive Dashboard running at http://${BIND_HOST}:${PORT}`);
-});
+// Split out of the module body (#28150) so a test can attach the real
+// contributor WebSocket surface to its own ephemeral HTTP server.
+function attachContributeWebSocket(server) {
+  const wss = new WebSocketServer({ server, path: '/contribute' });
 
-const wss = new WebSocketServer({ server, path: '/contribute' });
+  wss.on('connection', (ws) => {
+    let contributorProfile = null;
+    let connState = null;
+    const connId = `ws-${++contributorSeq}`;
 
-wss.on('connection', (ws) => {
-  let contributorProfile = null;
-  let connState = null;
-  const connId = `ws-${++contributorSeq}`;
+    console.log(`[contribute] New connection ${connId}`);
 
-  console.log(`[contribute] New connection ${connId}`);
+    const nonce = crypto.randomBytes(16).toString('hex');
+    ws.send(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce }));
 
-  const nonce = crypto.randomBytes(16).toString('hex');
-  ws.send(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce }));
+    const authTimeout = setTimeout(() => {
+      if (!contributorProfile) {
+        ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Authentication timeout' }));
+        ws.close();
+      }
+    }, 30000);
 
-  const authTimeout = setTimeout(() => {
-    if (!contributorProfile) {
-      ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Authentication timeout' }));
-      ws.close();
-    }
-  }, 30000);
+    let pingInterval = null;
+    let lastPong = Date.now();
+    let tokenRefreshInterval = null;
+    let taskTimeout = null;
 
-  let pingInterval = null;
-  let lastPong = Date.now();
-  let tokenRefreshInterval = null;
-  let taskTimeout = null;
+    ws.on('message', (data) => {
+      let msg;
+      try { msg = JSON.parse(data.toString()); } catch (_) { return; }
 
-  ws.on('message', (data) => {
-    let msg;
-    try { msg = JSON.parse(data.toString()); } catch (_) { return; }
-
-    switch (msg.type) {
-      case 'auth_response': {
-        clearTimeout(authTimeout);
-        const token = msg.registration_token;
-        if (!token) {
-          ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Missing registration token' }));
-          ws.close();
-          return;
-        }
-        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-        const profiles = listContributors();
-        contributorProfile = profiles.find(p => p.registration_token === tokenHash);
-        if (!contributorProfile) {
-          ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }));
-          ws.close();
-          return;
-        }
-        if (contributorProfile.trust_tier === 'revoked') {
-          ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Access has been revoked' }));
-          ws.close();
-          return;
-        }
-
-        connState = {
-          ws,
-          profile: contributorProfile,
-          cliBackend: msg.cli_backend || 'unknown',
-          model: msg.model || '',
-          connectedAt: new Date().toISOString(),
-          currentTask: null,
-          lastTmuxOutput: [],
-        };
-        contributorConnections.set(contributorProfile.contributor_id, connState);
-
-        ws.send(JSON.stringify({
-          type: 'auth_ok',
-          seq: 2,
-          contributor_id: contributorProfile.contributor_id,
-          trust_tier: contributorProfile.trust_tier,
-          permissions: contributorProfile.trust_tier === 'newcomer' ? ['issues:read', 'issues:comment'] : ['issues:read', 'issues:write', 'contents:write', 'pulls:write'],
-        }));
-
-        console.log(`[contribute] Authenticated: ${contributorProfile.github_username} (${contributorProfile.trust_tier}) via ${msg.cli_backend}`);
-
-        pingInterval = setInterval(() => {
-          if (Date.now() - lastPong > CONTRIBUTOR_HEARTBEAT_TIMEOUT_MS) {
-            console.log(`[contribute] Heartbeat timeout for ${contributorProfile.github_username}`);
-            ws.terminate();
+      switch (msg.type) {
+        case 'auth_response': {
+          clearTimeout(authTimeout);
+          const token = msg.registration_token;
+          if (!token) {
+            ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Missing registration token' }));
+            ws.close();
             return;
           }
-          ws.send(JSON.stringify({ type: 'ping', seq: ++contributorSeq }));
-        }, CONTRIBUTOR_HEARTBEAT_MS);
-        break;
-      }
-
-      case 'ready': {
-        if (!contributorProfile || !connState) return;
-        const task = selectTaskForContributor(contributorProfile);
-        if (!task) {
-          console.log(`[contribute] No tasks available for ${contributorProfile.github_username}`);
-          return;
-        }
-        const tokenData = mintScopedToken(contributorProfile.trust_tier);
-        if (!tokenData) {
-          console.log(`[contribute] Failed to mint token for ${contributorProfile.github_username}`);
-          return;
-        }
-
-        let restrictions = { rules: [] };
-        try { restrictions = JSON.parse(fs.readFileSync(CONTRIBUTOR_RESTRICTIONS_FILE, 'utf8')); } catch (_) {}
-
-        connState.currentTask = task;
-        ws.send(JSON.stringify({
-          type: 'task_assign',
-          seq: ++contributorSeq,
-          ...task,
-          github_token: tokenData.token,
-          token_expires_at: tokenData.expires_at,
-          restrictions,
-          contributor_labels: [`contributor/${contributorProfile.github_username}`, `cli/${connState.cliBackend}`],
-        }));
-
-        console.log(`[contribute] Assigned ${task.kind} ${task.repo}#${task.number} to ${contributorProfile.github_username}`);
-
-        if (tokenRefreshInterval) clearInterval(tokenRefreshInterval);
-        tokenRefreshInterval = setInterval(() => {
-          const refreshed = mintScopedToken(contributorProfile.trust_tier);
-          if (refreshed) {
-            ws.send(JSON.stringify({ type: 'token_refresh', seq: ++contributorSeq, task_id: task.task_id, github_token: refreshed.token, token_expires_at: refreshed.expires_at }));
+          const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+          const profiles = listContributors();
+          contributorProfile = profiles.find(p => p.registration_token === tokenHash);
+          if (!contributorProfile) {
+            ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Invalid registration token' }));
+            ws.close();
+            return;
           }
-        }, CONTRIBUTOR_TOKEN_REFRESH_MS);
+          if (contributorProfile.trust_tier === 'revoked') {
+            ws.send(JSON.stringify({ type: 'auth_failed', reason: 'Access has been revoked' }));
+            ws.close();
+            return;
+          }
 
-        if (taskTimeout) clearTimeout(taskTimeout);
-        taskTimeout = setTimeout(() => {
-          if (connState && connState.currentTask && connState.currentTask.task_id === task.task_id) {
-            ws.send(JSON.stringify({ type: 'task_revoke', seq: ++contributorSeq, task_id: task.task_id, reason: 'timeout' }));
+          connState = {
+            ws,
+            profile: contributorProfile,
+            cliBackend: msg.cli_backend || 'unknown',
+            model: msg.model || '',
+            connectedAt: new Date().toISOString(),
+            currentTask: null,
+            lastTmuxOutput: [],
+          };
+          contributorConnections.set(contributorProfile.contributor_id, connState);
+
+          ws.send(JSON.stringify({
+            type: 'auth_ok',
+            seq: 2,
+            contributor_id: contributorProfile.contributor_id,
+            trust_tier: contributorProfile.trust_tier,
+            permissions: contributorProfile.trust_tier === 'newcomer' ? ['issues:read', 'issues:comment'] : ['issues:read', 'issues:write', 'contents:write', 'pulls:write'],
+          }));
+
+          console.log(`[contribute] Authenticated: ${contributorProfile.github_username} (${contributorProfile.trust_tier}) via ${msg.cli_backend}`);
+
+          pingInterval = setInterval(() => {
+            if (Date.now() - lastPong > CONTRIBUTOR_HEARTBEAT_TIMEOUT_MS) {
+              console.log(`[contribute] Heartbeat timeout for ${contributorProfile.github_username}`);
+              ws.terminate();
+              return;
+            }
+            ws.send(JSON.stringify({ type: 'ping', seq: ++contributorSeq }));
+          }, CONTRIBUTOR_HEARTBEAT_MS);
+          break;
+        }
+
+        case 'ready': {
+          if (!contributorProfile || !connState) return;
+          const task = selectTaskForContributor(contributorProfile);
+          if (!task) {
+            console.log(`[contribute] No tasks available for ${contributorProfile.github_username}`);
+            return;
+          }
+          const tokenData = mintScopedToken(contributorProfile.trust_tier);
+          if (!tokenData) {
+            console.log(`[contribute] Failed to mint token for ${contributorProfile.github_username}`);
+            return;
+          }
+
+          let restrictions = { rules: [] };
+          try { restrictions = JSON.parse(fs.readFileSync(CONTRIBUTOR_RESTRICTIONS_FILE, 'utf8')); } catch (_) {}
+
+          connState.currentTask = task;
+          ws.send(JSON.stringify({
+            type: 'task_assign',
+            seq: ++contributorSeq,
+            ...task,
+            github_token: tokenData.token,
+            token_expires_at: tokenData.expires_at,
+            restrictions,
+            contributor_labels: [`contributor/${contributorProfile.github_username}`, `cli/${connState.cliBackend}`],
+          }));
+
+          console.log(`[contribute] Assigned ${task.kind} ${task.repo}#${task.number} to ${contributorProfile.github_username}`);
+
+          if (tokenRefreshInterval) clearInterval(tokenRefreshInterval);
+          tokenRefreshInterval = setInterval(() => {
+            const refreshed = mintScopedToken(contributorProfile.trust_tier);
+            if (refreshed) {
+              ws.send(JSON.stringify({ type: 'token_refresh', seq: ++contributorSeq, task_id: task.task_id, github_token: refreshed.token, token_expires_at: refreshed.expires_at }));
+            }
+          }, CONTRIBUTOR_TOKEN_REFRESH_MS);
+
+          if (taskTimeout) clearTimeout(taskTimeout);
+          taskTimeout = setTimeout(() => {
+            if (connState && connState.currentTask && connState.currentTask.task_id === task.task_id) {
+              ws.send(JSON.stringify({ type: 'task_revoke', seq: ++contributorSeq, task_id: task.task_id, reason: 'timeout' }));
+              connState.currentTask = null;
+              console.log(`[contribute] Task timeout for ${contributorProfile.github_username}: ${task.task_id}`);
+            }
+          }, CONTRIBUTOR_TASK_TIMEOUT_MS);
+          break;
+        }
+
+        case 'task_accepted':
+          break;
+
+        case 'task_progress': {
+          if (connState) {
+            connState.lastTmuxOutput = msg.tmux_output || [];
+          }
+          break;
+        }
+
+        case 'task_complete': {
+          if (!contributorProfile || !connState) return;
+          console.log(`[contribute] Task complete by ${contributorProfile.github_username}: ${msg.task_id} — ${msg.result}`);
+          if (connState) {
             connState.currentTask = null;
-            console.log(`[contribute] Task timeout for ${contributorProfile.github_username}: ${task.task_id}`);
+            connState.lastTmuxOutput = msg.tmux_output || [];
           }
-        }, CONTRIBUTOR_TASK_TIMEOUT_MS);
-        break;
-      }
+          if (tokenRefreshInterval) { clearInterval(tokenRefreshInterval); tokenRefreshInterval = null; }
+          if (taskTimeout) { clearTimeout(taskTimeout); taskTimeout = null; }
 
-      case 'task_accepted':
-        break;
-
-      case 'task_progress': {
-        if (connState) {
-          connState.lastTmuxOutput = msg.tmux_output || [];
+          contributorProfile.total_tasks_completed = (contributorProfile.total_tasks_completed || 0) + 1;
+          if (contributorProfile.trust_tier === 'newcomer' && contributorProfile.total_tasks_completed >= CONTRIBUTOR_AUTO_PROMOTE_THRESHOLD) {
+            contributorProfile.trust_tier = 'contributor';
+            console.log(`[contribute] Auto-promoted ${contributorProfile.github_username} to contributor`);
+          }
+          if (contributorProfile.trust_tier === 'contributor' && contributorProfile.total_tasks_completed >= CONTRIBUTOR_TRUSTED_THRESHOLD) {
+            console.log(`[contribute] ${contributorProfile.github_username} eligible for trusted tier (needs maintainer voucher)`);
+          }
+          saveContributor(contributorProfile);
+          break;
         }
-        break;
-      }
 
-      case 'task_complete': {
-        if (!contributorProfile || !connState) return;
-        console.log(`[contribute] Task complete by ${contributorProfile.github_username}: ${msg.task_id} — ${msg.result}`);
-        if (connState) {
-          connState.currentTask = null;
-          connState.lastTmuxOutput = msg.tmux_output || [];
+        case 'task_failed': {
+          if (!contributorProfile || !connState) return;
+          console.log(`[contribute] Task failed by ${contributorProfile.github_username}: ${msg.task_id} — ${msg.reason}`);
+          if (connState) connState.currentTask = null;
+          if (tokenRefreshInterval) { clearInterval(tokenRefreshInterval); tokenRefreshInterval = null; }
+          if (taskTimeout) { clearTimeout(taskTimeout); taskTimeout = null; }
+          contributorProfile.total_tasks_failed = (contributorProfile.total_tasks_failed || 0) + 1;
+          saveContributor(contributorProfile);
+          break;
         }
-        if (tokenRefreshInterval) { clearInterval(tokenRefreshInterval); tokenRefreshInterval = null; }
-        if (taskTimeout) { clearTimeout(taskTimeout); taskTimeout = null; }
 
-        contributorProfile.total_tasks_completed = (contributorProfile.total_tasks_completed || 0) + 1;
-        if (contributorProfile.trust_tier === 'newcomer' && contributorProfile.total_tasks_completed >= CONTRIBUTOR_AUTO_PROMOTE_THRESHOLD) {
-          contributorProfile.trust_tier = 'contributor';
-          console.log(`[contribute] Auto-promoted ${contributorProfile.github_username} to contributor`);
-        }
-        if (contributorProfile.trust_tier === 'contributor' && contributorProfile.total_tasks_completed >= CONTRIBUTOR_TRUSTED_THRESHOLD) {
-          console.log(`[contribute] ${contributorProfile.github_username} eligible for trusted tier (needs maintainer voucher)`);
-        }
-        saveContributor(contributorProfile);
-        break;
+        case 'pong':
+          lastPong = Date.now();
+          break;
+
+        case 'ping':
+          ws.send(JSON.stringify({ type: 'pong', seq: msg.seq }));
+          break;
       }
+    });
 
-      case 'task_failed': {
-        if (!contributorProfile || !connState) return;
-        console.log(`[contribute] Task failed by ${contributorProfile.github_username}: ${msg.task_id} — ${msg.reason}`);
-        if (connState) connState.currentTask = null;
-        if (tokenRefreshInterval) { clearInterval(tokenRefreshInterval); tokenRefreshInterval = null; }
-        if (taskTimeout) { clearTimeout(taskTimeout); taskTimeout = null; }
-        contributorProfile.total_tasks_failed = (contributorProfile.total_tasks_failed || 0) + 1;
-        saveContributor(contributorProfile);
-        break;
+    ws.on('close', () => {
+      clearTimeout(authTimeout);
+      if (pingInterval) clearInterval(pingInterval);
+      if (tokenRefreshInterval) clearInterval(tokenRefreshInterval);
+      if (taskTimeout) clearTimeout(taskTimeout);
+      if (contributorProfile) {
+        contributorConnections.delete(contributorProfile.contributor_id);
+        console.log(`[contribute] Disconnected: ${contributorProfile.github_username}`);
       }
+      persistContributorMetrics();
+    });
 
-      case 'pong':
-        lastPong = Date.now();
-        break;
+    ws.on('error', (err) => {
+      console.error(`[contribute] WebSocket error for ${connId}:`, err.message);
+    });
+  });
 
-      case 'ping':
-        ws.send(JSON.stringify({ type: 'pong', seq: msg.seq }));
-        break;
+  return wss;
+}
+
+// ── Startup (runs only when executed directly) ─────────────────────────────
+// Everything that makes this a long-running server — collector spawns,
+// refresh intervals, signal handlers, listening — lives here so that
+// requiring this module from a test builds the app without side effects
+// (#28150). `node server.js` (bin/hive.sh, bin/hive-deploy.sh) behaves
+// exactly as before.
+function startBackgroundWorkers() {
+  trackedInterval(reloadIssueToMerge, ISSUE_TO_MERGE_REFRESH_MS);
+
+  trackedInterval(() => {
+    try { actionableCache = JSON.parse(fs.readFileSync(ACTIONABLE_FILE, 'utf8')); } catch (_) {}
+    try { mergeEligibleCache = JSON.parse(fs.readFileSync(MERGE_ELIGIBLE_FILE, 'utf8')); } catch (_) {}
+  }, ACTIONABLE_REFRESH_MS);
+
+  fetchGhRateLimits();
+  trackedInterval(fetchGhRateLimits, GH_RATE_REFRESH_MS);
+
+  detectGhIdentity();
+  checkGhAuth();
+  trackedInterval(checkGhAuth, GH_AUTH_CHECK_MS);
+
+  fetchHealthChecks();
+  trackedInterval(fetchHealthChecks, 300000);  // every 5 min (REST API)
+
+  fetchTokens();
+  trackedInterval(fetchTokens, TOKEN_REFRESH_MS);
+
+  fetchAgentMetrics();
+  trackedInterval(fetchAgentMetrics, 300000);  // every 5 min (REST API)
+
+  fetchGitHubCache();
+  trackedInterval(fetchGitHubCache, API_COLLECTOR_INTERVAL_MS);
+
+  fetchSummaries();
+  trackedInterval(fetchSummaries, REFRESH_MS);
+
+  fetchActivity();
+  trackedInterval(fetchActivity, REFRESH_MS);
+
+  // Persist history every 15 min, plus once shortly after the first fetch
+  trackedInterval(persistSnapshot, PERSIST_INTERVAL_MS);
+  setTimeout(persistSnapshot, 10000);
+
+  // Background refresh loop — fast (agents only, no GH API calls)
+  trackedInterval(fetchStatus, REFRESH_MS);
+  fetchStatus();
+
+  trackedInterval(fetchRepoStatus, REPO_REFRESH_MS);
+  fetchRepoStatus();
+
+  refreshGitVersion();
+  trackedInterval(refreshGitVersion, GIT_VERSION_REFRESH_MS);
+
+  trackedInterval(persistContributorMetrics, REFRESH_MS);
+
+  // Cleanup expired OAuth states every 5 minutes
+  trackedInterval(() => {
+    const now = Date.now();
+    for (const [state, data] of CONTRIBUTOR_OAUTH_STATES) {
+      if (now - data.created > CONTRIBUTOR_OAUTH_STATE_TTL_MS) CONTRIBUTOR_OAUTH_STATES.delete(state);
     }
-  });
+  }, 300000);
 
-  ws.on('close', () => {
-    clearTimeout(authTimeout);
-    if (pingInterval) clearInterval(pingInterval);
-    if (tokenRefreshInterval) clearInterval(tokenRefreshInterval);
-    if (taskTimeout) clearTimeout(taskTimeout);
-    if (contributorProfile) {
-      contributorConnections.delete(contributorProfile.contributor_id);
-      console.log(`[contribute] Disconnected: ${contributorProfile.github_username}`);
-    }
-    persistContributorMetrics();
-  });
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
 
-  ws.on('error', (err) => {
-    console.error(`[contribute] WebSocket error for ${connId}:`, err.message);
+function startContributeServer() {
+  const server = app.listen(PORT, BIND_HOST, () => {
+    console.log(`🐝 Hive Dashboard running at http://${BIND_HOST}:${PORT}`);
   });
-});
+  attachContributeWebSocket(server);
+  return server;
+}
+
+if (IS_MAIN_MODULE) {
+  startBackgroundWorkers();
+  startContributeServer();
+}
+
+module.exports = { app, attachContributeWebSocket };

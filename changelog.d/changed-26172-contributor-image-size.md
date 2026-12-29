@@ -1,1 +1,0 @@
-- The `hive-contributor` image no longer carries a second copy of the Kilo and Copilot binaries or leftover install caches, and its CLIs are layered by how often they are released, so an update after a CLI version bump re-downloads much less of the image (hivecommons/hive#26172).

@@ -42,9 +42,10 @@ const (
 // to change, is returned as is.
 func SanitizeJSON(body []byte, keys Keys) ([]byte, Stats) { return cruxprose.SanitizeJSON(body, keys) }
 
-// StripAIAttribution removes Co-authored-by trailers naming an AI tool and
-// "Generated with <AI tool>" lines from s, keeping human co-authors and every
-// Signed-off-by (hivecommons/hive#20620). It reports how many lines it removed.
+// StripAIAttribution removes Co-authored-by, Assisted-by and Generated-by
+// trailers naming an AI tool, and lines that are only a footer crediting one
+// ("Generated with", "Made with" and the like), from s, keeping human
+// co-authors and every Signed-off-by (hivecommons/hive#20620). It reports how many lines it removed.
 func StripAIAttribution(s string) (string, int) { return cruxprose.StripAIAttribution(s) }
 
 // AIAttributionLines returns the lines StripAIAttribution would remove from
@@ -63,8 +64,8 @@ func AISignoffLines(s string) []string { return cruxprose.AISignoffLines(s) }
 // reports how many it removed. Only for a message that keeps another sign-off.
 func StripAISignoffs(s string) (string, int) { return cruxprose.StripAISignoffs(s) }
 
-// IsAIAttributionLine reports whether line is a Co-authored-by trailer
-// naming an AI tool or a "Generated with <AI tool>" footer: the exact
+// IsAIAttributionLine reports whether line is a Co-authored-by, Assisted-by or
+// Generated-by trailer naming an AI tool, or a footer crediting one: the exact
 // per-line predicate StripAIAttribution applies, for callers that need the
 // verdict on one line without building a synthetic document around it.
 func IsAIAttributionLine(line string) bool { return cruxprose.IsAIAttributionLine(line) }

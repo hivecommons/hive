@@ -5,7 +5,8 @@
 # (contributor-commit-msg.sh), the relay's lent push (fix-push.js) and the
 # pull request check (src/scripts/check-squash-signoff-attribution.sh) all
 # read it from here. The Go copy is src/crux/prosefilter/attribution.go; a
-# test there (TestShellAITrailerListMatchesGo) fails when the two disagree.
+# test there (TestShellAITrailerTwinIsExhaustive) compares every list and
+# fails when the two disagree.
 #
 # Two kinds of line, with different rules:
 #   - signoff: a Signed-off-by naming a tool or a model. Always matched. A
@@ -74,6 +75,8 @@ AI_TRAILER_CREDIT_RE='^(co-?authored|assisted|generated)[- ]by[[:space:]]*:(.*)$
 
 # A "Generated with <tool>" footer: the whole line, with or without a leading
 # emoji, a Markdown link or "This commit was". A quoted line is not one.
+# Groups read by ai_trailer_line_kind: 5 is the verb, 7 what follows "with".
+# A group added before either one shifts both.
 AI_TRAILER_FOOTER_RE='^[^[:alnum:]`">]*((this|the)[[:space:]]+(commit|change|patch|code|message|pr|pull[[:space:]]+request)[[:space:]]+(was|is)[[:space:]]+)?(generated|created|made|written|built|authored)[[:space:]]+(with|by|using|via)[[:space:]]+(.*)$'
 
 # The switch the hub's own filters read (src/docs/outbound-prose.md): on
