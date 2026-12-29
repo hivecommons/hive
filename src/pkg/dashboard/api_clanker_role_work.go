@@ -167,6 +167,10 @@ type clankerLaneClaim struct {
 	// (bindClaimHead). A turn released without a head is counted against it
 	// (clanker_lane_no_progress.go). Empty for an issue.
 	HeadSHA string `json:"head_sha,omitempty"`
+	// ReviewHeadSHA is the head a review claim was taken at, so a renewal can
+	// tell that a new commit replaced it. It is kept apart from HeadSHA, which
+	// makes a turn count against the no-progress cap: a review never does.
+	ReviewHeadSHA string `json:"review_head_sha,omitempty"`
 }
 
 // clankerRoleWorkItem is one offerable item on a role's lane, carrying the
