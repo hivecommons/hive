@@ -200,6 +200,7 @@ var outboundSites = map[string]outboundSite{
 	"meetllm.completeAnthropic":                          machine(reasonModelPrompt),
 	"openbao.(*Provider).raw":                            machine(reasonPlatform),
 	"openrouter.ExchangeCode":                            machine(reasonAuth),
+	"proxy.(*GitHubProxy).getPRAuthorGraphQL":            machine(reasonStateOnly), // pinned Crux still sends; remove once it carries hivecommons/hive#27869
 	"proxy.(*GitHubProxy).handleInferenceRequest":        machine(reasonModelPrompt),
 	"proxy.(*GitHubProxy).inferenceTranslatorHandlerFor": machine(reasonModelPrompt),
 	"proxy.(*GitHubProxy).retryInferenceOnAuthFailure":   machine(reasonModelPrompt),
