@@ -15,6 +15,10 @@
     // sections (RFC #22969 section 6). Reduced motion skips the highlight;
     // the toast always fires.
     var EXPERIENCE_LEVELUP_MS = 4000;
+    // The hive, level and tier of the last visit (js/experience-boot.js reads
+    // the same key before the first paint).
+    var EXPERIENCE_LAST_KEY = 'hive.dashboard.experienceLast';
+    var EXPERIENCE_LAST_VERSION = 1;
     var _experienceMatrix = null;
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
@@ -272,12 +276,40 @@
       }
       if (level !== previous) hiveExperienceStorageSet(key, String(level));
     }
+    // What the last status frame of the last visit resolved to. Until the
+    // first frame of this visit arrives the page knows neither the hive nor
+    // its level, and used to fall back to level 1 and the beginner view: on a
+    // hive that takes half a minute to answer, an owner at level 6 looked at
+    // a beginner page for that long (hivecommons/hive#27779). js/experience-boot.js
+    // puts the same answer on the document before the first paint.
+    function hiveExperienceRemembered() {
+      var last = typeof hivePrefs !== 'undefined' ? hivePrefs.get(EXPERIENCE_LAST_KEY, null) : null;
+      if (!last || typeof last !== 'object' || last.v !== EXPERIENCE_LAST_VERSION || !last.hiveId) return null;
+      return { hiveId: String(last.hiveId), level: hiveExperienceClampLevel(last.level), tier: hiveExperienceNormalizeTier(last.tier) };
+    }
+    function hiveExperienceRemember(hiveID, level, tier) {
+      if (!hiveID || typeof hivePrefs === 'undefined') return;
+      var last = hivePrefs.get(EXPERIENCE_LAST_KEY, null);
+      if (last && last.v === EXPERIENCE_LAST_VERSION && last.hiveId === hiveID && last.level === level && last.tier === tier) return;
+      hivePrefs.set(EXPERIENCE_LAST_KEY, { v: EXPERIENCE_LAST_VERSION, hiveId: hiveID, level: level, tier: tier });
+    }
+    // Pure: the hive, level and tier to apply. A frame that names the hive
+    // and its level is the truth; before one arrives, the last visit's
+    // answer stands in. remembered is hiveExperienceRemembered()'s answer.
+    function hiveExperienceResolveNow(source, remembered, tierOf) {
+      var hiveID = hiveExperienceHiveID(source);
+      var known = !!(hiveID && source && source.acmmLevel);
+      if (!known && remembered) return { hiveID: remembered.hiveId, level: remembered.level, tier: tierOf(remembered.hiveId), known: false };
+      return { hiveID: hiveID, level: hiveExperienceLevel(source), tier: tierOf(hiveID), known: known };
+    }
     function hiveApplyExperienceLayer(status) {
       if (status) _experienceLastStatus = status;
       var source = _experienceLastStatus || window._lastStatus || {};
-      var level = hiveExperienceLevel(source);
-      var hiveID = hiveExperienceHiveID(source);
-      var tier = hiveExperiencePersistedTier(hiveID);
+      var now = hiveExperienceResolveNow(source, hiveExperienceRemembered(), hiveExperiencePersistedTier);
+      var level = now.level;
+      var hiveID = now.hiveID;
+      var tier = now.tier;
+      if (now.known) hiveExperienceRemember(hiveID, level, tier);
       var layer = hiveExperienceResolve(level, tier);
       hiveExperienceApplyClasses(level, tier);
       hiveExperienceApplySections(layer, level);
@@ -341,3 +373,6 @@
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
+    // The tier class this page starts from is applied before any markup is
+    // parsed, beside the skins pre-paint step (js/experience-boot.js); the
+    // first status frame re-resolves it here together with the level.

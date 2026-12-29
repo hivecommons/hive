@@ -28,6 +28,7 @@ type trainPullRequestPatch struct {
 	MaxBuilds  *int     `json:"max_builds"`
 	ProofTTL   *string  `json:"proof_ttl"`
 	CheckEvery *string  `json:"check_every"`
+	MemberWait *string  `json:"member_wait"`
 }
 
 // updateTrainPullRequestSettings applies patch to the live settings and
@@ -57,6 +58,7 @@ func (s *Server) updateTrainPullRequestSettings(patch *trainPullRequestPatch, qu
 	}{
 		{"proof_ttl", patch.ProofTTL, &next.ProofTTL},
 		{"check_every", patch.CheckEvery, &next.CheckEvery},
+		{"member_wait", patch.MemberWait, &next.MemberWait},
 	} {
 		if d.value == nil {
 			continue
@@ -153,6 +155,7 @@ func autoMergeTrainPullRequestResponse(t config.TrainPullRequestAutoMergeConfig)
 		"max_builds":  t.EffectiveMaxBuilds(),
 		"proof_ttl":   t.EffectiveProofTTL().String(),
 		"check_every": t.EffectiveCheckEvery().String(),
+		"member_wait": t.EffectiveMemberWait().String(),
 	}
 }
 
@@ -171,6 +174,7 @@ func changedTrainPullRequestKeys(prev, next config.TrainPullRequestAutoMergeConf
 		{"max_builds", prev.EffectiveMaxBuilds() == next.EffectiveMaxBuilds()},
 		{"proof_ttl", prev.EffectiveProofTTL() == next.EffectiveProofTTL()},
 		{"check_every", prev.EffectiveCheckEvery() == next.EffectiveCheckEvery()},
+		{"member_wait", prev.EffectiveMemberWait() == next.EffectiveMemberWait()},
 	} {
 		if !k.same {
 			changed = append(changed, k.name)

@@ -105,6 +105,47 @@ func TestSharedCIClustersFindsCheckFailingAcrossPRs(t *testing.T) {
 	}
 }
 
+// A check red on the base branch is a shared failure on the base's own
+// evidence (hivecommons/hive#27774): one pull request is enough, below
+// min_prs and without signature agreement, while a check red on one pull
+// request off the base is that pull request's own.
+func TestSharedCIClustersKeepsABaseRedCheckBelowTheThreshold(t *testing.T) {
+	baseRed := zizmorPR(642, false)
+	baseRed.BaseRedChecks = []string{"zizmor"}
+	got := SharedCIClusters([]PullRequest{baseRed}, nil, nil, 3)
+	if len(got) != 1 || got[0].Check != "zizmor" || !got[0].BaseRed || got[0].Main != nil {
+		t.Fatalf("clusters = %+v, want the one base-red zizmor cluster", got)
+	}
+	if len(got[0].PRs) != 1 || got[0].PRs[0] != 642 {
+		t.Fatalf("PRs = %v, want only #642", got[0].PRs)
+	}
+	body := RenderSharedCIIssueBody(got[0])
+	for _, want := range []string{"`zizmor` check is red on the base branch", "1 open pull request", "#642", "base branch is red too"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if span, bad := bodyPlaceholder(body); bad {
+		t.Fatalf("body trips the issue template guard on %q", span)
+	}
+
+	// The same single PR red off the base is not a cluster.
+	if got := SharedCIClusters([]PullRequest{zizmorPR(642, false)}, nil, nil, 3); len(got) != 0 {
+		t.Fatalf("a single PR red off the base: clusters = %+v", got)
+	}
+
+	// min_prs PRs failing the check on different errors, the check red on the
+	// base: still one incident, exactly as a red-main fact is.
+	shards := []PullRequest{
+		{Repo: "widget", Number: 1, CIStatus: "failure", FailingChecks: []string{"coverage"}, BaseRedChecks: []string{"coverage"}, CIFailureExcerpt: "coverage: Failing shard(s): test-rest."},
+		{Repo: "widget", Number: 2, CIStatus: "failure", FailingChecks: []string{"coverage"}, BaseRedChecks: []string{"coverage"}, CIFailureExcerpt: "coverage: Failing shard(s): test-sliced."},
+		{Repo: "widget", Number: 3, CIStatus: "failure", FailingChecks: []string{"coverage"}, BaseRedChecks: []string{"coverage"}, CIFailureExcerpt: "coverage: Failing shard(s): test-other."},
+	}
+	if got := SharedCIClusters(shards, nil, nil, 3); len(got) != 1 || !got[0].BaseRed {
+		t.Fatalf("a base-red cluster needs no signature agreement: %+v", got)
+	}
+}
+
 func TestSharedCIClustersRequiresOneFailureSignature(t *testing.T) {
 	pr := func(number int, excerpt string) PullRequest {
 		return PullRequest{
@@ -210,6 +251,16 @@ func TestSharedCIClustersTellsTwoErrorsInOneCheckApart(t *testing.T) {
 	got = SharedCIClusters([]PullRequest{build[0], build[1], noSig}, nil, nil, 3)
 	if len(got) != 1 || len(got[0].PRs) != 3 || got[0].PRs[2] != 7 {
 		t.Fatalf("a head with no signature counts with the dominant group: %+v", got)
+	}
+
+	// The check is red on the base branch too: that is the check's incident,
+	// not one error's, so both errors' pull requests are listed and no
+	// signature is recorded, even under the threshold.
+	baseRed := build[0]
+	baseRed.BaseRedChecks = []string{"docker"}
+	got = SharedCIClusters([]PullRequest{baseRed, publish[0]}, nil, nil, 3)
+	if len(got) != 1 || !got[0].BaseRed || got[0].Signature != "" || len(got[0].PRs) != 2 || len(got[0].Excerpt) != 2 {
+		t.Fatalf("a base-red check lists every pull request failing it: %+v", got)
 	}
 }
 
@@ -337,6 +388,76 @@ func TestSweepSharedCIIssuesFilesOnceThenUpdatesOwnIssue(t *testing.T) {
 	if len(s.created) != 1 || len(s.edits) != 1 {
 		t.Fatalf("foreign incident: creates=%d edits=%d", len(s.created), len(s.edits))
 	}
+}
+
+// One pull request red only on a base-red check files one tracker after the
+// settle time, lists it, and files nothing on a second pass; the same check
+// already tracked by the threshold or red-main path gets no second tracker
+// (hivecommons/hive#27774).
+func TestSweepSharedCIIssuesFilesOneTrackerForASingleBaseRedPR(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	tracker := NewSharedCIIssueTracker()
+	t0 := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	pr := zizmorPR(594, true)
+	pr.BaseRedChecks = []string{"zizmor"}
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{pr}
+	var events []SharedCIIssueEvent
+	pass := func(at time.Time) {
+		t.Helper()
+		if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{
+			Tracker: tracker, Now: func() time.Time { return at },
+			Audit: func(ev SharedCIIssueEvent) { events = append(events, ev) },
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pass(t0)
+	if len(s.created) != 0 {
+		t.Fatalf("filed on first sight, before the cluster settled: %+v", s.created)
+	}
+	pass(t0.Add(sharedCIIssueSettle + time.Minute))
+	if len(s.created) != 1 {
+		t.Fatalf("creates = %d, want 1", len(s.created))
+	}
+	if title := s.created[0]["title"]; title != "[shared-ci] zizmor failing across acme/widget" {
+		t.Fatalf("title = %v", title)
+	}
+	body, _ := s.created[0]["body"].(string)
+	if !strings.Contains(body, "#594") || !strings.Contains(body, "red on the base branch") {
+		t.Fatalf("body must list the pull request and say the base is red:\n%s", body)
+	}
+	if len(events) != 1 || events[0].Action != "filed" || events[0].Issue != 77 || !sharedCIIssueEventLists(events[0], 594) {
+		t.Fatalf("events = %+v", events)
+	}
+
+	// GitHub now lists the tracker: a second pass files nothing and, on the
+	// same failure, edits nothing — the dedup the threshold and red-main
+	// paths rely on covers the base-red path too.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": body, "user": map[string]any{"login": "hive-bot"}}}
+	s.mu.Unlock()
+	pass(t0.Add(time.Hour))
+	if len(s.created) != 1 || len(s.edits) != 0 {
+		t.Fatalf("second pass: creates=%d edits=%d, want no new tracker and no edit", len(s.created), len(s.edits))
+	}
+	if len(events) != 1 {
+		t.Fatalf("events = %+v, want still the one filing", events)
+	}
+}
+
+// sharedCIIssueEventLists reports whether ev lists pull request n.
+func sharedCIIssueEventLists(ev SharedCIIssueEvent, n int) bool {
+	for _, pr := range ev.PRs {
+		if pr == n {
+			return true
+		}
+	}
+	return false
 }
 
 // A recently closed incident for the same check holds a new filing back; a

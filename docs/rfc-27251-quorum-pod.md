@@ -232,6 +232,17 @@ outdated policy returns exactly that for a rule-breaking `hive-quorum-*` Job;
 built the same way, the Quorum probe would pass against it and the failure
 would appear only at the real create.
 
+The review of the admission slice recorded three tightenings, landed before the
+mode is enabled anywhere, each with its own probe: the Jobs policy pins a
+Quorum Job's image to the one the namespace annotation
+`hivecommons.dev/sandbox-job-quorum-image` names (hive's own image, as an exact
+reference or `<repository>@*`, so the pinned command cannot run another
+image's bundle), requires the hardened security context hive's manifest sends
+(`RuntimeDefault` seccomp on pod and container, non-root, read-only root
+filesystem, every capability dropped, no privilege escalation), and admits
+only the fixed list of `QUORUM_*` names hive passes (`quorumPodEnvNames` plus
+the ones hive sets itself), not any `QUORUM_*` name.
+
 ## Open questions, with recommendations
 
 ### 1. Is a long-lived Job the right object?

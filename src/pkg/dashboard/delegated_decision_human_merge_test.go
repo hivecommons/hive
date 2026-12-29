@@ -145,7 +145,7 @@ func TestDelegatedHumanMergeDecisionPersonAuthoredNeverAdopts(t *testing.T) {
 	}{
 		{name: "owner conflicting returns to author", mutate: func(in *delegatedecision.Input) { in.OwnerAuthor = true; in.Conflicting = true },
 			wantRule: delegatedecision.RuleReturnToAuthor, wantNote: "hive decided: return to author · the branch conflicts with the base and needs a rebase",
-			wantText: "@clubanderson: rebase onto the base branch on #15157; then it merges"},
+			wantText: "clubanderson: rebase onto the base branch on #15157; then it merges"},
 		{name: "author/human red CI returns to author", mutate: func(in *delegatedecision.Input) { in.HumanAuthor = true; in.CIGreen = false },
 			wantRule: delegatedecision.RuleReturnToAuthor, wantNote: "hive decided: return to author · CI is not green on its head",
 			wantText: "make CI green"},

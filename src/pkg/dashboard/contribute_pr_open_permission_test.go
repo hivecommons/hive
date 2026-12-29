@@ -69,9 +69,12 @@ func TestAskPROpenPermission_RefusedWhenLedgerClaimNotHeld(t *testing.T) {
 	if allowed || !strings.Contains(reason, "someoneelse") {
 		t.Fatalf("another holder's claim granted: allowed=%v reason=%q", allowed, reason)
 	}
-	// With the claim gone from the ledger (released or lapsed), the ask is
-	// refused too: the worker's assignment alone is not permission while the
-	// ranked ledger is on and holds no live claim on the issue.
+	if grant := hub.prOpenGrantFor("myorg/repo1", 7); grant != nil {
+		t.Fatalf("a refused ask recorded a grant: %+v", grant)
+	}
+	// With no claim in the ledger and the task still this worker's, the claim
+	// is recorded for it again: finished work is not stranded on a lapse
+	// (hivecommons/hive#27695).
 	if _, _, err := l.Release("myorg/repo1", 7, "someoneelse", claims.KindContributor, "task failed"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +82,11 @@ func TestAskPROpenPermission_RefusedWhenLedgerClaimNotHeld(t *testing.T) {
 		t.Fatal("claim still live after release")
 	}
 	allowed, reason = hub.askPROpenPermission(worker, "myorg/repo1", 7, time.Now())
-	if allowed || !strings.Contains(reason, "no live hive claim") {
-		t.Fatalf("an issue with no live ledger claim granted: allowed=%v reason=%q", allowed, reason)
+	if !allowed {
+		t.Fatalf("the worker that still holds the task was refused: %q", reason)
 	}
-	if grant := hub.prOpenGrantFor("myorg/repo1", 7); grant != nil {
-		t.Fatalf("a refused ask recorded a grant: %+v", grant)
+	if c, ok := l.Lookup("myorg/repo1", 7); !ok || c.Holder != "w1" {
+		t.Fatalf("claim = %+v held = %v, want it back with w1", c, ok)
 	}
 }
 

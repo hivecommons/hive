@@ -2349,17 +2349,17 @@ BASHRC
             echo "[entrypoint] ERROR: could not create group ${QUORUM_GROUP} (${groupadd_err}); Quorum cannot run as its own user"
           fi
         fi
-        # Runtime dir: dev-owned, Quorum group, setgid, group rwx, world
-        # closed. dev writes the secrets as owner; setgid gives them the
-        # Quorum group; the Go supervisor refuses to write into a directory
-        # that lost this shape (it cannot restore the group itself).
-        mkdir -p /var/run/hive/quorum /var/run/hive/quorum-home
-        chown "dev:${QUORUM_GROUP}" /var/run/hive/quorum 2>/dev/null || true
-        chmod 2770 /var/run/hive/quorum 2>/dev/null || true
+        # Runtime dir: dev-owned, setgid Quorum group, world closed, so the
+        # secrets dev writes carry that group; the Go supervisor refuses a
+        # directory that lost this shape. NOT under /var/run/hive: the ttyd
+        # socket keeps that 0700 dev, so Quorum could not reach it (#27808).
+        mkdir -p /var/run/hive-quorum /var/run/hive-quorum-home
+        chown "dev:${QUORUM_GROUP}" /var/run/hive-quorum 2>/dev/null || true
+        chmod 2770 /var/run/hive-quorum 2>/dev/null || true
         # HOME for the child: the Quorum user's alone (su-exec resets HOME
         # from passwd, so hive passes this one explicitly).
-        chown "hive-${QUORUM_IDENTITY}:${QUORUM_GROUP}" /var/run/hive/quorum-home 2>/dev/null || true
-        chmod 0700 /var/run/hive/quorum-home 2>/dev/null || true
+        chown "hive-${QUORUM_IDENTITY}:${QUORUM_GROUP}" /var/run/hive-quorum-home 2>/dev/null || true
+        chmod 0700 /var/run/hive-quorum-home 2>/dev/null || true
         echo "[entrypoint] Quorum user: hive-${QUORUM_IDENTITY} (UID ${QUORUM_UID}, group ${QUORUM_GROUP})"
       fi
     fi

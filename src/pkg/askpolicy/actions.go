@@ -128,7 +128,7 @@ var CommentCommands = []string{"/hive approve", "/hive decision <option>", "/hiv
 // name, besides a progress count in CI and Review ("53/78"). A row that needs
 // nothing from the owner gives him nothing to read: no clock time, no name,
 // no reason. What a row waits for is one sentence on the hover, Outcome.Line.
-var ChevronWords = []string{"hold", "blocked", "passed", "stuck"}
+var ChevronWords = []string{"hold", "blocked", "passed", "stuck", "checking", "waiting", "releasing"}
 
 // ChevronStages is every stage name a chevron may read. "PR waiting" and
 // "Review waiting" are not stages: a pull request not yet in CI or review is

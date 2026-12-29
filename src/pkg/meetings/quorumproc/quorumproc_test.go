@@ -772,8 +772,8 @@ func TestExecUserRejectsUnprovisionedRuntimeDir(t *testing.T) {
 }
 
 func TestQuorumRunAsWrapsWithSuExecHomeAndUmask(t *testing.T) {
-	got := quorumRunAs([]string{"node", "/quorum.mjs", "serve"}, "hive-hive-quorum:hive-hive-quorum", "/var/run/hive/quorum-home")
-	want := []string{"su-exec", "hive-hive-quorum:hive-hive-quorum", "env", "HOME=/var/run/hive/quorum-home",
+	got := quorumRunAs([]string{"node", "/quorum.mjs", "serve"}, "hive-hive-quorum:hive-hive-quorum", "/var/run/hive-quorum-home")
+	want := []string{"su-exec", "hive-hive-quorum:hive-hive-quorum", "env", "HOME=/var/run/hive-quorum-home",
 		"sh", "-c", `umask 077 && exec "$@"`, "sh", "node", "/quorum.mjs", "serve"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)

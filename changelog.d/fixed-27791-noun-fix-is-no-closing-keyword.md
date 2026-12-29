@@ -1,0 +1,1 @@
+- A pull request that uses "fix" as a noun ("the re-run after the fix are #12") no longer counts as closing the issue named after it. Such an issue was kept from workers as "Merged PR covers it" although nothing had been done, and its sub-issues were handed out one by one instead of together (hivecommons/hive#27791).

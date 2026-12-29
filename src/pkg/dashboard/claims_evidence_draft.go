@@ -50,3 +50,21 @@ func (h *ContributeWSHub) draftCommitAt(ctx context.Context, c claims.Claim) (ti
 	}
 	return commit.GetCommit().GetCommitter().GetDate().Time, nil
 }
+
+// branchPushAt is when the holder of c last pushed a branch whose name carries
+// the issue's number, after since and since the claim, or the zero time. A
+// push to a branch with no pull request leaves no event on the issue, so a
+// worker that pushed and still tests looked idle and lost its claim
+// (hivecommons/hive#27695). A relay may push with a token of the hive's App,
+// so for a worker that login counts too; for a person only their own does.
+func (h *ContributeWSHub) branchPushAt(ctx context.Context, c claims.Claim, since time.Time) (time.Time, error) {
+	if (c.Kind != claims.KindContributor && c.Kind != claims.KindHuman) || c.Holder == "" ||
+		h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return time.Time{}, nil
+	}
+	if c.ClaimedAt.After(since) {
+		since = c.ClaimedAt
+	}
+	push, err := h.server.deps.GHClient.NewestIssueBranchPush(ctx, c.Repo, c.Issue, c.Holder, c.Kind == claims.KindContributor, since)
+	return push.At, err
+}

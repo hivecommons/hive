@@ -346,7 +346,8 @@ func delegatedDirectionStuckWhy(in delegatedecision.Input, req delegatedDecision
 }
 
 // delegatedDirectionLane names who carries a direction on in, and whether any
-// agent does at all.
+// agent does at all. A login is written without its at sign: the name says who
+// was asked and must not notify them again (hivecommons/hive#27736).
 func delegatedDirectionLane(in delegatedecision.Input) (lane string, reached bool) {
 	if !delegatedDirectionLaneReached(in) {
 		return "", false
@@ -357,13 +358,13 @@ func delegatedDirectionLane(in delegatedecision.Input) (lane string, reached boo
 	for _, l := range in.Labels {
 		if strings.EqualFold(strings.TrimSpace(l), "author/clanker") {
 			if a := strings.TrimSpace(in.Author); a != "" {
-				return "@" + a + "'s clanker", true
+				return strings.TrimPrefix(a, "@") + "'s clanker", true
 			}
 			return "the author's clanker", true
 		}
 	}
 	if a := strings.TrimSpace(in.Author); a != "" {
-		return "@" + a, true
+		return strings.TrimPrefix(a, "@"), true
 	}
 	return "the author lane", true
 }

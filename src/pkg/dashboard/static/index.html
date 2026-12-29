@@ -1657,7 +1657,6 @@
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
-    .ham-seg.active.ham-simple-stuck { color: var(--status-attention); }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -3331,8 +3330,7 @@
     .prt-sla-table td[data-sla-state="breach"] { color: var(--red); }
     .prt-sla-stale-list { display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-xs); margin-bottom: var(--sp-2); }
     .prt-sla-stale-list a { color: var(--red); font-weight: 600; }
-    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2);
-      max-height: 420px; overflow-y: auto; }
+    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
     .lc-journey { font-size: 0.78rem; border-radius: var(--r); background: var(--bg); border: 1px solid var(--border); overflow: hidden; flex-shrink: 0; }
     .lc-journey-summary { display: grid; grid-template-columns: minmax(170px, 0.9fr) minmax(220px, 2fr) minmax(120px, 0.7fr); align-items: center; gap: var(--sp-4); width: 100%; padding: 7px 8px; cursor: pointer; }
     .lc-journey-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -3562,8 +3560,7 @@
     .repo-pills.repo-pills-issues-only, .repo-pills.repo-pills-prs-only { grid-template-columns: minmax(0, 1fr); }
     .repo-pills-issues-only .repo-pill-col-prs, .repo-pills-prs-only .repo-pill-col-issues { display: none; }
     .repo-pills-issues-only .repo-pill-col-issues, .repo-pills-prs-only .repo-pill-col-prs { grid-column: 1 / -1; }
-    .repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; overflow-y: auto; max-height: min(42rem, 62vh); padding-right: var(--sp-1); scrollbar-gutter: stable; overscroll-behavior: contain; }
-    .repo-pill-col:hover { box-shadow: inset 0 -10px 12px -14px var(--fg); }
+    .repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; padding-right: var(--sp-1); }
     .repo-pill-run-title { color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: var(--sp-1); }
     .repo-pill-col .repo-issue-pill-wrap, .repo-pill-col .repo-pr-pill-wrap { flex: 0 1 auto; max-width: 100%; width: 100%; }
     .repo-issue-pill-wrap, .repo-pr-pill-wrap { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; }
@@ -3641,7 +3638,7 @@
     .yt-inbox { margin: var(--sp-0) var(--sp-0) var(--sp-4); padding: var(--sp-3) var(--sp-6); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .yt-inbox-head { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-empty { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
-    .yt-inbox-body { margin-top: var(--sp-2); max-height: min(24rem, 50vh); overflow-y: auto; }
+    .yt-inbox-body { margin-top: var(--sp-2); }
     .yt-inbox-group-title { margin: var(--sp-2) var(--sp-0) var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-row { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1.4fr) 5.5rem minmax(0, 2fr) 15rem; align-items: baseline; gap: var(--sp-1) var(--sp-3); padding: var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
     .yt-inbox-end { display: inline-flex; align-items: baseline; gap: var(--sp-3); justify-self: end; }
@@ -7224,7 +7221,7 @@
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
       display: flex; flex-direction: column; box-sizing: border-box;
       height: var(--sec-h); overflow-x: auto; overflow-y: auto;
-      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      scrollbar-gutter: stable; scrollbar-width: thin;
       overflow-anchor: none;
     }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
@@ -7234,9 +7231,6 @@
     html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > [data-dashboard-section]:not(#overview-section):not(#activity-monitor-section) { --sec-gutter-room: 0px; }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) { margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room))); }
     .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
-    @media (pointer: coarse) {
-      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
-    }
     html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
 
     .sec-resize { display: none; }
@@ -8569,6 +8563,12 @@
   display: none !important;
 }
 
+html.xp-tier-beginner [data-ux-tier="intermediate"],
+html.xp-tier-beginner [data-ux-tier="advanced"],
+html.xp-tier-intermediate [data-ux-tier="advanced"] {
+  display: none !important;
+}
+
 [id="oc-xp-tier"][hidden] {
   display: none !important;
 }
@@ -9074,7 +9074,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-subsection-body.dash-card-body { padding: var(--sp-4); }
     .review-subsection-body > .review-queue-panel { padding: 0; }
     .review-queue-count { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-4); }
-    .review-queue-panel { padding: var(--sp-4); max-height: 520px; overflow-y: auto; }
+    .review-queue-panel { padding: var(--sp-4); }
     .review-queue-paging { display: none; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
     .review-queue-range { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .review-queue-entry { padding: var(--sp-4) 0; border-bottom: 1px solid var(--terminal-line); }
@@ -9114,7 +9114,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-pipeline-col { flex: 0 0 240px; min-width: 0; border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); }
     .review-pipeline-colhead { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-sm); font-weight: 700; margin-bottom: var(--sp-3); }
     .review-pipeline-colcount { color: var(--muted); font-variant-numeric: tabular-nums; }
-    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 520px; overflow-y: auto; }
+    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); }
     .review-pipeline-card { border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-xs); }
     .review-pipeline-card-title { display: block; font-weight: 600; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
     .review-pipeline-meta { color: var(--muted); margin-top: var(--sp-1); }
@@ -10790,6 +10790,25 @@ var hivePrefs = (function() {
   var prefs = make(function() { return window.localStorage; });
   prefs.session = make(function() { return window.sessionStorage; });
   return prefs;
+})();
+// ── View level before the first paint ───────────────────────────────
+// The view level (beginner, intermediate, advanced) and the hive's level
+// decide which controls show (js/experience.js, css/experience.css). They
+// are only known once the first status frame arrives, which on a busy hive
+// takes tens of seconds; until then the page stood at level 1 and the
+// beginner view whoever was looking (hivecommons/hive#27779). This puts the
+// answer of the last visit on the document before anything is drawn. The
+// first status frame confirms or corrects it.
+(function() {
+  var last = hivePrefs.get('hive.dashboard.experienceLast', null);
+  if (!last || typeof last !== 'object' || last.v !== 1) return;
+  var tiers = ['beginner', 'intermediate', 'advanced'];
+  var level = parseInt(last.level, 10);
+  if (tiers.indexOf(last.tier) < 0 || !(level >= 1 && level <= 6)) return;
+  var root = document.documentElement;
+  root.classList.add('xp-l' + level, 'xp-tier-' + last.tier);
+  root.setAttribute('data-xp-level', String(level));
+  root.setAttribute('data-xp-tier', last.tier);
 })();
 // ── Fixed-size dashboard sections: boot ─────────────────────────────
 // Every dashboard section is a box of a fixed height whose content scrolls
@@ -21478,6 +21497,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // A person with more live instances than this starts folded.
     const AGENT_TREE_USER_FOLD_OVER = 12;
     const AGENT_TREE_PERSIST_PREFIX = 'agent-tree:';
+    // The view level every heading and row of the tree is tagged with: the
+    // lowest, so the tree can be read and opened at every level.
+    const AGENT_TREE_HEADING_TIER = 'beginner';
     // What a task-driven session shows where a role row shows its role.
     const CLANKER_TASK_ROLE = 'task';
     // A task-driven session takes queued work and finishes it, so the
@@ -21755,7 +21777,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), 'intermediate',
+              // Beginner, like the section headings: a heading hidden at
+              // the beginner view left "ClankeRs as agents (45)" with nothing
+              // under it and no way to open it (hivecommons/hive#27779).
+              agentTreeUserTip(section, user), AGENT_TREE_HEADING_TIER,
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
@@ -22177,7 +22202,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate"' +
+              // The rows are the tree's content: shown at every view level,
+              // like the headings above them. Owner actions stay advanced.
+              ' data-ux-tier="' + AGENT_TREE_HEADING_TIER + '"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +
@@ -33105,7 +33132,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     const STAGE_TRACKER_SIMPLE_BATCH_OVER = ['Merging', 'Merged'];
     const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
-    const STAGE_TRACKER_SIMPLE_RELEASE = 'claim:release';
     const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
     // The longest clipped hover line. The "Why you" sentence is the server's
     // (simple.why, at most simpleWhyMax characters) and is never cut here.
@@ -33123,7 +33149,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_DELEGATE_TIP = 'The hive shows what it would do and why, and does it only when you confirm.';
     const STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP = 'Records your approval. The hive merges the pull request once its checks pass.';
     const STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP = 'Records your approval. The hive carries on with the issue.';
-    const STAGE_TRACKER_SIMPLE_ASK_RELEASE = 'You: release the claim';
     // The icon after "Review · passed" on a row that waits for a security
     // sign-off (simple.security), and what it says to a pointer or a reader.
     const STAGE_TRACKER_SIMPLE_SECURITY_ICON = 'shield-check';
@@ -33370,6 +33395,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
+      if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(why && !fact ? [why] : [], seat) };
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.claim || opts.age || '';
@@ -33443,10 +33469,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerSimpleWaitsWhy(who) {
       return who ? 'Waiting for ' + who + ': ' + STAGE_TRACKER_SIMPLE_NAMED_WHY + '.' : '';
     }
-    // Pure: what the row wants: to decide, or to release a claim.
-    function stageTrackerSimpleAskWord(state) {
-      return state.approve === STAGE_TRACKER_SIMPLE_RELEASE ? STAGE_TRACKER_SIMPLE_ASK_RELEASE : STAGE_TRACKER_SIMPLE_ASK;
-    }
     // Pure: the lead button's words for the item it acts on.
     function stageTrackerSimpleApproveWord(subject) {
       return subject && subject.kind === 'pr' ? STAGE_TRACKER_SIMPLE_APPROVE_PR : STAGE_TRACKER_SIMPLE_APPROVE_ISSUE;
@@ -33474,11 +33496,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc('Waiting for ' + other)}</span>`;
       const button = ([id, label, tip], i) => `<button type="button" class="ham-lead-act ham-simple-act${i ? ' ham-act-secondary' : ''}" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(label)}</button>`;
-      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(stageTrackerSimpleAskWord(state))}</span>`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_ASK)}</span>`;
       // The hive answered and could not decide: its sentence, and what the
       // owner can do. "Let hive decide" would only repeat the answer.
       if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
-      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button([state.approve, 'Release'], 0);
       const pr = subject && subject.kind === 'pr';
       const offers = [state.approve && [state.approve, stageTrackerSimpleApproveWord(subject), pr ? STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP : STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP],
         !state.no_delegate && [STAGE_TRACKER_SIMPLE_DELEGATE, STAGE_TRACKER_SIMPLE_DELEGATE_LABEL, STAGE_TRACKER_SIMPLE_DELEGATE_TIP]].filter(Boolean);
@@ -33509,7 +33530,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}${state.outcome && state.outcome.state === 'stuck' ? ' ham-simple-stuck' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -33537,15 +33558,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
       const age = stageTrackerSimpleAge(subject);
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
-      // A Claimed row always shows who holds it and for how long.
-      const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
+      // A Claimed row shows who holds it and for how long, once somebody is
+      // seen working on it: before that it has nobody's face (simple.claim).
+      const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && !state.claim && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
       // answered with no icon: PR in progress and Review are solid with the
       // worker's face, or dimmed and reading "waiting"; Claimed is solid with
       // its holder's face. A row on hold or blocked answers neither.
       const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
       const claimed = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED;
-      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || claimed) && typeof stageTrackerWorkLine === 'function';
+      const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || (claimed && !state.claim)) && typeof stageTrackerWorkLine === 'function';
       const parkedLine = typeof stageTrackerParkedLine === 'function' ? stageTrackerParkedLine(Object.assign({}, subject, { simple: state, hold: item.hold || subject.hold })) : '';
       const answer = worked ? stageTrackerWorkAnswer(item, review) : null;
       // A train of one has no place worth a word: a row that waits for a
@@ -33563,7 +33585,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const words = label.words;
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
         face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
-        state: on && !claimed ? stageTrackerWorkState(item, review) : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
+        state: on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
@@ -41449,10 +41471,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
       return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
+    // Pure: the Reroute confirm. Logins carry no at sign (hivecommons/hive#27736).
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;
-      const toWho = any ? 'any available clanker' : '@' + target + '\'s clanker';
-      const author = tk && tk.author ? '@' + tk.author : 'the author';
+      const toWho = any ? 'any available clanker' : target + '\'s clanker';
+      const author = tk && tk.author ? String(tk.author).replace(/^@/, '') : 'the author';
       return { title: stageTrackerActionLabel('decide:reroute'), message: 'Hand the reviewer\'s requested changes on ' + refs + ' to ' + toWho + ' as ' + who + '? ' + author + ' is told by comment; the target fixes the PR or opens a replacement carrying ' + author + '\'s commits and sign-off. If nobody picks it up within the pickup window the hive falls back to Adopt now.', confirmLabel: 'Reroute' };
     }
     // Pure: a reroute target is "any" or a clanker the row lists as online.
@@ -41460,7 +41483,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const t = String(v || '').replace(/^@/, '').trim();
       if (!t || t === STAGE_TRACKER_REROUTE_ANY) return true;
       const list = tk && Array.isArray(tk.clankers) ? tk.clankers : [];
-      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : '@' + t + ' is not online now — pick a listed clanker or "any"';
+      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : t + ' is not online now — pick a listed clanker or "any"';
     }
     /* Every menu item goes through runRowAction(action, row): it asks what
        the action needs (in-app dialogs, each skippable per action), marks
@@ -46190,7 +46213,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'waiting', 'releasing'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -46202,7 +46225,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
-      else if (o.state === 'asks' && state.stage === 'Review') said = 'passed';
+      else if (o.checking) said = 'checking';
+      // A claim nobody is seen working on (simple.claim, hivecommons/hive#27807).
+      else if (state.claim === 'waiting') said = 'waiting';
+      else if (state.claim === 'releasing') said = 'releasing';
+      else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
       const hover = o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
@@ -80847,6 +80874,10 @@ function burnAreaChart() {
     // sections (RFC #22969 section 6). Reduced motion skips the highlight;
     // the toast always fires.
     var EXPERIENCE_LEVELUP_MS = 4000;
+    // The hive, level and tier of the last visit (js/experience-boot.js reads
+    // the same key before the first paint).
+    var EXPERIENCE_LAST_KEY = 'hive.dashboard.experienceLast';
+    var EXPERIENCE_LAST_VERSION = 1;
     var _experienceMatrix = null;
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
@@ -81104,12 +81135,40 @@ function burnAreaChart() {
       }
       if (level !== previous) hiveExperienceStorageSet(key, String(level));
     }
+    // What the last status frame of the last visit resolved to. Until the
+    // first frame of this visit arrives the page knows neither the hive nor
+    // its level, and used to fall back to level 1 and the beginner view: on a
+    // hive that takes half a minute to answer, an owner at level 6 looked at
+    // a beginner page for that long (hivecommons/hive#27779). js/experience-boot.js
+    // puts the same answer on the document before the first paint.
+    function hiveExperienceRemembered() {
+      var last = typeof hivePrefs !== 'undefined' ? hivePrefs.get(EXPERIENCE_LAST_KEY, null) : null;
+      if (!last || typeof last !== 'object' || last.v !== EXPERIENCE_LAST_VERSION || !last.hiveId) return null;
+      return { hiveId: String(last.hiveId), level: hiveExperienceClampLevel(last.level), tier: hiveExperienceNormalizeTier(last.tier) };
+    }
+    function hiveExperienceRemember(hiveID, level, tier) {
+      if (!hiveID || typeof hivePrefs === 'undefined') return;
+      var last = hivePrefs.get(EXPERIENCE_LAST_KEY, null);
+      if (last && last.v === EXPERIENCE_LAST_VERSION && last.hiveId === hiveID && last.level === level && last.tier === tier) return;
+      hivePrefs.set(EXPERIENCE_LAST_KEY, { v: EXPERIENCE_LAST_VERSION, hiveId: hiveID, level: level, tier: tier });
+    }
+    // Pure: the hive, level and tier to apply. A frame that names the hive
+    // and its level is the truth; before one arrives, the last visit's
+    // answer stands in. remembered is hiveExperienceRemembered()'s answer.
+    function hiveExperienceResolveNow(source, remembered, tierOf) {
+      var hiveID = hiveExperienceHiveID(source);
+      var known = !!(hiveID && source && source.acmmLevel);
+      if (!known && remembered) return { hiveID: remembered.hiveId, level: remembered.level, tier: tierOf(remembered.hiveId), known: false };
+      return { hiveID: hiveID, level: hiveExperienceLevel(source), tier: tierOf(hiveID), known: known };
+    }
     function hiveApplyExperienceLayer(status) {
       if (status) _experienceLastStatus = status;
       var source = _experienceLastStatus || window._lastStatus || {};
-      var level = hiveExperienceLevel(source);
-      var hiveID = hiveExperienceHiveID(source);
-      var tier = hiveExperiencePersistedTier(hiveID);
+      var now = hiveExperienceResolveNow(source, hiveExperienceRemembered(), hiveExperiencePersistedTier);
+      var level = now.level;
+      var hiveID = now.hiveID;
+      var tier = now.tier;
+      if (now.known) hiveExperienceRemember(hiveID, level, tier);
       var layer = hiveExperienceResolve(level, tier);
       hiveExperienceApplyClasses(level, tier);
       hiveExperienceApplySections(layer, level);
@@ -81173,6 +81232,9 @@ function burnAreaChart() {
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
+    // The tier class this page starts from is applied before any markup is
+    // parsed, beside the skins pre-paint step (js/experience-boot.js); the
+    // first status frame re-resolves it here together with the level.
     // ── Getting-started gate (RFC #22969, ADR-0102 section 6) ───────────
     // The first-time skin: until the forge app is configured, every available
     // agent has a method and a model, and a model provider is signed in, the
@@ -83472,14 +83534,19 @@ function burnAreaChart() {
     // the stored row as soon as the tracker has drawn it. Only two things end
     // the hold: the reader's own input, or the page having all its data
     // (which a hive that is still starting does not report). A timer does
-    // not.
+    // not. The reader's input ends it for good: nothing applies the place
+    // over them again afterwards, however late the page's data arrives
+    // (hivecommons/hive#27779: a wheel turn seventeen seconds after a load
+    // was undone a second later, when the page finally had its data).
     const DASHBOARD_PLACE_KEY = 'hive.dashboard.place';
     const DASHBOARD_PLACE_VERSION = 1;
     const DASHBOARD_PLACE_SAVE_DELAY_MS = 250;
     // The page also changes under a reader who does not scroll.
     const DASHBOARD_PLACE_SAVE_EVERY_MS = 5000;
     const DASHBOARD_PLACE_MIN_DELTA_PX = 1;
-    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    // The reader's own input: the first of these, at any time after the
+    // load, ends the hold for good. The restore never fights the reader.
+    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'mousedown', 'keydown'];
     const DASHBOARD_PLACE_MONITOR_ID = 'activity-monitor-section';
     let _dashboardPlace = null;
     let _dashboardPlaceHolding = false;
@@ -83490,6 +83557,12 @@ function burnAreaChart() {
     // short, keeps being returned to its place as the content arrives. With
     // all the data in, what still cannot be reached is as far as it goes.
     let _dashboardPlacePopulated = false;
+    // The scrolls the hold itself made putting the place back, as { t, top }:
+    // a scroll event that lands on one of them is the page's own, not the
+    // reader's. Cleared at the start of every apply, so it holds only the
+    // writes of the last pass (scroll events fire between the applies,
+    // before the next frame).
+    let _dashboardPlaceSelfScrolls = [];
 
     // Pure: the address a place belongs to. A deep link opened in the same
     // tab is another address and says where to go itself.
@@ -83616,6 +83689,7 @@ function burnAreaChart() {
     function dashboardPlaceApply() {
       const p = _dashboardPlace;
       if (!p) return true;
+      _dashboardPlaceSelfScrolls = [];
       dashboardPlacePage();
       let placed = true;
       const monitor = dashboardPlaceMonitor();
@@ -83637,6 +83711,8 @@ function burnAreaChart() {
         // On the stored block when it is drawn, else at the stored position;
         // the section keeps it through its own redraws from here.
         const there = typeof sectionAnchorRestore === 'function' ? sectionAnchorRestore(sec, p.sections[id]) : true;
+        // Where the restore left it is what its own scroll event reports.
+        dashboardPlaceNoteScroll(sec, sec.scrollTop);
         // Short of it with all the data in: the content is shorter than it
         // was, this is as far as it goes.
         const atEnd = _dashboardPlacePopulated && sec.scrollTop >= sec.scrollHeight - sec.clientHeight - DASHBOARD_PLACE_MIN_DELTA_PX;
@@ -83650,21 +83726,66 @@ function burnAreaChart() {
       };
       let delta = owed();
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      // The viewport's scroll event reports the document as its target.
+      dashboardPlaceNoteScroll(document, window.scrollY);
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
       if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
         const before = monitor.scrollTop;
         monitor.scrollTop = before + rowDelta;
+        dashboardPlaceNoteScroll(monitor, monitor.scrollTop);
         if (Math.abs(monitor.scrollTop - before - rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
         // The pin measures afresh, or it would hold the rows where they were.
         if (typeof hamViewPinCapture === 'function') hamViewPinCapture();
       }
       return placed;
     }
+    // Note a scroll position the hold itself is writing, so the scroll event
+    // it produces is not taken for the reader's (see
+    // dashboardPlaceScrollInput).
+    function dashboardPlaceNoteScroll(target, top) {
+      if (target && Number.isFinite(top)) _dashboardPlaceSelfScrolls.push({ t: target, top: top });
+    }
     function dashboardPlaceEnd() {
       if (!_dashboardPlaceHolding) return;
       _dashboardPlaceHolding = false;
       DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      window.removeEventListener('scroll', dashboardPlaceScrollInput, true);
       dashboardPlaceQueueSave();
+    }
+    // A scroll the hold did not make is the reader's: a scrollbar drag sends
+    // no wheel, touch or mouse event to the page at all, so the scroll
+    // itself is the only signal (hivecommons/hive#27779: a scroll to the top
+    // ten seconds after a load was pulled back within a third of a second).
+    // Not the reader: a scroll that lands on a position the hold itself just
+    // wrote (the notes above), the browser pulling the position back to the
+    // end of a page or a box that is still short, a section emptied for a
+    // moment by its own redraw (it comes back at its top), and the view
+    // pin's own correction. A drag to an edge passes through the positions
+    // before it, so leaving the edges out never hides a drag.
+    function dashboardPlaceScrollInput(ev) {
+      if (!_dashboardPlaceHolding) return;
+      const t = ev && ev.target;
+      if (!t || t === window) return;
+      const view = t === document || t === document.documentElement;
+      // The viewport's scroll is noted against the document, whatever of the
+      // two the browser reports as its target.
+      const self = view ? document : t;
+      const top = view ? window.scrollY : (typeof t.scrollTop === 'number' ? t.scrollTop : 0);
+      for (const s of _dashboardPlaceSelfScrolls) {
+        if (s.t === self && Math.abs(s.top - top) < DASHBOARD_PLACE_MIN_DELTA_PX) return;
+      }
+      if (typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
+      const atEdge = function(max) { return Math.abs(top - max) < DASHBOARD_PLACE_MIN_DELTA_PX; };
+      if (view) {
+        const doc = document.documentElement;
+        const max = doc && Number.isFinite(doc.scrollHeight) && Number.isFinite(window.innerHeight) ? Math.max(0, doc.scrollHeight - window.innerHeight) : null;
+        if (max != null && atEdge(max)) return;
+      } else {
+        if (top <= 0) return;
+        const max = Number.isFinite(t.scrollHeight) && Number.isFinite(t.clientHeight) ? Math.max(0, t.scrollHeight - t.clientHeight) : null;
+        if (max != null && atEdge(max)) return;
+      }
+      dashboardPlaceEnd();
     }
     function dashboardPlaceFrame() {
       if (!_dashboardPlaceHolding) return;
@@ -83686,13 +83807,17 @@ function burnAreaChart() {
       if (_dashboardPlace) {
         _dashboardPlaceHolding = true;
         DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        window.addEventListener('scroll', dashboardPlaceScrollInput, { capture: true, passive: true });
         dashboardPlaceApply();
         requestAnimationFrame(dashboardPlaceFrame);
         // Everything is loaded and drawn: one last time, then the reader's
         // place is theirs again (unless something is still not in place; the
         // frames go on then). Runs without a frame, so a tab that reloaded
         // in the background is in place when it is shown.
-        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+        // Only while the hold is still on: once the reader has scrolled, the
+        // page having its data is no reason to take them back (measured live:
+        // a wheel-up at 17.1 s was undone at 18.3 s, when the data was in).
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (_dashboardPlaceHolding && dashboardPlaceApply()) dashboardPlaceEnd(); });
       }
       window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
       document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });
@@ -113562,7 +113687,7 @@ function burnAreaChart() {
     // what the merge engine does right now, printed beside the toggle so a
     // saved "on" the engine has not picked up does not read as on.
     function trainPullRequestSettingsHtml(saved, staged, live) {
-      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s' }, saved || {}, staged || {});
+      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s' }, saved || {}, staged || {});
       const list = items => esc((Array.isArray(items) ? items : []).join(', '));
       const help = (label, tip) => settingHelpMark('hive-merge', 'the-train-pull-request-one-pull-request-lands-a-train', label, tip);
       return `
@@ -113605,6 +113730,11 @@ function burnAreaChart() {
               <label for="am-train-pr-every">Train pull request check interval ${yamlHint('auto_merge.train_pull_request.check_every')} ${help('Train pull request check interval', `How often an open train pull request is read while its checks run. Lower is faster and spends more GitHub API calls.`)}</label>
               <input data-ux-tier="advanced" id="am-train-pr-every" type="text" value="${esc(String(v.check_every))}" placeholder="3m" data-change-action="markDirtyTrainPullRequest" data-arg0="check_every" data-arg-types="s,w">
               <p class="config-help">Go duration, for example 3m; empty uses the default (3m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-member-wait">Wait for a member's own checks ${yamlHint('auto_merge.train_pull_request.member_wait')} ${help('Wait for a member&apos;s own checks', `How long an open train pull request waits when the checks of one of its pull requests are running again. Past it that pull request leaves and the train is built again without it. Keep it short: while a train is open, every other merge on the base waits.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-member-wait" type="text" value="${esc(String(v.member_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="member_wait" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
             </div>
           </details>`;
     }
@@ -119320,6 +119450,7 @@ function burnAreaChart() {
       notSaved: {},        // 'section\u0000key' -> reason, shown on the control
       restartPending: {},  // 'section\u0000key' -> true, saved this session, needs a restart
       status: null,        // settings_write block of the last settings read
+      labels: {},          // 'section\u0000key' -> the words shown beside the control, kept as tabs are drawn
       pollTimer: 0,
     };
 
@@ -119336,6 +119467,7 @@ function burnAreaChart() {
     function settingsNoteLoaded(type, data) {
       _settingsSave.loaded = settingsClone(data);
       _settingsSave.notSaved = {};
+      settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS);
       // Only the governor read carries the hive's write status. An agent
       // read says nothing about it, so a block that is up stays up (the poll
       // lifts it).
@@ -119498,7 +119630,153 @@ function burnAreaChart() {
         text = text.replace(/\s+/g, ' ').trim();
         if (text) return text;
       }
+      var kept = _settingsSave.labels[settingsControlId(section, key)] || settingsKeptLabelForKey(key);
+      if (kept) return kept;
+      var known = settingsKeyLabel(section === SETTINGS_ANY_SECTION ? String(key) : section + '.' + key) || settingsKeyLabel(String(key));
+      if (known) return known;
       return section === SETTINGS_ANY_SECTION ? String(key) : section + ': ' + key;
+    }
+
+    // ── Messages in the page's own words (hivecommons/hive#27780) ──
+    //
+    // A message about a setting names it the way the page does. The hive's
+    // own refusals name the config key ("sla.targets.open_to_merge_h must
+    // be between ..."), which is not a word that appears anywhere on the
+    // page; the key is replaced by the label of the control it belongs to.
+
+    // settingsKeptLabelForKey is the label kept for a key from a tab drawn
+    // earlier, whatever section it was saved under. '' when two different
+    // settings share the key.
+    function settingsKeptLabelForKey(key) {
+      var found = '';
+      var suffix = '\u0000' + key;
+      var ids = Object.keys(_settingsSave.labels);
+      for (var i = 0; i < ids.length; i++) {
+        var id = ids[i];
+        if (id.slice(-suffix.length) !== suffix) continue;
+        if (found && found !== _settingsSave.labels[id]) return '';
+        found = _settingsSave.labels[id];
+      }
+      return found;
+    }
+
+    // settingsRememberLabels keeps the label of every control on the tab
+    // being shown, so a setting edited on another tab is still named by its
+    // label in a message shown later.
+    function settingsRememberLabels(body) {
+      body.querySelectorAll('[data-section][data-key], [data-arg0][data-arg1]').forEach(function(el) {
+        var section = el.dataset.section || el.dataset.arg0;
+        var key = el.dataset.key || el.dataset.arg1;
+        var row = settingsControlRow(el);
+        var lab = row && row.querySelector('.config-toggle-label, label');
+        if (!lab) return;
+        var text = '';
+        lab.childNodes.forEach(function(n) { if (n.nodeType === 3) text += n.textContent; });
+        text = text.replace(/\s+/g, ' ').trim();
+        if (text) _settingsSave.labels[settingsControlId(section, key)] = text;
+      });
+    }
+
+    var _settingsKeyIndex = null;
+
+    // settingsKeyLabel is the page's label for a config key, from the list
+    // Settings search is built on: the entry whose key it is, or the entry
+    // that lists it among its keys, in which case the last part of the key
+    // follows in brackets. '' when the page has no label for it.
+    function settingsKeyLabel(key) {
+      if (typeof SETTINGS_SEARCH_STATIC_HITS === 'undefined') return '';
+      if (!_settingsKeyIndex) {
+        var exact = {}, listed = {}, tails = {};
+        SETTINGS_SEARCH_STATIC_HITS.forEach(function(h) {
+          if (h.key && !exact[h.key]) exact[h.key] = h.label;
+          String(h.text || '').split(/\s+/).forEach(function(word) {
+            if (word.indexOf('.') === -1 || listed[word]) return;
+            listed[word] = h.label;
+            // The hive often names only the last part of a key
+            // ("eval_interval_s must be ..."). It is matched when exactly
+            // one setting ends in it.
+            var tail = word.slice(word.lastIndexOf('.') + 1);
+            if (tail.indexOf('_') === -1) return;
+            tails[tail] = tails[tail] === undefined || tails[tail] === h.label ? h.label : '';
+          });
+        });
+        _settingsKeyIndex = { exact: exact, listed: listed, tails: tails };
+      }
+      if (_settingsKeyIndex.exact[key]) return _settingsKeyIndex.exact[key];
+      var label = _settingsKeyIndex.listed[key] || (key.indexOf('.') === -1 ? _settingsKeyIndex.tails[key] : '');
+      if (!label) return '';
+      return label + ' (' + key.slice(key.lastIndexOf('.') + 1).replace(/_/g, ' ') + ')';
+    }
+
+    var SETTINGS_KEY_IN_MESSAGE_RE = /[a-z][a-z0-9_.]*[a-z0-9]/g;
+
+    // settingsPlainMessage replaces each config key in a message with the
+    // label the page shows for that setting. Words the page has no label
+    // for are left as they are.
+    function settingsPlainMessage(msg) {
+      return String(msg || '').replace(SETTINGS_KEY_IN_MESSAGE_RE, function(word) {
+        if (word.indexOf('.') === -1 && word.indexOf('_') === -1) return word;
+        return settingsKeyLabel(word) || settingsKeptLabelForKey(word) || word;
+      });
+    }
+
+    // Settings messages that report a problem, by the words they carry.
+    // The first list is a settings read that failed, the second a save that
+    // did not take. They are sticky, so without this they stay on screen
+    // beside the "saved" message of a later attempt that worked.
+    var SETTINGS_LOAD_PROBLEM_WORDS = ['Failed to load config', 'Configuration did not load', 'The settings did not load'];
+    var SETTINGS_SAVE_PROBLEM_WORDS = ['Not saved', 'Not changed', 'Not a setting the hive knows', 'Failed to save', 'The settings could not be read back'];
+
+    // settingsClearProblemToasts takes down the problem messages that a
+    // later success has made out of date: a settings read that worked
+    // clears the "failed to load" ones, a save that was stored clears
+    // those and the "not saved" ones.
+    function settingsClearProblemToasts(words) {
+      if (typeof document === 'undefined' || typeof dismissToast !== 'function') return;
+      document.querySelectorAll('#toast-container .toast.error, #toast-container .toast.warning').forEach(function(t) {
+        var text = t.textContent || '';
+        if (words.some(function(w) { return text.indexOf(w) !== -1; })) dismissToast(t, null, null, true);
+      });
+    }
+
+    function settingsNoteSaveStored() {
+      settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS.concat(SETTINGS_SAVE_PROBLEM_WORDS));
+    }
+
+    var SETTINGS_SAVED_NAMES_MAX = 4;
+
+    // settingsSavedMessage names what a footer Save stored: the labels of
+    // the edited settings, the first few and a count of the rest.
+    function settingsSavedMessage(dirty) {
+      var names = [];
+      Object.keys(dirty || {}).forEach(function(section) {
+        var values = dirty[section];
+        if (!settingsIsObject(values)) return;
+        Object.keys(values).forEach(function(key) {
+          var label = settingsLabel(section, key);
+          if (names.indexOf(label) === -1) names.push(label);
+        });
+      });
+      if (!names.length) return 'Configuration saved';
+      var shown = names.slice(0, SETTINGS_SAVED_NAMES_MAX).join(', ');
+      var rest = names.length - SETTINGS_SAVED_NAMES_MAX;
+      return 'Configuration saved: ' + shown + (rest > 0 ? ' and ' + rest + ' more' : '') + '.';
+    }
+
+    // settingsAnnounceSaved is the footer Save's success message. It runs
+    // only after the stored values were read back and compared.
+    function settingsAnnounceSaved(dirty) {
+      settingsNoteSaveStored();
+      showToast(settingsSavedMessage(dirty), 'success');
+    }
+
+    // settingsDialogNotLoaded is true while the open Settings dialog shows
+    // "Could not load configuration": nothing in it came from the hive, so
+    // nothing may be saved from it until a read works.
+    var SETTINGS_NOT_LOADED_MESSAGE = 'Not saved: The settings did not load, so there is nothing to save. Use Retry, then make the change again.';
+    var SETTINGS_CODE_NOT_LOADED = 'settings_not_loaded';
+    function settingsDialogNotLoaded() {
+      return typeof _configModalOpen !== 'undefined' && !!_configModalOpen && !!_configState && !_configState.isCreate && !!_configState.loadError;
     }
 
     function settingsStoredValue(data, section, key) {
@@ -119815,6 +120093,7 @@ function burnAreaChart() {
       var body = document.getElementById('config-body');
       if (!body) return;
       body.querySelectorAll('.' + SETTINGS_NOTE_CLASS).forEach(function(n) { n.remove(); });
+      settingsRememberLabels(body);
       Object.keys(_settingsSave.notSaved).forEach(function(id) {
         var parts = id.split('\u0000');
         var el = settingsControlEl(parts[0], parts[1]);
@@ -119954,6 +120233,22 @@ function burnAreaChart() {
       });
     }
 
+    // settingsNamedByLabel hands a refused write back with the config keys
+    // in its reason replaced by the labels the page shows, so whichever
+    // message the caller builds from it names the setting the way the page
+    // does. The status and every other field are the hive's own.
+    function settingsNamedByLabel(res, errBody) {
+      if (!settingsIsObject(errBody) || typeof errBody.error !== 'string') return res;
+      var plain = settingsPlainMessage(errBody.error);
+      if (plain === errBody.error) return res;
+      var body = {};
+      Object.keys(errBody).forEach(function(k) { body[k] = errBody[k]; });
+      body.error = plain;
+      return new Response(JSON.stringify(body), {
+        status: res.status, statusText: res.statusText || '', headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     // settingsShowStoredAfterWrite draws the open Settings dialog again from
     // what the hive holds, with a note on each control that was not saved.
     function settingsShowStoredAfterWrite(keys, why) {
@@ -119982,6 +120277,12 @@ function burnAreaChart() {
         try { body = JSON.parse(opts.body); } catch (e) { body = null; }
       }
       var isAction = SETTINGS_ACTION_SUFFIXES.some(function(sfx) { return target.path.slice(-sfx.length) === sfx; });
+      // A dialog whose settings did not load holds nothing real. A write
+      // from it never leaves the page (hivecommons/hive#27780).
+      if (!isAction && settingsDialogNotLoaded()) {
+        settingsToastOnce(SETTINGS_NOT_LOADED_MESSAGE, 'error');
+        return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_LOADED, SETTINGS_NOT_LOADED_MESSAGE, []);
+      }
       var compare = !footerSection && !isAction && (target.method === 'PUT' || target.method === 'PATCH') && settingsIsObject(body);
       var reader = compare ? await settingsReaderFor(base, target.path) : null;
 
@@ -120011,7 +120312,7 @@ function burnAreaChart() {
           settingsToastOnce(errBody.error || 'Not saved.', 'error');
           if (code !== SETTINGS_CODE_RESTARTING) settingsShowStoredAfterWrite([], '');
         }
-        return res;
+        return settingsNamedByLabel(res, errBody);
       }
       if (footerSection) return res;
       // The hive answered 2xx. What follows never invents a failure for a
@@ -120037,7 +120338,10 @@ function burnAreaChart() {
       unappliedList.forEach(function(f) {
         if (!keys.some(function(k) { return f === k || f.indexOf(k + '.') === 0; })) { outcome.unknown.push(f); failedKeys.push(f); }
       });
-      if (!failedKeys.length) return res;
+      if (!failedKeys.length) {
+        if (!isAction) settingsNoteSaveStored();
+        return res;
+      }
       var outcomeMsg = settingsOutcomeMessage(outcome);
       settingsShowStoredAfterWrite(failedKeys, 'Not changed: the hive still holds the previous value.');
       if (outcome.saved.length) {
@@ -121336,7 +121640,10 @@ function burnAreaChart() {
         success = false;
       }
       if (success) {
-        showToast('Configuration saved', 'success');
+        // Names what was stored and takes down the problem messages of
+        // earlier attempts (hivecommons/hive#27780).
+        if (typeof settingsAnnounceSaved === 'function') settingsAnnounceSaved(dirty);
+        else showToast('Configuration saved', 'success');
         if (typeof settingsNoteRestartRequired === 'function') settingsNoteRestartRequired(dirty);
         // Optimistically reflect agent-level identity fields that render
         // outside this dialog (sidebar rows, agent cards, token panel,

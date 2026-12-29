@@ -46,9 +46,10 @@ import (
 // is the error the annotations print (askpolicy.FailureSignature), so the
 // tracker lists only the PRs failing the dominant error, and after one
 // error's tracker closes a different error in the same check files at
-// once. An incident
-// someone else opened is left alone: it has already reached the triage
-// queue. It never comments on the PRs.
+// once. A check that is also red on the PRs' base branch needs neither the
+// threshold nor one signature. An incident someone else opened is left
+// alone: it has already reached the triage queue. It never comments on the
+// PRs.
 
 const (
 	// SharedCIIssueMarker marks a tracking issue this sweep filed; only
@@ -102,14 +103,14 @@ type SharedCICluster struct {
 	Check string
 	// Signature is the error signature the cluster's dominant group of PRs
 	// shares (askpolicy.FailureSignature over their failure annotations);
-	// "" when no annotation was read, and always "" on a red-main cluster,
-	// which matches by check name. The tracker body records it in a hidden
+	// "" when no annotation was read, and always "" on a red-main or
+	// base-red cluster, which matches by check name. The tracker body records it in a hidden
 	// marker so a later, different error in the same check is a new
 	// incident, not the refile wait.
 	Signature string
 	// PRs are the open PRs failing Check the same way — the dominant
 	// signature's group plus the PRs with no signature — ascending. A
-	// red-main cluster lists every PR failing the check.
+	// red-main or base-red cluster lists every PR failing the check.
 	PRs []int
 	// BaseRed is set when Check is also red on the newest run of one of
 	// those PRs' base branch tip (PullRequest.BaseRedChecks).
@@ -136,7 +137,8 @@ type sharedCIClusterBuilder struct {
 	perSig map[string]map[int]bool
 	// excerpt maps an error signature to its distinct annotation messages;
 	// anyExcerpt is every distinct message the check printed, for a
-	// red-main cluster, which is the check's incident, not one error's.
+	// red-main or base-red cluster, which is the check's incident, not one
+	// error's.
 	excerpt    map[string][]string
 	anyExcerpt []string
 }
@@ -168,9 +170,9 @@ func (b *sharedCIClusterBuilder) observe(pr PullRequest, check, sig string) {
 	}
 }
 
-// finish picks the cluster's group. A red-main fact keeps the check-name
-// rule: every red PR is listed, every excerpt line kept, and no signature
-// recorded. Otherwise the dominant signature — the one the most PRs carry,
+// finish picks the cluster's group. A red-main fact or a check red on the
+// PRs' base branch keeps the check-name rule: every red PR is listed, every
+// excerpt line kept, and no signature recorded. Otherwise the dominant signature — the one the most PRs carry,
 // the smallest winning a tie — names the group, and only the PRs that
 // carry it are listed, plus the PRs with no signature, which count with
 // that group.
@@ -181,7 +183,7 @@ func (b *sharedCIClusterBuilder) finish() SharedCICluster {
 		cl.PRs = append(cl.PRs, n)
 	}
 	sort.Ints(cl.PRs)
-	if b.main != nil {
+	if b.main != nil || cl.BaseRed {
 		cl.Main = b.main
 		cl.Excerpt = b.anyExcerpt
 		return cl
@@ -216,11 +218,15 @@ func (b *sharedCIClusterBuilder) finish() SharedCICluster {
 // SharedCIClusters groups red PRs by repository and failing check, and in
 // one check by error signature (askpolicy.FailureSignature over each PR's
 // failure annotations), keeping each group of at least minPRs PRs that
-// fail the same way, plus every tripped red-main fact. repoKey normalizes
-// a PR's repo to "owner/repo" (facts are keyed that way). A failing check
-// that only refuses fork PRs (ForkGuardChecksFor) is not counted: it is red
-// on every fork PR by design. The result is sorted by PR count, then repo
-// and check, so a capped pass handles the widest failure first.
+// fail the same way, plus every tripped red-main fact. A check also red on
+// its PRs' base branch (BaseRedChecks) is kept with fewer PRs too — one is
+// enough, since the base itself proves the failure is shared — and dedupes
+// into the same tracker as the threshold and red-main paths. repoKey
+// normalizes a PR's repo to "owner/repo" (facts are keyed that way). A
+// failing check that only refuses fork PRs (ForkGuardChecksFor) is not
+// counted: it is red on every fork PR by design. The result is sorted by PR
+// count, then repo and check, so a capped pass handles the widest failure
+// first.
 func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey func(string) string, minPRs int) []SharedCICluster {
 	if minPRs < 2 {
 		minPRs = 2
@@ -277,8 +283,10 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 	for _, b := range byKey {
 		cl := b.finish()
 		// minPRs PRs failing one check the same way, or a tripped
-		// red-main fact (fewer PRs are still worth naming beside it).
-		if cl.Main != nil || len(cl.PRs) >= minPRs {
+		// red-main fact (fewer PRs are still worth naming beside it). A
+		// base-red check is shared on the base's own evidence: one PR is
+		// enough and no signature agreement is required.
+		if cl.Main != nil || cl.BaseRed || len(cl.PRs) >= minPRs {
 			out = append(out, cl)
 		}
 	}
@@ -330,6 +338,10 @@ func RenderSharedCIIssueBody(cl SharedCICluster) string {
 			fmt.Fprintf(&b, " (%s failing it now)", sharedCIIssuePRCount(n))
 		}
 		b.WriteString(". The hive opened this issue so the failure is looked at once, here, instead of once per pull request.\n\n")
+	case cl.BaseRed:
+		fmt.Fprintf(&b, "**Summary:** The `%s` check is red on the base branch, so pull requests opened against it are "+
+			"red too (%s failing it now). The hive opened this issue so the failure is looked at once, here, instead of "+
+			"once per pull request.\n\n", cl.Check, sharedCIIssuePRCount(len(cl.PRs)))
 	default:
 		fmt.Fprintf(&b, "**Summary:** The `%s` check is failing on %s in %s at the same time. "+
 			"When one check fails on this many pull requests, the cause is usually shared (the base branch, a workflow, "+

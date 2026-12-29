@@ -416,6 +416,31 @@ test('a real role named "task" and a task-driven session of the same person neve
   assert.equal(h.taskDomKey('a.b c'), 'oc-clanker-task-instances-a_b_c');
 });
 
+test('the whole tree is usable at the beginner view: every heading and row is tagged beginner', () => {
+  // Found live (hivecommons/hive#27779): the per-person headings were tagged
+  // intermediate, so at the beginner view "ClankeRs as agents (45)" showed
+  // nothing under it and could not be opened.
+  const p = page({ agents: many(2, i => ({ name: 'agent-' + i })) });
+  p.win._lastClankerAgents = [relay('amy', 'scanner', 1), relay('bob', 'reviewer', 1, { notAuthorized: true, authorizationReason: 'no grant' })];
+  p.win._lastClankerTaskAgents = [session('cat', 1)];
+  p.win._hiveRole = 'owner';
+  p.render();
+  const body = p.body();
+  const tierOf = cls => (body.match(new RegExp('<button type="button" class="[^"]*\\b' + cls + '\\b[^"]*"[^>]*>', 'g')) || [])
+    .map(tag => (/ data-ux-tier="([^"]*)"/.exec(tag) || [])[1]);
+  const sections = tierOf('oc-agent-section-header'), people = tierOf('oc-agent-user-header'), rows = tierOf('oc-clanker-group-header');
+  assert.equal(sections.length, 3);
+  assert.equal(people.length, 3, 'amy, bob and cat');
+  assert.equal(rows.length, 3);
+  for (const tier of [...sections, ...people, ...rows]) assert.equal(tier, 'beginner');
+  // The page hides a control tagged above the viewer's level with one style
+  // rule, so a heading drawn between two status frames is right at once.
+  assert.match(html, /html\.xp-tier-beginner \[data-ux-tier="intermediate"\],\s*html\.xp-tier-beginner \[data-ux-tier="advanced"\],\s*html\.xp-tier-intermediate \[data-ux-tier="advanced"\] \{\s*display: none !important;/);
+  // Nothing in the tree's own markup is tagged intermediate any more; the
+  // owner's Authorize and Block stay advanced.
+  assert.doesNotMatch(body, /data-ux-tier="intermediate"/);
+});
+
 test('the rendered tree has three headings with counts, a heading per person, and plain logins', () => {
   const p = page({ agents: many(3, i => ({ name: 'agent-' + i })) });
   p.win._lastClankerAgents = [].concat(many(2, i => relay('amy', 'scanner', i)), [relay('bob', 'reviewer', 1)]);
@@ -672,4 +697,25 @@ test('without a DOM to patch the tree is written whole, with the same markup', (
   const patched = data(page({ dom: true, agents: [{ name: 'a1' }] }));
   assert.equal(patched.body(), whole.body());
   assert.match(whole.body(), /data-agent-section="task"/);
+});
+
+test('the tree is fully usable at every view level: no heading or row is gated above beginner', () => {
+  // hivecommons/hive#27779: at the beginner view the per-person headings
+  // were hidden by their experience tag, so "ClankeRs as agents (45)"
+  // showed nothing and could not be opened. What a view level narrows is
+  // which sections the page shows, not whether the menu can be opened: the
+  // tree's headings and the rows under them are for every level.
+  const p = page({ agents: many(1, i => ({ name: 'agent-' + i })) });
+  p.win._lastClankerAgents = [].concat(many(2, i => relay('amy', 'scanner', i)), [relay('bob', 'reviewer', 1)]);
+  p.win._lastClankerTaskAgents = [session('amy', 1)];
+  p.render();
+  const body = p.body();
+  for (const id of ['hive', 'role', 'task']) {
+    assert.match(sectionHeader(body, id), /data-ux-tier="beginner"/, 'the ' + id + ' heading is for every view level');
+  }
+  assert.match(userHeader(body, 'role', 'amy'), /data-ux-tier="beginner"/, 'a person heading is for every view level');
+  assert.match(userHeader(body, 'task', 'amy'), /data-ux-tier="beginner"/, 'a task-session heading too');
+  const rows = body.match(/<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header[^"]*"[\s\S]*?>/g) || [];
+  assert.ok(rows.length >= 3, 'the rows under the person headings are drawn: ' + rows.length);
+  for (const row of rows) assert.match(row, /data-ux-tier="beginner"/, 'a row heading is for every view level: ' + row);
 });
