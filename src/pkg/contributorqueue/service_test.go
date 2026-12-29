@@ -458,6 +458,11 @@ func TestListTasksAcceptanceAfterBlankLine(t *testing.T) {
 			want: []string{"Tests pass"},
 		},
 		{
+			name: "wrapped line starting with an issue number",
+			body: "## Done when\n- The row for\n  #27847 is right\n- Second result\n## Notes\nExtra context",
+			want: []string{"The row for", "#27847 is right", "Second result"},
+		},
+		{
 			name: "empty section",
 			body: "## Acceptance criteria\n\n## Notes\nExtra context",
 		},

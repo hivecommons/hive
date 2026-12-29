@@ -162,11 +162,13 @@ func describe(is Issue) Task {
 			continue
 		}
 		if inSection {
-			line = strings.TrimSpace(line)
+			// Only an unindented "#" is a heading: a wrapped bullet can
+			// continue on an indented line that starts with an issue number.
 			if strings.HasPrefix(line, "#") {
 				inSection = false
 				continue
 			}
+			line = strings.TrimSpace(line)
 			// Skip blank lines after the heading, but end the section once
 			// it has contributed a criterion, including inline text or a checkbox.
 			if line == "" {
