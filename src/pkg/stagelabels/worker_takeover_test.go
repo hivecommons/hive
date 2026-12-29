@@ -56,3 +56,25 @@ func TestFailingAttemptsEndAtAFix(t *testing.T) {
 		t.Fatalf("kept %d attempts, want %d", len(rec.FixAttempts), FixAttemptsMax)
 	}
 }
+
+// Red pushes cut from the capped list still count, until a fixed one ends the run.
+func TestFixAttemptsCountDroppedRedPushes(t *testing.T) {
+	s := NewStore("", nil)
+	s.Observe("o/r#1", Fixing, "check-failing:unit")
+	s.EditFixAttempts("o/r#1", func(l []FixAttempt) []FixAttempt {
+		for range FixAttemptsMax + 5 {
+			l = append(l, FixAttempt{Outcome: FixAttemptRed})
+		}
+		return l
+	})
+	if rec, _ := s.Get("o/r#1"); rec.RedDropped != 5 {
+		t.Fatalf("RedDropped = %d, want 5", rec.RedDropped)
+	}
+	s.EditFixAttempts("o/r#1", func(l []FixAttempt) []FixAttempt {
+		l = append([]FixAttempt{{Outcome: FixAttemptFixed}}, l...)
+		return append(l, FixAttempt{Outcome: FixAttemptRed})
+	})
+	if rec, _ := s.Get("o/r#1"); rec.RedDropped != 0 {
+		t.Fatalf("RedDropped = %d after a fixed push was cut, want 0", rec.RedDropped)
+	}
+}

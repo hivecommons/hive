@@ -58,7 +58,16 @@ func (s *Store) EditFixAttempts(key string, edit func([]FixAttempt) []FixAttempt
 	if slices.Equal(next, r.FixAttempts) {
 		return true
 	}
-	r.FixAttempts = slices.Clone(next[max(len(next)-FixAttemptsMax, 0):])
+	cut := max(len(next)-FixAttemptsMax, 0)
+	for _, a := range next[:cut] {
+		switch a.Outcome {
+		case FixAttemptFixed:
+			r.RedDropped = 0
+		case FixAttemptRed:
+			r.RedDropped++
+		}
+	}
+	r.FixAttempts = slices.Clone(next[cut:])
 	s.items[key] = r
 	s.dirty = true
 	return true

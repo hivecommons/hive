@@ -285,7 +285,15 @@ func (s *Server) redPushRetryAt(it StageTrackerItem) time.Time {
 	if !on {
 		return time.Time{}
 	}
+	repo := s.canonicalLaneRepo(it.Repo)
+	rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(repo, it.Number))
 	red, last := 0, time.Time{}
+	// The list keeps only the newest stagelabels.FixAttemptsMax turns; the red
+	// pushes cut from it still count while the run reaches back to its start.
+	if len(rec.FixAttempts) > 0 && !rec.FixAttempts[0].At.Before(s.personDecidedAt(repo, it.Number)) &&
+		!slices.ContainsFunc(rec.FixAttempts, func(a stagelabels.FixAttempt) bool { return a.Outcome == stagelabels.FixAttemptFixed }) {
+		red = rec.RedDropped
+	}
 	for _, a := range s.failingAttempts(it.Repo, it.Number) {
 		if a.Outcome == stagelabels.FixAttemptRed {
 			red, last = red+1, a.EndedAt
