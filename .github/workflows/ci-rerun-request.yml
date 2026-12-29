@@ -1,0 +1,117 @@
+name: CI rerun request
+
+# Re-runs the failed jobs of a pull request's CI when the hive asks for it
+# (hivecommons/hive#27894). The hive's GitHub App may only read Actions, and is
+# meant to stay that way: "Actions: write" on the App would also let a leaked
+# App token start, cancel, delete and disable workflows. This job holds the
+# permission instead, for the seconds it runs, and can only do what is below.
+#
+# Trigger: repository_dispatch, type hive.ci-rerun.v1. GitHub accepts that call
+# only from a token with "Contents: write" here (the hive's App has it), and
+# always runs this file from the default branch. A pull request, a comment or a
+# label cannot start it. Payload, all of it checked before use:
+#   pr        pull request number
+#   head_sha  the 40-character head the caller looked at
+#   run_id    the workflow run to re-run
+#
+# What it refuses:
+#   - a sender that is neither the hive's App nor a person with write access;
+#   - a pull request that is closed, or whose head has moved on;
+#   - a run that is not a finished, red `pull_request` run on exactly that head
+#     (a run waiting for approval, "action_required", is never started here);
+#   - a run already re-run HIVE_CI_RERUN_MAX times (default 2), counted by
+#     GitHub's own run_attempt, so nobody can loop it;
+#   - a pull request labelled sentinel-alert.
+#
+# It never checks out any code and uses no third-party action.
+#
+# Repository variables, all optional:
+#   HIVE_CI_RERUN_REQUEST     "off" stops this workflow
+#   HIVE_CI_RERUN_APP_LOGINS  comma-separated bot logins of the hive's App
+#   HIVE_CI_RERUN_MAX         re-runs allowed per run
+#
+# Tested by .github/scripts/test-ci-rerun-request.py, which runs the script
+# below against a fake `gh`.
+
+on:
+  repository_dispatch:
+    types: [hive.ci-rerun.v1]
+
+permissions: {}
+
+# Per run as well as per pull request: GitHub keeps only the newest waiting job
+# of a group, and a head can have several red runs, each its own request.
+concurrency:
+  group: ci-rerun-request-${{ github.event.client_payload.pr }}-${{ github.event.client_payload.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run failed jobs
+    if: vars.HIVE_CI_RERUN_REQUEST != 'off'
+    # GitHub-hosted on purpose: the self-hosted pool may be what failed, and it
+    # also runs pull request code.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # re-run the failed jobs
+      pull-requests: read # read the pull request's state, head and labels
+    steps:
+      - name: Check the request and re-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQ_PR: ${{ github.event.client_payload.pr }}
+          REQ_HEAD: ${{ github.event.client_payload.head_sha }}
+          REQ_RUN: ${{ github.event.client_payload.run_id }}
+          SENDER: ${{ github.event.sender.login }}
+          APP_LOGINS: ${{ vars.HIVE_CI_RERUN_APP_LOGINS || 'hivecommons-hive[bot]' }}
+          MAX_RERUNS: ${{ vars.HIVE_CI_RERUN_MAX || '2' }}
+        run: |
+          set -euo pipefail
+          say() { echo "ci-rerun: $1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          fail() { echo "::error::ci-rerun: $1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+
+          [[ "$REQ_PR" =~ ^[1-9][0-9]{0,9}$ ]] || fail "pr must be a number"
+          [[ "$REQ_HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "head_sha must be a full commit SHA"
+          [[ "$REQ_RUN" =~ ^[1-9][0-9]{0,18}$ ]] || fail "run_id must be a number"
+          [[ "$MAX_RERUNS" =~ ^[0-9]{1,2}$ ]] || fail "HIVE_CI_RERUN_MAX must be a number"
+          [[ "$SENDER" =~ ^[A-Za-z0-9_-]+(\[bot\])?$ ]] || fail "unexpected sender"
+
+          allowed=false
+          case ",${APP_LOGINS// /}," in
+            *",${SENDER},"*) allowed=true ;;
+          esac
+          if [ "$allowed" != true ] && [[ "$SENDER" != *"[bot]" ]]; then
+            role="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${SENDER}/permission" --jq '.permission' || true)"
+            case "$role" in
+              admin | write) allowed=true ;;
+            esac
+          fi
+          [ "$allowed" = true ] || fail "${SENDER} may not ask for a re-run"
+
+          pr="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${REQ_PR}")"
+          [ "$(jq -r '.state' <<< "$pr")" = open ] || { say "#${REQ_PR} is not open; nothing to do"; exit 0; }
+          [ "$(jq -r '.head.sha' <<< "$pr")" = "$REQ_HEAD" ] || { say "#${REQ_PR} has a newer head; nothing to do"; exit 0; }
+          if jq -e 'any(.labels[]?; .name == "sentinel-alert")' <<< "$pr" > /dev/null; then
+            fail "#${REQ_PR} is labelled sentinel-alert"
+          fi
+
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${REQ_RUN}")"
+          [ "$(jq -r '.event' <<< "$run")" = pull_request ] || fail "run ${REQ_RUN} is not a pull_request run"
+          [ "$(jq -r '.head_sha' <<< "$run")" = "$REQ_HEAD" ] || fail "run ${REQ_RUN} is not on the head of #${REQ_PR}"
+          [ "$(jq -r '.status' <<< "$run")" = completed ] || { say "run ${REQ_RUN} is already running"; exit 0; }
+          attempt="$(jq -r '.run_attempt' <<< "$run")"
+          [[ "$attempt" =~ ^[0-9]+$ ]] || fail "run ${REQ_RUN} has no attempt number"
+          [ "$attempt" -le "$MAX_RERUNS" ] || fail "run ${REQ_RUN} was already re-run $((attempt - 1)) times"
+
+          # A cancelled or stale run has no failed job for rerun-failed-jobs,
+          # so all of it is re-run. The caller decides whether a cancel was a
+          # person's choice.
+          case "$(jq -r '.conclusion' <<< "$run")" in
+            failure | timed_out) endpoint=rerun-failed-jobs ;;
+            cancelled | stale) endpoint=rerun ;;
+            *) say "run ${REQ_RUN} is not red; nothing to do"; exit 0 ;;
+          esac
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${REQ_RUN}/${endpoint}" > /dev/null ||
+            fail "GitHub refused to re-run ${REQ_RUN}"
+          say "Re-ran run ${REQ_RUN} of #${REQ_PR} (attempt $((attempt + 1))), asked by ${SENDER}"

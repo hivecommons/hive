@@ -39,6 +39,8 @@ type StageTrackerActivity struct {
 	// askedQuestion is reviewDeciderQuestion of the head's verdict: the only
 	// text that may name who is asked. Blocker can be a reviewer's summary.
 	askedQuestion string
+	// askedRiskHigh: the reviewer marked that question as high risk.
+	askedRiskHigh bool
 	// noCI: the base's policy was read and requires no check, and the head
 	// has no check run and no commit status (stageTrackerHeadHasNoCI).
 	noCI bool
@@ -991,7 +993,7 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 		out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
 	case review.VerdictRequiresHuman:
 		out.State, out.Caption = "human_decision", "Review findings · carried from "+from+" · needs owner sign-off"
-		out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(&agg)
+		out.Blocker, out.askedQuestion, out.askedRiskHigh = agg.DecisionQuestion, reviewDeciderQuestion(&agg), agg.DecisionRiskHigh
 		if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(agg) {
 			out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
 		}
@@ -1224,7 +1226,7 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 				if trackerAggregateSignOffOnly(*agg) {
 					out.Caption = "Waiting on a human approver · reviewer verified, needs sign-off"
 				}
-				out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(agg)
+				out.Blocker, out.askedQuestion, out.askedRiskHigh = agg.DecisionQuestion, reviewDeciderQuestion(agg), agg.DecisionRiskHigh
 				if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(*agg) {
 					out.Blocker = stageTrackerFixerExhaustedSummary(agg)
 				}

@@ -1126,7 +1126,7 @@ write:
 | Check | Key | Suppression reason | Default |
 |---|---|---|---|
 | Same item | `(repo, item, kind, hash)` of the body with `<!-- hive:… -->` marker arguments, SHAs, RFC 3339 timestamps, durations and whitespace normalised away | `duplicate` — "identical `<kind>` already written to #N at `<time>`" | `same_item_ttl: 24h` |
-| Burst across items | `(repo, kind, hash)` of the body additionally stripped of `#N` references, `@mentions` and digits | `burst` — "same `<kind>` already sent to #A within 60s; held to avoid a notification burst"; one WARN per burst | `burst_items: 2`, `burst_window: 60s` |
+| Burst across items | `(repo, kind, hash)` of the body additionally stripped of `#N` references, `@mentions` and digits | `burst` — "same `<kind>` already sent to #A within 60s; held to avoid a notification burst"; one INFO log line per burst | `burst_items: 2`, `burst_window: 60s` |
 | Hourly cap | `(repo, kind)` writes in the last hour | `rate-capped` | `hourly_cap: 60` (negative disables) |
 
 Holds are suppressions, not a queue: nothing is replayed later, the next
@@ -1594,6 +1594,7 @@ governor:
 ```
 
   `HIVE_BOB_TOKENS_PER_COIN`, `HIVE_BOB_USD_PER_COIN`, `HIVE_BOB_COIN_BUDGET`, and `HIVE_BOB_USD_BUDGET` override those values at runtime. `budget.usd` and `budget.coins.bob.budget` are first-class caps: set either or both. When both are positive, the governor trips on whichever cap is exhausted first and surfaces the exhausted unit. The Cost panel shows Bob coins alongside the configured USD equivalent so operators can enter and compare either unit. Coin conversion values are account-specific; always confirm the conversion with your Bob team rather than relying on Hive's built-in fallback values.
+- **Where Bob coin figures come from** ([#27968](https://github.com/hivecommons/hive/issues/27968)). Bob 2.x stores no token counts, so Hive reads the Bobcoins it records per task in each agent's `~/.bob/db/bob.db` and uses them for the agent card, the Cost panel and the coin budget; `tokens_per_coin` applies only to Bob 1.x sessions. Only tasks created after the hive first looked are counted, so an upgrade does not add old spend to the open budget window, and a task leaves the total 30 days after its last update.
 
 ### Kick size and the list caps
 

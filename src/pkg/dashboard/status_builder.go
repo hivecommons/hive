@@ -2472,6 +2472,7 @@ func buildTokens(collector *tokens.Collector) FrontendTokens {
 	ft.Totals.CacheRead = summary.TotalCacheRead
 	ft.Totals.CacheCreate = summary.TotalCacheCreate
 	ft.Totals.Messages = summary.TotalMessages
+	ft.CoinsByAgent = summary.BobRecordedCoins
 
 	// Per-agent breakdown with full detail
 	for agentName, detail := range summary.ByAgentDetail {
