@@ -1,1 +1,0 @@
-- The dashboard shows Bob 2.x usage again: the Bobcoins each agent's tasks record are read from Bob's task store, shown on the agent card, agent page and Cost panel, and counted against the Bob coin budget ([#27968](https://github.com/hivecommons/hive/issues/27968)).

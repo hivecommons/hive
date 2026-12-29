@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -334,6 +335,58 @@ func TestSyncForgePRStagesAgainstFakeForgejo(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(requests, []string{"GET /api/v1/repos/acme/widgets/pulls/12"}) {
 		t.Fatalf("settled PR made requests %v, want only the read", requests)
+	}
+}
+
+// TestSyncForgePRStagesSkipsMergedChangeRequest pins the shape of
+// hivecommons/hive#28032: the automerge sweep runs on its own ticker, so a
+// change request can merge between the enumeration snapshot this pass
+// walks and the fresh read its label write re-reads. A change request the
+// read reports as closed has no rung on the open ladder — the pass must
+// treat it as no work to do (read only, no label write, no warning), not
+// as a failed label write it warns about on every cycle the snapshot still
+// carries it.
+func TestSyncForgePRStagesSkipsMergedChangeRequest(t *testing.T) {
+	isolateForgePRStageFacts(t)
+	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
+	var mu sync.Mutex
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		call := r.Method + " " + r.URL.Path
+		requests = append(requests, call)
+		switch call {
+		case "GET /api/v1/repos/acme/widgets/pulls/12":
+			fmt.Fprint(w, `{"number":12,"state":"closed","merged":true,"created_at":"2026-01-02T03:04:05Z","labels":[{"id":50,"name":"size/L"}],"user":{"login":"octocat"},"head":{"ref":"b","sha":"abc123"},"base":{"ref":"main"}}`)
+		default:
+			t.Errorf("unexpected forge request: %s", call)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := forgejoOnlyConfig(srv.URL)
+	enabled := true
+	cfg.Governor.Labels.Stage.Enabled = &enabled
+	level := writeback.DefaultMinLevel
+	cfg.ACMMLevel = &level
+	cfg.Review.RequireLabels = []string{"size/L"}
+	gate := writeback.New(cfg.WritebackPolicy(), cfg.WritebackGateDeps(), "")
+	// The enumeration saw #12 open and unstaged; the fresh read reports it
+	// merged, the race the report's diagnostics show.
+	result := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{
+		{Repo: "widgets", Number: 12, HeadSHA: "abc123", CIStatus: "pending", Labels: []string{"size/L"}},
+	}}}
+	var logs capturingHandler
+	syncForgePRStages(t.Context(), cfg, result, gate, slog.New(&logs))
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(requests, []string{"GET /api/v1/repos/acme/widgets/pulls/12"}) {
+		t.Fatalf("forge requests = %v, want only the fresh read of the merged change request", requests)
+	}
+	if logs.sawMessage("forge PR stages: label not applied") {
+		t.Errorf("merged change request warned about: %v", logs.messages)
 	}
 }
 

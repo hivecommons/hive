@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -383,6 +385,35 @@ func TestBuiltinThemesDifferFromDefaultCoreTokens(t *testing.T) {
 			if !strings.Contains(css, token+": "+tokens[token]+";") {
 				t.Fatalf("%s compiled CSS missing %s=%s", th.ID, token, tokens[token])
 			}
+		}
+	}
+}
+
+// TestReadmeThemeExampleHasCoreTokens keeps the themes/README.md minimal
+// example in step with the checks a real preset must pass: the core tokens
+// TestBuiltinThemesDifferFromDefaultCoreTokens requires and compileTokens
+// does not fill in, so a reader copying the example gets a valid theme.
+func TestReadmeThemeExampleHasCoreTokens(t *testing.T) {
+	readme, err := embeddedThemes.ReadFile("themes/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, found := strings.Cut(string(readme), "```yaml\n")
+	if !found {
+		t.Fatal("README.md has no yaml example")
+	}
+	block, _, _ = strings.Cut(block, "```")
+	var th Theme
+	if err := yaml.Unmarshal([]byte(block), &th); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTheme(th); err != nil {
+		t.Fatal(err)
+	}
+	tokens := compileTokens(th.Tokens)
+	for _, token := range []string{"--surface-0", "--surface-2", "--text", "--accent"} {
+		if tokens[token] == "" {
+			t.Errorf("README example missing core token %s", token)
 		}
 	}
 }
