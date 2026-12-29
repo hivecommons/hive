@@ -2,10 +2,14 @@ package dashboard
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -57,6 +61,49 @@ func TestUnfinishedDraft_LaneClaimIsRefused(t *testing.T) {
 				t.Errorf("claim on the issue with no draft = %d %v, want claimed", code, body)
 			}
 		})
+	}
+}
+
+// The refusal must not be remembered against the issue: the relay that is
+// meant to finish the draft is still handed it.
+func TestUnfinishedDraft_RefusedLaneClaimLeavesTheDraftForTheRelay(t *testing.T) {
+	s := laneDraftServer(t, unfinishedDraftTestFacts(time.Now().Add(-2*time.Hour)))
+	if code, body := oneWorkerLaneClaim(t, s, "farm-w1", 1); code != http.StatusConflict {
+		t.Fatalf("lane claim on the draft's issue = %d %v, want 409", code, body)
+	}
+	msg := s.contributeHub.selectTask(oneWorkerRelay(s.contributeHub, "myorg", "conn-owner"))
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
+		t.Fatalf("relay was handed %+v, want #1", msg)
+	}
+	if !strings.Contains(msg.Prompt, "UNFINISHED DRAFT PULL REQUEST") {
+		t.Fatalf("the relay was handed #1 without the unfinished-draft section")
+	}
+}
+
+func TestUnfinishedDraft_LaneClaimRefusalHidesTheForgeError(t *testing.T) {
+	s := laneDraftServer(t, unfinishedDraftFacts{})
+	s.contributeHub.unfinishedDraftHook = func(context.Context, string, int) (unfinishedDraftFacts, error) {
+		return unfinishedDraftFacts{}, errors.New("GET https://forge.example/pulls/202: 502")
+	}
+	code, body := oneWorkerLaneClaim(t, s, "farm-w1", 1)
+	if code != http.StatusConflict || body["withheld_reason"] != withheldReasonLiveGate {
+		t.Fatalf("claim with an unreadable draft = %d %v, want 409 live_gate", code, body)
+	}
+	reason, _ := body["reason"].(string)
+	if !strings.Contains(reason, "could not be read") || strings.Contains(fmt.Sprint(body), "forge.example") {
+		t.Fatalf("refusal = %v, want it to say the draft could not be read, without the forge error", body)
+	}
+}
+
+func TestUnfinishedDraft_LaneClaimOnAnotherForgeReadsNoDraft(t *testing.T) {
+	s := laneDraftServer(t, unfinishedDraftTestFacts(time.Now().Add(-5*time.Minute)))
+	s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{{Repo: oneWorkerRepo, Forge: config.ForgeGitLab}}
+	s.contributeHub.unfinishedDraftHook = func(context.Context, string, int) (unfinishedDraftFacts, error) {
+		t.Errorf("a draft was read from GitHub for a repository on another forge")
+		return unfinishedDraftFacts{}, errors.New("not on GitHub")
+	}
+	if code, body := oneWorkerLaneClaim(t, s, "farm-w1", 1); code != http.StatusOK || body["status"] != "claimed" {
+		t.Fatalf("claim on another forge = %d %v, want claimed", code, body)
 	}
 }
 

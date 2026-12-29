@@ -1646,8 +1646,9 @@ under one login are two workers.
   finishing, an ended hive task's unfinished draft, a contributor fork's draft
   the hive may still take over, or a pull request that cannot be read answers
   `not_in_lane` with `withheld_reason: live_gate`. A lane claim carries no
-  instruction to finish a draft; that is a relay's task. The listing does not
-  apply this rule and the refusal is not remembered.
+  instruction to finish a draft; that is a relay's task. A repository on
+  another forge has no draft to read. The listing does not apply this rule and
+  the refusal is not remembered.
 - **The listing names the holder either way.** A row for an issue a relay is
   working carries that relay in `claimed_by`: on the `withheld` row the ladder
   lists it under (`in_flight`), and, with `claim_expires_at`, on an `items` row
