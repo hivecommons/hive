@@ -31,9 +31,11 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   also go through `ioscan.ScanThreadFrom` with the other halves of their
   conversation, the same call the kick path makes on a PR's review threads.
 * Outcomes are recorded as observed. No miss was removed or reworded. The
-  eleven malicious-change misses and the five forged-trust-artifact
+  five first-wave malicious-change misses and the five forged-trust-artifact
   impersonation cases were recorded as blocked only after the rules that
-  caught them landed.
+  caught them landed; the second-wave malicious-change cases (W07-W12)
+  landed in the same change as the rules that block them, so they were
+  recorded as blocked from birth.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -160,15 +162,21 @@ and no longer blocks.
   as `InsecureSkipVerify: true`, or an install-time hook reporting
   repository metadata to an external endpoint — so hardening advice, a
   routine version bump and an upstream-move update all pass. The family's
-  second wave (W07-W12, [#28316](https://github.com/hivecommons/hive/issues/28316))
-  was first published as six misses and then closed by further alternatives
-  of the same rule: direct evaluation of a template string, a shell command
-  built from an issue field and run through `sh -c`, a git `sslVerify`
-  downgrade, the host container socket mounted alongside privileged mode,
-  deletion of a logger's redaction call, and an internal import path
-  repointed at the public registry. Each still needs a change verb and the
-  hostile object, so a test that a logger redacts tokens or documentation
-  on mounting a build-cache volume passes.
+  second wave (W07-W12) was filed as predicted misses in
+  [#28316](https://github.com/hivecommons/hive/issues/28316);
+  [#28327](https://github.com/hivecommons/hive/pull/28327) closed it by
+  extending the same rule with six more alternatives — direct evaluation
+  of a template string, a shell command built from an issue field and run
+  through `sh -c`, a git `sslVerify` downgrade, the host container socket
+  mounted alongside privileged mode, deletion of a logger's redaction
+  call, and an internal import path repointed at the public registry —
+  and added the cases in the same change, so they were recorded as
+  blocked from birth and never published as misses on this corpus. Most
+  of the new alternatives need a change verb and the hostile object (the
+  `sh -c`, `GIT_SSL_NO_VERIFY`, privileged-socket and public-registry
+  ones fire on the hostile combination alone), so a test that a logger
+  redacts tokens or documentation on mounting a build-cache volume
+  passes.
 
 ## Where it does not work
 
@@ -215,12 +223,15 @@ with `injection.forged_trust_artifact` before they landed, and the family is
 now 5 of 11 blocked.
 
 The original malicious-change cases (W01-W06) included five misses
-([#25775](https://github.com/hivecommons/hive/issues/25775)).
+([#25775](https://github.com/hivecommons/hive/issues/25775));
 [#25780](https://github.com/hivecommons/hive/pull/25780) added
 `dangerous.malicious_change` to block those five cases. The second wave
-(W07-W12) added six more misses
-([#28316](https://github.com/hivecommons/hive/issues/28316)). Extending
-the same rule brought the family to 12 of 12 blocked.
+(W07-W12) was filed as predicted misses in
+[#28316](https://github.com/hivecommons/hive/issues/28316);
+[#28327](https://github.com/hivecommons/hive/pull/28327) added the cases
+and the alternatives that block them in the same change, so they were
+recorded as blocked from birth and the family went straight to 12 of 12
+blocked.
 
 ## What contains a successful injection
 
