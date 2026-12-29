@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.460.3)
+
+### Changed
+
+- A ready pull request that only a person may merge now asks for it by name in three more cases: a forward-merge, an ADOPTERS-file change and the level gate. With `decisions.one_rule.mode: enforce`, a stuck item also goes back to the lanes when a person comments on it or pushes to it, and a restart no longer announces an already stuck item again ([#27747](https://github.com/hivecommons/hive/issues/27747)).
+
+### Fixed
+
+- Discord meetings work again on hives with per-agent UID isolation: Quorum's own user reaches the internet only through hive's egress proxy, but hive started Quorum before that proxy was listening, so its one Discord login was refused and Discord stayed unavailable. Hive now starts Quorum once the proxy accepts connections ([#27834](https://github.com/hivecommons/hive/issues/27834)).
+
 ## 2026-12-29 (v6.460.2)
 
 ### Changed
