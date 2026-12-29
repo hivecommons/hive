@@ -79,3 +79,39 @@ func TestFetchClaimScan_MergedObservationCarriesIssueLinks(t *testing.T) {
 		t.Errorf("merged observation = %+v", seen[0])
 	}
 }
+
+// GitHub gives every member of a merge train the train's merge commit and
+// names no merger for it. The scan reads the merger off the train pull request
+// (hivecommons/hive#28301), so a merge missed at landing is still the hive's.
+func TestFetchClaimScan_TrainMembersTakeTheTrainsMerger(t *testing.T) {
+	recent := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	const app = "kubestellar-hive[bot]"
+	pull := func(n int, sha, branch string) map[string]any {
+		pr := mergedPR(n, "octocat", "fix", "", recent, recent)
+		pr["merge_commit_sha"], pr["head"] = sha, map[string]any{"ref": branch, "sha": branch}
+		delete(pr, "merged_by")
+		return pr
+	}
+	train := pull(702, "train-sha", TrainPRBranchPrefix+"main/700")
+	train["merged_by"] = map[string]any{"login": app}
+	srv := mergedClaimServer(t, nil, []map[string]any{pull(700, "train-sha", "fix-a"), pull(701, "train-sha", "fix-b"), train, pull(703, "other-sha", "fix-c")})
+	c := NewClientForTest(srv.URL, "torch-spyre", []string{"spyre-inference"}, testLogger())
+	by := map[int]string{}
+	c.SetPRTerminalObservedHook(func(o PRTerminalObservation) { by[o.Number] = o.Attribution })
+	if _, err := c.FetchClaimScan(context.Background(), HiveIdentity{AppLogin: app}); err != nil {
+		t.Fatalf("FetchClaimScan: %v", err)
+	}
+	for n, want := range map[int]string{700: PRMergeAttributionHive, 701: PRMergeAttributionHive, 703: "unknown"} {
+		if by[n] != want {
+			t.Errorf("#%d attributed to %q, want %q", n, by[n], want)
+		}
+	}
+	for n, want := range map[int]bool{700: false, 702: true, 703: false} {
+		if got := c.IsTrainPullRequest("torch-spyre/spyre-inference", n); got != want {
+			t.Errorf("#%d is a train pull request = %v, want %v", n, got, want)
+		}
+	}
+	if !c.noteTrainPullRequest("spyre-inference", 9, "", "text\n"+trainPRBodyMark+`"v":1} -->`) || !c.IsTrainPullRequest("spyre-inference", 9) {
+		t.Error("a train pull request is not known by its body")
+	}
+}

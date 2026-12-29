@@ -62,6 +62,9 @@ type trainPRFake struct {
 	deleted  []string
 	audits   []string
 	mergeErr error
+	// markAfter is how many reads of a member after the landing still say
+	// open: GitHub marks members merged a moment later.
+	markAfter int
 	openErr  error
 	listErr  error
 	// deleteErr makes DeleteTrainBranch fail (a refused delete, not a
@@ -149,6 +152,12 @@ func (f *trainPRFake) ReadTrainPullRequest(ctx context.Context, repo string, num
 	pr, ok := f.prs[number]
 	if !ok {
 		return nil, fmt.Errorf("no such pull request #%d", number)
+	}
+	if pr.GetMerged() && f.markAfter > 0 && !strings.HasPrefix(pr.GetHead().GetRef(), github.TrainPRBranchPrefix) {
+		f.markAfter--
+		open := *pr
+		open.State, open.Merged = gh.Ptr("open"), gh.Ptr(false)
+		return &open, nil
 	}
 	// A fresh read: the head is whatever the branch holds, the state is the
 	// stored one. base.sha stays at the tip the pull request was opened on,

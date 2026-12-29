@@ -461,11 +461,14 @@ type Engine struct {
 
 	nativeMergeQueuePolicy func() NativeMergeQueuePolicy
 	trainPullRequestPolicy func() TrainPullRequestPolicy
-	integrationAdmission   func(context.Context, string, *gh.PullRequest) (string, error)
-	integrationExecution   IntegrationExecutionHook
-	integrationOptions     Options
-	nativeQueueProbeMu     sync.Mutex
-	nativeQueueProbes      map[string]nativeQueueProbe
+	// trainPRMarkWait and trainPRMarkPoll override trainPRMemberMarkWait and
+	// trainPRMemberMarkPoll; zero keeps them.
+	trainPRMarkWait, trainPRMarkPoll time.Duration
+	integrationAdmission             func(context.Context, string, *gh.PullRequest) (string, error)
+	integrationExecution             IntegrationExecutionHook
+	integrationOptions               Options
+	nativeQueueProbeMu               sync.Mutex
+	nativeQueueProbes                map[string]nativeQueueProbe
 	// nativeQueueVouches records which lanes vouch for a PR's queue entry;
 	// nil shares the process-wide set (automerge_native_queue_vouch.go).
 	nativeQueueVouches *nativeQueueVouches
