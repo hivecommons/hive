@@ -55,7 +55,7 @@ func TestSignalsEnabled(t *testing.T) {
 // that is the zero-behaviour-change contract for current users.
 func TestInitWithoutEndpointKeepsNoopProviders(t *testing.T) {
 	tp, mp := otel.GetTracerProvider(), otel.GetMeterProvider()
-	shutdown, err := initFromEnv(context.Background(), "v1", envOf(nil))
+	shutdown, err := initFromEnv(context.Background(), defaultServiceName, "v1", envOf(nil))
 	if err != nil {
 		t.Fatalf("initFromEnv: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestInitWithoutEndpointKeepsNoopProviders(t *testing.T) {
 
 func TestInitRejectsGRPCProtocol(t *testing.T) {
 	tp := otel.GetTracerProvider()
-	_, err := initFromEnv(context.Background(), "v1", envOf(map[string]string{
+	_, err := initFromEnv(context.Background(), defaultServiceName, "v1", envOf(map[string]string{
 		envEndpoint: "http://collector:4317",
 		envProtocol: "grpc",
 	}))
@@ -83,7 +83,7 @@ func TestInitRejectsGRPCProtocol(t *testing.T) {
 func TestNewResourceDefaultsAndEnvOverride(t *testing.T) {
 	t.Setenv("OTEL_SERVICE_NAME", "")
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
-	res, err := newResource(context.Background(), "1.2.3")
+	res, err := newResource(context.Background(), defaultServiceName, "1.2.3")
 	if err != nil {
 		t.Fatalf("newResource: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestNewResourceDefaultsAndEnvOverride(t *testing.T) {
 	}
 
 	t.Setenv("OTEL_SERVICE_NAME", "crux-edge")
-	res, err = newResource(context.Background(), "")
+	res, err = newResource(context.Background(), defaultServiceName, "")
 	if err != nil {
 		t.Fatalf("newResource: %v", err)
 	}
@@ -104,6 +104,33 @@ func TestNewResourceDefaultsAndEnvOverride(t *testing.T) {
 	}
 	if _, ok := res.Set().Value(attribute.Key("service.version")); ok {
 		t.Fatal("an empty version must not stamp service.version")
+	}
+}
+
+// InitFor exists so a non-crux binary sharing this package (apiproxy,
+// hivecommons/hive#28159) identifies as itself, not as crux, on the collector:
+// the caller's service name is what the resource stamps when the environment
+// does not name one, and the no-endpoint contract of Init carries over.
+func TestInitForDefaultsServiceNameToCaller(t *testing.T) {
+	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv(envEndpoint, "")
+	res, err := newResource(context.Background(), "apiproxy", "v1")
+	if err != nil {
+		t.Fatalf("newResource: %v", err)
+	}
+	if got, _ := res.Set().Value(attribute.Key("service.name")); got.AsString() != "apiproxy" {
+		t.Fatalf("service.name = %q, want apiproxy", got.AsString())
+	}
+
+	tp, mp := otel.GetTracerProvider(), otel.GetMeterProvider()
+	shutdown, err := InitFor(context.Background(), "apiproxy", "")
+	if err != nil {
+		t.Fatalf("InitFor: %v", err)
+	}
+	shutdown()
+	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp {
+		t.Fatal("InitFor replaced a global provider without an endpoint")
 	}
 }
 
@@ -186,7 +213,7 @@ func caCertPEM(t *testing.T) string {
 func TestInitResourceErrorInstallsNothing(t *testing.T) {
 	tp, mp := otel.GetTracerProvider(), otel.GetMeterProvider()
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment") // no '=': ErrPartialResource
-	shutdown, err := initFromEnv(context.Background(), "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
+	shutdown, err := initFromEnv(context.Background(), defaultServiceName, "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
 	if err == nil {
 		t.Fatal("initFromEnv must surface an invalid OTEL_RESOURCE_ATTRIBUTES")
 	}
@@ -202,7 +229,7 @@ func TestInitTraceExporterErrorInstallsNothing(t *testing.T) {
 	t.Setenv(envEndpoint, "http://collector:4318")
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE", caCertPEM(t))
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_INSECURE", "true")
-	shutdown, err := initFromEnv(context.Background(), "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
+	shutdown, err := initFromEnv(context.Background(), defaultServiceName, "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
 	if err == nil || !strings.Contains(err.Error(), "trace exporter") {
 		t.Fatalf("err = %v, want a trace exporter error", err)
 	}
@@ -220,7 +247,7 @@ func TestInitMetricExporterErrorTearsDownTraces(t *testing.T) {
 	t.Setenv(envEndpoint, "http://collector:4318")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE", caCertPEM(t))
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_INSECURE", "true")
-	shutdown, err := initFromEnv(context.Background(), "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
+	shutdown, err := initFromEnv(context.Background(), defaultServiceName, "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
 	if err == nil || !strings.Contains(err.Error(), "metric exporter") {
 		t.Fatalf("err = %v, want a metric exporter error", err)
 	}

@@ -5,10 +5,10 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
-	"log"
-	"sync"
+	"log/slog"
 
 	"github.com/hivecommons/hive/pkg/modelfamily"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -2158,7 +2158,7 @@ func (c *Config) ImplyReviewFanOut() bool {
 	c.Review.FanOut = true
 	c.Review.fanOutImplied = true
 	reviewFanOutImpliedLogOnce.Do(func() {
-		log.Printf("[config] review.require_approval is on but review.fan_out is off: the merge gate would enforce a verdict that nothing is dispatching reviewers to produce, so the swarm would hold every green head as no-review-bundle forever. Fan-out is implied for this process. Set review.fan_out: true in hive.yaml to make the intent explicit (or turn require_approval off to disable review).")
+		slog.Default().Warn("[config] review.require_approval is on but review.fan_out is off: the merge gate would enforce a verdict that nothing is dispatching reviewers to produce, so the swarm would hold every green head as no-review-bundle forever. Fan-out is implied for this process. Set review.fan_out: true in hive.yaml to make the intent explicit (or turn require_approval off to disable review).")
 	})
 	return true
 }
@@ -2186,7 +2186,7 @@ func (c *Config) ImplyReviewDispatchForEnforcingGate() bool {
 	c.Review.FanOut = true
 	c.Review.dispatchImplied = true
 	reviewDispatchImpliedLogOnce.Do(func() {
-		log.Printf("[config] governor.review_gate.mode is enforce but review.require_approval is off: the merge gate would hold every green head for a verdict that nothing is dispatching reviewers to produce. Review is implied for this process. Set review.require_approval: true in hive.yaml to make the intent explicit (or turn governor.review_gate.mode off to stop enforcing).")
+		slog.Default().Warn("[config] governor.review_gate.mode is enforce but review.require_approval is off: the merge gate would hold every green head for a verdict that nothing is dispatching reviewers to produce. Review is implied for this process. Set review.require_approval: true in hive.yaml to make the intent explicit (or turn governor.review_gate.mode off to stop enforcing).")
 	})
 	return true
 }
@@ -2291,7 +2291,7 @@ func (c *Config) MigrateReviewFixHumanPRs() bool {
 	enabled := true
 	c.Review.FixHumanPRs = &enabled
 	reviewFixHumanPRsMigrationLogOnce.Do(func() {
-		log.Printf("[config] migrating review.fix_human_prs: all_authors is on and fix_human_prs was never set, so it is now stored as true for audit/UI continuity. Review-fix pushes still require hive authorship; turn the legacy setting off under Features > Review Gate > Reviewers if it is not wanted.")
+		slog.Default().Warn("[config] migrating review.fix_human_prs: all_authors is on and fix_human_prs was never set, so it is now stored as true for audit/UI continuity. Review-fix pushes still require hive authorship; turn the legacy setting off under Features > Review Gate > Reviewers if it is not wanted.")
 	})
 	return true
 }
@@ -2310,7 +2310,7 @@ func (c *Config) WarnDeprecatedReviewAllAuthors() bool {
 		return false
 	}
 	reviewAllAuthorsDeprecationLogOnce.Do(func() {
-		log.Printf("[config] review.all_authors is deprecated and has no effect: the review swarm reviews every open PR regardless of author whenever review is on (require_approval and fan_out). Remove it from hive.yaml.")
+		slog.Default().Warn("[config] review.all_authors is deprecated and has no effect: the review swarm reviews every open PR regardless of author whenever review is on (require_approval and fan_out). Remove it from hive.yaml.")
 	})
 	return true
 }

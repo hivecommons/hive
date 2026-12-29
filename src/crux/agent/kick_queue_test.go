@@ -318,7 +318,7 @@ func TestDeliverQueuedKick_Preconditions(t *testing.T) {
 	m.agents[kqTestAgent].tmuxSession = kqTestSession
 	m.mu.Unlock()
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 	if _, fresh := m.kickDispatches.begin(kqTestAgent); !fresh {
 		t.Fatal("setup: dispatch begin not fresh")

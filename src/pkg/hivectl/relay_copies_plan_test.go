@@ -125,8 +125,16 @@ func TestPlanRelayCopies(t *testing.T) {
 	busy := func(n int) RelayCopy {
 		return RelayCopy{Number: n, Status: RelayStatusV1{State: RelayStateWorking, Task: &RelayTaskV1{ID: "t"}}}
 	}
+	// leaving is a copy a person drained (no requested_by on the request);
+	// countLeaving one an earlier, lower --count drained.
 	leaving := func(n int) RelayCopy {
 		return RelayCopy{Number: n, Status: RelayStatusV1{State: RelayStateIdle, Reason: "drained"}}
+	}
+	countLeaving := func(n int) RelayCopy {
+		return RelayCopy{Number: n, Status: RelayStatusV1{State: RelayStateIdle, Reason: "drained", DrainRequestedBy: RelayDrainByStartCount}}
+	}
+	launcherLeaving := func(n int) RelayCopy {
+		return RelayCopy{Number: n, Status: RelayStatusV1{State: RelayStateIdle, Reason: "drained", DrainRequestedBy: "launcher-auto-update"}}
 	}
 	for _, tc := range []struct {
 		name    string
@@ -137,8 +145,11 @@ func TestPlanRelayCopies(t *testing.T) {
 		{"nothing runs", nil, 3, RelayCopyPlan{Start: []int{1, 2, 3}}},
 		{"already there", []RelayCopy{idle(1), busy(2)}, 2, RelayCopyPlan{}},
 		{"fills the gap", []RelayCopy{idle(1), idle(3)}, 4, RelayCopyPlan{Start: []int{2, 4}}},
-		{"resumes before starting", []RelayCopy{idle(1), leaving(2)}, 3, RelayCopyPlan{Resume: []int{2}, Start: []int{3}}},
-		{"retires a leaving copy again", []RelayCopy{idle(1), leaving(2)}, 1, RelayCopyPlan{Retire: []int{2}}},
+		{"resumes before starting", []RelayCopy{idle(1), countLeaving(2)}, 3, RelayCopyPlan{Resume: []int{2}, Start: []int{3}}},
+		{"retires a count-leaving copy again", []RelayCopy{idle(1), countLeaving(2)}, 1, RelayCopyPlan{Retire: []int{2}}},
+		{"a person's drain is left alone and counts", []RelayCopy{idle(1), leaving(2)}, 2, RelayCopyPlan{}},
+		{"a person's drain is not resumed when filling", []RelayCopy{idle(1), leaving(2)}, 3, RelayCopyPlan{Start: []int{3}}},
+		{"the launcher's drain is left alone too", []RelayCopy{idle(1), launcherLeaving(2)}, 2, RelayCopyPlan{}},
 		{"retires idle first, highest first", []RelayCopy{idle(1), idle(2), busy(3), busy(4)}, 1, RelayCopyPlan{Retire: []int{2, 1, 4}}},
 	} {
 		if got := PlanRelayCopies(tc.running, tc.count); !reflect.DeepEqual(got, tc.want) {

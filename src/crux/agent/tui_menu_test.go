@@ -68,7 +68,7 @@ func TestSendKickCodexMenuReadiness(t *testing.T) {
 				inputPromptTimeout, inputPromptPollInterval = origTimeout, origPoll
 			}()
 			origExists := tmuxSessionExists
-			tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+			tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 			defer func() { tmuxSessionExists = origExists }()
 
 			agent := &AgentProcess{

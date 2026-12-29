@@ -119,16 +119,19 @@
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
     const STAGE_TRACKER_WORK_WAITING = 'waiting';
+    // Nobody is named on it, and it is not idle either: its checks or a review
+    // are running, or it was just pushed (work.moving). It is not dimmed.
+    const STAGE_TRACKER_WORK_MOVING = 'moving';
     // Pure: the server's answer for this chevron, or null without the field (an
     // older server) or on a row on hold or blocked.
     function stageTrackerWorkAnswer(item, review) {
       const w = item && item.work && (review ? item.work.review : item.work);
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
-    // Pure: 'working', 'waiting', or '' when there is no answer.
+    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
-      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
+      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.
@@ -193,15 +196,22 @@
       const lasting = since && since !== 'now' ? ', for ' + since : '';
       if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
-      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
+      // The server's sentence on what happens next and when (work.next).
+      const nextText = String(w.next || '').trim().replace(/\.$/, '');
+      const next = nextText ? ' ' + nextText.charAt(0).toUpperCase() + nextText.slice(1) + '.' : '';
+      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last + next;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
+      const moving = String(w.moving || '').trim();
+      const lead = moving ? 'Moving: ' + moving + '. ' : '';
+      // The push is already what a just-pushed row says it is moving by.
+      const tail = (moving.indexOf('pushed ') === 0 ? '' : last) + next;
       // The server names who or what it waits for (work.waiting_for); without
       // a name the general sentence stands.
       const forWhat = String(w.waiting_for || '').trim().replace(/\.$/, '');
-      if (w.idle !== 'no-push') return draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + last;
+      if (w.idle !== 'no-push') return lead + draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + tail;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
-      return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
+      return lead + draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + tail : ' with no push.' + next);
     }
     // Pure: why nobody is reviewing, in one line.
     function stageTrackerReviewIdleLine(w, since) {
@@ -224,6 +234,8 @@
     function stageTrackerWorkMarkHtml(item, nowMs, review) {
       const line = stageTrackerWorkLine(item, nowMs, review);
       if (!line) return '';
-      const active = !!(review ? item.work.review : item.work).active;
+      // A row that is moving does not look idle.
+      const w = review ? item.work.review : item.work;
+      const active = !!(w.active || w.moving);
       return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" aria-label="${esc(line)}"></span>`;
     }

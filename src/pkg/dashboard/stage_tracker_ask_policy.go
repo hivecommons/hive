@@ -152,6 +152,11 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			ciOf[i] = facts.CI
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
+		if w := it.PRWait; w != nil && w.State == prWaitStuck && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) {
+			// The rule's facts know nothing of the lane's turn count, so it
+			// would name a step no worker is coming for.
+			o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "no worker can take it: " + w.For, Tried: []string{}}}
+		}
 		outcomes[i] = &o
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = i

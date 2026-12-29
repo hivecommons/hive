@@ -1078,6 +1078,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-who{padding:var(--sp-4) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
 .cc-who[hidden],.clanker-shown[hidden]{display:none}
 .cc-who b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.cc-who-count{font-variant-numeric:tabular-nums}
+.cc-who-total,.cc-who b.cc-who-zero{color:var(--text-muted)}
 .cc-who-list{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-top:var(--sp-3)}
 .cc-army{flex-wrap:wrap;gap:var(--sp-3)}
 .cc-who button,.cc-army button{display:inline-flex;align-items:center;gap:var(--sp-3);max-width:100%%;font:inherit;color:var(--text-muted);background:none;border:1px solid var(--line-strong);border-radius:var(--r-pill);padding:var(--sp-2) var(--sp-4);cursor:pointer}
@@ -6833,37 +6835,49 @@ function clankerView(list){
   if(f.sort==='name')out.sort(function(a,b){return clankerOwnerKey(a).localeCompare(clankerOwnerKey(b));});
   return out;
 }
-// clankerWhoHTML is the summary at the top of the card: how many people and
-// relays are connected, then one button per person, most relays first. Past
-// CLANKER_WHO_MAX people the rest sit behind "+N more"; the chosen person is
-// always shown.
+// clankerWhoHTML is the summary at the top of the card: how many people, relays
+// and busy relays there are, then one button per person showing busy/open
+// relays, most open relays first. Past CLANKER_WHO_MAX people the rest sit
+// behind "+N more"; the chosen person is always shown.
 function clankerWhoHTML(list){
-  var by={},people=[];
+  var by={},people=[],busy=0;
   (list||[]).forEach(function(c){
+    var isBusy=clankerStatus(c)!=='idle';
+    if(isBusy)busy++;
     var k=clankerOwnerKey(c);if(!k)return;
     if(!by[k]){by[k]={key:k,user:c.github_username||'',name:c.github_username||c.contributor_id,n:0,busy:0};people.push(by[k]);}
     by[k].n++;
-    if(clankerStatus(c)!=='idle')by[k].busy++;
+    if(isBusy)by[k].busy++;
   });
   if(!people.length)return '';
   people.sort(function(a,b){return b.n-a.n||a.key.localeCompare(b.key);});
   var shown=people.filter(function(p,i){return clankerFilter.allWho||i<CLANKER_WHO_MAX||p.key===clankerFilter.who;});
   var html=shown.map(function(p){
-    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy">'+
-      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+' <b>'+p.n+'</b></button>';
+    var words=esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy';
+    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+words+'" aria-label="'+words+'">'+
+      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+
+      ' <span class="cc-who-count">'+(p.busy?'<b>':'<b class="cc-who-zero">')+p.busy+'</b><span class="cc-who-total">/'+p.n+'</span></span></button>';
   }).join('');
   if(people.length>CLANKER_WHO_MAX)html+='<button type="button" data-who-more="1">'+(clankerFilter.allWho?'Show fewer':'+'+(people.length-shown.length)+' more')+'</button>';
-  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+'</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
+  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+', <b>'+busy+'</b> busy</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
 }
 // clankerToolsSync updates everything above the list. The people buttons are
-// only rewritten when they changed, so the 4-second poll does not take
-// keyboard focus away from them.
+// rewritten only when they changed, and busy counts change often, so a rewrite
+// gives the focused button its keyboard focus back.
 var clankerWhoLast='';
 function clankerToolsSync(list){
   var who=document.getElementById('cc-who');
   if(who){
     var html=clankerWhoHTML(list);
-    if(html!==clankerWhoLast){who.innerHTML=html;clankerWhoLast=html;}
+    if(html!==clankerWhoLast){
+      var on=who.contains(document.activeElement)?document.activeElement:null;
+      who.innerHTML=html;clankerWhoLast=html;
+      if(on){
+        var back=on.hasAttribute('data-who-more')?who.querySelector('[data-who-more]'):
+          Array.from(who.querySelectorAll('[data-who]')).find(function(b){return b.getAttribute('data-who')===on.getAttribute('data-who');});
+        if(back)back.focus();
+      }
+    }
     who.hidden=!html;
   }
   document.querySelectorAll('#cc-who [data-who]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-who')===clankerFilter.who?'true':'false');});

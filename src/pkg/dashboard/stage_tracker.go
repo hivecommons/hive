@@ -15,7 +15,6 @@ import (
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -127,9 +126,6 @@ type StageTrackerResponse struct {
 	// consolidation signal, and the merged PRs' outcomes
 	// (stage_tracker_head_overlap.go). Absent when the comparison is off.
 	HeadOverlap *StageTrackerHeadOverlapSummary `json:"head_overlap,omitempty"`
-	// Engine is the ADR-0025 central stage engine's mode and counters for
-	// the tracker's status strip; absent when the hive has no engine.
-	Engine *stageengine.Status `json:"engine,omitempty"`
 	// Workflows names the workflow model each bound repository follows and
 	// its column layout (hivecommons/hive#17620); absent when no repository
 	// is bound.
@@ -669,6 +665,9 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// baseMergeNote says the head is on offer to its author's own relay for a
+	// base merge (clanker_lane_base_moved.go).
+	baseMergeNote string
 	// baseRedWait is set by the same pass on a pull request that is red only
 	// because its base branch is: what it waits for
 	// (workflow_simple_base_red.go).
@@ -871,6 +870,9 @@ type StageTrackerItem struct {
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
 	// the row's kind, lane and actor stay as derived.
 	hiveAuthored bool
+	// workflowOpened is true when a workflow of the repository opened the PR
+	// (authorkind.WorkflowRun), whatever login it carries.
+	workflowOpened bool
 	// linkedIssueNotPlanned is true when a closing issue of the PR is closed
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.

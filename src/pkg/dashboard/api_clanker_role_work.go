@@ -556,6 +556,9 @@ type clankerLaneClaimStore struct {
 	// request heads (clanker_lane_no_work.go), keyed on the pull request. The
 	// fix lanes withhold a head that carries one until the head moves.
 	noWork map[string]clankerLaneNoWork
+	// baseOffers are the times each pull request was offered to its author for
+	// a base merge in the last day (clanker_lane_base_moved.go).
+	baseOffers map[string][]time.Time
 	// rulings holds the adjudication verdict delivered on each pull request's
 	// head (clanker_adjudication_ruling.go). The adjudication lane withholds
 	// a head that carries one.
@@ -1988,6 +1991,7 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 		}
 		withheld = append(withheld, w)
 	}
+	items, withheld = s.withholdStackCarried(items, withheld)
 	// The operator's explicit queue pin is the top key on both surfaces
 	// (#queue-reorder), then the shared end-user/priority/age order. The
 	// shared order runs FIRST and the pin re-sort runs LAST: the pin sort is
@@ -3065,6 +3069,18 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
 			"the "+role+" lane could not be read, so the claim was neither taken nor refused; the cause is in the hive's log", laneErr.Error(), 0)
 		return
+	}
+	// Ahead of the not-in-lane answers, so the refusal of a carried pull
+	// request always names the stack (hivecommons/hive#28122).
+	if lane.Kind == clankerLaneIssues && !s.laneItemIsActionableIssue(s.canonicalLaneRepo(req.Repo), req.Number) {
+		if detail, carried := s.stackCarriedClaimHold(r.Context(), req.Repo, req.Number); carried {
+			writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+				"role": role, "repo": s.canonicalLaneRepo(req.Repo), "number": req.Number,
+				"withheld_reason": withheldReasonInFlight,
+				"reason":          "item is withheld from the " + role + " lane: " + detail,
+			})
+			return
+		}
 	}
 	if !inLane {
 		reason := "item is not in the " + role + " lane"

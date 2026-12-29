@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -216,7 +216,7 @@ func (d *jevDecider) settle(parent context.Context, key string, probe bool, err 
 	d.consecutiveFailures++
 	if d.consecutiveFailures >= jevBreakerThreshold {
 		d.openUntil = now.Add(jevBreakerCooldown)
-		log.Printf("classify: jev: %d consecutive failures (last: %s); skipping Jev until %s, keyword decisions unaffected", d.consecutiveFailures, jevFailureClass(err), d.openUntil.UTC().Format(time.RFC3339))
+		slog.Default().Warn(fmt.Sprintf("classify: jev: %d consecutive failures (last: %s); skipping Jev until %s, keyword decisions unaffected", d.consecutiveFailures, jevFailureClass(err), d.openUntil.UTC().Format(time.RFC3339)))
 	}
 }
 

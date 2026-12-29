@@ -137,6 +137,20 @@ func TestStackedPRsValidateRejectsBadModeAndMaxLayers(t *testing.T) {
 	}
 }
 
+func TestNormalizeStackMergedActionSpellings(t *testing.T) {
+	for in, want := range map[string]string{
+		"none":    StackMergedOff,
+		"false":   StackMergedOff,
+		" Label ": StackMergedLabel,
+		"CLOSE":   StackMergedClose,
+		"delete":  "",
+	} {
+		if got := NormalizeStackMergedAction(in); got != want {
+			t.Errorf("NormalizeStackMergedAction(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestRerunQueueLimitEffective(t *testing.T) {
 	var c GovernorCIConfig
 	if got := c.RerunQueueLimitEffective(); got != DefaultRerunQueueLimit {

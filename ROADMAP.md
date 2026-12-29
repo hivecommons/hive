@@ -172,17 +172,36 @@ Structural changes were gated by public
   display and stagger are insufficient
   ([guidance](docs/constellation-github-app-budget.md)).
 - **Per-repo policy scoping.** Decided on [#6208](https://github.com/hivecommons/hive/issues/6208) (closed 2026-09-09): one repo-scoped policy model for pause ([#6211](https://github.com/hivecommons/hive/issues/6211)) and per-repo agents ([#6215](https://github.com/hivecommons/hive/issues/6215)) is accepted and shipped — see [repo pause](src/docs/repo-pause.md) and [per-repo agents](src/docs/per-repo-agents.md); per-repo ACMM levels were **not** accepted (#6111 on hold, #6235 declined). Hive-wide ACMM remains the ceiling.
-- **Commons contributor-onboarding health.** Gap, not yet a workstream —
-  the public Commons join funnel (`just contribute-tui` →
-  `contribute-setup` → join a listed hive → working relay) currently has
-  five concurrent open failures spanning that whole path, including
-  hives the Commons registry lists as online being unreachable from a
-  public client
-  ([#9244](https://github.com/hivecommons/hive/issues/9244)). This is the
-  one code path every new adopter is guaranteed to exercise first, so it
-  should be prioritized ahead of general backlog ordering rather than
-  triaged issue-by-issue; a registry reachability probe would keep
-  "online" from being self-reported.
+- **Commons contributor-onboarding health.** Named in September 2026,
+  when five failures were open at once across the public Commons join
+  funnel (`just contribute-tui` → `contribute-setup` → join a listed
+  hive → working relay), the one path every new adopter exercises first
+  ([#9244](https://github.com/hivecommons/hive/issues/9244)). Four were
+  fixed ([#9151](https://github.com/hivecommons/hive/issues/9151) in
+  [#9290](https://github.com/hivecommons/hive/pull/9290);
+  [#9232](https://github.com/hivecommons/hive/issues/9232) and
+  [#9239](https://github.com/hivecommons/hive/issues/9239) in
+  [#9252](https://github.com/hivecommons/hive/pull/9252);
+  [#9241](https://github.com/hivecommons/hive/issues/9241) in
+  [#9508](https://github.com/hivecommons/hive/pull/9508)). The fifth,
+  listed hives being unreachable from a public client
+  ([#9233](https://github.com/hivecommons/hive/issues/9233)), was closed
+  without a code change and recurred
+  ([#23490](https://github.com/hivecommons/hive/issues/23490)); the hub
+  then gained a reachability probe that hides dead hives from
+  `/contribute`
+  ([#23621](https://github.com/hivecommons/hive/pull/23621),
+  [#23632](https://github.com/hivecommons/hive/pull/23632)). The gap is
+  **not closed**: on 2026-12-29 the page still listed hive portals that
+  timed out from public clients, and the probe forgets its results when
+  the hub restarts
+  ([#28124](https://github.com/hivecommons/hive/issues/28124)).
+  Disposition
+  ([#28078](https://github.com/hivecommons/hive/issues/28078)): the
+  failures were handled one at a time rather than as a workstream, and
+  funnel health gets a standing signal — a scheduled check from outside
+  the hub ([#28125](https://github.com/hivecommons/hive/issues/28125),
+  not yet built).
 - **Backend capacity, model inventory, and placement.** The same
   multi-spoke evidence made provider quota and model availability the
   practical constraint on splitting a hive. The accepted v5 capacity RFC

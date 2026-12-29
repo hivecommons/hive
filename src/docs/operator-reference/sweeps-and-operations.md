@@ -398,8 +398,7 @@ An unset mode is `enforce`. The pre-rollout value `off` (legacy
 pass-through) is rejected at config load since the sweeps' own derivation
 path was retired (plan PR-F); set `shadow` to pause stage writes instead.
 Watch `/api/status.stageEngine` (`mode`, `derivations`, `anomalies`,
-`healed`), the strip at the top of the activity tracker (`engine enforce ·
-N anomalies`), `hive_stage_transition_anomaly_total{kind,from,to}` and
+`healed`), `hive_stage_transition_anomaly_total{kind,from,to}` and
 `hive_stage_duplicate_pills_healed_total{kind}` on `/metrics`; an anomaly
 pair not explained by a documented event (merge, close, human label edit)
 is a deriver or transition-table fix, never a reason to leave `enforce`.

@@ -1,0 +1,1 @@
+- When a worker reported an issue as blocked on a step the hive takes itself, the hive took the step and lifted the block, but kept the old report. The issue was not offered to anyone and was then parked for a person. The report now ends with the step ([#28042](https://github.com/hivecommons/hive/issues/28042)).
