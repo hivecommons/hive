@@ -14,7 +14,7 @@ func TestFleetWorkNewFilter(t *testing.T) {
 	active := strings.Index(body, `data-filter="active"`)
 	fresh := strings.Index(body, `data-filter="new"`)
 	rework := strings.Index(body, `data-filter="rework"`)
-	if active < 0 || fresh < active || rework < fresh || !strings.Contains(body, `>New work</button>`) {
+	if active < 0 || fresh < active || rework < fresh || !strings.Contains(body, `>New work <span class="ops-chip-count"></span></button>`) {
 		t.Fatalf("New work chip is not between Active and Reworking PRs: active=%d new=%d rework=%d", active, fresh, rework)
 	}
 	if _, err := exec.LookPath("node"); err != nil {
@@ -23,6 +23,7 @@ func TestFleetWorkNewFilter(t *testing.T) {
 	script := `
 var currentFilter = 'new';
 ` + jsFunc(t, body, "workMatchesFilter") + "\n" +
+		jsFunc(t, body, "workInFilter") + "\n" +
 		jsFunc(t, body, "workIsNew") + "\n" +
 		jsFunc(t, body, "workIsRework") + `
 const rows = [
