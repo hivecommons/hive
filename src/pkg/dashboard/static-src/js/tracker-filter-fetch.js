@@ -35,7 +35,18 @@
       if (!next || next.status === 'initializing' || !Array.isArray(next.items)) return true;
       return !!warming && next.items.length < have * STAGE_TRACKER_WARMING_KEEP_RATIO;
     }
+    // A read that has no answer by now is given up, so a request a restart left
+    // hanging frees its place and the next one is asked (hivecommons/hive#28040).
+    const STAGE_TRACKER_READ_TIMEOUT_MS = 45000;
+    // Reads can overlap (the poll, an event, a retry). Only an answer to the
+    // newest one answered so far counts: a late older one is dropped.
+    var _stageTrackerReadSeq = 0;
+    var _stageTrackerReadDone = 0;
     async function fetchStageTracker() {
+      const read = ++_stageTrackerReadSeq;
+      const late = () => { if (read < _stageTrackerReadDone) return true; _stageTrackerReadDone = read; return false; };
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), STAGE_TRACKER_READ_TIMEOUT_MS);
       try {
         const firstLoad = !_stageTrackerFilterLoaded;
         _stageTrackerFilterLoaded = true;
@@ -44,9 +55,11 @@
         if (firstLoad) stageTrackerApplyUrlFilter();
         if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (firstLoad && typeof dashboardPlacePage === 'function') dashboardPlacePage();
+        if (firstLoad) dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
-        const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
+        const r = await fetch('/api/stage-tracker', Object.assign({ signal: abort.signal }, _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : null));
         if (r.status === 304) {
+          if (late()) return;
           // A 304 carries no body, so take generated_at/source from the headers or the "updated" chip goes amber on a quiet hive.
           const at = r.headers.get('X-Hive-Stage-Tracker-Generated-At');
           const src = r.headers.get('X-Hive-Stage-Tracker-Source');
@@ -54,14 +67,15 @@
             if (at) _stageTracker.generated_at = at;
             if (src) _stageTracker.source = src;
           }
-          stageTrackerPollOk();
-          stageTrackerTickClock();
+          stageTrackerDrawn();
           return;
         }
+        if (!r.ok && late()) return;
         if (!r.ok) { stageTrackerPollFailed('HTTP ' + r.status); return; }
         const etag = r.headers.get('ETag') || '';
         const text = await r.text();
-        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerPollOk(); stageTrackerTickClock(); return; }
+        if (late()) return;
+        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerDrawn(); return; }
         const next = JSON.parse(text);
         // The hive restarted and has not caught up: keep the rows on screen
         // (and the cached payload a reload draws from) and ask again, without
@@ -70,21 +84,22 @@
         const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
         if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
           _stageTrackerEtag = '';
-          if (shown !== _stageTracker) renderStageTracker(shown);
+          if (shown !== _stageTracker) stageTrackerDraw(shown);
           stageTrackerPollFailed('starting');
           return;
         }
+        if (next.status === 'initializing') { renderStageTracker(next); stageTrackerPollFailed('starting'); return; }
         _stageTrackerEtag = etag;
-        stageTrackerPollOk();
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);
-        renderStageTracker(next);
+        stageTrackerDraw(next);
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
-        dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
       } catch (e) {
         // Network failure or an aborted body: keep the previous render but
         // say so in the "updated" chip instead of letting it read "fresh".
-        stageTrackerPollFailed('unreachable');
+        if (!late()) stageTrackerPollFailed('unreachable');
+      } finally {
+        clearTimeout(timer);
       }
     }
 

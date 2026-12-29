@@ -17,20 +17,37 @@ const (
 
 // This trusted inline listener is hashed with the served shell by the CSP
 // layer. It must precede the external script and work without application code,
-// including when a request reaches a replica with a different asset hash.
+// including when a request reaches a replica with a different asset hash. A
+// hive that was restarting is asked until it answers, then the page reloads; at
+// most three times in a row, so a script that always fails ends at the button.
 const dashboardScriptBootstrap = `<script>
 (function () {
-  var scriptID = 'hive-dashboard-main-script';
+  var scriptID = 'hive-dashboard-main-script', key = 'hive-load-retries';
   function isMain(event) { return event.target && event.target.id === scriptID; }
   function stopListening() {
     window.removeEventListener('error', onError, true);
     window.removeEventListener('load', onLoad, true);
   }
-  function onLoad(event) { if (isMain(event)) stopListening(); }
+  function onLoad(event) {
+    if (!isMain(event)) return;
+    stopListening();
+    try { sessionStorage.removeItem(key); } catch (e) {}
+  }
+  function retry(tries, wait) {
+    setTimeout(function () {
+      fetch('/api/version', { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw r;
+        sessionStorage.setItem(key, tries + 1);
+        window.location.reload();
+      }).catch(function () { retry(tries, Math.min(wait * 2, 30000)); });
+    }, wait);
+  }
   function onError(event) {
     var script = document.getElementById(scriptID);
     if (!isMain(event) && !(script && event.filename === script.src)) return;
     stopListening();
+    var tries = 3;
+    try { tries = Number(sessionStorage.getItem(key)) || 0; } catch (e) {}
     var root = document.getElementById('hive-dashboard-root');
     if (root) { root.hidden = true; root.setAttribute('inert', ''); }
     var dialog = document.createElement('dialog');
@@ -43,7 +60,7 @@ const dashboardScriptBootstrap = `<script>
     title.textContent = 'Dashboard could not finish loading';
     var detail = document.createElement('p');
     detail.id = 'hive-dashboard-load-error-detail';
-    detail.textContent = 'The application script could not be loaded. A dashboard update or connection problem may have interrupted loading. Reload to try again. If this keeps happening, contact your hive operator.';
+    detail.textContent = 'The application script could not be loaded. A dashboard update or connection problem may have interrupted loading. ' + (tries < 3 ? 'This page reloads by itself when the hive answers.' : 'Reload to try again.') + ' If this keeps happening, contact your hive operator.';
     var reload = document.createElement('button');
     reload.type = 'button';
     reload.textContent = 'Reload dashboard';
@@ -56,6 +73,7 @@ const dashboardScriptBootstrap = `<script>
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
     reload.focus();
+    if (tries < 3) retry(tries, 2000);
   }
   window.addEventListener('error', onError, true);
   window.addEventListener('load', onLoad, true);

@@ -348,7 +348,9 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	const assert = require('node:assert/strict');
 	const vm = require('node:vm');
 	const source = require('node:fs').readFileSync(0, 'utf8');
-	function realm(nativeDialog = true) {
+	function realm(nativeDialog = true, tries = 0) {
+	  const timers = [], asked = [], store = {'hive-load-retries': tries};
+	  const net = {ok: false};
 	  const handlers = {};
 	  const appended = [];
 	  let reloads = 0;
@@ -378,8 +380,11 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	    createElement: element,
 	    body: {appendChild(el) { appended.push(el); }}
 	  };
-	  vm.runInNewContext(source, {window, document});
-	  return {handlers, appended, root, main, reloads: () => reloads};
+	  vm.runInNewContext(source, {window, document,
+	    setTimeout(fn, ms) { timers.push({fn, ms}); },
+	    fetch: async url => { asked.push(url); return {ok: net.ok}; },
+	    sessionStorage: {getItem: k => store[k] ?? null, setItem(k, v) { store[k] = v; }, removeItem(k) { delete store[k]; }}});
+	  return {handlers, appended, root, main, timers, asked, store, net, reloads: () => reloads};
 	}
 	for (const mode of ['resource', 'runtime', 'no-native-dialog']) {
 	  const r = realm(mode !== 'no-native-dialog');
@@ -408,17 +413,46 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	  let prevented = false;
 	  dialog.events.cancel({preventDefault() { prevented = true; }});
 	  assert.equal(prevented, true, 'Escape must not reveal a broken dashboard');
-	  assert.equal(r.reloads(), 0, 'no automatic reload loop');
+	  assert.equal(r.reloads(), 0, 'no reload before the hive answers');
 	  button.events.click();
 	  assert.equal(r.reloads(), 1);
 	}
-	const good = realm();
+	const good = realm(true, 2);
 	good.handlers.load({target: {id: 'unrelated-image'}});
 	assert.equal(typeof good.handlers.error, 'function');
 	good.handlers.load({target: good.main});
 	assert.deepEqual(Object.keys(good.handlers), []);
 	assert.equal(good.root.hidden, undefined);
 	assert.equal(good.appended.length, 0, 'successful load must not display an error');
+	assert.deepEqual(good.store, {}, 'a page that loaded starts the count again');
+	(async () => {
+	  // The hive restarted while the page loaded: it is asked, less and less
+	  // often, and the page reloads itself once it answers (#28040).
+	  const settle = () => new Promise(resolve => setImmediate(resolve));
+	  const away = realm();
+	  away.handlers.error({target: away.main});
+	  assert.match(away.appended[0].children[1].textContent, /reloads by itself when the hive answers/);
+	  const waits = [];
+	  for (let i = 0; i < 6; i++) {
+	    const timer = away.timers.shift();
+	    waits.push(timer.ms);
+	    timer.fn();
+	    await settle();
+	  }
+	  assert.deepEqual(waits, [2000, 4000, 8000, 16000, 30000, 30000]);
+	  assert.equal(away.reloads(), 0);
+	  away.net.ok = true;
+	  away.timers.shift().fn();
+	  await settle();
+	  assert.equal(away.reloads(), 1);
+	  assert.equal(away.store['hive-load-retries'], 1);
+	  assert.ok(away.asked.every(url => url === '/api/version'));
+	  // A script that fails every time ends at the button, not in a loop.
+	  const always = realm(true, 3);
+	  always.handlers.error({target: always.main});
+	  assert.equal(always.timers.length, 0);
+	  assert.match(always.appended[0].children[1].textContent, /Reload to try again/);
+	})().catch(err => { console.error(err); process.exit(1); });
 	`
 	cmd := exec.Command(node, "-e", harness)
 	cmd.Stdin = bytes.NewReader(scripts[0])

@@ -57,6 +57,8 @@ const src = [
   fnSrc('stageTrackerUrlView'), fnSrc('stageTrackerSaveFilter'), fnSrc('stageTrackerPage'),
   fnSrc('stageTrackerLoadFilter').replace('{', '{ loads++;'),
   fnSrc('stageTrackerCacheSave'),
+  varLine('_stageTrackerReadSeq'), varLine('_stageTrackerReadDone'), constLine('STAGE_TRACKER_READ_TIMEOUT_MS'),
+  'function stageTrackerDraw(d) { renderStageTracker(d); } function stageTrackerDrawn() {}',
   'function stageTrackerLoadGrouping() {} function stageTrackerSoundInit() {}',
   'function stageTrackerApplyUrlFilter() { urlFilters++; }',
   'function stageTrackerPollOk() {} function stageTrackerPollFailed(why) { throw new Error("poll failed: " + why); } function stageTrackerTickClock() {}',
