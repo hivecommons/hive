@@ -602,9 +602,9 @@ test('the train popover opens from its pill against the viewport, and goes with 
   pill.className = 'ham-train-pop-trigger'; pill.setAttribute('data-ham-train-pop', 'k'); pill.rect = { left: 1400, top: 300, right: 1430, bottom: 320, width: 30, height: 20 };
   p.$('activity-monitor-section').appendChild(pill);
   const added = [];
-  const pop = new Function('document', 'window', 'setTimeout', 'clearTimeout', '_stageTrackerMergeTrainModes', 'stageTrackerMergeTrainKey', 'stageTrackerMergeTrainPopHtml', js('tracker-train-pop.js') + '; return { open: stageTrackerTrainPopOpen, close: stageTrackerTrainPopClose };')(
+  const pop = new Function('document', 'window', 'setTimeout', 'clearTimeout', 'stageTrackerMergeTrainByKey', 'stageTrackerMergeTrainPopHtml', js('tracker-train-pop.js') + '; return { open: stageTrackerTrainPopOpen, close: stageTrackerTrainPopClose };')(
     Object.assign(Object.create(doc), { createElement: () => { const host = doc.createElement('div'); return { set innerHTML(h) { host.innerHTML = h; }, content: host }; }, addEventListener() {}, removeEventListener() {}, body: { appendChild: el => { added.push(el); doc.body.appendChild(el); } } }),
-    { innerWidth: 1440, innerHeight: 900, addEventListener() {}, removeEventListener() {} }, setTimeout, clearTimeout, [], () => 'k', () => '<div class="ham-train-pop">train</div>');
+    { innerWidth: 1440, innerHeight: 900, addEventListener() {}, removeEventListener() {} }, setTimeout, clearTimeout, () => ({ m: null, train: '' }), () => '<div class="ham-train-pop">train</div>');
   pop.open(pill, true);
   assert.equal(added[0].parentElement, doc.body, 'outside the section, so its scroll box does not clip it');
   assert.equal(added[0].style.left, 1440 - 100 - 8 + 'px', 'kept inside the window');
