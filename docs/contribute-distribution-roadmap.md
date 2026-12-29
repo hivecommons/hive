@@ -18,9 +18,9 @@ a contribution tool than the current flow.
 This document places that work on the roadmap: phases, acceptance criteria,
 and the upstream-vs-tap-repo ownership split, so each piece lands as a small
 reviewable PR instead of one ad-hoc drop. The brew install itself shipped
-2026-09-25 (homebrew-hive#1; #6635 and #6641 closed 2026-09-11); this doc now records the shipped outcome,
-the one remaining tracked phase, and the declined one, per the #26086
-decision.
+2026-09-25 (homebrew-hive#1; #6635 and #6641 closed 2026-09-11); this doc now records the shipped outcome and the
+declined work (the rest of Phase 1 per #26172, and Phase 3 per #26086); no
+phase remains tracked.
 
 ## Why this matters
 
