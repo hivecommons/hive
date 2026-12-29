@@ -1944,7 +1944,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		}
 		var guardErr *destinationGuardError
 		if errors.As(err, &guardErr) {
-			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+			return AutoMergeSweepEvent{}, basePreparationMergeGuard, err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}

@@ -2456,6 +2456,7 @@ type ContributeWSHub struct {
 	evalJudgeLogFile string
 	stopCh           chan struct{}
 	doneCh           chan struct{}
+	stopStageRunner  func()
 	stopOnce         sync.Once
 }
 
@@ -7967,30 +7968,12 @@ func (h *ContributeWSHub) blockedClaimsLoop(interval time.Duration) {
 }
 
 func (h *ContributeWSHub) cleanupLoop() {
-	go h.blockedClaimsLoop(5 * time.Minute)
-	// The rework call (claims_rework.go) has its own, finer clock: the
-	// acceptance window's documented floor is 15s, so the 1-5 minute cleanup
-	// ticks below could miss a whole window.
-	go h.reworkOfferLoop(reworkOfferTickInterval)
-	go h.authorReplyReleaseLoop(authorReplyReleaseInterval)
-	go h.unverifiedAlreadyDoneCleanupLoop(unverifiedAlreadyDoneCleanupInterval)
-	go h.heldTaskReconcileLoop(heldTaskReconcileInterval)
 	if h.doneCh != nil {
 		defer close(h.doneCh)
 	}
-	// The stage worker has its own clock: CLI latency must not stall cleanup.
-	ctx, cancel := context.WithCancel(context.Background())
-	stageTicker := time.NewTicker(30 * time.Second)
-	stageDone := make(chan struct{})
-	go func() {
-		defer close(stageDone)
-		stageRunnerLoop(ctx, stageTicker.C, func() *Server { return h.server })
-	}()
-	defer func() {
-		cancel()
-		stageTicker.Stop()
-		<-stageDone
-	}()
+	if h.stopStageRunner != nil {
+		defer h.stopStageRunner()
+	}
 	ticker := time.NewTicker(cleanupTickInterval())
 	defer ticker.Stop()
 	for {

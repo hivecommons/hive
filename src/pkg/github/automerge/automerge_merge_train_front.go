@@ -634,6 +634,9 @@ const (
 	// (auto_merge.merge_train.max_concurrent_refreshes) is taken by other
 	// merge trains.
 	basePreparationSlotsInUse = basePreparationPrefix + "refresh-slots-in-use"
+	// basePreparationMergeGuard: another lane or relay held the destination
+	// guard, so this pass evaluated nothing on the pull request.
+	basePreparationMergeGuard = basePreparationPrefix + "merge-guard"
 	// basePreparationGitHubCurrent: GitHub requires up-to-date branches on
 	// this base, so one pull request refreshes per base tip whatever its
 	// files.

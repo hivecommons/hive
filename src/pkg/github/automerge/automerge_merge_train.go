@@ -1263,8 +1263,11 @@ func mergeTrainVerdictKey(lane, owner, repo string, number int) string {
 // So does a pass that found the PR already in GitHub's merge queue while its
 // mergeability read unknown (nativeQueueReasonAlreadyQueued): read as a
 // merge-queue wait it would make a person's merge a ready train front.
+// And so does a pass that found the destination guard busy
+// (basePreparationMergeGuard): it returned before any gate, and forgetting
+// the verdict there emptied the trains (hivecommons/hive#28243).
 func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha, reason string) {
-	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
+	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || reason == basePreparationMergeGuard || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
 		return
 	}
 	key := mergeTrainVerdictKey(lane, owner, repo, number)

@@ -22,7 +22,7 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 			return AutoMergeSweepEvent{}, "gone", nil
 		}
 		if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
-			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+			return AutoMergeSweepEvent{}, basePreparationMergeGuard, err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}
