@@ -17,10 +17,6 @@ import (
 	"github.com/hivecommons/hive/pkg/rfcnotify"
 )
 
-// rfcNotifyStatePath persists the RFC lifecycle detector's per-issue
-// records so a restart does not re-announce a transition.
-const rfcNotifyStatePath = "/data/rfc-notify.json"
-
 // rfcRepoVisibilityTTL bounds how long a resolved repo visibility is
 // trusted before it is looked up again.
 const rfcRepoVisibilityTTL = time.Hour
@@ -50,7 +46,7 @@ type rfcNotifyState struct {
 	lookupPrivate func(ctx context.Context, repo string) (bool, error)
 	// now is the clock for the visibility cache; nil means time.Now.
 	now func() time.Time
-	// statePath is rfcNotifyStatePath in production; tests point it at a
+	// statePath is rfcnotify.StatePath in production; tests point it at a
 	// temp dir.
 	statePath string
 	// newPublisher builds the Discord publisher; nil builds botPublisher.
@@ -65,7 +61,7 @@ type rfcNotifyState struct {
 // rfcNotifyState lazily builds the boot's notice state.
 func (b *boot) rfcNotifyState() *rfcNotifyState {
 	if b.rfcNotify == nil {
-		b.rfcNotify = &rfcNotifyState{statePath: rfcNotifyStatePath}
+		b.rfcNotify = &rfcNotifyState{statePath: rfcnotify.StatePath}
 	}
 	return b.rfcNotify
 }
