@@ -99,21 +99,38 @@ func (s *Server) laneConflictCleared(ctx context.Context, repo string, number in
 // conflict alone found nothing to change because the conflict is gone. That is
 // no finding about the pull request, so it must not be recorded as one: the
 // record would ask a person. Any other defect, and any checks that were cut
-// off on this head, keep the report.
-func (s *Server) conflictOnlyTurnAnswered(ctx context.Context, repo string, number int, reason string) bool {
+// off on this head, keep the report. head is the head GitHub showed.
+func (s *Server) conflictOnlyTurnAnswered(ctx context.Context, repo string, number int, reason string) (head string, answered bool) {
 	if s.laneOtherDefect(repo, number) {
-		return false
+		return "", false
 	}
 	// A caller that hangs up must not turn into a question for a person.
 	head, cleared := s.laneConflictCleared(context.WithoutCancel(ctx), repo, number, reason)
 	if !cleared {
-		return false
+		return "", false
 	}
 	if pr, listed := s.listedPR(repo, number); listed && strings.EqualFold(pr.HeadSHA, head) && len(checksCutOff(pr)) > 0 {
-		return false
+		return "", false
 	}
 	s.logger.Info("lane: nothing-to-change report not recorded: the conflict it was handed out for is gone", "repo", repo, "pr", number, "head", shortSHA(head))
-	return true
+	return head, true
+}
+
+// conflictClearedNoWork is the release answer for a no_work_needed on a claim
+// granted for conflictOnly alone, once that conflict is gone. Nil for every
+// other release: the caller then records the report as usual.
+func (s *Server) conflictClearedNoWork(ctx context.Context, repo string, req clankerRoleClaimRequest, conflictOnly string) map[string]any {
+	if conflictOnly == "" || !strings.EqualFold(strings.TrimSpace(req.Outcome), clankerLaneOutcomeNoWorkNeeded) {
+		return nil
+	}
+	head, answered := s.conflictOnlyTurnAnswered(ctx, repo, req.Number, conflictOnly)
+	if !answered {
+		return nil
+	}
+	return map[string]any{
+		"outcome": clankerLaneOutcomeNoWorkNeeded, "withheld": false,
+		"resolution": laneRefusalConflictCleared, "head_sha": head,
+	}
 }
 
 // noteClaimConflictOnly records on the holder's live claim that it was granted

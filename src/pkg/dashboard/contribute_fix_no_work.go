@@ -30,9 +30,10 @@ func (h *ContributeWSHub) recordFixNoWork(c *ContributorConnection, prs []WSFixP
 	s := h.server
 	repo, number := s.canonicalLaneRepo(prs[0].Repo), prs[0].Number
 	if pr := prs[0]; outcome == clankerLaneOutcomeNoWorkNeeded && len(pr.FailingChecks) == 0 &&
-		slices.Contains(reworkReasonsConflicting, pr.Reason) && !strings.Contains(strings.Join(pr.ReviewAsks, "\n"), laneReworkReviewLead) &&
-		s.conflictOnlyTurnAnswered(context.Background(), repo, number, pr.Reason) {
-		return
+		slices.Contains(reworkReasonsConflicting, pr.Reason) && !strings.Contains(strings.Join(pr.ReviewAsks, "\n"), laneReworkReviewLead) {
+		if _, answered := s.conflictOnlyTurnAnswered(context.Background(), repo, number, pr.Reason); answered {
+			return
+		}
 	}
 	rec := clankerLaneNoWork{
 		Outcome: outcome, Holder: c.profile.GitHubUsername,

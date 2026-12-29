@@ -3189,9 +3189,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			}
 			// The row's conflict may predate the push that resolved it: read
 			// the pull request now, as the relay path does before a hand-out
-			// (hivecommons/hive#28105). A renewal is not a hand-out.
-			own, held := s.clankerLaneClaims().liveClaimForRoleItem(role, canonicalRepo, req.Number)
-			if !held || !strings.EqualFold(own.Holder, laneClaimHolder(username, req.Instance)) {
+			// (hivecommons/hive#28105). A held row is a renewal or is refused
+			// as held below: neither is a hand-out, so neither costs a read.
+			if _, held := s.clankerLaneClaims().liveClaimForRoleItem(role, canonicalRepo, req.Number); !held {
 				conflictOnly = s.laneConflictOnlyReason(r.Context(), canonicalRepo, req.Number)
 			}
 			if conflictOnly != "" {
@@ -3522,10 +3522,10 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
 	if status == "released" && !reported {
-		if conflictOnly != "" && strings.EqualFold(strings.TrimSpace(req.Outcome), clankerLaneOutcomeNoWorkNeeded) &&
-			s.conflictOnlyTurnAnswered(r.Context(), repo, req.Number, conflictOnly) {
-			noWork = map[string]any{"outcome": clankerLaneOutcomeNoWorkNeeded, "withheld": false, "resolution": laneRefusalConflictCleared}
-		} else {
+		// A conflict that cleared during the turn is no finding about the
+		// pull request, so it is answered without being recorded.
+		noWork = s.conflictClearedNoWork(r.Context(), repo, req, conflictOnly)
+		if noWork == nil {
 			noWork = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder)
 		}
 	}
