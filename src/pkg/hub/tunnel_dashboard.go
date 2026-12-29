@@ -6,7 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"log"
+	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -69,7 +70,7 @@ func tunnelDashboardDomainFromEnv() string {
 		return ""
 	}
 	if reason := tunnelDashboardDomainProblem(v, hubCanonicalHost()); reason != "" {
-		log.Printf("hub: ignoring %s=%q (%s); tunnelled dashboards are off", tunnelDashboardDomainEnv, raw, reason)
+		slog.Default().Warn(fmt.Sprintf("hub: ignoring %s=%q (%s); tunnelled dashboards are off", tunnelDashboardDomainEnv, raw, reason))
 		return ""
 	}
 	return v
@@ -150,20 +151,24 @@ func (s *HubServer) tunnelDashboardHiveFromHost(host string) (string, bool) {
 }
 
 // tunnelDashboardHostGuard sends every request for the tunnel domain to
-// serveTunnelDashboard; nothing under that domain ever reaches the hub's mux.
+// serveTunnelDashboard; nothing under that domain ever reaches the hub's mux,
+// so these requests are instrumented here under a fixed route label.
 func (s *HubServer) tunnelDashboardHostGuard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hiveID, tunnelHost := s.tunnelDashboardHiveFromHost(r.Host)
-		if !tunnelHost {
-			next.ServeHTTP(w, r)
-			return
-		}
+	dashboard := instrumentRoute(hubRouteTunnelDashboard, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		hiveID, _ := s.tunnelDashboardHiveFromHost(r.Host)
 		if hiveID == "" {
 			http.NotFound(w, r)
 			return
 		}
 		s.serveTunnelDashboard(w, r, hiveID)
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, tunnelHost := s.tunnelDashboardHiveFromHost(r.Host); !tunnelHost {
+			next.ServeHTTP(w, r)
+			return
+		}
+		dashboard.ServeHTTP(w, r)
 	})
 }
 
@@ -206,15 +211,15 @@ func (s *HubServer) serveTunnelDashboard(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if !tunnelSameOriginWrite(r, "https://"+s.tunnelDashboardHost(hiveID)) {
-		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		s.rejectTunnelGate(w, r, hiveID, http.StatusForbidden, "cross-origin write")
 		return
 	}
 	actor, found := s.tunnelGateActor(r, hiveID)
 	if actor == "" {
 		if found {
-			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+			s.rejectTunnelGate(w, r, hiveID, http.StatusForbidden, "gate cookie names a non-owner")
 		} else {
-			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+			s.rejectTunnelGate(w, r, hiveID, http.StatusUnauthorized, "no valid gate cookie")
 		}
 		return
 	}
@@ -230,12 +235,12 @@ func (s *HubServer) enterTunnelDashboard(w http.ResponseWriter, r *http.Request,
 	}
 	actor, nonce, ok := s.verifyTunnelPass(r.URL.Query().Get("t"), tunnelPassEnter, hiveID, time.Now())
 	if !ok || !tunnelEnterNonces.claim(nonce, time.Now()) || !s.tunnelActorOwns(actor, hiveID) {
-		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		s.rejectTunnelGate(w, r, hiveID, http.StatusForbidden, "enter pass refused")
 		return
 	}
 	gate := s.mintTunnelPass(tunnelPassGate, hiveID, actor, tunnelGateTTL)
 	if gate == "" {
-		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		s.rejectTunnelGate(w, r, hiveID, http.StatusForbidden, "gate cookie could not be signed")
 		return
 	}
 	// Host-only (no Domain): it reaches this hive's host and no other.

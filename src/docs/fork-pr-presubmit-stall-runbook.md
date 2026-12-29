@@ -18,7 +18,7 @@ gh pr view <n> --repo <org>/<repo> --comments | grep -i -E "tide|not mergeable|r
 | Symptom | Meaning |
 |---|---|
 | Tide says `Jobs X, Y have not succeeded` and `X`/`Y` are absent from the PR's checks | Prow never ran the presubmits: the PR has no `ok-to-test` label. This is a missing check, not a failing one. |
-| Prow replied `changing LGTM is restricted to collaborators` or `NOT APPROVED … please assign <owner>` to a comment posted by the hive App | A dashboard-relayed `/lgtm` or `/approve` was ignored. The App is neither a collaborator nor in `OWNERS`, so no label was added and `reviewDecision` stays empty. |
+| Prow replied `changing LGTM is restricted to collaborators` or `NOT APPROVED … please assign <owner>` to a comment posted by the hive App | A dashboard-relayed `/lgtm` or `/approve` posted by the App itself is ignored: the App is neither a collaborator nor in `OWNERS`. A person's dashboard approval is different — the approver is checked as Prow would check them (write access, an OWNERS approver of every changed path, not the PR's author) and told plainly when their approval changes nothing on GitHub (see [the activity monitor's Prow paragraph](dashboard-sections/activity-monitor.md)); with `review.operator_approval_labels.label_write` on — the owner's confirmation, off by default — an approver the checks take ends with `lgtm` and `approved` on the pull request. |
 
 ## 2. Start the presubmits
 

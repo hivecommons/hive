@@ -60,7 +60,7 @@ func TestFleetWorkContributorRowsCarryRole(t *testing.T) {
 // keeps the rows with a role, Contributor keeps the rows without one.
 func TestFleetWorkActingScope(t *testing.T) {
 	body := opsPageBody(t)
-	if !strings.Contains(body, `class="ops-scope" data-scope="acting"`) || !strings.Contains(body, `>Acting as agent</button>`) {
+	if !strings.Contains(body, `class="ops-scope" data-scope="acting"`) || !strings.Contains(body, `>Acting as agent <span class="ops-chip-count"></span></button>`) {
 		t.Fatalf("Fleet work has no Acting as agent scope chip")
 	}
 	for _, want := range []string{
@@ -91,8 +91,10 @@ function ccSignInCTA() { return ''; }
 function workRepairLabel() { return 'fixing PR'; }
 function workHiveRowHTML(w) { return '<div class="work-item">hive ' + w.task_id + '</div>'; }
 ` + jsFunc(t, body, "workMatchesFilter") + "\n" +
+		jsFunc(t, body, "workInFilter") + "\n" +
 		jsFunc(t, body, "workIsRework") + "\n" +
 		jsFunc(t, body, "workMatchesScope") + "\n" +
+		jsFunc(t, body, "workInScope") + "\n" +
 		jsFunc(t, body, "statusPill") + "\n" +
 		jsFunc(t, body, "ccCompletedWorkItems") + "\n" +
 		jsFunc(t, body, "renderWork") + `

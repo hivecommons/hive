@@ -554,6 +554,11 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	if gateRecord && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
 	}
+	if !f.Untrusted() && f.MergeKind == "" && everyReviewerApproved(review) {
+		// Nobody is asked about it, so nothing waits for the hive's own
+		// summary of the verdicts: the review is finished.
+		f.ReviewFinished = true
+	}
 	if f.BaseRed {
 		// The base-red wait names the tracker the head's shared failure is
 		// filed under, the same way the shared-CI wait does. It has no rows

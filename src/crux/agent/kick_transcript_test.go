@@ -318,7 +318,7 @@ func TestArchiveKickLog_TranscriptOverCapKeepsHeadAndTail(t *testing.T) {
 func TestCaptureFullLog_TranscriptSource(t *testing.T) {
 	m, _, _, home := transcriptTestManager(t, "claude", kickLogSourceAuto)
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	if h := m.FullLogHeader("scanner"); !strings.Contains(h, "source: scrollback\n") {

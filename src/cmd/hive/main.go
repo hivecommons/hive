@@ -2331,7 +2331,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		// keep the crux_runtime_unavailable condition in step with the
 		// socket. The callback endpoint is up first so a child's first
 		// capability call lands.
-		if b.cruxSupervision = newCruxRuntimeSupervision(rtCfg, b.agentMgr, b.logger); b.cruxSupervision != nil {
+		if b.cruxSupervision = newCruxRuntimeSupervision(rtCfg, b.cfg.EffectiveOTel(), b.agentMgr, b.logger); b.cruxSupervision != nil {
 			deps.superviseRuntime(b.ctx, b.cruxSupervision)
 		}
 	}
@@ -2575,6 +2575,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		ReviewVerdictHold:       reviewVerdictHoldFunc(b.logger),
 		RecordReviewHoldRelease: reviewHoldReleaseRecorder(b.logger),
 		SweepTrigger:            b.sweepTrigger,
+		VerdictTrigger:          b.verdictTrigger,
 		MergeQueueBases:         hiveMergeQueueBases,
 		SelfSatisfyAudit:        selfSatisfyAuditFunc(func() *dashboard.Server { return b.dashSrv }),
 	}

@@ -144,7 +144,8 @@ func (s *HubServer) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
 // through it rather than s.mux. Activity-only heartbeat updates are routed
 // ahead of the mux (activityUpdateGuard). The mux itself is wrapped in the
 // RED request instrumentation (#26022, request_metrics.go) so the middleware
-// sees the route pattern the mux matched; the guards stay outside it.
+// sees the route pattern the mux matched; the guards stay outside it, and
+// tunnelDashboardHostGuard instruments the tunnel-host requests it answers.
 func (s *HubServer) Handler() http.Handler {
 	return searchEngineGuard(s.tunnelDashboardHostGuard(s.activityUpdateGuard(instrumentRequests(s.mux))))
 }
