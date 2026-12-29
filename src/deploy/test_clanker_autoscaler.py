@@ -699,6 +699,64 @@ class Utilisation(Harness):
         self.assertIn("busy=18; want=18", reviewer)
         self.assertEqual(kube.replicas["clanker-scanner"], 20)
 
+    def test_idle_relays_cannot_scale_below_busy_scanners(self):
+        # Four of five pods hold work. Six idle relays bring the role-wide
+        # fraction to 4/11, which would size five pods down to three.
+        rows = roster(scanner=(4, 5))
+        for row in rows:
+            row["transport"] = "external"
+        rows.extend({"role": "scanner", "transport": "relay"} for _ in range(6))
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": rows})
+        kube = FakeKube({"clanker-scanner": 5})
+        state = self.mod.new_state()
+        self.round(kube, hive, state, NOW)
+        log = self.round(kube, hive, state, NOW + 90)
+        self.assertEqual(kube.patched, [("clanker-scanner", 4)])
+        self.assertIn("scale-down to 3 limited to 4", self.role_line(log, "scanner"))
+
+    def test_busy_floor_cannot_force_growth_from_a_wider_roster(self):
+        # Five busy workers across the hive, but only three pods here.
+        # The floor can prevent a scale-down without overriding the up gate.
+        hive = self.hive(scanner=(5, 12), scanner_lane=0)
+        kube = FakeKube({"clanker-scanner": 3})
+        state = self.mod.new_state()
+        self.round(kube, hive, state, NOW)
+        self.round(kube, hive, state, NOW + 90)
+        self.assertEqual(kube.patched, [])
+
+    def test_finished_reviews_do_not_trigger_scale_up(self):
+        # The roster keeps a completed item for display on an idle row.
+        # Only one of two reviewers is busy, below the scale-up threshold.
+        rows = [
+            {"role": "reviewer", "transport": "external", "state": "idle",
+             "items": [{"kind": "review", "state": "completed"}]},
+            {"role": "reviewer", "transport": "external", "state": "reviewing",
+             "items": [{"kind": "review", "claimState": "live", "state": "working"}]},
+        ]
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": rows},
+                        lanes={"reviewer": {"offerable_total": 4, "generated_at": FRESH}})
+        kube = FakeKube({"clanker-reviewer": 2})
+        log = self.round(kube, hive)
+        self.assertEqual(kube.patched, [])
+        self.assertIn("BLOCKED by utilisation: 1 of 2 reviewer workers busy", self.role_line(log, "reviewer"))
+
+    def test_scanner_rework_and_review_count_in_separate_pools(self):
+        # A scanner working on a PR and a reviewer working on a PR belong
+        # to different pools, even for the same contributor.
+        rows = [
+            {"login": "alice", "role": "scanner", "transport": "relay", "state": "remediating",
+             "items": [{"kind": "fix-pr", "number": 41}]},
+            {"login": "alice", "role": "reviewer", "transport": "external", "state": "reviewing",
+             "items": [{"kind": "review", "number": 42}]},
+        ]
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": rows},
+                        lanes={"reviewer": {"offerable_total": 1, "generated_at": FRESH}})
+        kube = FakeKube({"clanker-scanner": 1, "clanker-reviewer": 1})
+        log = self.round(kube, hive)
+        self.assertEqual(kube.patched, [("clanker-reviewer", 2)])
+        self.assertIn("busy=1; want=1", self.role_line(log, "scanner"))
+        self.assertIn("busy=1; want=2", self.role_line(log, "reviewer"))
+
     def test_unknown_utilisation_is_said_and_not_gated(self):
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
         hive = self.hive()

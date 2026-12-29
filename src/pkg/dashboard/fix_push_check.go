@@ -25,7 +25,9 @@ const (
 	// fixPushClockSkew widens the window a run's push is looked for in, for
 	// clock differences between the hive and GitHub. The relay allows the
 	// same five minutes (PR_ATTRIBUTION_CLOCK_SKEW_MS in
-	// bin/contributor-relay.js).
+	// bin/contributor-relay.js). The window also reaches back into an earlier
+	// run's time, so a commit already on the PR at the head the task was
+	// handed is never counted (hivecommons/hive#28094).
 	fixPushClockSkew = 5 * time.Minute
 	// fixPushCommitListCap is the most commits GitHub lists for one PR. A PR
 	// at the cap cannot be read completely, so its push state is unknown
@@ -62,10 +64,9 @@ func (h *ContributeWSHub) fixPushFromGitHub(ctx context.Context, login string, p
 	}
 	ctx, cancel := context.WithTimeout(github.WithRESTCaller(ctx, fixPushCheckRESTCaller), fixPRStateTimeout)
 	defer cancel()
-	since := dispatchedAt.Add(-fixPushClockSkew)
 	anyUnknown := false
 	for _, pr := range prs {
-		switch h.fixPushStateOfPR(ctx, api, login, pr, since) {
+		switch h.fixPushStateOfPR(ctx, api, login, pr, dispatchedAt) {
 		case fixPushPushed:
 			// One pushed-to PR settles the whole task.
 			return fixPushPushed, true
@@ -82,24 +83,29 @@ func (h *ContributeWSHub) fixPushFromGitHub(ctx context.Context, login string, p
 
 // fixPushStateOfPR reads one task PR and reports whether the run pushed to
 // it: fixPushPushed, fixPushNone, or "" when GitHub gave no clear answer.
-// The rules stop at the first that fits:
+// since is dispatchedAt less fixPushClockSkew. A commit already on the PR at
+// the handed-out HeadSHA (that commit and its ancestors) was there before the
+// task, so it is neither this run's nor anyone's new one (#28094). The rules
+// stop at the first that fits:
 //
 //  1. read the PR and list its commits; a read that fails is unknown;
 //  2. a commit of this run (dated at or after since, by login as GitHub
 //     author or committer) is a push;
-//  3. a merged or closed PR is unknown: it was settled without a push from
+//  3. such a commit dated before dispatchedAt is unknown when the head was
+//     not read at hand-out: it may be an earlier task's;
+//  4. a merged or closed PR is unknown: it was settled without a push from
 //     this run, so the run is not charged for it;
-//  4. a commit dated at or after since that is not this run's is unknown:
+//  5. a commit dated at or after since that is not this run's is unknown:
 //     someone else pushed during the run, or GitHub knows no login for it;
-//  5. a remembered HeadSHA that is no longer the PR's head is unknown: the
+//  6. a remembered HeadSHA that is no longer the PR's head is unknown: the
 //     head moved without a new commit, for example a force-push that dropped
 //     commits;
-//  6. 250 commits, the most GitHub lists for one PR, is unknown;
-//  7. otherwise the PR looks untouched, and that is confirmed on the branch
+//  7. 250 commits, the most GitHub lists for one PR, is unknown;
+//  8. otherwise the PR looks untouched, and that is confirmed on the branch
 //     itself (a PR can show its old head for a few seconds after a push):
 //     the branch ref equal to the PR's head is nothing pushed; a ref at a
 //     newer commit of this run's is a push; anything else is unknown.
-func (h *ContributeWSHub) fixPushStateOfPR(ctx context.Context, api *gh.Client, login string, pr WSFixPR, since time.Time) string {
+func (h *ContributeWSHub) fixPushStateOfPR(ctx context.Context, api *gh.Client, login string, pr WSFixPR, dispatchedAt time.Time) string {
 	repo := h.canonicalRepoKey(pr.Repo)
 	owner, name, ok := strings.Cut(strings.TrimSpace(repo), "/")
 	if !ok || owner == "" || name == "" || pr.Number <= 0 {
@@ -109,8 +115,7 @@ func (h *ContributeWSHub) fixPushStateOfPR(ctx context.Context, api *gh.Client, 
 	if err != nil || pull == nil {
 		return ""
 	}
-	thisRun, otherNew := false, false
-	listed := 0
+	var listed []*gh.RepositoryCommit
 	opts := &gh.ListOptions{PerPage: 100}
 	for page := 1; ; page++ {
 		opts.Page = page
@@ -118,20 +123,36 @@ func (h *ContributeWSHub) fixPushStateOfPR(ctx context.Context, api *gh.Client, 
 		if err != nil {
 			return ""
 		}
-		for _, c := range commits {
-			listed++
-			if fixPushCommitIsRun(c, login, since) {
-				thisRun = true
-			} else if fixPushCommitDatedSince(c, since) {
-				otherNew = true
-			}
-		}
+		listed = append(listed, commits...)
 		if resp == nil || resp.NextPage == 0 {
 			break
 		}
 	}
+	since := dispatchedAt.Add(-fixPushClockSkew)
+	atHandOut := fixPushCommitsAt(listed, pr.HeadSHA)
+	headUnread := pr.headUnread || strings.TrimSpace(pr.HeadSHA) == ""
+	// mayBeEarlier is a commit that could be an earlier task's: dated before
+	// the hand-out, with no head read then to tell.
+	mayBeEarlier := func(c *gh.RepositoryCommit) bool {
+		return headUnread && !fixPushCommitDatedSince(c, dispatchedAt)
+	}
+	thisRun, unsure, otherNew := false, false, false
+	for _, c := range listed {
+		switch {
+		case atHandOut[strings.ToLower(c.GetSHA())]:
+		case !fixPushCommitIsRun(c, login, since):
+			otherNew = otherNew || fixPushCommitDatedSince(c, since)
+		case mayBeEarlier(c):
+			unsure = true
+		default:
+			thisRun = true
+		}
+	}
 	if thisRun {
 		return fixPushPushed
+	}
+	if unsure {
+		return ""
 	}
 	if pull.GetMerged() || !pull.GetMergedAt().Time.IsZero() || !strings.EqualFold(pull.GetState(), "open") {
 		return ""
@@ -143,7 +164,7 @@ func (h *ContributeWSHub) fixPushStateOfPR(ctx context.Context, api *gh.Client, 
 	if pr.HeadSHA != "" && headSHA != "" && !strings.EqualFold(strings.TrimSpace(pr.HeadSHA), headSHA) {
 		return ""
 	}
-	if listed >= fixPushCommitListCap {
+	if len(listed) >= fixPushCommitListCap {
 		return ""
 	}
 	// The PR looks untouched; confirm it on the branch itself.
@@ -167,10 +188,35 @@ func (h *ContributeWSHub) fixPushStateOfPR(ctx context.Context, api *gh.Client, 
 	if err != nil || commit == nil {
 		return ""
 	}
-	if fixPushCommitIsRun(commit, login, since) {
+	if !atHandOut[strings.ToLower(refSHA)] && fixPushCommitIsRun(commit, login, since) && !mayBeEarlier(commit) {
 		return fixPushPushed
 	}
 	return ""
+}
+
+// fixPushCommitsAt returns the SHAs (lower case) of head and of those of
+// commits reachable from it through parents: what the PR already had when it
+// was at head. It is empty when head is not among commits, as after a rebase.
+func fixPushCommitsAt(commits []*gh.RepositoryCommit, head string) map[string]bool {
+	parents := make(map[string][]*gh.Commit, len(commits))
+	for _, c := range commits {
+		parents[strings.ToLower(c.GetSHA())] = c.Parents
+	}
+	at := map[string]bool{}
+	todo := []string{strings.ToLower(strings.TrimSpace(head))}
+	for len(todo) > 0 {
+		sha := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		next, listed := parents[sha]
+		if !listed || at[sha] {
+			continue
+		}
+		at[sha] = true
+		for _, p := range next {
+			todo = append(todo, strings.ToLower(p.GetSHA()))
+		}
+	}
+	return at
 }
 
 // fixPushCommitIsRun reports whether c is a commit of this run: its committer

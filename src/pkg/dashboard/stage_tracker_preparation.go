@@ -26,6 +26,10 @@ type StageTrackerPreparation struct {
 	// Refreshing is true on the front whose current head is the hive's own
 	// update onto the base: its checks run once more, and then it merges.
 	Refreshing bool `json:"refreshing,omitempty"`
+	// running is how long ago the hive started that update, and usual how
+	// long the repository's CI usually takes (0 when not known); the row's
+	// words read them (stageTrackerRerunWords).
+	running, usual time.Duration
 }
 
 // The roles of a base-preparation ticket (StageTrackerPreparation.Role) and
@@ -136,6 +140,8 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 					p.Pipeline = it.Caption
 					if refreshed {
 						p.HeadSHA, p.Refreshing = it.Head, true
+						p.running = now.Sub(p.Since)
+						p.usual = automerge.TypicalPullRequestCITime(d.repo, s.deps.Config.AutoMerge.CIAwareness.EffectiveIgnoreWorkflows())
 						p.Detail = "Brought up to date with " + d.base + "; its checks run once more before it merges"
 					}
 					if role == "owner" {

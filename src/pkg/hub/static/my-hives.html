@@ -86,6 +86,14 @@
   .name { font-weight: 600; }
   a.name { color: inherit; text-decoration: none; }
   a.name:hover { text-decoration: underline; }
+  .hive-charter {
+    margin: var(--sp-2) 0 0 22px;
+    max-width: 44ch;
+    overflow-wrap: anywhere;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+  }
+  .hive-charter strong { color: var(--text); font-weight: 600; }
   .chev { display: inline-block; width: 12px; color: var(--text-muted); transition: transform .1s; }
   tr.spoke.open .chev { transform: rotate(90deg); }
   .badge {
@@ -988,6 +996,21 @@ function hiveNameHTML(h) {
   return '<a class="name hive-link" href="' + esc(dashboardURL) + '" target="_blank" rel="noopener">' + label + '</a>';
 }
 
+function hiveCharterHTML(h) {
+  // The effective value can be empty even when the spoke still reports a charter.
+  if (!h.charter) return "";
+  var label = "Charter";
+  if (h.charterSource === "spoke") label = "Spoke charter";
+  if (h.charterSource === "hub") {
+    label = "Hub override";
+    // My Hives supplies updated_by only to the owner or a hub admin.
+    if (h.charterOverride && h.charterOverride.updated_by) {
+      label += " by " + h.charterOverride.updated_by;
+    }
+  }
+  return '<div class="hive-charter"><strong>' + esc(label) + '</strong> · ' + esc(h.charter) + '</div>';
+}
+
 function askHiveLinkHTML(h) {
   if (!h.askViaTunnel) return "";
   return ' <a href="/h/' + encodeURIComponent(h.id) + '/ask">Ask Hive</a>';
@@ -1066,7 +1089,7 @@ function renderHives(hives) {
       : "";
     tr.innerHTML =
       '<td><span class="chev">▶</span></td>' +
-      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + askHiveLinkHTML(h) + tunnelDashboardHTML(h) + '</td>' +
+      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + askHiveLinkHTML(h) + tunnelDashboardHTML(h) + hiveCharterHTML(h) + '</td>' +
       '<td>' + acmmBadge(h.acmmLevel) + '</td>' +
       '<td>' + modeBadge(h.governorMode) + '</td>' +
       '<td>' + versionHTML(h) + '</td>' +

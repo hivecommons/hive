@@ -9,6 +9,8 @@ const browser = await chromium.launch({ headless: true });
 const bye = async c => { try { await Promise.race([browser.close(), new Promise(r => setTimeout(r, 5000))]); } catch (e) {} process.exit(c); };
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => bye(130));
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// These runs measure the long page, not one section at a time.
+await ctx.addInitScript(`try { localStorage.setItem('hive.dashboard.oneSection', JSON.stringify({ v: 1, on: false })); } catch (e) {}`);
 await ctx.addInitScript(`window.__ST_SPEED=${SPEED}; try { localStorage.setItem('hive-welcome-state-v1', JSON.stringify({ dismissed: true, hidden: true, checked: {} })); } catch (e) {}`);
 await ctx.addInitScript(fs.readFileSync(new URL('./probe.js', import.meta.url), 'utf8'));
 const page = await ctx.newPage();

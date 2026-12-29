@@ -1,0 +1,1 @@
+- A fix run that pushed nothing is no longer recorded as pushed when the same contributor pushed to that pull request in a task just before it, so model rankings credit each run only with its own push ([hivecommons/hive#28094](https://github.com/hivecommons/hive/issues/28094)).

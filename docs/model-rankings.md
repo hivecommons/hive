@@ -272,7 +272,11 @@ primary run counts, the scheduler or the Contributor History card. When the
 run ends, the hub asks GitHub itself whether the run's contributor pushed a
 commit to any of the task's PRs since the task was handed out (whoever opened
 the PR, whatever the agent printed); a record whose push state GitHub
-confirmed carries `fix_push_checked: true`. When GitHub gave no clear answer,
+confirmed carries `fix_push_checked: true`. A commit already on the PR at the
+head the task was handed is not counted, even when its date falls in the five
+minutes of clock difference allowed before the hand-out; if the hub could not
+read that head, a commit in those minutes leaves the push state unconfirmed.
+When GitHub gave no clear answer,
 the relay's terminal frame is the fallback: `fix_push: "pushed"` when the
 frame named one of the task's PRs, `"not_pushed"` when a relay that said how
 it decided the task was over found no push, and nothing when the frame did

@@ -258,6 +258,7 @@ When the socket is gone, whichever way it is supervised:
 | observer reads | answer zero / unknown (unchanged from stage 3) |
 | fleet report | `crux_runtime_unavailable` (component `agent-runtime`, severity high) raised on the first failed probe (every 15 s, or any failed call) and cleared on the first success; the dashboard renders it like every other runtime condition |
 | hive `/api/health` | `crux_runtime: {mode, reachable, last_error, since, supervise, child{running, ready, pid, starts, last_exit}}`; `status` becomes `degraded` while unreachable |
+| hive `/api/readyz` | stays Ready through a blip: the `crux runtime unavailable` blocker is added only once the outage has outlived the one-minute grace window (several `child`-mode restart attempts have failed) — the sustained state whose signature is the `crux_runtime_unavailable` fleet-report condition — and the resulting 503 withdraws the pod from Service endpoints so a rolling update replaces a functionally agent-dead hive instead of routing to it (#28024). A nil `CruxRuntimeHealth` hook (in-process runtime, sidecar-less deployment) leaves readiness unchanged |
 | client `Status()` | `{reachable, last_error, since, failed_calls, last_success}` on `api.Client`/`client.Runtime`; a caller that cancelled its own context is not counted, an expired deadline is |
 
 In-process mode is untouched: there is no socket, the condition never

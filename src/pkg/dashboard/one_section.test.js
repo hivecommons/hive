@@ -42,6 +42,7 @@ const HASH_LISTENER = (() => {
 const TEMPLATE = /var DASHBOARD_LAYOUT_TEMPLATE=\{main:\[([^\]]*)\]\}/.exec(html)[1].split(',').map(s => s.replace(/'/g, '').trim());
 const KEY = 'hive.dashboard.oneSection';
 const ON = JSON.stringify({ v: 1, on: true });
+const LONG = JSON.stringify({ v: 1, on: false });
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 // The page: options are the address, what this browser has stored, the
@@ -51,7 +52,7 @@ function page(opts = {}) {
   // js/layout.js names the sections and moves them into the root, in order.
   const root = document.getElementById('hive-dashboard-root');
   TEMPLATE.map(id => document.getElementById(id)).filter(Boolean).forEach(sec => { sec.setAttribute('data-dashboard-section', sec.id); root.appendChild(sec); });
-  const store = Object.assign(opts.on === false ? {} : { [KEY]: ON }, opts.store);
+  const store = Object.assign(opts.on === undefined ? {} : { [KEY]: opts.on ? ON : LONG }, opts.store);
   const log = { ran: [], toasts: [], tops: [], restored: [], closed: [], saidDom: '', idle: [], timers: [], frames: [], now: 0 };
   const window = Object.assign({
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; }, get length() { return Object.keys(store).length; }, key: i => Object.keys(store)[i] },
@@ -415,19 +416,25 @@ test('Overview: the health line, what waits, and a tile per section with numbers
 });
 
 // ---- the setting, and the long page ------------------------------------
-test('off by default; the header button switches it, stored in this browser', async () => {
+test('the default for a browser that chose nothing; the header button switches it and the choice is kept (hivecommons/hive#27995)', async () => {
+  const first = await open();
+  assert.equal(first.active(), true);
+  assert.equal(first.shown().length, 1, 'one section is on the page');
+  assert.match(first.settingHtml(), /value="one" selected>One section at a time \(default\)/);
+  assert.equal(KEY in first.store, false, 'nothing is stored for a viewer who did not choose');
   const p = await open({ on: false });
   assert.equal(p.active(), false);
-  assert.match(p.settingHtml(), /value="long" selected/);
+  assert.match(p.settingHtml(), /value="long" selected>One long page</);
   p.toggle();
   assert.equal(p.store[KEY], ON);
   assert.equal(p.location.reloads, 1);
-  const q = await open();
+  const q = await open({ on: true });
   assert.equal(q.active(), true);
   assert.equal(q.$('oc-one-section-btn').getAttribute('aria-pressed'), 'true');
   assert.equal(q.$('oc-one-section-item').getAttribute('aria-checked'), 'true');
   q.toggle();
-  assert.equal(KEY in q.store, false);
+  assert.equal(q.store[KEY], LONG, 'the long page is written down, or the next load would not know');
+  assert.equal((await open({ store: { [KEY]: q.store[KEY] } })).active(), false, 'and the next load keeps it');
 });
 test('the choice in Settings is stored at once and never reloads by itself', async () => {
   const p = await open({ on: false });
@@ -436,6 +443,24 @@ test('the choice in Settings is stored at once and never reloads by itself', asy
   assert.equal(p.location.reloads, 0);
   p.log.toasts.at(-1).o.onAction();
   assert.equal(p.location.reloads, 1);
+  p.setting('long');
+  assert.equal(p.store[KEY], LONG);
+});
+test('the page is served with no menu entry marked: only the script knows which section is open (hivecommons/hive#27995)', async () => {
+  const nav = html.slice(html.indexOf('<nav id="oc-sidebar"'));
+  assert.doesNotMatch(nav.slice(0, nav.indexOf('</nav>')), /class="oc-nav-item[^"]*\bactive\b/);
+  const marked = p => p.document.querySelectorAll('.oc-nav-item.active').map(a => a.getAttribute('data-section'));
+  assert.deepEqual(marked(await open({ at: '#section-cost-panel' })), ['cost-panel']);
+  assert.deepEqual(marked(await open({ on: false })), ['overview-section'], 'the long page opens at its top');
+});
+test('a menu entry this layout hides takes its disclosure button along (hivecommons/hive#27995)', () => {
+  assert.match(css, /\.oc-nav-expandable:has\(> \.oc-nav-row > \.one-nav-off\)[^{]*\{ display: none !important; \}/);
+});
+test('text for a screen reader does not make the window taller than the screen (hivecommons/hive#27995)', () => {
+  // An absolute box with no positioned box around it belongs to the window. The body, which clips, has to hold it.
+  const body = css.match(/^\s*html\.hive-one-section body \{([^}]*)\}/m)[1];
+  assert.match(body, /position: relative/);
+  assert.match(css, /html\.hive-one-section, html\.hive-one-section body \{ overflow: clip; \}/);
 });
 test('with the setting off the long page is as it was', async () => {
   const p = await open({ on: false, at: '#section-inbox-section' });
@@ -462,9 +487,9 @@ test('with the setting off the long page is as it was', async () => {
 test('before the first paint: the stored setting and the address decide, in every view', () => {
   const boot = opts => page(opts).document.documentElement;
   assert.equal(boot({ at: '#section-cost-panel' }).getAttribute('data-one-section'), 'cost-panel');
-  const run = (hash, last, on = true, flags = {}) => {
+  const run = (hash, last, on = null, flags = {}) => {
     const { document, history } = createDocument('', 'http://hive.test/' + hash);
-    const store = { [KEY]: on ? ON : null, 'hive.dashboard.oneSectionLast': last ? JSON.stringify(last) : null };
+    const store = { [KEY]: on === null ? null : on ? ON : LONG, 'hive.dashboard.oneSectionLast': last ? JSON.stringify(last) : null };
     const window = Object.assign({ location: new URL('http://hive.test/' + hash), localStorage: { getItem: k => store[k] || null } }, flags);
     new Function('window', 'document', 'history', js('dashboard-prefs.js') + js('one-section-boot.js') + js('section-boot.js'))(window, document, history);
     return document;
@@ -476,9 +501,10 @@ test('before the first paint: the stored setting and the address decide, in ever
   assert.equal(run('#section-lifecycle-section', null).documentElement.getAttribute('data-one-part'), 'lifecycle-section');
   assert.equal(run('#scanner', null).documentElement.getAttribute('data-one-section'), 'oc-agent-detail');
   assert.equal(run('#section-audit-section', { v: 1, ids: ['inbox-section'] }).documentElement.getAttribute('data-one-section'), 'overview-section');
+  assert.ok(run('', null, true).documentElement.classList.contains('hive-one-section'), 'an earlier choice of this layout still counts');
   assert.ok(!run('#section-inbox-section', null, false).documentElement.classList.contains('hive-one-section'));
   for (const view of ['HIVE_KIOSK', 'HIVE_POPOUT', 'HIVE_DISPLAY', 'HIVE_READER']) {
-    assert.ok(!run('', null, true, { [view]: true }).documentElement.classList.contains('hive-one-section'), view + ' keeps its own layout');
+    assert.ok(!run('', null, null, { [view]: true }).documentElement.classList.contains('hive-one-section'), view + ' keeps its own layout');
   }
 });
 
