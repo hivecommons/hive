@@ -128,6 +128,26 @@ and tracked stage by stage in
    none, so an API caller never names a program for the hive to run. A hive
    on a custom image sets `tokens.source.ccusage.path` and `version` in
    `hive.yaml`, and the endpoint keeps them.
+   **Who runs ccusage.** Agent transcript trees are private to each agent's
+   user, so ccusage runs once per session tree, pointed at that tree alone. A
+   tree the hive server can list is read by the hive server. Any other tree is
+   read as its owner through `su-exec`, with the same owner check Hive's own
+   Claude scanner uses: a symlinked or root-owned tree is refused. The process
+   gets `HOME`, `NO_COLOR`, a fixed `PATH` and the one variable naming its
+   tree, and nothing from the hive server's environment. Runs as a tree's
+   owner have no network where the container allows unprivileged user
+   namespaces; elsewhere only `--offline` applies. `timeout_seconds` and
+   `max_output_mib` bound each run. The whole pass over all backends and trees
+   ends after five minutes, or after `timeout_seconds` when that is longer.
+   **Is the comparison complete?** `tree_runs[]` in the report has one row per
+   backend: `trees`, `trees_scanned`, `trees_failed`, `trees_not_finished`,
+   `runs_as_owner`, `runs_network_isolated` and `complete`. When `complete` is
+   false, `incomplete_reason` is `trees_failed`, `budget_spent`,
+   `version_check`, `layout` or `settings_changed`, and the backend's row
+   carries `error` instead of deltas. `failures[]` names each failed tree by
+   agent (or `shared`) with a `reason`: `unreadable`, `start_failed`, `exit`,
+   `timeout`, `output_limit`, `unparseable`, or `mismatch` when ccusage found
+   no sessions in a tree where Hive's scanner found some.
 4. **Per-backend cutover.** Move one backend at a time to ccusage when the diff
    is understood; keep Bob on Hive's scanner until upstream coverage exists.
 

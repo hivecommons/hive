@@ -244,7 +244,8 @@ func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
 	}
 	c.runSourceDiff(map[string]*AggregateSummary{})
 
-	want := "CLAUDE_CONFIG_DIR=" + shared + "," + late
+	// One run per tree, each pointed at that tree alone; the last is the new one.
+	want := "CLAUDE_CONFIG_DIR=" + late
 	found := false
 	for _, e := range gotEnv {
 		if e == want {

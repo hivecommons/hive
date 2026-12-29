@@ -453,6 +453,7 @@ func (c *Collector) scan() {
 		return
 	}
 	diag := Diagnostics{LiveCaptureEnabled: c.copilotLiveCaptureSince() > 0}
+	treeSessions := map[string]int{}
 	c.mergeClineUsage(agg)
 	c.mergeCodexUsage(agg, &diag)
 
@@ -475,6 +476,7 @@ func (c *Collector) scan() {
 			if err != nil {
 				diag.LastClaudeScanError = err.Error()
 			} else {
+				treeSessions[tree.Dir] = claudeAgg.SessionCount
 				mergeSourceUsage(agg, claudeAgg)
 			}
 		}
@@ -542,6 +544,7 @@ func (c *Collector) scan() {
 				c.logger.Warn("gemini session scan failed", "dir", tree.Dir, "error", err)
 				diag.LastGeminiScanError = err.Error()
 			} else {
+				treeSessions[filepath.Join(tree.Dir, "tmp")] = geminiAgg.SessionCount
 				mergeSourceUsage(agg, geminiAgg)
 			}
 		}
@@ -616,6 +619,7 @@ func (c *Collector) scan() {
 	c.mu.Unlock()
 
 	c.saveSnapshot(agg)
+	c.recordTreeSessions(treeSessions, agg)
 	c.maybeRunSourceDiff(agg)
 }
 

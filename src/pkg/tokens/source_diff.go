@@ -29,6 +29,9 @@ import (
 // homes at launch, so that environment is rebuilt at every run
 // (scanSourceDiff), not frozen at boot: a home created after boot is read by
 // both sides instead of showing up as a current-only delta.
+//
+// Per-agent trees are private to their agent's user, so the run itself goes
+// tree by tree, each as its owner; see ccusage_owner_run.go.
 
 // sourceDiffInterval spaces ccusage runs. The collector scans every 30s, but a
 // ccusage run re-reads every transcript, so the report refreshes on a slower
@@ -94,6 +97,9 @@ type SourceDiffReport struct {
 	ReportOnly      bool                `json:"report_only"`
 	GeneratedAtMs   int64               `json:"generated_at_ms"`
 	Backends        []BackendSourceDiff `json:"backends"`
+	// TreeRuns says, per backend, which session trees ccusage read, which
+	// failed and why, and whether the comparison is complete.
+	TreeRuns []SourceDiffTreeRun `json:"tree_runs"`
 }
 
 // sourceDiffState holds the parallel run's configuration and last report.
@@ -107,6 +113,11 @@ type sourceDiffState struct {
 	// generation counts SetSourceDiff calls. A run stores its report only if
 	// the settings it started under are still the ones in force.
 	generation uint64
+	// treeSessions is how many sessions Hive's scanners last found per tree
+	// (recordTreeSessions).
+	treeSessions map[string]int
+	// passBudget overrides sourceDiffPassBudget in tests.
+	passBudget time.Duration
 }
 
 // SetSourceDiff applies tokens.source to the report-only parallel run. A mode
@@ -302,6 +313,8 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	sources := c.diff.sources
 	generation := c.diff.generation
 	c.diff.mu.Unlock()
+	pass, sources, cancel := c.startPass(sources, settings.Timeout, generation)
+	defer cancel()
 
 	rep := &SourceDiffReport{
 		Mode:            settings.Mode,
@@ -335,6 +348,7 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 		}
 		rep.Backends = append(rep.Backends, bd)
 	}
+	rep.TreeRuns = pass.runs
 	rep.GeneratedAtMs = time.Now().UnixMilli()
 
 	c.diff.mu.Lock()

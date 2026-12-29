@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -182,39 +183,69 @@ func (s *ccusageSource) setEnv(env []string) {
 	}
 }
 
+// Scan reads the whole backend in one run, as the hive server. The parallel
+// run instead goes tree by tree, each as the tree's owner (perTreeSource).
 func (s *ccusageSource) Scan() (*AggregateSummary, error) {
-	run := s.run
-	if run == nil {
-		run = runCCUsage
+	env := ccusageExecEnv(s.env, s.path)
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	if err := s.checkVersion(ctx, env); err != nil {
+		return nil, err
 	}
+	return s.report(ctx, env, s.exec)
+}
+
+// runner is the function that executes a program: runCCUsage outside tests.
+func (s *ccusageSource) runner() func(ctx context.Context, path string, args, env []string, limit int) ([]byte, error) {
+	if s.run != nil {
+		return s.run
+	}
+	return runCCUsage
+}
+
+// exec runs the binary as the hive server.
+func (s *ccusageSource) exec(ctx context.Context, args, env []string, limit int) ([]byte, error) {
+	return s.runner()(ctx, s.path, args, env, limit)
+}
+
+// checkVersion fails unless the binary reports the pinned release.
+func (s *ccusageSource) checkVersion(ctx context.Context, env []string) error {
+	if s.versionOK {
+		return nil
+	}
+	out, err := s.exec(ctx, []string{"--version"}, env, ccusageMaxStderr)
+	if err != nil {
+		return fmt.Errorf("ccusage %s: version check: %w", s.backend, err)
+	}
+	if !ccusageVersionMatches(out, s.version) {
+		return fmt.Errorf("ccusage %s: binary reports version %q, pinned %q", s.backend, strings.TrimSpace(string(out)), s.version)
+	}
+	s.versionOK = true
+	return nil
+}
+
+// report runs one session report through invoke and parses it.
+func (s *ccusageSource) report(ctx context.Context, env []string, invoke func(ctx context.Context, args, env []string, limit int) ([]byte, error)) (*AggregateSummary, error) {
 	now := s.now
 	if now == nil {
 		now = time.Now
 	}
-	env := ccusageExecEnv(s.env, s.path)
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
-	defer cancel()
-	if !s.versionOK {
-		out, err := run(ctx, s.path, []string{"--version"}, env, ccusageMaxStderr)
-		if err != nil {
-			return nil, fmt.Errorf("ccusage %s: version check: %w", s.backend, err)
-		}
-		if !ccusageVersionMatches(out, s.version) {
-			return nil, fmt.Errorf("ccusage %s: binary reports version %q, pinned %q", s.backend, strings.TrimSpace(string(out)), s.version)
-		}
-		s.versionOK = true
-	}
 	args := []string{ccusageCommands[s.backend], "session", "--json", "--offline", "--since", ccusageSince(now())}
-	out, err := run(ctx, s.path, args, env, s.limit)
+	out, err := invoke(ctx, args, env, s.limit)
 	if err != nil {
 		return nil, fmt.Errorf("ccusage %s: %w", s.backend, err)
 	}
 	sessions, err := parseCCUsageSessions(out, s.backend)
 	if err != nil {
-		return nil, fmt.Errorf("ccusage %s: %w", s.backend, err)
+		return nil, fmt.Errorf("ccusage %s: %w: %w", s.backend, errCCUsageUnparseable, err)
 	}
 	return ccusageAggregate(sessions, s.backend), nil
 }
+
+var (
+	errCCUsageOutputLimit = errors.New("output exceeds")
+	errCCUsageUnparseable = errors.New("unusable report")
+)
 
 // ccusageVersionMatches reports whether `ccusage --version` output names the
 // pinned version as one of its words ("20.0.20", "v20.0.20" or
@@ -230,7 +261,9 @@ func ccusageVersionMatches(out []byte, version string) bool {
 
 // runCCUsage execs the binary without a shell, with exactly env as its
 // environment, and returns its stdout. stdout past limit bytes, a non-zero
-// exit and the context deadline are all errors.
+// exit and the context deadline are all errors. When path is su-exec, the
+// first argument is the user the process ends up running as, and ending it
+// early is delegated to that user.
 func runCCUsage(ctx context.Context, path string, args, env []string, limit int) ([]byte, error) {
 	// Overflowing stdout kills the process at once rather than leaving it
 	// blocked on a full pipe until the timeout.
@@ -244,6 +277,12 @@ func runCCUsage(ctx context.Context, path string, args, env []string, limit int)
 	}
 	cmd.Env = env
 	cmd.Dir = "/"
+	user := ""
+	if path == suExecBinary && len(args) > 0 {
+		user = args[0]
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return killCCUsageGroup(cmd.Process.Pid, user) }
 	stdout := &boundedBuffer{limit: limit, onOverflow: kill}
 	stderr := &boundedBuffer{limit: ccusageMaxStderr, truncate: true}
 	cmd.Stdout = stdout
@@ -253,7 +292,7 @@ func runCCUsage(ctx context.Context, path string, args, env []string, limit int)
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	if stdout.overflow {
-		return nil, fmt.Errorf("output exceeds %d bytes", limit)
+		return nil, fmt.Errorf("%w %d bytes", errCCUsageOutputLimit, limit)
 	}
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("timed out: %w", ctx.Err())
