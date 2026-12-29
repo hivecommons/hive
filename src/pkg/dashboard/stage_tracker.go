@@ -940,6 +940,9 @@ type StageTrackerItem struct {
 	nextStep       *trackerNextStep
 	nextStepMoved  *nextStepMove
 	nextStepAnswer string
+	// noProgress is why "Let hive decide" stopped sending the issue back to
+	// workers, while that stands (delegated_no_progress.go).
+	noProgress string
 	hiveID         string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
