@@ -43,6 +43,9 @@ const (
 	urlUnreachableMinAlertEvaluations = 3
 )
 
+// urlHealthStatePath is where probe results are kept across hub restarts.
+var urlHealthStatePath = "/data/saas/hub-url-health.json"
+
 // urlHealthyStatus reports whether an HTTP status from a spoke's dashboard URL
 // means the URL is genuinely serving.
 //

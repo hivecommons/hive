@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -180,5 +181,38 @@ func TestLandingProbeSkipsPrivateDashboardURL(t *testing.T) {
 	}
 	if _, probed := s.urlHealth.publicReachability()["spoke"]; probed {
 		t.Error("private URL produced a reachability result")
+	}
+}
+
+func TestLandingHidesUnreachableHiveAcrossHubRestart(t *testing.T) {
+	origPath := urlHealthStatePath
+	urlHealthStatePath = filepath.Join(t.TempDir(), "hub-url-health.json")
+	t.Cleanup(func() { urlHealthStatePath = origPath })
+	t.Setenv("HIVE_HUB_PUBLIC_URL", "https://hive.hivecommons.dev")
+	t.Setenv("HIVE_NTFY_SERVER", "")
+	t.Setenv("HIVE_NTFY_TOPIC", "")
+
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer dead.Close()
+	dialDead := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, strings.TrimPrefix(dead.URL, "http://"))
+	}}
+	origTransport, origResolver := landingProbeTransport, privateURLResolver
+	landingProbeTransport = func() http.RoundTripper { return dialDead }
+	privateURLResolver = func(context.Context, string) ([]string, error) { return []string{"93.184.216.34"}, nil }
+	t.Cleanup(func() { landingProbeTransport, privateURLResolver = origTransport, origResolver })
+
+	var hub *HubServer
+	for range 2 { // two hub processes, one audit pass each
+		hub = newHubServerForTest(t)
+		hub.registry.Hives = []RegistryEntry{{ID: "fmaas", DashboardURL: "http://spoke.example.test", IsPublic: true, Online: true, Owner: "alice"}}
+		client := newAuditClient()
+		client.Transport = dialDead
+		hub.runAuthAudit(context.Background(), client)
+	}
+	if got := hub.contributeLandingHives(); len(got) != 0 {
+		t.Errorf("hive still listed on /contribute after a failed probe before and after a hub restart: %+v", got)
 	}
 }
