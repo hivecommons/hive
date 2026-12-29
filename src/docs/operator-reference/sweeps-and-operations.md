@@ -479,23 +479,20 @@ nothing is filed and the same red check can sit on a dozen PRs for a day. The
 shared-CI issue sweep (`src/pkg/github/shared_ci_issues.go`) files it from the
 governor's own snapshot every ~15 minutes:
 
-- It groups the open PRs (held ones included) by repository and failing
-  check. A check failing on `min_prs` or more PRs (default 3, the same
-  threshold the baseline helper uses) is a shared failure. So is a required
-  check that has tripped the red-main breaker (`red_main_threshold`), even
-  with no red PR. A fork-publication guard check, red on every fork PR by
-  design, is not counted.
-- Those PRs must also agree on the failure. The cluster is filed only when
-  at least `min_prs` of its PRs carry the same error signature — the error
-  the check's failure annotations print, lower-cased and with runs of
-  digits collapsed, so messages that differ only in numbers (shard ids,
-  counts, line numbers) are one error; a roll-up check such as `test` or
-  `coverage` that is red because each PR fails a different shard or test is
-  several PR-local failures, not one shared incident. The tracker lists
-  only the pull requests with the dominant signature, plus those whose
-  annotation was not read, which count with that group. When no PR has an
-  annotation to read, the check-name rule stands. A red-main fact always
-  files, and matches by check name whatever error each PR prints.
+- It groups open PRs (held ones included) by repository, failing check and
+  error signature. It skips fork-publication guard checks, which fail on
+  every fork PR by design.
+- For each check, the largest group must reach `min_prs` (default 3, the same
+  threshold the baseline helper uses). The signature is the check's first
+  failure message in the annotations, lower-cased and with each run of
+  digits replaced by `#`. Messages that differ only in shard numbers, counts
+  or line numbers share a signature. The tracker lists only the PRs with
+  the most common signature and those whose error the hive could not read.
+  Those unread errors count toward the threshold for that group. If no PR
+  has a readable error, the sweep counts by check name alone.
+- A required check that trips the red-main breaker (`red_main_threshold`)
+  qualifies even with no red PR. The sweep matches by check name and lists
+  every PR failing that check, whatever error it prints.
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
@@ -531,7 +528,7 @@ governor's own snapshot every ~15 minutes:
 | Key | Default | Meaning |
 |---|---|---|
 | `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues. |
-| `shared_ci_issues.min_prs` | `3` (unset) | Open PRs that must fail the same check before it counts as shared; values below 2 are raised to 2. |
+| `shared_ci_issues.min_prs` | `3` (unset) | Minimum open PRs in one repository failing the same check with the same error signature. Unread errors count with the check's largest group. The red-main breaker bypasses this threshold. The sweep treats `1` as `2`. |
 
 ## Stale-red base refresh (`stale_red_base_refresh`)
 
@@ -979,7 +976,7 @@ that level, the power the write-back exists to govern?
 | Welcome / outreach (`pkg/gfi`, `gfi_forge.go`, `pr_clanker_requested.go`) | good-first-issue selection | welcome comment, `good first issue` label | issues hive advertises | `welcome_comment` → L5 with label, L6 without |
 | Issue filing (`pkg/upstreamwatch/github_filer.go`, `advisory.go`, scanner/deps/regression agents, `dedupe_advisory_close.go`) | agents, advisory digest, upstream watch | **new** issues hive authors, pinned advisory issue + comments | `project.repos` | `issue_file` → L3, no label (this is what listing a repo opts in to; `per_repo.mode: issues-only` keeps only this) |
 | Code scanning sweep (`pkg/github/code_scanning.go`, `pkg/codescanning`) | hourly sweep (`code_scanning`, opt-in per repo) | **new** grouped issues from code scanning alerts, alert-table body edits, one closing comment + close when every alert is fixed or dismissed | the hive's own `hive/code-scanning` issues in repos with `code_scanning` on | `issue_file` → L3, no label (own items); see [code-scanning.md](../code-scanning.md) |
-| Shared-CI tracking issues (`shared_ci_issues.go`) | 15-min sweep (`shared_ci_issues`) | **new** `[shared-ci] <check> failing across <owner/repo>` issue, body edits of its own issue | repos where one check fails on `shared_ci_issues.min_prs`+ open PRs or trips the red-main breaker | `issue_file` → L3, no label (own items) |
+| Shared-CI tracking issues (`shared_ci_issues.go`) | 15-min sweep (`shared_ci_issues`) | **new** `[shared-ci] <check> failing across <owner/repo>` issue, body edits of its own issue | repos where one check's largest error group reaches `shared_ci_issues.min_prs` open PRs or the check trips the red-main breaker | `issue_file` → L3, no label (own items) |
 | Shared-CI rerun (`shared_ci_rerun.go`) | CI failure watcher | `rerun-failed-jobs`, `hive-shared-ci-rerun-<n>` comment | PRs deferred to or listed by a `[shared-ci]` incident that closed or whose check passed on their base again | `ci_rerun` → L6 + label |
 | Transient-CI rerun (`transient_ci_rerun.go`) | eval cycle, before the stuck-PR reaper | `rerun-failed-jobs`, once per head, no comment | hive-authored and `auto_merge.trusted_bot_authors` red PRs whose every failing run carries `hive-ci-transient` (a contributor PR with the same triage is re-run from its stage-072 nudge instead, once per head; see [stage labels](../labels-and-control-signals/stage-labels.md)) | `ci_rerun` (own items: allowed unless the repo is paused, off or issues-only; trusted-bot PRs: L6 + label, or `writeback.kinds.ci_rerun.unlabeled_min_level`; a refused re-run hands the bot PR to a person with the reason; when GitHub forbids the App to re-run jobs, a hive-authored PR also goes to a person with `needs-human`, and no fix kick is sent) |
 | Stale-red base refresh (`cmd/hive/stale_red_base_refresh.go`, `pkg/github/stale_red_base_refresh.go`) | eval cycle, before the stuck-PR reaper, at most every 5 min | **branch push** (`update-branch` merge of the base), once per head and base tip, no comment | red PRs behind their base whose every failing check is green on the base tip, or fork PRs red only on fork guards that the merge queue last removed over failed checks and whose head has no passed or active `workflow_dispatch` run (never 072 or with a sentinel alert), not skipped when every required check passed and only non-required checks are red (bot branches excepted), 072 included; not drafts, held, non-editable forks or 074. A dependency bot's branch is never updated: the bot is asked to rebase instead (next row's `bot_rebase_request`), once per head and base tip, or once per head for a PR-only check that failed over 4h before a base move; not again when the bot's next head fails the same checks, nor over someone else's commit; never Dependabot | `base_refresh` → hive-authored PRs, else L6 + label |
