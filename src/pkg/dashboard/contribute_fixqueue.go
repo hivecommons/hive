@@ -133,6 +133,12 @@ type WSFixPR struct {
 	LentPush bool   `json:"lent_push,omitempty"`
 	HeadRepo string `json:"head_repo,omitempty"`
 	HeadRef  string `json:"head_ref,omitempty"`
+	// MessageRewrite says this task may rewrite commit messages on the PR's
+	// branch, and nothing else of its history, to take out lines crediting an
+	// AI tool (hivecommons/hive#28004): the PR is the contributor's own, or the
+	// hive's and contribute.hive_pr_rewrite_logins names them. BaseRef,
+	// HeadRepo and HeadRef are set with it, lent key or not.
+	MessageRewrite bool `json:"message_rewrite,omitempty"`
 	// headUnread says the head could not be read at hand-out, so HeadSHA may
 	// be older than the PR's head was then (hivecommons/hive#28094).
 	headUnread bool
@@ -224,6 +230,9 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 		b.WriteString("\nWork on the EXISTING PR branch: check it out, fix the cause, and push a new head to the same branch with the same DCO sign-off. ")
 		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review → merge path automatically.\n")
 	}
+	for _, pr := range prs {
+		b.WriteString(fixPRCreditRepairInstruction(pr, login))
+	}
 	// hivecommons/hive#22622 and #22615: a cancelled or cut-off run is
 	// infrastructure, not a broken change. The empty "retrigger CI" commit
 	// this task used to invite discards the run's cache and starts every
@@ -285,7 +294,14 @@ func fixPRLentPushInstruction(pr WSFixPR) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nWork on the EXISTING PR: run \"gh pr checkout %d --repo %s\", fix the cause, and commit with your own name and sign-off. Do not run \"git push\": it will be refused. When your commits are ready, run this from the checkout:\n\n", pr.Number, pr.Repo)
 	fmt.Fprintf(&b, "    $HIVE_FIX_PUSH --pr %s#%d\n\n", pr.Repo, pr.Number)
-	b.WriteString("It adds your commits on top of the PR's branch. It cannot force-push, so never rebase, squash or amend the author's commits; when the PR needs the base branch, merge it instead. ")
+	b.WriteString("It adds your commits on top of the PR's branch. ")
+	if pr.MessageRewrite {
+		// The repair paragraph below asks for one rewrite, so the rule names
+		// it (hivecommons/hive#28004).
+		b.WriteString("Never rebase, squash or amend the author's commits yourself: this command does not push that. The one exception is the --drop-ai-credit run described below, which rewrites the commit messages for you and is allowed. When the PR needs the base branch, merge it. ")
+	} else {
+		b.WriteString("It cannot force-push, so never rebase, squash or amend the author's commits; when the PR needs the base branch, merge it instead. ")
+	}
 	b.WriteString("It cannot push changes under .github/workflows/, including ones a merge of the base branch brings in. If the fix needs them, stop and report it as blocked, with a reason that begins `" + fixNeedsWorkflowsMarker + ":` and names the file and the change; the hive then lends no other key for this commit. ")
 	b.WriteString("Do not open a new PR. If the command reports a refusal, do not work around it: end the run and quote its message.\n")
 	return b.String()
@@ -1342,6 +1358,9 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 	}
 	if lent && len(prs) == 1 {
 		h.markFixTaskLent(c, d.ID, &prs[0])
+	}
+	for i := range prs {
+		h.noteMessageRewrite(context.Background(), c, owner, &prs[i])
 	}
 	// prs is built from d.Items in order.
 	for i, pr := range prs {

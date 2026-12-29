@@ -37,6 +37,15 @@
 #                                     or attribution), whatever the settings
 #   ai-trailers.sh strip <file>       remove the matched lines from <file>,
 #                                     printing each one
+#   ai-trailers.sh rewrite <base> [<head>]
+#                                     remove the credit lines from every commit
+#                                     of base..head, messages only
+#                                     (ai_trailer_rewrite). Without <head>, the
+#                                     current branch is moved to the result;
+#                                     with it, only the new id is printed. It
+#                                     never pushes. It also runs from stdin:
+#                                     git show <base>:bin/lib/ai-trailers.sh |
+#                                       bash -s -- rewrite <base>
 #   ai-trailers.sh is-tool <id>       exit 0 when "<name> <<email>>" is a tool
 # Written for bash 3.2 (the macOS system bash) on purpose.
 
@@ -297,13 +306,104 @@ ai_trailer_strip_file() {
   } > "$file" || return 1
 }
 
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+# How many commits one rewrite reads at most.
+AI_TRAILER_REWRITE_MAX_COMMITS=500
+
+# _ai_trailer_rewrite_commit <old> <map-file> <work-dir>: prints the id of
+# <old> with its message cleaned and its parents mapped, or <old> itself when
+# neither changes. The commit object is replayed as it is written, so the tree,
+# author, committer and both dates stay byte for byte; a signature is dropped,
+# because it no longer covers the new object.
+_ai_trailer_rewrite_commit() {
+  local old="$1" map="$2" work="$3" ident email
+  local LC_ALL=C
+  export LC_ALL
+  git cat-file commit "$old" > "$work/raw" || return 1
+  sed '1,/^$/d' "$work/raw" > "$work/msg"
+  sed '/^$/q' "$work/raw" > "$work/head"
+  ident="$(sed -n 's/^author \(.*>\) .*/\1/p' "$work/head")"
+  email="${ident##*<}"
+  if _ai_trailer_in "$(printf '%s' "${email%>}" | tr '[:upper:]' '[:lower:]')" "$AI_TRAILER_TOOL_ADDRESSES"; then
+    echo "commit ${old} was written as ${ident}: rewording cannot fix that. Its owner makes it theirs with: git commit --amend --reset-author -s" >&2
+    return 1
+  fi
+  if [[ -n "$(HIVE_AGENT_STRIP_AI_COAUTHORS=on HIVE_AGENT_AI_ATTRIBUTION_FILTER=on ai_trailer_lines < "$work/msg")" ]]; then
+    cp "$work/msg" "$work/new" || return 1
+    HIVE_AGENT_STRIP_AI_COAUTHORS=on HIVE_AGENT_AI_ATTRIBUTION_FILTER=on ai_trailer_strip_file "$work/new" > "$work/removed" || return 1
+    if grep -qi '^[[:space:]]*signed-off-by:' "$work/msg" && ! grep -qi '^[[:space:]]*signed-off-by:' "$work/new"; then
+      echo "commit ${old} is signed off by a tool only: its author has to add their own Signed-off-by" >&2
+      return 1
+    fi
+    sed "s/^/removed from ${old}: /" "$work/removed" >&2
+  else
+    cp "$work/msg" "$work/new" || return 1
+  fi
+  # Map the parents, and drop a signature with its continuation lines.
+  awk -v mapfile="$map" 'BEGIN { while ((getline line < mapfile) > 0) { split(line, pair, " "); map[pair[1]] = pair[2] } }
+    /^ / && skip { next }
+    { skip = 0 }
+    /^gpgsig(-sha256)? / { skip = 1; next }
+    $1 == "parent" && ($2 in map) { print "parent " map[$2]; next }
+    { print }' "$work/head" > "$work/newhead" || return 1
+  if cmp -s "$work/msg" "$work/new" && [[ "$(grep '^parent ' "$work/head")" == "$(grep '^parent ' "$work/newhead")" ]]; then
+    printf '%s\n' "$old"
+    return 0
+  fi
+  cat "$work/newhead" "$work/new" | git hash-object -t commit -w --stdin
+}
+
+# ai_trailer_rewrite <base> [<head>] (hivecommons/hive#28004): see the usage
+# above. For the owner of a branch only: the result has to be force-pushed.
+# Commits reachable from <base> are never touched, and the branch moves only
+# after the new head is seen to hold the same tree.
+ai_trailer_rewrite() (
+  local base head work new old count
+  base="$(git rev-parse --verify --quiet "${1:-}^{commit}")" || { echo "rewrite: no such base commit: ${1:-}" >&2; return 2; }
+  head="$(git rev-parse --verify --quiet "${2:-HEAD}^{commit}")" || { echo "rewrite: no such commit: ${2:-HEAD}" >&2; return 2; }
+  # A shallow clone hides where base and head meet: base..head would then
+  # reach commits that already landed.
+  if ! git merge-base "$base" "$head" >/dev/null 2>&1; then
+    echo "rewrite: base and head share no known history; run git fetch --unshallow first" >&2
+    return 2
+  fi
+  count="$(git rev-list --count "${base}..${head}")" || return 1
+  if [[ "$count" -gt "$AI_TRAILER_REWRITE_MAX_COMMITS" ]]; then
+    echo "rewrite: ${count} commits, more than ${AI_TRAILER_REWRITE_MAX_COMMITS}; is the base right?" >&2
+    return 2
+  fi
+  work="$(mktemp -d)" || return 1
+  trap 'rm -rf "$work"' EXIT
+  : > "$work/map"
+  git rev-list --reverse --topo-order "${base}..${head}" > "$work/list" || return 1
+  while IFS= read -r old; do
+    new="$(_ai_trailer_rewrite_commit "$old" "$work/map" "$work")" || return 1
+    [[ -n "$new" ]] || return 1
+    [[ "$new" == "$old" ]] || printf '%s %s\n' "$old" "$new" >> "$work/map"
+  done < "$work/list"
+  new="$(awk -v h="$head" '$1 == h { print $2 }' "$work/map")"
+  new="${new:-$head}"
+  if [[ "$(git rev-parse "${new}^{tree}")" != "$(git rev-parse "${head}^{tree}")" ]]; then
+    echo "rewrite: the new head does not hold the same files; nothing changed" >&2
+    return 1
+  fi
+  if [[ "$new" == "$head" ]]; then
+    echo "rewrite: no commit credits an AI tool; nothing changed" >&2
+  elif [[ -z "${2:-}" ]]; then
+    git update-ref -m "remove AI credit lines" HEAD "$new" "$head" || return 1
+    echo "rewrite: the branch moved from ${head} to ${new}; same files, authors and sign-offs. Push it with --force-with-lease." >&2
+  fi
+  printf '%s\n' "$new"
+)
+
+# From stdin (bash -s) there is no BASH_SOURCE.
+if [[ "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then
   case "${1:-}" in
+    rewrite) ai_trailer_rewrite "${2:?usage: ai-trailers.sh rewrite <base> [<head>]}" "${3:-}" ;;
     lines) ai_trailer_lines "${2:-}" ;;
     strip) ai_trailer_strip_file "${2:?usage: ai-trailers.sh strip <file>}" ;;
     is-tool) ai_trailer_is_tool "${2:-}" ;;
     *)
-      echo "usage: ai-trailers.sh lines [signoff|attribution] | strip <file> | is-tool <identity>" >&2
+      echo "usage: ai-trailers.sh lines [signoff|attribution] | strip <file> | rewrite <base> [<head>] | is-tool <identity>" >&2
       exit 2 ;;
   esac
 fi

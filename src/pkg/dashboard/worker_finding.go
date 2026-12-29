@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -343,12 +344,72 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	return map[string]any{"outcome": outcome, "withheld": true}
 }
 
-// notWritableByAnother reports a "may not push" report made by a worker of a
-// login other than login. It speaks for its reporter only: another login may
-// be able to push the same branch (hivecommons/hive#27988).
+// cannotPushLogins are the logins that reported "may not push" on this head.
+func (rec clankerLaneNoWork) cannotPushLogins() []string {
+	logins := slices.Clone(rec.EarlierCannotPush)
+	if login := laneClaimHolderLogin(rec.Holder); rec.Outcome == clankerLaneOutcomeNotWritable && login != "" {
+		logins = append(logins, login)
+	}
+	return logins
+}
+
+// reportedCannotPush reports that login itself reported "may not push" on this
+// head.
+func (rec clankerLaneNoWork) reportedCannotPush(login string) bool {
+	login = strings.TrimSpace(login)
+	return login != "" && slices.ContainsFunc(rec.cannotPushLogins(), func(l string) bool { return strings.EqualFold(l, login) })
+}
+
+// notWritableByAnother reports a "may not push" report made by workers of other
+// logins than login. It speaks for its reporters only: another login may be
+// able to push the same branch (hivecommons/hive#27988). Once the head's turns
+// are spent it binds every login (hivecommons/hive#28233).
 func notWritableByAnother(rec clankerLaneNoWork, login string) bool {
-	reporter := laneClaimHolderLogin(rec.Holder)
-	return rec.Outcome == clankerLaneOutcomeNotWritable && reporter != "" && !strings.EqualFold(reporter, strings.TrimSpace(login))
+	return rec.Outcome == clankerLaneOutcomeNotWritable && !rec.TurnsSpent &&
+		laneClaimHolderLogin(rec.Holder) != "" && !rec.reportedCannotPush(login)
+}
+
+// ownCannotPushRefusal is why login is refused repo#number at head: it reported
+// itself that it cannot push it. "" when it did not, or the report was lifted.
+// An empty head asks whatever head the report was made on.
+func (s *Server) ownCannotPushRefusal(repo string, number int, head, login string) string {
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		return ""
+	}
+	if rec, ok := s.standingNoWork(claims, repo, number, head); !ok || !rec.reportedCannotPush(login) {
+		return ""
+	}
+	return cannotPushReportedDetail
+}
+
+const (
+	cannotPushReportedDetail = "not offered to you: you reported that you cannot push this pull request's branch; it stays so until its head moves or a person decides"
+	cannotPushReportedShort  = "you reported you cannot push it"
+)
+
+// withoutOwnCannotPushRework moves the rows login reported it cannot push from
+// a lane page to its withheld list, so the listing does not offer what the
+// claim refuses (hivecommons/hive#28233).
+func (s *Server) withoutOwnCannotPushRework(login string, items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld) {
+	if strings.TrimSpace(login) == "" {
+		return items, withheld
+	}
+	kept := items[:0:0]
+	for _, it := range items {
+		// Issue rows carry no head.
+		if it.HeadSHA == "" || s.ownCannotPushRefusal(it.Repo, it.Number, it.HeadSHA, login) == "" {
+			kept = append(kept, it)
+			continue
+		}
+		row := clankerWithheldRow(AdmissionWithheldItem{
+			Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL,
+			Reason: withheldReasonInFlight, Detail: cannotPushReportedDetail,
+		})
+		row.Filtered, row.Short = filterReworkCannotPush, cannotPushReportedShort
+		withheld = append(withheld, row)
+	}
+	return kept, withheld
 }
 
 // simplePRFinding is why no worker may be handed this head again, "" when one
@@ -371,13 +432,13 @@ func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneCla
 		return finding
 	}
 	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
-		if notWritableByAnother(rec, it.Author) && s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
-			// The author's relay can push what the reporter could not, so it
-			// is offered the fix and nobody is asked while it is connected
-			// (hivecommons/hive#27988).
-			return ""
+		// The report says nothing about any other login, so while the
+		// author's relay is connected the head stays on offer to every worker
+		// but the reporters, and nobody is asked (hivecommons/hive#27988).
+		// The limit on turns below still holds (hivecommons/hive#28233).
+		if !notWritableByAnother(rec, it.Author) || !s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
+			return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 		}
-		return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 	}
 	if !s.simpleHeadTurnsSpent(it) {
 		return ""

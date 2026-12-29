@@ -105,6 +105,12 @@ type ContributeConfig struct {
 	// default DefaultReworkAuthorFirstWindow; a value that does not parse or
 	// is not positive reads as the default. Only used when ReworkTakeover is on.
 	ReworkAuthorFirstWindow string `yaml:"rework_author_first_window,omitempty" json:"rework_author_first_window,omitempty"`
+	// HivePRRewriteLogins names the contributors whose relays may rewrite the
+	// commit messages on a pull request the hive's App opened, to take out
+	// lines crediting an AI tool (hivecommons/hive#28004). Unset = nobody; a
+	// pull request's own author never needs to be listed. Resolved by
+	// MayRewriteHivePR.
+	HivePRRewriteLogins []string `yaml:"hive_pr_rewrite_logins,omitempty" json:"hive_pr_rewrite_logins,omitempty"`
 	// ReworkRequeueMax is how many times one PR head is put back in the fix
 	// queue after its delivery was lost (0/unset = DefaultReworkRequeueMax).
 	ReworkRequeueMax int `yaml:"rework_requeue_max,omitempty" json:"rework_requeue_max,omitempty"`
@@ -265,6 +271,15 @@ func (c ContributeConfig) RelayLaneReworkEnabled() bool {
 // ReworkTakeoverEnabled resolves contribute.rework_takeover (default on).
 func (c ContributeConfig) ReworkTakeoverEnabled() bool {
 	return c.ReworkTakeover == nil || *c.ReworkTakeover
+}
+
+// MayRewriteHivePR reports whether contribute.hive_pr_rewrite_logins names
+// login. There is no wildcard: each login is a person's decision.
+func (c ContributeConfig) MayRewriteHivePR(login string) bool {
+	login = strings.TrimSpace(login)
+	return login != "" && slices.ContainsFunc(c.HivePRRewriteLogins, func(named string) bool {
+		return strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(named), "@"), login)
+	})
 }
 
 // EffectiveReworkAuthorFirstWindow parses contribute.rework_author_first_window.
