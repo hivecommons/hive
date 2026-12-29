@@ -1412,6 +1412,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       navPeekRestore('agents-section', { instant: true });
       const expanded = navPeekExpand('agents-section');
       if (!expanded && isSectionCollapsed('agents-section')) toggleSection('agents-section', { collapsed: false, persist: false, navPeek: true });
+      if (typeof sectionToTop === 'function') sectionToTop(document.getElementById('agents-section'));
       ocAfterNavLayoutSettles(['agents-section'], function() { ocScrollSectionIntoView('agents-section'); });
     }
     function agentsCollapsedTilesHtml(agents, nowMs, governor) {

@@ -40,6 +40,9 @@ const (
 	// KindReviewConversationNotice reports unresolved review threads without
 	// changing review state or removing a hold.
 	KindReviewConversationNotice Kind = "review_conversation_notice"
+	// KindDismissStaleReview clears a maintainer request after a complete
+	// check on a trusted author’s new head. The one-rule opt-in also applies.
+	KindDismissStaleReview Kind = "dismiss_stale_review"
 	// KindStageLabel is every stage/*, role/* and hive-owned ownership label
 	// the stage engine writes on an item. The stage labeler states when the
 	// item's stage labels are the hive's own (Item.HiveAppliedStage); the
@@ -195,6 +198,7 @@ type KindPolicyOverride struct {
 func DefaultKinds() map[Kind]KindPolicy {
 	return map[Kind]KindPolicy{
 		KindReviewConversationNotice: {MinLevel: 4, OwnOnly: true},
+		KindDismissStaleReview:       {MinLevel: 6, RequireLabel: true},
 
 		KindSentinel:             {MinLevel: 5, RequireLabel: true, UnlabeledMinLevel: 6},
 		KindHoldGateNotice:       {MinLevel: 4, OwnOnly: true},

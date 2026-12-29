@@ -367,9 +367,12 @@
       if (typeof event.preventDefault === 'function') event.preventDefault();
       var tier = buttons[next].getAttribute('data-xp-tier-option');
       if (tier) hiveExperienceSetTierFromControl(tier);
-      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+      if (typeof buttons[next].focus === 'function') buttons[next].focus({ preventScroll: true });
     }
     document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
+    // The tier class this page starts from is applied before any markup is
+    // parsed, beside the skins pre-paint step (js/experience-boot.js); the
+    // first status frame re-resolves it here together with the level.

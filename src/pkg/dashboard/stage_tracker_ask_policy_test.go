@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // What a row reads once the one rule has the last word
@@ -161,6 +162,43 @@ func ruleOnApply(items ...StageTrackerItem) StageTrackerResponse {
 	return resp
 }
 
+func TestRequestedChangesOnTrackerRow(t *testing.T) {
+	it := consistencyPR(trackerNumberReviewed, "passing", reviewStateApproved)
+	it.ChangesRequestedBy = []string{"amy"}
+	it.changesRequestedOnOlderCommit = true
+	it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerChanges}
+	it.Simple = &StageTrackerSimple{Stage: simpleStageReview, Fact: simpleFactFixPushed, NeedsDecision: true}
+	it.RequestedChanges = review.RequestedChanges{
+		{Point: "Keep the error", Done: true, Evidence: "retry.go:10"},
+		{Point: "Add a test", Done: true, Evidence: "retry_test.go:13"},
+	}
+	cfg := testConfigForAskPolicy()
+	enabled := true
+	cfg.Decisions.OneRule.DismissStaleChangeRequest = &enabled
+	server := &Server{deps: &Dependencies{Config: cfg}}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
+	server.stageTrackerApplyAskPolicy(resp)
+	row := resp.Items[0].Simple
+	if row.RequestedChanges != "2 of 2 requested changes done" || row.Outcome.Ask != string(askpolicy.AskPRUntrustedAuthor) || row.Fact != simpleFactPassed {
+		t.Fatalf("outside contributor: %+v", row)
+	}
+	resp.Items[0].hiveAuthored = true
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepDismissStaleReview) {
+		t.Fatalf("trusted contributor: %+v", row)
+	}
+	resp.Items[0].RequestedChanges[0].Partial = true
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.Outcome.Ask != string(askpolicy.AskPRHiveMayNotMerge) || !row.Outcome.Temporary {
+		t.Fatalf("a partial read must keep the re-review ask: %+v", row)
+	}
+	resp.Items[0].RequestedChanges[1].Done = false
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.RequestedChanges != "1 of 2 requested changes done" || row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepSendToFixLane) {
+		t.Fatalf("outstanding request: %+v", row)
+	}
+}
+
 // TestPullRequestRowsUnderTheRule: what the rule answers for a pull request
 // row, through the whole tracker build, for the cases that ask and for the
 // rows GitHub still parks.
@@ -258,6 +296,56 @@ func TestPullRequestRowsUnderTheRule(t *testing.T) {
 	// "fix cycle cap reached" is the hive's steps running out, never a question.
 	if o := ruleOnApply(reviewed("fix cycle cap reached (3/3)")).Items[0].Simple.Outcome; o == nil || o.Ask == string(askpolicy.AskIssueChoice) {
 		t.Fatalf("a spent fix cycle reads as a choice for the owner: %+v", o)
+	}
+}
+
+// TestBaseRedRowNamesTheSharedCITracker: a row that waits for its base branch
+// names the `[shared-ci]` tracker the head's failure is filed under, from the
+// incident the stage engine recorded or the standing deferral
+// (hivecommons/hive#27774).
+func TestBaseRedRowNamesTheSharedCITracker(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+	row := func(edit func(*StageTrackerItem)) StageTrackerItem {
+		it := StageTrackerItem{Kind: "pr", Repo: "acme/repo", Number: 5, Head: "abc123", hiveAuthored: true,
+			CIActivity: &StageTrackerActivity{Head: "abc123", State: "failing", ChecksTotal: 90, ChecksFailed: 1, ChecksFailing: []string{"zizmor"}},
+			Simple:     &StageTrackerSimple{Stage: simpleStagePR, Fact: simpleFactRed}}
+		if edit != nil {
+			edit(&it)
+		}
+		return it
+	}
+	for _, tc := range []struct {
+		name string
+		it   StageTrackerItem
+	}{
+		{"the stage engine recorded the incident", row(func(it *StageTrackerItem) { it.Reason = "shared-ci-incident:42" })},
+		{"the standing deferral names it", row(func(it *StageTrackerItem) {
+			it.baseRedWait = "Waiting for v6 to be green again: zizmor fails there too."
+			it.Deferral = &StageTrackerDeferral{Head: "abc123", Incident: 42}
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &StageTrackerResponse{Items: []StageTrackerItem{tc.it}}
+			s.stageTrackerApplyAskPolicy(resp)
+			o := resp.Items[0].Simple.Outcome
+			if o == nil || o.State != string(askpolicy.StateOutsideWait) || o.Step != string(askpolicy.StepWait) {
+				t.Fatalf("outcome = %+v, want an outside wait", o)
+			}
+			if !strings.Contains(o.Line, "its base branch is red (#42)") {
+				t.Fatalf("the wait must say the base is red and name the tracker: %q", o.Line)
+			}
+		})
+	}
+
+	// A base-red wait with no tracker to name waits all the same, naming nothing.
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{row(func(it *StageTrackerItem) {
+		it.baseRedWait = "Waiting for v6 to be green again: zizmor fails there too."
+	})}}
+	s.stageTrackerApplyAskPolicy(resp)
+	o := resp.Items[0].Simple.Outcome
+	if o == nil || o.State != string(askpolicy.StateOutsideWait) || !strings.Contains(o.Line, "its base branch is red") || strings.Contains(o.Line, "#") {
+		t.Fatalf("a base-red wait with no tracker named = %+v, line %q", o, o.Line)
 	}
 }
 

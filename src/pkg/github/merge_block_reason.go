@@ -46,6 +46,9 @@ type ProtectionFacts struct {
 	// with write access, and a review from anyone else is listed above but
 	// does not block the merge.
 	ChangesRequestedByWriters []string `json:"changes_requested_by_writers,omitempty"`
+	// HumanChangeRequestHeads includes every standing human request, even
+	// when another reviewer approved later or the branch has no review rule.
+	HumanChangeRequestHeads []string `json:"human_change_request_heads,omitempty"`
 	// LatestHumanReviewState is the newest trusted human opinionated review
 	// (APPROVED or CHANGES_REQUESTED) observed on the PR. GitHub's aggregate
 	// ReviewDecision can stay CHANGES_REQUESTED after an agent pushed or

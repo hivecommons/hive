@@ -550,7 +550,7 @@
       document.body.appendChild(overlay);
       stageTrackerRenderLabelDialog();
       const q = document.getElementById('activity-monitor-labels-q');
-      if (q) setTimeout(() => q.focus(), 0);
+      if (q) setTimeout(() => q.focus({ preventScroll: true }), 0);
     }
     function closeStageTrackerLabelDialog() {
       const overlay = document.getElementById('activity-monitor-labels-overlay');

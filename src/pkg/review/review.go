@@ -269,7 +269,8 @@ type PerspectiveReport struct {
 	// BacklogRechecks is the reviewer's call on each backlog item blocked
 	// on this PR (PullRequest.BlockedBacklog): fixed or still present at
 	// this head (hivecommons/hive#23071).
-	BacklogRechecks []BacklogRecheck `json:"backlog_rechecks,omitempty"`
+	BacklogRechecks  []BacklogRecheck `json:"backlog_rechecks,omitempty"`
+	RequestedChanges RequestedChanges `json:"requested_changes,omitempty"`
 	// Confidence is the optional binned self-report; it never feeds the gate.
 	Confidence    *float64 `json:"confidence,omitempty"`
 	ConfidenceRaw *float64 `json:"confidence_raw,omitempty"`
@@ -459,7 +460,8 @@ type Aggregate struct {
 	// itself only there ("still present at the new head"); the contributor
 	// nudge lists them when the verdict has no in-scope finding to list
 	// (BlockSummaryAsks). They are not Reasons: nothing routes on them.
-	BlockSummaries []string `json:"block_summaries,omitempty"`
+	BlockSummaries   []string         `json:"block_summaries,omitempty"`
+	RequestedChanges RequestedChanges `json:"requested_changes,omitempty"`
 	// Heads lists, per perspective, the review heads whose reports this
 	// aggregate holds. Empty unless reports came from review_heads; with
 	// several heads Perspectives holds the strictest of their verdicts.
@@ -664,6 +666,7 @@ func aggregateJudgedReports(reports []PerspectiveReport, opts AggregateOptions) 
 	}
 	if len(reports) > 0 {
 		agg.Owed = opts.coverageOf(agg).owed()
+		agg.collectRequestedChanges(reports)
 	}
 	return agg
 }

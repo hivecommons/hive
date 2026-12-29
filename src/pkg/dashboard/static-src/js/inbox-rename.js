@@ -70,7 +70,7 @@
       } catch (e) {
         return; // an id the selector grammar cannot carry: focus stays where it is
       }
-      if (btn && btn.focus) btn.focus();
+      if (btn && btn.focus) btn.focus({ preventScroll: true });
     }
     function inboxRenameStart(src, id) {
       const it = typeof inboxFind === 'function' ? inboxFind(src, id) : null;
@@ -80,7 +80,7 @@
       renderInbox();
       const input = document.querySelector('.inbox-rename-input');
       if (input && input.focus) {
-        input.focus();
+        input.focus({ preventScroll: true });
         if (input.select) input.select();
       }
     }

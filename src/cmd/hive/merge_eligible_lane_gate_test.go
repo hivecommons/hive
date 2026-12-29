@@ -350,3 +350,57 @@ func TestRelayRefusalNoLaneMerges(t *testing.T) {
 		t.Error("a bare reason without the relay prefix is not a relay refusal")
 	}
 }
+
+// The list takes the relay's linked-issue and decision refusals for the
+// hive's own PRs too, with no stage label on them (hivecommons/hive#27803).
+// They wait on an answer, not on a hand merge.
+func TestWriteMergeEligible_ExcludesPRsTheRelayPersonGatesRefuse(t *testing.T) {
+	origMerge, origFail, prevGate := mergeEligiblePath, ciFailingPath, mergeEligibleLaneGate
+	dir := t.TempDir()
+	mergeEligiblePath = filepath.Join(dir, "merge-eligible.json")
+	ciFailingPath = filepath.Join(dir, "ci-failing.json")
+	t.Cleanup(func() {
+		mergeEligiblePath, ciFailingPath = origMerge, origFail
+		setMergeEligibleLaneGate(prevGate)
+	})
+	reasons := map[int]string{
+		1: "linked-issue:needs-decision:#42:stage/045-needs-decision",
+		2: "linked-issue:hold:#42:on-hold",
+		3: prstage.AutoMergeReasonSensitivePathDecision,
+	}
+	setMergeEligibleLaneGate(func(_ context.Context, _ string, number int, _ string) (string, error) {
+		if reason, ok := reasons[number]; ok {
+			return automerge.RelayMergeRefusalPrefix + " for @hive[bot]'s PR: " + reason + " (details)", nil
+		}
+		return "", nil
+	})
+	var items []github.PullRequest
+	for number := 1; number <= 4; number++ {
+		items = append(items, github.PullRequest{Repo: "hive", Number: number, Author: "hive[bot]", AppAuthored: true, CIStatus: "success", Mergeable: github.MergeableYes, HeadSHA: "cafe"})
+	}
+	actionable := &github.ActionableResult{PRs: github.PRResult{Items: items}}
+	verdicts := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "hivecommons", nil, false, nil, false, nil, nil, nil, discardLogger())
+
+	data, err := os.ReadFile(mergeEligiblePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Eligible []struct {
+			Number int `json:"number"`
+		} `json:"merge_eligible"`
+		NeedsMaintainer []json.RawMessage `json:"needs_maintainer_merge"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Eligible) != 1 || out.Eligible[0].Number != 4 || len(out.NeedsMaintainer) != 0 {
+		t.Fatalf("eligible = %+v, needs_maintainer_merge = %d rows; want only #4 and no rows", out.Eligible, len(out.NeedsMaintainer))
+	}
+	for _, pr := range items[:3] {
+		v := verdicts[github.MergeVerdictKey(pr)]
+		if v.State != github.MergeVerdictOutstanding || v.HandMerge || !strings.Contains(v.Reason, reasons[pr.Number]) {
+			t.Errorf("#%d verdict = %+v, want outstanding naming %q", pr.Number, v, reasons[pr.Number])
+		}
+	}
+}

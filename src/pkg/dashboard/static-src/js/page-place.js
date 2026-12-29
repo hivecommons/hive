@@ -25,7 +25,10 @@
     // the stored row as soon as the tracker has drawn it. Only two things end
     // the hold: the reader's own input, or the page having all its data
     // (which a hive that is still starting does not report). A timer does
-    // not.
+    // not. The reader's input ends it for good: nothing applies the place
+    // over them again afterwards, however late the page's data arrives
+    // (hivecommons/hive#27779: a wheel turn seventeen seconds after a load
+    // was undone a second later, when the page finally had its data).
     const DASHBOARD_PLACE_KEY = 'hive.dashboard.place';
     const DASHBOARD_PLACE_VERSION = 1;
     const DASHBOARD_PLACE_SAVE_DELAY_MS = 250;
@@ -38,11 +41,6 @@
     const DASHBOARD_PLACE_MONITOR_ID = 'activity-monitor-section';
     let _dashboardPlace = null;
     let _dashboardPlaceHolding = false;
-    // Where the hold itself last left the window. A window scroll to anywhere
-    // else was not the hold's: the reader dragged the page's scrollbar (which
-    // sends the page no pointer event), used a touchpad gesture, or the page
-    // was scrolled on their behalf.
-    let _dashboardPlaceSetY = null;
     let _dashboardPlaceSaveTimer = 0;
     let _dashboardPlaceSaved = '';
     // The hold ends by itself only when the page has all its data: until
@@ -50,6 +48,12 @@
     // short, keeps being returned to its place as the content arrives. With
     // all the data in, what still cannot be reached is as far as it goes.
     let _dashboardPlacePopulated = false;
+    // The scrolls the hold itself made putting the place back, as { t, top }:
+    // a scroll event that lands on one of them is the page's own, not the
+    // reader's. Cleared at the start of every apply, so it holds only the
+    // writes of the last pass (scroll events fire between the applies,
+    // before the next frame).
+    let _dashboardPlaceSelfScrolls = [];
 
     // Pure: the address a place belongs to. A deep link opened in the same
     // tab is another address and says where to go itself.
@@ -176,6 +180,7 @@
     function dashboardPlaceApply() {
       const p = _dashboardPlace;
       if (!p) return true;
+      _dashboardPlaceSelfScrolls = [];
       dashboardPlacePage();
       let placed = true;
       const monitor = dashboardPlaceMonitor();
@@ -192,11 +197,16 @@
       Object.keys(p.sections).forEach(function(id) {
         // The stored row, once drawn, says where the monitor is.
         if (id === DASHBOARD_PLACE_MONITOR_ID && rowDelta != null) return;
+        // Hidden by the viewer's level or skin: nothing to put back, and
+        // waiting for it would hold the page for good.
+        if (typeof ocSectionHiddenByView === 'function' && ocSectionHiddenByView(id)) return;
         const sec = document.getElementById(id);
         if (!sec || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(sec) !== sec) { placed = false; return; }
         // On the stored block when it is drawn, else at the stored position;
         // the section keeps it through its own redraws from here.
         const there = typeof sectionAnchorRestore === 'function' ? sectionAnchorRestore(sec, p.sections[id]) : true;
+        // Where the restore left it is what its own scroll event reports.
+        dashboardPlaceNoteScroll(sec, sec.scrollTop);
         // Short of it with all the data in: the content is shorter than it
         // was, this is as far as it goes.
         const atEnd = _dashboardPlacePopulated && sec.scrollTop >= sec.scrollHeight - sec.clientHeight - DASHBOARD_PLACE_MIN_DELTA_PX;
@@ -210,41 +220,66 @@
       };
       let delta = owed();
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
-      _dashboardPlaceSetY = window.scrollY;
+      // The viewport's scroll event reports the document as its target.
+      dashboardPlaceNoteScroll(document, window.scrollY);
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
       if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
         const before = monitor.scrollTop;
         monitor.scrollTop = before + rowDelta;
+        dashboardPlaceNoteScroll(monitor, monitor.scrollTop);
         if (Math.abs(monitor.scrollTop - before - rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
         // The pin measures afresh, or it would hold the rows where they were.
         if (typeof hamViewPinCapture === 'function') hamViewPinCapture();
       }
       return placed;
     }
+    // Note a scroll position the hold itself is writing, so the scroll event
+    // it produces is not taken for the reader's (see
+    // dashboardPlaceScrollInput).
+    function dashboardPlaceNoteScroll(target, top) {
+      if (target && Number.isFinite(top)) _dashboardPlaceSelfScrolls.push({ t: target, top: top });
+    }
     function dashboardPlaceEnd() {
       if (!_dashboardPlaceHolding) return;
       _dashboardPlaceHolding = false;
       DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
-      window.removeEventListener('scroll', dashboardPlaceWindowScrolled);
+      window.removeEventListener('scroll', dashboardPlaceScrollInput, true);
       dashboardPlaceQueueSave();
     }
-    // Pure: true when a window scroll that ended at y was not the hold's own.
-    // setY is where the hold last left the window and maxY the furthest the
-    // page can scroll now. A position the browser clamped (the page became
-    // shorter than the stored place, and the window sits at its end) is not
-    // the reader's: the hold puts the place back when the page has its
-    // height again.
-    function dashboardPlaceScrollIsReaders(y, setY, maxY) {
-      if (setY == null || !Number.isFinite(Number(y))) return false;
-      if (Math.abs(y - setY) < DASHBOARD_PLACE_MIN_DELTA_PX) return false;
-      if (Number.isFinite(Number(maxY)) && y < setY && y >= maxY - DASHBOARD_PLACE_MIN_DELTA_PX) return false;
-      return true;
-    }
-    function dashboardPlaceWindowScrolled() {
+    // A scroll the hold did not make is the reader's: a scrollbar drag sends
+    // no wheel, touch or mouse event to the page at all, so the scroll
+    // itself is the only signal (hivecommons/hive#27779: a scroll to the top
+    // ten seconds after a load was pulled back within a third of a second).
+    // Not the reader: a scroll that lands on a position the hold itself just
+    // wrote (the notes above), the browser pulling the position back to the
+    // end of a page or a box that is still short, a section emptied for a
+    // moment by its own redraw (it comes back at its top), and the view
+    // pin's own correction. A drag to an edge passes through the positions
+    // before it, so leaving the edges out never hides a drag.
+    function dashboardPlaceScrollInput(ev) {
       if (!_dashboardPlaceHolding) return;
-      const doc = typeof document !== 'undefined' ? document.documentElement : null;
-      const maxY = doc && Number.isFinite(doc.scrollHeight) ? doc.scrollHeight - window.innerHeight : NaN;
-      if (dashboardPlaceScrollIsReaders(window.scrollY, _dashboardPlaceSetY, maxY)) dashboardPlaceEnd();
+      const t = ev && ev.target;
+      if (!t || t === window) return;
+      const view = t === document || t === document.documentElement;
+      // The viewport's scroll is noted against the document, whatever of the
+      // two the browser reports as its target.
+      const self = view ? document : t;
+      const top = view ? window.scrollY : (typeof t.scrollTop === 'number' ? t.scrollTop : 0);
+      for (const s of _dashboardPlaceSelfScrolls) {
+        if (s.t === self && Math.abs(s.top - top) < DASHBOARD_PLACE_MIN_DELTA_PX) return;
+      }
+      if (typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
+      const atEdge = function(max) { return Math.abs(top - max) < DASHBOARD_PLACE_MIN_DELTA_PX; };
+      if (view) {
+        const doc = document.documentElement;
+        const max = doc && Number.isFinite(doc.scrollHeight) && Number.isFinite(window.innerHeight) ? Math.max(0, doc.scrollHeight - window.innerHeight) : null;
+        if (max != null && atEdge(max)) return;
+      } else {
+        if (top <= 0) return;
+        const max = Number.isFinite(t.scrollHeight) && Number.isFinite(t.clientHeight) ? Math.max(0, t.scrollHeight - t.clientHeight) : null;
+        if (max != null && atEdge(max)) return;
+      }
+      dashboardPlaceEnd();
     }
     function dashboardPlaceFrame() {
       if (!_dashboardPlaceHolding) return;
@@ -266,7 +301,7 @@
       if (_dashboardPlace) {
         _dashboardPlaceHolding = true;
         DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
-        window.addEventListener('scroll', dashboardPlaceWindowScrolled, { passive: true });
+        window.addEventListener('scroll', dashboardPlaceScrollInput, { capture: true, passive: true });
         dashboardPlaceApply();
         requestAnimationFrame(dashboardPlaceFrame);
         // Everything is loaded and drawn: one last time, then the reader's

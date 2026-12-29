@@ -123,7 +123,7 @@ func hasLabelIn(labels, wanted []string) bool {
 // label, or the reviewer-passed label together with the escalation ledger's
 // pass SHA for this exact head.
 func SettledForMerge(pr PullRequest, artifact Artifact, autoMergeLabel string, configuredHoldLabels []string) bool {
-	if pr.Held || pr.HumanChangeRequest != nil {
+	if pr.Held || pr.HumanChangeRequest != nil || len(pr.RequestedChanges) != 0 {
 		return false
 	}
 	if hasLabelIn(pr.Labels, HoldLabels(configuredHoldLabels)) {

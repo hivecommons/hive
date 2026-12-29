@@ -149,9 +149,7 @@ func TestRunApprovalAsksEarlyAndAgain(t *testing.T) {
 	}
 }
 
-// TestTemporaryFixPushedAsk: until the per-point check exists, a trusted
-// author's push after a person's change request asks that person, and the ask
-// says it is temporary. With the dismissal setting on it does not ask.
+// A push alone never clears the re-review ask.
 func TestTemporaryFixPushedAsk(t *testing.T) {
 	f := with(readyPR(TrustHive), func(f *Facts) { f.PersonChangeRequest, f.PushedSinceChangeRequest = true, true })
 	got := Decide(f)
@@ -160,8 +158,23 @@ func TestTemporaryFixPushedAsk(t *testing.T) {
 	}
 	on := DefaultSettings()
 	on.DismissStaleChangeRequest = true
+	if got := on.Decide(f); got == nil || !got.Temporary {
+		t.Fatalf("a push without a complete check must keep the re-review ask: %+v", got)
+	}
+	f.RequestedChangesChecked = true
 	if got := on.Decide(f); got != nil {
 		t.Fatalf("dismissal on: got %+v, want nobody asked", got)
+	}
+	if result := on.Resolve(f, nil); result.Step == nil || result.Step.Kind != StepDismissStaleReview {
+		t.Fatalf("checked trusted head: %+v", result)
+	}
+	f.Author = TrustUntrusted
+	if got := on.Decide(f); got == nil || got.Kind != AskPRUntrustedAuthor {
+		t.Fatalf("outside author: %+v", got)
+	}
+	f.ChangesRequested = true
+	if got := on.Decide(f); got != nil {
+		t.Fatalf("an outstanding change must go back to the author: %+v", got)
 	}
 	if DefaultSettings().DismissStaleChangeRequest {
 		t.Fatal("dismissing a person's review must be off by default")
@@ -469,6 +482,29 @@ func TestSharedCIFailureIsOneProblem(t *testing.T) {
 	}
 }
 
+// TestBaseRedWaitNamesTheTracker: a pull request red only because its base
+// branch is waits for that branch, naming the tracker that holds the fix the
+// same way the shared-CI wait does. While it waits the next step is never a
+// re-run or a fix lane, whatever was tried, and it never counts as stuck.
+func TestBaseRedWaitNamesTheTracker(t *testing.T) {
+	f := with(readyPR(TrustHive), func(f *Facts) { f.CI, f.BaseRed, f.SharedCIFixRef = CIRed, true, "#12" })
+	spent := StepsSpent()
+	spent[StepEscalate] = DefaultEscalateLimit
+	for _, tried := range []Tried{nil, spent} {
+		o := Resolve(f, tried)
+		if o.State != StateOutsideWait || o.Step == nil || o.Step.Kind != StepWait || o.Asks() {
+			t.Fatalf("base branch red with tried=%v: %+v, want an outside wait", tried, o)
+		}
+		if line := o.Line(); !strings.Contains(line, "its base branch is red") || !strings.Contains(line, "#12") {
+			t.Fatalf("the wait must say the base is red and name what tracks the fix: %q", line)
+		}
+	}
+	plain := with(readyPR(TrustHive), func(f *Facts) { f.CI, f.BaseRed = CIRed, true })
+	if line := Resolve(plain, nil).Line(); !strings.Contains(line, "its base branch is red") || strings.Contains(line, "#") {
+		t.Fatalf("a base-red wait with no tracker named must not name one: %q", line)
+	}
+}
+
 // TestStuckSaysWhatWasTriedInPlainWords: a stuck row lists steps as a person
 // would say them, with a count only where the hive kept one.
 func TestStuckSaysWhatWasTriedInPlainWords(t *testing.T) {
@@ -568,6 +604,60 @@ func TestAReviewersQuestionForTheOwnerIsAChoice(t *testing.T) {
 	}
 	if step := NextStep(plain, nil); step.Kind != StepSendToFixLane {
 		t.Fatalf("no owner question: %+v, want it sent back", step)
+	}
+}
+
+// Checks nobody has read on the current head are not checks that passed: the
+// hive says it is checking, and nobody is asked on the strength of them.
+func TestUnknownCIIsCheckingNeverReady(t *testing.T) {
+	s := DefaultSettings()
+	for _, author := range []Trust{TrustHive, TrustTrusted, TrustUntrusted} {
+		f := with(readyPR(author), func(f *Facts) { f.CI = CIUnknown })
+		o := s.Resolve(f, Tried{})
+		if o.Asks() || o.State != StateMoving || o.Step == nil || o.Step.Kind != StepWait {
+			t.Fatalf("author %v: outcome = %+v, want the hive waiting", author, o)
+		}
+		if line := o.Line(); !strings.Contains(line, whyCIChecking) || strings.Contains(line, whyCIRunning) {
+			t.Fatalf("author %v: line = %q, want it to say the hive is checking", author, line)
+		}
+	}
+}
+
+// A pull request whose issue waits on a person waits on the issue; one whose
+// issue is on hold is held; a head that owes a review is the hive's work.
+func TestLinkedIssueAndReviewGateReasons(t *testing.T) {
+	s := DefaultSettings()
+	waits := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:#12:needs-human"), Tried{})
+	if waits.Asks() || waits.State != StateOutsideWait || !strings.Contains(waits.Line(), "its issue #12") {
+		t.Fatalf("issue waits on a person: outcome = %+v (%q)", waits, waits.Line())
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:12").BlockedOn; got != "its issue #12" {
+		t.Fatalf("a number without its sign: %q", got)
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:").BlockedOn; got != "its issue" {
+		t.Fatalf("no number: %q", got)
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:#x1:label").BlockedOn; got != "its issue" {
+		t.Fatalf("not a number: %q", got)
+	}
+	named := with(readyPR(TrustHive), func(f *Facts) { f.BlockedOn = "an upstream release" })
+	if got := ApplyReason(named, "linked-issue:needs-decision:#12:x").BlockedOn; got != "an upstream release" {
+		t.Fatalf("a caller's own fact is kept: %q", got)
+	}
+	if ReasonParksPR("linked-issue:needs-decision:#12:needs-human") || !ReasonParksPR("linked-issue:hold:#12:hold") {
+		t.Fatal("only an issue on hold holds its pull request")
+	}
+	if held := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:hold:#12:hold"), Tried{}); held.State != StateHeld {
+		t.Fatalf("issue on hold: outcome = %+v", held)
+	}
+	for _, reason := range []string{"review-gate:no-review-bundle", "review-gate:awaiting-review-approval"} {
+		f := ApplyReason(with(readyPR(TrustHive), func(f *Facts) { f.ReviewFinished = false }), reason)
+		if f.ReviewRequiresPerson || ReasonParksPR(reason) {
+			t.Fatalf("%s: an unfinished review is the hive's work: %+v", reason, f)
+		}
+		if o := s.Resolve(f, Tried{}); o.Asks() || o.State != StateMoving {
+			t.Fatalf("%s: outcome = %+v", reason, o)
+		}
 	}
 }
 

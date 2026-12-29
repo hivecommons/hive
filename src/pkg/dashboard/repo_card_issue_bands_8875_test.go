@@ -258,16 +258,25 @@ assert.equal(seen.size, headerTotal);
 	}
 }
 
+// TestRepoCardPillColumnsScrollLongLists pins the pill columns to the
+// section-box model (#27779): the Projects section's box is the one scroll
+// box, so a column grows to what it holds. The bounds and the containment
+// this test once required are what trapped the wheel inside a card and hid
+// rows behind the column's own edge.
 func TestRepoCardPillColumnsScrollLongLists(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		".repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; overflow-y: auto;",
-		"max-height: min(42rem, 62vh);",
-		"scrollbar-gutter: stable;",
-		"overscroll-behavior: contain;",
+		".repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; padding-right: var(--sp-1); }",
 	} {
 		if !strings.Contains(html, want) {
-			t.Errorf("repo-card scroll CSS missing %q", want)
+			t.Errorf("repo-card pill column CSS missing %q", want)
+		}
+	}
+	for _, gone := range []string{
+		"max-height: min(42rem, 62vh);",
+	} {
+		if strings.Contains(html, gone) {
+			t.Errorf("index.html still carries %q — a pill column must not be a scroll box inside the Projects section's box (#27779)", gone)
 		}
 	}
 }

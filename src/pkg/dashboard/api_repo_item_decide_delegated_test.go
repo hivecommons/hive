@@ -1111,7 +1111,7 @@ func TestDelegatedSelfreportOperatorAction(t *testing.T) {
 	if job.Decision == nil || job.Decision.Verdict != delegatedecision.VerdictOperatorAction || job.Decision.Rule != "selfreport-operator-action" {
 		t.Fatalf("decision = %+v (error %q)", job.Decision, job.Error)
 	}
-	if len(mock.comments) != 1 || strings.Contains(mock.comments[0], "/hive decision") || !strings.Contains(mock.comments[0], "@clubanderson: re-authenticate the agent provider") || !strings.Contains(mock.comments[0], "`stage/045-needs-decision` stays") {
+	if len(mock.comments) != 1 || strings.Contains(mock.comments[0], "/hive decision") || !strings.Contains(mock.comments[0], "clubanderson: re-authenticate the agent provider") || !strings.Contains(mock.comments[0], "`stage/045-needs-decision` stays") {
 		t.Fatalf("comments = %q", mock.comments)
 	}
 	added := strings.Join(mock.added, ",")
@@ -1152,7 +1152,7 @@ func TestDelegatedSelfreportRedecideIsNoopNotLoop(t *testing.T) {
 	if !strings.Contains(job.Result.Outcome, " at 2026-10-28T12:01:00Z") || strings.Contains(job.Result.Outcome, "hasn't taken effect") {
 		t.Fatalf("outcome = %q", job.Result.Outcome)
 	}
-	if !strings.Contains(job.Result.Next, "Waiting on the spoke owner: @clubanderson") {
+	if !strings.Contains(job.Result.Next, "Waiting on the spoke owner: clubanderson") {
 		t.Fatalf("next = %q", job.Result.Next)
 	}
 	if len(mock.comments) != 0 || len(mock.added) != 0 || len(mock.removed) != 0 {
