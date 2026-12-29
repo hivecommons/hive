@@ -21,7 +21,7 @@ import (
 //
 // Only two kinds of line are matched, and nothing else is touched:
 //
-//   - a Co-authored-by trailer whose name or address identifies an AI tool
+//   - a Co-authored-by or Assisted-by trailer whose name or address identifies an AI tool
 //     (aiCoauthorAddresses, aiCoauthorLogins, aiCoauthorNames, or a Claude
 //     model name); a human co-author, including one whose first name is
 //     Claude or who works at an AI vendor, is kept;
@@ -112,10 +112,11 @@ var aiCoauthorNames = map[string]bool{
 }
 
 var (
-	// coauthorTrailerRE matches one Co-authored-by trailer line, capturing
+	// coauthorTrailerRE matches one Co-authored-by or Assisted-by trailer
+	// line (the second since hivecommons/hive#28004), capturing
 	// the name and the address. The address is optional: a model also writes
 	// the bare "Co-Authored-By: Claude Code" (hivecommons/hive#26730).
-	coauthorTrailerRE = regexp.MustCompile(`(?i)^\s*co-authored-by:\s*(.*?)\s*(?:<([^>]*)>)?\s*$`)
+	coauthorTrailerRE = regexp.MustCompile(`(?i)^\s*(?:co-authored|assisted)-by:\s*(.*?)\s*(?:<([^>]*)>)?\s*$`)
 	// signoffTrailerRE matches one Signed-off-by trailer line, capturing the
 	// name and the optional address.
 	signoffTrailerRE = regexp.MustCompile(`(?i)^\s*signed-off-by:\s*(.*?)\s*(?:<([^>]*)>)?\s*$`)
@@ -127,7 +128,7 @@ var (
 	generatedWithRE = regexp.MustCompile(`(?i)^[^\pL\pN\[]*generated\s+with\s+\[?\s*(claude\s+code|claude|github\s+copilot|copilot(\s+cli)?|openai\s+codex|codex(\s+cli)?|gemini(\s+cli)?|cursor|aider)\s*\]?(\(\S*\))?\s*\.?$`)
 )
 
-// IsAIAttributionLine reports whether line is a Co-authored-by trailer naming
+// IsAIAttributionLine reports whether line is a Co-authored-by or Assisted-by trailer naming
 // an AI tool or a "Generated with <AI tool>" footer.
 func IsAIAttributionLine(line string) bool {
 	if m := coauthorTrailerRE.FindStringSubmatch(line); m != nil {

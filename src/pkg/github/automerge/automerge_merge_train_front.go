@@ -67,6 +67,10 @@ const (
 	// config.DefaultMergeTrainFrontMaxPasses: how many pull requests outside
 	// a front's train may merge past it in a row before it merges first.
 	DefaultMergeTrainFrontMaxPasses = 3
+	// DefaultMergeTrainSkipDisjointMaxBaseCommits mirrors
+	// config.DefaultMergeTrainSkipDisjointMaxBaseCommits: a base further
+	// ahead than this is not shown harmless by disjoint files alone.
+	DefaultMergeTrainSkipDisjointMaxBaseCommits = 10
 	// DefaultMergeTrainRefreshedSeatWindow mirrors
 	// config.DefaultMergeTrainRefreshedSeatWindow: how long a train seat
 	// follows a head the hive refreshed (hivecommons/hive#26252).
@@ -98,6 +102,10 @@ type MergeTrainPolicy struct {
 	RefreshedSeatWindow time.Duration
 	// SkipDisjointRefresh is auto_merge.merge_train.skip_disjoint_refresh.
 	SkipDisjointRefresh bool
+	// SkipDisjointMaxBaseCommits is
+	// auto_merge.merge_train.skip_disjoint_max_base_commits: how far ahead
+	// the base may be for that skip. 0 or less means the default.
+	SkipDisjointMaxBaseCommits int
 	// FrontMaxPasses is auto_merge.merge_train.front_max_passes: how many
 	// pull requests outside a front's train may merge past it in a row
 	// while it is green on its refresh. 0 or less means no limit.
@@ -117,13 +125,14 @@ type MergeTrainPolicy struct {
 // on, two rebase attempts per PR per front (config.DefaultMergeTrainMaxRebaseAttempts),
 // and the config package's defaults for the front and its refresh.
 var DefaultMergeTrainPolicy = MergeTrainPolicy{
-	Enabled:                true,
-	MaxRebaseAttempts:      2,
-	FrontGreenWithin:       DefaultMergeTrainFrontGreenWithin,
-	MaxConcurrentRefreshes: DefaultMergeTrainMaxConcurrentRefreshes,
-	RefreshedSeatWindow:    DefaultMergeTrainRefreshedSeatWindow,
-	FrontMaxPasses:         DefaultMergeTrainFrontMaxPasses,
-	Handout:                hgithub.MergeTrainHandoutPolicy{Enabled: true},
+	Enabled:                    true,
+	MaxRebaseAttempts:          2,
+	FrontGreenWithin:           DefaultMergeTrainFrontGreenWithin,
+	MaxConcurrentRefreshes:     DefaultMergeTrainMaxConcurrentRefreshes,
+	RefreshedSeatWindow:        DefaultMergeTrainRefreshedSeatWindow,
+	FrontMaxPasses:             DefaultMergeTrainFrontMaxPasses,
+	SkipDisjointMaxBaseCommits: DefaultMergeTrainSkipDisjointMaxBaseCommits,
+	Handout:                    hgithub.MergeTrainHandoutPolicy{Enabled: true},
 }
 
 // Why a front gave up the refresh slot, or a waiting member was passed over.
@@ -140,6 +149,15 @@ const (
 	mergeTrainYieldParkedAt    = "parked-at-"
 	mergeTrainYieldNotReady    = "not-ready-to-merge"
 )
+
+// mergeTrainSkipDisjointMaxBaseCommits is the live
+// auto_merge.merge_train.skip_disjoint_max_base_commits.
+func (c *Engine) mergeTrainSkipDisjointMaxBaseCommits() int {
+	if n := c.mergeTrainPolicyNow().SkipDisjointMaxBaseCommits; n > 0 {
+		return n
+	}
+	return DefaultMergeTrainSkipDisjointMaxBaseCommits
+}
 
 // mergeTrainFrontGreenWithin is the live
 // auto_merge.merge_train.front_green_within.

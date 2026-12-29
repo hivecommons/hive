@@ -25,6 +25,8 @@ func TestIsAIAttributionLine(t *testing.T) {
 		"Generated with Claude Code",
 		"Generated with GitHub Copilot",
 		"Generated with [Claude Code](https://claude.ai/code)",
+		"Assisted-by: Claude Code",
+		"Assisted-by: Codex <codex@openai.com>",
 	}
 	for _, line := range ai {
 		if !IsAIAttributionLine(line) {
@@ -37,6 +39,7 @@ func TestIsAIAttributionLine(t *testing.T) {
 		"Co-authored-by: clubanderson <407614+clubanderson@users.noreply.github.com>",
 		"Co-authored-by: Claude Dupont <claude.dupont@example.com>",
 		"Co-authored-by: Claude <claude@example.com>",
+		"Assisted-by: Claude Dupont <claude.dupont@example.com>",
 		"Co-authored-by: Devin <devin@example.com>",
 		"Co-authored-by: Jane Doe <jane@openai.com>",
 		"Co-authored-by: Sam <sam@anthropic.com>",

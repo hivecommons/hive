@@ -98,6 +98,31 @@ func TestMergeTrainFrontSettings(t *testing.T) {
 	}
 }
 
+// auto_merge.merge_train.skip_disjoint_max_base_commits (hivecommons/hive#28017).
+func TestMergeTrainSkipDisjointMaxBaseCommits(t *testing.T) {
+	const raised = 50
+	var unset MergeTrainAutoMergeConfig
+	if got := unset.EffectiveSkipDisjointMaxBaseCommits(); DefaultMergeTrainSkipDisjointMaxBaseCommits != 10 || got != 10 {
+		t.Fatalf("default = %d, want the 10 it replaced", got)
+	}
+	var cfg AutoMergeConfig
+	if err := yaml.Unmarshal([]byte("merge_train:\n  skip_disjoint_max_base_commits: 50\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.MergeTrain.EffectiveSkipDisjointMaxBaseCommits(); got != raised {
+		t.Fatalf("configured limit = %d, want %d", got, raised)
+	}
+	if cfg.MergeTrain.SkipDisjointRefreshEnabled() {
+		t.Fatal("the limit turned the skip itself on")
+	}
+	if err := cfg.MergeTrain.Validate(); err != nil {
+		t.Fatalf("valid limit rejected: %v", err)
+	}
+	if err := (MergeTrainAutoMergeConfig{SkipDisjointMaxBaseCommits: -1}).Validate(); err == nil || !strings.Contains(err.Error(), "auto_merge.merge_train.skip_disjoint_max_base_commits") {
+		t.Fatalf("negative limit: %v", err)
+	}
+}
+
 func TestMergeTrainFrontMaxPasses(t *testing.T) {
 	var unset MergeTrainAutoMergeConfig
 	if got := unset.EffectiveFrontMaxPasses(); DefaultMergeTrainFrontMaxPasses != 3 || got != 3 {

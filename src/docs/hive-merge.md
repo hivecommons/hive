@@ -1858,16 +1858,20 @@ base touches no file the pull request changes, and the INFO line `automerge
 head treated as current` carries `reason="behind only by commits touching no
 file the pull request changes"`. It never applies where GitHub requires
 up-to-date branches or the repository is listed in
-`auto_merge.require_current_base`, never past 10 base commits behind, and
-never when the base delta touches a build or dependency file (`go.mod`,
-`package.json`, a workflow, a Dockerfile, a Makefile and the like). It fails
-closed exactly like the changelog-only rule below. What turning it on
+`auto_merge.require_current_base`, never past
+`auto_merge.merge_train.skip_disjoint_max_base_commits` base commits behind
+(default `10`; merge and release commits count too), and never when the base
+delta touches a build or dependency file (`go.mod`, `package.json`, a
+workflow, a Dockerfile, a Makefile and the like). It fails closed exactly like the changelog-only rule below. What turning it on
 risks: two pull requests that touch different files can still break each
 other (a renamed function, a changed interface, a package or dependency one
 of them relies on), and comparing file names does not see that coupling. The
 pull request then merges on a base it was never tested against, and the
 break shows only in CI on the base after the merge, for every open pull
-request. It is the risk GitHub accepts on any base that does not require
+request. Raising `skip_disjoint_max_base_commits` lets the skip keep up with
+a base that gains more than 10 commits in one CI run, and widens that risk:
+the further the base has moved, the more untested combinations a merge can
+carry. It is the risk GitHub accepts on any base that does not require
 up-to-date branches.
 
 What is not merged yet: the ready members of overlapping pull requests (the
@@ -1988,9 +1992,12 @@ keep the front from being refreshed over and over
 - *The owner waits for a busy destination guard.* The guard that serializes
   final admission per destination is a try-lock: a PR evaluated while another
   lane holds it is skipped with `base-refresh:merge-guard`. For the
-  refresh owner that skip cost a whole pass, so the owner alone retries
+  refresh owner that skip cost a whole pass, so the owner retries
   every 250 ms for up to 20 seconds; it reads nothing about the PR until it
-  holds the guard. Every other PR still fails at once. If the guard stays
+  holds the guard. Every other PR of a lane pass waits too, for up to 5
+  seconds each and 30 seconds over the whole pass; past either bound it is
+  skipped as before. The PR is read again under the guard, so nothing read
+  before the wait admits it. If the guard stays
   busy the owner is skipped as before and INFO `automerge base preparation
   owner lost its turn to the destination guard` is written every time (the
   lane's own skip line is logged once per PR and then drops to DEBUG).
