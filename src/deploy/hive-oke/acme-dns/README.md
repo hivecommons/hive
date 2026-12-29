@@ -35,6 +35,7 @@ records once and never changes again.
 | `cert-manager/clusterissuer-letsencrypt-rfc2136.yaml` | step 7 | production issuer |
 | `test/certificate-staging.yaml` | step 6 | throwaway staging certificate |
 | `tsig-bootstrap.yaml` | step 1, then deleted | one-shot Job that generates the TSIG key |
+| `lke/` | section "LKE cluster" | the LKE cluster's own key, issuers and staging certificate |
 | `secret.example.yaml` | never | shape of the two TSIG Secrets |
 
 `src/pkg/config/acme_dns_manifests_test.go` checks these files in CI: the
@@ -46,10 +47,13 @@ CNAME targets in the table in step 4, and the two issuers share one solver.
 
 - **Authoritative only.** Knot has no resolver, answers REFUSED for names
   outside its zone, and has no transfer ACL, so AXFR is refused.
-- **Updates.** One ACL: key `acme-dns-tsig`, `update-type: [TXT]`,
+- **Updates.** One ACL per cluster. The hub's: key `acme-dns-tsig`, `update-type: [TXT]`,
   `update-owner: name` with `update-owner-match: equal` on `hive`, `lke-hive`
   and `dibs` (relative, so Knot appends the zone name). A valid key still
   cannot write the SOA, the NS, any other type or any other name.
+- **One key per cluster.** The LKE cluster's key `acme-dns-tsig-lke` may write TXT
+  on `lke-hive` only, so it cannot be used to obtain a certificate for the hub's
+  names. Knot loads both keys from `/secret/*.conf`.
 - **Rate limiting.** `mod-rrl`, 100 UDP responses per second with slip 2, so the
   open server is useless for reflection. The load balancer replaces the client
   address, so this is a total for the server, not a limit per client. TCP is
@@ -107,6 +111,9 @@ k apply -f namespace.yaml
 k apply -f tsig-bootstrap.yaml
 k -n acme-dns wait --for=condition=complete job/tsig-bootstrap --timeout=2m
 k delete -f tsig-bootstrap.yaml
+k apply -f lke/tsig-bootstrap-lke.yaml       # the LKE cluster's key; the server mounts both
+k -n acme-dns wait --for=condition=complete job/tsig-bootstrap-lke --timeout=2m
+k delete -f lke/tsig-bootstrap-lke.yaml
 k -n acme-dns get secret acme-dns-tsig
 k -n cert-manager get secret acme-dns-tsig
 ```
@@ -321,3 +328,56 @@ k -n cert-manager delete secret <name printed above>
 
 Done when `hive-wildcard-tls` has renewed through `letsencrypt-rfc2136` and no
 Cloudflare issuer or token remains.
+
+## LKE cluster
+
+The LKE cluster has its own certificate, `hive-hub/hive-wildcard-tls` for
+`*.lke.hive.hivecommons.dev`, which its ingress serves by default. It uses the
+same DNS server and the CNAME `_acme-challenge.lke.hive.hivecommons.dev` from
+step 4, with its own TSIG key from step 1. Set the second context, and check
+that it is the cluster you mean, before copying the key:
+
+```sh
+export LKECONTEXT=<LKE context>
+alias l='kubectl --context "$LKECONTEXT"'
+l get nodes -o jsonpath='{.items[0].spec.providerID}{"\n"}'   # linode://...
+```
+
+Copy only the `tsig-secret` entry, cluster to cluster. Nothing is printed or
+written to disk. `create`, unlike `apply`, leaves no second copy of the value in
+an annotation:
+
+```sh
+k -n acme-dns get secret acme-dns-tsig-lke -o json \
+  | jq -c '{apiVersion,kind,type,metadata:{name:.metadata.name,namespace:"cert-manager"},data:{"tsig-secret":.data["tsig-secret"]}}' \
+  | l create -f - -o name
+```
+
+Staging first:
+
+```sh
+l apply -f lke/clusterissuer-letsencrypt-rfc2136-staging.yaml
+l apply -f lke/certificate-staging.yaml
+l -n cert-manager get certificate test-acme-rfc2136-staging -w   # until READY True
+l delete -f lke/certificate-staging.yaml
+l -n cert-manager delete secret test-acme-rfc2136-staging-tls
+```
+
+Then production, which re-issues at once:
+
+```sh
+l apply -f lke/clusterissuer-letsencrypt-rfc2136.yaml
+l -n hive-hub patch certificate hive-wildcard-tls --type merge \
+  -p '{"spec":{"issuerRef":{"kind":"ClusterIssuer","name":"letsencrypt-rfc2136"}}}'
+l -n hive-hub get certificate hive-wildcard-tls -w
+openssl s_client -connect <hosted hive>.lke.hive.hivecommons.dev:443 \
+  -servername <hosted hive>.lke.hive.hivecommons.dev </dev/null 2>/dev/null \
+  | openssl x509 -noout -serial -enddate
+```
+
+Remove that cluster's Cloudflare issuer as in step 9. The hub's certificate also
+covers `*.lke.hive.hivecommons.dev`, so both clusters write the same challenge
+name. Do not force both renewals at the same time.
+
+To rotate the LKE key, delete the Secret on both clusters, run its Job from step
+1, copy it again and restart the server.
