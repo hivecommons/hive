@@ -37,6 +37,9 @@ type unparkWireIssue struct {
 	MaintainerCanModify bool   `json:"-"`
 	// Files feeds pulls/{n}/files (an adopted fork's workflow-path check).
 	Files []string `json:"-"`
+	// FilePrev maps a changed file to the path it was renamed from; it feeds
+	// the previous_filename of pulls/{n}/files.
+	FilePrev map[string]string `json:"-"`
 	// MergeableState, when set, feeds the pulls/{n} mergeable_state.
 	MergeableState string `json:"-"`
 	// MergedAt, when set, feeds the pulls/{n} merged_at: a merged PR is a
@@ -113,6 +116,20 @@ type unparkServer struct {
 	// it as open — a closed issue the closed-issue sweep finds via
 	// ?state=closed.
 	register func(unparkWireIssue)
+	// contents maps a path to the file the base branch (main) holds there, and
+	// symlinks says which of them are symbolic links. headContents are the
+	// pull request's own files; nothing may read them. contentsStatus, when
+	// non-zero, fails every read of a file with that status, and
+	// treeTruncated cuts the listing short. blobReads counts the files read.
+	contents       map[string]string
+	headContents   map[string]string
+	symlinks       map[string]bool
+	treeTruncated  bool
+	blobReads      int
+	contentsStatus int
+	// headAfterLabels, when set, is the head the pull request moves to the
+	// moment a label is POSTed on it: a push that lands under a label write.
+	headAfterLabels string
 	// orgLookups counts membership lookups, permLookups permission lookups.
 	orgLookups, permLookups, timelineReads int
 	// commentReads counts comment-list GETs per issue number.
@@ -220,7 +237,11 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			fmt.Sscanf(path, "pulls/%d/files", &n)
 			files := []map[string]any{}
 			for _, f := range byNum[n].Files {
-				files = append(files, map[string]any{"filename": f})
+				entry := map[string]any{"filename": f}
+				if prev := byNum[n].FilePrev[f]; prev != "" {
+					entry["previous_filename"] = prev
+				}
+				files = append(files, entry)
 			}
 			_ = json.NewEncoder(w).Encode(files)
 
@@ -239,7 +260,7 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			pull := map[string]any{
 				"number": n, "state": state, "title": issue.Title, "body": issue.Body,
 				"user": issue.User, "labels": issue.Labels,
-				"head": map[string]any{"sha": issue.HeadSHA},
+				"head": map[string]any{"sha": issue.HeadSHA}, "base": map[string]any{"ref": "main"},
 			}
 			if issue.HeadRepo != "" {
 				pull["head"] = map[string]any{"sha": issue.HeadSHA, "repo": map[string]any{"full_name": issue.HeadRepo}}
@@ -316,6 +337,9 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 				for _, l := range labels {
 					issue.Labels = append(issue.Labels, wireLabel{Name: l})
 				}
+				if rec.headAfterLabels != "" {
+					issue.HeadSHA = rec.headAfterLabels
+				}
 				byNum[n] = issue
 			}
 			_ = json.NewEncoder(w).Encode([]wireLabel{})
@@ -359,6 +383,28 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 				events = []unparkWireTimelineEvent{}
 			}
 			_ = json.NewEncoder(w).Encode(events)
+
+		case path == "git/ref/heads/main" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/main", "object": map[string]any{"type": "commit", "sha": "base-tip"}})
+
+		case path == "git/trees/base-tip" && r.Method == http.MethodGet:
+			entries := []map[string]any{}
+			for file := range rec.contents {
+				mode := "100644"
+				if rec.symlinks[file] {
+					mode = "120000"
+				}
+				entries = append(entries, map[string]any{"path": file, "type": "blob", "mode": mode, "sha": "blob-" + strings.ReplaceAll(file, "/", "+")})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "base-tip", "tree": entries, "truncated": rec.treeTruncated})
+
+		case strings.HasPrefix(path, "git/blobs/blob-") && r.Method == http.MethodGet:
+			rec.blobReads++
+			if rec.contentsStatus != 0 {
+				w.WriteHeader(rec.contentsStatus)
+				return
+			}
+			_, _ = w.Write([]byte(rec.contents[strings.ReplaceAll(strings.TrimPrefix(path, "git/blobs/blob-"), "+", "/")]))
 
 		case strings.HasPrefix(path, "collaborators/") && strings.HasSuffix(path, "/permission"):
 			rec.permLookups++
