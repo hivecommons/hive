@@ -595,6 +595,17 @@ type DashboardStageTrackerConfig struct {
 	// build could not re-read marks the row "checking" — the lit chevron
 	// reads "<Stage> · checking" and the row offers no decision or buttons.
 	Freshness DashboardStageTrackerFreshnessConfig `yaml:"freshness,omitempty" json:"freshness,omitempty"`
+	// BoardSaveIntervalS is how often, in seconds, the board is saved to the
+	// data volume at most, so that a restarted hive shows it at once
+	// (dashboard.stage_tracker.board_save_interval_s, hivecommons/hive#28006).
+	// 0 means the default (10); a negative value neither saves nor shows it.
+	BoardSaveIntervalS int `yaml:"board_save_interval_s,omitempty" json:"board_save_interval_s,omitempty"`
+	// RestartRefreshParallel is how many rows a restarted hive reads from
+	// GitHub at a time when the saved board has nothing current for them
+	// (dashboard.stage_tracker.restart_refresh_parallel). 0 means the default
+	// (4), the most is 16, and a negative value leaves them to the first
+	// listing.
+	RestartRefreshParallel int `yaml:"restart_refresh_parallel,omitempty" json:"restart_refresh_parallel,omitempty"`
 }
 
 // DashboardStageTrackerFreshnessConfig is dashboard.stage_tracker.freshness:
@@ -770,6 +781,32 @@ func (c *Config) StageTrackerFreshnessClaimState() time.Duration {
 		return defaultStageTrackerFreshnessClaimState
 	}
 	return stageTrackerFreshness(c.Dashboard.StageTracker.Freshness.ClaimStateM, defaultStageTrackerFreshnessClaimState)
+}
+
+// The defaults behind a restarted hive's board, and the most reads at a time.
+const (
+	defaultStageTrackerBoardSaveInterval      = 10 * time.Second
+	defaultStageTrackerRestartRefreshParallel = 4
+	maxStageTrackerRestartRefreshParallel     = 16
+)
+
+// StageTrackerBoardSaveInterval is the effective
+// dashboard.stage_tracker.board_save_interval_s as a duration; 0 means the
+// board is not saved.
+func (c *Config) StageTrackerBoardSaveInterval() time.Duration {
+	if c == nil || c.Dashboard.StageTracker.BoardSaveIntervalS == 0 {
+		return defaultStageTrackerBoardSaveInterval
+	}
+	return time.Duration(max(0, c.Dashboard.StageTracker.BoardSaveIntervalS)) * time.Second
+}
+
+// StageTrackerRestartRefreshParallel is the effective
+// dashboard.stage_tracker.restart_refresh_parallel; 0 means off.
+func (c *Config) StageTrackerRestartRefreshParallel() int {
+	if c == nil || c.Dashboard.StageTracker.RestartRefreshParallel == 0 {
+		return defaultStageTrackerRestartRefreshParallel
+	}
+	return min(max(0, c.Dashboard.StageTracker.RestartRefreshParallel), maxStageTrackerRestartRefreshParallel)
 }
 
 // StageTrackerCacheTTL is the effective dashboard.stage_tracker.cache_ttl_s:

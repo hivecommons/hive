@@ -769,6 +769,16 @@ which the cycle knows). Settled outcomes (`approved`,
 `changes-requested:<perspectives>`, `requires-human`) are never re-collected
 by the gate.
 
+**The last verdict starts a lane pass.** When the last verdict a head owes is
+recorded, by a resident reviewer or through the off-pod route, the merge lanes
+evaluate that one pull request about two seconds later. The pass runs beside
+the regular passes instead of waiting for the one in flight, which takes
+minutes when many pull requests are open. It applies every gate a regular pass
+applies, and waits up to 30 seconds for a busy merge lock instead of dropping
+the pull request. If it is missed, a regular pass picks the pull request up as
+before. The log line is `automerge verdict pass complete`
+([#28109](https://github.com/hivecommons/hive/issues/28109)).
+
 The gate finds a head's aggregate with the lookup the review queue and the
 reviewer lane use (`review.Artifact.AggregateFor`: newest aggregate for the
 head, abbreviated and differently cased SHAs compared as the same head, then

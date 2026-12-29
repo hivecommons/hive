@@ -90,20 +90,20 @@
         job.running = true;
         _dashboardBackgroundRunning++;
         let done = false;
-        const overdue = setTimeout(function() { finished(); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
-        function finished() {
+        const overdue = setTimeout(function() { finished(false); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
+        function finished(answer) {
           if (done) return;
           done = true;
           clearTimeout(overdue);
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
-          if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
+          if (typeof oneSectionRan === 'function') oneSectionRan(job.key, answer);
           dashboardWakeBackground();
         }
         Promise.resolve().then(job.fn).then(function(value) {
-          finished(); job.resolve(value);
+          finished(value); job.resolve(value);
         }, function(err) {
-          finished(); job.reject(err);
+          finished(false); job.reject(err);
         });
         dashboardWakeBackground();
       });

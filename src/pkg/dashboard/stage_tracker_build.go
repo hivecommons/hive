@@ -1265,9 +1265,11 @@ type stageTrackerCache struct {
 	body        []byte
 	etag        string
 	generatedAt time.Time
-	// items are the rows body encodes, for in-process readers that need the
-	// issue/PR pairing without paying for a build (delegatedTrackerItems).
-	// They are shared: a reader copies what it changes.
+	// items are the rows this process built, before the previous process's
+	// saved board is drawn onto the served body (stage_tracker_saved_board.go):
+	// the readers that act on a row (delegatedTrackerItems,
+	// stageTrackerCachedPR, stageTrackerCachedItem) read them, never a saved
+	// row. They are shared: a reader copies what it changes.
 	items []StageTrackerItem
 	// stale is set by invalidateStageTrackerCache: the body is still served
 	// while the next request rebuilds, so an invalidation never blocks and a
@@ -1407,6 +1409,11 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	}
 	resp := build(stageTrackerStatusWithPresence(s, status, now), s.stageStoreOrShared(), now)
 	s.stageTrackerEnrichSoftLinks(resp.Items, stageTrackerRepoQualifier(status), now)
+	// The page also gets the rows of the previous process that are still
+	// current; the readers of the cached items act on them and do not.
+	built := resp.Items
+	s.stageTrackerShowSavedBoard(&resp)
+	s.saveStageTrackerBoard(&resp, now)
 	resp.CacheTTLSeconds = int64(ttl / time.Second)
 	resp.Settings = s.stageTrackerSettings()
 	// The encoded body carries source=cache: that is what every later hit
@@ -1443,7 +1450,7 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 		logOverviewEncodeFailure(err)
 		return stageTrackerCache{}, false
 	}
-	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: resp.Items}, true
+	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: built}, true
 }
 
 // invalidateStageTrackerCache marks the memoised payload stale.

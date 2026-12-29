@@ -358,6 +358,10 @@ type Options struct {
 	// SweepTrigger is the trigger webhook deliveries notify; nil with OpenPRs
 	// set builds one, reachable through Engine.Trigger.
 	SweepTrigger *SweepTrigger
+	// VerdictTrigger names pull requests whose review just finished. The
+	// sweep evaluates them at once, beside whatever pass is running
+	// (automerge_verdict_pass.go); nil leaves them to the regular passes.
+	VerdictTrigger *SweepTrigger
 	// MergeTrain returns the live auto_merge.merge_train.* policy
 	// (hivecommons/hive#15117); nil means DefaultMergeTrainPolicy.
 	MergeTrain func() MergeTrainPolicy
@@ -701,6 +705,12 @@ type Engine struct {
 	sweepFloor time.Duration
 	// sweepClock records the lanes' passes for the dashboard (sweep_clock.go).
 	sweepClock *SweepClock
+	// lanesOnly keeps a pass to the merge lanes and the stage labels
+	// (automerge_verdict_pass.go).
+	lanesOnly bool
+	// verdictPassSettle overrides how long a verdict pass waits before it
+	// starts; zero means the default. Tests shorten it.
+	verdictPassSettle time.Duration
 
 	mergeTrainPolicy         func() MergeTrainPolicy
 	branchUpdatePolicy       func() BranchUpdatePolicy
