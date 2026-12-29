@@ -192,6 +192,11 @@ var waitReasons = []string{
 	// The PR waits its turn behind another PR in the merge train; the reason
 	// ends when the train moves.
 	prstage.MergeTrainReasonPrefix + prstage.MergeTrainStateQueuedBehind,
+	// The PR is red because of a shared-CI incident or a red base branch.
+	// The hive holds it until the incident closes or the base recovers, and
+	// the work is on the incident's issue, not on this PR.
+	strings.TrimSuffix(prstage.StageReasonSharedCIIncident, ":"),
+	strings.TrimSuffix(prstage.StageReasonBaseBranchRed, ":"),
 }
 
 // isWaitReason reports whether class is one of waitReasons, alone or with
