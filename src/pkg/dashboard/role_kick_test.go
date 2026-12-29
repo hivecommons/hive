@@ -62,7 +62,7 @@ func TestRelayTaskDoesNotUseUpAKick(t *testing.T) {
 	if hub.roleCadenceGate(drainRelay("quality")) == nil {
 		t.Fatal("one kick opened the relay's gate twice")
 	}
-	if got := producerAllowed(t, s, "role=quality", "alice"); !got.Allowed {
+	if got := s.roleCadenceFor("quality", time.Now().UTC()); !got.Due || got.KickedAt == "" {
 		t.Fatalf("the relay's task used up the kick: %+v", got)
 	}
 }
