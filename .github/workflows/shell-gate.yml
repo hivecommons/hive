@@ -13,16 +13,18 @@ name: Shell Gate
 # script does not have to be discovered by an outage:
 #
 #   - bin/test_shellcheck_ratchet.sh shellchecks every .sh under bin/,
-#     dashboard/ and scripts/ plus the root installers at warning severity,
-#     against the pinned debt in .shellcheck-ratchet.txt: new findings fail,
-#     improvements print the line to ratchet down. This also subsumes the
-#     shellcheck half of #26016.
+#     dashboard/, scripts/ and src/scripts/ plus the root installers at
+#     warning severity, against the pinned debt in .shellcheck-ratchet.txt:
+#     new findings fail, improvements print the line to ratchet down. This
+#     also subsumes the shellcheck half of #26016. src/scripts/ joins with
+#     #28039: its per-script bash -n checks covered only a handful of the
+#     tree's scripts, and nothing shellchecked the rest.
 #   - bin/test_shell_scripts_wired.sh covers shell and Python (#27919). It
 #     fails when a production script in those trees is named by no workflow,
 #     Justfile target, hook, or test suite and carries no written-down
 #     exception — the extension of #4363's idea from
 #     "suites that exist must run" to "scripts that ship must be covered or
-#     declared uncovered".
+#     declared uncovered". src/scripts/ joins with #28039.
 #
 # Trigger on either language in the guarded trees, root shell scripts,
 # the ratchet baseline and this workflow. Trigger paths are excluded from
@@ -33,9 +35,11 @@ on:
       - 'bin/**/*.sh'
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
+      - 'src/scripts/**/*.sh'
       - 'bin/**/*.py'
       - 'dashboard/**/*.py'
       - 'scripts/**/*.py'
+      - 'src/scripts/**/*.py'
       - '*.sh'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'
@@ -44,9 +48,11 @@ on:
       - 'bin/**/*.sh'
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
+      - 'src/scripts/**/*.sh'
       - 'bin/**/*.py'
       - 'dashboard/**/*.py'
       - 'scripts/**/*.py'
+      - 'src/scripts/**/*.py'
       - '*.sh'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'

@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/bin/lib" "$work/dashboard" "$work/scripts/testdata" "$work/.github/workflows"
+mkdir -p "$work/bin/lib" "$work/dashboard" "$work/scripts/testdata" "$work/src/scripts" "$work/.github/workflows"
 # Replace the production census with a single declaration for this fixture.
 sed '/^UNWIRED_ON_PURPOSE=(/,/^)/c\UNWIRED_ON_PURPOSE=("dashboard/manual.py|host-only fixture")' \
   "${ROOT}/bin/test_shell_scripts_wired.sh" >"$work/bin/test_shell_scripts_wired.sh"
@@ -19,6 +19,17 @@ printf '#!/usr/bin/env bash\n' >"$work/bin/zz-fixture-trigger-only.sh"
 printf '#!/usr/bin/env bash\n' >"$work/bin/zz-fixture-run-step.sh"
 touch "$work/bin/lib/trigger-only.py" "$work/dashboard/orphan.py" "$work/dashboard/manual.py" \
   "$work/scripts/orphan-tool.py" "$work/scripts/run-step.py" "$work/scripts/testdata/fixture.py"
+# src/scripts: an orphan, a script wired only by the suite that runs it, and
+# the suite itself (which must stay out of the production inventory).
+printf '#!/usr/bin/env bash\n' >"$work/src/scripts/prod-orphan.sh"
+touch "$work/src/scripts/prod-orphan.py"
+printf '#!/usr/bin/env bash\n' >"$work/src/scripts/prod-suite-driven.sh"
+cat >"$work/src/scripts/test-fixture-suite.sh" <<'SUITE'
+#!/usr/bin/env bash
+# Fixture suite: a src/scripts test-* suite runs in CI (#26015), so the
+# production script it names is legitimately run from there.
+bash src/scripts/prod-suite-driven.sh
+SUITE
 cat >"$work/.github/workflows/fixture.yml" <<'YAML'
 on:
   pull_request:
@@ -59,8 +70,15 @@ check "dashboard Python is inventoried" "  FAIL: dashboard/orphan.py is not run 
 check "a Python declaration records the reason" "  SKIP: dashboard/manual.py — unwired on purpose: host-only fixture"
 check "scripts Python is inventoried" "  FAIL: scripts/orphan-tool.py is not run by any workflow"
 check "a Python run step counts as wiring" "  PASS: scripts/run-step.py"
+check "src/scripts shell is inventoried" "  FAIL: src/scripts/prod-orphan.sh is not run by any workflow"
+check "src/scripts Python is inventoried" "  FAIL: src/scripts/prod-orphan.py is not run by any workflow"
+check "a src/scripts suite wires the script it runs" "  PASS: src/scripts/prod-suite-driven.sh"
 if [[ "$out" == *scripts/testdata/fixture.py* ]]; then
   printf '  FAIL: testdata entered the production inventory\n'
+  failures=$((failures + 1))
+fi
+if [[ "$out" == *src/scripts/test-fixture-suite.sh* ]]; then
+  printf '  FAIL: a src/scripts test suite entered the production inventory\n'
   failures=$((failures + 1))
 fi
 

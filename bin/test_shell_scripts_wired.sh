@@ -11,12 +11,16 @@
 # the gh reaper that systemd units ExecStart — all shipped green because
 # nothing FAILS when a script is simply never named by anything that runs.
 #
-# The rule: a production .sh or .py under bin/, dashboard/ or scripts/, or
-# the root install.sh/uninstall.sh, must be named by at least one workflow,
-# the Justfile, a hook, or a test suite in those trees — or carry an entry in
-# UNWIRED_ON_PURPOSE with a reason. The list is the point, not an apology:
-# "not in CI" becomes a decision someone wrote down rather than something
-# that happened, and every entry is a place a future suite can land.
+# The rule: a production .sh or .py under bin/, dashboard/, scripts/ or
+# src/scripts/, or the root install.sh/uninstall.sh, must be named by at
+# least one workflow, the Justfile, a hook, or a test suite in those trees —
+# or carry an entry in UNWIRED_ON_PURPOSE with a reason. The list is the
+# point, not an apology: "not in CI" becomes a decision someone wrote down
+# rather than something that happened, and every entry is a place a future
+# suite can land. src/scripts/ joins with #28039: its suites were already
+# held to "wired individually" by test-scripts-suites-wired.sh (#26015),
+# but nothing held its production scripts to the same bar, so orphans there
+# were invisible (#28039's two live instances plus the census below).
 #
 # What counts as "named" is deliberately stricter than the suite guard's
 # grep, because a production script is mentioned everywhere without being
@@ -100,6 +104,11 @@ UNWIRED_ON_PURPOSE=(
   "scripts/bob-guard-validate.sh|validation kit that needs a real Bob client (#24445); manual only"
   "scripts/bump-litellm-catalog.sh|maintainer bump tool; rewrites the pinned catalog and fixture against the live GitHub API"
   "scripts/gocacheprog-bench.sh|benchmark; needs the remote Go build cache and runs minutes-long builds (#24164)"
+  "src/scripts/betty-latency-report.sh|runtime: measures a live meeting's answer latency through a deployed hive's dashboard API (needs a dashboard token); documented in src/docs/meetings.md"
+  "src/scripts/lib-dco-identity.sh|sourced library of pure DCO identity helpers; executed in CI only through its consumers check-dco-trailers.sh and check-squash-signoff-attribution.sh (dco-post-merge.yml, dco-squash-attribution.yml); no workflow step, Justfile target, hook or suite names the file itself"
+  "src/scripts/outcome-benchmark.sh|operator tool; regenerates the outcome benchmark from a live evidence tree (default --root /data/evidence) via hivectl evidence benchmark; the committed report is guarded by TestCommittedReportAssets, and docs/benchmarks/README.md documents manual use"
+  "src/scripts/render-compliance-tables.py|operator tool; rewrites the generated tables in src/docs/compliance.md from src/pkg/compliance/profiles (needs PyYAML); doc drift is guarded in CI by TestComplianceDocTablesMatchProfiles, which is why the renderer itself needs no lane"
+  "src/scripts/twitch-channel-cta.sh|runtime: sets the Twitch channel title/category/tags through the Helix API; needs per-broadcaster user tokens with channel:manage:broadcast (src/docs/streaming-the-activity-monitor.md)"
 )
 
 failures=0
@@ -149,6 +158,12 @@ corpus_sources=(
   "${ROOT}"/bin/lib/*.test.sh
   "${ROOT}"/bin/lib/*.test.js
   "${ROOT}/dashboard/test"/*
+  # src/scripts suites are corpus sources for the same reason: CI runs them
+  # individually by name (#26015, asserted by
+  # src/scripts/test-scripts-suites-wired.sh), and a suite that runs in CI is
+  # a place a script is legitimately run from.
+  "${ROOT}"/src/scripts/test-*.sh
+  "${ROOT}"/src/scripts/test-*.py
 )
 # bin/lib/ suites are corpus sources for the same reason the production
 # inventory recurses into bin/lib/: CI runs `node --test bin/lib/*.test.js`
@@ -197,14 +212,18 @@ printf 'corpus: %d source(s), %d reference token(s)\n\n' "$stripped" "$(wc -l <"
 
 # ── The inventory: every production script in the guarded trees. ───────────
 # Recursive, because bin/lib/ holds sourced production libraries; testdata
-# fixtures are not production. Skip bin's shell suites and Python test files.
+# fixtures are not production. Skip bin's shell suites and Python test files,
+# and src/scripts' test-* suites (they are suites, held to "wired" by their
+# own guard, src/scripts/test-scripts-suites-wired.sh #26015, exactly as
+# bin's are by test_bin_suites_wired.sh #4363).
 production=()
 while IFS= read -r f; do
   case "$f" in
     bin/test_*.sh|bin/*/test_*.sh|bin/*.test.sh|*/test_*.py|*/*_test.py) continue ;;
+    src/scripts/test-*.sh|src/scripts/test-*.py) continue ;;
   esac
   production+=("$f")
-done < <(cd "${ROOT}" && find bin dashboard scripts \( -name '*.sh' -o -name '*.py' \) \
+done < <(cd "${ROOT}" && find bin dashboard scripts src/scripts \( -name '*.sh' -o -name '*.py' \) \
   -not -path '*/testdata/*' -not -path 'dashboard/test/*' | sort)
 shopt -s nullglob
 for f in "${ROOT}"/*.sh; do
