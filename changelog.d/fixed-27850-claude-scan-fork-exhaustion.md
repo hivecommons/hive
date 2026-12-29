@@ -1,1 +1,0 @@
-- The Claude usage scan now lists an agent-owned session tree with one process instead of forking a `stat` per transcript, so a host near its process limit no longer fails every tree with `Cannot fork`; when the helper cannot be started at all, the hive logs one warning for the stretch instead of one per tree ([#27850](https://github.com/hivecommons/hive/issues/27850)).

@@ -1,1 +1,0 @@
-- The Overview card no longer lists a PR or issue of a paused repository under No rule matched (hive bug); it shows as Human placed on hold until the repository is resumed (#27846).
