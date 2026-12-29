@@ -262,10 +262,11 @@ A layout that works: one Deployment per role, one worker per pod.
   (ci-maintainer, scanner) whose ConfigMap lacks it deploys workers whose
   agent turns have no git identity and cannot push or open their PR. A
   reviewer's turns do not use the staged credential (they never write to
-  GitHub): make `reviewer-token` read-only, and to let the turn's `gh` and
-  `git` read with it, add
+  GitHub): make `reviewer-token` read-only and add
   `HIVE_REVIEW_TURN_TOKEN_FILE: /var/run/clanker-secrets/reviewer-token` to the
-  ConfigMap. The
+  ConfigMap. A reviewer pod needs this key: without it the turn has no token
+  for its hive commands, so it can neither read the PR nor deliver its
+  verdict. The
   ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
   `AGENT_MODEL`, `HIVE_CONTRIBUTOR_USERNAME`); a model API key is a secret,
   so give the container an `env[].valueFrom.secretKeyRef` (or an `envFrom`

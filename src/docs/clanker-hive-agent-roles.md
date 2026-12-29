@@ -1542,8 +1542,12 @@ turns push, so they keep the login, and the
 credential to begin with.
 
 - **Default: no login.** `gh` calls fail, and the prompt says so. The hive
-  commands the prompt names still work, and a public repository can still be
-  cloned over `https://` and read from the public API without a login.
+  commands the prompt names still work where the reviewer token is at
+  `~/.config/hive/reviewer-token`, and a public repository can still be
+  cloned over `https://` and read from the public API without a login. A farm
+  pod mounts its token elsewhere and the turn is not told where, so a pod
+  needs the next setting: without it the turn can neither read the PR nor
+  deliver its verdict.
 - **With `HIVE_REVIEW_TURN_TOKEN_FILE`.** The turn's `gh`, `git` and hive
   commands use that token. Create a fine-grained token with read access only,
   signed in as the same login (the hive matches a verdict to its reviewer by
