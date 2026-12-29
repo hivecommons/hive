@@ -23,7 +23,7 @@ var shellPlainRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 // above the head it names. Every copy of the instruction — the note built
 // here, the check's failure message and the docs — carries it word for word;
 // TestAICreditRepairNoteCopies guards them against drift.
-const AICreditRewritePipeline = "git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD"
+const AICreditRewritePipeline = "git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD" // #nosec G101 -- a public shell command; "Credit" only looks like "cred"
 
 // HasSquashSignoffCheck reports whether checks names SquashSignoffCheck.
 func HasSquashSignoffCheck(checks []string) bool {
