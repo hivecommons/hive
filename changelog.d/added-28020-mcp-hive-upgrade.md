@@ -1,0 +1,1 @@
+- Admin MCP: the new owner-only operation `hive.upgrade` upgrades a self-hosted Podman/Quadlet hive to the newest image of the channel it already follows, through the existing host bridge; Kubernetes and Docker Compose hives still refuse it ([#28020](https://github.com/hivecommons/hive/issues/28020)).
