@@ -10222,7 +10222,7 @@ html[data-ff="phone"] .hive-row-menu {
 
     html.hive-one-section, html.hive-one-section body { overflow: clip; }
     html.hive-one-section body {
-      display: flex; flex-direction: column; min-height: 0;
+      position: relative; display: flex; flex-direction: column; min-height: 0;
       height: 100vh; height: 100dvh; padding-bottom: var(--sp-0);
       --one-end-room: calc(var(--sp-9) + var(--sp-9) + var(--sp-7));
     }
@@ -10254,7 +10254,7 @@ html[data-ff="phone"] .hive-row-menu {
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section .advisory-subsection:not(#lifecycle-section),
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section > .section-header-toggle,
     html.hive-one-section:not([data-one-part="lifecycle-section"]) #lifecycle-section { display: none !important; }
-    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off { display: none !important; }
+    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off, .oc-nav-expandable:has(> .oc-nav-row > .one-nav-off) { display: none !important; }
     html.hive-one-section .oc-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     .one-section-note { padding: var(--sp-8) var(--sp-0); color: var(--muted); font-size: var(--fs-base); }
@@ -10315,14 +10315,10 @@ html[data-ff="phone"] .hive-row-menu {
     window.__hiveSkinBoot = null;
   }
 
-  // hiveSkinDropBootStyle removes ONLY the pre-paint sheet. The cached sheet
-  // is a first-paint stand-in, so once an authoritative sheet is on the
-  // document (the engine's link or the server-resolved style js/skins.js
-  // writes) the cached copy must go: left in place it keeps winning the
-  // cascade for selectors the new sheet does not repeat, e.g. a previous
-  // light-only skin's literal body background painting over a dark canvas.
-  // The data-skin-active/data-skin-id flags stay: the applied skin still
-  // owns them.
+  // hiveSkinDropBootStyle removes ONLY the cached pre-paint sheet, once an
+  // authoritative one is on the document: left in place it keeps winning the
+  // cascade for selectors the new sheet does not repeat. The data-skin-*
+  // flags stay: the applied skin still owns them.
   window.hiveSkinDropBootStyle = function () {
     var old = document.getElementById(STYLE_ID);
     if (old && old.parentNode) old.parentNode.removeChild(old);
@@ -10639,41 +10635,19 @@ html[data-ff="phone"] .hive-row-menu {
     }
   };
 })();
-// Apply layout immediately; keep the shell visible while live data loads.
-// NOTE: only body classes are set here — the .layout-toggle buttons do NOT
-// exist in the DOM yet at this point, so any label write here is a no-op.
-// applyLayout() (defined in the main script) is the single source of truth
-// for toggle labels; the DOMContentLoaded hook below guarantees it runs
-// once the topbar/sidebar buttons exist, so the label and body class always
-// sync from storage.
-// Kiosk mode (#15594): `?kiosk=1` turns the dashboard into an unattended
-// display for a headless streamer (src/deploy/stream). It is a pure
-// presentation flag — it grants nothing, hides the chrome (sidebar, topbar,
-// avatar menu, chat FAB, notices) and every section except the Hive activity
-// monitor, suppresses the welcome/NPS dialogs and the toast hover-pause, and
-// never writes to localStorage so a rolled SPA can't inherit stale state.
-// The class is set here, before first paint, so the chrome never flashes.
-// Tracker sounds are on by default in kiosk mode (the streamer captures them
-// through a PulseAudio null sink); `&sound=off` keeps the display silent.
-// Pop-out mode (#15829): `?popout=1` is the same chrome-less, tracker-only
-// layout for an operator's second monitor — opened by the ⧉ button in the
-// activity monitor header via window.open. Unlike kiosk it is attended: the
-// cursor stays, the settings gear works, preferences persist as usual, and a
-// "Return to dashboard" link focuses the opener. Reloading keeps the layout
-// because the flag lives in the URL.
-// Display mode (#15925): `?display=1` is the same chrome-less layout for an
-// attended wall screen, entered from the 📺 header button. It is
-// presentation only: the cursor stays, sound keeps the user's setting, it
-// never writes layout or theme to localStorage, and it hides the row action
-// affordances. Kiosk wins when both flags are present.
-// Display options (#15931), honoured only together with display=1:
-// `density=tv` (the only value; anything else is ignored) sets
-// body.display-density-tv, a larger three-column wall layout, and `shift=1`
-// sets body.display-shift, an OLED burn-in shift. Without display=1 both are
-// ignored, so the ordinary dashboard and kiosk render exactly as before.
-// Pop-out and display mode also set body.ham-chromeless, the one class the
-// shared chrome-less layout in css/popout.css keys on (full screen adds it at
-// runtime); popout-mode and display-mode keep their view-specific rules.
+// Apply the layout before the first paint. Only body classes are set here:
+// the .layout-toggle buttons do not exist yet, and applyLayout() (main script)
+// writes their labels.
+// Special views, all from the address, none of which grants anything:
+// ?kiosk=1 (#15594) an unattended display: no chrome, only the activity
+//   monitor, no dialogs, nothing written to localStorage; sound is on unless
+//   &sound=off.
+// ?popout=1 (#15829) the same layout for a second monitor, attended: the
+//   cursor, the settings gear and preferences work.
+// ?display=1 (#15925) an attended wall screen: no row actions, layout and
+//   theme are not stored; kiosk wins over it. Only with it (#15931):
+//   density=tv is the larger wall layout, shift=1 the OLED burn-in shift.
+// Pop-out and display also set body.ham-chromeless (css/popout.css).
 (function(){
   var kiosk=false, popout=false, display=false, view='', sound=true, density='', shift=false;
   try { var u=new URL(window.location.href); kiosk=u.searchParams.get('kiosk')==='1'; view=u.searchParams.get('view'); popout=u.searchParams.get('popout')==='1'; display=u.searchParams.get('display')==='1'; density=u.searchParams.get('density')==='tv'?'tv':''; shift=u.searchParams.get('shift')==='1'; sound=new URL(window.location.href).searchParams.get('sound')!=='off'; } catch(e) {}
@@ -10812,22 +10786,13 @@ html[data-ff="phone"] .hive-row-menu {
   }
 })();
 // ── Per-viewer dashboard preferences ────────────────────────────────
-// One small place for what the dashboard remembers on this device about
-// how a viewer left it: section heights, the boxes of the last visit, the
-// scroll place a reload returns to (hivecommons/hive#27640). Loaded before
-// the page is parsed, so a preference can shape the first paint.
-//
-//   hivePrefs.get(key, fallback)        the stored JSON value, or fallback
-//   hivePrefs.set(key, value)           store a JSON value; null removes it
-//   hivePrefs.text(key)                 the stored text as it is, '' if none
-//   hivePrefs.session.get / set / text  the same, for this tab only
-//
-// The first three keep across restarts, upgrades and browser reloads
-// (localStorage); session values last as long as the tab (sessionStorage),
-// which is right for "where was I" and wrong for a setting. Storage that is
-// denied or full (private mode, quota) never throws: get answers the
-// fallback and set answers false. Keys are the caller's; use a
-// 'hive.dashboard.' prefix and keep a version field inside the value.
+// What this device remembers of how a viewer left the dashboard
+// (hivecommons/hive#27640): hivePrefs.get(key, fallback), .set(key, value)
+// (null removes it), .text(key), and .session with the same three for this
+// tab only. Loaded before the page is parsed, so a preference can shape the
+// first paint. Storage that is denied or full never throws: get answers the
+// fallback and set answers false. Use a 'hive.dashboard.' prefix and keep a
+// version field inside the value.
 var hivePrefs = (function() {
   function make(pick) {
     function area() { try { return pick(); } catch (e) { return null; } }
@@ -10855,13 +10820,9 @@ var hivePrefs = (function() {
   return prefs;
 })();
 // ── View level before the first paint ───────────────────────────────
-// The view level (beginner, intermediate, advanced) and the hive's level
-// decide which controls show (js/experience.js, css/experience.css). They
-// are only known once the first status frame arrives, which on a busy hive
-// takes tens of seconds; until then the page stood at level 1 and the
-// beginner view whoever was looking (hivecommons/hive#27779). This puts the
-// answer of the last visit on the document before anything is drawn. The
-// first status frame confirms or corrects it.
+// The view level and the hive's level decide which controls show
+// (js/experience.js) and are only known with the first status frame. Until
+// then the answer of the last visit stands (hivecommons/hive#27779).
 (function() {
   var last = hivePrefs.get('hive.dashboard.experienceLast', null);
   if (!last || typeof last !== 'object' || last.v !== 1) return;
@@ -10874,10 +10835,8 @@ var hivePrefs = (function() {
   root.setAttribute('data-xp-tier', last.tier);
 })();
 // ── One section at a time: boot ─────────────────────────────────────
-// The dashboard can show one section on screen at a time instead of one long
-// page (hivecommons/hive#27845). It is a setting of this browser, off unless
-// the viewer turned it on (Settings, Appearance, or the button in the page
-// header). This part runs before the sections are parsed, so the first paint
+// The dashboard shows one section on screen at a time (hivecommons/hive#27995)
+// unless the viewer chose the long page in this browser. This part runs before the sections are parsed, so the first paint
 // is already the right layout with the right section: the one the address
 // names, or Overview. js/one-section.js takes over once the page has loaded.
 // Kiosk, pop-out, display and reader views show one thing full screen and
@@ -10904,9 +10863,9 @@ var ONE_SECTION_ADDRESS_ALIASES = {
   'review-pipeline-section': 'review-queue-section',
   'inception-section': 'sessions-section'
 };
-// Pure: true when the stored value says the layout is on.
+// Pure: true unless the stored value is the viewer's choice of the long page.
 function oneSectionPrefOn(value) {
-  return !!value && typeof value === 'object' && value.v === ONE_SECTION_VERSION && value.on === true;
+  return !(value && value.v === ONE_SECTION_VERSION && value.on === false);
 }
 // Pure: the page an address names, before the rest of the script has loaded.
 // An address without a section, one that opens a dialog (#config/...,
@@ -10956,20 +10915,13 @@ function oneSectionMark(page) {
   oneSectionMark(oneSectionBootPage(window.location.hash, hivePrefs.get(ONE_SECTION_LAST_KEY, null)));
 })();
 // ── Fixed-size dashboard sections: boot ─────────────────────────────
-// Every dashboard section is a box of a fixed height whose content scrolls
-// inside it (hivecommons/hive#27640). Data arriving, growing, shrinking or
-// failing therefore never changes the height of the page, so nothing the
-// reader is looking at moves, and a reload can put the page back exactly
-// where it was. This part runs before the sections are parsed, so the first
-// paint already has every box at its final size:
-//   - the recommended height of each section (SECTION_SIZE_DEFAULT_PX) and
-//     the reader's own height where they dragged one (js/section-size.js);
-//   - the boxes as they were when the page was last seen: which sections
-//     were shown, and how tall a collapsed one was. A section that only
-//     appears once its data has loaded is held open as an empty placeholder
-//     until it does, instead of pushing everything below it down later.
-// Kiosk, pop-out, display and reader views show one section full screen and
-// keep their own layout.
+// Every section of the long page is a box of a fixed height whose content
+// scrolls inside it (hivecommons/hive#27640), so arriving data never moves
+// what the reader looks at. This runs before the sections are parsed: the
+// first paint has the recommended heights (SECTION_SIZE_DEFAULT_PX), the
+// reader's own (js/section-size.js), and the boxes of the last visit, a
+// placeholder for a section that only appears with its data included. Kiosk,
+// pop-out, display and reader views keep their own layout.
 var SECTION_SIZE_KEY = 'hive.dashboard.sectionSizes';
 var SECTION_BOX_KEY = 'hive.dashboard.sectionBoxes';
 var SECTION_SIZE_VERSION = 1;
@@ -11074,11 +11026,10 @@ function sectionBoxParse(text) {
   return out;
 }
 // Pure: the style sheet that holds the boxes as they were until the page
-// has its data. `released` lists the sections that no longer need it. A
-// section that was shown is held open at its size whatever hides it for now
-// (no data yet, a feature flag or an experience level not known yet); one
-// that was collapsed keeps its header-only height; one that was not shown
-// stays out. notices is the height of the notices slot above the sections.
+// has its data. `released` lists the sections that no longer need it. One
+// that was shown is held open whatever hides it for now, a collapsed one
+// keeps its header, one that was not shown stays out. notices is the height
+// of the notices slot above the sections.
 function sectionBoxCSS(boxes, released, notices) {
   var css = '', root = 'html.' + SECTION_SIZED_CLASS + ' ';
   Object.keys(boxes || {}).forEach(function(id) {
@@ -11107,12 +11058,8 @@ function sectionSizeStyleEl(id) {
 function sectionSizeStored(key) {
   return hivePrefs.text(key);
 }
-// Heights saved by the first fixed-height sections (hivecommons/hive#27668),
-// which sized the card body inside a section and kept { id: px } under this
-// key. That sizing code is gone (two scroll boxes, one inside the other, and
-// two drag bars were the result of having both); a reader who had dragged a
-// section then keeps the size. Read once, carried into the reader's own
-// sizes, never written.
+// Heights saved by the first fixed-height sections (hivecommons/hive#27668)
+// as { id: px }. Read once into the reader's own sizes, never written.
 var SECTION_SIZE_LEGACY_KEY = 'hive.dashboard.section-heights';
 var SECTION_SIZE_MIGRATED_KEY = 'hive.dashboard.sectionSizesMigrated';
 // What a section has around its card body: the card's padding and borders,
@@ -11407,24 +11354,13 @@ function sectionSizeMigrateLegacy() {
   window.addEventListener('hive-ff-change', closeRowMenu);
 })();
 // ── Skin engine boot link (RFC #22969 S-06, ADR-0102) ──
-// Decides which skin this viewer sees and wires <link id="hive-skin-css">.
-//
-// Resolve order (first match wins):
-//   1. ?skin=off            safe mode: the plain default built-in, and the
-//                           stored pick is ignored for this tab.
-//   2. ?skin=<id[@version]> try-on for this tab only; nothing is stored.
-//   3. the per-viewer pick  localStorage hive.skin.selected.<hive id>, one
-//                           pick per person per device (the same shape the
-//                           layout snapshot uses).
-//   4. the hive default     what the server-rendered /api/theme.css link
-//                           already carries (dashboard.skin, else the theme
-//                           selection), which itself defaults to the
-//                           built-in hive/hive. Nothing to do at boot.
-//
-// The script runs in the early render-blocking block, so a non-default pick
-// is applied before first paint — no flash of the default look. A pick that
-// fails to load falls back to the default and clears itself, so a removed or
-// renamed skin can never leave the page unstyled.
+// Wires <link id="hive-skin-css"> to this viewer's skin. First match wins:
+//   1. ?skin=off            safe mode: the plain default, for this tab.
+//   2. ?skin=<id[@version]> try-on for this tab; nothing is stored.
+//   3. localStorage hive.skin.selected.<hive id>, one per person per device.
+//   4. the hive default, which the /api/theme.css link already carries.
+// Render-blocking, so there is no flash of the default look. A pick that
+// fails to load falls back to the default and clears itself.
 (function(){
   var SKIN_LINK_ID = 'hive-skin-css';
   var THEME_LINK_ID = 'hive-theme-css';
@@ -11753,11 +11689,8 @@ function sectionSizeMigrateLegacy() {
       <div class="gh-app-desc">This hive cannot create issues or advisory reports. Install the Hive Hub GitHub App on your project; this hive checks every few minutes and will configure itself, or you can paste the Installation ID below.</div>
       <div class="onboarding-guide-tip" id="gh-app-guide-tip"></div>
     </div>
-    <!-- autocomplete=off + name-less: Firefox form history would otherwise
-         offer/refill a stored value and, on Linux, could clear the field on a
-         re-render. Enter also submits (onkeydown) so entry works even if the
-         Set-ID button is obscured (e.g. the ? popover) or its click is flaky in
-         Firefox — matching Safari, where the flow already worked instantly. -->
+    <!-- autocomplete=off and no name: Firefox would refill a stored value, or
+         clear the field on a re-render. Enter submits too. -->
     <input id="gh-app-install-id-input" type="text" inputmode="numeric" placeholder="Installation ID"
       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
       data-keydown-action="submitGitHubInstallationID" data-prevent="1" data-keys="Enter"
@@ -11774,15 +11707,9 @@ function sectionSizeMigrateLegacy() {
         data-action="toggleInstallIdHint" data-arg-types="e">?</button>
       <span class="gh-idhint-pop" id="gh-app-install-id-hint-pop" role="tooltip"></span>
     </span>
-    <!-- type=button is explicit: with no type a <button> defaults to
-         type=submit, and if this banner were ever wrapped in a form (or Firefox
-         treated an ancestor as one), the click would trigger an implicit submit
-         that navigates/resets the page and clears the input before the handler
-         ran — a Firefox-vs-Safari difference. type=button removes that path.
-         No inline ghost override: this button SUBMITS the typed ID, so it gets
-         the banner's solid primary recipe (.gh-app-btn). The old transparent
-         style made it read as static text — operators typed the ID and never
-         realized a click was required. -->
+    <!-- type=button is explicit: an implicit submit would reload the page and
+         clear the input before the handler ran. Solid primary style: as a ghost
+         button it read as text. -->
     <button type="button" data-action="submitGitHubInstallationID" class="hv-btn btn-primary gh-app-btn" id="gh-app-set-id-btn">Save Installation ID</button>
     <button type="button" data-action="recheckGitHubApp" class="hv-btn btn-primary gh-app-btn" id="gh-app-recheck-btn">Re-check</button>
     <a id="gh-app-install-link" href="" target="_blank" rel="noopener" class="hv-btn btn-primary gh-app-btn">Install GitHub App</a>
@@ -11994,18 +11921,15 @@ function sectionSizeMigrateLegacy() {
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero role="button" tabindex="0" data-ux-tier="beginner" data-action="showYourTurnSection" data-keydown-action="showYourTurnSection" data-keys="Enter, " data-prevent="1" data-stop="1" title="Nothing is in your turn" aria-label="0 in your turn">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
-      <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
+      <a class="oc-nav-item" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
-      <!-- Expandable rows (#nav-expand): each row keeps its flat navigation
-           link and badge, and a disclosure button beside it reveals that
-           section's children. Children load lazily on first expand and
-           collapse on every fresh render; the expanded state is never
-           persisted. The body is filled by ocNavRenderChildren() in
-           sidebar.js. -->
+      <!-- Expandable rows (#nav-expand): a disclosure button beside the link
+           shows the section's children, loaded on first expand by
+           ocNavRenderChildren() in sidebar.js. Never persisted. -->
       <div class="oc-nav-expandable" data-nav-expandable="inbox-section">
         <div class="oc-nav-row">
           <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="inbox-section" data-nav-label="Inbox folders" aria-expanded="false" aria-controls="oc-nav-children-inbox-section" aria-label="Show Inbox folders" title="Show Inbox folders"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
@@ -12066,13 +11990,8 @@ function sectionSizeMigrateLegacy() {
       <div class="oc-tree-children" id="oc-agent-tree-body">
         <div id="oc-agent-qe-chips" class="oc-qe-chips" role="group" aria-label="Filter agents by queue effect"></div>
         <div id="oc-agent-tree">
-          <!-- Agent items rendered dynamically by ocUpdateSidebarAgents().
-               That renderer also draws the Clanker rows: one expandable
-               person+role row (×N) whose disclosure lists each live instance
-               (live relay or external presence) and, under it, the items that
-               instance is working on right now, plus quiet "unregistered"
-               rows for grants with no live instance. No Clanker markup is
-               static here because every row is live connection state. -->
+          <!-- Agent and Clanker rows are drawn by ocUpdateSidebarAgents(): they
+               are live connection state, so none are in the markup. -->
         </div>
         <div class="oc-agent-actions" aria-label="Agent actions">
           <button type="button" class="hv-btn btn-primary btn-sm oc-agent-add-btn" data-action="openAddAgentDialog" title="Add a new agent from a template or from scratch">＋ Add agent</button>
@@ -12236,13 +12155,8 @@ function sectionSizeMigrateLegacy() {
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <!-- Theme control: one segmented group, two independent buttons. The
-           glyph button (#oc-theme-btn) toggles light/dark on a single click
-           and never opens the menu; the adjacent chevron button
-           (#oc-theme-menu-btn, or ArrowDown) opens the dropdown. The menu
-           carries a single light/dark switch plus the View (experience),
-           Coach and Skins entries that used to be standalone nav chips, so
-           the bar stays uncluttered. -->
+      <!-- Theme control: the glyph button toggles light/dark, the chevron button
+           (or ArrowDown) opens the menu with View, Coach and Skins. -->
       <div id="oc-theme-menu-wrap">
         <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span></button>
         <button type="button" class="nav-chip nav-chip--icon nav-chip--action theme-menu-open" id="oc-theme-menu-btn" data-ux-tier="beginner" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Theme and view menu" aria-label="Theme and view menu"><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
@@ -12254,17 +12168,10 @@ function sectionSizeMigrateLegacy() {
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <!-- View (experience) tier: all three levels stay visible at once
-               so the control reads as a choice rather than a current value.
-               The container keeps the #oc-xp-tier id (hidden until a status
-               frame resolves a layer, and hidden by the getting-started gate)
-               so the existing hide rules keep working. Each option is a
-               role="radio" button in a three-cell segmented grid; a cell never
-               grows past its third of the menu width, so a long label (the
-               "Full console" advanced name at ACMM L6) ellipsizes inside its
-               own cell instead of inking over its neighbour. The titles repeat
-               the full label for the ellipsized cases. experience.js renders
-               the selected state and the "Full console" advanced label. -->
+          <!-- View level: a role="radio" button per level in a three-cell grid. A
+               long label ellipsizes in its own cell and its title has it in full.
+               #oc-xp-tier stays hidden until a status frame resolves a layer;
+               experience.js renders the state and the "Full console" label. -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
               <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
@@ -12294,11 +12201,8 @@ function sectionSizeMigrateLegacy() {
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showYourTurn" data-arg0="all" data-count="0" title="Nothing is in your turn" aria-label="0 in your turn — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Your turn · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
       <span class="nav-chip nav-chip--status nav-chip--ok oc-health-badge" id="oc-health"><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Health OK</span></span>
-      <!-- Help menu: mirrors the sidebar Help group (#help-nav-group) with the
-           same labels and targets. It reuses the account menu's .avatar-menu
-           dropdown. Ask Hive starts hidden and is shown by askShowHelpItems()
-           only once the Ask panel is built (ask_enabled on). It is the only
-           top bar entry to the Ask panel; the header has no Ask button. -->
+      <!-- Help menu: the same entries as the sidebar's #help-nav-group. Ask Hive
+           is shown by askShowHelpItems() once the Ask panel is built. -->
       <div id="oc-help-menu-wrap">
         <button type="button" class="nav-chip nav-chip--primary" id="welcome-topbar-btn" data-action="toggleHelpMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-help-menu" title="Help: Getting started, Ask Hive, Docs, FAQ, Report an issue" aria-label="Help menu"><span class="nav-chip__icon" aria-hidden="true">?</span><span class="nav-chip__label">Help</span><span class="nav-chip__caret" aria-hidden="true">▾</span></button>
         <div id="oc-help-menu" class="avatar-menu" role="menu" aria-label="Help" hidden>
@@ -12310,10 +12214,7 @@ function sectionSizeMigrateLegacy() {
         </div>
       </div>
       <div id="oc-gh-avatar-wrap" hidden>
-        <!-- The avatar sits inside a real <button>: iOS Safari only synthesises
-             a click from a tap on interactive elements, so a bare <img> with a
-             delegated document click handler never opened the menu on phones.
-             The button also gives the menu a keyboard-focusable trigger. -->
+        <!-- A real <button>: iOS Safari makes no click from a tap on a bare <img>. -->
         <button type="button" id="oc-gh-avatar-btn" class="oc-gh-avatar-btn" data-action="toggleGHUserMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-gh-user-menu" aria-label="GitHub account menu">
           <img id="oc-gh-avatar" class="nav-chip nav-chip--icon" src="" alt="" title="GitHub account menu" aria-label="GitHub account menu">
         </button>
@@ -12335,10 +12236,8 @@ function sectionSizeMigrateLegacy() {
                profile gets a menu entry instead, populated by showGHAuthState()
                once the signed-in login is known. -->
           <a href="#" id="oc-gh-menu-profile" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>GitHub profile ↗</a>
-          <!-- Shortcut back to the hub's My Hives list (#9696), for users who
-               switch between several hives. Hidden until /api/config reports a
-               my_hives_url, which the server leaves empty on a standalone hive
-               with no hub link; renderMyHivesMenuItem() wires it up. -->
+          <!-- Back to the hub's My Hives list (#9696). Hidden until /api/config
+               reports a my_hives_url (renderMyHivesMenuItem). -->
           <a href="#" id="oc-gh-menu-my-hives" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>My hives ↗</a>
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
@@ -12546,12 +12445,8 @@ function sectionSizeMigrateLegacy() {
           <div class="kb-stat" data-action="acmmShowOverallDialog" style="cursor:pointer"><div class="val" id="acmm-overall-level">--</div><div class="lbl" id="acmm-lbl-overall">Overall ACMM</div></div>
           <div class="kb-stat" data-action="acmmShowAllCriteriaDialog" style="cursor:pointer"><div class="val" id="acmm-criteria-ratio">--</div><div class="lbl" id="acmm-lbl-criteria">Criteria Passed</div></div>
         </div>
-        <!-- #5822: the selector carried BOTH display:none and display:flex in one
-             style attribute. The later declaration wins, so it rendered visible —
-             holding only the "All (aggregate)" chip — until the first evaluation
-             response let acmmRenderCard hide it. Only display:none belongs here;
-             the flex layout arrives with the display:flex the renderer sets when
-             there is actually something to select. -->
+        <!-- #5822: only display:none belongs here; the renderer sets display:flex
+             when there is something to select. -->
         <div id="acmm-repo-selector" style="display:none;margin-top:var(--sp-4);font-size:var(--fs-sm);align-items:center;gap:var(--sp-3);flex-wrap:wrap">
           <span class="muted">Repo:</span>
           <button data-action="gh2" id="acmm-repo-btn-all" class="hv-btn repo-chip-btn btn-secondary">All (aggregate)</button>
@@ -33355,11 +33250,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
     // The fact of a pull request that waits for one of its base's refresh
     // slots (simpleFactTrainSlot), what the chevron says for it when the row
-    // has no place in a train, and how the fact of the one that holds a slot
-    // opens (simpleFactRefreshing: "refreshing onto v6").
+    // has no place in a train, and what the fact of the one that holds a slot
+    // contains (stageTrackerRerunWords: "CI re-running on latest v6").
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
-    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting for a refresh slot';
-    const STAGE_TRACKER_SIMPLE_REFRESHING = 'refreshing onto ';
+    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
+    const STAGE_TRACKER_SIMPLE_REFRESHING = ' latest ';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:
     // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
@@ -33496,7 +33391,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // the soak left, that it holds the base's refresh slot, its place in its
       // train, or that it waits for a refresh slot (hivecommons/hive#27656).
       const said = String(state.fact || '');
-      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) === 0 ? said
+      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) > 0 ? said
         : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
       const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
@@ -33632,7 +33527,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
-    //   Merge queue · refreshing onto v6  it holds the base's refresh slot
+    //   Merge queue · CI re-running on latest v6  it holds the base's refresh slot
     //   Merge queue · waiting for a refresh slot  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
@@ -40316,6 +40211,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (items.length === 1 && typeof stageTrackerPhoneMenuExtras === 'function' && stageTrackerPhoneLayout()) {
         actions = stageTrackerPhoneMenuExtras(items[0], stageTrackerActionCtx(items[0].repo), actions);
       }
+      if (items.length === 1 && typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(items[0], actions);
       if (items.length === 1 && stageTrackerMenuOffersDelegate(actions)) stageTrackerPrefetchDelegatePlan(items[0]);
       const head = items.length === 1 ? stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '') : items.length + ' selected';
       const tpl = document.createElement('template');
@@ -40397,10 +40293,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const sub = target && target.closest ? target.closest('[data-ham-sub-key], [data-ham-target-key]') : null;
       const row = target && target.closest ? target.closest('.ham-row[data-ham-key]') : null;
       if (!row && !sub) return null;
-      const key = sub ? (sub.dataset.hamTargetKey || sub.dataset.hamSubKey) : row.dataset.hamKey;
+      // On a number, the item that number links to; elsewhere, the row's own.
+      const link = typeof stageTrackerMenuLinkItem === 'function' ? stageTrackerMenuLinkItem(target) : null;
+      const key = link ? link.key : sub ? (sub.dataset.hamTargetKey || sub.dataset.hamSubKey) : row.dataset.hamKey;
       const list = row ? row.parentNode : sub.closest('#activity-monitor-panel');
       const keys = _stageTrackerSel.has(key) && _stageTrackerSel.size > 1 && list ? stageTrackerRowKeys(list).filter(k => _stageTrackerSel.has(k)) : [key];
-      return { items: stageTrackerItemsForKeys(keys), restore: sub ? (sub.querySelector('.ham-kebab') || row) : row };
+      const items = stageTrackerItemsForKeys(keys);
+      if (link && keys.length === 1 && (!items.length || String(items[0].state || '').toLowerCase() === 'closed')) items.splice(0, 1, link.item);
+      return { items, restore: sub ? (sub.querySelector('.ham-kebab') || row) : row };
     }
     function stageTrackerWireRowActions(el) {
       if (!el || !el.dataset || el.dataset.hamWired === '1' || typeof el.addEventListener !== 'function') return;
@@ -42616,8 +42516,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         try {
           const links = items.map(stageTrackerCopyLink);
           if (links.some(url => !url)) throw new Error('No matching GitHub link for the selected item — refresh the tracker and try again');
-          if (!navigator.clipboard) throw new Error('clipboard unavailable');
-          await navigator.clipboard.writeText(links.join('\n'));
+          try {
+            if (!navigator.clipboard) throw new Error('clipboard unavailable');
+            await navigator.clipboard.writeText(links.join('\n'));
+          } catch (e) {
+            if (typeof stageTrackerCopyByHand === 'function' && stageTrackerCopyByHand(links)) return { toasts: [], pending: [] };
+            throw e;
+          }
           showToast(items.length > 1 ? 'Copied ' + items.length + ' links' : 'Link copied', 'success');
         } catch (e) { showToast('Could not copy: ' + (e && e.message ? e.message : 'clipboard unavailable'), 'error'); }
         return { toasts: [], pending: [] };
@@ -42861,6 +42766,39 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // kind → { name, bytes (ArrayBuffer), buffer (AudioBuffer|null), failed }
     var _stageTrackerClips = { open: null, merge: null };
     var _stageTrackerSettingsReturnFocus = null;
+    /* ---- "Copy link" in the row menu (hivecommons/hive#28014) -------------
+       The first entry of the menu, however the menu's list was made: the
+       server's short list (simple.surface.menu) names decisions only, and a
+       link is not one. It copies the address of the item the menu is open on,
+       which is the item its header line names. */
+    // Pure: the item a number link in a row's head points at, as
+    // { key, item }, or null when the event was not on such a link. A Simple
+    // row draws an issue and its pull request in one head, so the row alone
+    // does not say which was clicked. A #N inside a sentence or a chip is not
+    // one of the row's items.
+    function stageTrackerMenuLinkItem(target) {
+      const a = target && target.closest ? target.closest('.ham-row-head a.ham-ref, .ham-row-head a.ham-pr-ref, .ham-phone-line a.ham-ref') : null;
+      if (!a || a.closest('.ham-badges, .ham-pr-group-marks')) return null;
+      const url = String(a.getAttribute('href') || '');
+      const m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)(?:[?#].*)?$/.exec(url);
+      if (!m) return null;
+      const item = { repo: m[1], kind: m[2] === 'pull' ? 'pr' : 'issue', number: Number(m[3]), url, link_only: true };
+      return { key: stageTrackerItemKey(item), item };
+    }
+    // Pure: one item's menu with Copy link first. An item the board only links
+    // to (a closed issue) has nothing else to offer.
+    function stageTrackerMenuCopyFirst(item, actions) {
+      const ok = !!stageTrackerCopyLink(item);
+      const copy = { id: 'copy', label: STAGE_TRACKER_ACTION_LABELS.copy, enabled: ok, why: ok ? '' : 'No GitHub link' };
+      return [copy].concat(item.link_only ? [] : (actions || []).filter(a => a && a.id !== 'copy'));
+    }
+    // The browser has no clipboard here, or refused it: show the text in the
+    // dashboard's own viewer, to copy by hand.
+    function stageTrackerCopyByHand(links) {
+      if (typeof hiveExportViewer !== 'function') return false;
+      hiveExportViewer({ title: links.length > 1 ? links.length + ' links' : 'Link', text: links.join('\n'), sourceURL: links.length > 1 ? '' : links[0], allowOpen: true, note: 'The browser did not allow copying. Select the text and copy it from here.' });
+      return true;
+    }
     /* ---- An acted-on row keeps moving until it changes --------------------
        Owner (2026-12-23): "they must see that 'hive deciding' animation until
        the chevron moves to the next step - backwards or forwards". The
@@ -46885,7 +46823,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'refreshing'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -46893,7 +46831,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
-      const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
+      const rerun = state.stage === 'Merge queue' && fact.indexOf(' latest ') > 0;
       let said = '';
       if (state.checking) said = 'checking';
       else if (o.state === 'stuck') said = 'stuck';
@@ -46902,7 +46840,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.stage === 'CI' && fact === 'held') said = 'held';
       // The front of the train on the hive's own merge of its base: the checks
       // run once more before it merges (hivecommons/hive#27841).
-      else if (refreshing) said = 'refreshing';
+      else if (rerun) said = fact;
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
@@ -46914,7 +46852,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
-      const hover = (refreshing && state.why) || o.line || state.why || '';
+      const hover = (rerun && state.why) || o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
@@ -85781,8 +85719,9 @@ function burnAreaChart() {
 
     // ---- the setting -----------------------------------------------------
     function oneSectionSetting() { return oneSectionPrefOn(hivePrefs.get(ONE_SECTION_KEY, null)); }
+    // Both choices are written down: no value is the default, not a choice.
     function oneSectionStore(on) {
-      if (hivePrefs.set(ONE_SECTION_KEY, on ? { v: ONE_SECTION_VERSION, on: true } : null)) return true;
+      if (hivePrefs.set(ONE_SECTION_KEY, { v: ONE_SECTION_VERSION, on: !!on })) return true;
       showToast('This browser does not let the dashboard store the layout setting.', 'error');
       return false;
     }
@@ -85808,10 +85747,10 @@ function burnAreaChart() {
       const option = (value, label, picked) => '<option value="' + value + '"' + (picked ? ' selected' : '') + '>' + label + '</option>';
       return '<div class="config-section" id="dashboard-one-section-settings">' +
         '<h3>Dashboard layout</h3>' +
-        '<p class="text-muted fs-base">One long page with every section, or one section on screen at a time, chosen from the left menu, with an Overview page to start from. The setting is kept in this browser. The button in the page header switches it too.</p>' +
+        '<p class="text-muted fs-base">One section on screen at a time, chosen from the left menu, with an Overview page to start from, or one long page with every section. The setting is kept in this browser. The button in the page header switches it too.</p>' +
         '<div class="config-field-row"><div class="config-field"><label for="dashboard-one-section-select">Layout</label>' +
         '<select id="dashboard-one-section-select" data-ux-tier="beginner" data-change-action="oneSectionSettingChange" data-arg-types="v">' +
-        option('long', 'One long page (default)', !on) + option('one', 'One section at a time', on) + '</select></div></div></div>';
+        option('one', 'One section at a time (default)', on) + option('long', 'One long page', !on) + '</select></div></div></div>';
     }
     function oneSectionButtons() {
       const on = oneSectionActive();
@@ -85830,9 +85769,16 @@ function burnAreaChart() {
       notices.classList.toggle('one-notices-tall', notices.scrollHeight > window.innerHeight * ONE_SECTION_NOTICES_SHARE);
     }
 
+    // The long page opens at its top. The menu says so until something is
+    // chosen: the markup marks no entry, because the script knows which.
+    function oneSectionLongPageMenu() {
+      if (typeof oneSectionOn !== 'function') return; // the main script by itself
+      const home = oneSectionNavItem(ONE_SECTION_HOME);
+      if (home && !document.querySelector('.oc-nav-item.active')) home.classList.add('active');
+    }
     function initOneSection() {
       oneSectionButtons();
-      if (!oneSectionActive()) return;
+      if (!oneSectionActive()) { oneSectionLongPageMenu(); return; }
       _oneStartedAt = performance.now();
       _onePlaces = oneSectionPlacesParse(hivePrefs.get(ONE_SECTION_PLACES_KEY, null));
       try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* not allowed here */ }
@@ -116559,6 +116505,7 @@ function burnAreaChart() {
           ${renderReviewerAutoscale(rv)}
           <div class="config-subgroup mt-4">Scanner lane ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Scanner lane', `The scanner lane's own autoscaler, beside the reviewer lane's. It reuses the same controller, guard order and drain semantics, with unclaimed actionable issues as its backlog. Off by default; the two lanes must scale different agents.`)}</div>
           ${renderScannerAutoscale((_configState.data || {}).scanner)}
+          ${renderDedupeFindings((_configState.data || {}).scanner)}
           <div class="config-subgroup">Dispatch</div>
           <div class="config-field-row">
             <div class="config-field"><label>Webhook-triggered dispatch ${yamlHint('review.event_driven')} ${settingHelpMark('review-swarm', 'configuration', 'Webhook-triggered dispatch', `Lets pull_request webhooks start a review early instead of waiting for the next governor cycle. auto (the default) is on exactly when this hive receives signed GitHub webhooks. Always off while the review swarm itself is off (require approval and fan-out).`)}</label><select data-change-action="markDirty" data-arg0="review" data-arg1="event_driven_mode" data-arg-types="s,s,v">${['auto', 'on', 'off'].map(v => `<option value="${v}"${(rv.event_driven === true ? 'on' : rv.event_driven === false ? 'off' : 'auto') === v ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
@@ -120795,6 +120742,27 @@ function burnAreaChart() {
               <span class="config-toggle-label">Scale scanners with the backlog ${yamlHint('scanner.autoscale.enabled')} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Scale scanners with the backlog', `Off by default. On, the scanner lane grows from Min to Max replicas while actionable issues wait for a free scanner, and drains back when idle. Replicas added this way are ordinary scanner-N agents (same role, prompt, scoped token, pane and cadence as a configured replica). Scale-ups are refused when the pod cgroup lacks CPU or memory for another scanner, when the provider budget latch is on or provider headroom is under 10%, or when scanner kicks are failing to reach the CLI input prompt. Each decision is logged as &quot;scanner autoscale: 2→3 reason=…&quot;. Owner only.`)}</span>
             </div>
             ${liveLine}${fields}
+          </div>`;
+    }
+    // scanner.act_on_dedupe_findings (hivecommons/hive#28019): one switch on
+    // the same owner-only PUT /api/config/scanner, next to the autoscale object.
+    function toggleDedupeFindings() {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return;
+      const d = _configState.data || (_configState.data = {});
+      d.scanner = d.scanner || {};
+      d.scanner.act_on_dedupe_findings = !d.scanner.act_on_dedupe_findings;
+      markDirty('scanner', 'act_on_dedupe_findings', d.scanner.act_on_dedupe_findings);
+      const host = document.getElementById('scanner-dedupe-findings');
+      if (host) host.outerHTML = renderDedupeFindings(d.scanner);
+    }
+    function renderDedupeFindings(sc) {
+      const on = !!(sc && sc.act_on_dedupe_findings);
+      const canEdit = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      return `<div id="scanner-dedupe-findings" class="mt-4">
+            <div class="config-toggle">
+              <div class="config-toggle-switch ${on ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-action="toggleDedupeFindings" data-ux-tier="intermediate" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Close duplicates the dedupe agent found ${yamlHint('scanner.act_on_dedupe_findings')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'dedupe-action-sweep-dedupe_action', 'Close duplicates the dedupe agent found', `Off by default: the dedupe agent's checklist stays a recommendation. On, the hive checks each duplicate on that checklist itself and closes it, at most 10 per pass. It never closes a person's pull request or issue this way. Owner only.`)}</span>
+            </div>
           </div>`;
     }
     function scannerAutoscaleDecisionText(d) {

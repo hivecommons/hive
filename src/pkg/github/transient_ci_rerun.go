@@ -76,7 +76,11 @@ func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (
 	}
 	out := TransientCIRerunOutcome{Settled: true}
 	for _, run := range runs {
-		if _, err := c.client.Actions.RerunFailedJobsByID(ctx, owner, name, run.GetID()); err != nil { // writeback:gated — WritebackAllowed(KindCIRerun) consulted above
+		err := c.rerunOrRequest(ctx, owner, name, pr.Number, run, func() error {
+			_, err := c.client.Actions.RerunFailedJobsByID(ctx, owner, name, run.GetID()) // writeback:gated — WritebackAllowed(KindCIRerun) consulted above
+			return err
+		})
+		if err != nil {
 			if isWriteForbiddenError(err) {
 				if c.markSharedCIRerunForbidden(repo) {
 					c.logger.Warn("transient CI rerun forbidden: the App installation lacks Actions write permission for rerun-failed-jobs", "repo", repo, "pr", pr.Number, "run", run.GetID(), "error", err)

@@ -62,6 +62,11 @@ type CIRerunConfig struct {
 	// on; false asks the owner as before. The steps are bounded per head by
 	// MaxPerHead.
 	BeforeAsking *bool `yaml:"before_asking,omitempty" json:"before_asking,omitempty"`
+	// RequestWorkflow lets the hive ask the repository's ci-rerun-request.yml
+	// workflow for a re-run GitHub refuses its App for want of Actions write
+	// (hivecommons/hive#27894). nil means on; it does nothing in a repository
+	// without that workflow. It starts no re-run the keys above do not allow.
+	RequestWorkflow *bool `yaml:"request_workflow,omitempty" json:"request_workflow,omitempty"`
 }
 
 const (
@@ -84,6 +89,12 @@ func (c CIRerunConfig) NoChangeIsEnabled() bool { return c.Enabled == nil || *c.
 // ActsBeforeAsking reports whether the hive takes a step it may take without
 // a person instead of asking the owner for it. Unset is on.
 func (c CIRerunConfig) ActsBeforeAsking() bool { return c.BeforeAsking == nil || *c.BeforeAsking }
+
+// RequestsWorkflow reports whether the hive may ask the repository's own
+// workflow for a re-run its App is refused. Unset is on.
+func (c CIRerunConfig) RequestsWorkflow() bool {
+	return c.RequestWorkflow == nil || *c.RequestWorkflow
+}
 
 // CutOffIsEnabled reports whether the hive re-runs, with nobody asking, the
 // red runs on a head where every one of them ended without a verdict and none

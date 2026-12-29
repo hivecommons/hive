@@ -11,6 +11,14 @@ func (c *Engine) TrustedBotReviewAdvisory(author string) bool {
 	return ok && c.trustedBotReviewAdvisory(lane)
 }
 
+// noteLaneAuthor records lane's answer about the author of one head, for the
+// Activity monitor to read (stagelabels.Record.LaneAcceptsAuthor).
+func (c *Engine) noteLaneAuthor(owner, repo string, number int, head, lane string, accepted bool) {
+	if store := c.stageStoreOrShared(); store != nil {
+		store.NoteLaneAuthor(stageKey(owner, repo, number), head, lane, accepted, c.now())
+	}
+}
+
 // MergeLaneTakesAuthor reports whether one of Hive's merge lanes admits pull
 // requests by author in repo, using the author gates the sweeps apply: the
 // App's own PRs and allow-listed bots (the self-authored lane), an author the

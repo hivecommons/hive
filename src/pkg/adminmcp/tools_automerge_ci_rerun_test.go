@@ -107,3 +107,17 @@ func TestAutoMergeUpdateCIRerunBeforeAsking(t *testing.T) {
 		t.Fatalf("disclosure does not say the setting is turned on: %s", preview.WideningDisclosure)
 	}
 }
+
+// auto_merge.ci_rerun.request_workflow travels as ci_rerun_request_workflow.
+func TestAutoMergeUpdateCIRerunRequestWorkflow(t *testing.T) {
+	settings := autoMergeFixture()
+	settings["ci_rerun_request_workflow"] = false
+	h := autoMergeHandler(&autoMergeProvider{settings: settings})
+	preview, _ := autoMergePreview(t, h, map[string]any{"ci_rerun_request_workflow": true})
+	if got, want := compactJSON(preview.Request.Body), `{"ci_rerun_request_workflow":true}`; got != want {
+		t.Fatalf("body = %s, want %s", got, want)
+	}
+	if !strings.Contains(preview.WideningDisclosure, "ci_rerun_request_workflow turned on") {
+		t.Fatalf("disclosure does not say the setting is turned on: %s", preview.WideningDisclosure)
+	}
+}

@@ -1,13 +1,14 @@
     /* ---- One section at a time (hivecommons/hive#27845) -----------------
-       A setting of this browser (js/one-section-boot.js): the page itself
-       does not scroll, and the section on screen fills the window under the
+       The default (js/one-section-boot.js): the page itself does not scroll, and the section on screen fills the window under the
        header and scrolls. The section is the same element, with the same id
        and classes, in the same parent as on the long page, so a skin's rules
        match in both. Everything here is keyed on html.hive-one-section; the
        long page has none of it. */
     html.hive-one-section, html.hive-one-section body { overflow: clip; }
+    /* position: what is absolute with no positioned box around it (text for a
+       screen reader) is cut off here. Else it makes the window taller. */
     html.hive-one-section body {
-      display: flex; flex-direction: column; min-height: 0;
+      position: relative; display: flex; flex-direction: column; min-height: 0;
       height: 100vh; height: 100dvh; padding-bottom: var(--sp-0);
       /* What floats over the end of the section: the chat button. */
       --one-end-room: calc(var(--sp-9) + var(--sp-9) + var(--sp-7));
@@ -52,7 +53,7 @@
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section .advisory-subsection:not(#lifecycle-section),
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section > .section-header-toggle,
     html.hive-one-section:not([data-one-part="lifecycle-section"]) #lifecycle-section { display: none !important; }
-    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off { display: none !important; }
+    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off, .oc-nav-expandable:has(> .oc-nav-row > .one-nav-off) { display: none !important; }
     html.hive-one-section .oc-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     /* What stands in for a section with nothing to show yet, and the bars
