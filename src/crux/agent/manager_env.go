@@ -304,8 +304,8 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 		// hook reads them from the inherited session env at runtime; an
 		// absent variable (no rules, operator opted out of the host-state
 		// floor) still leaves the hook's sensitive-path floor enforced.
-		if rules := claudeGuardDenyRules(agent.Config.Tools); len(rules) > 0 {
-			vars = append(vars, agentEnvPair{claudeCmdGuardDenyEnv, strings.Join(rules, ","), false})
+		if value := claudeGuardDenyValue(agent.Config.Tools); value != "" {
+			vars = append(vars, agentEnvPair{claudeCmdGuardDenyEnv, value, false})
 		}
 	}
 	if hiveID := os.Getenv("HIVE_ID"); hiveID != "" {

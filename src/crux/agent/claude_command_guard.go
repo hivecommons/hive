@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,8 +24,7 @@ import (
 // ensureClaudeRemoteControlDefault seeds, bridged into every interactive
 // claude agent's ~/.claude/settings.json), so per-agent deny rules cannot
 // ride the hook command line the way Bob's do. They ride the session env
-// instead: the launch path exports the agent's rules as a comma-separated
-// list (the same one-argv-word spelling claudeHostStateDenyTools uses) and
+// instead: the launch path exports the agent's rules as a CSV record and
 // the hook reads them at runtime. The built-in launcher also pins that
 // variable in --settings because Claude can override shell exports with
 // env values from a trusted project.
@@ -37,9 +37,17 @@ import (
 // literal credential and token paths in commands and file-tool inputs.
 
 // claudeCmdGuardDenyEnv carries an interactive claude agent's command deny
-// rules to the fleet-wide PreToolUse guard hook. Comma-separated in one
-// value, like claudeHostStateDenyTools.
+// rules to the fleet-wide PreToolUse guard hook.
 const claudeCmdGuardDenyEnv = "HIVE_CMD_GUARD_DENY"
+
+// claudeGuardDenyValue uses CSV quoting so a rule such as
+// "kubectl delete pod,service" survives both the session env and --settings.
+func claudeGuardDenyValue(tools *config.ToolsConfig) string {
+	var value strings.Builder
+	// A strings.Builder cannot fail a write.
+	_ = csv.NewWriter(&value).WriteAll([][]string{claudeGuardDenyRules(tools)})
+	return strings.TrimSuffix(value.String(), "\n")
+}
 
 // claudeLaunchSettings combines the interactive launch overrides. Claude's
 // --settings env wins over a trusted project's env, including when the
@@ -125,29 +133,55 @@ func (m *Manager) ensureClaudeSettingsBridge(agent *AgentProcess) error {
 	if info.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("shared Claude settings are writable by agents: %s", target)
 	}
-	// Keep all mutations inside the agent's own directory. The agent can
-	// replace .claude, so check the opened directory against the entry itself.
+
+	// A reused tmux session skips home provisioning. If the agent deleted
+	// .claude, recreate just that directory and its two shared links.
 	homes, err := os.OpenRoot(interactiveHomeRoot())
 	if err != nil {
 		return err
 	}
 	defer homes.Close()
-	rel := filepath.Join(agent.Name, claudeHomeDirName)
-	info, err = homes.Lstat(rel)
+	agentHome, err := openRealClaudeDir(homes, agent.Name)
 	if err != nil {
 		return err
 	}
-	dir, err := homes.OpenRoot(rel)
+	defer agentHome.Close()
+	dir, err := openRealClaudeDir(agentHome, claudeHomeDirName)
+	created := os.IsNotExist(err)
+	if created {
+		if err := agentHome.Mkdir(claudeHomeDirName, interactiveHomeDirMode); err != nil {
+			return err
+		}
+		dir, err = openRealClaudeDir(agentHome, claudeHomeDirName)
+	}
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	opened, err := dir.Stat(".")
-	if err != nil {
-		return err
+	if created {
+		// Set ownership through the pinned directory, since the agent can
+		// replace the pathname. Match ownAgentDir's unprivileged fallback.
+		f, err := dir.Open(".")
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		mode := os.FileMode(interactiveHomeDirMode)
+		if err := f.Chown(agent.UID, -1); err != nil {
+			mode = interactiveHomeSharedDirMode
+		}
+		if err := f.Chmod(mode); err != nil {
+			return err
+		}
 	}
-	if !info.IsDir() || !os.SameFile(info, opened) {
-		return fmt.Errorf("unsafe Claude settings directory for %s", agent.Name)
+	// Retry a missing credential link after a partial repair. A private
+	// login written by Claude is handled by the credential bridge watchdog.
+	if _, err := dir.Lstat(claudeCredentialsFileName); os.IsNotExist(err) {
+		if err := dir.Symlink(sharedClaudeBridgeTarget(), claudeCredentialsFileName); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
 	}
 
 	if link, err := dir.Readlink(claudeSettingsFileName); err == nil && link == target {
@@ -169,6 +203,28 @@ func (m *Manager) ensureClaudeSettingsBridge(agent *AgentProcess) error {
 			"agent", agent.Name, "rejected", filepath.Join(home, claudeHomeDirName, rejected))
 	}
 	return dir.Symlink(target, claudeSettingsFileName)
+}
+
+// openRealClaudeDir pins a directory only if it is the same real entry
+// observed before opening it. Reject symlinks at both the home and .claude.
+func openRealClaudeDir(parent *os.Root, name string) (*os.Root, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("unsafe Claude settings directory: %s", name)
+	}
+	dir, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		dir.Close()
+		return nil, fmt.Errorf("unsafe Claude settings directory: %s", name)
+	}
+	return dir, nil
 }
 
 // mergeClaudeCommandGuardHook adds Hive's PreToolUse command-guard entry to

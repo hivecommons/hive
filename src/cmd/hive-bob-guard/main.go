@@ -7,7 +7,7 @@
 //	                                         block. Applies Bob's protected
 //	                                         workspace paths.
 //	hive-bob-guard check --deny-env VAR      backend-neutral hook: reads
-//	                                         comma-separated deny rules from
+//	                                         a CSV record of deny rules from
 //	                                         VAR at hook runtime (the form a
 //	                                         fleet-wide settings entry uses,
 //	                                         where per-agent rules cannot
@@ -22,6 +22,7 @@
 package main
 
 import (
+	"encoding/csv"
 	"flag"
 	"fmt"
 	"io"
@@ -68,7 +69,7 @@ func runCheck(args []string, stdin io.Reader, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var deny ruleList
 	fs.Var(&deny, "deny", "deny rule (repeatable)")
-	denyEnv := fs.String("deny-env", "", "read comma-separated deny rules from this environment variable at hook runtime")
+	denyEnv := fs.String("deny-env", "", "read CSV deny rules from this environment variable at hook runtime")
 	var protected ruleList
 	fs.Var(&protected, "protect", "protect a settings path marker from edits in --deny-env mode (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -86,10 +87,15 @@ func runCheck(args []string, stdin io.Reader, stderr io.Writer) int {
 	} else {
 		// The backend-neutral hook form: the rules ride the environment so
 		// one fleet-wide settings entry can serve every agent.
-		for _, r := range strings.Split(os.Getenv(*denyEnv), ",") {
-			if r = strings.TrimSpace(r); r != "" {
-				deny = append(deny, r)
-			}
+		reader := csv.NewReader(strings.NewReader(os.Getenv(*denyEnv)))
+		reader.TrimLeadingSpace = true
+		records, err := reader.ReadAll()
+		if err != nil || len(records) > 1 {
+			fmt.Fprintln(stderr, "hive-bob-guard: expected one CSV record of deny rules in", *denyEnv)
+			return bobguard.BlockExitCode
+		}
+		if len(records) == 1 {
+			deny = append(deny, records[0]...)
 		}
 		d = cmdguard.New(deny, cmdguard.Options{Protected: protected}).CheckHook(stdin)
 	}

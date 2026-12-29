@@ -1,11 +1,10 @@
 package cmdguard
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
-
-var testDeny = []string{"sudo", "rm -rf", "kubectl delete"}
 
 // TestDecideSensitivePathsDeniedByEveryRoute pins the sensitive-path floor on
 // the command route: any command whose text names a credential file or token
@@ -90,8 +89,7 @@ func TestCheckHookSensitivePaths(t *testing.T) {
 
 // TestCheckHookSensitivePathNotContentScanned pins a deliberate limit: only
 // path-shaped inputs and command strings are checked, so an agent can still
-// WRITE a document that mentions a credential path. Scanning every string
-// value (the protected-marker behavior) would block documentation work.
+// WRITE a document that mentions a credential path.
 func TestCheckHookSensitivePathNotContentScanned(t *testing.T) {
 	payload := `{"tool_name":"Write","tool_input":{"file_path":"docs/credentials.md","content":"never cat /data/home/.claude/.credentials.json"}}`
 	if d := CheckHook(strings.NewReader(payload), testDeny); d.Denied {
@@ -114,7 +112,10 @@ func TestProtectedMarkersOptional(t *testing.T) {
 	if d := g.Decide("cat .bob/settings.json"); d.Denied {
 		t.Errorf("reading a protected path must stay allowed: %s", d.Reason)
 	}
-	for _, c := range []string{"echo '{}' > .bob//settings.json", "rm .bob/x/../settings.json", `rm .bob/"."/settings.json`} {
+	for _, c := range []string{
+		"echo '{}' > .bob//settings.json", "rm .bob/x/../settings.json", `rm .bob/"."/settings.json`,
+		"rm .bob/settings.json", "cat x > .bob/settings.json", "sed -i s/x/y/ .bob/settings.json",
+	} {
 		if d := g.Decide(c); !d.Denied {
 			t.Errorf("Decide(%q) allowed, want denied", c)
 		}
@@ -125,11 +126,51 @@ func TestProtectedMarkersOptional(t *testing.T) {
 	}
 }
 
+func TestProtectedDirectoryAndFileContents(t *testing.T) {
+	g := New(nil, Options{Protected: []string{".claude/settings.json"}})
+	for _, cmd := range []string{"rm -rf ~/.claude", "mv .claude elsewhere", "rm -rf $HOME/.claude/./", "rm -rf ~/.clau''de"} {
+		if d := g.Decide(cmd); !d.Denied {
+			t.Errorf("Decide(%q) allowed removal of a protected directory", cmd)
+		}
+	}
+	for _, cmd := range []string{"ls ~/.claude", "rm ~/.claude/history.jsonl", "rm ~/.claude.json", "rm project.claude"} {
+		if d := g.Decide(cmd); d.Denied {
+			t.Errorf("Decide(%q) denied (%s), want allowed", cmd, d.Reason)
+		}
+	}
+	for _, payload := range []string{
+		`{"tool_name":"Write","tool_input":{"file_path":"docs/guard.md","content":"Protect .claude/settings.json"}}`,
+		`{"tool_name":"Edit","tool_input":{"file_path":"docs/guard.md","old_string":".claude/settings.json","new_string":"~/.claude/settings.json"}}`,
+	} {
+		if d := g.CheckHook(strings.NewReader(payload)); d.Denied {
+			t.Errorf("CheckHook(%q) denied content: %s", payload, d.Reason)
+		}
+	}
+	move := `{"tool_name":"Move","tool_input":{"source":"~/.claude/","destination":"/tmp/old"}}`
+	if d := g.CheckHook(strings.NewReader(move)); !d.Denied {
+		t.Error("moving a protected directory must be denied")
+	}
+}
+
 func TestGuardCheckHookMatchesPackageLevel(t *testing.T) {
 	payload := `{"tool_name":"Bash","tool_input":{"command":"xargs sudo"}}`
 	want := CheckHook(strings.NewReader(payload), testDeny)
 	got := New(testDeny, Options{}).CheckHook(strings.NewReader(payload))
 	if want.Denied != got.Denied || got.Rule != want.Rule {
 		t.Errorf("Guard.CheckHook = %+v, want %+v", got, want)
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("boom") }
+
+func TestCheckHookDeniesUnreadableAndOversizePayloads(t *testing.T) {
+	if d := CheckHook(failingReader{}, testDeny); !d.Denied {
+		t.Error("an unreadable payload must be denied")
+	}
+	big := strings.NewReader(strings.Repeat("a", MaxHookPayloadBytes+10))
+	if d := CheckHook(big, testDeny); !d.Denied {
+		t.Error("an oversize payload must be denied")
 	}
 }

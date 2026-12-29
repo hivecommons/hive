@@ -15,12 +15,6 @@ import (
 // command appends `|| exit 2` for exactly that).
 const BlockExitCode = 2
 
-// MaxCommandBytes bounds the parser; anything longer is refused.
-const MaxCommandBytes = maxCommandBytes
-
-// MaxDepth bounds nested `bash -c`, `$(...)` and wrapper recursion.
-const MaxDepth = maxDepth
-
 // MaxHookPayloadBytes bounds one PreToolUse payload.
 const MaxHookPayloadBytes = 4 << 20
 
@@ -118,8 +112,14 @@ func (g *Guard) CheckHook(r io.Reader) Decision {
 		if !strings.Contains(name, m) {
 			continue
 		}
-		for _, v := range p.ToolInput {
-			if s, ok := v.(string); ok && len(s) < maxCommandBytes && g.touchesProtected(s) {
+		for key, v := range p.ToolInput {
+			// These fields carry file contents. Keep checking other inputs
+			// such as the source and destination of a rename.
+			switch key {
+			case "content", "old_string", "new_string", "new_source":
+				continue
+			}
+			if s, ok := v.(string); ok && len(s) < MaxCommandBytes && g.touchesProtected(s) {
 				return refuse("", "tool call touches a Hive-managed settings or hook file")
 			}
 		}
@@ -127,8 +127,19 @@ func (g *Guard) CheckHook(r io.Reader) Decision {
 	return Decision{}
 }
 
-// touchesProtected reports whether s names any of the Guard's protected
-// path markers.
+// touchesProtected also checks an operand naming the containing directory.
+// Removing or renaming ~/.claude removes the settings link even when the
+// command never spells out settings.json. Other files inside it stay usable.
 func (g *Guard) touchesProtected(s string) bool {
-	return namesMarker(s, g.protected)
+	if namesMarker(s, g.protected) {
+		return true
+	}
+	clean := path.Clean(s)
+	for _, marker := range g.protected {
+		parent := path.Dir(marker)
+		if parent != "." && (clean == parent || strings.HasSuffix(clean, "/"+parent)) {
+			return true
+		}
+	}
+	return false
 }

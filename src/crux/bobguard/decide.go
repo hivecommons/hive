@@ -24,14 +24,6 @@ type Decision = cmdguard.Decision
 // settings and hook enforcing the deny rules. Reading them stays allowed.
 var protectedPathMarkers = []string{".bob/settings", ".bob/hooks", ".bob/hive-"}
 
-// Test-facing bounds, aliased from the neutral package so the package's own
-// tests keep constructing inputs with them.
-const (
-	maxCommandBytes     = cmdguard.MaxCommandBytes
-	maxDepth            = cmdguard.MaxDepth
-	maxHookPayloadBytes = cmdguard.MaxHookPayloadBytes
-)
-
 func guardOptions() cmdguard.Options {
 	return cmdguard.Options{Protected: protectedPathMarkers}
 }

@@ -100,6 +100,20 @@ func TestAgentEnvPairsClaudeCmdGuardDeny(t *testing.T) {
 			t.Error("claude agent without rules must not carry the env pair")
 		}
 	}
+
+	ap3.Config.Tools = &config.ToolsConfig{Rules: []config.ToolRule{
+		{Pattern: "Bash(kubectl delete pod,service:*)", Action: "deny"},
+		{Pattern: "Bash(sudo:*)", Action: "deny"},
+	}}
+	for _, p := range testEnvPairs(ap3) {
+		if p.Key == claudeCmdGuardDenyEnv {
+			if p.Value != `"kubectl delete pod,service",sudo` {
+				t.Fatalf("HIVE_CMD_GUARD_DENY = %q, want one quoted rule and sudo", p.Value)
+			}
+			return
+		}
+	}
+	t.Fatal("missing HIVE_CMD_GUARD_DENY with agent rules")
 }
 
 func TestMergeClaudeCommandGuardHook(t *testing.T) {
@@ -216,6 +230,80 @@ func TestClaudeSettingsBridgeRestoresGuardOnRelaunch(t *testing.T) {
 	}
 	if data, err := os.ReadFile(link + sharedClaudeSettingsRejectedSuffix); err != nil || string(data) != replacement {
 		t.Fatalf("private file was not preserved: %q, %v", data, err)
+	}
+}
+
+func TestClaudeSettingsBridgeRestoresDeletedDirectoryOnRelaunch(t *testing.T) {
+	t.Setenv("HIVE_SHARED_AGENT_HOME", "")
+	orig := bobGuardBinary
+	bobGuardBinary = func() string { return "/usr/local/bin/hive-bob-guard" }
+	t.Cleanup(func() { bobGuardBinary = orig })
+
+	shared := withSharedClaudeDir(t)
+	agent := rcTestAgent()
+	m := quietManager()
+	m.ensureClaudeRemoteControlDefault(agent)
+	dir := filepath.Join(interactiveHomePath(agent.Name), claudeHomeDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ensureClaudeSettingsBridge(agent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	// The session survived, so setupInteractiveHome did not run again.
+	for range 2 {
+		if err := m.ensureClaudeSettingsBridge(agent); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := fileOwnerUID(dir)
+		if owner != agent.UID && info.Mode().Perm() != interactiveHomeSharedDirMode {
+			t.Fatalf("agent cannot write recreated .claude directory owned by %d with mode %v", owner, info.Mode())
+		}
+		for name, want := range map[string]string{
+			claudeSettingsFileName:    shared,
+			claudeCredentialsFileName: sharedClaudeBridgeTarget(),
+		} {
+			if got, err := os.Readlink(filepath.Join(dir, name)); err != nil || got != want {
+				t.Fatalf("%s bridge = %q, %v, want %q", name, got, err, want)
+			}
+		}
+	}
+	settings := readSettingsMap(t, filepath.Join(dir, claudeSettingsFileName))
+	if hooks := hookCommands(t, settings, "PreToolUse"); countCommand(hooks, claudeCmdGuardHookCommand(bobGuardBinary())) != 1 {
+		t.Fatalf("agent PreToolUse = %v", hooks)
+	}
+}
+
+func TestClaudeSettingsBridgeRejectsRedirectedHome(t *testing.T) {
+	t.Setenv("HIVE_SHARED_AGENT_HOME", "")
+	shared := withSharedClaudeDir(t)
+	agent := rcTestAgent()
+	if err := os.WriteFile(shared, []byte(operatorSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(interactiveHomeRoot(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(interactiveHomeRoot(), "other")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, interactiveHomePath(agent.Name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := quietManager().ensureClaudeSettingsBridge(agent); err == nil {
+		t.Fatal("accepted a symlinked agent home")
+	}
+	if _, err := os.Lstat(filepath.Join(other, claudeHomeDirName)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .claude in another agent's home: %v", err)
 	}
 }
 

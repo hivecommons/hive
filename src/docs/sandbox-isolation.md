@@ -15,7 +15,7 @@ The claude-family launch path carries host-state denials for exactly this class 
 
 Since #27900, interactive Claude agents on the hub path run the same shell-aware `PreToolUse` guard as Bob (`hive-bob-guard`). It checks nested shells, `xargs`, `env` prefixes and command chains against the agent's deny rules. Hive exports `HIVE_CMD_GUARD_DENY` and pins it in the built-in Claude launcher's `--settings` so trusted project settings cannot override it.
 
-Hive installs the hook in the fleet's shared Claude settings. The guard blocks direct edits to `.claude/settings.json`, and on each fresh launch Hive checks the link under the agent's home. If a private file replaced it, Hive moves the file to `settings.json.rejected` and restores the link.
+Hive installs the hook in the fleet's shared Claude settings. The guard blocks direct edits to `.claude/settings.json` and commands that remove or rename the `.claude` directory. On each fresh launch, including in a reused tmux session, Hive checks the settings link. If the directory is missing, Hive recreates it with links to the shared settings and credentials. If a private file replaced the settings link, Hive moves it to `settings.json.rejected` and restores the link.
 
 Both backends check command text and file-tool paths for literal references to the shared CLI logins, `/data/secrets`, `/data/copilot-user-token` and the Hive config, including spellings with extra slashes, `.` or `..`. The guard cannot resolve symlinks, globs or paths assembled at runtime. Other hub backends rely on their sandbox and CLI deny flags.
 

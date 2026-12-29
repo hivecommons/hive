@@ -77,8 +77,9 @@ matching unit test; a `NOT HONORED` row needs no change.
 
 ## Limits that are by design
 
-The guard reads the command line only. `bash script.sh`, a shell fed from a
-file, `python -c`, and long-option aliases (`rm --recursive --force`) are not
-parsed. It denies a dynamic command word (`$CMD args`) rather than guessing. It
-is a command-name floor, not a filesystem boundary; container mode remains the
-stronger boundary.
+The guard checks command text and file-tool paths for literal credential and
+token paths. This includes a path written directly in `python -c` source. It
+cannot resolve paths assembled at runtime or inspect scripts read from disk.
+The shell parser denies dynamic command words such as `$CMD args`. It does
+not interpret Python code or expand long-option aliases such as
+`rm --recursive --force`. Container mode supplies the filesystem boundary.

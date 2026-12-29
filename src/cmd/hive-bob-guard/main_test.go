@@ -62,6 +62,26 @@ func TestCheckDenyEnv(t *testing.T) {
 	}
 }
 
+func TestCheckDenyEnvPreservesCommasInRules(t *testing.T) {
+	args := []string{"check", "--deny-env", "HIVE_CMD_GUARD_DENY"}
+	for _, tc := range []struct {
+		rules, cmd string
+		want       int
+	}{
+		{`"kubectl delete pod,service",sudo`, "kubectl delete pod,service", 2},
+		{`"kubectl delete pod,service",sudo`, "kubectl delete pod", 0},
+		{`"kubectl delete pod,service",sudo`, "sudo ls", 2},
+		{`"unterminated`, "git status", 2},
+	} {
+		t.Setenv("HIVE_CMD_GUARD_DENY", tc.rules)
+		payload := `{"tool_name":"Bash","tool_input":{"command":"` + tc.cmd + `"}}`
+		var out, errb bytes.Buffer
+		if got := run(args, strings.NewReader(payload), &out, &errb); got != tc.want {
+			t.Errorf("rules %q, command %q: exit %d, want %d (stderr %q)", tc.rules, tc.cmd, got, tc.want, errb.String())
+		}
+	}
+}
+
 func TestCheckDenyEnvProtectsClaudeSettings(t *testing.T) {
 	t.Setenv("HIVE_CMD_GUARD_DENY", "")
 	args := []string{"check", "--deny-env", "HIVE_CMD_GUARD_DENY", "--protect", ".claude/settings.json"}
@@ -71,6 +91,7 @@ func TestCheckDenyEnvProtectsClaudeSettings(t *testing.T) {
 	}{
 		{"replace link", `{"tool_name":"Bash","tool_input":{"command":"rm $HOME/.claude/settings.json && printf '{}' > $HOME/.claude/settings.json"}}`, 2},
 		{"overwrite shared", `{"tool_name":"Bash","tool_input":{"command":"echo '{}' > /data/home/.claude/settings.json"}}`, 2},
+		{"remove directory", `{"tool_name":"Bash","tool_input":{"command":"rm -rf ~/.claude"}}`, 2},
 		{"edit link", `{"tool_name":"Edit","tool_input":{"file_path":"/data/home/agents/scanner/.claude/settings.json"}}`, 2},
 		{"write link", `{"tool_name":"Write","tool_input":{"file_path":"~/.claude/settings.json","content":"{}"}}`, 2},
 		{"inspect link", `{"tool_name":"Bash","tool_input":{"command":"cat ~/.claude/settings.json"}}`, 0},

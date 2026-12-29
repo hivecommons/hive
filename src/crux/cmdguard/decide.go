@@ -20,10 +20,10 @@ import (
 )
 
 const (
-	// maxCommandBytes bounds the parser; anything longer is refused.
-	maxCommandBytes = 64 * 1024
-	// maxDepth bounds nested `bash -c`, `$(...)` and wrapper recursion.
-	maxDepth = 8
+	// MaxCommandBytes bounds the parser; anything longer is refused.
+	MaxCommandBytes = 64 * 1024
+	// MaxDepth bounds nested `bash -c`, `$(...)` and wrapper recursion.
+	MaxDepth = 8
 )
 
 // Decision is the outcome of checking one command.
@@ -37,8 +37,8 @@ type Decision struct {
 // Options carries the backend-specific parts of a Guard.
 type Options struct {
 	// Protected names path markers that guard the enforcement mechanism's
-	// own files: a command that writes them, or runs a non-read command
-	// against them, is denied, while reads stay allowed. Nil (the default)
+	// own files. Non-read commands targeting them or their containing
+	// directories are denied, while reads stay allowed. Nil (the default)
 	// when the backend has no such files — the sensitive-path floor below
 	// always applies regardless.
 	Protected []string
@@ -90,10 +90,10 @@ func parseRules(deny []string) []rule {
 func refuse(r, reason string) Decision { return Decision{Denied: true, Rule: r, Reason: reason} }
 
 func (g *Guard) checkString(s string, depth int) Decision {
-	if depth > maxDepth {
+	if depth > MaxDepth {
 		return refuse("", "command nesting is too deep to inspect")
 	}
-	if len(s) > maxCommandBytes {
+	if len(s) > MaxCommandBytes {
 		return refuse("", "command is too long to inspect")
 	}
 	const sensitive = "command touches a sensitive credential or token path"
@@ -158,7 +158,7 @@ func skipPrefix(words []string) []string {
 }
 
 func (g *Guard) checkWords(words []string, depth int) Decision {
-	if depth > maxDepth {
+	if depth > MaxDepth {
 		return refuse("", "command nesting is too deep to inspect")
 	}
 	words = skipPrefix(words)

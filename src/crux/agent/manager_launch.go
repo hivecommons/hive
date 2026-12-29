@@ -193,7 +193,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	if interactiveClaude {
 		var guardEnv map[string]string
 		if launchCmdOverride == "" && guardInstalled {
-			guardEnv = map[string]string{claudeCmdGuardDenyEnv: strings.Join(claudeGuardDenyRules(agent.Config.Tools), ",")}
+			guardEnv = map[string]string{claudeCmdGuardDenyEnv: claudeGuardDenyValue(agent.Config.Tools)}
 		}
 		settings, err := claudeLaunchSettings(m.advisorEnabledFor(agent.Name), cavemanMissing, guardEnv)
 		if err != nil {
