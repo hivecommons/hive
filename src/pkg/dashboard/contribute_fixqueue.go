@@ -285,7 +285,7 @@ func fixPRLentPushInstruction(pr WSFixPR) string {
 	fmt.Fprintf(&b, "\nWork on the EXISTING PR: run \"gh pr checkout %d --repo %s\", fix the cause, and commit with your own name and sign-off. Do not run \"git push\": it will be refused. When your commits are ready, run this from the checkout:\n\n", pr.Number, pr.Repo)
 	fmt.Fprintf(&b, "    $HIVE_FIX_PUSH --pr %s#%d\n\n", pr.Repo, pr.Number)
 	b.WriteString("It adds your commits on top of the PR's branch. It cannot force-push, so never rebase, squash or amend the author's commits; when the PR needs the base branch, merge it instead. ")
-	b.WriteString("It cannot push changes under .github/workflows/, including ones a merge of the base branch brings in: if the fix needs them, stop and say so. ")
+	b.WriteString("It cannot push changes under .github/workflows/, including ones a merge of the base branch brings in. If the fix needs them, stop and report it as blocked, with a reason that begins `" + fixNeedsWorkflowsMarker + ":` and names the file and the change; the hive then lends no other key for this commit. ")
 	b.WriteString("Do not open a new PR. If the command reports a refusal, do not work around it: end the run and quote its message.\n")
 	return b.String()
 }
@@ -1822,6 +1822,10 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	// one), and the requeue budget is not spent on a run that could never
 	// have pushed.
 	refused := blocked
+	// hivecommons/hive#28151: a lent worker that says its fix needs a
+	// workflow file is returned like a refused push, and is not a report
+	// that the head needs no push.
+	needsWorkflows := h.noteLentFixNeedsWorkflows(user, taskID, lentKey, msg)
 	if lentKey != nil {
 		// The push used the hive's key: a refusal says nothing about the
 		// contributor's own token, so no push hold is booked.
@@ -1829,19 +1833,22 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	} else if !blocked {
 		refused = len(h.recordFixPushHold(c, taskID, prs, reason)) > 0
 	}
-	if !refused && relayPush != fixPushPushed {
+	if !refused && !needsWorkflows && relayPush != fixPushPushed {
 		// Before the dispatch is settled: the next hand-out can follow at once.
 		h.recordFixNoWork(c, prs, msg)
 	}
 	settled := false
-	if refused {
+	if refused || needsWorkflows {
 		sched.Return(user, taskID, fixTaskRetryBackoff)
+		if needsWorkflows {
+			h.dropUnpushableFix(user, lentKey.repo, lentKey.number)
+		}
 		settled = true
 	} else {
 		settled = sched.CompleteDispatch(user, taskID)
 	}
 	if settled {
-		if !refused {
+		if !refused && !needsWorkflows {
 			now := time.Now()
 			for _, pr := range prs {
 				h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
@@ -2441,6 +2448,9 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	// dispatch filter skips this contributor's relay for the held
 	// repositories while another relay that can push is offered them.
 	var held map[string]bool
+	// hivecommons/hive#28151: the relay's parallel and preempt fixes say
+	// "needs a workflow file" in their failure line.
+	needsWorkflows := h.noteLentFixNeedsWorkflows(user, msg.TaskID, lentKey, msg)
 	if lentKey != nil {
 		// hivecommons/hive#25022: never a push hold for a lent push; a
 		// refused one goes back without counting an attempt.
@@ -2451,7 +2461,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		held = h.recordFixPushHold(c, msg.TaskID, failedPRs, reason)
 	}
 	var requeued []fixqueue.Item
-	if blocked || quotaExhausted || len(held) > 0 {
+	if blocked || quotaExhausted || needsWorkflows || len(held) > 0 {
 		// A quota refusal returns the PRs the same way a refused push does:
 		// with the backoff, but nothing counted toward fixTaskMaxAttempts,
 		// so the PR waits for a relay whose provider still has quota
@@ -2478,6 +2488,10 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 			h.logger.Info("[contribute-ws] fix-pr task failed on the contributor's provider quota; returned without counting an attempt", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "retry_after", it.NotBefore, "reason", reason)
 			continue
 		}
+		if needsWorkflows {
+			// Returned above without counting an attempt.
+			continue
+		}
 		repo := h.canonicalRepoKey(it.Repo)
 		_, prHeld := h.contributorPushHeldLogin(user, repo, it.Number, time.Now())
 		if held[repo] || prHeld {
@@ -2495,6 +2509,9 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 			continue
 		}
 		h.logger.Info("[contribute-ws] fix-pr task failed; requeued", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "retry_after", it.NotBefore, "reason", reason)
+	}
+	if needsWorkflows {
+		h.dropUnpushableFix(user, lentKey.repo, lentKey.number)
 	}
 	h.pulseFixFailed(msg.TaskID, reason)
 	return true
