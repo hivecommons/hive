@@ -98,12 +98,13 @@
 
     // The chevron's whole vocabulary on a row that carries the one rule's
     // answer (hivecommons/hive#27691): the stage name, plus at most one of
-    // these words, or a progress count in CI, Review and on a draft. A row that needs
+    // these words, a progress count in CI, Review and on a draft, or in the
+    // Merge queue the soak left or the place in the train. A row that needs
     // nothing from the owner gives him nothing to read: no clock times, no
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -111,7 +112,7 @@
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
-      let said = '';
+      let said = '', queue = '';
       if (state.checking) said = 'checking';
       else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
@@ -129,12 +130,12 @@
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
       else if (state.stage === 'Review' && (fact === 'passed' || (o.state === 'asks' && !o.unproven))) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
-      // A queued member of a train of two or more says its place in it, the
-      // one the train's header counts by.
-      else if (state.stage === 'Merge queue' && opts.inTrain && place) said = stageTrackerOrdinal(place);
+      // A queued row says what stands between it and its merge, in the words
+      // and the order every row uses (stageTrackerSimpleWords).
+      else if (state.stage === 'Merge queue' && opts.queue) queue = opts.queue;
       // A draft stays at "PR in progress" and shows its checks' count there.
       else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
       const hover = o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
-      return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
+      return { words: queue || state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }

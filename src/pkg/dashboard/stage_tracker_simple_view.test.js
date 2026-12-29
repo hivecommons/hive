@@ -279,7 +279,28 @@ test('a queued row that carries the one rule\'s answer shows its place in the he
   assert.deepEqual(again.head, ['Merge train · one at a time · 5 PRs · #28098 re-checked before it merges · next #28126']);
   assert.deepEqual(again.rows, [[28098, 'CI · 99/106']].concat(queued.rows.slice(1)));
   // A pull request in no train keeps its words.
-  assert.deepEqual(refreshTrain(t(28098), [], stages(), [28098]).rows, [[28098, 'Merge queue']]);
+  assert.deepEqual(refreshTrain(t(28098), [], stages(), [28098]).rows, [[28098, 'Merge queue · waiting its turn']]);
+});
+
+test('a queued row that carries the one rule\'s answer says what stands before its merge, the first that applies', () => {
+  const app = load();
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const outcome = { state: 'moving', line: 'In the merge queue: it is ready', step: 'merge' };
+  const words = (fact, over) => lit(row(app, { stage: 'Merge queue', needs_decision: false, fact, outcome }, Object.assign({ stage: 80 }, over)))[0];
+  const train = { merge_train: { id: 't', position: 2, size: 5, front: 6 } }, soaking = { stage: 95, soak_remaining_seconds: 240 };
+  const batch = 'testing in batch', slot = 'waits for merge train slot';
+  // Each word alone.
+  assert.equal(words(batch), 'Merge queue · testing in batch');
+  assert.equal(words('', soaking), 'Soaking · 4m left');
+  assert.equal(words('', train), 'Merge queue · 2nd');
+  assert.equal(words(slot), 'Merge queue · waiting its turn');
+  assert.equal(words(''), 'Merge queue');
+  // Two at once: under test now, then the soak, then the place, then the wait.
+  assert.equal(words(batch, Object.assign({}, soaking, train)), 'Merge queue · testing in batch');
+  assert.equal(words('', Object.assign({}, soaking, train)), 'Soaking · 4m left');
+  assert.equal(words(slot, train), 'Merge queue · 2nd');
+  // A soak that is over says the place again.
+  assert.equal(words('', Object.assign({ }, train, { stage: 95 })), 'Merge queue · 2nd');
 });
 
 // The live report: the first member was drawn under its issue, which has no

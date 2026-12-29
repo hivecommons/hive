@@ -23,6 +23,7 @@
     const STAGE_TRACKER_SIMPLE_REVIEW = 'Review';
     const STAGE_TRACKER_SIMPLE_CLAIMED = 'Claimed';
     // Merge queue stages whose own name says more than the column's.
+    const STAGE_TRACKER_SIMPLE_SOAK = 95;
     const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
     // The fact of a pull request that is a member of the batch a merge train
     // pull request is testing now (simpleFactTestingInBatch,
@@ -160,11 +161,13 @@
     // which calls this for that one branch.
     function stageTrackerSimpleWords(state, subject, place) {
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
-      const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      const left = stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      // A soak that is over leaves the row its place, not a bare "Soaking".
+      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && !left ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       // A member of the batch a merge train pull request is testing says so,
       // until it is merging or merged (simple.fact, from items[].train_batch).
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
-      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : left;
       // A row at the merge queue says what stands between it and its merge:
       // the soak left, its place in its train, or that it waits its turn
       // (hivecommons/hive#27656).
@@ -540,7 +543,8 @@
       // refresh slot says that instead of "1st".
       const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
       const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
-        slot: stageTrackerSimpleSlotHint(subject, state, nowMs), inTrain: train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN,
+        slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
+        queue: state.stage === STAGE_TRACKER_SIMPLE_MERGE ? stageTrackerSimpleWords(state, subject, train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? train.place : 0) : '',
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
