@@ -112,7 +112,10 @@ func TestBurstAcrossItems(t *testing.T) {
 		t.Fatalf("allowed=%d held=%d", allowed, held)
 	}
 	if n := strings.Count(buf.String(), "notification burst held"); n != 1 {
-		t.Fatalf("want exactly one WARN per burst, got %d:\n%s", n, buf.String())
+		t.Fatalf("want exactly one log line per burst, got %d:\n%s", n, buf.String())
+	}
+	if strings.Contains(buf.String(), "level=WARN") {
+		t.Fatalf("a burst hold is expected pacing and must not warn (hivecommons/hive#27992):\n%s", buf.String())
 	}
 	if st := g.Snapshot(); st.Dedupe.Burst != 2 {
 		t.Fatalf("status %+v", st.Dedupe)
