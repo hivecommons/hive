@@ -1817,7 +1817,7 @@ type blockedSweepScan struct {
 
 // blockedSweepComments reads the issue's comments once: the newest
 // blocked-on marker of either form (the scanner's blocked note carries
-// one), though a relay's repeat of its worker's outside-event marker
+// one), though a repeat of a worker's wait (relayRepeatsOutsideEvent)
 // does not count, nor does an outside-event marker of an untrusted author
 // (dropUntrustedOutsideEvents), and, when recheckAfter is set, whether the unblocked
 // note for that deadline or a soak-evidence comment is already there.
