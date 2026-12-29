@@ -3387,7 +3387,7 @@ jobs:
         if: steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true'
         run: |
           go build ./... ./crux/...
-          go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... > /dev/null
+          go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... > /dev/null
 
       - name: Save warm Go build cache
         continue-on-error: true
@@ -3446,7 +3446,7 @@ jobs:
           access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RW_SECRET }}
       - name: Compile race test binaries into the remote cache
         if: steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true'
-        run: go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... > /dev/null
+        run: go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... > /dev/null
 
       - name: Remote Go build cache (write, plain)
         uses: ./.github/actions/gocacheprog

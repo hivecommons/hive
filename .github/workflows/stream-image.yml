@@ -89,10 +89,9 @@ jobs:
 
       # The auth proxy's Go tests (#28103): the Dockerfile runs them inside the
       # image build (a throwaway module), but a failure there surfaces as an
-      # opaque Docker build error, and the coverage gate only reaches the
-      # package on full runs. Run them natively with the v2-tests shard flags
-      # so this lane — the one path-filtered to src/deploy/stream — reports a
-      # failing assertion as a legible test failure.
+      # opaque Docker build error. Run them natively with the v2-tests shard
+      # flags so this lane — the one path-filtered to src/deploy/stream —
+      # reports a failing assertion as a legible test failure.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
