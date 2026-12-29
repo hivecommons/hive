@@ -8,6 +8,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/policies"
 )
 
 func testLogger() *slog.Logger {
@@ -118,6 +119,30 @@ func TestBuildKickMessages_IncludesGovernorWorkSourceRule(t *testing.T) {
 	}
 	if !strings.Contains(governorWorkSourceRule, "`gh issue view <n> --comments`") {
 		t.Errorf("governorWorkSourceRule must read issues with their comments: %q", governorWorkSourceRule)
+	}
+}
+
+// A guide kick carries both the work-source rule and the guide policy's
+// closed-issue lookup. Trajectory review reads the whole kick as the assigned
+// intent, so the rule must name that lookup as allowed (#27722).
+func TestGovernorWorkSourceRule_AllowsDuplicateLookup(t *testing.T) {
+	policy, err := policies.DefaultPolicies.ReadFile("defaults/guide-holdgated.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(policy), "`gh search issues --repo <owner/repo> --state closed") {
+		t.Fatal("guide-holdgated.md no longer asks for the closed-issue lookup")
+	}
+	msg := addGovernorWorkSourceRule("[agent:guide]\n\n" + string(policy))
+	for _, want := range []string{
+		"Do not run `gh pr list`, `gh issue list`, or `gh search` to discover work.",
+		"A keyword lookup for an existing issue or PR, open or closed, before you file one (`gh search issues --repo <owner/repo> \"<key terms>\"`",
+		"is not work discovery and is allowed unless your policy forbids `gh search`",
+		"a search without key terms is still discovery",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("guide kick must allow the duplicate lookup its policy asks for, missing %q", want)
+		}
 	}
 }
 

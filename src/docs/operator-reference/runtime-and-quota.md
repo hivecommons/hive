@@ -1117,6 +1117,11 @@ dashboard:
     closed_sweep_interval_s: 300   # list items closed since the last look and evict rows still shown; -1 disables
     waiting_push_stale_h: 4        # hours without a push on a CI / Review row before the pill's age turns muted-amber
     ci_activity_stale_m: 10        # minutes a CI snapshot may still claim a check running before the head's check runs are re-listed; -1 disables
+    freshness:                     # how old each kind of fact a row's outcome relies on may be before the row reads "checking" (#27710); -1 never marks that kind
+      open_state_m: 15             # the enumeration's reading of open state, labels and head
+      ci_state_m: 10               # the head's CI reading, while it still claims a check running
+      review_state_m: 60           # the head's review reading, while the review is still owed
+      claim_state_m: 30            # the reading behind a row's claim, while the claim is being worked
     toast_info_s: 15               # how long the tracker's result / waiting-on-you toasts stay (3-120 s); the merge banner stays twice as long
     toast_error_s: 30              # how long a failed row action's toast stays (3-120 s); editable from the Activity Monitor's ⚙ → Toasts & timing
     view: simple                   # row view a browser opens in until it picks one: simple or detailed

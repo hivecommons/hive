@@ -238,6 +238,12 @@
       return shown;
     }
 
+    // The chip that is on, '' when none: the All agents tree applies it to
+    // its ClankeR rows too (hivecommons/hive#27652).
+    function agentQueueEffectActiveFilter() {
+      return _agentQueueEffectFilter;
+    }
+
     function agentQueueEffectRenderChips(agents, clankerAgents) {
       const row = document.getElementById('oc-agent-qe-chips');
       if (row) row.innerHTML = agentQueueEffectChipsHTML(agents, clankerAgents);

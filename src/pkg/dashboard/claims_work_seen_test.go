@@ -42,8 +42,13 @@ func TestTwoWorkersWithoutAPullRequestAskTheOwner(t *testing.T) {
 	}
 }
 
-func TestPersonClaimAsksAfterTheWindow(t *testing.T) {
+// The row never asks the owner to release a person's claim: the hive ends a
+// quiet one itself (claims_person_quiet.go). Past the no-evidence window it
+// asks nothing; past the claimed stage's dwell it asks what it asks of any
+// claim, and that is not "Release it?".
+func TestPersonClaimNeverAsksToBeReleased(t *testing.T) {
 	s := newQueueServer(t, statusWith("acme/repo"))
+	upstreamOfTheOneRule(s)
 	now := time.Now()
 	row := func(age time.Duration, edit func(*StageTrackerItem)) StageTrackerItem {
 		since := now.Add(-age)
@@ -56,21 +61,27 @@ func TestPersonClaimAsksAfterTheWindow(t *testing.T) {
 		s.stageTrackerApplyConsistency(resp)
 		return resp.Items[0]
 	}
-	it := row(10*time.Hour, nil)
-	got := it.Simple
-	if !got.NeedsDecision || got.Why != "alice claimed this 10h ago with no PR. Release it?" || got.Approve != claimActionRelease || !stageTrackerOffersDecision(it.DecisionNeeded) {
-		t.Fatalf("row = %+v decision = %+v", got, it.DecisionNeeded)
-	}
-	for name, quiet := range map[string]StageTrackerItem{
-		"inside the window": row(5*time.Minute, nil),
+	const releaseAction = "claim:release"
+	for name, it := range map[string]StageTrackerItem{
+		"inside the window":    row(5*time.Minute, nil),
+		"just past the window": row(config.DefaultClaimNoEvidenceRelease+10*time.Minute, nil),
+		"long past it":         row(10*time.Hour, nil),
 		"with an open pull request": row(10*time.Hour, func(it *StageTrackerItem) {
 			it.LinkedPRs = []StageTrackerLinkedPR{{Number: 8, State: "open", Stage: 50}}
 		}),
-		"a worker's claim": row(10*time.Hour, func(it *StageTrackerItem) { it.Claimant.Kind = claimantKindClanker }),
 	} {
-		if quiet.Simple.Approve == claimActionRelease {
-			t.Errorf("%s: asked %q", name, quiet.Simple.Why)
+		got := it.Simple
+		if strings.Contains(got.Why, "Release it?") || got.Approve == releaseAction {
+			t.Errorf("%s: the row asks %q with approve %q", name, got.Why, got.Approve)
 		}
+		for _, a := range got.Actions {
+			if a.ID == releaseAction {
+				t.Errorf("%s: the row offers Release", name)
+			}
+		}
+	}
+	if it := row(config.DefaultClaimNoEvidenceRelease+10*time.Minute, nil); it.Simple.NeedsDecision {
+		t.Errorf("a person's claim just past the window asks %q; the hive releases it without asking", it.Simple.Why)
 	}
 }
 
@@ -178,6 +189,7 @@ func TestLaneAndRowAgreeOnAnActionableIssue(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newQueueServer(t, statusWith("acme/repo", map[string]any{"number": float64(1), "title": "x", "labels": tc.labels}))
+			upstreamOfTheOneRule(s)
 			_, withheld, _ := s.clankerIssueLaneItems("scanner")
 			lane := ""
 			for _, w := range withheld {

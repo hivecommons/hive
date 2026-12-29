@@ -1,0 +1,1 @@
+- A hive on Forgejo, Gitea or GitLab no longer files a fleet self-report when its forge briefly answers 502, 503 or 504; the next pass retries and the error stays in the local log, as it already did for GitHub, while other forge failures are still reported (#27657).

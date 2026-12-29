@@ -52,6 +52,11 @@ type dcoStats struct {
 	// not the PR author, not the commit's own author. No merge method
 	// repairs that shape, so it never elects one.
 	mismatchedSignoff int
+	// hiveCommits are the SHAs counted in squashUnsafeHive, oldest first;
+	// hiveCommitsFirst is true when no other non-merge commit comes before
+	// any of them (signoffAuthorCarried).
+	hiveCommits      []string
+	hiveCommitsFirst bool
 	// firstCommitAt is when the earliest commit was authored; zero when the
 	// result came from the store.
 	firstCommitAt time.Time
@@ -101,6 +106,7 @@ func dcoCommitStatsForSquashAuthor(commits []*gh.RepositoryCommit, appLogin, prA
 // (hivecommons/hive#16703); a nil isHive counts only the App bot.
 func dcoCommitStatsForHive(commits []*gh.RepositoryCommit, appLogin, prAuthor string, selfSquash bool, isHive func(login string) bool) dcoStats {
 	var stats dcoStats
+	hiveCommitAfterOther := false
 	for _, rc := range commits {
 		if rc == nil || len(rc.Parents) > 1 {
 			continue
@@ -115,7 +121,11 @@ func dcoCommitStatsForHive(commits []*gh.RepositoryCommit, appLogin, prAuthor st
 				stats.unsignedOther++
 			}
 		} else if !selfSquash && dcoCommitOwnedByHive(rc, appLogin, isHive) && !commitHasPRAuthorSignoff(rc, prAuthor) {
+			hiveCommitAfterOther = hiveCommitAfterOther || stats.total-1 > stats.squashUnsafeHive
 			stats.squashUnsafeHive++
+			if sha := rc.GetSHA(); sha != "" {
+				stats.hiveCommits = append(stats.hiveCommits, sha)
+			}
 		} else if !selfSquash && !dcoCommitOwnedByHive(rc, appLogin, isHive) && !commitHasPRAuthorSignoff(rc, prAuthor) {
 			// Signed, not the hive's, and not certified by the PR author:
 			// either the commit's own author signed it (a squash would
@@ -128,6 +138,7 @@ func dcoCommitStatsForHive(commits []*gh.RepositoryCommit, appLogin, prAuthor st
 			}
 		}
 	}
+	stats.hiveCommitsFirst = stats.squashUnsafeHive > 0 && !hiveCommitAfterOther
 	return stats
 }
 
@@ -171,8 +182,9 @@ func dcoCommitOwnedByHive(commit *gh.RepositoryCommit, appLogin string, isHive f
 // stageDCO returns the commit check for the observation's head, reading the
 // commits only when the store has no result for this head (the caller
 // caches the result, including how many unsigned commits are the App's own,
-// with Store.NoteDCO — and the sign-off attribution split with
-// Store.NoteDCOSignoff — once the record exists). A read
+// with Store.NoteDCO, the sign-off attribution split with
+// Store.NoteDCOSignoff and the hive's commits with
+// Store.NoteDCOHiveCommits, once the record exists). A read
 // failure leaves the state unknown (labels untouched, stage unchanged) and
 // is reported, never fatal.
 func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy) (dcoStats, error) {
@@ -194,12 +206,17 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 			// maintainer-fix election is not silently skipped. A self-squash
 			// head never uses that split, so it needs no re-read.
 			other, mismatched, signoffCached := rec.DCOSignoffFor(obs.HeadSHA)
+			// A record that counted hive commits before their SHAs were kept
+			// (hivecommons/hive#27633) is read again once too.
+			hiveCommits, hiveFirst, hiveCommitsCached := rec.DCOHiveCommitsFor(obs.HeadSHA)
+			signoffCached = signoffCached && (rec.DCOSquashUnsafeHive == 0 || hiveCommitsCached)
 			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) && (signoffCached || selfSquash) {
 				unsafe := rec.DCOSquashUnsafeHive
 				if selfSquash {
 					unsafe, other, mismatched = 0, 0, 0
+					hiveCommits, hiveFirst = nil, false
 				}
-				return dcoStats{total: t, unsigned: u, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe, squashUnsafeOther: other, mismatchedSignoff: mismatched}, nil
+				return dcoStats{total: t, unsigned: u, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe, squashUnsafeOther: other, mismatchedSignoff: mismatched, hiveCommits: hiveCommits, hiveCommitsFirst: hiveFirst}, nil
 			}
 		}
 	}
@@ -477,6 +494,37 @@ func signoffResetCommand(total int) string {
 	return fmt.Sprintf("git rebase --exec 'git commit --amend --no-edit --reset-author -s' HEAD~%d && git push --force-with-lease", total)
 }
 
+// hiveCommitListMax caps how many commits a sign-off note names.
+const hiveCommitListMax = 10
+
+// hiveCommitList names commits as short SHAs in backticks, or "" for none.
+func hiveCommitList(commits []string) string {
+	var names []string
+	for _, sha := range commits[:min(len(commits), hiveCommitListMax)] {
+		names = append(names, "`"+shortSHA(sha)+"`")
+	}
+	list := strings.Join(names, ", ")
+	if more := len(commits) - hiveCommitListMax; more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return list
+}
+
+// resignHiveCommitCommand makes the checked-out commit the author's own:
+// authored and signed off by them, with a bot's sign-off on it turned into
+// credit. A person's sign-off is their own DCO certification and stays.
+const resignHiveCommitCommand = `git log -1 --format=%B | sed '/\[bot\]/s/^Signed-off-by:/Co-authored-by:/' | git commit --amend --reset-author -s -F -`
+
+// signoffResignSteps is signoffResetCommand for known commits: it rewrites
+// only the hive's, so the rest of the branch keeps its authorship.
+func signoffResignSteps(commits []string, total int) string {
+	if total <= 1 {
+		return "run `" + resignHiveCommitCommand + " && git push --force-with-lease`"
+	}
+	return fmt.Sprintf("run `git rebase -i %s^`, change `pick` to `edit` for %s, run `%s && git rebase --continue` at each stop, then `git push --force-with-lease`",
+		shortSHA(commits[0]), hiveCommitList(commits), resignHiveCommitCommand)
+}
+
 // signoffAttributionAsk is the review ask rendered for
 // LaneReasonHiveSignoffAttribution: the commits are signed, but as the hive
 // App, so a squash merge would misattribute them and the attribution gate
@@ -489,6 +537,10 @@ func signoffAttributionAsk(d stageDetail) string {
 	plural, pronoun := "s are", "them"
 	if n == 1 {
 		plural, pronoun = " is", "it"
+	}
+	if commits := d.DCOHiveCommits; len(commits) > 0 {
+		return fmt.Sprintf("%d commit%s signed off by a hive agent, not by you (%s), so a squash merge would misattribute %s: make %s yours and keep the agent as `Co-authored-by`. Set `git config user.email` to your own address, then %s",
+			n, plural, hiveCommitList(commits), pronoun, pronoun, signoffResignSteps(commits, max(d.DCOTotal, n)))
 	}
 	return fmt.Sprintf("%d commit%s signed off by a hive agent, not by you, so a squash merge would misattribute %s: set `git config user.email` to your own address, then run `%s`",
 		n, plural, pronoun, signoffResetCommand(max(d.DCOTotal, n)))

@@ -15166,6 +15166,64 @@ function isPersonBlockedReason(reason) {
   return !!reason && BLOCKED_ON_PERSON_RE.test(reason) && !BLOCKED_ON_ITEM_RE.test(reason);
 }
 
+// HIVE_STEP_* (hivecommons/hive#27719): a blocked verdict whose content is
+// "X needs to be done and I am not allowed to do it", where X is one of the
+// hive's own automatic steps — re-running a failed, cancelled or timed-out CI
+// job, updating the branch from its base, opening the pull request for a
+// pushed branch, re-offering the issue to a worker that has the permission —
+// is not a person's to answer: the hive has the permission the worker's
+// session lacks, and its blocked sweep takes the step itself on the issue's
+// covering pull request and lifts the block with a note. Such a reason stays
+// on the `blocked` + owner-action-marker path (the sweep reads the step from
+// the reason, and from the `<!-- hive:request step=… -->` marker the prompt
+// asks the worker to leave) instead of the needs-human one. Keep the
+// phrasings and the person-only refusals in sync with blocker.HiveStepFor in
+// src/pkg/blocker/step_request.go.
+const HIVE_STEP_REQUEST_RE = /<!--\s*hive:request\s+step=(?:rerun-ci|rebase|open-pr-from-branch|redispatch)\b/;
+const HIVE_STEP_ANY_REQUEST_RE = /<!--\s*hive:request\s+step=[a-z-]+[^>]*?-->/g;
+const HIVE_STEP_PERSON_ONLY_RE = new RegExp([
+  String.raw`\bsecrets?\b`, String.raw`\bcertificates?\b`, String.raw`\bcredentials?\b`, String.raw`\btoken\b`,
+  String.raw`\bapi key\b`, String.raw`\bpassword\b`, String.raw`\breal call\b`, String.raw`\bsign(?:ing)? in\b`,
+  String.raw`\bsubmit\w* (?:it )?to\b`, String.raw`\bapprove the (?:workflow )?run\b`, String.raw`\ballow (?:the )?(?:workflow )?run\b`,
+  String.raw`\bdecid(?:e|es|ing)\b`, String.raw`\bdecisions?\b`,
+].join('|'), 'i');
+// The step must be the whole ask: a reason that only mentions one ("I rebased;
+// a maintainer must review the OWNERS change") is still a person's.
+const HIVE_STEP_WHO = String.raw`(?:(?:(?:a|an|the|some) )?(?:maintainer|person|owner|human|hive|someone|somebody) (?:must|has to|needs to|should) |please )?`;
+const HIVE_STEP_RUN = String.raw`(?:(?:the|failed|failing|cancelled|canceled|timed-out|live) )*(?:ci|checks?|jobs?|workflows?(?: runs?)?|pipelines?|builds?)`;
+const HIVE_STEP_NEEDS = String.raw`(?:must|needs? to|has to|have to|should) be `;
+const HIVE_STEP_HEAD = String.raw`(?:the |this )?(?:branch|pull request|head)`;
+const HIVE_STEP_BASE = String.raw`(?:from|with|onto|on) (?:its |the )?base(?: branch)?`;
+const HIVE_STEP_BEFORE = String.raw`(?:${HIVE_STEP_RUN} (?:failed|timed out|was cancelled|was canceled)(?: once)?[;:,.] (?:and )?|the hive claim is not live[;:,.] )?`;
+const HIVE_STEP_AFTER = String.raw`(?: on (?:github|the pull request|this pull request|#\d+))?` +
+  String.raw`(?:,? (?:and|but) (?:i|my session|this session) (?:may not|cannot|can't|could not|am not allowed to|is not allowed to) (?:push|do it|do that|re-?run it|re-?run them|rebase it))?[.!]?`;
+const HIVE_STEP_ASK_RE = new RegExp(`^${HIVE_STEP_BEFORE}(?:${[
+  // rerun-ci
+  String.raw`${HIVE_STEP_WHO}re-?(?:run|start|trigger|kick) ${HIVE_STEP_RUN}`,
+  String.raw`${HIVE_STEP_RUN} ${HIVE_STEP_NEEDS}re-?(?:run|started|triggered|kicked)`,
+  String.raw`(?:${HIVE_STEP_RUN} )?needs? a re-?run`,
+  String.raw`(?:${HIVE_STEP_WHO}(?:post|comment) )?/retest`,
+  // rebase
+  String.raw`${HIVE_STEP_WHO}rebase ${HIVE_STEP_HEAD}(?: ${HIVE_STEP_BASE})?`,
+  String.raw`${HIVE_STEP_HEAD} ${HIVE_STEP_NEEDS}(?:rebased(?: ${HIVE_STEP_BASE})?|updated ${HIVE_STEP_BASE})`,
+  String.raw`${HIVE_STEP_WHO}update (?:${HIVE_STEP_HEAD} )?${HIVE_STEP_BASE}`,
+  String.raw`${HIVE_STEP_WHO}merge (?:the )?base (?:branch )?in`,
+  // open-pr-from-branch
+  String.raw`${HIVE_STEP_WHO}(?:open|create) (?:the|a) pull request (?:from|for) (?:the|my) (?:pushed )?branch`,
+  String.raw`(?:the|my) branch (?:is|was) pushed,? (?:and|but) (?:i )?(?:cannot|could not|may not) open (?:the|a) pull request`,
+].join('|')})${HIVE_STEP_AFTER}$`, 'i');
+
+// isHiveStepBlockedReason says whether a blocked verdict's reason asks for one
+// of the hive's own automatic steps and nothing else. A reason that names a
+// person-only thing (a secret, a certificate, a decision, a held first run's
+// approval) is never a step, even with a hive:request marker in it.
+function isHiveStepBlockedReason(reason) {
+  reason = String(reason || '').trim();
+  if (!reason) return false;
+  if (HIVE_STEP_PERSON_ONLY_RE.test(reason.replace(HIVE_STEP_ANY_REQUEST_RE, ' '))) return false;
+  return HIVE_STEP_REQUEST_RE.test(reason) || HIVE_STEP_ASK_RE.test(reason.split(/\s+/).join(' '));
+}
+
 // ENVIRONMENT_FAILURE_REASON_PATTERNS (hivecommons/hive#14832): a verdict whose
 // reason says the agent's OWN runtime cannot run commands at all. On Ubuntu's
 // AppArmor user-namespace restriction, Claude's native sandbox started, then
@@ -16793,10 +16851,7 @@ const PR_REVIEW_EVERY_N = 5;
 // unreviewed.
 //
 // prsShippedSinceReview counts PRs this relay actually opened since the last
-// review cycle. It is the precondition, and it is what makes suggestion 4 of
-// the report ("skip the cycle when there is nothing to review") fall out for
-// free rather than needing another API call: a cycle now runs only when we know
-// from our own records that at least one PR exists to be reviewed.
+// review cycle. Only then do we check the status of our PRs for follow-up.
 //
 // Deliberately a COUNT, not a latch on the last completion: a PR shipped on
 // completion 3 is still worth reviewing when completion 5 is the one that
@@ -16805,10 +16860,77 @@ const PR_REVIEW_EVERY_N = 5;
 // starving it — the next multiple of PR_REVIEW_EVERY_N picks it up.
 let prsShippedSinceReview = 0;
 // The repos those PRs went to, most recent last. Used for the operator log line
-// and to give the synthetic task an honest `repo` field; the REVIEW itself is
-// account-scoped, because "which of my PRs have comments" is not a repo-scoped
-// question and scoping it to one repo is the bug.
+// and the synthetic task's `repo` field. Review spans all authorized repos.
 let reposShippedSinceReview = [];
+
+// #27812: a pane URL, even one confirmed by author and creation time, can
+// belong to a sibling relay. Keep the hub's best-effort task report separate
+// from the successful gh pr create results that authorize local review.
+const relayOpenedPRs = new Set();
+const reviewRecordDir = process.env.HIVE_RELAY_PR_DIR;
+let reviewRecordTask = null;
+
+function startReviewRecord(task) {
+  reviewRecordTask = null;
+  if (!reviewRecordDir || task.forge === 'forgejo' || task.kind === FIX_PR_KIND) return;
+  const file = path.join(reviewRecordDir, 'opened');
+  const temp = `${file}.${randomUUID()}`;
+  try {
+    // Replace, rather than truncate, so a late create from a revoked task
+    // cannot write into the next task's file through its already-open fd.
+    fs.writeFileSync(temp, '', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+    reviewRecordTask = task;
+  } catch (e) {
+    try { fs.unlinkSync(temp); } catch (_) {}
+    console.warn(`Cannot record PRs for local review: ${e.message}`);
+  }
+}
+
+function takeReviewRecord(task) {
+  if (task !== reviewRecordTask) return [];
+  reviewRecordTask = null;
+  const file = path.join(reviewRecordDir, 'opened');
+  try {
+    const urls = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.unlinkSync(file);
+    const prefix = `https://github.com/${task.repo}/pull/`;
+    const matching = urls.filter(url => url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length)));
+    return [...new Set(matching)];
+  } catch (e) {
+    console.warn(`Cannot read PRs for local review: ${e.message}`);
+    return [];
+  }
+}
+
+// Limit the history in the prompt to PRs still worth following up on. A
+// partial listing or a failed read says nothing about a missing PR. Only
+// remove explicit closures, and never import URLs from the account listing.
+function pruneReviewPRs(openedPRs, authorized, login) {
+  const author = (login || '').trim() || '@me';
+  if (!isSafeAuthorLogin(author)) return;
+  const repos = new Set();
+  for (const url of openedPRs) {
+    const repo = url.split('/').slice(3, 5).join('/');
+    if (authorized.has(repo) && isSafeRepoName(repo)) repos.add(repo);
+  }
+  // Bound the whole refresh even when a session spans many repositories.
+  const deadline = Date.now() + 5000;
+  for (const repo of repos) {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) break;
+    try {
+      const raw = execFileSync('gh', ['pr', 'list', '--repo', repo, '--author', author,
+        '--state', 'all', '--limit', '100', '--json', 'url,state'],
+        { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+      for (const pr of JSON.parse(raw)) {
+        if (pr.state === 'MERGED' || pr.state === 'CLOSED') openedPRs.delete(pr.url);
+      }
+    } catch (_) {
+      // Keep the last known scope for the next round.
+    }
+  }
+}
 
 // authorizedRepos is the AUTHORIZATION BOUNDARY for the review cycle (#6908):
 // every repository a hub in this session actually dispatched work for. Unlike
@@ -16911,7 +17033,7 @@ function recordAuthorizedRepo(repo) {
 // Returns '' when no repo is authorized yet, which the caller treats as "do not
 // run a review". An empty scope must mean review NOTHING; falling back to the
 // account is the bug.
-function buildReviewPrompt(shippedRepos, authorized, login) {
+function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = null) {
   // Defense in depth (#6938): recordAuthorizedRepo already refuses malformed
   // names, but this function renders whatever set it is HANDED into command
   // lines the prompt tells the agent to run verbatim — so re-prove the shape
@@ -16950,10 +17072,21 @@ function buildReviewPrompt(shippedRepos, authorized, login) {
   const commands = ordered
     .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
+  const ownPRs = Array.from(openedPRs || []).filter(url =>
+    scope.some(repo => {
+      const prefix = `https://github.com/${repo}/pull/`;
+      return url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length));
+    }));
+  if (openedPRs && !ownPRs.length) return '';
+  const ownScope = ownPRs.length
+    ? `Work only on the pull requests this relay opened: ${ownPRs.join(' ')}. ` +
+      'Other relays can run on the same account and look after their own, so do not comment on, push to or wait for any other PR in that list. '
+    : '';
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
     'for base drift first, then review comments. Start by listing them with:\n' +
-    commands + '\n' +
+    commands + '\n' + ownScope +
+    'After a push, do not wait for CI: the hive hands out a failed check as a new task. ' +
     'Those repositories are the whole scope of this task. Within them you may run whatever gh and git ' +
     'commands the follow-up needs on your own PRs — for example `gh pr view <n> --repo <repo> --comments`, ' +
     '`gh pr view <n> --repo <repo> --json mergeable,mergeStateStatus`, `gh pr checks <n> --repo <repo>`, ' +
@@ -17305,7 +17438,7 @@ function markIssueBlocked(task, reason) {
     console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict describes this contributor's own tooling (${String(reason).trim().slice(0, 160)}) — not applying the '${BLOCKED_WORKFLOW_LABEL}' label; the hub re-offers the issue on the short cooldown (hivecommons/hive#11775)`);
     return;
   }
-  if (isPersonBlockedReason(reason)) {
+  if (isPersonBlockedReason(reason) && !isHiveStepBlockedReason(reason)) {
     if (task && task.kind === 'issue') {
       console.log(`Task ${task && task.task_id ? task.task_id : '(unknown)'}: blocked verdict waits on a person (${String(reason).trim().slice(0, 160)}) — applying '${NEEDS_HUMAN_LABEL}' instead of '${BLOCKED_WORKFLOW_LABEL}' so it is that person's turn (hivecommons/hive#12376)`);
       markIssueLabel(task, reason, NEEDS_HUMAN_LABEL, 'Waiting on a person (an admin, maintainer or operator) to act; not contributor work until a human clears the label', 'blocked');
@@ -17599,6 +17732,10 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // pane is one it was READING, and counting it would let each cycle re-arm
   // the next off its own output — a review loop with no new work behind it.
   const completedWasReviewCycle = isLocalOnlyTask(currentTask);
+  const completedWasFix = currentTask.kind === FIX_PR_KIND;
+  const openedPRs = completedRepo && !completedWasReviewCycle && !completedWasFix
+    ? takeReviewRecord(currentTask)
+    : [];
   // #7779: nothing queued for the task that just ended may outlive it. (A task
   // completes only after its prompt was delivered, so this is normally empty;
   // the review-cycle prompt queued below is for the NEXT task and is unaffected.)
@@ -17616,9 +17753,11 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // the review cycle exists to follow up on. A completion is not a PR: the
   // counter used to conflate the two, so five consecutive no_work_needed
   // verdicts scheduled a review of a repo with nothing in it.
-  if (prURL && completedRepo && !completedWasReviewCycle) {
-    prsShippedSinceReview++;
-    if (completedRepo && !reposShippedSinceReview.includes(completedRepo)) {
+  // A fix task's PR is not counted either: another relay may have opened it.
+  if (openedPRs.length) {
+    for (const url of openedPRs) relayOpenedPRs.add(url);
+    prsShippedSinceReview += openedPRs.length;
+    if (!reposShippedSinceReview.includes(completedRepo)) {
       reposShippedSinceReview.push(completedRepo);
     }
   }
@@ -17630,8 +17769,15 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   const reviewHeld = reviewDue && (relayDrained || shuttingDown || hubs.some(hubIntakeStopped) ||
     quotaHoldActive() || loginHoldActive() ||
     !evaluateContributorQuota(null, readContributorQuotaReading(), { baseReserveOnly: true }).admit);
-  const reviewPrompt = reviewDue && !reviewHeld
-    ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN)
+  if (reviewDue && !reviewHeld) {
+    pruneReviewPRs(relayOpenedPRs, authorizedRepos, CONTRIBUTOR_LOGIN);
+    if (!relayOpenedPRs.size) {
+      prsShippedSinceReview = 0;
+      reposShippedSinceReview = [];
+    }
+  }
+  const reviewPrompt = reviewDue && !reviewHeld && relayOpenedPRs.size
+    ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN, relayOpenedPRs)
     : '';
   if (reviewPrompt) {
     const shippedRepos = reposShippedSinceReview.slice();
@@ -17657,6 +17803,8 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       // needs to know which of these states they are in.
       const reason = reviewHeld
         ? 'this relay takes no new work now (drain, intake stop, quota or login hold), so its PRs wait for the next cycle'
+        : reviewDue && !relayOpenedPRs.size
+        ? 'all of this relay’s PRs are closed or merged'
         : prsShippedSinceReview > 0
         ? `no hub has assigned work for any repository in this session, so there is no authorized scope to review (#6908)`
         : `no PRs shipped since the last review, so there is nothing new to follow up on (#6664)`;
@@ -19456,6 +19604,7 @@ function handleMessage(data, hub) {
         failCurrentTask('Cannot update contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
         break;
       }
+      if (CONTRIBUTOR_MODE !== MODE_HEADLESS) startReviewRecord(msg);
       currentTaskStartedAt = new Date().toISOString();
       // #6908: assignment is where a hub grants authority over a repo, so this
       // is where the review cycle's scope is earned. Recorded before anything
@@ -20606,6 +20755,7 @@ if (CHECK_ADMISSION) {
     isAlreadyDoneNoWork,
     isToolingFailureBlockedReason,
     isPersonBlockedReason,
+    isHiveStepBlockedReason,
     NEEDS_HUMAN_LABEL,
     isEnvironmentFailureReason,
     ENVIRONMENT_FAILURE_REASON_PATTERNS,

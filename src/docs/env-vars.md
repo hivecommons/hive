@@ -581,9 +581,10 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 
 | Variable | Required | Default | Purpose |
 |---|---:|---|---|
-| `HIVE_MEETINGS_ENABLED` | No | `meetings.enabled` (off) | Turns meetings on: hive starts the Quorum child and can join live meetings. Accepts `1/true/yes/on` and `0/false/no/off`. |
+| `HIVE_MEETINGS_ENABLED` | No | `meetings.enabled` (off) | Turns meetings on: hive starts Quorum (a child process by default, its own pod with `meetings.quorum.mode: pod`) and can join live meetings. Accepts `1/true/yes/on` and `0/false/no/off`. |
 | `HIVE_MEETINGS_QUORUM_BINARY` | No | `/usr/local/lib/quorum/quorum.mjs` | Quorum bundle (run through `node` when it ends in `.mjs` or `.js`) or executable. Overrides `meetings.quorum.binary`. |
 | `HIVE_MEETINGS_QUORUM_LISTEN` | No | `127.0.0.1:8765` | Loopback address Quorum listens on (passed as `QUORUM_LISTEN`). Non-loopback values are rejected. |
+| `HIVE_MEETINGS_QUORUM_MODE` | No | `child` | `child` runs Quorum in the hive container; `pod` runs it as its own Job on a Kubernetes spoke whose agents all run as sandbox Jobs (gated; see [meetings.md](meetings.md#quorum-in-its-own-pod)). Overrides `meetings.quorum.mode`. |
 | `HIVE_MEETINGS_VEXA_URL` | Yes for Meet, Teams and Zoom | none | Vexa gateway base URL (passed as `QUORUM_VEXA_URL`). Overrides `meetings.vexa.url`. |
 | `HIVE_MEETINGS_VEXA_API_KEY` | No | none | Vexa tenant key. Secret. Wins over the keystore-sealed secret file; prefer the file, which the dashboard writes. |
 | `HIVE_MEETINGS_VEXA_API_KEY_FILE` | No | `/data/secrets/meetings_vexa_api_key` | Keystore-sealed secret file holding the Vexa tenant key. Overrides `meetings.vexa.api_key_file`. |
@@ -592,11 +593,11 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_TRANSCRIBE_URL` | No | none | Shared transcription service for Discord audio (passed as `QUORUM_TRANSCRIBE_URL`). Overrides `meetings.transcribe_url`. In-cluster: `http://vexa-transcription.meetings.svc.cluster.local:8000`. |
 | `HIVE_MEETINGS_TRANSCRIBE_TOKEN` | No | none | Transcription service token. Secret. Wins over the secret file. Hive passes it to Quorum as `QUORUM_TRANSCRIBE_TOKEN_FILE`; without it Discord audio is not transcribed. |
 | `HIVE_MEETINGS_TRANSCRIBE_TOKEN_FILE` | No | `/data/secrets/meetings_transcribe_token` | Keystore-sealed secret file holding the transcription service token. Overrides `meetings.transcribe_token_file`. |
-| `HIVE_MEETINGS_TRANSCRIBE_MODEL` | No | none | Model the transcription service is asked to use (passed as `QUORUM_TRANSCRIBE_MODEL`), for an OpenAI-compatible `meetings.transcribe_url` gateway in front of a local model. Overrides `meetings.transcribe_model`; empty keeps Quorum's own default. Read by Quorum releases after v0.7.5. |
+| `HIVE_MEETINGS_TRANSCRIBE_MODEL` | No | none | Model the transcription service is asked to use (passed as `QUORUM_TRANSCRIBE_MODEL`), for an OpenAI-compatible `meetings.transcribe_url` gateway in front of a local model. Overrides `meetings.transcribe_model`; empty keeps Quorum's own default. Read by Quorum v0.8.0 and later, which the hive image bundles. |
 | `HIVE_MEETINGS_TTS_URL` | No | none | Text-to-speech service Quorum speaks Discord replies with (passed as `QUORUM_TTS_URL`). Overrides `meetings.tts_url`. In-cluster on hive-oke: `http://vexa-tts.meetings.svc.cluster.local:8880`. |
 | `HIVE_MEETINGS_TTS_TOKEN` | No | none | TTS service token. Secret. Wins over the secret file. Hive passes it to Quorum as `QUORUM_TTS_TOKEN_FILE`, with `QUORUM_TTS_VOICE` set to the persona's voice; without it Discord replies stay in chat. On hive-oke, copied by the operator from Secret `vexa-tts` in namespace `meetings`. |
 | `HIVE_MEETINGS_TTS_TOKEN_FILE` | No | `/data/secrets/meetings_tts_token` | Keystore-sealed secret file holding the TTS service token. Overrides `meetings.tts_token_file`. |
-| `HIVE_MEETINGS_TTS_MODEL` | No | none | Model the text-to-speech service is asked to use (passed as `QUORUM_TTS_MODEL`). Overrides `meetings.tts_model`; empty keeps Quorum's own default. Read by Quorum releases after v0.7.5. |
+| `HIVE_MEETINGS_TTS_MODEL` | No | none | Model the text-to-speech service is asked to use (passed as `QUORUM_TTS_MODEL`). Overrides `meetings.tts_model`; empty keeps Quorum's own default. Read by Quorum v0.8.0 and later, which the hive image bundles. |
 | `HIVE_MEETINGS_DOCS_KAPA_SITE_ID` | No | none | kapa.ai workspace (project) id whose docs answer the persona's documentation questions about the project. Overrides `meetings.docs_kapa.site_id`; with no site id the docs source is off. |
 | `HIVE_MEETINGS_DOCS_KAPA_INTEGRATION_ID` | No | none | kapa.ai HTTP API integration id the persona's questions are attributed to. Overrides `meetings.docs_kapa.integration_id`; empty sends none. |
 | `HIVE_MEETINGS_DOCS_KAPA_URL` | No | `https://api.kapa.ai` | Docs API base URL; any endpoint speaking the same chat request and answer works. Overrides `meetings.docs_kapa.url`. |

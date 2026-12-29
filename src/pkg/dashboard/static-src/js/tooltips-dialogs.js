@@ -175,7 +175,12 @@
     document.addEventListener('focusin', (e) => configTooltipFocusIn(e.target));
     document.addEventListener('focusout', (e) => configTooltipFocusOut(e.target, e.relatedTarget));
     document.addEventListener('click', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target)) hideConfigTooltip(); });
-    window.addEventListener('scroll', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target)) hideConfigTooltip(); }, true);
+    // The Activity Monitor's view pin scrolls its box to keep the rows where
+    // they are when the list changes (tracker-view-pin.js): the row, and a
+    // tooltip or history list open on it, did not move, so that scroll is
+    // not a reason to close.
+    const configTooltipPinScroll = () => typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling();
+    window.addEventListener('scroll', (e) => { if (configTooltipIsOpen() && !configTooltipOwns(e.target) && !configTooltipPinScroll()) hideConfigTooltip(); }, true);
     window.addEventListener('resize', () => { if (configTooltipIsOpen()) hideConfigTooltip(); });
 
     // ── Event delegation for actions with user-controlled data ──
@@ -263,6 +268,7 @@
         case 'ocRemoveSidebarGroup': ocRemoveSidebarGroup(el.dataset.group); break;
         case 'ocToggleSidebarGroup': ocToggleSidebarGroup(el); break;
         case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;
+        case 'ocToggleAgentTreeNode': ocToggleAgentTreeNode(el); break;
         case 'ocClankerAuthorize': ocClankerAuthorize(el); break;
         case 'ocClankerBlock': ocClankerBlock(el); break;
         case 'switchConfigTab': switchConfigTab(el.dataset.tab || el.dataset.arg0); break;
@@ -478,7 +484,9 @@
         overlay.remove();
         if (trigger && trigger !== document.body && typeof trigger.focus === 'function' &&
             (typeof document.contains !== 'function' || document.contains(trigger))) {
-          try { trigger.focus(); } catch (e) { /* focus is a courtesy, never a failure */ }
+          trigger._focusKeep = true; // the reader is where they are: do not go back to it
+          try { trigger.focus({ preventScroll: true }); } catch (e) { /* focus is a courtesy, never a failure */ }
+          trigger._focusKeep = false;
         }
         resolve(val);
       };
@@ -509,8 +517,8 @@
         if (!nodes.length) return;
         const first = nodes[0];
         const last = nodes[nodes.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
       };
       overlay.addEventListener('click', (e) => { if (e.target === overlay) close(cancelValue); });
       if (okButton) okButton.addEventListener('click', () => submit(close));
@@ -520,7 +528,7 @@
       // A destructive dialog starts on Cancel, not on the red button, so a
       // stray Enter immediately after it opens cancels instead of deleting.
       const initial = overlay.querySelector('[data-initial-focus]') || (danger ? cancelButton : okButton) || okButton || cancelButton;
-      if (initial) setTimeout(() => { initial.focus(); if (initial.select) initial.select(); }, 0);
+      if (initial) setTimeout(() => { initial.focus({ preventScroll: true }); if (initial.select) initial.select(); }, 0);
       return close;
     }
     // cfg.check = { label } adds a checkbox under the body (a "don't show this
@@ -599,7 +607,7 @@
             const verdict = cfg.validate(value);
             if (verdict === false || typeof verdict === 'string') {
               if (err) err.textContent = typeof verdict === 'string' ? verdict : 'Please enter a valid value.';
-              if (input) input.focus();
+              if (input) input.focus({ preventScroll: true });
               return;
             }
           }
@@ -665,7 +673,7 @@
         setTimeout(function() { if (current()) statusEl.textContent = msg; }, 0);
       };
       const manualCopy = function(msg) {
-        textEl.focus();
+        textEl.focus({ preventScroll: true });
         hiveSelectAllText(textEl);
         show(msg);
         return false;

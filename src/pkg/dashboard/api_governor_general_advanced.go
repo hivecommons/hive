@@ -57,6 +57,7 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
 	}
+	noteUnknownSettingsFields(r, raw, &body)
 	// A chat card Apply carries X-Hive-Chat-Proposal and is checked against
 	// its stored proposal (governor.explain_mode only); without the header
 	// this is a normal save.

@@ -22,6 +22,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func boolPtr(v bool) *bool { return &v }
@@ -914,5 +915,114 @@ func TestSelfSatisfyPassStage050OptIn(t *testing.T) {
 				t.Fatalf("audit events = %+v, want one naming head7 at %s", *events, review)
 			}
 		})
+	}
+}
+
+// While a train pull request is open on a base, a label from this pass would
+// have Tide merge a pull request on that base and void the train
+// (hivecommons/hive#27654). The pass labels nothing there: not a member, not
+// a pull request waiting behind the train, not the train pull request itself.
+// Once the train is gone it labels as before.
+func TestSelfSatisfyPassWaitsForOpenTrainPullRequest(t *testing.T) {
+	const (
+		base        = "v5"
+		member      = 7
+		bystander   = 8
+		trainNumber = 90
+	)
+	specs := []selfSatisfyPRSpec{
+		{Number: member, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base},
+		{Number: bystander, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base},
+		{Number: trainNumber, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base},
+	}
+	engine, transport, _, _ := newSelfSatisfyEngine(t, specs, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: len(specs)})
+	key := trainPRSessionKey("acme", "widget", base)
+	engine.trainPRSetSession(key, &trainPRSession{Number: trainNumber, Base: base, Members: []trainPRMemberRef{{PR: member, Head: "head7"}}})
+
+	if got, want := engine.trainPRBaseHoldReason("acme", "widget", base), "train-pr:open#90"; got != want {
+		t.Fatalf("hold reason = %q, want %q", got, want)
+	}
+	if got := engine.trainPRBaseHoldReason("acme", "widget", "other"); got != "" {
+		t.Fatalf("hold reason on a base with no train = %q, want none", got)
+	}
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if result.Applied != 0 || result.Skipped != len(specs) {
+		t.Fatalf("applied = %d, skipped = %d while the train is open, want 0 and %d", result.Applied, result.Skipped, len(specs))
+	}
+	transport.mu.Lock()
+	writes := len(transport.calls)
+	transport.mu.Unlock()
+	if writes != 0 {
+		t.Fatalf("label writes while the train is open = %d, want none", writes)
+	}
+
+	engine.trainPRClearSession(key)
+	result, err = engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error after the train = %v", err)
+	}
+	if result.Applied != len(specs) {
+		t.Fatalf("applied after the train = %d, want %d", result.Applied, len(specs))
+	}
+}
+
+// A pull request in line for a merge train (it wears the hive's hold label,
+// on a base the hive lands with trains) is not handed to Tide
+// (hivecommons/hive#27720). One the hive did not put in line keeps the pass,
+// on the same base, and so does a labelled one once trains are off.
+func TestSelfSatisfyPassLeavesAPullRequestInLineForATrainAlone(t *testing.T) {
+	const base = "v5"
+	inLine := selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage, hgithub.TrainTideHoldLabel}, Mergeable: "clean", BaseRef: base, BaseBranch: base}
+	other := selfSatisfyPRSpec{Number: 8, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base}
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{inLine, other}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	engine.trainPullRequestPolicy = func() TrainPullRequestPolicy {
+		return TrainPullRequestPolicy{Enabled: true, Repos: map[string]bool{"acme/widget": true}}
+	}
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	transport.mu.Lock()
+	calls := append([]selfSatisfyLabelCall(nil), transport.calls...)
+	transport.mu.Unlock()
+	if result.Applied != 1 || len(calls) != 1 || calls[0].Number != 8 {
+		t.Fatalf("applied = %d, label writes = %+v, want only #8, which is not in line for a train", result.Applied, calls)
+	}
+	engine.trainPullRequestPolicy = nil
+	result, err = engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error with trains off = %v", err)
+	}
+	if result.Applied != 1 {
+		t.Fatalf("applied with trains off = %d, want #7 labelled now", result.Applied)
+	}
+}
+
+// An ADOPTERS change the pass leaves to a person is recorded as that merge
+// kind for its head, only where Tide gates the merge (hivecommons/hive#27747).
+func TestSelfSatisfyPassRecordsTheAdoptersMergeKind(t *testing.T) {
+	for _, noTide := range []bool{false, true} {
+		engine, _, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+			Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
+			Files: []string{"ADOPTERS.md"}, NoTide: noTide,
+		}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+		store := stagelabels.NewStore("", nil)
+		key := stagelabels.Key("acme/widget", 7)
+		store.Observe(key, stagelabels.AwaitingMergeAdmission, "")
+		engine.stageStore = store
+		if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+			t.Fatalf("pass error = %v", err)
+		}
+		want := "adopters-file"
+		if noTide {
+			want = ""
+		}
+		rec, _ := store.Get(key)
+		if got := rec.MergeKindFor("head7"); got != want {
+			t.Fatalf("noTide=%v: merge kind = %q, want %q", noTide, got, want)
+		}
 	}
 }

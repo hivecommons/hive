@@ -176,13 +176,13 @@ func (featureSettingsOp) InputSchema() map[string]any {
 	props["speckitEnabled"] = map[string]any{"type": "boolean", "description": "runs.speckit.enabled: install the Spec Kit stage observer when runsEngine is speckit. Default false; enabling it also turns on governor.work_source.run_stages."}
 	props["speckitBinary"] = map[string]any{"type": "string", "description": "runs.speckit.binary: the specify executable. Blank resolves specify through PATH."}
 	props["speckitPollIntervalS"] = map[string]any{"type": "integer", "minimum": 1, "description": "runs.speckit.poll_interval_s: seconds between status calls per active Spec Kit stage. Must be at least 1."}
-	props["sharedCiRerunEnabled"] = map[string]any{"type": "boolean", "description": "shared_ci_rerun.enabled: re-run the failed jobs of PRs a [shared-ci] incident held red once it is over (default true; needs Actions write on the App, which is optional)."}
+	props["sharedCiRerunEnabled"] = map[string]any{"type": "boolean", "description": "shared_ci_rerun.enabled: re-run the failed jobs of PRs a [shared-ci] incident held red once it is over, or merge the base into the hive's own PRs when a merged build-file change closed it (default true; re-runs need Actions write on the App, which is optional)."}
 	props["consolidatorStackPRsEnabled"] = map[string]any{"type": "boolean", "description": "consolidator.stack_prs.enabled: recognize the open PRs a maintainer's stack PR carries each enumeration, so the governor's skip rules and the runner-shutdown CI re-run can act on the carry (default true)."}
 	// Ask Hive (Settings → Features → Ask Hive, #25134).
 	props["askEnabled"] = map[string]any{"type": "boolean", "description": "ask.enabled: show the Ask Hive panel. Off by default on a self-hosted hive, on by default in hub mode on a hosted hive. false saves ask.enabled: false, which stays off. On a self-hosted hive with hub.tunnel on, Ask on (hub or direct mode) lets the hub ask as the owner's hub login over the tunnel."}
 	props["askMode"] = map[string]any{"type": "string", "enum": []string{"off", "hub", "direct"}, "description": "ask.mode: off, hub (through the hub relay; no key on this hive) or direct (this hive's own Kapa.ai key, set in hive.yaml)."}
 	// Issue claims (Settings → Features → Work intake & issue lifecycle).
-	props["claimsNoEvidenceRelease"] = map[string]any{"type": "string", "description": "governor.claims.no_evidence_release_s as a duration such as 45m, from 5m to 24h: how long a relay contributor or a hive agent may hold an issue with no pull request, commit or comment on it before the claim is released. Blank restores the default (30m), \"off\" turns the rule off. Applies at once, also to claims already held."}
+	props["claimsNoEvidenceRelease"] = map[string]any{"type": "string", "description": "governor.claims.no_evidence_release_s as a duration such as 45m, from 5m to 24h: how long a relay contributor, a hive agent or a person may hold an issue with no pull request, commit or comment on it before the claim is released. Blank restores the default (30m), \"off\" turns the rule off. Applies at once, also to claims already held."}
 	props["otelHeaders"] = map[string]any{"type": "object", "additionalProperties": stringSchema()}
 	props["rotationProviders"] = map[string]any{"type": "object"}
 	props["rotationAgents"] = map[string]any{"type": "object", "additionalProperties": stringSchema()}
@@ -241,10 +241,11 @@ func featureDisclosure(args map[string]any) string {
 	if v, ok := args["ciAutoApproveWorkflowActors"].(string); ok && !strings.EqualFold(strings.TrimSpace(v), "none") {
 		warnings = append(warnings, "ciAutoApproveWorkflowActors sets whose PRs get held workflow runs approved; a trusted author covers every run on the head, whoever pushed it")
 	}
-	// The shared-CI rerun sweep re-runs failed jobs and comments on the PRs
-	// it re-ran (or, without Actions write, asks a maintainer to).
+	// The shared-CI rerun sweep re-runs failed jobs, or merges the base into
+	// a hive-authored PR after a build-file fix, and comments on the PRs it
+	// acted on (or, without Actions write, asks a maintainer to).
 	if v, ok := args["sharedCiRerunEnabled"].(bool); ok && v {
-		warnings = append(warnings, "sharedCiRerunEnabled lets the hive re-run failed jobs on PRs a shared-CI incident held red and leave a note on each")
+		warnings = append(warnings, "sharedCiRerunEnabled lets the hive re-run failed jobs on PRs a shared-CI incident held red, or merge the base branch into its own PRs when a merged build-file change closed the incident, and leave a note on each")
 	}
 	for _, key := range []string{"ioscanEnabled", "checkpointSpecEnabled", "checkpointPlanEnabled", "checkpointImplementEnabled", "claimsEnabled"} {
 		if v, ok := args[key].(bool); ok && !v {

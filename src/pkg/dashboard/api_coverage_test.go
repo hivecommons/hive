@@ -1850,9 +1850,8 @@ func TestHandleAgentConfigGeneral_WithAllFields(t *testing.T) {
 	enabled := true
 	clearOnKick := true
 	rec := doPut(s, "/api/config/agent/scanner/general", map[string]interface{}{
-		"enabled":       enabled,
-		"clear_on_kick": clearOnKick,
-		"beads_dir":     "/tmp/beads",
+		"enabled":     enabled,
+		"clearOnKick": clearOnKick,
 	})
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", rec.Code)
@@ -3604,20 +3603,22 @@ func TestHandleAgentConfigGeneral_ValidAgent(t *testing.T) {
 func TestHandleAgentConfigGeneral_ClearOnKick(t *testing.T) {
 	s, deps := apiServer(t)
 	writableConfig(t, deps.Config)
-	body := map[string]interface{}{"clear_on_kick": true}
+	body := map[string]interface{}{"clearOnKick": true}
 	rec := doPut(s, "/api/config/agent/scanner/general", body)
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", rec.Code)
 	}
 }
 
+// The General handler never read beads_dir: the key was dropped and the save
+// answered 200. An unknown key is now refused by name (hivecommons/hive#27678).
 func TestHandleAgentConfigGeneral_BeadsDir(t *testing.T) {
 	s, deps := apiServer(t)
 	writableConfig(t, deps.Config)
 	body := map[string]interface{}{"beads_dir": "/tmp/beads"}
 	rec := doPut(s, "/api/config/agent/scanner/general", body)
-	if rec.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200", rec.Code)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "beads_dir") {
+		t.Errorf("status = %d %s, want 400 naming beads_dir", rec.Code, rec.Body.String())
 	}
 }
 

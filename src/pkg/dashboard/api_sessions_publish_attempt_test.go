@@ -154,6 +154,22 @@ func TestSessionPublishAttemptRefusalLeavesItUnknown(t *testing.T) {
 	}
 }
 
+func TestSessionPublishAttemptRecordsWorkflowConfirmation(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerOwner, "spec")
+	rt.workflowFiles = []string{".github/workflows/ci.yml"}
+	rec := e.publishRequestReq(t, callerOwner, id, `{"name":"plan","attempt":"`+testPublishAttempt+`"}`)
+	if rec.Code != http.StatusConflict || rt.pushCount() != 0 || gh.writes() != 0 {
+		t.Fatalf("publish = %d %s", rec.Code, rec.Body.String())
+	}
+	attempt := publishAttemptState(t, e.publishAttemptReq(t, callerOwner, id, testPublishAttempt))
+	changes, _ := attempt["workflow_confirmation"].(map[string]any)
+	if attempt["state"] != sessionPublishOutcomeFailed || changes["commit"] != publishTestCommit ||
+		fmt.Sprint(changes["files"]) != "[.github/workflows/ci.yml]" {
+		t.Fatalf("attempt = %v", attempt)
+	}
+}
+
 // Only the session's creator reads its attempts.
 func TestSessionPublishAttemptBoundary(t *testing.T) {
 	e, _, _ := newPublishRequestEnv(t, publishOn())

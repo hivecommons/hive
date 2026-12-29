@@ -68,7 +68,7 @@ func TestSweepIssueUnparkCloseDecisionNeedsExplicitAction(t *testing.T) {
 						continue
 					}
 					replies++
-					for _, want := range []string{"not closed", "stays open", "decide:close-superseded", "decide:close-wontfix"} {
+					for _, want := range []string{"not closed", "stays open", "`/hive close`", "decide:close-superseded", "decide:close-wontfix"} {
 						if !strings.Contains(body, want) {
 							t.Fatalf("close reply missing %q: %s", want, body)
 						}

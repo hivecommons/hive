@@ -218,7 +218,14 @@
         const expectedRight = desktop ? rect(toolbar).right : rect(header).right;
         assert(near(rect(badges).right, expectedRight), name + 'controls are right-anchored at the end of the PR span, not in an issue-side column');
         if (desktop) assert(rect(badges).left >= rect(lead).right - tolerance, name + 'toolbar does not intersect issue metadata');
-        else assert(rect(toolbar).top >= rect(lead).bottom - tolerance, name + 'narrow toolbar below issue metadata');
+        else if (visible(lead)) assert(rect(toolbar).top >= rect(lead).bottom - tolerance, name + 'narrow toolbar below issue metadata');
+        else {
+          // A nested PR row has no issue metadata and its empty slot is
+          // display:none, so its rect is all zeros: comparing with it fails
+          // whenever the row is scrolled above the viewport (#27751).
+          assert(lead.childNodes.length === 0, name + 'narrow issue metadata is hidden only when it is empty');
+          assert(rect(toolbar).top >= rect(header).top - tolerance, name + 'narrow toolbar stays inside a header without issue metadata');
+        }
         for (const child of toolbar.children) {
           if (child === badges || !visible(child)) continue;
           const box = rect(child), chips = rect(badges);

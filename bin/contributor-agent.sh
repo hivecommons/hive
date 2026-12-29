@@ -961,6 +961,8 @@ fi
 if [[ "$CONTRIBUTOR_MODE" == "interactive" ]] && ! contributor_agent_require_tmux; then
   exit 1
 fi
+contributor_agent_record_prs
+trap contributor_agent_clear_prs EXIT
 
 # Download agent knowledge base from hub, then refresh it every 10 minutes
 AGENT_MD="${HOME}/agent.md"

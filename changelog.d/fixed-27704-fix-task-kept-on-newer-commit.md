@@ -1,0 +1,1 @@
+- A fix task handed out while a pull request's checks are still running is no longer dropped by the next stage pass when the pull request had left rework on an older commit, so a second relay is not given the same commit while the first one works on it ([#27704](https://github.com/hivecommons/hive/issues/27704)).

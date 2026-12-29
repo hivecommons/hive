@@ -2,8 +2,12 @@ package github
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +16,7 @@ import (
 
 	"github.com/hivecommons/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/advisory"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/issueshape"
 	"github.com/hivecommons/hive/pkg/redmain"
@@ -38,9 +43,14 @@ import (
 // no extra cost per PR: when one check is failing with the same failure
 // signature on MinPRs or more open PRs in a repository, or has tripped the
 // red-main breaker, it files one tracking issue under the same title the
-// agents use, or keeps the one it filed earlier up to date. An incident
-// someone else opened is left alone: it has already reached the triage
-// queue. It never comments on the PRs.
+// agents use, or keeps the one it filed earlier up to date. The signature
+// is the error the annotations print (askpolicy.FailureSignature), so the
+// tracker lists only the PRs failing the dominant error, and after one
+// error's tracker closes a different error in the same check files at
+// once. A check that is also red on the PRs' base branch needs neither the
+// threshold nor one signature. An incident someone else opened is left
+// alone: it has already reached the triage queue. It never comments on the
+// PRs.
 
 const (
 	// SharedCIIssueMarker marks a tracking issue this sweep filed; only
@@ -68,7 +78,12 @@ const (
 	sharedCIIssueRefileAfterCompleted  = 24 * time.Hour
 	sharedCIIssueRefileAfterNotPlanned = 7 * 24 * time.Hour
 
-	sharedCIIssueMaxListedPRs    = 30
+	// sharedCIIssueMaxListedPRs caps how many pull requests the tracker
+	// body lists. The rerun sweep re-runs every PR the body names over
+	// successive passes, so this bound is the whole difference between a
+	// waiting PR recovering and never being looked at again; 200 refs keep
+	// the line well inside an issue body (hivecommons/hive#27773).
+	sharedCIIssueMaxListedPRs    = 200
 	sharedCIIssueMaxExcerptLines = 10
 	// sharedCIIssueMaxIssuePages bounds each issue listing (newest first,
 	// 100 per page); the red-main sweep's tracking lookup shares it.
@@ -92,15 +107,24 @@ type SharedCICluster struct {
 	Repo string
 	// Check is the check-run name as GitHub reports it.
 	Check string
-	// PRs are the open PRs failing Check, ascending.
+	// Signature is the error signature the cluster's dominant group of PRs
+	// shares (askpolicy.FailureSignature over their failure annotations);
+	// "" when no annotation was read, and always "" on a red-main or
+	// base-red cluster, which matches by check name. The tracker body records it in a hidden
+	// marker so a later, different error in the same check is a new
+	// incident, not the refile wait.
+	Signature string
+	// PRs are the open PRs failing Check the same way — the dominant
+	// signature's group plus the PRs with no signature — ascending. A
+	// red-main or base-red cluster lists every PR failing the check.
 	PRs []int
 	// BaseRed is set when Check is also red on the newest run of one of
 	// those PRs' base branch tip (PullRequest.BaseRedChecks).
 	BaseRed bool
 	// Main is the red-main fact when the breaker tripped on Check.
 	Main *redmain.Fact
-	// Excerpt are the distinct annotation lines the failing runs carry for
-	// Check, without the "<check>: " prefix.
+	// Excerpt are the distinct annotation lines the failing runs of the
+	// listed PRs carry for Check, without the "<check>: " prefix.
 	Excerpt []string
 }
 
@@ -108,13 +132,107 @@ func (cl SharedCICluster) key() string {
 	return strings.ToLower(cl.Repo) + "\x00" + strings.ToLower(cl.Check)
 }
 
-// SharedCIClusters groups red PRs by repository and failing check and keeps
-// each group of at least minPRs PRs that share one failure signature, plus
-// every tripped red-main fact. repoKey normalizes a PR's repo to "owner/repo"
-// (facts are keyed that way). A failing check that only refuses fork PRs
-// (ForkGuardChecksFor) is not counted: it is red on every fork PR by design.
-// The result is sorted by PR count, then repo and check, so a capped pass
-// handles the widest failure first.
+// sharedCIClusterBuilder accumulates one check's red PRs across the pass,
+// each PR's error signature kept apart until the dominant group is known.
+type sharedCIClusterBuilder struct {
+	cl     SharedCICluster
+	main   *redmain.Fact
+	allPRs map[int]bool
+	// perSig maps an error signature (askpolicy.FailureSignature; "" when
+	// no annotation was read) to the PRs whose check printed it.
+	perSig map[string]map[int]bool
+	// excerpt maps an error signature to its distinct annotation messages;
+	// anyExcerpt is every distinct message the check printed, for a
+	// red-main or base-red cluster, which is the check's incident, not one
+	// error's.
+	excerpt    map[string][]string
+	anyExcerpt []string
+}
+
+// observe records one red PR's evidence for one check under sig.
+func (b *sharedCIClusterBuilder) observe(pr PullRequest, check, sig string) {
+	b.allPRs[pr.Number] = true
+	if b.perSig[sig] == nil {
+		b.perSig[sig] = map[int]bool{}
+	}
+	b.perSig[sig][pr.Number] = true
+	for _, name := range pr.BaseRedChecks {
+		if strings.EqualFold(name, check) {
+			b.cl.BaseRed = true
+		}
+	}
+	for _, line := range strings.Split(pr.CIFailureExcerpt, "\n") {
+		msg, ok := strings.CutPrefix(strings.TrimSpace(line), check+": ")
+		msg = strings.TrimSpace(msg)
+		if !ok || msg == "" {
+			continue
+		}
+		if len(b.anyExcerpt) < sharedCIIssueMaxExcerptLines && !slices.Contains(b.anyExcerpt, msg) {
+			b.anyExcerpt = append(b.anyExcerpt, msg)
+		}
+		if len(b.excerpt[sig]) < sharedCIIssueMaxExcerptLines && !slices.Contains(b.excerpt[sig], msg) {
+			b.excerpt[sig] = append(b.excerpt[sig], msg)
+		}
+	}
+}
+
+// finish picks the cluster's group. A red-main fact or a check red on the
+// PRs' base branch keeps the check-name rule: every red PR is listed, every
+// excerpt line kept, and no signature recorded. Otherwise the dominant signature — the one the most PRs carry,
+// the smallest winning a tie — names the group, and only the PRs that
+// carry it are listed, plus the PRs with no signature, which count with
+// that group.
+func (b *sharedCIClusterBuilder) finish() SharedCICluster {
+	cl := b.cl
+	cl.PRs = make([]int, 0, len(b.allPRs))
+	for n := range b.allPRs {
+		cl.PRs = append(cl.PRs, n)
+	}
+	sort.Ints(cl.PRs)
+	if b.main != nil || cl.BaseRed {
+		cl.Main = b.main
+		cl.Excerpt = b.anyExcerpt
+		return cl
+	}
+	noSig := len(b.perSig[""])
+	best, bestSig := 0, ""
+	for _, sig := range slices.Sorted(maps.Keys(b.perSig)) {
+		if sig == "" {
+			continue
+		}
+		if n := len(b.perSig[sig]); n > best {
+			best, bestSig = n, sig
+		}
+	}
+	cl.Signature = bestSig
+	cl.Excerpt = b.excerpt[bestSig]
+	if bestSig == "" {
+		return cl // no annotation on any PR: the check's name is the group
+	}
+	group := make([]int, 0, best+noSig)
+	for n := range b.perSig[bestSig] {
+		group = append(group, n)
+	}
+	for n := range b.perSig[""] {
+		group = append(group, n)
+	}
+	sort.Ints(group)
+	cl.PRs = group
+	return cl
+}
+
+// SharedCIClusters groups red PRs by repository and failing check, and in
+// one check by error signature (askpolicy.FailureSignature over each PR's
+// failure annotations), keeping each group of at least minPRs PRs that
+// fail the same way, plus every tripped red-main fact. A check also red on
+// its PRs' base branch (BaseRedChecks) is kept with fewer PRs too — one is
+// enough, since the base itself proves the failure is shared — and dedupes
+// into the same tracker as the threshold and red-main paths. repoKey
+// normalizes a PR's repo to "owner/repo" (facts are keyed that way). A
+// failing check that only refuses fork PRs (ForkGuardChecksFor) is not
+// counted: it is red on every fork PR by design. The result is sorted by PR
+// count, then repo and check, so a capped pass handles the widest failure
+// first.
 func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey func(string) string, minPRs int) []SharedCICluster {
 	if minPRs < 2 {
 		minPRs = 2
@@ -122,13 +240,15 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 	if repoKey == nil {
 		repoKey = func(s string) string { return s }
 	}
-	byKey := map[string]*SharedCICluster{}
-	seenPR := map[string]bool{}
-	seenLine := map[string]bool{}
-	// sigPRs maps each check's failure line (without its "<check>: " prefix)
-	// to the distinct PRs that carry it, so a cluster is only reported when
-	// minPRs PRs share one failure signature (see sharedCISignatureShared).
-	sigPRs := map[string]map[int]bool{}
+	newBuilder := func(repo, check string) *sharedCIClusterBuilder {
+		return &sharedCIClusterBuilder{
+			cl:      SharedCICluster{Repo: repo, Check: check},
+			allPRs:  map[int]bool{},
+			perSig:  map[string]map[int]bool{},
+			excerpt: map[string][]string{},
+		}
+	}
+	byKey := map[string]*sharedCIClusterBuilder{}
 	ordered := append([]PullRequest(nil), prs...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Number < ordered[j].Number })
 	for _, pr := range ordered {
@@ -140,66 +260,39 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 			if strings.TrimSpace(check) == "" || ForkGuardChecksFor(pr.FromFork, []string{check}, pr.CIFailureExcerpt) != nil {
 				continue
 			}
-			cl := SharedCICluster{Repo: repo, Check: check}
-			k := cl.key()
+			k := (SharedCICluster{Repo: repo, Check: check}).key()
 			if byKey[k] == nil {
-				byKey[k] = &cl
+				byKey[k] = newBuilder(repo, check)
 			}
-			entry := byKey[k]
-			prKey := fmt.Sprintf("%s#%d", k, pr.Number)
-			if seenPR[prKey] {
-				continue
-			}
-			seenPR[prKey] = true
-			entry.PRs = append(entry.PRs, pr.Number)
-			for _, name := range pr.BaseRedChecks {
-				if strings.EqualFold(name, check) {
-					entry.BaseRed = true
-				}
-			}
-			for _, line := range strings.Split(pr.CIFailureExcerpt, "\n") {
-				msg, ok := strings.CutPrefix(strings.TrimSpace(line), check+": ")
-				msg = strings.TrimSpace(msg)
-				if !ok || msg == "" {
-					continue
-				}
-				sig := k + "\x00" + msg
-				if sigPRs[sig] == nil {
-					sigPRs[sig] = map[int]bool{}
-				}
-				sigPRs[sig][pr.Number] = true
-				if seenLine[sig] || len(entry.Excerpt) >= sharedCIIssueMaxExcerptLines {
-					continue
-				}
-				seenLine[sig] = true
-				entry.Excerpt = append(entry.Excerpt, msg)
-			}
+			// Two different errors in one check are two groups: the
+			// signature is the error the annotations print, with runs of
+			// digits collapsed, so one cause is one group however it
+			// names itself (hivecommons/hive#23206).
+			byKey[k].observe(pr, check, askpolicy.FailureSignature(check, pr.CIFailureAnnotations))
 		}
 	}
-	var out []SharedCICluster
-	for _, cl := range byKey {
-		if len(cl.PRs) >= minPRs && sharedCISignatureShared(*cl, sigPRs, minPRs) {
-			out = append(out, *cl)
-		}
-	}
+	// Red-main facts keep matching by check name: the breaker already
+	// waited, so the check is the incident whatever error each PR prints.
 	for repo, fact := range facts {
 		if fact == nil || strings.TrimSpace(fact.Check) == "" {
 			continue
 		}
-		cl := SharedCICluster{Repo: repoKey(repo), Check: fact.Check}
-		merged := false
-		for i := range out {
-			if out[i].key() == cl.key() {
-				out[i].Main = fact
-				merged = true
-				break
-			}
+		k := (SharedCICluster{Repo: repoKey(repo), Check: fact.Check}).key()
+		if byKey[k] == nil {
+			byKey[k] = newBuilder(repoKey(repo), fact.Check)
 		}
-		if !merged {
-			if pr := byKey[cl.key()]; pr != nil {
-				cl = *pr // fewer than minPRs PRs, still worth naming
-			}
-			cl.Main = fact
+		if byKey[k].main == nil {
+			byKey[k].main = fact
+		}
+	}
+	var out []SharedCICluster
+	for _, b := range byKey {
+		cl := b.finish()
+		// minPRs PRs failing one check the same way, or a tripped
+		// red-main fact (fewer PRs are still worth naming beside it). A
+		// base-red check is shared on the base's own evidence: one PR is
+		// enough and no signature agreement is required.
+		if cl.Main != nil || cl.BaseRed || len(cl.PRs) >= minPRs {
 			out = append(out, cl)
 		}
 	}
@@ -213,38 +306,6 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 		return out[i].Check < out[j].Check
 	})
 	return out
-}
-
-// sharedCISignatureShared reports whether at least minPRs of cl's PRs carry
-// the same failure annotation line. A shared cause leaves the same failure
-// on the PRs it breaks, while unrelated PR-local failures do not; without
-// this a roll-up check such as `test` or `coverage` looks shared merely
-// because each PR is red on a different shard or test (hivecommons/hive#23206).
-// Red-main facts are filed regardless. When fewer than minPRs PRs have any
-// annotation to compare, the evidence is unavailable, so the check-name
-// rule stands rather than suppressing an incident on no evidence.
-func sharedCISignatureShared(cl SharedCICluster, sigPRs map[string]map[int]bool, minPRs int) bool {
-	if cl.Main != nil {
-		return true
-	}
-	prefix := cl.key() + "\x00"
-	annotated := map[int]bool{}
-	best := 0
-	for sig, prs := range sigPRs {
-		if !strings.HasPrefix(sig, prefix) {
-			continue
-		}
-		for n := range prs {
-			annotated[n] = true
-		}
-		if len(prs) > best {
-			best = len(prs)
-		}
-	}
-	if len(annotated) < minPRs {
-		return true
-	}
-	return best >= minPRs
 }
 
 // sharedCIIssueExcerptLine makes one CI annotation line safe for the issue
@@ -270,6 +331,7 @@ func sharedCIIssuePRCount(n int) string {
 func RenderSharedCIIssueBody(cl SharedCICluster) string {
 	var b strings.Builder
 	b.WriteString(SharedCIIssueMarker + "\n")
+	b.WriteString(sharedCISignatureMarker(cl.Signature) + "\n")
 	branch := "the default branch"
 	if cl.Main != nil && cl.Main.Branch != "" {
 		branch = "`" + cl.Main.Branch + "`"
@@ -282,6 +344,10 @@ func RenderSharedCIIssueBody(cl SharedCICluster) string {
 			fmt.Fprintf(&b, " (%s failing it now)", sharedCIIssuePRCount(n))
 		}
 		b.WriteString(". The hive opened this issue so the failure is looked at once, here, instead of once per pull request.\n\n")
+	case cl.BaseRed:
+		fmt.Fprintf(&b, "**Summary:** The `%s` check is red on the base branch, so pull requests opened against it are "+
+			"red too (%s failing it now). The hive opened this issue so the failure is looked at once, here, instead of "+
+			"once per pull request.\n\n", cl.Check, sharedCIIssuePRCount(len(cl.PRs)))
 	default:
 		fmt.Fprintf(&b, "**Summary:** The `%s` check is failing on %s in %s at the same time. "+
 			"When one check fails on this many pull requests, the cause is usually shared (the base branch, a workflow, "+
@@ -449,6 +515,7 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 	writes := 0
 	for _, cl := range clusters {
 		if ctx.Err() != nil {
+			c.rememberSharedCITrackers(openByRepo)
 			return res, ctx.Err()
 		}
 		repoKey := strings.ToLower(cl.Repo)
@@ -501,7 +568,7 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 		if !opts.Tracker.settled(cl, now) {
 			continue
 		}
-		recent, err := c.sharedCIIssueRecentlyClosed(ctx, owner, name, cl.Check, now)
+		recent, err := c.sharedCIIssueRecentlyClosed(ctx, owner, name, cl.Check, cl.Signature, now)
 		if err != nil || recent {
 			if err != nil {
 				c.logger.Debug("shared-ci issues: closed incident lookup failed; not filing", "repo", cl.Repo, "check", cl.Check, "error", err)
@@ -537,12 +604,126 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 			opts.Audit(ev)
 		}
 	}
+	c.rememberSharedCITrackers(openByRepo)
 	return res, nil
 }
 
 // sharedCIIssuePRListPrefix starts the body line RenderSharedCIIssueBody
 // writes for the affected pull requests.
 const sharedCIIssuePRListPrefix = "- Open pull requests failing it ("
+
+// sharedCISignatureMarkerPrefix starts the hidden body line that records
+// the error signature a tracker was filed for. The signature is
+// hex-encoded: error text must not break out of the comment, and
+// sharedCIMarkerRE (<!-- hive-shared-ci-<n> -->) must not match it.
+const sharedCISignatureMarkerPrefix = "<!-- hive-shared-ci-signature: "
+
+// sharedCISignatureMarker records sig in a tracking issue body.
+func sharedCISignatureMarker(sig string) string {
+	return sharedCISignatureMarkerPrefix + hex.EncodeToString([]byte(sig)) + " -->"
+}
+
+// parseSharedCISignatureMarker reads the error signature a tracking issue
+// body records; "" when the body carries no marker (a tracker filed before
+// signatures, or one this sweep did not write).
+func parseSharedCISignatureMarker(body string) string {
+	for _, line := range strings.Split(body, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), sharedCISignatureMarkerPrefix)
+		if !ok {
+			continue
+		}
+		encoded, ok := strings.CutSuffix(rest, " -->")
+		if !ok {
+			continue
+		}
+		raw, err := hex.DecodeString(strings.TrimSpace(encoded))
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
+	return ""
+}
+
+// sharedCIOwnedTracker is one open [shared-ci] tracking issue this sweep
+// owns, as the last SweepSharedCIIssues pass read it: the repo (lower-cased
+// "owner/repo") and check (lower-cased) it tracks, its issue number and the
+// pull requests its body lists. The red-PR enrichment holds a listed pull
+// request on it without a deferral marker (sharedCIOwnedTrackerForPR).
+type sharedCIOwnedTracker struct {
+	repo  string
+	check string
+	issue int
+	prs   map[int]bool
+}
+
+// sharedCIIssueListedPRs reads the pull-request numbers a tracker body's
+// affected-PR line names (RenderSharedCIIssueBody). The "and N more" tail of
+// a list capped at sharedCIIssueMaxListedPRs names no numbers, so those pull
+// requests are simply not returned: the hold fails open, towards the repair
+// lists, like every other unread answer.
+func sharedCIIssueListedPRs(body string) map[int]bool {
+	out := map[int]bool{}
+	for _, line := range strings.Split(body, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), sharedCIIssuePRListPrefix)
+		if !ok {
+			continue
+		}
+		_, list, ok := strings.Cut(rest, "): ")
+		if !ok {
+			continue
+		}
+		for _, ref := range strings.Split(list, ", ") {
+			n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(ref), "#"))
+			if err == nil && n > 0 {
+				out[n] = true
+			}
+		}
+	}
+	return out
+}
+
+// rememberSharedCITrackers rebuilds the client's memory of the open
+// [shared-ci] trackers this sweep owns from the issue listings this pass
+// read (openByRepo, lower-cased repo key to lower-cased check to issue).
+// Only a tracker this sweep filed counts (sharedCIIssueOwned): anyone can
+// open an issue with that title, so an agent-filed or person-filed incident
+// keeps holding pull requests through the deferral marker an agent stamped
+// only. The memory is replaced, not merged: a tracker a failed or skipped
+// listing did not read is forgotten until a later pass reads it again, which
+// releases its pull requests to the repair lists for one cycle rather than
+// holding them on an incident nobody has seen this pass.
+func (c *Client) rememberSharedCITrackers(openByRepo map[string]map[string]*gh.Issue) {
+	remembered := make([]sharedCIOwnedTracker, 0, len(openByRepo))
+	for repoKey, open := range openByRepo {
+		if len(open) == 0 {
+			continue
+		}
+		for check, issue := range open {
+			if issue == nil || !c.sharedCIIssueOwned(issue) {
+				continue
+			}
+			remembered = append(remembered, sharedCIOwnedTracker{
+				repo:  repoKey,
+				check: check,
+				issue: issue.GetNumber(),
+				prs:   sharedCIIssueListedPRs(issue.GetBody()),
+			})
+		}
+	}
+	sort.Slice(remembered, func(i, j int) bool {
+		if remembered[i].repo != remembered[j].repo {
+			return remembered[i].repo < remembered[j].repo
+		}
+		if remembered[i].issue != remembered[j].issue {
+			return remembered[i].issue < remembered[j].issue
+		}
+		return remembered[i].check < remembered[j].check
+	})
+	c.sharedCITrackersMu.Lock()
+	c.sharedCITrackers = remembered
+	c.sharedCITrackersMu.Unlock()
+}
 
 // sharedCIOverlappingIncident returns the lowest-numbered open tracking
 // issue of this sweep (it carries SharedCIIssueMarker) for another check
@@ -675,8 +856,11 @@ func (c *Client) openSharedCIIncidentIssues(ctx context.Context, owner, repo str
 // sharedCIIssueRecentlyClosed reports whether an incident for check in
 // owner/repo closed recently enough that a new one must wait: within
 // sharedCIIssueRefileAfterCompleted of a completed close, or
-// sharedCIIssueRefileAfterNotPlanned of a "not planned" one.
-func (c *Client) sharedCIIssueRecentlyClosed(ctx context.Context, owner, repo, check string, now time.Time) (bool, error) {
+// sharedCIIssueRefileAfterNotPlanned of a "not planned" one. The wait
+// holds only when the closed tracker was filed for the same error
+// signature, or when either side recorded none — a different error in the
+// same check is a new incident and files at once.
+func (c *Client) sharedCIIssueRecentlyClosed(ctx context.Context, owner, repo, check, signature string, now time.Time) (bool, error) {
 	want := strings.ToLower(strings.TrimSpace(check))
 	since := now.Add(-sharedCIIssueRefileAfterNotPlanned)
 	opts := &gh.IssueListByRepoOptions{
@@ -703,7 +887,9 @@ func (c *Client) sharedCIIssueRecentlyClosed(ctx context.Context, owner, repo, c
 				wait = sharedCIIssueRefileAfterNotPlanned
 			}
 			if now.Sub(issue.GetClosedAt().Time) < wait {
-				return true, nil
+				if old := parseSharedCISignatureMarker(issue.GetBody()); old == "" || signature == "" || old == signature {
+					return true, nil
+				}
 			}
 		}
 		if resp == nil || resp.NextPage == 0 {

@@ -436,3 +436,166 @@ func TestBotRerunHoldsGateAndRefusal(t *testing.T) {
 		t.Fatalf("refused: GitHub asked %d times, want once", refused.reruns)
 	}
 }
+
+// ciRerunWorkerOnly is the policy of a hive whose operator set nothing under
+// auto_merge.ci_rerun: the re-run a worker asked for is on, the others are off.
+func (f *ciRerunFixture) ciRerunWorkerOnly(number int) {
+	f.engine.ciRerunPolicy = func() CIRerunPolicy {
+		return CIRerunPolicy{NoChange: true, MaxPerHead: 2,
+			NoChangeReported: func(repo string, n int, head string) bool {
+				return f.noChange && repo == "acme/widget" && n == number && head == f.head
+			}}
+	}
+}
+
+// hivecommons/hive#27632: with auto_merge.ci_rerun not set, a worker's "nothing
+// to change, it only needs a re-run" is still answered by the hive. Before, the
+// report had nobody to act on it and the pull request went to a person.
+func TestNoChangeReportRerunsRedCIWithTheSettingUnset(t *testing.T) {
+	f := newCIRerunFixture(t, 9120, "failure", 1)
+	f.ciRerunWorkerOnly(9120)
+	if rec := f.pass(t, "check-failure", nil); rec.Stage != stagelabels.Fixing || f.reruns != 0 {
+		t.Fatalf("without a report: %v %q, %d re-runs", rec.Stage, rec.Reason, f.reruns)
+	}
+	f.noChange = true
+	if rec := f.pass(t, "check-failure", nil); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
+		t.Fatalf("with a report: %v %q, %d re-runs, want one re-run and %s", rec.Stage, rec.Reason, f.reruns, prstage.StageReasonCIRerunRunning)
+	}
+
+	// The bound holds: past it a person is asked, and the ask names the run.
+	spent := newCIRerunFixture(t, 9121, "failure", 3)
+	spent.ciRerunWorkerOnly(9121)
+	spent.noChange = true
+	if rec := spent.pass(t, "check-failure", nil); rec.Stage != stagelabels.NeedsDecision || rec.Reason != prstage.StageReasonCIRerunExhaustedPrefix+"Link check" || spent.reruns != 0 {
+		t.Fatalf("past the bound: %v %q, %d re-runs, want 085 naming the run", rec.Stage, rec.Reason, spent.reruns)
+	}
+
+	// A person's needs-human stops it, as it does with the setting on.
+	held := newCIRerunFixture(t, 9122, "failure", 1)
+	held.ciRerunWorkerOnly(9122)
+	held.noChange, held.labels = true, append(held.labels, "needs-human")
+	held.pass(t, "check-failure", nil)
+	if held.reruns != 0 {
+		t.Fatalf("a held pull request was re-run %d times", held.reruns)
+	}
+}
+
+// The re-runs nobody asked for stay the operator's to turn on: with the
+// setting unset a timed-out optional run and another bot's red pull request
+// are left as they were.
+func TestUnaskedRerunsStayOffWithTheSettingUnset(t *testing.T) {
+	optional := newCIRerunFixture(t, 9123, "timed_out", 1)
+	optional.ciRerunWorkerOnly(9123)
+	if rec := optional.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); optional.reruns != 0 || rec.Reason != "ci-failed-run:Link check=timed_out" {
+		t.Fatalf("optional run: %v %q, %d re-runs, want it left alone", rec.Stage, rec.Reason, optional.reruns)
+	}
+	bot := newCIRerunFixture(t, 9124, "failure", 1)
+	bot.ciRerunWorkerOnly(9124)
+	// The same pull request TestAnotherBotsRedPullRequestIsRerun re-runs with
+	// the setting on.
+	bot.author, bot.labels = "github-actions[bot]", []string{"role/trusted"}
+	bot.engine.trustedBotAuthors = func() map[string]bool { return map[string]bool{"github-actions[bot]": true} }
+	if rec := bot.pass(t, "check-failure", &ciRerunApproved); bot.reruns != 0 || rec.Reason == prstage.StageReasonCIRerunRunning {
+		t.Fatalf("bot pull request: %v %q, %d re-runs, want it left alone", rec.Stage, rec.Reason, bot.reruns)
+	}
+}
+
+// ciRerunBeforeAsking is the policy of a hive whose operator set nothing under
+// auto_merge.ci_rerun: the re-run a worker asked for and the re-run of a head
+// whose red runs were all cut off are on, the others are off. listed says
+// whether the pull request listing shows the head as cut off.
+func (f *ciRerunFixture) ciRerunBeforeAsking(number int, listed bool) {
+	f.engine.ciRerunPolicy = func() CIRerunPolicy {
+		return CIRerunPolicy{NoChange: true, CutOff: true, MaxPerHead: 2,
+			NoChangeReported: func(repo string, n int, head string) bool {
+				return f.noChange && repo == "acme/widget" && n == number && head == f.head
+			},
+			CutOffReported: func(repo string, n int, head string) bool {
+				return listed && repo == "acme/widget" && n == number && head == f.head
+			}}
+	}
+}
+
+// cutOffJob gives the fixture's run one cancelled job that ran for seven
+// minutes and carries this annotation.
+func (f *ciRerunFixture) cutOffJob(annotation string) {
+	f.jobs = []map[string]any{{"id": 901, "name": "link-check", "conclusion": "cancelled",
+		"started_at": "2026-12-23T01:00:00Z", "completed_at": "2026-12-23T01:07:00Z"}}
+	f.annotation = annotation
+}
+
+// A red head whose runs were all cut off has nothing on it for a worker or
+// the author to fix. Nobody asked, and the hive re-runs it: the row reads CI
+// pending and no person is asked.
+func TestCutOffHeadIsRerunWithNobodyAsking(t *testing.T) {
+	timedOut := newCIRerunFixture(t, 9730, "timed_out", 1)
+	timedOut.ciRerunBeforeAsking(9730, true)
+	if rec := timedOut.pass(t, "check-failure", nil); rec.Reason != prstage.StageReasonCIRerunRunning || timedOut.reruns != 1 {
+		t.Fatalf("timed out: %v %q, %d re-runs, want one re-run and %s", rec.Stage, rec.Reason, timedOut.reruns, prstage.StageReasonCIRerunRunning)
+	}
+
+	cut := newCIRerunFixture(t, 9731, "cancelled", 1)
+	cut.ciRerunBeforeAsking(9731, true)
+	cut.cutOffJob("The operation was canceled.")
+	if rec := cut.pass(t, "check-failure", nil); rec.Reason != prstage.StageReasonCIRerunRunning || cut.reruns != 1 {
+		t.Fatalf("cancelled when the runner went away: %v %q, %d re-runs, want one re-run", rec.Stage, rec.Reason, cut.reruns)
+	}
+
+	// An optional run that timed out is the same case, told by its own reason.
+	optional := newCIRerunFixture(t, 9732, "timed_out", 1)
+	optional.ciRerunBeforeAsking(9732, false)
+	if rec := optional.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || optional.reruns != 1 {
+		t.Fatalf("optional run: %v %q, %d re-runs, want one re-run", rec.Stage, rec.Reason, optional.reruns)
+	}
+}
+
+// What the cut-off re-run leaves alone stays the red head it was: it is not
+// re-run, and it is not parked for a person by this pass either.
+func TestCutOffRerunLeavesTheRestAsItWas(t *testing.T) {
+	const reason = "check-failure"
+	for _, tc := range []struct {
+		name       string
+		number     int
+		conclusion string
+		attempt    int
+		listed     bool
+		annotation string
+		held       bool
+	}{
+		{"a person cancelled the run", 9733, "cancelled", 1, true, "The run was canceled by @octocat.", false},
+		{"a concurrency group replaced the run", 9734, "cancelled", 1, true, "Canceling since a higher priority waiting request for CI-9734 exists", false},
+		{"a run really failed", 9735, "failure", 1, true, "", false},
+		{"the listing shows a failing check", 9736, "timed_out", 1, false, "", false},
+		{"the re-runs are spent", 9737, "timed_out", 3, true, "", false},
+		{"a person holds the pull request", 9738, "timed_out", 1, true, "", true},
+	} {
+		f := newCIRerunFixture(t, tc.number, tc.conclusion, tc.attempt)
+		f.ciRerunBeforeAsking(tc.number, tc.listed)
+		if tc.annotation != "" {
+			f.cutOffJob(tc.annotation)
+		}
+		if tc.held {
+			f.labels = append(f.labels, "needs-human")
+		}
+		rec := f.pass(t, reason, nil)
+		if f.reruns != 0 || rec.Reason == prstage.StageReasonCIRerunRunning ||
+			strings.HasPrefix(rec.Reason, prstage.StageReasonCIRerunExhaustedPrefix) || strings.HasPrefix(rec.Reason, prstage.StageReasonCIRerunCancelledPrefix) {
+			t.Fatalf("%s: %v %q, %d re-runs, want it left as it was", tc.name, rec.Stage, rec.Reason, f.reruns)
+		}
+	}
+
+	// A spent optional run is not parked by the re-run nobody asked for:
+	// parking it with the run named is what auto_merge.ci_rerun.enabled does.
+	spent := newCIRerunFixture(t, 9739, "timed_out", 3)
+	spent.ciRerunBeforeAsking(9739, false)
+	if rec := spent.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); spent.reruns != 0 || rec.Reason != "ci-failed-run:Link check=timed_out" {
+		t.Fatalf("spent optional run: %v %q, %d re-runs, want it left alone", rec.Stage, rec.Reason, spent.reruns)
+	}
+
+	// With the setting off nothing nobody asked for is re-run.
+	off := newCIRerunFixture(t, 9740, "timed_out", 1)
+	off.ciRerunWorkerOnly(9740)
+	if rec := off.pass(t, reason, nil); off.reruns != 0 || rec.Reason == prstage.StageReasonCIRerunRunning {
+		t.Fatalf("setting off: %v %q, %d re-runs, want none", rec.Stage, rec.Reason, off.reruns)
+	}
+}

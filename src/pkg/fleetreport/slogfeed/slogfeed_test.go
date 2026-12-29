@@ -1379,6 +1379,46 @@ func TestGitHubUpstreamUnavailableLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #27657: a Forgejo, Gitea or GitLab 502/503/504 fails one enumeration pass and
+// is retried on the next. One pass logs it twice (per repo, then for the whole
+// hive), and neither line is a hive defect.
+func TestForgeUpstreamUnavailableLogsWithoutFleetReport(t *testing.T) {
+	const (
+		repoMsg = "forge enumeration failed for repo; skipping it this pass (marked stale)"
+		allMsg  = "failed to enumerate actionable items"
+		forgejo = "listing issues for guinea-pig: forgejo: list issues for \"o/guinea-pig\": forgejo API /repos/o/guinea-pig/issues returned status 503: <html>\n  <head>..."
+		gitlab  = `listing issues for widget: gitlab: list issues for "o/widget": gitlab API /projects/o%2Fwidget/issues returned status 503: upstream down`
+	)
+	for _, cause := range []string{forgejo, gitlab} {
+		for _, code := range []string{"502", "503", "504"} {
+			err := errors.New(strings.Replace(cause, "status 503", "status "+code, 1))
+			logger, seen, out := newFeed(t)
+			for range 5 {
+				logger.Warn(repoMsg, "repo", "guinea-pig", "error", err)
+				logger.Error(allMsg, "error", fmt.Errorf("all 1 repos failed to enumerate on their forge (last error: %w)", err))
+			}
+			if len(*seen) != 0 {
+				t.Errorf("forge %s was observed for fleet reporting: %+v", code, *seen)
+			}
+			if n := strings.Count(out.String(), "\n"); n != 10 {
+				t.Errorf("wrapped handler saw %d records for %s, want 10", n, code)
+			}
+		}
+	}
+
+	logger, seen, _ := newFeed(t)
+	for _, cause := range []string{
+		"forgejo API /repos/o/r/issues returned status 500: internal error",
+		"forgejo API /repos/o/r/issues returned status 401: token is invalid",
+		"forgejo API /repos/o/r/issues/503 returned status 404: not found",
+	} {
+		logger.Error(allMsg, "error", errors.New(cause))
+	}
+	if len(*seen) != 3 {
+		t.Fatalf("other forge failures must stay reportable, observed %+v", *seen)
+	}
+}
+
 // #20853: the GitHub client serving a repo's last-good snapshot after a
 // transient enumeration failure (here a refused connection) has already
 // handled the failure, so it is not reported as unclassified.
@@ -1427,6 +1467,30 @@ func TestQuorumStreamRefusedLogsWithoutFleetReport(t *testing.T) {
 	logger.Warn("[meetings] quorum child stopped; restarting", "error", errors.New("quorum exited: exit status 1"), "backoff", "1m0s")
 	if len(*seen) != 3 {
 		t.Fatalf("non-refused stream drops and the supervisor restart must remain reportable: %+v", *seen)
+	}
+}
+
+// #27769: once the supervisor has marked Quorum as ended, the meetings client
+// drops the request before dialing, so the same outage reads "quorum stopped"
+// instead of "connection refused". It must not be filed either.
+func TestQuorumStreamStoppedLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for range 6 {
+		logger.Warn("[meetings] request stream dropped; reconnecting", "error", errors.New(`quorum events: Get "http://127.0.0.1:8765/events": quorum stopped`), "backoff", "30s")
+		logger.Warn("[meetings] event stream dropped; reconnecting", "meeting", "m-1", "error", errors.New("quorum events: quorum stopped"), "backoff", "30s")
+	}
+	if len(*seen) != 0 {
+		t.Errorf("stopped Quorum stream WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 12 {
+		t.Errorf("wrapped handler saw %d records, want 12", n)
+	}
+
+	// The same error on any other line stays reportable.
+	logger, seen, _ = newFeed(t)
+	logger.Warn("[meetings] recording join request", "error", errors.New("quorum: quorum stopped"))
+	if len(*seen) != 1 {
+		t.Fatalf("a stopped Quorum on another line must remain reportable: %+v", *seen)
 	}
 }
 
@@ -2776,5 +2840,28 @@ func TestMeetingJoinBlockedStaysInLogs(t *testing.T) {
 	}
 	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassUnclassifiedRepeated {
 		t.Fatalf("other join failures = %+v", ev)
+	}
+}
+
+// #27475: a suspended App installation is the owner's to lift, so neither the
+// publisher's write nor its recovery lookup is filed as a defect.
+func TestSelfReportSuspendedInstallationStaysInLogs(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const suspended = "getting app token: creating installation token: 403 This installation has been suspended []"
+	for _, msg := range []string{selfReportLookupFailedMessage, selfReportWriteFailedMessage} {
+		for range 6 {
+			logger.Warn(msg, "fingerprint", "fp-1", "error", suspended)
+		}
+	}
+	if n := strings.Count(out.String(), "\n"); n != 12 {
+		t.Fatalf("wrapped handler saw %d records, want 12", n)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("suspended installation produced observations: %+v", *seen)
+	}
+	// Any other lookup failure stays reportable.
+	logger.Warn(selfReportLookupFailedMessage, "fingerprint", "fp-1", "error", "403 Resource not accessible by integration []")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other lookup failures = %+v", *seen)
 	}
 }

@@ -729,6 +729,18 @@
       const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: ' + (c.source === 'assignee' || c.source === 'claim-comment' ? 'take ' + who + ' off the issue on GitHub' : 'it ends when ' + who + ' stops working on the issue')) : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
       return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: !why, why };
     }
+    // The row's menu as it is drawn. With `simple.surface` on the row
+    // (hivecommons/hive#27691) it is exactly the entries the server lists
+    // there, each carried out by the action stageTrackerRowActions already
+    // has for it; the other actions stay reachable through the API only. A
+    // row with no surface (an older spoke) and a merged row keep the full list.
+    function stageTrackerRowMenu(item, ctx) {
+      const all = stageTrackerRowActions(item, ctx);
+      const surface = item && item.simple && item.simple.surface;
+      if (!surface || !Array.isArray(surface.menu) || typeof stageTrackerSurfaceMenu !== 'function') return all;
+      if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) return all;
+      return stageTrackerSurfaceMenu(item, all, surface.menu);
+    }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
       if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) {
@@ -1168,11 +1180,11 @@
     }
     function stageTrackerMenuFocus(menu, dir, from) {
       const items = stageTrackerMenuItems(menu).filter(b => b.getAttribute('aria-disabled') !== 'true');
-      if (!items.length) { menu.focus(); return; }
+      if (!items.length) { menu.focus({ preventScroll: true }); return; }
       let i = items.indexOf(from);
       if (dir === 'first') i = 0; else if (dir === 'last') i = items.length - 1;
       else i = (i + dir + items.length) % items.length;
-      items[i].focus();
+      items[i].focus({ preventScroll: true });
     }
     // While the context menu is open every row shows its gutter at full
     // emphasis (the CSS keys on .ham-menu-open on the panel), so the row
@@ -1192,7 +1204,7 @@
       window.removeEventListener('scroll', m.onAway, true);
       const host = m.host || m.el;
       if (host.hiveDialogClose) host.hiveDialogClose(); else if (host.parentNode) host.parentNode.removeChild(host);
-      if (refocus && m.restore && typeof m.restore.focus === 'function' && document.contains(m.restore)) m.restore.focus();
+      if (refocus && m.restore && typeof m.restore.focus === 'function' && document.contains(m.restore)) m.restore.focus({ preventScroll: true });
     }
     // The phone tier of the dashboard's .modal-sheet (responsive.css): on a
     // phone the row menu and the Merged / queue popovers open as full-screen
@@ -1275,7 +1287,7 @@
     function stageTrackerOpenMenu(items, at) {
       stageTrackerCloseMenu(false);
       if (!items.length) return;
-      let actions = items.length === 1 ? stageTrackerRowActions(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
+      let actions = items.length === 1 ? (typeof stageTrackerRowMenu === 'function' ? stageTrackerRowMenu : stageTrackerRowActions)(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
       // Phone rows fold the gate verbs into this one kebab menu: every
       // reason-bound verb stays visible with its reason, and bulk selection
       // enters through "Select multiple rows" rather than a permanent
@@ -1324,7 +1336,7 @@
           case 'Home': e.preventDefault(); stageTrackerMenuFocus(el, 'first'); break;
           case 'End': e.preventDefault(); stageTrackerMenuFocus(el, 'last'); break;
           case 'ArrowRight': if (b && b.getAttribute('aria-haspopup') === 'menu' && b.getAttribute('aria-disabled') !== 'true') { e.preventDefault(); b.setAttribute('aria-expanded', 'true'); stageTrackerMenuFocus(el, 1, b); } break;
-          case 'ArrowLeft': { const sub = b && b.closest('.ham-submenu'); if (sub && sub.previousElementSibling) { e.preventDefault(); sub.previousElementSibling.setAttribute('aria-expanded', 'false'); sub.previousElementSibling.focus(); } break; }
+          case 'ArrowLeft': { const sub = b && b.closest('.ham-submenu'); if (sub && sub.previousElementSibling) { e.preventDefault(); sub.previousElementSibling.setAttribute('aria-expanded', 'false'); sub.previousElementSibling.focus({ preventScroll: true }); } break; }
           case 'Tab': if (!sheet) stageTrackerCloseMenu(true); break;
         }
       };
@@ -1661,7 +1673,7 @@
       // preview, showing through the phone's full-screen sheet.
       if (refocus && trig && typeof trig.focus === 'function') {
         trig._hamDecisionRefocus = true;
-        try { trig.focus(); } finally { trig._hamDecisionRefocus = false; }
+        try { trig.focus({ preventScroll: true }); } finally { trig._hamDecisionRefocus = false; }
       }
     }
     function stageTrackerDecisionTrigger(key) {
@@ -2871,7 +2883,7 @@
             // Retry takes focus when it is offered; else Cancel, the one
             // button left that does anything.
             const retry = content.querySelector('.ham-plan-retry') || overlay.querySelector('.cancel');
-            if (retry) retry.focus();
+            if (retry) retry.focus({ preventScroll: true });
             return;
           }
           view = result.view;
@@ -2886,7 +2898,7 @@
           primary.classList.toggle('btn-primary', !view.danger);
           primary.disabled = false;
           primary.removeAttribute('aria-disabled');
-          primary.focus();
+          primary.focus({ preventScroll: true });
         }
         run();
       });
@@ -3089,10 +3101,11 @@
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
       return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
+    // Pure: the Reroute confirm. Logins carry no at sign (hivecommons/hive#27736).
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;
-      const toWho = any ? 'any available clanker' : '@' + target + '\'s clanker';
-      const author = tk && tk.author ? '@' + tk.author : 'the author';
+      const toWho = any ? 'any available clanker' : target + '\'s clanker';
+      const author = tk && tk.author ? String(tk.author).replace(/^@/, '') : 'the author';
       return { title: stageTrackerActionLabel('decide:reroute'), message: 'Hand the reviewer\'s requested changes on ' + refs + ' to ' + toWho + ' as ' + who + '? ' + author + ' is told by comment; the target fixes the PR or opens a replacement carrying ' + author + '\'s commits and sign-off. If nobody picks it up within the pickup window the hive falls back to Adopt now.', confirmLabel: 'Reroute' };
     }
     // Pure: a reroute target is "any" or a clanker the row lists as online.
@@ -3100,7 +3113,7 @@
       const t = String(v || '').replace(/^@/, '').trim();
       if (!t || t === STAGE_TRACKER_REROUTE_ANY) return true;
       const list = tk && Array.isArray(tk.clankers) ? tk.clankers : [];
-      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : '@' + t + ' is not online now — pick a listed clanker or "any"';
+      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : t + ' is not online now — pick a listed clanker or "any"';
     }
     /* Every menu item goes through runRowAction(action, row): it asks what
        the action needs (in-app dialogs, each skippable per action), marks

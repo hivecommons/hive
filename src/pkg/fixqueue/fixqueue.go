@@ -864,6 +864,49 @@ func (s *Scheduler) pop(user string, mode Mode, holder string, next []Item) *Dis
 	return &out
 }
 
+// Restore books d, which an earlier scheduler handed out and whose relay is
+// still working on it, as in flight under its own ID, with a new lease for
+// relayID. Queued copies of its PRs leave the queue. It refuses a dispatch
+// without an ID, holder or items, one that is already in flight, and one with
+// a PR another dispatch is working on.
+func (s *Scheduler) Restore(d Dispatch, relayID string, ttl time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d.ID == "" || strings.TrimSpace(d.Holder) == "" || len(d.Items) == 0 {
+		return false
+	}
+	items := make(map[string]Item, len(d.Items))
+	for _, it := range d.Items {
+		items[it.Key()] = it
+	}
+	for _, f := range s.inflight {
+		if f.id == d.ID {
+			return false
+		}
+		for key := range items {
+			if _, taken := f.items[key]; taken {
+				return false
+			}
+		}
+	}
+	s.queue = slices.DeleteFunc(s.queue, func(q Item) bool {
+		_, taken := items[q.Key()]
+		return taken
+	})
+	now := s.opts.Now()
+	r := &dispatch{
+		id: d.ID, mode: d.Mode, items: items, at: d.At, armedAt: now,
+		holder: strings.ToLower(d.Holder),
+		lease:  &Lease{Owner: d.Holder, RelayID: relayID, ExpiresAt: now.Add(ttl)},
+	}
+	if d.Mode == ModePreempt {
+		s.preempted = true
+	}
+	s.inflight = append(s.inflight, r)
+	s.log("restore", d.Holder, r.public(), len(s.queue))
+	return true
+}
+
 func (d *dispatch) public() Dispatch {
 	items := make([]Item, 0, len(d.items))
 	for _, it := range d.items {

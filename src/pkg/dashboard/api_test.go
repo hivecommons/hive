@@ -737,7 +737,7 @@ func TestHandleAgentConfigGeneral(t *testing.T) {
 	enabled := true
 	clearOnKick := false
 	rec := doPut(s, "/api/config/agent/scanner/general",
-		map[string]interface{}{"enabled": &enabled, "clear_on_kick": &clearOnKick, "beads_dir": "/tmp/beads"})
+		map[string]interface{}{"enabled": &enabled, "clearOnKick": &clearOnKick})
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", rec.Code)
 	}

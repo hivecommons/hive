@@ -18,12 +18,12 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/cel-go v0.31.0
 	github.com/google/go-github/v72 v72.0.0
-	github.com/google/jsonschema-go v0.4.3
+	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/graph-gophers/graphql-go v1.11.2
 	github.com/hivecommons/colony v0.4.0
-	github.com/hivecommons/crux v0.6.1-0.20261228214754-35a9af2883ba
+	github.com/hivecommons/crux v0.6.1-0.20261229025917-9fa1c4bf3011
 	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/muesli/termenv v0.16.0

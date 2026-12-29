@@ -45,10 +45,11 @@ name: v7 Sync
 #
 # The resolver never guesses at a real conflict. A delete/modify conflict
 # outside the retired paths, a v7-only file it cannot re-apply, or a .go edit
-# that is not a Crux import fails the run. The workflow then inventories the
-# damage, writes it to the job summary and to the open sync PR body, pushes
-# nothing, and fails loudly for a maintainer, exactly as before. It never
-# commits conflict markers. This matches the v5-topup / v6-topup policy
+# that is not a Crux import fails the run (except the reviewed adaptations in
+# V7_KEEP and the exact stopgap contents in V7_SUPERSEDED). The workflow then
+# inventories the damage, writes it to the job summary and to the open sync PR
+# body, pushes nothing, and fails loudly for a maintainer, exactly as before.
+# It never commits conflict markers. This matches the v5-topup / v6-topup policy
 # (#7199 precedent).
 #
 # NOTHING BROKEN IS PUSHED. After a resolve the workflow runs `go build ./...`
@@ -61,15 +62,20 @@ name: v7 Sync
 # A build that fails on undefined Crux symbols is the stale-pin class: v6
 # added Crux API nobody has ported to hivecommons/crux yet (the mirror
 # retired in #23890). v7-sync-stale-pin.sh --apply runs the mechanical cycle
-# in one pass: it ports the v6 src/crux delta to a hivecommons/crux branch,
-# opens the port PR, bumps the v7 pin to that commit, and regenerates NOTICE,
-# so the sync PR proceeds without a hand-run port + pin + NOTICE cycle
-# (#24038). When the delta is already on crux main (ported by hand, which the
-# subject-based pin-to-delta mapping cannot see, #25247) the port is skipped
-# and the pin is re-bumped to main's tip instead. If any step fails the run
-# still stops, names the failed step, and
-# writes the recipe to the job summary and the open sync PR body. Anything
-# that is not the stale-pin class still fails with the raw build output.
+# in one pass: it ports the v6 src/crux window to a hivecommons/crux branch
+# one commit at a time (a commit already recorded by a Hive-Commit trailer
+# on crux, or whose rewritten patch reverse-applies there, is skipped), opens
+# the port PR, bumps the v7 pin to that commit, and regenerates NOTICE, so
+# the sync PR proceeds without a hand-run port + pin + NOTICE cycle
+# (#24038, #27573). When the whole window is already on crux main (ported by
+# hand, which the subject-based pin-to-delta mapping cannot see, #25247) the
+# port is skipped and the pin is re-bumped to main's tip instead. When only
+# part of the window applies, the commits that did are still pushed as a
+# "(partial)" port PR that lists the ones needing a hand port, the pin is
+# NOT bumped, and the run stops (exit 4) naming those commits. If any step
+# fails the run still stops, names the failed step, and writes the recipe to
+# the job summary and the open sync PR body. Anything that is not the
+# stale-pin class still fails with the raw build output.
 #
 # CREDENTIALS. Identical to v6-topup.yml: TOPUP_PUSH_TOKEN when set, otherwise
 # github.token. Pushing a commit that touches .github/workflows/** needs the
@@ -528,7 +534,7 @@ jobs:
               {
                 echo "## ⚠️ v6 -> v7 sync is blocked on a stale Crux pin"
                 echo ""
-                echo "The latest \`.github/workflows/v7-sync.yml\` run resolved the Crux conflicts but the resolved tree did not build: v6 added Crux API that the pinned external \`github.com/hivecommons/crux\` module lacks (the pin is already at crux \`main\`'s tip, so the delta is not ported yet). The auto-port could not complete either (the failed step is named in the run log), so nothing further was committed and this PR still points at the last clean merge."
+                echo "The latest \`.github/workflows/v7-sync.yml\` run resolved the Crux conflicts but the resolved tree did not build: v6 added Crux API that the pinned external \`github.com/hivecommons/crux\` module lacks (the pin is already at crux \`main\`'s tip, so the delta is not ported yet). The auto-port could not complete either (the failed step is named in the run log; a partial port PR may be open on hivecommons/crux, linked below), so nothing was committed to this PR and it still points at the last clean merge."
                 echo ""
                 cat /tmp/conflict-report.md
                 echo ""
@@ -550,7 +556,7 @@ jobs:
             echo "Annotated open sync PR #${number} with the failure report."
           fi
           if [ "${STALE_PIN}" = "true" ]; then
-            echo "::error::v6 -> v7 sync blocked on a stale Crux pin (#24038): v6 added Crux API that hivecommons/crux does not have yet. Nothing was pushed. Follow the port / pin / NOTICE recipe in the job summary and the sync PR body."
+            echo "::error::v6 -> v7 sync blocked on a stale Crux pin (#24038). Nothing was pushed to v7; a partial port PR may be open on hivecommons/crux. See the job summary and the sync PR body for the commits to port and the recipe."
             exit 1
           fi
           echo "::error::v6 -> v7 forward-merge conflicts and needs a maintainer (see #7199 for the precedent)."

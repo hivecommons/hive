@@ -82,7 +82,7 @@ func TestSandboxJobBootSweepStartsOnlyWithJobRuntime(t *testing.T) {
 	sw := &fakeJobSweeper{}
 	done := make(chan struct{})
 	prev := newSandboxJobSweeper
-	newSandboxJobSweeper = func() sandboxJobSweeper { return sw }
+	newSandboxJobSweeper = func(ns string) sandboxJobSweeper { return sw }
 	t.Cleanup(func() { newSandboxJobSweeper = prev })
 	audit := func(string, string, string, string) {}
 	if !startSandboxJobBootSweep(context.Background(), jobSweepConfig(), nil, audit, slog.New(slog.NewTextHandler(&signalWriter{done: done}, nil))) {
@@ -99,7 +99,7 @@ func TestSandboxJobBootSweepStartsOnlyWithJobRuntime(t *testing.T) {
 
 	// A nil sweeper falls back to the factory.
 	sw2 := &fakeJobSweeper{}
-	newSandboxJobSweeper = func() sandboxJobSweeper { return sw2 }
+	newSandboxJobSweeper = func(ns string) sandboxJobSweeper { return sw2 }
 	runSandboxJobBootSweep(context.Background(), time.Hour, nil, nil, nil, nil, quiet)
 	if sw2.calls != 1 {
 		t.Fatal("nil sweeper did not use the factory")
@@ -150,6 +150,50 @@ func TestSandboxJobLiveChecksRunningAgents(t *testing.T) {
 	}
 }
 
+// TestSandboxJobNamespaceReachesTheBootChecks (#27248): with
+// agent_sandbox.job.namespace set, the boot sweep and the admission checks
+// build their launchers for that namespace, so they sweep and probe where the
+// Jobs run, not where hive's own pod does.
+func TestSandboxJobNamespaceReachesTheBootChecks(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var sweepNS, jobNS, copyNS string
+	prevSweep, prevJob, prevCopy := newSandboxJobSweeper, newJobAdmissionVerifier, newCopyAdmissionVerifier
+	t.Cleanup(func() {
+		newSandboxJobSweeper, newJobAdmissionVerifier, newCopyAdmissionVerifier = prevSweep, prevJob, prevCopy
+	})
+	newSandboxJobSweeper = func(ns string) sandboxJobSweeper { sweepNS = ns; return &fakeJobSweeper{} }
+	newJobAdmissionVerifier = func(ns string) jobAdmissionVerifier { jobNS = ns; return &fakeJobAdmissionVerifier{} }
+	newCopyAdmissionVerifier = func(ns string) copyAdmissionVerifier {
+		copyNS = ns
+		return &fakeCopyAdmissionVerifier{calls: make(chan struct{}, 1)}
+	}
+
+	cfg := jobSweepConfig()
+	cfg.AgentSandbox.Job = &config.SandboxJobConfig{Namespace: "hive-jobs"}
+	startSandboxJobBootSweep(context.Background(), cfg, nil, nil, quiet)
+	startSandboxJobAdmissionCheck(context.Background(), cfg, &fakeJobAdmissionAlerts{}, quiet)
+	for _, ns := range []string{sweepNS, jobNS} {
+		if ns != "hive-jobs" {
+			t.Fatalf("boot check namespace = %q, want hive-jobs", ns)
+		}
+	}
+	// The copy check runs only for a copy-transport agent, and not at all
+	// before one is configured.
+	if startSandboxCopyAdmissionCheck(context.Background(), cfg, quiet) {
+		t.Fatal("the copy check must not run before a copy-transport agent exists")
+	}
+	if copyNS != "" {
+		t.Fatalf("copy check namespace = %q, want none before a copy agent exists", copyNS)
+	}
+	reviewer := cfg.Agents["reviewer"]
+	reviewer.Sandbox.Job = &config.SandboxJobConfig{WorkspaceTransport: "copy"}
+	cfg.Agents["reviewer"] = reviewer
+	startSandboxCopyAdmissionCheck(context.Background(), cfg, quiet)
+	if copyNS != "hive-jobs" {
+		t.Fatalf("copy check namespace = %q, want hive-jobs", copyNS)
+	}
+}
+
 type fakeCopyAdmissionVerifier struct {
 	err   error
 	calls chan struct{}
@@ -186,7 +230,7 @@ func TestSandboxCopyAdmissionCheckRunsOnlyForTheCopyTransport(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	v := &fakeCopyAdmissionVerifier{calls: make(chan struct{}, 1), err: errors.New("kubejob: workspace_transport: copy is refused: probe admitted")}
 	prev := newCopyAdmissionVerifier
-	newCopyAdmissionVerifier = func() copyAdmissionVerifier { return v }
+	newCopyAdmissionVerifier = func(ns string) copyAdmissionVerifier { return v }
 	t.Cleanup(func() { newCopyAdmissionVerifier = prev })
 
 	if startSandboxCopyAdmissionCheck(context.Background(), nil, quiet) {
@@ -270,7 +314,7 @@ func TestSandboxJobAdmissionCheckAtBoot(t *testing.T) {
 	prev, prevRecheck := newJobAdmissionVerifier, sandboxJobAdmissionRecheck
 	t.Cleanup(func() { newJobAdmissionVerifier, sandboxJobAdmissionRecheck = prev, prevRecheck })
 	sandboxJobAdmissionRecheck = time.Millisecond
-	newJobAdmissionVerifier = func() jobAdmissionVerifier { return &fakeJobAdmissionVerifier{} }
+	newJobAdmissionVerifier = func(ns string) jobAdmissionVerifier { return &fakeJobAdmissionVerifier{} }
 	if startSandboxJobAdmissionCheck(t.Context(), nil, &fakeJobAdmissionAlerts{}, quiet) {
 		t.Fatal("nil config must not probe")
 	}
@@ -304,7 +348,7 @@ func TestSandboxJobAdmissionCheckAtBoot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			verifier := &fakeJobAdmissionVerifier{errs: tc.errs}
-			newJobAdmissionVerifier = func() jobAdmissionVerifier { return verifier }
+			newJobAdmissionVerifier = func(ns string) jobAdmissionVerifier { return verifier }
 			var logBuf lockedBuffer
 			alerts := &fakeJobAdmissionAlerts{}
 			if !startSandboxJobAdmissionCheck(t.Context(), tc.cfg, alerts, slog.New(slog.NewTextHandler(&logBuf, nil))) {

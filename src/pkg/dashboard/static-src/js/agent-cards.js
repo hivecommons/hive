@@ -570,7 +570,7 @@
       input.addEventListener('click', e => e.stopPropagation());
       if (toast) toast.appendChild(input);
       else document.body.appendChild(input);
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
 
       /* Try the clipboard too, but only report the OUTCOME — never let a
@@ -579,7 +579,7 @@
       // Re-select: the off-screen textarea execCommand uses steals the
       // selection, which would leave the operator's Cmd/Ctrl+C copying
       // nothing if the write was refused.
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
       if (!toast || !toast.isConnected) return;
       const note = document.createElement('div');
@@ -1300,7 +1300,7 @@
         }
         if (focusedId && document.activeElement?.id !== focusedId) {
           const prev = document.getElementById(focusedId);
-          if (prev) { try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus(); } }
+          if (prev) { try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus({ preventScroll: true }); } }
         }
         // Controls without an id (the method/model/effort selects) are matched
         // by agent + action so a replaced <select> keeps focus (#18906).
@@ -1348,7 +1348,7 @@
         el = document.querySelector(`#agents [data-agent="${agentCssEscape(snap.agent)}"][${attr}="${agentCssEscape(snap.action)}"]`);
       }
       if (!el || el.disabled || document.activeElement === el) return;
-      try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+      try { el.focus({ preventScroll: true }); } catch (e) { el.focus({ preventScroll: true }); }
     }
     function agentViewportCapture(agentName, fallbackFocus) {
       // fallbackFocus: the control focused when the switch began, used only when
@@ -1370,7 +1370,9 @@
       const card = (snap.key && grid) ? grid.querySelector(`.agent-card[data-agent="${agentCssEscape(snap.key)}"]`) : null;
       if (card && card.getClientRects().length) {
         const delta = card.getBoundingClientRect().top - snap.top;
-        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) window.scrollBy(0, delta);
+        // In a fixed-size section the cards scroll inside the section's box,
+        // not with the page (js/section-size.js).
+        if (Math.abs(delta) >= AGENT_VIEWPORT_MIN_DELTA_PX) { if (typeof sectionScrollBy === 'function') sectionScrollBy(card, delta); else window.scrollBy(0, delta); }
       } else if (window.scrollY !== snap.scrollY) {
         window.scrollTo(snap.scrollX, snap.scrollY);
       }
@@ -1449,14 +1451,51 @@
         return;
       }
       morphDomAttributes(from, to);
-      const fromKids = Array.from(from.childNodes);
+      // A section's resize bar (js/section-size.js) is not part of the rendered
+      // markup: patching by position would turn it into the card, or remove it
+      // on the next render. Its class list also carries "dragging" mid-drag.
+      const isResizeBar = (k) => k.nodeType === 1 && (' ' + (k.getAttribute('class') || '') + ' ').indexOf(' sec-resize ') !== -1;
+      const bar = Array.from(from.childNodes).find(isResizeBar);
+      const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);
+      if (typeof morphAlignKeys === 'function') morphAlignKeys(from, fromKids, toKids);
       const n = Math.max(fromKids.length, toKids.length);
       for (let i = 0; i < n; i++) {
         const f = fromKids[i], t = toKids[i];
         if (!t) { f.remove(); continue; }
-        if (!f) { from.appendChild(t); continue; }
+        if (!f) { if (bar) from.insertBefore(t, bar); else from.appendChild(t); continue; }
         morphDomNode(f, t);
+      }
+    }
+
+    // Rows that name an item (an Inbox item, a Knowledge fact) are patched
+    // from their own row, not from whichever stands at the same place. A row
+    // that uses content-visibility must stay the same element: the height the
+    // browser remembers for it belongs to the element, and a new one falls back
+    // to its placeholder, which shortens the list and pulls its scroll position
+    // back (hivecommons/hive#27798). Rearranges fromKids to stand where toKids
+    // wants them.
+    function morphKey(node) {
+      if (!node || node.nodeType !== 1) return '';
+      const inbox = node.getAttribute('data-inbox-key');
+      if (inbox) return 'inbox ' + inbox;
+      return (' ' + (node.getAttribute('class') || '') + ' ').indexOf(' kb-fact-item ') >= 0 && node.getAttribute('data-arg0') ? 'fact ' + node.getAttribute('data-arg0') + ' ' + (node.getAttribute('data-arg1') || '') : '';
+    }
+    function morphAlignKeys(from, fromKids, toKids) {
+      if (!fromKids.some(morphKey) || !toKids.some(morphKey)) return;
+      const wanted = new Set(toKids.map(morphKey).filter(Boolean));
+      for (let i = 0; i < toKids.length; i++) {
+        const key = morphKey(toKids[i]), have = fromKids[i], haveKey = morphKey(have);
+        if (key === haveKey) continue;
+        // This row is gone: taken out, so the rows after it need not move.
+        if (key && haveKey && !wanted.has(haveKey)) { have.remove(); fromKids.splice(i, 1); i--; continue; }
+        const at = key ? fromKids.findIndex((k, j) => j > i && morphKey(k) === key) : -1;
+        // A place held by a row that is still wanted, or by one that is not
+        // this one, is never patched into another row.
+        if (at < 0 && !key && !wanted.has(haveKey)) continue;
+        const node = at >= 0 ? fromKids.splice(at, 1)[0] : toKids[i].cloneNode(false);
+        if (have) from.insertBefore(node, have); else from.appendChild(node);
+        fromKids.splice(i, 0, node);
       }
     }
 
@@ -1595,7 +1634,7 @@
             if (next) grid.insertBefore(card, next.nextElementSibling);
           }
           agentOrderSaveFromDom(grid);
-          orderHandle.focus();
+          orderHandle.focus({ preventScroll: true });
           return;
         }
         const spanHandle = spanHandleOf(e);

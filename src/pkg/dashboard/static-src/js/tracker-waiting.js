@@ -45,7 +45,7 @@
     // every surface, so they cannot compute different numbers.
     function stageTrackerYourTurn(d) {
       const w = d && (d.your_turn || d.waiting_on_human);
-      if (w) return { count: Array.isArray(w.items) && Number.isSafeInteger(w.count) && w.count >= 0 ? w.count : null, items: Array.isArray(w.items) ? w.items : [] };
+      if (w) return { count: Array.isArray(w.items) && Number.isSafeInteger(w.count) && w.count >= 0 ? w.count : null, items: Array.isArray(w.items) ? w.items : [], ownerWaits: Number(w.owner_waits) || 0, stuck: Number(w.stuck) || 0 };
       if (!Array.isArray(d?.items)) return { count: null, items: [] };
       const items = d.items.filter(it => it && it.waiting_on_you && !it.nested_under)
         .map(it => ({ repo: it.repo, number: it.number, type: it.kind, kind: it.wait_kind || 'other-human-wait', since: it.stage_since, who: 'operator' }));
@@ -56,7 +56,10 @@
 
     // Tooltip: "N in your turn" then the five longest waits, one per line.
     function stageTrackerWaitingTitle(w, nowMs) {
-      if (!w.count) return 'Nothing is in your turn';
+      // Beside the decisions: plain waits on you, and rows the hive could not
+      // move. Neither is a decision, and neither is silent.
+      const beyond = (w.ownerWaits ? '\n' + w.ownerWaits + ' waiting for something only you can do' : '') + (w.stuck ? '\n' + w.stuck + ' stuck: the hive ran out of steps' : '');
+      if (!w.count) return 'Nothing is in your turn' + beyond;
       const lines = w.items.slice(0, STAGE_TRACKER_WAITING_TOOLTIP_MAX).map(it => {
         const since = it.since ? Date.parse(it.since) : NaN;
         const ago = Number.isFinite(since) && nowMs ? ' · ' + stageTrackerActedAgo(nowMs - since) : '';
@@ -64,7 +67,7 @@
         return it.repo.split('/').pop() + '#' + it.number + ' — ' + stageTrackerWaitKindWords(it.kind) + who + ago;
       });
       const more = w.count > lines.length ? '\n… and ' + (w.count - lines.length) + ' more' : '';
-      return w.count + ' in your turn — click to show\n' + lines.join('\n') + more;
+      return w.count + ' in your turn — click to show\n' + lines.join('\n') + more + beyond;
     }
 
     // Sidebar badge, topbar pill, activity monitor chip and the Overview

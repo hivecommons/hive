@@ -1001,6 +1001,9 @@ func operatorActionAddressed(a OperatorAction, stage int, modifiers []string) bo
 		return slices.Contains(modifiers, modNeedsHuman)
 	case operatorActionAcceptTriage:
 		return !slices.Contains(modifiers, modNeedsTriage) && stage != stagelabels.TriageNeeded.Number()
+	case operatorActionReleaseClaim:
+		// A recorded release already happened; no stage change is owed.
+		return true
 	}
 	return a.Stage != 0 && stage != a.Stage
 }

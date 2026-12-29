@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -90,6 +91,15 @@ func claimEscalationLookup(ctx context.Context, cfg *config.Config, ledger *clai
 				}
 				cctx, cancel := context.WithTimeout(ctx, claimsGitHubTimeout)
 				defer cancel()
+				// A claim whose holder went silent is released at its limit;
+				// nobody is asked (hivecommons/hive#27691).
+				cctx, _, admitted := gh.ParkForPerson(cctx, s.Repo, s.Issue, github.ParkIntent{
+					Producer: "claim-escalation",
+					Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, ClaimLapsed: true},
+				})
+				if !admitted {
+					return
+				}
 				if err := gh.AddLabels(cctx, s.Repo, s.Issue, []string{escalation.NeedsHumanLabel}); err != nil && logger != nil {
 					logger.Warn("issue-claims: escalation label failed", "issue", s.Key(), "error", err)
 				}

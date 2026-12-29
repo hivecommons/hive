@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/actortrail"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -48,6 +50,10 @@ type StageTrackerResponse struct {
 	Stages          []StageTrackerStage            `json:"stages"`
 	Items           []StageTrackerItem             `json:"items"`
 	BasePreparation []StageTrackerPreparationQueue `json:"base_preparation,omitempty"`
+	// MergeTrainModes says, per repository and base, how the merge train is
+	// merging right now: one at a time, or a batch tested together on a
+	// temporary branch (stage_tracker_merge_train_mode.go).
+	MergeTrainModes []StageTrackerMergeTrainMode `json:"merge_train_modes,omitempty"`
 	// MergeTrainStacks lists, per repository and base that has one, the
 	// merge train tested as a stack on throwaway refs
 	// (stage_tracker_merge_train_stack.go): the refs being tested with their
@@ -96,6 +102,12 @@ type StageTrackerResponse struct {
 	// Consistency counts the contradicting signals resolved while building
 	// this payload (stage_tracker_consistency.go).
 	Consistency StageTrackerConsistency `json:"consistency"`
+	// Health is the one-line summary at the top of the activity monitor: how
+	// many rows are moving, wait for the owner (by kind), wait on something
+	// else, and are stuck. It is counted from the same answer each row is
+	// drawn from (stageTrackerApplyAskPolicy), so the line and the rows
+	// cannot disagree. nil when decisions.one_rule.mode is off.
+	Health *askpolicy.Health `json:"health,omitempty"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
@@ -164,6 +176,15 @@ type StageTrackerResponse struct {
 	// modal edits (hivecommons/hive#15813), so every viewer — not only the
 	// owner who may read /api/config/dashboard — sees the live values.
 	Settings StageTrackerSettings `json:"settings"`
+
+	// freshness is this build's fact-freshness context
+	// (stage_tracker_freshness.go): when each kind of fact was observed and
+	// how old each may be. Unexported: server-side only, never serialised.
+	freshness trackerFreshness
+	// droppedClosed is the listed pull requests the build dropped because a
+	// fresher record already terminalled them (stageTrackerDropClosedRows),
+	// by stageTrackerItemKey; counted into Consistency. Unexported.
+	droppedClosed map[string]bool
 }
 
 // StageTrackerSettings is the live value of the timing knobs the Activity
@@ -390,6 +411,7 @@ type StageTrackerItem struct {
 	// DisplayColumn is presentation only; native stages, filters and merge gates remain unchanged.
 	DisplayColumn int                           `json:"display_column,omitempty"`
 	Preparation   *StageTrackerPreparation      `json:"preparation,omitempty"`
+	TrainBatch    int                           `json:"train_batch,omitempty"` // the open train pull request testing this PR in a batch now (stage_tracker_merge_train_mode.go)
 	Superseded    *github.ReviewQueueSuperseded `json:"superseded,omitempty"`
 	Repo          string                        `json:"repo"`
 	Number        int                           `json:"number"`
@@ -517,6 +539,10 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// What a pull request row knows about the merge kinds nothing else
+	// states (stage_tracker_merge_kinds.go). Server-side only.
+	forwardMerge, signOffRed, levelGateOnly bool
+	laneMergeKind                           askpolicy.MergeKind
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:
@@ -650,9 +676,6 @@ type StageTrackerItem struct {
 	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
 	// person's decision stands on this issue, so the row does not ask.
 	decisionRecorded bool
-	// personClaimStall is how long a person's claim may go without a pull
-	// request before the row asks about it; 0 leaves the claimed stage's dwell.
-	personClaimStall time.Duration
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -766,6 +789,14 @@ type StageTrackerItem struct {
 	// runs, none failed and the status is success. Unexported: the "nothing
 	// to change" wording reads it (hivecommons/hive#27329).
 	ciGreen bool
+	// CIFailingSignatures maps each check the listing saw red on the current
+	// head to the signature of the error it printed
+	// (askpolicy.FailureSignature over the failure annotations read for the
+	// head), "" per check that carried none. The shared-CI count keys on it,
+	// so two heads red on one check with two different errors are two
+	// problems, not one shared failure (hivecommons/hive#27771). Kept out
+	// of the JSON: only the ask policy reads it.
+	CIFailingSignatures map[string]string `json:"-"`
 	// baseConflict is GitHub's conflict with the base (or the needs-rebase
 	// label); noChangeWait is what a row withheld as "nothing to change" waits
 	// for (stage_tracker_real_blocker.go).
@@ -782,6 +813,9 @@ type StageTrackerItem struct {
 	// lastPushAt and lastProgressAt are the stage record's newest head change
 	// and newest activity; `work` is judged on them.
 	lastPushAt, lastProgressAt time.Time
+	// hiveSignedCommits are the commits on this head signed off by the hive
+	// rather than the author; the sign-off decision names them.
+	hiveSignedCommits []string
 	// What `work.review` is judged on besides the review track
 	// (stage_tracker_work_review.go): the red checks the review lane refuses
 	// this head for, a person's newest review of it, and whether this hive
@@ -878,6 +912,8 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// RequestedChanges is the reviewer’s evidence for the row’s exact head.
+	RequestedChanges review.RequestedChanges `json:"requested_changes,omitempty"`
 	// changesRequestedOnOlderCommit records that the newest trusted human
 	// change request standing on the PR was submitted against an older
 	// commit than the head (prChangeRequestOnOlderCommit): GitHub keeps it
@@ -925,6 +961,9 @@ type StageTrackerItem struct {
 	nextStep       *trackerNextStep
 	nextStepMoved  *nextStepMove
 	nextStepAnswer string
+	// noProgress is why "Let hive decide" stopped sending the issue back to
+	// workers, while that stands (delegated_no_progress.go).
+	noProgress string
 	hiveID         string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
@@ -1141,6 +1180,10 @@ type StageTrackerItem struct {
 	// became of it, and OperatorActionCount how many were recorded; the
 	// row's ✓ badge and its hover read these (operator_actions.go).
 	LastOperatorAction *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
+	// AutoAction is the newest step the hive took by itself on this head
+	// instead of asking a person: a send-back to rebase or to get CI green, a
+	// hand-back to the fix lane, or a CI re-run (simple_auto_action.go).
+	AutoAction *StageTrackerAutoAction `json:"auto_action,omitempty"`
 	// ActorKind says who produced the item's most recent recorded activity,
 	// human (a dashboard action) or clanker (a relay session holding the
 	// work), recorded from evidence, never guessed from the shared
@@ -1159,6 +1202,12 @@ type StageTrackerItem struct {
 	// and the decision that led to the adoption.
 	AdoptedFrom         *StageTrackerAdoptedFrom `json:"adopted_from,omitempty"`
 	OperatorActionCount int                      `json:"operator_action_count,omitempty"`
+	// ActionHistory lists what people did to the item from the dashboard,
+	// oldest first, cut to the newest stageTrackerActionHistoryMax;
+	// ActionHistoryEarlier counts the older ones left out. The history icon
+	// in the row's time column reads both (stage_tracker_action_history.go).
+	ActionHistory        []StageTrackerActionHistoryEntry `json:"action_history,omitempty"`
+	ActionHistoryEarlier int                              `json:"action_history_earlier,omitempty"`
 	// New is set on a 000-new item — open, unplaced, nothing holding it —
 	// with who moves it next and the gates ahead; the Open column renders
 	// it as "New · waiting for …" (hivecommons/hive#15094).

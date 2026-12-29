@@ -96,7 +96,7 @@ Repository permissions used by the dashboard setup UI are:
 | Dependabot alerts | Read-only | Required for the sec-check agent's Dependabot scanning (`gh api repos/<org>/<repo>/dependabot/alerts`, [#17426](https://github.com/hivecommons/hive/issues/17426)). Least privilege: only the token minted for an agent with role `sec-check` at ISSUES_AND_PRS or ISSUES_PRS_MERGE ([#17496](https://github.com/hivecommons/hive/issues/17496)) requests `vulnerability_alerts: read`; every other agent's token is unchanged. The App itself must still declare the permission, and that is a GitHub UI change only the App owner can make — see [Adding a permission to an existing App](#adding-a-permission-to-an-existing-app). Optional: until it is declared and re-accepted, the sec-check mint logs `scoped token mint with vulnerability_alerts:read failed; retrying without it`, mints without the grant, and the Dependabot call returns 403; the hive still mints tokens and every other agent is unaffected. |
 | Code scanning alerts | Read-only (optional) | Only for the opt-in code scanning sweep (`code_scanning`, off by default): it reads a repository's open alerts to file grouped issues ([code-scanning.md](code-scanning.md)). This is GitHub's `security_events` permission. Without it the sweep shows a "Code Scanning Alerts Not Readable" notice for that repository and retries every six hours; nothing else uses it. |
 | Repository security advisories | Read-only (optional) | Only for the account menu's security advisory count ([#24076](https://github.com/hivecommons/hive/issues/24076)): every 15 minutes the hive lists each repository's advisories to count them by state, and the dashboard shows the open (triage + draft) count linked to GitHub's advisories page, never an advisory's details. This is GitHub's `repository_advisories` permission. GitHub answers a caller without it with only the advisories that caller collaborates on, so without the grant the count reads `—` (unknown), never an undercount. A token-authenticated hive needs a token whose user is a repository admin, for the same reason. |
-| Workflows | Read/write | Let trusted-tier agents push branches that modify `.github/workflows/`, and let the contributor lane merge an owner-approved PR that edits `.github/workflows/**` (`auto_merge.contributor_lane.owner_approval_releases_workflow_fence`, [#14664](https://github.com/hivecommons/hive/issues/14664)); without the grant such a merge is refused and the hive marks the PR `hive:unauthorized` (`merge-workflow-path`) and parks it at 090 for a maintainer's **Merge** click. Without it GitHub also rejects any GitHub App-token push touching those files server-side ("refusing to allow a GitHub App to create or update workflow … without workflows permission") no matter what the token requests. Maintainer user credentials are separate and can still push workflow-file changes when their account has the normal repository rights; the Hive App cannot until this grant is added **and re-accepted on each installation** (an existing install must approve the new permission under Settings → Integrations → the app → Review request). See [`hive-open-pr`](hive-open-pr.md#workflow-file-pushes-rejected-by-app-tokens) for the agent delivery procedure and [#6985](https://github.com/hivecommons/hive/issues/6985) for the outstanding permission change. |
+| Workflows | Read/write | Let trusted-tier agents push branches that modify `.github/workflows/`, let a hive owner [publish a never-shared session](api-reference/sessions.md#publishing-from-a-session) on a hive that has only ever had hive owners' sessions, and let the contributor lane merge an owner-approved PR that edits `.github/workflows/**` (`auto_merge.contributor_lane.owner_approval_releases_workflow_fence`, [#14664](https://github.com/hivecommons/hive/issues/14664)); without the grant such a merge is refused and the hive marks the PR `hive:unauthorized` (`merge-workflow-path`) and parks it at 090 for a maintainer's **Merge** click. Without it GitHub also rejects any GitHub App-token push touching those files server-side ("refusing to allow a GitHub App to create or update workflow … without workflows permission") no matter what the token requests. Maintainer user credentials are separate and can still push workflow-file changes when their account has the normal repository rights; the Hive App cannot until this grant is added **and re-accepted on each installation** (an existing install must approve the new permission under Settings → Integrations → the app → Review request). See [`hive-open-pr`](hive-open-pr.md#workflow-file-pushes-rejected-by-app-tokens) for the agent delivery procedure and [#6985](https://github.com/hivecommons/hive/issues/6985) for the outstanding permission change. |
 
 Organization permission:
 
@@ -220,16 +220,16 @@ files the fleet report above.
 
 ### Optional shared-CI recovery
 
-The bounded re-run of `auto_merge.ci_rerun` (off by default; optional runs that
-timed out, red runs on a head a worker found nothing to change on, red runs on
-another bot's pull request, an optional
-run that ended `failure` only because GitHub never gave its jobs a runner, and
-an optional run GitHub cancelled at a job's own time limit once every cancelled
-job carries GitHub's time-limit annotation and ran the `timeout-minutes` its
-workflow gives it — never any other run that ended `cancelled`, which a person
-may have cancelled) needs the same permission.
-Without it the pull request is parked as `unauthorized:rerun-ci` with one note,
-and a person re-runs the jobs. The never-got-a-runner case is the exception:
+The bounded re-run of `auto_merge.ci_rerun` (on by default: optional runs
+that timed out, heads whose every red run was cut off, and red runs on a head a
+worker found nothing to change on; only with `enabled: true`: red runs on
+another bot's pull request and an optional run that ended `failure` only because
+GitHub never gave its jobs a runner; never a run that somebody cancelled, see
+[hive-merge](hive-merge.md)) needs the same permission.
+Without it a person re-runs the jobs, and the pull request is parked as
+`unauthorized:rerun-ci` with one note where `enabled` is `true` or a worker
+asked for the re-run; a head re-run only because every red run was cut off stays
+the red head it was. The never-got-a-runner case is the exception:
 a refusal can be answered before the hive has read the run's jobs, so it cannot
 tell that run from a real failure, and the row stays the failed optional run
 (`ci-failed-run:`) for a person, with no `unauthorized:rerun-ci` park or note.

@@ -45,8 +45,8 @@ func (s *Server) taskMCPURL() string {
 	}
 	cfg := s.deps.Config
 	candidates := []string{cfg.Dashboard.PublicURL}
-	if cfg.Hub.Enabled {
-		candidates = append(candidates, cfg.Hub.DashboardURL)
+	if cfg.HubView().Enabled {
+		candidates = append(candidates, cfg.HubView().DashboardURL)
 	}
 	for _, raw := range candidates {
 		raw = strings.TrimRight(strings.TrimSpace(raw), "/")

@@ -41,8 +41,8 @@ func (p dashboardTaskMCPProvider) History(_ context.Context, scope taskmcp.Scope
 	window := time.Duration(config.DefaultTaskMCPRelatedWorkRecencyDays) * 24 * time.Hour
 	limit := config.DefaultTaskMCPHistoryLimit
 	if cfg := p.config(); cfg != nil {
-		window = time.Duration(cfg.Hub.TaskMCPRelatedWorkRecencyDaysOrDefault()) * 24 * time.Hour
-		limit = cfg.Hub.TaskMCPHistoryLimitOrDefault()
+		window = time.Duration(cfg.HubView().TaskMCPRelatedWorkRecencyDaysOrDefault()) * 24 * time.Hour
+		limit = cfg.HubView().TaskMCPHistoryLimitOrDefault()
 	}
 	items := taskmcp.FilterHistory(scope, current, candidates, window, time.Now(), limit)
 	data, info := taskmcp.PaginateHistory(items, page)
@@ -287,14 +287,14 @@ func limitConventions(items []taskmcp.RepoConvention) []taskmcp.RepoConvention {
 
 func (p dashboardTaskMCPProvider) knowledgeLimit() int {
 	if cfg := p.config(); cfg != nil {
-		return cfg.Hub.TaskMCPKnowledgeLimitOrDefault()
+		return cfg.HubView().TaskMCPKnowledgeLimitOrDefault()
 	}
 	return config.DefaultTaskMCPKnowledgeLimit
 }
 
 func (p dashboardTaskMCPProvider) dependenciesLimit() int {
 	if cfg := p.config(); cfg != nil {
-		return cfg.Hub.TaskMCPDependenciesLimitOrDefault()
+		return cfg.HubView().TaskMCPDependenciesLimitOrDefault()
 	}
 	return config.DefaultTaskMCPDependenciesLimit
 }

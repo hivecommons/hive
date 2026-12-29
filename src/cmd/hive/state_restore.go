@@ -164,7 +164,20 @@ func restoreAgentRuntimeState(saved *snapshot.PersistedState, cfg *config.Config
 				agentCfg.Description = as.Description
 			}
 			if as.Enabled != nil {
-				agentCfg.Enabled = *as.Enabled
+				// The Quorum pod gate judged the config at load, before this
+				// replay: a saved enable must not put an agent back into the
+				// hive pod behind it (#27251).
+				next := agentCfg
+				next.Enabled = *as.Enabled
+				var gateErr error
+				if next.Enabled {
+					gateErr = cfg.ValidateQuorumPodAgent(name, next)
+				}
+				if gateErr != nil {
+					logger.Warn("saved enabled state NOT restored", "agent", name, "error", gateErr)
+				} else {
+					agentCfg.Enabled = next.Enabled
+				}
 			}
 			if as.ClearOnKick != nil {
 				agentCfg.ClearOnKick = *as.ClearOnKick

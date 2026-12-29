@@ -228,6 +228,12 @@ type Record struct {
 	// head red on nothing else as the same guard instead of handing it back
 	// to its author (projectbluefin/utah-packages#862, #869).
 	ForkGuardChecks []string `json:"fork_guard_checks,omitempty"`
+	// MergeKind is what a merge lane named when it left MergeKindHead to a
+	// person as a kind the hive may not merge by itself
+	// (hivecommons/hive#27747). Display evidence only: the tracker reads it
+	// for the head it was named on.
+	MergeKind     string `json:"merge_kind,omitempty"`
+	MergeKindHead string `json:"merge_kind_head,omitempty"`
 	// DCOHead, DCOTotal and DCOUnsigned cache the commit check for one head
 	// (hivecommons/hive#12542): how many non-merge commits the PR carried
 	// and how many lacked a Signed-off-by trailer. DCOUnsignedHive /
@@ -260,6 +266,13 @@ type Record struct {
 	DCOSignoffHead       string `json:"dco_signoff_head,omitempty"`
 	DCOSquashUnsafeOther int    `json:"dco_squash_unsafe_other,omitempty"`
 	DCOMismatchedSignoff int    `json:"dco_mismatched_signoff,omitempty"`
+	// DCOHiveCommitsHead, DCOHiveCommits and DCOHiveCommitsFirst cache, for
+	// one head, the SHAs counted in DCOSquashUnsafeHive (oldest first) and
+	// whether every other commit comes after them (hivecommons/hive#27633).
+	// Set only when there are such commits; own head marker as above.
+	DCOHiveCommitsHead  string   `json:"dco_hive_commits_head,omitempty"`
+	DCOHiveCommits      []string `json:"dco_hive_commits,omitempty"`
+	DCOHiveCommitsFirst bool     `json:"dco_hive_commits_first,omitempty"`
 	// EntryCommented records that the stage's entry comment (085 "needs a
 	// decision", 090 "ready for a human merge") was posted for the current
 	// stage visit; reset on every stage change so each transition explains
@@ -860,6 +873,28 @@ func (r Record) DCOFor(head string) (total, unsigned int, ok bool) {
 	return r.DCOTotal, r.DCOUnsigned, true
 }
 
+// MergeKindFor returns the merge kind a lane named for head, "" for none.
+func (r Record) MergeKindFor(head string) string {
+	if head == "" || r.MergeKindHead != head {
+		return ""
+	}
+	return r.MergeKind
+}
+
+// SetMergeKind records the merge kind a lane named for key's head; "" clears
+// it. A missing record is left missing.
+func (s *Store) SetMergeKind(key, head, kind string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.MergeKindFor(head) == kind {
+		return
+	}
+	r.MergeKind, r.MergeKindHead = kind, head
+	s.items[key] = r
+	s.dirty = true
+}
+
 // DCOSignoffFor returns the cached sign-off attribution split for head: how
 // many signed commits are self-signed by an author other than the PR author,
 // how many are signed by neither the PR author nor their own author, and
@@ -869,6 +904,16 @@ func (r Record) DCOSignoffFor(head string) (squashUnsafeOther, mismatched int, o
 		return 0, 0, false
 	}
 	return r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff, true
+}
+
+// DCOHiveCommitsFor returns the cached SHAs of the commits on head signed off
+// by the hive rather than the PR author (oldest first), whether every other
+// commit comes after them, and whether the cache is for this head at all.
+func (r Record) DCOHiveCommitsFor(head string) (commits []string, first, ok bool) {
+	if head == "" || r.DCOHiveCommitsHead != head {
+		return nil, false, false
+	}
+	return slices.Clone(r.DCOHiveCommits), r.DCOHiveCommitsFirst, true
 }
 
 // DCOSplitKnown reports whether the cached commit check for head carries
@@ -4100,6 +4145,26 @@ func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched i
 		return
 	}
 	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteDCOHiveCommits caches the hive-signed commits of head on an existing
+// record (see Record.DCOHiveCommitsFor); a head with none clears them.
+func (s *Store) NoteDCOHiveCommits(key, head string, commits []string, first bool) {
+	if head == "" {
+		return
+	}
+	if len(commits) == 0 {
+		head, commits, first = "", nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || (r.DCOHiveCommitsHead == head && r.DCOHiveCommitsFirst == first && slices.Equal(r.DCOHiveCommits, commits)) {
+		return
+	}
+	r.DCOHiveCommitsHead, r.DCOHiveCommits, r.DCOHiveCommitsFirst = head, slices.Clone(commits), first
 	s.items[key] = r
 	s.dirty = true
 }

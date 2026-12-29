@@ -1,0 +1,1 @@
+- Stopping or finishing a hub-run Spektacular stage or reviewer turn that runs as another user now kills its whole process group ([#27833](https://github.com/hivecommons/hive/issues/27833)). Previously the image's `/bin/sh` (`dash`) rejected the kill command, so processes it had started could keep running.

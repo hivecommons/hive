@@ -111,6 +111,19 @@ type ciHeadRerunCause struct {
 	// only because GitHub never gave its jobs a runner
 	// (runRedOnUnassignedRunner, hivecommons/hive#26444).
 	unassignedRunnerRed bool
+	// workerRequested states to the write-back gate that a worker the hive
+	// handed the pull request to asked for this re-run
+	// (writeback.Item.WorkerRequestedRerun). Only the no-change cause sets it.
+	workerRequested bool
+	// cutOffCancelRed lets a cause that keeps cancelled runs (keepCancelled)
+	// re-run the ones nobody chose to cancel: a job of the run ran, and no
+	// annotation GitHub wrote on its jobs names a person, an app or a
+	// concurrency group as the one that cancelled it (ci_cut_off_cancel.go).
+	cutOffCancelRed bool
+	// conclusionOnly judges a red run by its conclusion alone: a `failure` is
+	// a real failure and no job log is read to see whether git transport
+	// caused it. The cut-off cause sets it, since it looks at every red head.
+	conclusionOnly bool
 }
 
 var (
@@ -255,7 +268,7 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	}
 	ciShutdownRerunMu.Unlock()
 	item := writeback.Item{Number: number, IsPR: true, Author: author,
-		HiveAuthored: author != "" && c.IsHiveAuthorLogin(author)}
+		HiveAuthored: author != "" && c.IsHiveAuthorLogin(author), WorkerRequestedRerun: cause.workerRequested}
 	preview := fmt.Sprintf("re-run the failed jobs on %s#%d at %s (%s)", repo, number, shortSHA(headSHA), cause.label)
 	if d := c.WritebackAllowed(repo, item, writeback.KindCIRerun, preview); !d.Allowed {
 		return CIShutdownRerunOutcome{Skipped: d.Reason}, nil
@@ -286,7 +299,7 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 			unassigned[run.GetID()] = true
 			continue
 		}
-		if !cause.anyRed && !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
+		if !cause.anyRed && !cause.conclusionEligible(run.GetConclusion()) && (cause.conclusionOnly || !c.runRedOnGitTransport(ctx, owner, name, run)) {
 			// A real failure is among the red runs: the contributor's to
 			// fix, not a re-run's.
 			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
@@ -306,7 +319,14 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	}
 	if cause.keepCancelled {
 		rest, cancelled := splitCancelledRuns(runs)
-		if cause.timedOutRed && len(cancelled) > 0 {
+		switch {
+		case len(cancelled) == 0:
+		case cause.cutOffCancelRed:
+			// A run that was cut off, and that nobody chose to cancel, is
+			// re-run; a person's cancel and a concurrency group's stand.
+			cutOff, others := c.splitCutOffCancels(ctx, owner, name, cancelled)
+			rest, cancelled = append(rest, cutOff...), others
+		case cause.timedOutRed:
 			// GitHub ends a run its own time limit cut off as `cancelled` too,
 			// and says so on the job: that one is a timeout, not a person's.
 			timedOut, others := c.splitTimeLimitRuns(ctx, owner, name, cancelled)

@@ -23,14 +23,16 @@ import (
 // The bound is GitHub's own run_attempt, not process memory: a hive restart
 // does not hand a head a fresh budget, and a re-run a person started counts.
 //
-// A cancelled run is re-run here only by the two optional-run causes (timed out
-// or stale, and never got a runner), and only when GitHub's annotation on every
-// cancelled job says the job hit its time limit and the job ran at least the
-// timeout-minutes its workflow gives it (ci_time_limit.go). The no-change path
-// leaves every cancelled run alone. The run itself does not say who or what
-// cancelled it: a person, a concurrency group and a job's own timeout-minutes
-// all read `cancelled`. A person's cancel must stand, so every other cancelled
-// run is left to a person.
+// A person's cancel must stand, and the run itself does not say who or what
+// cancelled it: a person, a concurrency group, a runner that went away and a
+// job's own timeout-minutes all read `cancelled`. Its jobs' annotations do.
+// The two optional-run causes (timed out or stale, and never got a runner)
+// re-run a cancelled run only when GitHub's annotation on every cancelled job
+// says the job hit its time limit and the job ran at least the timeout-minutes
+// its workflow gives it (ci_time_limit.go). The re-run a worker asked for, and
+// the one for a head whose every red run was cut off, re-run a cancelled run
+// when a job of it ran and no annotation names who cancelled it
+// (ci_cut_off_cancel.go). Every other cancelled run is left to a person.
 
 const (
 	// CIRerunSkippedExhausted is the Skipped reason of a head whose re-run
@@ -65,7 +67,7 @@ const (
 )
 
 var (
-	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true}
+	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true, workerRequested: true, cutOffCancelRed: true}
 	ciRerunCauseUnfinishedOptional = ciHeadRerunCause{label: "unfinished optional check", caller: "hive:unfinished_check_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true}
 )
 
@@ -88,8 +90,16 @@ var (
 )
 
 // RerunNoChangeHead re-runs the red workflow runs on a head a worker reported
-// as needing no change, at most maxPerHead times each. A cancelled run is left
-// as it is. It never pushes.
+// as needing no change, at most maxPerHead times each. A cancelled run is
+// re-run only when it was cut off and nobody chose to cancel it
+// (ci_cut_off_cancel.go). It never pushes. The worker asked for the re-run, so the
+// write-back gate does not ask for an opt-in label on a pull request the hive
+// did not open (writeback.ReasonWorkerRequestedRerun, hivecommons/hive#27632).
+//
+// Only a run that already ran on the head and ended failure, timed out or
+// stale is restarted (ciShutdownHeadRuns). A run that waits for a maintainer's
+// approval (action_required) is never listed and nothing here approves one, so
+// a fork's first run is not started this way.
 func (c *Client) RerunNoChangeHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseNoChange)
 }
@@ -101,6 +111,21 @@ func (c *Client) RerunNoChangeHead(ctx context.Context, repo string, number int,
 // pushes.
 func (c *Client) RerunUnfinishedOptionalHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnfinishedOptional)
+}
+
+// ciRerunCauseCutOff is the cause of RerunCutOffHead.
+var ciRerunCauseCutOff = ciHeadRerunCause{label: "every red run was cut off", caller: "hive:cut_off_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true, cutOffCancelRed: true, conclusionOnly: true}
+
+// RerunCutOffHead re-runs the red workflow runs on a head nobody asked about
+// when none of them failed: every one ended timed out or stale, or cancelled
+// without anybody choosing to cancel it (ci_cut_off_cancel.go). There is
+// nothing on such a head for a worker or the author to fix. A head with a run
+// that concluded `failure` is left whole, and so is a run a person or a
+// concurrency group cancelled. At most maxPerHead times each; it never pushes.
+// Nobody asked for this re-run, so the write-back gate asks for what it asks
+// of any re-run on a pull request the hive did not open.
+func (c *Client) RerunCutOffHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
+	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseCutOff)
 }
 
 // ciRerunCauseBotPR is the cause of RerunBotPRHead.
@@ -173,6 +198,9 @@ func (c *Client) rerunHeadBounded(ctx context.Context, repo string, number int, 
 	}
 	ciHeadRerunMemos[key] = ciHeadRerunMemo{out: out, at: now}
 	ciHeadRerunMu.Unlock()
+	if out.Rerun {
+		noteCIHeadRerun(CIHeadRerunEvent{Repo: owner + "/" + name, Number: number, HeadSHA: headSHA, Cause: cause.label, Caller: cause.caller, Detail: out.Detail, At: now})
+	}
 	return out, err
 }
 
@@ -231,6 +259,82 @@ func resetCIHeadRerunMemosForTest() {
 	ciHeadRerunMu.Lock()
 	defer ciHeadRerunMu.Unlock()
 	ciHeadRerunMemos = map[string]ciHeadRerunMemo{}
+	ciHeadRerunPending = nil
+	ciHeadRerunLast = map[string]CIHeadRerunEvent{}
+}
+
+// CIHeadRerunEvent is one bounded re-run the hive started on a head.
+type CIHeadRerunEvent struct {
+	// Repo is "owner/name".
+	Repo    string
+	Number  int
+	HeadSHA string
+	// Cause says in words why the hive re-ran; Caller is the same as a fixed
+	// token ("hive:cut_off_rerun").
+	Cause  string
+	Caller string
+	// Detail names the runs that were re-run.
+	Detail *CIHeadRerunDetail
+	At     time.Time
+}
+
+// Runs are the names of the runs the event re-ran.
+func (e CIHeadRerunEvent) Runs() []string {
+	if e.Detail == nil {
+		return nil
+	}
+	return e.Detail.Runs
+}
+
+// ciHeadRerunEventMemory bounds the events kept for the dashboard to record.
+// Far above the re-runs between two of its sweeps.
+const ciHeadRerunEventMemory = 256
+
+var (
+	// ciHeadRerunPending are the events nobody recorded yet; ciHeadRerunLast
+	// is the newest event per pull request. Both are guarded by ciHeadRerunMu.
+	ciHeadRerunPending []CIHeadRerunEvent
+	ciHeadRerunLast    = map[string]CIHeadRerunEvent{}
+)
+
+func noteCIHeadRerun(e CIHeadRerunEvent) {
+	ciHeadRerunMu.Lock()
+	defer ciHeadRerunMu.Unlock()
+	ciHeadRerunPending = append(ciHeadRerunPending, e)
+	if over := len(ciHeadRerunPending) - ciHeadRerunEventMemory; over > 0 {
+		ciHeadRerunPending = append([]CIHeadRerunEvent(nil), ciHeadRerunPending[over:]...)
+	}
+	if len(ciHeadRerunLast) >= ciShutdownRerunHeadMemory {
+		for k, old := range ciHeadRerunLast {
+			if e.At.Sub(old.At) >= ciHeadRerunRecheckAfter {
+				delete(ciHeadRerunLast, k)
+			}
+		}
+	}
+	ciHeadRerunLast[noChangeHeadKey(e.Repo, e.Number)] = e
+}
+
+// TakeCIHeadRerunEvents returns the bounded re-runs started since the last
+// call, oldest first, and forgets them. The dashboard records each on its
+// pull request and in the audit log.
+func TakeCIHeadRerunEvents() []CIHeadRerunEvent {
+	ciHeadRerunMu.Lock()
+	defer ciHeadRerunMu.Unlock()
+	out := ciHeadRerunPending
+	ciHeadRerunPending = nil
+	return out
+}
+
+// LastCIHeadRerun is the newest bounded re-run the hive started on repo
+// ("owner/repo") #number at exactly head, since this process started.
+func LastCIHeadRerun(repo string, number int, head string) (CIHeadRerunEvent, bool) {
+	ciHeadRerunMu.Lock()
+	defer ciHeadRerunMu.Unlock()
+	e, ok := ciHeadRerunLast[noChangeHeadKey(repo, number)]
+	if !ok || head == "" || !strings.EqualFold(e.HeadSHA, strings.TrimSpace(head)) {
+		return CIHeadRerunEvent{}, false
+	}
+	return e, true
 }
 
 var (
@@ -266,4 +370,37 @@ func NoChangeReportedAt(repo string, number int, head string) bool {
 	noChangeHeadsMu.RLock()
 	defer noChangeHeadsMu.RUnlock()
 	return strings.EqualFold(noChangeHeads[noChangeHeadKey(repo, number)], head)
+}
+
+var (
+	cutOffHeadsMu sync.RWMutex
+	cutOffHeads   = map[string]string{}
+)
+
+// PublishCutOffHeads replaces the set of pull request heads whose every red
+// check ended without a verdict (cancelled, timed out, stale) and none failed,
+// keyed "owner/repo#number" (case insensitive). The dashboard reads it off the
+// pull request listing; the stage pass reads this copy through
+// CutOffReportedAt, so that it lists a head's runs only where there is
+// something for RerunCutOffHead to judge.
+func PublishCutOffHeads(heads map[string]string) {
+	next := make(map[string]string, len(heads))
+	for key, head := range heads {
+		next[strings.ToLower(strings.TrimSpace(key))] = strings.TrimSpace(head)
+	}
+	cutOffHeadsMu.Lock()
+	cutOffHeads = next
+	cutOffHeadsMu.Unlock()
+}
+
+// CutOffReportedAt reports whether the listing shows repo ("owner/repo")
+// #number at exactly head with every red check cut off and none failed.
+func CutOffReportedAt(repo string, number int, head string) bool {
+	head = strings.TrimSpace(head)
+	if head == "" {
+		return false
+	}
+	cutOffHeadsMu.RLock()
+	defer cutOffHeadsMu.RUnlock()
+	return strings.EqualFold(cutOffHeads[noChangeHeadKey(repo, number)], head)
 }

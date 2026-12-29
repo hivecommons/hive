@@ -138,18 +138,37 @@ type sessionPublishClient interface {
 
 // sessionBranchPusher pushes session id's own hive-session/<id> branch of
 // its workspace clone to repo with a short-lived hive token that never
-// reaches the session, and returns the commit pushed. The SessionRuntime
-// implements it when the hive can push (crux/agent.UserSessionRuntime).
-// Both call sites pass nil for workflows and confirmed, so a push never gets
-// the token that may change .github/workflows/; the tier returned is unused.
+// reaches the session, and returns the commit pushed and the token tier the
+// push used (crux.UserSessionPushTierWorkflows or
+// crux.UserSessionPushTierContributor). The SessionRuntime implements it
+// when the hive can push (crux/agent.UserSessionRuntime).
 type sessionBranchPusher interface {
+	// workflows is asked once the hive holds the commit it will push, so a
+	// share that lands while the push is under way still counts.
 	PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (commit, tier string, err error)
 }
 
-// sessionPushedBranch is the branch a publish pushed.
+// sessionMayPushWorkflows reports whether a publish may push changes under
+// .github/workflows/: only when a hive owner publishes a session that was
+// never shared. Every read-write user may type into a shared session, so its
+// branch is not the owner's word alone, and unsharing it does not change what
+// could have been written while it was (#26983). A record from before
+// NeverShared was kept has no sharing history, so it is refused too. Any
+// session on the hive can also write the clone's branches, so the clone ledger
+// must show no session but owners' (api_sessions_clones.go). rec may be older
+// than a share; the ledger is not, because a share is recorded there first.
+func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord, clones *sessionCloneLedger) bool {
+	return actor.owner && !rec.Shared && rec.NeverShared && clones.ownersOnly(rec.WorkspaceRepo, rec.ID)
+}
+
+// sessionPushedBranch is the branch a publish pushed. Tier names the token
+// the push went out with (crux.UserSessionPushTierWorkflows or
+// ...Contributor), so a push that changed workflow files can be found
+// afterwards (#26983); it is empty for a pusher that does not say.
 type sessionPushedBranch struct {
 	Branch string `json:"branch"`
 	Commit string `json:"commit"`
+	Tier   string `json:"tier,omitempty"`
 }
 
 // sessionPublishIssue is one issue of the request: a title, a markdown body,
@@ -166,13 +185,14 @@ type sessionPublishIssue struct {
 // branch too; the request cannot name the branch. Labels go on every issue
 // filed.
 type sessionPublishBody struct {
-	Repo     string                            `json:"repo"`
-	Push     bool                              `json:"push"`
-	Kind     string                            `json:"kind"`
-	RFC      sessionPublishIssue               `json:"rfc"`
-	Children []sessionPublishIssue             `json:"children"`
-	Plan     []crux.UserSessionPublishPlanTask `json:"plan"`
-	Labels   []string                          `json:"labels,omitempty"`
+	ConfirmWorkflows *crux.UserSessionWorkflowConfirmation `json:"confirm_workflows,omitempty"`
+	Repo             string                                `json:"repo"`
+	Push             bool                                  `json:"push"`
+	Kind             string                                `json:"kind"`
+	RFC              sessionPublishIssue                   `json:"rfc"`
+	Children         []sessionPublishIssue                 `json:"children"`
+	Plan             []crux.UserSessionPublishPlanTask     `json:"plan"`
+	Labels           []string                              `json:"labels,omitempty"`
 }
 
 // sessionPublishPlan is a validated request: the chosen kind, the RFC, either
@@ -370,9 +390,9 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if body.Push {
 		branch := sessionBranch(rec.ID)
-		var commit string
-		if commit, _, err = pusher.PushSessionBranch(ctx, rec.ID, repo, nil, nil); err == nil {
-			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
+		var commit, tier string
+		if commit, tier, err = pusher.PushSessionBranch(ctx, rec.ID, repo, func() bool { return sessionMayPushWorkflows(actor, rec, st.clones) }, body.ConfirmWorkflows); err == nil {
+			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit, Tier: tier}
 		} else {
 			err = fmt.Errorf("pushing %s: %w", branch, err)
 		}
@@ -394,17 +414,25 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeSessionPublishError(w http.ResponseWriter, res sessionPublishResult, err error) {
-	status, msg := sessionPublishErrorStatus(err)
-	jsonStatusResponse(w, status, map[string]any{"ok": false, "error": msg, "publish": res})
+	status, msg, changes := sessionPublishErrorStatus(err)
+	response := map[string]any{"ok": false, "error": msg, "publish": res}
+	if changes != nil {
+		response["workflow_confirmation"] = changes
+	}
+	jsonStatusResponse(w, status, response)
 }
 
-// sessionPublishErrorStatus is the HTTP status and redacted message a failed
-// publish answers with.
-func sessionPublishErrorStatus(err error) (int, string) {
-	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
-		return http.StatusConflict, redactTokens(err.Error())
+// sessionPublishErrorStatus supplies the same message and optional approval
+// request in the POST response and the attempt receipt.
+func sessionPublishErrorStatus(err error) (int, string, *crux.UserSessionWorkflowConfirmation) {
+	var changes *crux.UserSessionWorkflowConfirmation
+	if errors.As(err, &changes) {
+		return http.StatusConflict, changes.Error(), changes
 	}
-	return http.StatusBadGateway, "publishing failed: " + redactTokens(err.Error())
+	if errors.Is(err, errSessionPublishPlanLocked) || errors.Is(err, errSessionPublishIdentityConflict) {
+		return http.StatusConflict, redactTokens(err.Error()), nil
+	}
+	return http.StatusBadGateway, "publishing failed: " + redactTokens(err.Error()), nil
 }
 
 // sessionPublishOutcome classifies a finished publish: published, partial
@@ -831,9 +859,9 @@ func (s *Server) postSessionPublishNote(ctx context.Context, gh sessionPublishCl
 }
 
 // auditSessionPublishResult writes the session_publish entry of a publish
-// that ran: the repository, the branch and commit pushed, the issues filed
-// and the outcome (published, partial when the branch, the RFC or some
-// children were published before an error, failed when nothing was).
+// that ran: the repository, the branch, commit and token tier pushed, the
+// issues filed and the outcome (published, partial when the branch, the RFC
+// or some children were published before an error, failed when nothing was).
 func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPublishResult, err error) {
 	rfc := ""
 	if res.RFC != nil {
@@ -853,6 +881,9 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 	}
 	if res.Push != nil {
 		detail = append(detail, "branch", res.Push.Branch, "commit", res.Push.Commit)
+		if res.Push.Tier != "" {
+			detail = append(detail, "tier", res.Push.Tier)
+		}
 	}
 	if err != nil {
 		detail = append(detail, "error", redactTokens(err.Error()))

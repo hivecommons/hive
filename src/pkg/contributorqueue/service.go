@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/contributortrust"
 	"github.com/hivecommons/hive/pkg/contributorusage"
 	"github.com/hivecommons/hive/pkg/hivelitequeue"
@@ -703,6 +704,15 @@ func (s *Service) ReportBlocked(ctx context.Context, agent Agent, ref Ref, reaso
 	defer s.mu.Unlock()
 	lease := s.heldLease(agent, ref)
 	if needsHuman {
+		// A contributor's worker that could not move the item has not asked
+		// the owner a question: under the one rule (hivecommons/hive#27691)
+		// this is the hand-off to the adjudicator and then the stuck state.
+		// The label still keeps the item out of the pool.
+		ctx = askpolicy.WithIntent(ctx, askpolicy.Intent{
+			Producer: "contributor-report-blocked",
+			Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, WorkerFailed: true},
+			Tried:    askpolicy.StepsSpent(),
+		})
 		if err := s.end(ctx, agent, ref, StageNeedsDecision, statusBlocked, detail, []string{NeedsHumanLabel}, false); err != nil {
 			return err
 		}

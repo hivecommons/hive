@@ -76,6 +76,13 @@ type StageTrackerWork struct {
 	// draft ready for review" (stage_tracker_waiting_for.go). Empty when
 	// nothing recorded names it.
 	WaitingFor string `json:"waiting_for,omitempty"`
+	// Claim is, on a claimed issue with no pull request, what the holder has
+	// shown since taking it (stage_tracker_claim_progress.go).
+	Claim *StageTrackerClaimProgress `json:"claim,omitempty"`
+	// heartbeat is true when the worker's own heartbeat or the hive's busy
+	// agent names this item; listed when only the live roster does, which a
+	// relay enters the moment it is handed a task (stage_tracker_claim_live.go).
+	heartbeat, listed bool
 }
 
 // stageTrackerHolder is one candidate for the item's worker.
@@ -84,6 +91,8 @@ type stageTrackerHolder struct {
 	since       time.Time
 	// live is true when a heartbeat says the worker has this item now.
 	live bool
+	// listed is true when that heartbeat is only the live roster's entry.
+	listed bool
 }
 
 // stageTrackerWorkOf judges the holders of one item, in order of preference.
@@ -98,6 +107,7 @@ func stageTrackerWorkOf(it StageTrackerItem, holders []stageTrackerHolder, now t
 	out := &StageTrackerWork{LastPushAt: timePtr(push), LastProgressAt: timePtr(progress)}
 	name := func(h stageTrackerHolder) *StageTrackerWork {
 		out.Kind, out.Login, out.Since = h.kind, h.login, timePtr(h.since)
+		out.heartbeat, out.listed = h.live && !h.listed, h.live && h.listed
 		return out
 	}
 	claimed := stageTrackerIssueWithoutPR(it)
@@ -175,7 +185,11 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 	reviews := func(role string) bool { return strings.Contains(strings.ToLower(role), workReviewRole) }
 	for _, n := range numbers {
 		if h := s.stageTrackerLiveHolderOn(it.Repo, n, status); h != nil && !reviews(h.Role) && !reviews(h.Kind) {
+			before := len(out)
 			add(workKindClanker, h.Login, h.Since, true)
+			if len(out) > before {
+				out[before].listed = h.Source == stageTrackerLiveHolderRosterSource
+			}
 		}
 		if w, ok := stageTrackerWorkerOn(workers, it.Repo, n); ok && !reviews(w.Agent) {
 			add(workKindHive, w.Agent, timePtr(w.At), true)
@@ -243,6 +257,7 @@ func (s *Server) stageTrackerApplyWork(items []StageTrackerItem, status *StatusP
 		}
 		if it.Kind == "pr" || it.LiveHolder != nil || it.Claimant != nil || it.Stage == stagelabels.Claimed.Number() || it.Stage == stagelabels.PRInProgress.Number() || it.Stage == stagelabels.CoveredByPR.Number() {
 			it.Work = work(*it)
+			s.stageTrackerApplyClaimProgress(it, now)
 		}
 		for j := range it.LinkedPRs {
 			if lp := &it.LinkedPRs[j]; it.Kind == "issue" && stageTrackerHumanGateOpenLinkedPR(*lp) && !listed[key(it.Repo, lp.Number)] {

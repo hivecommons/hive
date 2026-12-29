@@ -53,6 +53,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -458,6 +459,10 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	return ""
 }
 
+// selfSatisfyReasonTrainInLine is the skip reason of a pull request that is
+// in line for a merge train.
+const selfSatisfyReasonTrainInLine = "train-pr:in-line"
+
 // selfSatisfyRoutineSkipReasons are the skip reasons that say "not a
 // candidate" rather than "a candidate the pass declined": a PR that is
 // closed, a draft, on a side branch, untrusted, already labelled or already
@@ -561,6 +566,24 @@ func (c *Engine) selfSatisfyAdoptersPR(ctx context.Context, owner, repo string, 
 		}
 	}
 	return false, nil
+}
+
+// noteAdoptersMergeKind records that the head's ADOPTERS change is a person's
+// to approve, so the row can ask for it by name (hivecommons/hive#27747).
+// Only where Tide gates the merge: elsewhere nothing waits on those labels.
+func (c *Engine) noteAdoptersMergeKind(ctx context.Context, owner, repo string, number int, head string) {
+	store, key := c.stageStoreOrShared(), stageKey(owner, repo, number)
+	if store == nil {
+		return
+	}
+	kind := string(askpolicy.MergeKindAdoptersFile)
+	if rec, ok := store.Get(key); !ok || rec.MergeKindFor(head) == kind {
+		return
+	}
+	if tide, err := c.selfSatisfyTideGates(ctx, owner, repo, head); err != nil || !tide {
+		return
+	}
+	store.SetMergeKind(key, head, kind)
 }
 
 // selfSatisfyTideGates reports whether Tide reports a status on headSHA. Tide
@@ -731,6 +754,25 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, reason)
 				continue
 			}
+			// An open train pull request is being tested on this base. The
+			// labels would have Tide merge this pull request within the
+			// minute, and any merge on the base throws the train away, so the
+			// pass waits for the train like the merge lanes do
+			// (hivecommons/hive#27654).
+			if hold := c.trainPRBaseHoldReason(owner, repo, pre.BaseRef); hold != "" {
+				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, hold)
+				continue
+			}
+			// A pull request in line for a merge train (it wears the hive's
+			// hold label) is the hive's to land: it is not handed to Tide,
+			// with a train open or not. A pull request the hive did not put
+			// in line keeps this path (hivecommons/hive#27720).
+			if hasLabel(pre.Labels, hgithub.TrainTideHoldLabel) && c.trainPRLandsBase(owner, repo, pre.BaseRef) {
+				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, selfSatisfyReasonTrainInLine)
+				continue
+			}
 			pr, _, err := c.gh.PullRequests.Get(ctx, owner, repo, number)
 			if err != nil {
 				c.warn("self-satisfy merge gate could not read PR", "repo", displayRepo, "pr", number, "error", err)
@@ -793,6 +835,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if adopters {
 				result.Skipped++
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "adopters-change")
+				c.noteAdoptersMergeKind(ctx, owner, repo, number, head)
 				continue
 			}
 			st, _, err := c.commitCIForPRSkipping(ctx, owner, repo, facts.BaseRef, head, number, facts.HeadPushedAt, nil, nil)

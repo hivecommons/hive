@@ -292,7 +292,7 @@ func (h *ContributeWSHub) requireExplicitAccept() bool {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return false
 	}
-	return h.server.deps.Config.Hub.IsContributeRequireExplicitAccept()
+	return h.server.deps.Config.HubView().IsContributeRequireExplicitAccept()
 }
 
 // deliverTaskCredential ships the scoped credential the hub minted for the

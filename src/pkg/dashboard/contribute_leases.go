@@ -1008,9 +1008,16 @@ func (h *ContributeWSHub) revokeLease(identity, taskID string) {
 }
 
 // leaseRevokedReason is the release reason for a lease the hub withdrew: the
-// TTL backstop, a refused resume, a failure, a disconnect or an operator
-// requeue.
+// TTL backstop, a refused resume, a failure or a disconnect.
 const leaseRevokedReason = "lease revoked"
+
+// leaseWithdrawnReason is the release reason for a lease taken from its worker
+// on purpose: an operator requeue, a preemption or a revoked contributor.
+const leaseWithdrawnReason = "task withdrawn from the worker"
+
+// completionReleaseReasonPrefix starts every completionReleaseReason;
+// releaseWithdrawsClaim recognises a finished task by it.
+const completionReleaseReasonPrefix = "task completed"
 
 // completionReleaseReason is the release reason for a lease that ended because
 // the relay reported task_complete without a PR that kept the claim
@@ -1019,9 +1026,9 @@ const leaseRevokedReason = "lease revoked"
 func completionReleaseReason(verdict string) string {
 	verdict = strings.TrimSpace(verdict)
 	if verdict == "" || verdict == completionVerdictIdle {
-		return "task completed without a PR"
+		return completionReleaseReasonPrefix + " without a PR"
 	}
-	return "task completed: " + verdict
+	return completionReleaseReasonPrefix + ": " + verdict
 }
 
 // completionKeepsClaim reports whether a completion reason must leave the claim
@@ -1123,6 +1130,10 @@ func (h *ContributeWSHub) lookupLease(identity, taskID, repo string, number int,
 	// the resume — which is what revoked healthy work whenever an identity held
 	// more than one task.
 	l := h.leaseForLocked(identity, taskID)
+	if l == nil && h.inLeaseHandover(now) {
+		h.adoptPeerLeasesLocked(now)
+		l = h.leaseForLocked(identity, taskID)
+	}
 	if l == nil {
 		return nil
 	}
@@ -1359,6 +1370,7 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 		return nil
 	}
 	now := time.Now()
+	h.adoptPeerLeasesLocked(now)
 	records := make([]persistedLease, 0, len(h.leases)+len(h.retiredRuns))
 	for key, reason := range h.retiredRuns {
 		records = append(records, persistedLease{Key: key, RetiredReason: reason})
@@ -1367,6 +1379,7 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 		if l == nil || l.expiresAt.IsZero() || now.After(l.expiresAt) {
 			continue
 		}
+		h.noteLeaseSeenLocked(leaseKey(l.identity, l.taskID), l.gen)
 		rec := persistedLease{
 			Identity:        l.identity,
 			TaskID:          l.taskID,
@@ -1499,6 +1512,9 @@ func (h *ContributeWSHub) loadLeases() {
 	if h == nil || !h.persistTaskLedgers {
 		return
 	}
+	h.leaseMu.Lock()
+	h.leasesLoadedAt = time.Now()
+	h.leaseMu.Unlock()
 	data, err := os.ReadFile(h.taskLeasesPath())
 	if err != nil {
 		return
@@ -1546,45 +1562,9 @@ func (h *ContributeWSHub) loadLeases() {
 		// One record per task (#7774). A file written before that held at most
 		// one record per identity and loads unchanged; a file written after may
 		// hold several for one identity, each of which must come back.
-		l := &taskLease{
-			identity:        rec.Identity,
-			taskID:          rec.TaskID,
-			repo:            rec.Repo,
-			forge:           rec.Forge,
-			number:          rec.Number,
-			key:             key,
-			title:           rec.Title,
-			tier:            rec.Tier,
-			stage:           rec.Stage,
-			gen:             rec.Gen,
-			triageVerdict:   rec.TriageVerdict,
-			triageRationale: rec.TriageRationale,
-			workItem:        rec.WorkItem.Normalized(),
-			restored:        true,
-			expiresAt:       expiresAt,
-			mcpTokenID:      rec.MCPTokenID,
-			mcpTokenHash:    rec.MCPTokenHash,
-			mcpTokenStage:   rec.MCPTokenStage,
-			issuedAt:        rec.IssuedAt,
-			claimedBy:       rec.ClaimedBy,
-			claimPosted:     rec.ClaimPosted,
-			stageRetries:    rec.StageRetries,
-			bundleKeys:      rec.BundleKeys,
-			finishPR:        rec.FinishPR,
-		}
-		if rec.ClaimExpiresAt != nil {
-			l.claimExpiresAt = *rec.ClaimExpiresAt
-		}
-		if rec.StageEscalatedAt != nil {
-			l.stageEscalatedAt = *rec.StageEscalatedAt
-		}
-		if rec.AssignedAt != nil {
-			l.assignedAt = *rec.AssignedAt
-		}
-		if rec.PausedAt != nil {
-			l.pausedAt = *rec.PausedAt
-		}
+		l := leaseFromRecord(rec, key, expiresAt)
 		h.leases[leaseKey(rec.Identity, rec.TaskID)] = l
+		h.noteLeaseSeenLocked(leaseKey(rec.Identity, rec.TaskID), rec.Gen)
 		if rec.Gen > maxGen {
 			maxGen = rec.Gen
 		}
@@ -1849,6 +1829,9 @@ func (h *ContributeWSHub) leasedIssueKeys(exceptIdentity string, now time.Time) 
 	}
 	h.leaseMu.Lock()
 	defer h.leaseMu.Unlock()
+	if h.inLeaseHandover(now) {
+		h.adoptPeerLeasesLocked(now)
+	}
 	for _, l := range h.leases {
 		if l == nil || l.identity == exceptIdentity {
 			continue

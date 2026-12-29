@@ -29,8 +29,10 @@ type PullRequest struct {
 	// reviewer to report each fixed or still present at this head
 	// (hivecommons/hive#23071).
 	BlockedBacklog []BacklogItem
-	HeadSHA        string
-	UpdatedAt      time.Time
+	// RequestedChanges are the standing maintainer requests on older heads.
+	RequestedChanges RequestedChanges
+	HeadSHA          string
+	UpdatedAt        time.Time
 	// BodyDigest fingerprints the PR title/body that the reviewer judged.
 	// The body itself deliberately stays out of review.PullRequest (see
 	// grounding tests); this opaque digest lets a body-only remediation make
@@ -137,9 +139,9 @@ type PullRequest struct {
 	MergeReady bool
 	CIPending  bool
 	// CIFailing is true when a gating check on HeadSHA is definitely red
-	// (github.PullRequest.HasFailingGatingCheck): a required check, or —
+	// (github.PullRequest.ReviewBlockingChecks): a required check, or —
 	// when the required set is unknown — any completed failure the merge
-	// policy does not ignore by name. A non-required, continue-on-error or
+	// policy does not ignore by name, except the squash sign-off check. A non-required, continue-on-error or
 	// "(report only)" check never sets it, and neither does a head whose
 	// checks are merely still running (CIPending). Such a head belongs to
 	// the rework/fix lane, so the planner plans no perspective on it at
@@ -423,6 +425,7 @@ func BuildPerspectivePromptWith(p Perspective, pr PullRequest, opts PromptOption
 	b.WriteString(buildReadInstruction(pr))
 	b.WriteString(deltaSection(pr, opts.Delta))
 	b.WriteString(backlogRecheckSection(pr))
+	b.WriteString(requestedChangesSection(pr))
 	b.WriteString(buildReviewBotFindingsInstruction(pr, opts.ReviewBotLogins, opts.ReviewBotMinPriority))
 	b.WriteString(buildOwnBlockingNotesInstruction(pr, opts.VerifyOwnBlockingNotes))
 	b.WriteString(groundingSection(pr))

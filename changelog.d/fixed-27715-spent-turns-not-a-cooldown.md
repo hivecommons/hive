@@ -1,0 +1,1 @@
+- In the simple workflow, an issue kept back because its worker turns are spent now says so, instead of showing a failure cooldown with an end time that passes while the issue is still offered to nobody ([#27715](https://github.com/hivecommons/hive/issues/27715)).

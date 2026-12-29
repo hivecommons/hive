@@ -144,13 +144,17 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 	return holds
 }
 
+// humanClaimViaLedger is the via phrase of a person's claim read from the
+// ledger, here and in the forge client's claim gate.
+const humanClaimViaLedger = "claimed in the ledger"
+
 // ledgerHoldName describes a claim.
 func ledgerHoldName(hold claims.Hold) string {
 	if strings.TrimSpace(hold.Holder) == "" {
 		return issueHoldClaim
 	}
 	if hold.Kind == claims.KindHuman {
-		return claims.HumanClaimReason("claimed in the ledger", hold.Holder)
+		return claims.HumanClaimReason(humanClaimViaLedger, hold.Holder)
 	}
 	return string(hold.Kind) + " " + issueHoldClaim + " by " + hold.Holder
 }
@@ -179,14 +183,23 @@ func (h *ContributeWSHub) inFlightSkipChanged(itemKey, hold string) bool {
 // issue as offerable and every later ready offered it again. Once recorded,
 // issueHolds reads it as a ledger hold, so both surfaces skip the issue until
 // the person's claim lapses or is released. An issue that already has a live
-// ledger claim is left as it is.
+// ledger claim is left as it is, and so is a refusal that names the ledger as
+// its source while the ledger holds no claim: that verdict is a moment old, the
+// claim it read has ended since (released by hand or by the no-evidence rule),
+// and recording it would claim the issue back for the person who just lost it.
 func (h *ContributeWSHub) recordRefusedHumanClaim(repoFull string, number int, reason string) {
 	login, ok := claims.ParseHumanClaimReason(reason)
 	l := h.claimsLedger()
-	if !ok || l == nil {
+	if !ok || l == nil || strings.Contains(reason, humanClaimViaLedger) {
 		return
 	}
 	if _, held := l.Lookup(repoFull, number); held {
+		return
+	}
+	// A claim of this person's on this issue was ended moments ago: the
+	// verdict may have been read before that, and recording it would date the
+	// old signal as a claim taken now, to be released and announced again.
+	if l.HandedBackSince(repoFull, number, login, time.Now().Add(-personClaimRecordGuard)) {
 		return
 	}
 	if _, err := l.Claim(claims.Request{Repo: repoFull, Issue: number, Holder: login, Kind: claims.KindHuman}); err != nil {

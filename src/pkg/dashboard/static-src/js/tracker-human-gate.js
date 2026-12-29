@@ -513,13 +513,13 @@
       b.setAttribute('aria-expanded', 'true');
       host = stageTrackerOpenSheet(STAGE_TRACKER_GATE_SHEET_TITLE + (ref ? ' ' + ref : ''), list, 'ham-menu-dialog ham-gate-sheet', () => {
         b.setAttribute('aria-expanded', 'false');
-        if (document.contains(b) && typeof b.focus === 'function') b.focus();
+        if (document.contains(b) && typeof b.focus === 'function') b.focus({ preventScroll: true });
       }, () => {
         const f = document.activeElement && document.activeElement.closest ? document.activeElement.closest('[data-ham-act]') : null;
         if (f && list.contains(f)) f.click();
       });
       const first = list.querySelector('[role="menuitem"]:not([aria-disabled="true"])') || list.querySelector('[role="menuitem"]');
-      if (first) setTimeout(() => first.focus(), 0);
+      if (first) setTimeout(() => first.focus({ preventScroll: true }), 0);
       return true;
     }
     // Anchor the popover under its button, clamped into the viewport. The

@@ -49,6 +49,12 @@ import (
 //     (hivecommons/hive#13309);
 //   - `/hive approve` and `/hive help` otherwise get a pointer.
 //
+// The row-action commands (hivecommons/hive#27697) round it out: `/hive
+// note <text>` is parsed as `/hive decision <text>`, `/hive close [note]`
+// closes the pull request on the same merger trust, and `/hive hold [note]`
+// applies Hive's hold label before the merger-trust gate — a hold stops the
+// lanes, it decides nothing.
+//
 // Eligibility is eligibleUnparkCommand's (human, repo write+, recent,
 // unedited) plus the automerge lane's merger trust, so a text decision is
 // never weaker than the review it stands in for. Prose is never acted on;
@@ -84,6 +90,14 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		cutoff = asked.at
 	}
 	answered := c.answeredUnparkCommentIDs(comments)
+	// `/hive hold` is the row action Hold (hivecommons/hive#27697): it stops
+	// the lanes rather than deciding anything, so it is answered whatever
+	// the newest command is, and before the merger-trust gate below — a
+	// person with write access is the same bar the dashboard's hold toggle
+	// sets.
+	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, false, result); acted || err != nil {
+		return acted, err
+	}
 	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, nil, false)
 	if err != nil {
 		return false, err
@@ -111,6 +125,12 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 	}
 	if strings.EqualFold(pr.GetState(), "closed") {
 		return false, nil
+	}
+	// `/hive close` is the row action Close (hivecommons/hive#27697): it
+	// stands on the same merger trust every other PR command here needs,
+	// like the superseded close below.
+	if command.Kind == unparkCommandClose {
+		return c.closePRByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, opts, result)
 	}
 	head := ""
 	if pr.GetHead() != nil {
@@ -458,7 +478,7 @@ func renderPRPlainDecisionCommentReply(askedHead string, selfAuthored bool) stri
 	}
 	b.WriteString(" To answer, reply `/hive decision approve <why>` to approve the head")
 	if selfAuthored {
-		b.WriteString(", or `/hive decision <your instructions>` to send the work back with your direction")
+		b.WriteString(", or `/hive note <your instructions>` to send the work back with your direction")
 	}
 	b.WriteString(". A GitHub **Approve** or **changes requested** review on the head is read as the answer too. If the park came from something else, its own comment on this PR names the remedy.")
 	fmt.Fprintf(&b, " See <%s>.", maintainerCommandsDocURL)
@@ -844,6 +864,32 @@ func renderPRDecisionAdoptedReply(actor, head, decision string) string {
 		body += "\n\n> " + strings.ReplaceAll(d, "\n", "\n> ")
 	}
 	return body
+}
+
+// renderPRDecisionUnattendedReply is the reply for a direction the hive
+// recorded with nobody asking: a step it may take by itself instead of parking
+// the pull request for its owner. It carries the head marker every recorded
+// direction carries, names the hive as the one that decided, and mentions
+// nobody: the hive's ID is not a login, and the author of a contributor's pull
+// request is told by the nudge, not by this reply.
+func renderPRDecisionUnattendedReply(head, author, decision string, selfAuthored, adoptedInPlace bool) string {
+	who := "the author agent pushes a new head following the instruction below"
+	switch {
+	case adoptedInPlace:
+		who = "the hive adopted this PR in place, so its own fixer pushes a new head following the instruction below, and nothing is asked of the PR's author"
+	case !selfAuthored:
+		whose := "the contributor's hive"
+		if a := strings.TrimPrefix(strings.TrimSpace(author), "@"); a != "" {
+			whose = a + "'s hive"
+		}
+		who = "the PR is returned to the contributor and " + whose + " is nudged with the instruction below"
+	}
+	body := fmt.Sprintf("%s\nDirection recorded by the hive for %s. Nobody was asked: the hive may take this step by itself, and it is treated as a *changes requested* review on that head: %s. The review swarm then re-reviews the new head. A maintainer who wants something else replies `/hive decision <instruction>`, or `/hive decision approve <reason>` to take the head as it is.",
+		prDecisionHeadMarkerLine(head, prDecisionChangesRequested), prHeadRef(head), who)
+	if d := strings.TrimSpace(decision); d != "" {
+		body += "\n\n> " + strings.ReplaceAll(d, "\n", "\n> ")
+	}
+	return body + "\n\n_Recorded by the hive itself, not from the dashboard._"
 }
 
 func renderPRDecisionApprovedReply(actor, head string) string {
@@ -1273,13 +1319,13 @@ func renderPRHelpReplyFor(selfAuthored, adoptedInPlace bool, head string) string
 	b.WriteString(renderPRApproveLever(head))
 	if selfAuthored {
 		fmt.Fprintf(&b, "- On this hive-authored PR, `/hive approve` from a trusted merger also lifts a `%s` the hive added (a person's stays), adding `%s` and removing `%s`.\n", issueNeedsHumanLabel, escalation.ReviewerPassedLabel, prReviewerHandoffLabel)
-		b.WriteString("- Leave a **changes requested** review, or reply `/hive decision <what to change>`, and the hive pushes the fix to this PR.\n")
+		b.WriteString("- Leave a **changes requested** review, or reply `/hive note <what to change>`, and the hive pushes the fix to this PR.\n")
 	} else if adoptedInPlace {
-		b.WriteString("- The hive adopted this PR in place and pushes its branch: reply `/hive decision <what to change>` and the hive's own fixer pushes the change to this PR; nothing is asked of its author.\n")
+		b.WriteString("- The hive adopted this PR in place and pushes its branch: reply `/hive note <what to change>` and the hive's own fixer pushes the change to this PR; nothing is asked of its author.\n")
 	} else {
 		b.WriteString(prChangesRequestedLeverNotHiveAuthored)
 	}
-	b.WriteString("- For a superseded PR, reply `/hive decision reject` or `/hive decision close superseded by #N` to close it.\n")
+	b.WriteString("- For a superseded PR, reply `/hive decision reject` or `/hive decision close superseded by #N` to close it; a plain close is `/hive close <note>`. To hold the PR instead, reply `/hive hold <note>`.\n")
 	fmt.Fprintf(&b, "\nSee <%s>.", maintainerCommandsDocURL)
 	return b.String()
 }

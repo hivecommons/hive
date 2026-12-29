@@ -109,6 +109,30 @@ func (b *boot) applyPendingReloadLocked() {
 	if newCfg == nil {
 		return
 	}
+	if b.currentSaveSeq() != parkedSeq && b.reloadSuperseded(newCfg) {
+		// The parked reload was read from files this process has saved over
+		// since. It is older than what is in memory and on disk now, and
+		// applying it would put every setting saved in between back to its
+		// old value, then write that to disk (hivecommons/hive#27780). It is
+		// dropped; the files are read again instead, in case something other
+		// than this process's own save changed them too.
+		fresh, err := b.loadConfigFromDisk()
+		if err != nil {
+			if b.logger != nil {
+				b.logger.Warn("a parked config reload older than this process's later save was dropped; the config could not be read again, memory is kept", "error", err)
+			}
+			return
+		}
+		if b.logger != nil {
+			b.logger.Info("a parked config reload older than this process's later save was dropped; the config was read again from disk",
+				"saves_while_pending", b.currentSaveSeq()-parkedSeq)
+		}
+		prev, next := b.reloadApply(fresh)
+		if prev != next {
+			b.pendingACMM = append(b.pendingACMM, [2]int{prev, next})
+		}
+		return
+	}
 	if b.cfg != nil && config.DashboardSaveSeq() != parkedDashboardSeq {
 		// Someone saved dashboard settings while this reload waited. That
 		// save is newer than the reload, so it wins for this section.
@@ -116,6 +140,16 @@ func (b *boot) applyPendingReloadLocked() {
 		if b.logger != nil {
 			b.logger.Info("dashboard settings were saved while a config reload was pending; keeping them")
 		}
+	}
+	// The load judged newCfg before the live dashboard section replaced its
+	// own, and that save was judged against the running config, so the pair
+	// can break the Quorum pod gate although each half passed (#27251). The
+	// running config stays, and so does whatever is on disk.
+	if err := newCfg.ValidateQuorumPodGate(); err != nil {
+		if b.logger != nil {
+			b.logger.Error("config reload refused; keeping the running config. Correct the setting named in the error and make the config edit again", "error", err)
+		}
+		return
 	}
 	prev, next := b.reloadApply(newCfg)
 	if prev != next {
@@ -185,4 +219,13 @@ func (b *boot) loadConfigFromDisk() (*config.Config, error) {
 		return b.loadConfigForReload()
 	}
 	return config.LoadWithDashboardOverlay(b.configPath)
+}
+
+// reloadSuperseded reports whether a parked reload is older than a save this
+// process made after it was read.
+func (b *boot) reloadSuperseded(newCfg *config.Config) bool {
+	if b.reloadSupersededFn != nil {
+		return b.reloadSupersededFn(newCfg)
+	}
+	return newCfg.SupersededByOwnSave()
 }

@@ -501,7 +501,7 @@
       document.querySelectorAll('[data-ma-preset]').forEach(card => {
         if (card.getAttribute('data-ma-preset') !== id) return;
         const pick = card.querySelector('.ma-preset-pick');
-        if (pick && pick.focus) pick.focus();
+        if (pick && pick.focus) pick.focus({ preventScroll: true });
       });
       if (wasOn) maStopIntro(); else maPlayIntro(id);
     }

@@ -1,0 +1,1 @@
+- A meetings stream that reconnects while Quorum is stopped or restarting no longer files a fleet self-report when the drop reads `quorum stopped`, as was already the case for a refused connection; a Quorum that keeps stopping is still reported through the supervisor's own restart warning ([#27769](https://github.com/hivecommons/hive/issues/27769)).

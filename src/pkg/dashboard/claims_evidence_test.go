@@ -3,6 +3,8 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -238,7 +240,9 @@ func TestClaimEvidence_RelayCommitUnderTheHiveLogin(t *testing.T) {
 			t0 := time.Now()
 			now := t0.Add(window + time.Minute)
 			hub, s, _, _ := evidenceHub(t, 26868, t0, now)
-			s.deps.GHClient = ghpkg.NewClientForTest("http://127.0.0.1:1", "myorg", []string{"repo1"}, s.logger)
+			api := httptest.NewServer(http.NotFoundHandler())
+			t.Cleanup(api.Close)
+			s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
 			s.deps.GHClient.SetAppBotLogin(bot)
 			stubItemActivity(hub, ghpkg.IssueEvent{Event: tc.event, Actor: tc.actor, SourcePR: 7, At: now.Add(-20 * time.Minute)})
 			if n := hub.releaseEvidencelessClaims(now); n != tc.released {

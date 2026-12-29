@@ -25,7 +25,7 @@ func TestRenderPRReplyOptions(t *testing.T) {
 	for _, want := range []string{
 		"**Your move:** the hive's review (`requires_human` on `" + shortSHA("300b43284abcdef") + "`) holds this pull request for a person.",
 		"- `/hive approve` approves the current head and releases the hold.",
-		"- `/hive decision <what to change>` sends it back",
+		"- `/hive note <what to change>` sends it back",
 		"GitHub **Approve** review",
 		"`/hive help`",
 	} {
@@ -347,7 +347,7 @@ func TestPRReplyOptionsNothingToSayIsCheckedOnce(t *testing.T) {
 // hive's own fixer, and the section does not say the hive will not push.
 func TestRenderPRReplyOptionsAdoptedInPlace(t *testing.T) {
 	got := renderPRReplyOptions(prWait{Parked: true, AdoptedInPlace: true})
-	if !strings.Contains(got, "- `/hive decision <what to change>`: the hive adopted this PR in place and pushes its branch, so the hive's own fixer pushes the change") {
+	if !strings.Contains(got, "- `/hive note <what to change>`: the hive adopted this PR in place and pushes its branch, so the hive's own fixer pushes the change") {
 		t.Fatalf("adopted PR section:\n%s", got)
 	}
 	for _, bad := range []string{"does not push to a PR it did not open", "\u2014", "\u2013"} {

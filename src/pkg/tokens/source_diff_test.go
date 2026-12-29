@@ -2,12 +2,15 @@ package tokens
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 type fakeDiffSource struct {
@@ -59,6 +62,102 @@ func TestSourceDiffReportsDeltasWithoutChangingTotals(t *testing.T) {
 	}
 	if current.TotalTokens != before {
 		t.Errorf("current totals changed: %d -> %d", before, current.TotalTokens)
+	}
+}
+
+// A private tree added after configuration must invalidate the whole Claude
+// comparison, even if ccusage could return sessions from the shared tree.
+func TestSourceDiffPrivateClaudeTree(t *testing.T) {
+	c := hotSwitchCollector(t)
+	home := c.sourceDiffHome()
+	private := filepath.Join(home, "agents", "scanner", ".claude", "projects")
+	previous := claudeTreeOwnerSpec
+	t.Cleanup(func() { claudeTreeOwnerSpec = previous })
+	claudeTreeOwnerSpec = func(dir string) (string, bool, error) {
+		if dir == private {
+			return fakeOwnerSpec, true, nil
+		}
+		return "", false, nil
+	}
+	settings := hotSwitchOn
+	settings.ParallelDiff = []string{sourceClaude, sourceCopilot}
+	settings.Backends = settings.ParallelDiff
+	if err := c.SetSourceDiff(settings); err != nil {
+		t.Fatal(err)
+	}
+	claude := &fakeCCUsage{version: settings.Version, report: readCCUsageFixture(t, "claude-session-20.0.20.json")}
+	copilot := &fakeCCUsage{version: settings.Version, report: readCCUsageFixture(t, "unified-session-20.0.20.json")}
+	c.diff.sources[sourceClaude].(*ccusageSource).run = claude.run
+	c.diff.sources[sourceCopilot].(*ccusageSource).run = copilot.run
+	current := currentByBackend(diffTestAgg(
+		SessionSummary{SessionID: "a", Agent: "scanner", Model: "m", TotalTokens: 100, Backend: BackendClaude},
+		SessionSummary{SessionID: "b", Agent: "ci", Model: "m", TotalTokens: 3500, Backend: BackendCopilot},
+	))
+	if err := os.MkdirAll(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.runSourceDiff(current)
+	rows := c.Diagnostics().SourceDiff.Backends
+	if len(claude.calls) != 0 || !strings.Contains(rows[0].Error, private) || rows[0].Current.Total != 100 {
+		t.Fatalf("private Claude tree reported as a comparison: %+v, calls %v", rows[0], claude.calls)
+	}
+	if rows[1].Error != "" || rows[1].CCUsage.Total != 3500 || !strings.Contains(rows[1].Note, "OTEL") {
+		t.Fatalf("Copilot comparison: %+v", rows[1])
+	}
+
+	claudeTreeOwnerSpec = func(string) (string, bool, error) { return "", false, os.ErrPermission }
+	c.runSourceDiff(current)
+	if row := c.SourceDiff().Backends[0]; !strings.Contains(row.Error, os.ErrPermission.Error()) || len(claude.calls) != 0 {
+		t.Fatalf("failed access check: %+v, calls %v", row, claude.calls)
+	}
+
+	// Recover without changing the settings or restarting the collector.
+	claudeTreeOwnerSpec = func(string) (string, bool, error) { return "", false, nil }
+	c.runSourceDiff(current)
+	if row := c.SourceDiff().Backends[0]; row.Error != "" || row.CCUsage.Sessions == 0 {
+		t.Fatalf("Claude comparison did not recover: %+v", row)
+	}
+}
+
+func TestSourceDiffEmptyReportWithUsage(t *testing.T) {
+	for _, backend := range []string{sourceClaude, sourceCopilot} {
+		t.Run(backend, func(t *testing.T) {
+			c := hotSwitchCollector(t)
+			fake := &fakeCCUsage{version: hotSwitchOn.Version, report: []byte(`{"sessions":[]}`)}
+			c.diff.sources = map[string]Source{backend: newTestCCUsageSource(t, backend, fake)}
+			current := currentByBackend(diffTestAgg(
+				SessionSummary{SessionID: "a", Agent: "scanner", Model: "m", TotalTokens: 42, Backend: backend},
+			))
+			c.runSourceDiff(current)
+			row := c.SourceDiff().Backends[0]
+			if !strings.Contains(row.Error, "no sessions") || row.Current.Total != 42 {
+				t.Fatalf("empty report against recorded usage: %+v", row)
+			}
+			if backend == sourceCopilot && !strings.Contains(row.Error, "OTEL") {
+				t.Fatalf("missing explanation of Copilot inputs: %s", row.Error)
+			}
+			data, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if len(fields) != 3 || fields["backend"] == nil || fields["current"] == nil || fields["error"] == nil {
+				t.Fatalf("failed comparison JSON = %s", data)
+			}
+
+			c.runSourceDiff(nil)
+			row = c.SourceDiff().Backends[0]
+			data, err = json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.Error != "" || !strings.Contains(string(data), `"delta_total":0`) {
+				t.Fatalf("idle backend must report a measured zero: %s", data)
+			}
+		})
 	}
 }
 
@@ -267,4 +366,170 @@ func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
 	if rep := c.SourceDiff(); rep == nil || c.diff.running {
 		t.Fatalf("run must store a report and clear running, got %+v running=%v", rep, c.diff.running)
 	}
+}
+
+// sourceDiffIdleTimeout bounds the wait for a background parallel run.
+const sourceDiffIdleTimeout = 10 * time.Second
+
+// waitSourceDiffIdle waits for a background parallel run to finish.
+func waitSourceDiffIdle(t *testing.T, c *Collector) {
+	t.Helper()
+	testutil.Eventually(t, sourceDiffIdleTimeout, func() bool {
+		c.diff.mu.Lock()
+		defer c.diff.mu.Unlock()
+		return !c.diff.running
+	}, "the parallel run did not finish")
+}
+
+// hotSwitchCollector is a collector whose claude tree ccusage can follow.
+func hotSwitchCollector(t *testing.T) *Collector {
+	t.Helper()
+	shared := filepath.Join(t.TempDir(), ".claude", "projects")
+	if err := os.MkdirAll(shared, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCollector(t.TempDir(), nil)
+	c.SetClaudeSessionsDir(shared)
+	return c
+}
+
+var hotSwitchOn = SourceDiffSettings{
+	Mode:         "hybrid",
+	Path:         "/usr/local/bin/ccusage",
+	Version:      "20.0.20",
+	Backends:     []string{"claude"},
+	ParallelDiff: []string{"claude"},
+}
+
+// TestSetSourceDiffAppliesWithoutRestart is the hot-apply contract the
+// settings endpoint relies on (#26111): after the settings switch the run on,
+// the next scan cycle starts a run without waiting out the interval; after
+// they switch it off, the report is gone and no cycle runs it; switching it
+// on again runs at once.
+func TestSetSourceDiffAppliesWithoutRestart(t *testing.T) {
+	c := hotSwitchCollector(t)
+	agg := diffTestAgg(SessionSummary{SessionID: "a", Agent: "scanner", Model: "m1", InputTokens: 10, TotalTokens: 10, Backend: BackendClaude})
+
+	c.maybeRunSourceDiff(agg)
+	if c.SourceDiffEnabled() || c.SourceDiff() != nil {
+		t.Fatal("the parallel run must start off")
+	}
+
+	scans := 0
+	fake := func() {
+		c.diff.mu.Lock()
+		defer c.diff.mu.Unlock()
+		c.diff.sources = map[string]Source{"claude": countingDiffSource{name: "claude", scans: &scans}}
+	}
+
+	if err := c.SetSourceDiff(hotSwitchOn); err != nil {
+		t.Fatal(err)
+	}
+	if !c.SourceDiffEnabled() {
+		t.Fatal("SetSourceDiff must switch the run on")
+	}
+	fake()
+	c.maybeRunSourceDiff(agg)
+	waitSourceDiffIdle(t, c)
+	rep := c.SourceDiff()
+	if rep == nil || rep.Mode != "hybrid" || len(rep.Backends) != 1 || scans != 1 {
+		t.Fatalf("the cycle after switching on must run once: report=%+v scans=%d", rep, scans)
+	}
+	// Inside the interval the next cycle does not run again.
+	c.maybeRunSourceDiff(agg)
+	waitSourceDiffIdle(t, c)
+	if scans != 1 {
+		t.Fatalf("a cycle inside the interval ran again: scans=%d", scans)
+	}
+
+	if err := c.SetSourceDiff(SourceDiffSettings{Mode: "current"}); err != nil {
+		t.Fatal(err)
+	}
+	if c.SourceDiffEnabled() || c.SourceDiff() != nil {
+		t.Fatal("switching back to current must stop the run and drop its report")
+	}
+	c.maybeRunSourceDiff(agg)
+	waitSourceDiffIdle(t, c)
+	if scans != 1 || c.SourceDiff() != nil {
+		t.Fatalf("a cycle after switching off ran the parallel run: scans=%d", scans)
+	}
+
+	// On again: the interval of the earlier run does not delay the first one.
+	if err := c.SetSourceDiff(hotSwitchOn); err != nil {
+		t.Fatal(err)
+	}
+	fake()
+	c.maybeRunSourceDiff(agg)
+	waitSourceDiffIdle(t, c)
+	if scans != 2 || c.SourceDiff() == nil {
+		t.Fatalf("switching on again must run on the next cycle: scans=%d", scans)
+	}
+}
+
+// TestSetSourceDiffDropsReportOfRunInFlight: a run that started under settings
+// that were then switched off must not publish its report afterwards.
+func TestSetSourceDiffDropsReportOfRunInFlight(t *testing.T) {
+	c := hotSwitchCollector(t)
+	if err := c.SetSourceDiff(hotSwitchOn); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	c.diff.mu.Lock()
+	c.diff.sources = map[string]Source{"claude": blockingDiffSource{name: "claude", started: started, release: release}}
+	c.diff.mu.Unlock()
+
+	c.maybeRunSourceDiff(diffTestAgg())
+	<-started
+	if err := c.SetSourceDiff(SourceDiffSettings{Mode: "current"}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	waitSourceDiffIdle(t, c)
+	if c.SourceDiff() != nil {
+		t.Fatal("a run switched off while in flight published its report")
+	}
+}
+
+// A refused change leaves the run exactly as it was.
+func TestSetSourceDiffRefusedChangeKeepsCurrentRun(t *testing.T) {
+	c := hotSwitchCollector(t)
+	if err := c.SetSourceDiff(hotSwitchOn); err != nil {
+		t.Fatal(err)
+	}
+	bad := hotSwitchOn
+	bad.Path = "relative/ccusage"
+	if err := c.SetSourceDiff(bad); err == nil {
+		t.Fatal("a relative binary path must be refused")
+	}
+	c.diff.mu.Lock()
+	path := c.diff.settings.Path
+	c.diff.mu.Unlock()
+	if !c.SourceDiffEnabled() || path != hotSwitchOn.Path {
+		t.Fatalf("a refused change altered the run: enabled=%v path=%q", c.SourceDiffEnabled(), path)
+	}
+}
+
+type countingDiffSource struct {
+	name  string
+	scans *int
+}
+
+func (f countingDiffSource) Name() string { return f.name }
+func (f countingDiffSource) Scan() (*AggregateSummary, error) {
+	*f.scans++
+	return diffTestAgg(), nil
+}
+
+type blockingDiffSource struct {
+	name    string
+	started chan struct{}
+	release chan struct{}
+}
+
+func (f blockingDiffSource) Name() string { return f.name }
+func (f blockingDiffSource) Scan() (*AggregateSummary, error) {
+	close(f.started)
+	<-f.release
+	return diffTestAgg(), nil
 }

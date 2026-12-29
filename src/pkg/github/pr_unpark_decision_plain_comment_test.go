@@ -146,7 +146,7 @@ func TestSweepIssueUnparkCommandsPlainCommentWithoutWriteAccessIsSilent(t *testi
 // wording does not claim a review question when none was asked.
 func TestRenderPRPlainDecisionCommentReplyForms(t *testing.T) {
 	own := renderPRPlainDecisionCommentReply("", true)
-	if !strings.Contains(own, "`/hive decision <your instructions>`") || strings.Contains(own, "review question") {
+	if !strings.Contains(own, "`/hive note <your instructions>`") || strings.Contains(own, "review question") {
 		t.Fatalf("own PR reply = %s", own)
 	}
 	other := renderPRPlainDecisionCommentReply(liveDecisionHead, false)

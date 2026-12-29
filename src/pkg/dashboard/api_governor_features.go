@@ -470,6 +470,26 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// The Quorum pod mode's gate (#27251): refuse a Spektacular toggle that
+	// breaks it before the live config changes. The write-back branch below
+	// persists through SaveWritebackEdit, whose generic failure answer cannot
+	// name the setting at fault. Spektacular and its hub executor are the
+	// only Features fields the gate reads.
+	if body.SpektacularEnabled != nil || body.SpektacularHubExecutor != nil {
+		gated := *cfg
+		if body.SpektacularEnabled != nil {
+			gated.Runs.Spektacular.Enabled = *body.SpektacularEnabled
+		}
+		if body.SpektacularHubExecutor != nil {
+			v := *body.SpektacularHubExecutor
+			gated.Runs.Spektacular.HubExecutor.Enabled = &v
+		}
+		if err := gated.ValidateQuorumPodGate(); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
 	// --- apply ---
 	// runsBefore is compared after the apply to decide whether the stage
 	// runner / hub executor, which snapshot runs config, must be rewired
@@ -478,7 +498,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	runsBefore := cfg.Runs
 	// Struct copy of the whole config, restored if the save fails so a 500
 	// does not leave unsaved, unwired changes live (#10122).
-	cfgBefore := *cfg
+	cfgBefore := cfg.CopyForRollback()
 	applyOps(cfg)
 	applyPlatform(cfg)
 	applyAsk(cfg)
@@ -743,6 +763,11 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	if editWriteback != nil {
 		err := s.saveConfigWith(func() error { return cfg.SaveWritebackEdit(editWriteback) })
 		if err != nil {
+			// The same contract as the plain save below: a refused or failed
+			// write must not leave the change live in memory (#10122). The
+			// save guard can refuse this edit on a pod-mode hive (#27251);
+			// the pre-check above names that setting, this covers the rest.
+			cfg.RestoreKeepingHub(cfgBefore)
 			s.logger.Error("failed to persist write-back settings", "error", err)
 			if errors.Is(err, config.ErrConfigChangedOnDisk) {
 				jsonError(w, "Configuration changed on disk. Refresh and try again.", http.StatusConflict)
@@ -755,7 +780,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		// A 200 here would tell the operator a change is saved while it is
 		// lost on the next restart (#9172, #20073), so roll the in-memory
 		// change back and report the failure.
-		*cfg = cfgBefore
+		cfg.RestoreKeepingHub(cfgBefore)
 		s.logger.Error("failed to persist config after features update", "error", err)
 		writeConfigSaveError(w, err, "")
 		return

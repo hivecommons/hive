@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 type sharedCIRerunIssue struct {
@@ -67,6 +69,23 @@ type sharedCIRerunFake struct {
 	forbidRerun  bool
 	forbidAfter  int
 	openLists    int
+	// closingPRs maps a closed incident to the merged PR that closed it
+	// (served over /graphql); prFiles maps a PR number to its changed files.
+	closingPRs map[int]int
+	prFiles    map[int][]string
+	// baseHead is the base branch tip; behindBy maps a head SHA to how many
+	// base commits it lacks; updates and expectHeads record update-branch
+	// calls (PR number and pinned expected head).
+	baseHead    string
+	behindBy    map[string]int
+	updates     []int
+	expectHeads []string
+	// failPath makes matching requests fail until the next sweep.
+	failPath string
+	// jobs are the jobs a run's attempt lists, by run ID (none: no jobs), and
+	// annotations the annotation messages of a job, by job ID.
+	jobs        map[int64][]map[string]any
+	annotations map[int64][]string
 }
 
 func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*sharedCIRerunPR) (*httptest.Server, *sharedCIRerunFake) {
@@ -79,10 +98,18 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 	rerunRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/rerun-failed-jobs$`)
 	fullRerunRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/rerun$`)
 	jobsAttemptRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/attempts/(\d+)/jobs$`)
+	annotationsRE := regexp.MustCompile(`^/repos/org/repo/check-runs/(\d+)/annotations$`)
+	prFilesRE := regexp.MustCompile(`^/repos/org/repo/pulls/(\d+)/files$`)
+	prGetRE := regexp.MustCompile(`^/repos/org/repo/pulls/(\d+)$`)
+	updateBranchRE := regexp.MustCompile(`^/repos/org/repo/pulls/(\d+)/update-branch$`)
 	updated := "2026-10-15T00:00:00Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.failPath != "" && strings.HasPrefix(r.URL.Path, f.failPath) {
+			http.Error(w, `{"message":"temporarily unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
 		switch {
 		case r.URL.Path == "/repos/org/repo/issues" && r.Method == http.MethodGet:
 			if r.URL.Query().Get("state") == "open" {
@@ -178,7 +205,19 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "workflow_runs": runs})
 		case jobsAttemptRE.MatchString(r.URL.Path) && r.Method == http.MethodGet:
 			// No job logs to read: runRedOnGitTransport answers false.
-			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "jobs": []any{}})
+			id, _ := strconv.ParseInt(jobsAttemptRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
+			jobs := f.jobs[id]
+			if jobs == nil {
+				jobs = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(jobs), "jobs": jobs})
+		case annotationsRE.MatchString(r.URL.Path) && r.Method == http.MethodGet:
+			id, _ := strconv.ParseInt(annotationsRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
+			out := []map[string]any{}
+			for _, msg := range f.annotations[id] {
+				out = append(out, map[string]any{"message": msg, "annotation_level": "failure"})
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		case rerunRE.MatchString(r.URL.Path) && r.Method == http.MethodPost:
 			id, _ := strconv.ParseInt(rerunRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
 			f.reruns = append(f.reruns, id)
@@ -192,6 +231,56 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 			id, _ := strconv.ParseInt(fullRerunRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
 			f.fullReruns = append(f.fullReruns, id)
 			w.WriteHeader(http.StatusCreated)
+		case r.URL.Path == "/graphql" && r.Method == http.MethodPost:
+			var payload struct {
+				Variables struct {
+					Issue int `json:"issue"`
+				} `json:"variables"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			nodes := []map[string]any{}
+			if n, ok := f.closingPRs[payload.Variables.Issue]; ok {
+				nodes = append(nodes, map[string]any{
+					"number": n, "url": "https://github.com/org/repo/pull/" + strconv.Itoa(n),
+					"merged": true, "mergedAt": updated,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"issue": map[string]any{
+				"closedByPullRequestsReferences": map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes},
+			}}}})
+		case prFilesRE.MatchString(r.URL.Path) && r.Method == http.MethodGet:
+			n, _ := strconv.Atoi(prFilesRE.FindStringSubmatch(r.URL.Path)[1])
+			out := []map[string]any{}
+			for _, file := range f.prFiles[n] {
+				out = append(out, map[string]any{"filename": file})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.URL.Path == "/repos/org/repo/git/ref/heads/main" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": map[string]any{"sha": f.baseHead}})
+		case strings.HasPrefix(r.URL.Path, "/repos/org/repo/compare/") && r.Method == http.MethodGet:
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/org/repo/compare/"), "...")
+			behind := 0
+			if len(parts) == 2 {
+				behind = f.behindBy[parts[1]]
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"behind_by": behind, "ahead_by": 2, "base_commit": map[string]any{"sha": f.baseHead}})
+		case updateBranchRE.MatchString(r.URL.Path) && r.Method == http.MethodPut:
+			n, _ := strconv.Atoi(updateBranchRE.FindStringSubmatch(r.URL.Path)[1])
+			var body struct {
+				ExpectedHeadSHA string `json:"expected_head_sha"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.updates = append(f.updates, n)
+			f.expectHeads = append(f.expectHeads, body.ExpectedHeadSHA)
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": "Updating pull request branch."})
+		case prGetRE.MatchString(r.URL.Path) && r.Method == http.MethodGet:
+			n, _ := strconv.Atoi(prGetRE.FindStringSubmatch(r.URL.Path)[1])
+			sha := ""
+			if pr := f.prs[n]; pr != nil {
+				sha = pr.SHA
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "head": map[string]any{"sha": sha}})
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -718,5 +807,228 @@ func TestSweepSharedCIReruns_StrangerTrackerListIgnored(t *testing.T) {
 	}
 	if reruns, _, _ := fake.snap(); !reflect.DeepEqual(reruns, []int64{11}) {
 		t.Fatalf("reruns = %v, want only the marker-stamped PR 1", reruns)
+	}
+}
+
+// updateCalls returns copies of the update-branch observations under the lock.
+func (f *sharedCIRerunFake) updateCalls() (updates []int, expectHeads []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.updates...), append([]string(nil), f.expectHeads...)
+}
+
+// hivecommons/hive#27773: a closed incident whose fix merged through a build
+// file cannot be repaired by a re-run, which reuses the merge ref the failed
+// run already computed. A PR one of the hive's own accounts authored gets its
+// base merged in (pinned to the evaluated head, through the gated base
+// refresh) with the same rerun and lifted markers; a contributor's PR is
+// re-run as before; neither is acted on twice for one incident.
+func TestSweepSharedCIReruns_BuildFileFixUpdatesHivePRBase(t *testing.T) {
+	now := sharedCIRerunNow()
+	issues := []sharedCIRerunIssue{{Number: 500, Title: "[shared-ci] lint failing across org/repo", ClosedAt: now.Add(-time.Hour),
+		Body: RenderSharedCIIssueBody(SharedCICluster{Repo: "org/repo", Check: "lint", PRs: []int{1, 2}})}}
+	prs := []*sharedCIRerunPR{
+		{Number: 1, SHA: "aaaaaaaaaa", Author: "hive[bot]", Runs: []sharedCIRerunRun{failedRun(11, 1)}},
+		{Number: 2, SHA: "bbbbbbbbbb", Runs: []sharedCIRerunRun{failedRun(21, 1)}},
+	}
+	srv, fake := newSharedCIRerunFake(t, issues, prs)
+	fake.closingPRs = map[int]int{500: 900}
+	fake.prFiles = map[int][]string{900: {".github/workflows/ci.yml", "src/main.go"}}
+	fake.baseHead = "ffffffffff"
+	fake.behindBy = map[string]int{"aaaaaaaaaa": 3}
+	c := newTestClient(t, srv, "org", []string{"org/repo"})
+	c.SetAppBotLogin("hive[bot]")
+	var audited []SharedCIRerunEvent
+	opts := SharedCIRerunOptions{Now: sharedCIRerunNow, Audit: func(e SharedCIRerunEvent) { audited = append(audited, e) }}
+	res, err := c.SweepSharedCIReruns(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	reruns, posted, _ := fake.snap()
+	updates, expectHeads := fake.updateCalls()
+	if !reflect.DeepEqual(reruns, []int64{21}) {
+		t.Fatalf("reruns = %v, want only the contributor PR's run 21 (the hive PR is updated, not re-run)", reruns)
+	}
+	if !reflect.DeepEqual(updates, []int{1}) || !reflect.DeepEqual(expectHeads, []string{"aaaaaaaaaa"}) {
+		t.Fatalf("update-branch calls = %v (expected heads %v), want one on PR 1 pinned to its head", updates, expectHeads)
+	}
+	if len(res.Rerun) != 2 {
+		t.Fatalf("result = %+v, want both PRs acted on", res)
+	}
+	if !res.Rerun[0].BaseUpdated || res.Rerun[0].Number != 1 || len(res.Rerun[0].RunIDs) != 0 {
+		t.Fatalf("PR 1 event = %+v, want the base updated and no runs re-run", res.Rerun[0])
+	}
+	if res.Rerun[1].BaseUpdated || !reflect.DeepEqual(res.Rerun[1].RunIDs, []int64{21}) {
+		t.Fatalf("PR 2 event = %+v, want run 21 re-run and no base update", res.Rerun[1])
+	}
+	if len(audited) != 2 || !audited[0].BaseUpdated || audited[1].BaseUpdated {
+		t.Fatalf("audit = %+v", audited)
+	}
+	for _, want := range []string{"<!-- hive-shared-ci-rerun-500 -->", "<!-- hive-shared-ci-lifted-500 -->", "merging the base", "#900"} {
+		if len(posted[1]) != 1 || !strings.Contains(posted[1][0], want) {
+			t.Fatalf("PR 1 base-update comment misses %q: %q", want, posted[1])
+		}
+	}
+	if len(posted[2]) != 1 || !strings.Contains(posted[2][0], "re-running") {
+		t.Fatalf("PR 2 rerun comment = %q", posted[2])
+	}
+
+	// Neither PR is acted on twice for one incident.
+	if _, err := c.SweepSharedCIReruns(context.Background(), opts); err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+	reruns, posted, _ = fake.snap()
+	updates, _ = fake.updateCalls()
+	if len(reruns) != 1 || len(updates) != 1 || len(posted[1]) != 1 || len(posted[2]) != 1 {
+		t.Fatalf("second pass acted again: reruns=%v updates=%v posted1=%d posted2=%d", reruns, updates, len(posted[1]), len(posted[2]))
+	}
+}
+
+func newSharedCIBuildFileFixture(t *testing.T) (*Client, *sharedCIRerunFake, SharedCIRerunOptions) {
+	t.Helper()
+	now := sharedCIRerunNow()
+	issues := []sharedCIRerunIssue{{Number: 500, Title: "[shared-ci] lint failing across org/repo", ClosedAt: now.Add(-time.Hour),
+		Body: RenderSharedCIIssueBody(SharedCICluster{Repo: "org/repo", Check: "lint", PRs: []int{1}})}}
+	prs := []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Author: "hive[bot]", Runs: []sharedCIRerunRun{failedRun(11, 1)}}}
+	srv, fake := newSharedCIRerunFake(t, issues, prs)
+	fake.closingPRs = map[int]int{500: 900}
+	fake.prFiles = map[int][]string{900: {".github/workflows/ci.yml"}}
+	fake.baseHead = "ffffffffff"
+	fake.behindBy = map[string]int{"aaaaaaaaaa": 3}
+	c := newTestClient(t, srv, "org", []string{"org/repo"})
+	c.SetAppBotLogin("hive[bot]")
+	return c, fake, SharedCIRerunOptions{Now: sharedCIRerunNow}
+}
+
+func TestSweepSharedCIReruns_BuildFileFixRetriesRefreshErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"base tip", "/repos/org/repo/git/ref/heads/main"},
+		{"compare", "/repos/org/repo/compare/"},
+		{"update branch", "/repos/org/repo/pulls/1/update-branch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, fake, opts := newSharedCIBuildFileFixture(t)
+			fake.failPath = tc.path
+			res, err := c.SweepSharedCIReruns(t.Context(), opts)
+			if err == nil || len(res.Rerun) != 0 {
+				t.Fatalf("first sweep = %+v, %v, want an error and no recovery event", res, err)
+			}
+			if reruns, posted, _ := fake.snap(); len(reruns) != 0 || len(posted) != 0 {
+				t.Fatalf("failed refresh re-ran jobs or stamped the incident: reruns=%v posted=%v", reruns, posted)
+			}
+
+			// The PR and incident are unchanged. Neither a marker nor the
+			// seen cache should suppress the next attempt.
+			fake.mu.Lock()
+			fake.failPath = ""
+			fake.mu.Unlock()
+			res, err = c.SweepSharedCIReruns(t.Context(), opts)
+			if err != nil || len(res.Rerun) != 1 || !res.Rerun[0].BaseUpdated {
+				t.Fatalf("second sweep = %+v, %v, want a base update", res, err)
+			}
+			if updates, heads := fake.updateCalls(); !reflect.DeepEqual(updates, []int{1}) || !reflect.DeepEqual(heads, []string{"aaaaaaaaaa"}) {
+				t.Fatalf("updates = %v heads = %v, want one update pinned to the original head", updates, heads)
+			}
+			reruns, posted, _ := fake.snap()
+			if len(reruns) != 0 || len(posted[1]) != 1 || !strings.Contains(posted[1][0], sharedCIRerunMarker(500)) ||
+				!strings.Contains(posted[1][0], sharedCILiftedMarker(500)) {
+				t.Fatalf("second sweep: reruns=%v posted=%v, want only the base update markers", reruns, posted)
+			}
+		})
+	}
+}
+
+// A native-stack layer's base refresh is deferred on every pass until the
+// stack clears, so it must not end the pass for the PRs behind it.
+func TestSweepSharedCIReruns_BuildFileFixAwaitingAdmission(t *testing.T) {
+	c, fake, opts := newSharedCIBuildFileFixture(t)
+	fake.prs[2] = &sharedCIRerunPR{Number: 2, SHA: "bbbbbbbbbb", Comments: []string{"<!-- hive-shared-ci-500 -->"}, Runs: []sharedCIRerunRun{failedRun(21, 1)}}
+	c.stacked.repos = map[string]*stackRepoState{
+		"org/repo": {native: map[int]NativeStackEntry{1: {Stack: 7, Position: 2}}},
+	}
+	res, err := c.SweepSharedCIReruns(t.Context(), opts)
+	if err != nil {
+		t.Fatalf("sweep error = %v, want the deferred PR skipped", err)
+	}
+	if res.Skipped != 1 || len(res.Rerun) != 1 || res.Rerun[0].Number != 2 {
+		t.Fatalf("result = %+v, want PR 1 skipped and PR 2 re-run", res)
+	}
+	reruns, posted, _ := fake.snap()
+	updates, _ := fake.updateCalls()
+	if !reflect.DeepEqual(reruns, []int64{21}) || len(posted[1]) != 0 || len(updates) != 0 {
+		t.Fatalf("reruns=%v posted=%v updates=%v, want only PR 2 acted on", reruns, posted, updates)
+	}
+
+	// Once the stack clears, the deferred PR still gets its base update.
+	c.stacked.repos = nil
+	res, err = c.SweepSharedCIReruns(t.Context(), opts)
+	if err != nil || len(res.Rerun) != 1 || res.Rerun[0].Number != 1 || !res.Rerun[0].BaseUpdated {
+		t.Fatalf("sweep after the stack cleared = %+v, %v, want PR 1's base updated", res, err)
+	}
+}
+
+func TestSweepSharedCIReruns_BuildFileFixRefusedUpdateFallsBackToRerun(t *testing.T) {
+	t.Run("write-back gate refusal", func(t *testing.T) {
+		c, fake, opts := newSharedCIBuildFileFixture(t)
+		c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{
+			"org/repo": {Mode: writeback.RepoModeOff},
+		}}, writeback.Deps{}, ""))
+		if _, err := c.SweepSharedCIReruns(context.Background(), opts); err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+		reruns, posted, _ := fake.snap()
+		updates, _ := fake.updateCalls()
+		if !reflect.DeepEqual(reruns, []int64{11}) || len(updates) != 0 {
+			t.Fatalf("reruns = %v updates = %v, want the failed job re-run after the gate refused the update", reruns, updates)
+		}
+		if len(posted[1]) != 1 || !strings.Contains(posted[1][0], "re-running") {
+			t.Fatalf("PR 1 comment = %q, want the rerun comment", posted[1])
+		}
+	})
+
+	t.Run("branch already current", func(t *testing.T) {
+		c, fake, opts := newSharedCIBuildFileFixture(t)
+		fake.behindBy = map[string]int{"aaaaaaaaaa": 0}
+		if _, err := c.SweepSharedCIReruns(context.Background(), opts); err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+		reruns, posted, _ := fake.snap()
+		updates, _ := fake.updateCalls()
+		if !reflect.DeepEqual(reruns, []int64{11}) || len(updates) != 0 {
+			t.Fatalf("reruns = %v updates = %v, want the failed job re-run when the branch is current", reruns, updates)
+		}
+		if len(posted[1]) != 1 || !strings.Contains(posted[1][0], "re-running") {
+			t.Fatalf("PR 1 comment = %q, want the rerun comment", posted[1])
+		}
+	})
+}
+
+// A closing pull request that touches no build file changes nothing the old
+// merge ref misses, so every PR — the hive's own included — is re-run as
+// today.
+func TestSweepSharedCIReruns_NonBuildFileFixStillRerunsHivePR(t *testing.T) {
+	now := sharedCIRerunNow()
+	issues := []sharedCIRerunIssue{{Number: 500, Title: "[shared-ci] lint failing across org/repo", ClosedAt: now.Add(-time.Hour),
+		Body: RenderSharedCIIssueBody(SharedCICluster{Repo: "org/repo", Check: "lint", PRs: []int{1}})}}
+	prs := []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Author: "hive[bot]", Runs: []sharedCIRerunRun{failedRun(11, 1)}}}
+	srv, fake := newSharedCIRerunFake(t, issues, prs)
+	fake.closingPRs = map[int]int{500: 900}
+	fake.prFiles = map[int][]string{900: {"src/main.go", "docs/README.md"}}
+	fake.baseHead = "ffffffffff"
+	c := newTestClient(t, srv, "org", []string{"org/repo"})
+	c.SetAppBotLogin("hive[bot]")
+	if _, err := c.SweepSharedCIReruns(context.Background(), SharedCIRerunOptions{Now: sharedCIRerunNow}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	reruns, posted, _ := fake.snap()
+	updates, _ := fake.updateCalls()
+	if !reflect.DeepEqual(reruns, []int64{11}) || len(updates) != 0 {
+		t.Fatalf("reruns = %v updates = %v, want the re-run and no branch update", reruns, updates)
+	}
+	if len(posted[1]) != 1 || !strings.Contains(posted[1][0], "re-running") {
+		t.Fatalf("PR 1 comment = %q, want the rerun comment", posted[1])
 	}
 }

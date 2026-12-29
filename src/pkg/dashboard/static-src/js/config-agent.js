@@ -589,10 +589,10 @@
         </div>
         <div class="cadence-continuous-fields">
           <span class="config-inline-field">cool-down (seconds)
-            <input type="number" min="1" step="1" value="${_continuousCooldown}" data-key="continuousCooldown" data-change-action="markDirty" data-arg0="general" data-arg1="continuousCooldown" data-arg-types="s,s,v">
+            <input type="number" min="1" step="1" value="${_continuousCooldown}" data-key="continuousCooldown" data-change-action="markDirty" data-arg0="general" data-arg1="continuousCooldown" data-arg-types="s,s,N">
           </span>
           <span class="config-inline-field">budget guard (%)
-            <input type="number" min="1" max="100" step="1" value="${_continuousBudgetPct}" data-key="continuousBudgetPct" data-change-action="markDirty" data-arg0="general" data-arg1="continuousBudgetPct" data-arg-types="s,s,v">
+            <input type="number" min="1" max="100" step="1" value="${_continuousBudgetPct}" data-key="continuousBudgetPct" data-change-action="markDirty" data-arg0="general" data-arg1="continuousBudgetPct" data-arg-types="s,s,N">
           </span>
           <span class="cadence-mode-help">Cool-down and budget guard apply to every mode set to Continuous.</span>
         </div>`;
@@ -1147,7 +1147,7 @@
       var cursorPos = start + varName.length;
       editor.selectionStart = cursorPos;
       editor.selectionEnd = cursorPos;
-      editor.focus();
+      editor.focus({ preventScroll: true });
     }
 
     // importPromptFromRepo reads the Prompt Template tab's repo fields and PUTs

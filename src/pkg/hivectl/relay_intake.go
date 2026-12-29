@@ -104,11 +104,17 @@ func IntakeRelayInstance(ctx context.Context, instance *ProfileStore, stop bool,
 	if snap.Intake != nil {
 		current = RelayIntakeV1{All: snap.Intake.All, Hives: snap.Intake.Hives}
 	}
+	// A request the relay has not applied yet still would be, so the new one
+	// starts from it and replaces it, also when the status needs no change.
+	waiting, pending := pendingRelayIntake(instance.dir, snap)
+	if pending {
+		current = waiting
+	}
 	next, err := nextRelayIntake(snap, current, stop, hives)
 	if err != nil {
 		return false, err
 	}
-	if next.All == current.All && strings.Join(next.Hives, "\n") == strings.Join(current.Hives, "\n") {
+	if !pending && next.All == current.All && strings.Join(next.Hives, "\n") == strings.Join(current.Hives, "\n") {
 		return false, nil
 	}
 	now := relayControlNow().UTC().Format(time.RFC3339Nano)
@@ -127,6 +133,23 @@ func IntakeRelayInstance(ctx context.Context, instance *ProfileStore, stop bool,
 			"the request stands and is applied when the relay next reads it", relayIntakeWait)
 	}
 	return err == nil, err
+}
+
+// pendingRelayIntake reads the request in the intake file when it is for this
+// run of the relay and the status does not answer it yet.
+func pendingRelayIntake(dir string, snap relayStatusSnapshot) (RelayIntakeV1, bool) {
+	data, err := os.ReadFile(filepath.Join(dir, relayIntakeFileName))
+	if err != nil {
+		return RelayIntakeV1{}, false
+	}
+	var req relayIntakeFile
+	if json.Unmarshal(data, &req) != nil || req.ID == "" || req.PID != snap.PID || req.StartedAt != snap.StartedAt {
+		return RelayIntakeV1{}, false
+	}
+	if snap.Intake != nil && snap.Intake.ID != nil && *snap.Intake.ID == req.ID {
+		return RelayIntakeV1{}, false
+	}
+	return RelayIntakeV1{All: req.All, Hives: req.Hives}, true
 }
 
 // nextRelayIntake computes the intake state after the verb.

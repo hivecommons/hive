@@ -579,6 +579,7 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 		Effective: map[string]string{
 			"meetings.quorum.binary":                     m.QuorumBinary(),
 			"meetings.quorum.listen":                     m.QuorumListen(),
+			"meetings.quorum.mode":                       m.QuorumModeOrDefault(),
 			"meetings.transcribe_url":                    m.TranscribeURLOrEmpty(),
 			"meetings.tts_url":                           m.TTSURLOrEmpty(),
 			"meetings.transcribe_model":                  m.TranscribeModelOrEmpty(),
@@ -741,6 +742,15 @@ func (s *Server) handleMeetingsSettingsPost(w http.ResponseWriter, r *http.Reque
 	check := next
 	check.Enabled = true
 	if err := check.Validate(); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// The Quorum pod mode's gate (#27251): it is off while meetings are, so
+	// turning them on here must meet it before any secret is written or the
+	// change is live.
+	gated := *s.deps.Config
+	gated.Meetings = next
+	if err := gated.ValidateQuorumPodGate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}

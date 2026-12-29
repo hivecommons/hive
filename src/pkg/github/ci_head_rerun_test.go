@@ -68,9 +68,10 @@ func TestRerunUnfinishedOptionalHead(t *testing.T) {
 	}
 }
 
-// Nothing in the Actions API tells a person's cancel from any other, so no
-// bounded re-run touches a cancelled run, whichever way it was asked for. A
-// failed run beside it is still re-run, on its own.
+// A cancelled run whose jobs do not show that it was cut off is touched by no
+// bounded re-run, whichever way it was asked for (ci_cut_off_cancel_test.go
+// has the run that was cut off). A failed run beside it is still re-run, on
+// its own.
 func TestBoundedRerunNeverTouchesACancelledRun(t *testing.T) {
 	cancelled := sharedCIRerunRun{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "cancelled"}
 	for name, rerun := range map[string]func(*Client) (CIShutdownRerunOutcome, error){
@@ -129,5 +130,59 @@ func TestNoChangeReportedAt(t *testing.T) {
 	}
 	if NoChangeReportedAt("org/repo", 7, "def") || NoChangeReportedAt("org/repo", 8, "abc") || NoChangeReportedAt("org/repo", 8, "") {
 		t.Fatal("another head or pull request reads as reported")
+	}
+}
+
+// ciRerunLevelSixGate is the default write-back policy on a repository at the
+// level a CI re-run needs, with no opt-in label anywhere.
+func ciRerunLevelSixGate() *writeback.Gate {
+	const level = 6
+	return writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return level }}, "")
+}
+
+// hivecommons/hive#27632: the pull request is a contributor's and nobody put a
+// review opt-in label on it. A worker asked for the re-run, so the hive
+// re-runs the failed job. A re-run nobody asked for on the same pull request
+// is still refused for want of the label.
+func TestRerunNoChangeHeadNeedsNoOptInLabel(t *testing.T) {
+	c, fake := boundedRerunFixture(t, failedRun(21, 1))
+	c.SetWritebackGate(ciRerunLevelSixGate())
+	got, err := c.RerunBotPRHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+	if err != nil || got.Rerun || got.Skipped != writeback.ReasonNeedsLabel {
+		t.Fatalf("unasked re-run = %+v, %v, want refused as %s", got, err, writeback.ReasonNeedsLabel)
+	}
+	got, err = c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+	if err != nil || !got.Rerun {
+		t.Fatalf("worker-requested re-run = %+v, %v, want a re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 1 {
+		t.Fatalf("re-run calls = %v, want one", reruns)
+	}
+}
+
+// A fork's run that waits for a maintainer's approval is not a red run: the
+// worker-requested re-run neither restarts nor approves it, alone or beside a
+// failed run.
+func TestRerunNoChangeHeadNeverStartsARunAwaitingApproval(t *testing.T) {
+	awaiting := sharedCIRerunRun{ID: 22, WorkflowID: 2, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "action_required"}
+	c, fake := boundedRerunFixture(t, awaiting)
+	c.SetWritebackGate(ciRerunLevelSixGate())
+	got, err := c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+	if err != nil || got.Rerun || got.Waiting {
+		t.Fatalf("only a run awaiting approval: outcome = %+v, %v, want nothing re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 0 {
+		t.Fatalf("re-run calls = %v, want none", reruns)
+	}
+
+	c, fake = boundedRerunFixture(t, failedRun(21, 1), awaiting)
+	c.SetWritebackGate(ciRerunLevelSixGate())
+	got, err = c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+	if err != nil || !got.Rerun {
+		t.Fatalf("beside a failed run: outcome = %+v, %v, want the failed run re-run", got, err)
+	}
+	reruns, _, _ := fake.snap()
+	if len(reruns) != 1 || reruns[0] != 21 {
+		t.Fatalf("re-run calls = %v, want run 21 alone", reruns)
 	}
 }

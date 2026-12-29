@@ -861,7 +861,7 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 	}
 	granted := map[string][]string{}
 	capped := map[string]bool{}
-	for _, grant := range cfg.Hub.ClankerAgentGrants {
+	for _, grant := range cfg.HubView().ClankerAgentGrants {
 		role := normalizeAgentRole(grant.Role)
 		if role == "" {
 			continue

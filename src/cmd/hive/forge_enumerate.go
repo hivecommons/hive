@@ -822,6 +822,13 @@ func (r *reviewForgeRouter) ReviewHeadsSamePatch(ctx context.Context, repo, base
 	return r.gh.ReviewHeadsSamePatch(ctx, repo, base, h1, h2)
 }
 
+func (r *reviewForgeRouter) RequestedChanges(ctx context.Context, pr github.PullRequest) (review.RequestedChanges, error) {
+	if !r.onGitHub(pr.Repo) {
+		return nil, nil
+	}
+	return r.gh.RequestedChanges(ctx, pr)
+}
+
 // ReviewRepoWriter answers for GitHub repos only: another forge's
 // collaborators are not read here, so a decider on one is unknown and is not
 // @-mentioned (hivecommons/hive#22716).
