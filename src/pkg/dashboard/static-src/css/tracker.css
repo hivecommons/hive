@@ -46,7 +46,8 @@
        emoji off either theme's panel: a soft shadow in the text colour, so
        it is a light glow on dark and a dark shadow on light. */
     :root { --cue-flight-size: var(--fs-3xl); --cue-flight-halo: drop-shadow(0 0 2px color-mix(in srgb, var(--text) 45%, transparent)) drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-0) 40%, transparent)); }
-    .ham-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar, .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar { margin-bottom: var(--sp-5); }
     .ham-toolbar label { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-repo-filter { position: static; flex: 0 1 auto; gap: 0; min-width: 0; white-space: nowrap; }
     .ham-select { appearance: auto; box-sizing: border-box; height: auto; min-height: 0; min-width: 0; max-width: 16em; margin: 0 0 0 var(--sp-2); border: var(--line-width) solid var(--line); outline: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); font: inherit; font-size: var(--fs-xs); line-height: inherit; cursor: pointer; }

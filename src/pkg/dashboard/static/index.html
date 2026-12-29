@@ -1579,7 +1579,8 @@
       --ham-tab-ink: var(--surface-0);
     }
     :root { --cue-flight-size: var(--fs-3xl); --cue-flight-halo: drop-shadow(0 0 2px color-mix(in srgb, var(--text) 45%, transparent)) drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-0) 40%, transparent)); }
-    .ham-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar, .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar { margin-bottom: var(--sp-5); }
     .ham-toolbar label { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-repo-filter { position: static; flex: 0 1 auto; gap: 0; min-width: 0; white-space: nowrap; }
     .ham-select { appearance: auto; box-sizing: border-box; height: auto; min-height: 0; min-width: 0; max-width: 16em; margin: 0 0 0 var(--sp-2); border: var(--line-width) solid var(--line); outline: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); font: inherit; font-size: var(--fs-xs); line-height: inherit; cursor: pointer; }
@@ -5438,15 +5439,14 @@
     .contrib-clanker-locked .clanker-role-note a { color: var(--blue); text-decoration: underline; cursor: pointer; }
     .contrib-clanker-locked:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
-    .config-modal.ham-label-dialog { --ham-label-h: var(--sp-8); --ham-label-drop: 0px; container: ham-labels / inline-size; width: 62rem; }
+    .config-modal.ham-label-dialog { --ham-label-h: var(--sp-8); container: ham-labels / inline-size; width: 62rem; }
     @media (min-width: 769px) and (min-height: 501px) {
       .config-modal.ham-label-dialog { --ham-label-drop: 6vh; align-self: flex-start; margin-top: var(--ham-label-drop); max-height: calc(100vh - 2 * (var(--modal-gap) + var(--ham-label-drop))); }
     }
     @media (pointer: coarse) { .config-modal.ham-label-dialog { --ham-label-h: var(--tap-target-touch); } }
-    .ham-label-dialog-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding: var(--sp-5) var(--sp-7); border-bottom: var(--line-width) solid var(--border); }
+    .ham-label-dialog-tools { flex: none; padding: var(--sp-5) var(--sp-7); border-bottom: var(--line-width) solid var(--border); }
     .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; min-height: max(var(--control-min-h), var(--ham-label-h)); padding: 0 var(--sp-5); }
     .ham-label-dialog-tools .hv-btn { min-height: var(--ham-label-h); }
-    .ham-label-dialog-tools .ham-count { color: var(--muted); font-size: var(--fs-sm); }
     .ham-label-dialog .config-body { gap: 0; }
     .ham-label-dialog section + section { margin-top: var(--sp-7); }
     .ham-label-dialog-title { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-xs); letter-spacing: .05em; text-transform: uppercase; }

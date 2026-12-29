@@ -1,17 +1,16 @@
     /* The "All labels" dialog of the Activity monitor (js/tracker-label-dialog.js, #27917).
        Header and filter line stay put; .config-body under them scrolls.
        Every rule here counts against the dashboard shell's size budget. */
-    .config-modal.ham-label-dialog { --ham-label-h: var(--sp-8); --ham-label-drop: 0px; container: ham-labels / inline-size; width: 62rem; }
+    .config-modal.ham-label-dialog { --ham-label-h: var(--sp-8); container: ham-labels / inline-size; width: 62rem; }
     /* Hung from the top, so the filter box stays where it is while typing
        shortens the list. Smaller windows are full screen. */
     @media (min-width: 769px) and (min-height: 501px) {
       .config-modal.ham-label-dialog { --ham-label-drop: 6vh; align-self: flex-start; margin-top: var(--ham-label-drop); max-height: calc(100vh - 2 * (var(--modal-gap) + var(--ham-label-drop))); }
     }
     @media (pointer: coarse) { .config-modal.ham-label-dialog { --ham-label-h: var(--tap-target-touch); } }
-    .ham-label-dialog-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding: var(--sp-5) var(--sp-7); border-bottom: var(--line-width) solid var(--border); }
+    .ham-label-dialog-tools { flex: none; padding: var(--sp-5) var(--sp-7); border-bottom: var(--line-width) solid var(--border); }
     .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; min-height: max(var(--control-min-h), var(--ham-label-h)); padding: 0 var(--sp-5); }
     .ham-label-dialog-tools .hv-btn { min-height: var(--ham-label-h); }
-    .ham-label-dialog-tools .ham-count { color: var(--muted); font-size: var(--fs-sm); }
     /* Sections are spaced by margin: a grid gap would also open under the
        body's ::before spacer and over its ::after fade. */
     .ham-label-dialog .config-body { gap: 0; }
