@@ -72,7 +72,7 @@ With `auto_merge.ci_rerun` on, a `no_work_needed` report on a red head does not 
 A `no_work_needed` report on a red head used to stand until somebody re-ran CI by hand, because the hive's App may not start a re-run. Merging the base in starts CI again and brings in what was fixed there. So once the base branch has a new commit after the report, the head is offered again for one job: *Base merge only* ([#27998](https://github.com/hivecommons/hive/issues/27998)).
 
 - **Only the author's own relay is offered it.** Every other worker still finds the head withheld. With no relay of the author online nothing is offered here: the takeover clock runs as before, and the hive's copy is on a branch of its own.
-- It is not offered while a check that is red on the pull request is red on the base too.
+- It is not offered while a check that is red on the pull request is red on the base too. The one exception is a `native-queue-policy` red only because the pull request wears `needs-human`: that label alone keeps the check red, also on the base, and the offer is made anyway when the check's own message says the pull request is held by that label and no other ([#28170](https://github.com/hivecommons/hive/issues/28170)). Red for any other reason it still counts.
 - One report earns one offer, open for `governor.labels.stage.contributor_grace_online` (default 2h) and handed out at most twice. A pull request gets at most 3 offers in 24 hours, so a check that keeps failing asks you.
 - The hive learns of the new base commit from its base refresh pass, which runs at most every 5 minutes.
 
