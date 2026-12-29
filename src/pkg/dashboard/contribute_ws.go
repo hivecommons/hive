@@ -2119,14 +2119,6 @@ type ContributeWSHub struct {
 	// commit after a newer one. Taking the snapshot under this lock means the
 	// last save to commit always carries the newest feed.
 	activitySaveMu sync.Mutex
-	// activitySaveWg tracks the saveActivity goroutines addActivityEntryVerdict
-	// spawns when asyncActivitySave is on. Close drains it so the last feed
-	// write lands before the hub — and, in tests, the t.TempDir() holding the
-	// contributors directory — goes away: a fire-and-forget save racing that
-	// removal made TestRepoItemReleaseQueueOfferableToAnotherLane fail its
-	// TempDir cleanup ("unlinkat …/contributors: directory not empty") on all
-	// re-run attempts. Same shape as fixPushChecks below.
-	activitySaveWg sync.WaitGroup
 	// absorbedReconnects counts flaps collapsed by absorbReconnectFlapLocked
 	// (kubestellar/hive#5151), so a contributor bouncing stays countable after its
 	// feed rows stop being written. Guarded by activityMu alongside activity itself.
@@ -2783,11 +2775,7 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 	}
 	h.activityMu.Unlock()
 	if h.asyncActivitySave {
-		h.activitySaveWg.Add(1)
-		go func() {
-			defer h.activitySaveWg.Done()
-			h.saveActivity()
-		}()
+		go h.saveActivity()
 	} else {
 		h.saveActivity()
 	}
@@ -8154,10 +8142,6 @@ func (h *ContributeWSHub) Close() {
 	// Let rework records still waiting on their GitHub push check (#25017)
 	// land before the hub, and its data directory, go away.
 	h.fixPushChecks.Wait()
-	// Same for the activity feed: an async save in flight when Close began
-	// would otherwise recreate the contributors directory (MkdirAll) after a
-	// caller removed it — t.TempDir() cleanup in tests fails on that window.
-	h.activitySaveWg.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
