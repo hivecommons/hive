@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.470.2)
+
+### Fixed
+
+- A pull request in a fork that is sent back to be brought up to date because the base changed workflow files is no longer given to a worker with a lent push key. A lent key may not push those files, so the worker's run was always lost. The pull request waits for a worker that can push with its own login ([#28230](https://github.com/hivecommons/hive/issues/28230)).
+
 ## 2026-12-29 (v6.470.1)
 
 ### Changed
